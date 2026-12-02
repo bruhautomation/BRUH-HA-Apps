@@ -26,19 +26,25 @@
   });
 
   // On a phone the tab strip is one row that scrolls sideways inside itself.
-  // An edge that has more tabs past it shows a ‹ or › button that scrolls
-  // the strip, so a cut tab reads as "there is more" rather than as the
-  // end of the strip, and the open tab is brought clear of those buttons:
-  // when a tab is pressed, when the page opens, and when the screen turns.
-  const TAB_EDGE_PX = 52;
+  // When the tabs do not all fit, a ‹ and a › sit outside the strip (never
+  // over a tab); each is dimmed when nothing is past that edge. The open
+  // tab is brought fully into view when it is pressed, when the page opens
+  // and when the screen turns.
+  const TAB_EDGE_PX = 8;
+  const tabsWrap = document.getElementById("tabsWrap");
   const tabsBack = document.getElementById("tabsBack");
   const tabsOn = document.getElementById("tabsOn");
   function tabEdges() {
+    // Against the whole row, arrows included, so showing them cannot change
+    // the answer that showed them.
+    const fits = tabs.scrollWidth <= tabsWrap.clientWidth + 1;
+    tabsWrap.classList.toggle("scrolls", !fits);
     const end = tabs.scrollWidth - tabs.clientWidth;
-    tabsBack.hidden = !(tabs.scrollLeft > 1);
-    tabsOn.hidden = !(end > 1 && tabs.scrollLeft < end - 1);
+    tabsBack.disabled = !(tabs.scrollLeft > 1);
+    tabsOn.disabled = !(end > 1 && tabs.scrollLeft < end - 1);
   }
   function revealTab(button) {
+    tabEdges();
     if (tabs.scrollWidth > tabs.clientWidth) {
       const left = button.offsetLeft - TAB_EDGE_PX;
       const right = button.offsetLeft + button.offsetWidth + TAB_EDGE_PX;
@@ -61,6 +67,9 @@
     if (open) revealTab(open); else tabEdges();
   });
   revealTab(tabs.querySelector(".tab.active") || tabs.querySelector(".tab"));
+  window.addEventListener("load", () => {
+    revealTab(tabs.querySelector(".tab.active") || tabs.querySelector(".tab"));
+  });
 
   const $ = (id) => document.getElementById(id);
 
@@ -166,6 +175,18 @@
   // With nothing calibrated the picker says so in words and a button beside
   // it opens the Calibrate tab; the caller disables what needs a speaker.
   // Returns whether there is a speaker to pick.
+  // The speaker's own name. A profile with no friendly name (Home Assistant
+  // was slow or away when the list was made) has only its entity id, and
+  // "media_player.living_room_sp…" in a picker is a name for nobody: the
+  // part after the dot, read as words, is the next best thing.
+  function speakerName(profile) {
+    const id = String(profile.entity_id || "");
+    const name = String(profile.name || "").trim();
+    if (name && name !== id) return name;
+    const bare = id.replace(/^[^.]*\./, "").replace(/_+/g, " ").trim();
+    return bare ? bare.charAt(0).toUpperCase() + bare.slice(1) : id;
+  }
+
   function fillPlayerSelect(select, profiles, previous, withOffset, emptyLabel) {
     const have = (profiles || []).length > 0;
     select.innerHTML = "";
@@ -177,7 +198,7 @@
     for (const profile of profiles || []) {
       const option = document.createElement("option");
       option.value = profile.entity_id;
-      option.textContent = (profile.name || profile.entity_id) +
+      option.textContent = speakerName(profile) +
         (withOffset ? " (" + profile.effective_offset_ms + "ms)" : "");
       option.selected = profile.entity_id === previous;
       select.appendChild(option);
@@ -213,8 +234,10 @@
         if ((run.measured_at || 0) > at) { best = profile; at = run.measured_at; }
       }
     }
-    const name = best ? (best.name || best.entity_id) : "";
-    return "Best calibrated speaker" + (name ? " (" + name + ")" : "");
+    // The name leads, so a narrow select that cuts the end still says
+    // which speaker it is; the tail says why it is the one.
+    return best ? speakerName(best) + " \u00b7 best calibrated"
+      : "Best calibrated speaker";
   }
 
   // ------------------------------------------------------------------
@@ -894,7 +917,8 @@
   // Only lights with no zone are offered a zone; nothing is saved until
   // the suggestion is accepted.
   const ZONE_NAME = /^[A-Za-z0-9 _-]{1,32}$/;
-  function suggestZones(fixtures, zones) {
+  function suggestZones(fixtures, zones, areas) {
+    areas = areas || {};
     const words = (label) => String(label || "").split(/[^\p{L}\p{N}]+/u)
       .filter(Boolean);
     const named = fixtures.map((f) => words(f.label));
@@ -905,13 +929,34 @@
     }
     const existing = new Map((zones || []).map((z) => [z.toLowerCase(), z]));
     const groups = new Map();
+    // The word every unzoned bulb's name starts with ("Light 1", "Light 2",
+    // a default label) says which bulb, not which room. A numbered word
+    // that only SOME lights carry ("Kitchen 1, Kitchen 2, Lounge 1") splits
+    // the set into groups and is a room.
+    const bulbs = fixtures.map((f, i) => ({ f, w: named[i] }))
+      .filter((x) => !x.f.zone && x.f.kind !== "ha");
+    const series = (word) => bulbs.length > 1 && bulbs.every(({ w }) =>
+      String(w[shared] || "").toLowerCase() === word.toLowerCase() &&
+      w.length === shared + 2 && /^\p{N}+$/u.test(w[shared + 1]));
     fixtures.forEach((fixture, index) => {
       if (fixture.zone) return;
+      // The room Home Assistant already has for the light wins over a
+      // word in its name.
+      const area = String(areas[fixture.id] || "").trim();
+      if (area && ZONE_NAME.test(area)) {
+        const key = area.toLowerCase();
+        if (!groups.has(key)) {
+          groups.set(key, { zone: existing.get(key) || area, lights: [], area: true });
+        }
+        groups.get(key).lights.push(fixture);
+        return;
+      }
       // A number run onto the word ("Lounge2") is the light's number, not
       // part of the room.
       const word = String(named[index][shared] || "")
         .replace(/^(\p{L}[\p{L}\p{N}]*?\p{L})\p{N}+$/u, "$1");
-      if (!word || /^\p{N}+$/u.test(word) || !ZONE_NAME.test(word)) return;
+      if (!word || /^\p{N}+$/u.test(word) || !ZONE_NAME.test(word) ||
+          series(word)) return;
       const key = word.toLowerCase();
       if (!groups.has(key)) {
         groups.set(key, { zone: existing.get(key) || word, lights: [] });
@@ -921,7 +966,7 @@
     return Array.from(groups.entries())
       // A word on every light in the house (all of them still named the
       // same thing) is not a room: it would put the house in one zone.
-      .filter(([key, g]) => existing.has(key) ||
+      .filter(([key, g]) => g.area || existing.has(key) ||
         (g.lights.length > 1 && g.lights.length < fixtures.length))
       .map(([, g]) => g)
       .sort((x, y) => x.zone.localeCompare(y.zone));
@@ -930,7 +975,7 @@
   let zonePreview = false;
   function renderZoneSuggestion() {
     const box = $("mapSuggest");
-    const offer = suggestZones(mapData.fixtures, mapData.zones);
+    const offer = suggestZones(mapData.fixtures, mapData.zones, mapAreas);
     const fixtures = mapData.fixtures;
     const unzoned = fixtures.filter((f) => !f.zone).length;
     // Most lights with no zone is a map no effect can pick a room out of:
@@ -945,8 +990,9 @@
       nudge.textContent = (unzoned === fixtures.length ? "No light has a"
         : "Most lights have no") + " zone yet, so no effect can pick out " +
         "one room. " + (offer.length
-          ? "Their names already say where most of them are."
-          : "Tap a light on the map to give it one.");
+          ? "Their rooms or names already say where most of them are."
+          : "Neither Home Assistant nor their names say which room they " +
+            "are in: tap a light on the map to give it one.");
       box.appendChild(nudge);
     }
     if (!offer.length) return;
@@ -954,7 +1000,8 @@
       const ask = document.createElement("button");
       ask.className = "btn";
       ask.type = "button";
-      ask.textContent = "Suggest zones from names";
+      ask.textContent = offer.some((g) => g.area)
+        ? "Suggest zones from rooms and names" : "Suggest zones from names";
       ask.addEventListener("click", () => {
         zonePreview = true;
         renderZoneSuggestion();
@@ -965,7 +1012,8 @@
     const lead = document.createElement("p");
     lead.className = "small";
     const count = offer.reduce((n, g) => n + g.lights.length, 0);
-    lead.textContent = "From their names, " + count +
+    lead.textContent = (offer.some((g) => g.area)
+      ? "From their rooms and names, " : "From their names, ") + count +
       (count === 1 ? " light" : " lights") + " could go in " + offer.length +
       (offer.length === 1 ? " zone" : " zones") + ". Nothing changes " +
       "until you press Use these zones.";
@@ -1009,7 +1057,7 @@
           }
         }
         $("mapStatus").textContent = saved + (saved === 1 ? " light" : " lights") +
-          " given a zone from its name.";
+          " given a zone.";
       } catch (error) {
         $("mapStatus").textContent = "Stopped after " + saved + ": " + error.message;
       }
@@ -1051,10 +1099,21 @@
     }
   }
 
+  let mapAreas = {};
+  let mapAreasAsked = false;
   async function loadMap() {
     try {
       mapData = await api("api/map");
       renderMap();
+      // Home Assistant's own rooms for the lights with no zone, asked only
+      // when there is something to suggest them for.
+      if (mapData.fixtures.some((f) => !f.zone) && !mapAreasAsked) {
+        mapAreasAsked = true;
+        api("api/map/areas").then((answer) => {
+          mapAreas = answer.areas || {};
+          if (Object.keys(mapAreas).length) renderMapList();
+        }).catch(() => {});
+      }
     } catch (error) {
       $("mapStatus").textContent = "failed: " + error.message;
     }
@@ -1960,6 +2019,44 @@
         }
       }
     }
+    // Last, so the tag and name matches above keep the pairs they found: a
+    // clip heard to be a stretch of one full song, whatever its name.
+    for (const [clipHash, full] of findClipSources(tracks)) {
+      mark(tracks.find((t) => t.hash === clipHash), full);
+    }
+    return result;
+  }
+
+  // A clip cut from a song that is also in the library, found from what
+  // the analysis heard rather than from either file's name: the clip is
+  // shorter, at the same tempo (within 1%) and in the same key, and its
+  // chord run, less the first and last chord (a cut lands mid-chord), is a
+  // stretch of the full song's chord run. Four chords or more must match,
+  // so a loop of two chords at 120 bpm is not "a clip of" every other one.
+  // Returns clip hash -> the full track.
+  const CLIP_CHORDS = 4;
+  function findClipSources(tracks) {
+    const result = new Map();
+    const heard = tracks.filter((t) => t.summary && t.summary.duration &&
+      t.summary.bpm && t.summary.progression)
+      .map((t) => ({ t, chords: t.summary.progression.split(" ") }));
+    for (const clip of heard) {
+      const inner = clip.chords.slice(1, -1);
+      if (inner.length < CLIP_CHORDS) continue;
+      const wanted = " " + inner.join(" ") + " ";
+      const found = [];
+      for (const full of heard) {
+        const c = clip.t.summary;
+        const f = full.t.summary;
+        if (full === clip || c.duration >= f.duration * 0.8) continue;
+        if (Math.abs(c.bpm / f.bpm - 1) > 0.01) continue;
+        if ((c.key || f.key) && c.key !== f.key) continue;
+        if (!(" " + full.chords.join(" ") + " ").includes(wanted)) continue;
+        found.push(full);
+      }
+      // Two songs that both hold the run is "cannot tell", not a guess.
+      if (found.length === 1) result.set(clip.t.hash, found[0].t);
+    }
     return result;
   }
 
@@ -1973,7 +2070,9 @@
     const mine = (track.summary || {}).duration;
     const theirs = (twin.summary || {}).duration;
     if (mine && theirs && mine < theirs * 0.8) {
-      return "Likely a clip of the full song in " + where +
+      const same = displayName(twin) === displayName(track);
+      return "Likely a clip of " + (same ? "the full song" :
+        "\u201c" + displayName(twin) + "\u201d") + " in " + where +
         " (" + clock(theirs) + ")";
     }
     if (mine && theirs && theirs < mine * 0.8) {
@@ -3415,13 +3514,28 @@
       button.dataset.role = role;
       box.appendChild(button);
     }
+    // The Light Map's zones are groups too: "Kitchen (3)" ticks the
+    // kitchen's lights, which is how an effect gets pointed at a room.
+    const zones = new Map();
+    for (const fixture of fxState.fixtures) {
+      const zone = String(fixture.zone || "").trim();
+      if (zone) zones.set(zone, (zones.get(zone) || 0) + 1);
+    }
+    for (const [zone, count] of Array.from(zones).sort()) {
+      const button = document.createElement("button");
+      button.className = "btn small";
+      button.textContent = zone + " (" + count + ")";
+      button.dataset.zone = zone;
+      box.appendChild(button);
+    }
   }
 
   $("fxRoleQuick").addEventListener("click", (event) => {
-    const button = event.target.closest("button[data-role]");
+    const button = event.target.closest("button[data-role], button[data-zone]");
     if (!button) return;
-    const role = button.dataset.role;
-    const ids = fxState.fixtures.filter((f) => f.role === role).map((f) => f.id);
+    const ids = fxState.fixtures.filter((f) => button.dataset.zone !== undefined
+      ? String(f.zone || "").trim() === button.dataset.zone
+      : f.role === button.dataset.role).map((f) => f.id);
     const allOn = ids.every((id) => fxState.selection.has(id));
     for (const id of ids) {
       if (allOn) fxState.selection.delete(id);
