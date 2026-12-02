@@ -639,17 +639,17 @@ function lowBattery(hass, eid) {
   const lvl = Number(hass && hass.states && hass.states[eid] && hass.states[eid].attributes && hass.states[eid].attributes.battery_level);
   return isFinite(lvl) && lvl <= 15;
 }
-function isPercentProbe(hass, st) {
-  if (!st || domainOf(st.entity_id) !== 'sensor' || (st.attributes || {}).unit_of_measurement !== '%') return false;
-  if ((st.attributes || {}).device_class === 'battery') return false;
-  return !!(batterySensor(hass, st.entity_id) || (st.attributes || {}).battery_level != null);
+function isPercentProbe(st) {
+  const a = (st && st.attributes) || {};
+  if (!st || domainOf(st.entity_id) !== 'sensor' || a.unit_of_measurement !== '%') return false;
+  return (a.device_class === 'humidity' || a.device_class === 'moisture') && a.entity_category !== 'diagnostic';
 }
 // What a moisture tile says instead of 0% when its probe went dead, or ''.
 export function probeOffline(hass, eid, pts) {
   const st = hass && hass.states && hass.states[eid];
   const zero = pts && pts.length && pts[pts.length - 1][1] === 0;
-  const probe = isMoisture(st) || isPercentProbe(hass, st);
-  if (!probe || !zero || !(fellToZero(pts) || flatZero(pts) || lowBattery(hass, eid))) return '';
+  const probe = isMoisture(st) || isPercentProbe(st);
+  if (!probe || !zero || !(fellToZero(pts) || ((flatZero(pts) || lowBattery(hass, eid)) && (st.attributes || {}).entity_category !== 'diagnostic'))) return '';
   const bat = batteryOf(hass, eid);
   return 'Sensor offline · check the probe' + (bat ? ' · ' + bat : '');
 }

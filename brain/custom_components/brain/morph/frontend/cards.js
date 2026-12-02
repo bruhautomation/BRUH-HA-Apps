@@ -868,7 +868,8 @@ function goneBox(ctx, figure, size, ic, more) {
 // that fell straight there is a dead probe, not dry soil.
 function deadProbe(ctx) {
   const st = ctx.st;
-  if (!st || parseFloat(st.state) !== 0) return '';
+  if (!isMoisture(st) && !(st && ['humidity', 'moisture'].includes(st.attributes.device_class))) return '';
+  if (parseFloat(st.state) !== 0) return '';
   const now = Date.now();
   const rows = history.stats(ctx.hass, ctx.card.entity, now - 86400000, now, '5minute');
   if (!Array.isArray(rows)) return '';

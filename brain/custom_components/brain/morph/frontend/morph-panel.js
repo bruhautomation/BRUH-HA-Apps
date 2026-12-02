@@ -1681,7 +1681,7 @@ ${asks.map((a) => this.answerHtml(a)).join('')}</div>`;
       // `options.when` instead; a group whose cards are all hidden goes too.
       const shown = (c) => this.s.edit || !(c.options && c.options.when) || this.whenMet(c.options.when);
       // A list with nothing in it is not drawn outside Edit (in Edit it says how to fill it).
-      const inRoom = (sec.groups || []).flatMap((x) => x.cards || []);
+      const inRoom = (sec.groups || []).filter((x) => !x.when || this.s.edit || this.whenMet(x.when)).flatMap((x) => (x.cards || []).filter(shown));
       let cards = (g.cards || []).filter((c) => !lifted.has(c.id) && !this.isHeadCard(c) && shown(c) && (this.s.edit || !(hollowList(c) || echoedList(c, inRoom))));
       // Cards keep their configured order (house change, Oct 2026).
       // A card that leads its room carries a because line, so it is a
