@@ -2,6 +2,19 @@
 
 All notable changes to **brAIn**, newest first. This project adheres to [Semantic Versioning](https://semver.org).
 
+## 5.5.51
+
+### Changed
+
+- ⚙ › Diagnostics › Right now shows failures with one cause as a single item in plain words ("Two insight cards could not finish, 3 tries each"), with the raw error under More, and advice that changes once it has repeated (1564).
+- A single timed-out run among a day of finished runs of the same kind no longer files a problem report; repeated timeouts still do (1540, 1523).
+- When the usage figures keep being refused, brAIn waits longer between tries (up to 12 hours, longer if asked to), and the estimated figure says how long it has been an estimate (1576).
+
+### Fixed
+
+- Insight cards no longer fail every run with "unhashable type: 'dict'" when another card is on the dashboard: two helpers in the server shared one name, and the later one replaced the card helper (1541, 1542, 1592).
+- brAIn's health shows why a voice process this house does not use is off (for example "not used (fast mode)") instead of a bare "not running" beside a verdict of OK (1573).
+
 ## 5.5.50
 
 ### Removed
