@@ -10,10 +10,12 @@ two different lengths for one stretch.
 written (`said_at`, per field), so the stored text, the key a row is
 deduped and answered by, is never touched:
 
-* a stretch that is still going on ("has been offline for 19 days", "is
-  open for 3 hours") is measured again to now; a completed one ("ran for
-  30 minutes") keeps its length. Going on is read off the clause's own
-  verb, a perfect or a present tense, never off what the stretch is about;
+* a stretch that is still going on ("has been offline for 19 days", "has
+  not dosed for 9 hours") is measured again to now; anything else keeps
+  its length as written ("ran for 30 minutes", "has run for 30 minutes",
+  "is on for 2 hours a day"). Going on is read off the clause's own verb,
+  never off what the stretch is about, and a length followed by how often
+  ("a day", "per cycle", "at a time") is a rate and never re-measured;
 * "N hours ago" is measured again to now;
 * "yesterday", "today", "tonight", "last night", "this morning" become the
   day they meant once that day has passed;
@@ -51,13 +53,22 @@ _FOR_RE = re.compile(
 _AGO_RE = re.compile(
     r"\b(?:(?P<q>" + _QUAL + r")\s+)?(?P<n>" + _NUM + r")\s+(?P<u>" + _UNIT
     + r")\s+ago\b", re.I)
-# A verb that says the stretch is still going on, in the same clause before
-# "for": a perfect ("has been", "has not dosed", "hasn't") or a present
-# ("is offline", "are open"). A past ("ran for", "was open for") is a
-# stretch that ended and keeps its length.
+# The one shape that says a stretch runs from a known start to now, in the
+# same clause before "for": a perfect of being ("has been offline for") or a
+# negative perfect ("has not dosed for", "hasn't reported for"). Anything
+# else keeps its length as written: a past ("ran for"), a finished perfect
+# ("has run for 30 minutes"), a present ("is on for 2 hours", which is as
+# often a setting or a habit). A title's present-tense stretch is measured
+# again only when it is the same stretch as one of these in the detail.
 _ONGOING_RE = re.compile(
-    r"\b(?:has|have|hasn't|haven't|is|are|isn't|aren't|been|being|stays|"
-    r"remains|sits|reads|keeps)\b|'s\b", re.I)
+    r"\b(?:has|have)\s+(?:been|not|never)\b|\b(?:hasn't|haven't)\b", re.I)
+# A length followed by how often it happens is a rate, never a stretch
+# from a start: "2 hours a day", "3 hours each night", "20 minutes per
+# cycle", "40 minutes at a time", "an hour daily".
+_RATE_RE = re.compile(
+    r"^\s*(?:(?:a|an|per|each|every)\s+\w+|at\s+a\s+time|"
+    r"(?:daily|nightly|weekly|hourly|twice|once)\b|"
+    r"(?:on|in)\s+(?:most|some|each|every)\b)", re.I)
 # A modal or an infinitive puts the stretch ahead ("will run for 2 hours",
 # "is expected to last for 3 days"): a length, never measured to now.
 _AHEAD_RE = re.compile(
@@ -97,7 +108,7 @@ def _stretches(text: str, said: float) -> list[dict]:
     out = []
     for m in _FOR_RE.finditer(text):
         secs = _seconds(m.group("n"), m.group("u"))
-        if secs <= 0:
+        if secs <= 0 or _RATE_RE.match(text[m.end():]):
             continue
         out.append({"kind": "for", "m": m, "secs": secs,
                     "unit": _seconds("1", m.group("u")),
@@ -105,7 +116,7 @@ def _stretches(text: str, said: float) -> list[dict]:
                     "ongoing": _ongoing(text, m.start())})
     for m in _AGO_RE.finditer(text):
         secs = _seconds(m.group("n"), m.group("u"))
-        if secs <= 0:
+        if secs <= 0 or _RATE_RE.match(text[m.end():]):
             continue
         out.append({"kind": "ago", "m": m, "secs": secs,
                     "unit": _seconds("1", m.group("u")),

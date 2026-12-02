@@ -3393,14 +3393,60 @@ def misread_reminder(row: dict) -> dict | None:
 _DISTANCE_UNITS = frozenset({"mi", "km"})
 
 
-def _is_reminder(row: dict, eid: str) -> bool:
-    """Whether ``row`` (a row or a ledger entry) is about a reminder: the
-    question asked about one, words stating one overdue, or a subject that
-    reads as a due counter past zero."""
-    said = " ".join(str(row.get(k) or "") for k in
-                    ("text", "headline", "claim", "detail"))
-    return bool(str(row.get("text") or "").rstrip().endswith(REMINDER_ASK)
-                or _overdue(said) or _due_counter(_state_of(eid)))
+def _reminder_sensor(eid: str) -> str:
+    """The unit of ``eid`` when it is a reminder's counter by structure (a
+    `sensor` reading a number in a distance or time unit: miles or days
+    to or past a service), else "". Never a safety device (`_floored`)."""
+    state = _state_of(eid)
+    if not state:
+        return ""
+    attrs = state.get("attributes") or {}
+    unit = _HA_UNIT_KEY.get(str(attrs.get("unit_of_measurement") or "").strip())
+    try:
+        float(state.get("state"))
+    except (TypeError, ValueError):
+        return ""
+    return "" if not unit or _floored(eid) else unit
+
+
+def _floored(eid: str) -> bool:
+    """A thing no answer about another may silence: a lock, an alarm, a
+    smoke, gas, CO or leak sensor or anything on such a device, or a
+    protected entity (`corrections.never_covered`)."""
+    names = _names_now()
+    own = names.get(eid) if isinstance(names.get(eid), dict) else {}
+    device = str(own.get("device") or "")
+    classes = {str(n.get("class") or "") for n in names.values()
+               if isinstance(n, dict) and device and n.get("device") == device}
+    try:
+        import corrections  # noqa: PLC0415 — the store imports no producer eagerly
+        try:
+            import automation_writer  # noqa: PLC0415
+            protected = automation_writer.protected_patterns()
+        except Exception:  # noqa: BLE001 — unread: the class floor still holds
+            protected = ()
+        return corrections.never_covered(
+            eid, "", device_class=str(own.get("class") or ""),
+            device_classes=classes - {""}, protected=protected)
+    except Exception:  # noqa: BLE001 — in doubt, never silenced
+        return True
+
+
+def _answered_reminder(row: dict, eid: str) -> bool:
+    """Whether an answer on ``row`` (a ledger entry or a held row) is about
+    a reminder: the question brAIn asks about one, or a row about a
+    reminder's counter (`_reminder_sensor`) that stated it overdue in that
+    counter's own unit ("You don't need to remind me", 1583)."""
+    if _floored(eid):
+        return False
+    if str(row.get("text") or "").rstrip().endswith(REMINDER_ASK):
+        return True
+    unit = _reminder_sensor(eid)
+    if not unit:
+        return False
+    late = _overdue(" ".join(str(row.get(k) or "") for k in
+                             ("text", "headline", "claim", "detail")))
+    return bool(late and _UNIT_KEY.get(late.group(2).lower(), "") == unit)
 
 
 def _state_of(eid: str) -> dict | None:
@@ -3420,18 +3466,16 @@ def _reminders_answered_wrong(items: list[dict] | None = None) -> set[str]:
     A Wrong on "Is the reminder's setting right?" is an answer about that
     sensor's reminder, whoever asks next: the per-producer fold kept only
     the producer that asked from asking again, so the overnight check or
-    another card reading the same counter filed it once more."""
-    out = set()
-    # The question itself, or a Wrong on a row that stated a reminder
-    # overdue as a fact ("You don't need to remind me", 1583): either is
-    # the household saying this reminder is not to be reported. And a row
-    # an answer holds ("don't remind me" until it changes) says the same
-    # while it holds.
+    another card reading the same counter filed it once more. So is a Wrong
+    on, or a "don't remind me" holding, a row about a reminder's counter
+    that stated it overdue (`_answered_reminder`, 1583). Never a safety
+    device."""
     answered = [e for e in _load_settled() if e.get("kind") == "ignored"]
     held = [f for f in items or () if _held_by_answer(f)]
+    out = set()
     for e in answered + held:
         eid = str(e.get("entity_id") or "")
-        if eid and _is_reminder(e, eid):
+        if eid and _answered_reminder(e, eid):
             out.add(eid)
     return out
 
@@ -3549,15 +3593,19 @@ def add_many(objs: list[dict]) -> list[dict]:
             asked = misread_reminder(entry)
             about_ = (str(entry.get("entity_id") or "")
                       or (case_subject(entry) if reminder_wrong else ""))
-            if (reminder_wrong and about_
-                    and (about_ in reminder_wrong
-                         or _device_of(about_) in reminder_devices)
-                    and (asked or reminder_reading(entry)
-                         or _overdue(" ".join(str(entry.get(k) or "")
-                                     for k in ("text", "claim", "detail",
-                                               "fix"))))):
-                # Somebody said this sensor's reminder is set up wrong: no
-                # producer reports it overdue again.
+            words = " ".join(str(entry.get(k) or "")
+                             for k in ("text", "claim", "detail", "fix"))
+            if (reminder_wrong and about_ and not _floored(about_) and (
+                    # This very counter, reported overdue in any words
+                    # (#1325) ...
+                    (about_ in reminder_wrong and (asked or _overdue(words)))
+                    # ... or another reminder counter on the same device,
+                    # by structure: the question, or a counter's reading.
+                    or (_device_of(about_) in reminder_devices
+                        and (asked or (_reminder_sensor(about_) and (
+                            _overdue(words) or reminder_reading(entry))))))):
+                # Somebody said this reminder is not to be reported: no
+                # producer reports it, or the vehicle's others, again.
                 continue
             if not asked and odometer_counter(entry):
                 # A distance counting past its date with no interval to
