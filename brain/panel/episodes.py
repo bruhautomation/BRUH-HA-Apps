@@ -458,7 +458,12 @@ def group(actions: list[dict], classes: dict[str, str] | None = None,
     # In each section, what happened once reads before what a device kept
     # doing (`_fold_repeats`): a lock opening is read before a sensor that
     # flipped all afternoon.
-    out.sort(key=lambda e: (_ORDER[e["subject"]], e.get("kind") == "repeat",
+    # A safety problem reads before the routine rows of its section.
+    for ep in out:
+        if ep.get("entity_id") and _is_problem(ep, classes.get(ep["entity_id"], "")):
+            ep["problem"] = True
+    out.sort(key=lambda e: (_ORDER[e["subject"]], not e.get("problem"),
+                            e.get("kind") == "repeat",
                             -e["ended"], -e["started"]))
     kinds: dict[str, int] = {}
     for ep in out:
@@ -871,6 +876,37 @@ REPEAT_JOIN_S = 1800.0
 # safety classes are `security`; doors and windows are `openings`), people
 # (each arrival is its own moment) and Home Assistant's own rows.
 REPEAT_NEVER = frozenset({"security", "openings", "people", "system"})
+# ... except a lock's own lock-and-unlock cycles: the same lock going
+# unlocked -> locked six times in an afternoon was six rows (#1566). Only the
+# `lock` domain, only a finished cycle that starts and ends in the same two
+# states, so an alarm, a safety sensor, a jam or a lock still open stays a
+# row of its own.
+REPEAT_LOCKS = "lock"
+
+
+def _repeatable(ep: dict) -> bool:
+    return (ep.get("subject") not in REPEAT_NEVER
+            or (ep.get("subject") == "security"
+                and domain_of(str(ep.get("entity_id") or "")) == REPEAT_LOCKS
+                and ep.get("first") != ep.get("last")))
+
+
+# What a safety row is, read from the entity's domain, its device class and
+# the states it went through (#1566): a smoke, gas, water, tamper or other
+# safety sensor reporting, an alarm that went off, a lock that jammed.
+PROBLEM_STATES = {"alarm_control_panel": {"triggered"}, "lock": {"jammed"},
+                  "siren": {"on"}, "binary_sensor": {"on"}}
+
+
+def _is_problem(ep: dict, device_class: str) -> bool:
+    if ep.get("subject") != "security" or ep.get("kind"):
+        return False
+    domain = domain_of(str(ep.get("entity_id") or ""))
+    if domain == "binary_sensor" and str(device_class or "").lower() not in SAFETY_CLASSES:
+        return False
+    seen = {_norm(st.get("state")) for st in ep.get("states") or []}
+    seen.update({_norm(ep.get("first")), _norm(ep.get("last"))})
+    return bool(seen & PROBLEM_STATES.get(domain, set()))
 
 
 def _fold_repeats(episodes: list[dict]) -> list[dict]:
@@ -893,7 +929,7 @@ def _fold_repeats(episodes: list[dict]) -> list[dict]:
         spec = _BY_ID.get(ep.get("subject"), {})
         if (ep.get("kind") or ep.get("from_live") or ep.get("open")
                 or not ep.get("entity_id")
-                or ep.get("subject") in REPEAT_NEVER
+                or not _repeatable(ep)
                 or spec.get("reads") == "count"
                 or float(ep.get("duration_s") or 0) >= spec.get("gap_s", 0)):
             continue

@@ -9901,10 +9901,14 @@ function factSubjectText(f) {
 const FACT_KIND_WORDS = {
   "": "All", house: "House", area: "Rooms", entity: "Devices",
   person: "People", rule: "Rules you set", unwatched: "Not watched",
+  auto: "Summaries",
 };
 // What a person narrows by. "All" is the chip that clears the others, and a
 // kind this house holds nothing of is left out.
-const FACT_CHIPS = ["", "area", "entity", "house", "rule", "unwatched"];
+// "Summaries" are the facts a producer keeps one of and rewrites as its
+// figures move (a season's totals): hidden from every other view, and
+// not counted under All, so the list opens on what people taught (#1565).
+const FACT_CHIPS = ["", "area", "entity", "house", "rule", "unwatched", "auto"];
 
 function makeFactRow(f) {
   // The fact, and what it is about. Who taught it, when, and the run it
@@ -10028,7 +10032,7 @@ function makeFactRow(f) {
 // The browser's state. One request per change of search, filter or sort,
 // and "Show more" appends the next page rather than refetching the ones
 // already on screen.
-const FACTS_PAGE = 50;
+const FACTS_PAGE = 20;
 const factsView = {
   q: "", kind: "", source: "", sort: "newest", subject: "",
   rows: [], total: 0, all: 0, facets: null, seq: 0, error: "",
@@ -10080,14 +10084,19 @@ function paintFactChips() {
   // A chip is a filter and the list under it says how many there are; the
   // count on each is how many a press would show.
   const kinds = (factsView.facets || {}).kinds || {};
-  const total = Object.values(kinds).reduce((a, b) => a + (Number(b) || 0), 0);
+  const total = Object.entries(kinds).reduce(
+    (a, [k, b]) => a + (k === "auto" ? 0 : Number(b) || 0), 0);
   FACT_CHIPS.forEach((k) => {
     const n = k ? (Number(kinds[k]) || 0) : total;
     if (k && !n && factsView.kind !== k) return;
     const on = factsView.kind === k;
     const chip = el("button", "pill" + (on ? " active" : ""));
     chip.type = "button";
+    chip.dataset.kind = k;
     chip.appendChild(el("span", null, FACT_KIND_WORDS[k]));
+    if (k === "auto") {
+      tip(chip, "Figures brAIn keeps up to date by itself, such as a season's totals. Nobody taught them, so they stay out of the other lists.");
+    }
     chip.appendChild(el("span", "pillcount", String(n)));
     chip.setAttribute("aria-pressed", on ? "true" : "false");
     chip.addEventListener("click", () => {
@@ -10098,7 +10107,7 @@ function paintFactChips() {
   });
 }
 
-const FACT_SOURCE_NONE = "Anyone";
+const FACT_SOURCE_NONE = "all";
 function paintFactSources() {
   const sel = $("#kKnownSource");
   if (!sel) return;
@@ -13153,6 +13162,11 @@ function epStates(ep) {
     return n ? `${n} device${n === 1 ? "" : "s"} went unavailable`
       + (off ? ` · ${off} still offline` : " and came back") : "";
   }
+  // A lock's cycles: "locked and unlocked 6 times" (`episodes._repeatable`).
+  if (ep.kind === "repeat" && String(ep.entity_id || "").startsWith("lock.")
+      && ep.last && ep.last !== ep.first) {
+    return `${ep.last} and ${ep.first} ${ep.times} times`;
+  }
   if (ep.kind === "repeat") return `${ep.first} ${ep.times} times`;
   const off = ep.kind === "mass" && ep.first && ep.offline
     ? ` · ${ep.offline} still offline` : "";
@@ -13446,9 +13460,12 @@ function actSection(sec) {
     row.dataset.key = key;
     row.dataset.entity = ep.entity_id || "";
     if (ep.kind) row.dataset.kind = ep.kind;
+    if (ep.problem) row.dataset.problem = "1";
     const cause = epCause(ep);
     const note = epNote(ep);
+    // A safety problem is marked in words, apart from the routine rows.
     row.innerHTML = `<span class="what"><b>${esc(ep.called || ep.name)}</b>`
+      + (ep.problem ? '<span class="actflag">Safety problem</span>' : "")
       + `<span class="st">${esc(epStates(ep))}</span></span>`
       + `<span class="when">${esc(epWhen(ep, sec.reads))}</span>`
       + (cause ? `<span class="cause">${esc(cause)}</span>` : "")

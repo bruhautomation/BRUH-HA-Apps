@@ -4886,7 +4886,7 @@ body.term-classic #termMode .ico-out { display: block; }
   font-style: italic;
 }
 .actrow .what {
-  flex: 1 1 180px;
+  flex: 1 1 0;
   min-width: 0;
   font-size: var(--fs-body);
   display: flex;
@@ -4895,6 +4895,10 @@ body.term-classic #termMode .ico-out { display: block; }
   gap: var(--sp-2);
 }
 .actrow .what b { font-weight: 600; }
+/* A safety problem among the routine rows: said in words, in the critical
+   ink, never by colour alone. */
+.actrow .actflag { color: var(--critical-ink); font-size: var(--fs-meta); font-weight: 700; }
+.actrow[data-problem="1"] .what b { color: var(--critical-ink); }
 .actrow .st { color: var(--ink-2); font-size: var(--fs-meta); }
 /* When it happened is the second question and it is tabular, because a
    column of times somebody is scanning down has to line up. */
@@ -4956,7 +4960,10 @@ body.term-classic #termMode .ico-out { display: block; }
   /* The cause moves to its own line rather than being deleted: the name of
      the automation that did something is the whole point of the row, and a
      row that hides its own words to fit is a row that answers nothing. */
-  .actrow { flex-wrap: wrap; padding-bottom: var(--sp-2); }
+  .actrow { flex-wrap: wrap; padding-bottom: var(--sp-2); align-items: flex-start; }
+  /* The name and what happened stack, the time stays at the right of them. */
+  .actrow .what { flex-direction: column; align-items: flex-start; gap: 0; }
+  .actrow .when { padding-top: 2px; }
   .actrow .cause { width: 100%; max-width: none; padding-left: calc(var(--touch) + var(--sp-4)); }
   .actwhy { margin-left: var(--sp-3); }
 }
@@ -6862,6 +6869,20 @@ p.qplanline { margin: 0; font-size: var(--fs-body); line-height: var(--lh-body);
 .kmain { min-width: 0; }
 .kmain .kfbar { margin-top: 0; align-items: center; }
 .kmain .kfbar .kfchips { flex-basis: 100%; margin: 0; order: 3; }
+/* Filters on a phone: the search and the sort share a row, About and Taught
+   by share the next, and the chips are the few the selects do not already
+   say (the rooms and devices are in About), so the bar is about half the
+   height it was (#1565). */
+@media (max-width: 899.98px) {
+  .kmain .kfbar { gap: var(--sp-2); }
+  .kmain .kfbar input[type="search"] { order: 1; flex: 1 1 140px; min-width: 0; }
+  .kmain .kfbar #kKnownSort { order: 2; flex: 0 0 120px; width: 120px; min-width: 0; }
+  .kmain .kfbar .ksubsel { order: 3; flex: 1 1 calc(50% - var(--sp-2)); width: 0; min-width: 0; }
+  .kmain .kfbar #kKnownSource { order: 4; flex: 1 1 calc(50% - var(--sp-2)); width: 0; min-width: 0; }
+  .kmain .kfbar .kfchips { order: 5; }
+  .kfchips .pill[data-kind="area"], .kfchips .pill[data-kind="entity"],
+  .kfchips .pill[data-kind="house"] { display: none; }
+}
 .ksubsel { display: none; }
 .kactive { display: flex; flex-wrap: wrap; gap: var(--sp-2); align-items: center;
   margin: 0 0 var(--sp-3); }
