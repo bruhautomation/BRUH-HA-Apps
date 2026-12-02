@@ -42,6 +42,7 @@ from __future__ import annotations
 import re
 import time
 
+import numfmt
 import prompt_kit
 
 # Under eighty words, because this is read on a lock screen. A brief that
@@ -417,11 +418,9 @@ def clock_style(country: str = "", tz_name: str = "") -> str:
 
 
 def format_clock(hour: int, minute: int, style: str = "24h") -> str:
-    """One time of day in the house's style: '22:20' or '10:20 PM'."""
-    hour, minute = int(hour) % 24, int(minute) % 60
-    if style != "12h":
-        return f"{hour:02d}:{minute:02d}"
-    return f"{(hour % 12) or 12}:{minute:02d} {'AM' if hour < 12 else 'PM'}"
+    """One time of day in the house's style: '22:20' or '10:20 PM'
+    (`numfmt.clock_time`, the one implementation)."""
+    return numfmt.clock_time(hour, minute, style)
 
 
 def frame(reasons: list[str], state: dict) -> str:

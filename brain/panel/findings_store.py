@@ -1029,6 +1029,17 @@ def _plainly(text, entry: dict, files: bool = True,
         figures=figures)
 
 
+def house_style(text):
+    """A shown sentence in the house's one style, whoever wrote it (#1332,
+    #1589): ISO dates as "22 Nov", clock times in the house's clock, and a
+    weather station's code as the feed it names. The stored words are
+    never touched."""
+    said = numfmt.said_dates(text)
+    if isinstance(said, str) and said:
+        said = house_words.without_station_codes(said, _names_now)
+    return said
+
+
 def plain_said(text, step: bool = False) -> str:
     """One sentence-bearing field a model wrote outside a finding (an
     insight card's title, summary or next step) in the display pass's plain
@@ -1037,7 +1048,7 @@ def plain_said(text, step: bool = False) -> str:
     would empty comes back as it was."""
     if not isinstance(text, str) or not text:
         return text
-    said = numfmt.said_dates(
+    said = house_style(
         _plainly(house_words.one_name(text), {}, figures=False))
     if said == text:
         return text
@@ -1119,11 +1130,12 @@ def shown_words(entry: dict) -> dict:
                 for token in house_words.lint(said):
                     if token not in technical:
                         technical.append(token)
-    # One date style on every row whoever wrote it (#1332): an ISO date in
-    # a sentence is said "22 Nov". The stored words, the key, are untouched.
+    # One date and clock style on every row whoever wrote it (#1332,
+    # #1589): an ISO date in a sentence is said "22 Nov", a clock time in
+    # the house's clock. The stored words, the key, are untouched.
     for key in ("text", "claim", "detail", "fix"):
         said = out.get(key, entry.get(key))
-        dated = numfmt.said_dates(said)
+        dated = house_style(said)
         if dated != said:
             out[key] = dated
     technical = clean_technical(technical)
@@ -1216,7 +1228,7 @@ def shown_look(record: dict, entry: dict) -> dict:
     said = house_words.one_name(said)   # one assistant, one name
     # No id, path, line number or code name — and never "an internal
     # name" — under "brAIn checked" (#774, #791): `shown_words`' pass.
-    said = numfmt.said_dates(
+    said = house_style(
         textclip.finished(_plainly(said, entry, files=False)))
     if said == record["reason"]:
         return record

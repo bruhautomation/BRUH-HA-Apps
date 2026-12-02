@@ -85,9 +85,12 @@ TOOLS_CHECK = (
 PRESENTATION = (
     "WRITING FOR THE HOUSEHOLD:\n"
     "- Name devices, rooms and automations the way the household does (their "
-    "friendly names); an entity id belongs only in a field meant for ids.\n"
-    "- Times in the house's local time (\"06:40\", \"since 14:10 yesterday\"), "
-    "never UTC and never an ISO stamp.\n"
+    "friendly names), each by the same name every time it comes up; an "
+    "entity id belongs only in a field meant for ids.\n"
+    "- Times in the house's local time, one rule: the time alone today "
+    "(\"06:40\"), with its weekday another day this week (\"since Mon "
+    "14:10\"), with its date further back (\"since 26 Nov\"); never UTC "
+    "and never an ISO stamp.\n"
     "- Every number you write is one you were given or read. Never estimate "
     "one and present it as measured.")
 

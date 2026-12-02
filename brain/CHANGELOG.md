@@ -2,6 +2,18 @@
 
 All notable changes to **brAIn**, newest first. This project adheres to [Semantic Versioning](https://semver.org).
 
+## 5.5.54
+
+### Changed
+
+- Report tiles show what is usual for your house beside each count, a card's title states its conclusion, and a summary no longer repeats its title in other words; a card with nothing to compare says so in one sentence (1590).
+
+### Fixed
+
+- A report whose last check failed, or that lacked the data it needed, says "Couldn't check" with the reason instead of being folded into "All quiet" or marked "worth a look" (1578).
+- When a weather feed is down, cards use another outdoor source brAIn knows (another weather entity or the house's outdoor thermometer), or say which feed was unavailable and since when, with no "worth a look" and no request to investigate it (1587, 1538).
+- Times on reports and findings use your house's clock style, weather station codes are shown as "the weather feed", and a clock time no longer cuts a title short at its colon (1589).
+
 ## 5.5.53
 
 ### Changed
