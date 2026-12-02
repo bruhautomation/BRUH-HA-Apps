@@ -36,7 +36,7 @@
 :root {
   --bg: #f3f5f7; --surface: #ffffff; --ink: #14202b; --muted: #5b6b79;
   --line: #e1e6eb; --accent: #0b6fa8; --accent-ink: #ffffff;
-  --live: #1f9d55; --bad: #c62828; --warn-bg: #fff4e5; --warn-ink: #7a4a00;
+  --live: #1f9d55; --live-chip: #17703d; --live-chip-ink: #ffffff; --bad: #c62828; --warn-bg: #fff4e5; --warn-ink: #7a4a00;
   --sunk: #eef2f5; --done: #3d7bd9; --warn: #c77700;
   --bar-h: 52px;
   --shadow: 0 1px 2px rgba(16, 24, 32, .05), 0 4px 16px rgba(16, 24, 32, .05);
@@ -46,7 +46,7 @@
   :root:not([data-theme="light"]) {
     --bg: #0b1016; --surface: #141c25; --ink: #e8eef3; --muted: #93a3b1;
     --line: #232e3a; --accent: #5ac4f2; --accent-ink: #0b1016;
-    --live: #4cc38a; --bad: #ff6b6b; --warn-bg: #3a2a10; --warn-ink: #ffd699;
+    --live: #4cc38a; --live-chip: #4cc38a; --live-chip-ink: #0b1016; --bad: #ff6b6b; --warn-bg: #3a2a10; --warn-ink: #ffd699;
     --sunk: #1b2530; --done: #79a8f0; --warn: #f0a63c;
     --shadow: 0 1px 2px rgba(0, 0, 0, .3), 0 6px 20px rgba(0, 0, 0, .25);
     color-scheme: dark;
@@ -587,7 +587,7 @@ fieldset.trays { border: 1px solid var(--line); border-radius: var(--control-rad
 .spool .mat { font-size: var(--fs-meta); font-weight: 600; overflow-wrap: anywhere; }
 .spool .tsub { max-width: 100%; white-space: normal; overflow: visible; text-overflow: clip; }
 .feeding { position: absolute; top: -8px; padding: 1px var(--sp-2); border-radius: 999px; font-size: var(--fs-meta);
-  font-weight: 700; background: var(--live); color: #fff; }
+  font-weight: 700; background: var(--live-chip); color: var(--live-chip-ink); }
 .alert { padding: var(--sp-3) var(--sp-4); border-radius: var(--card-radius); background: var(--warn-bg); color: var(--warn-ink); }
 .alert .plain { margin: var(--sp-1) 0; }
 .alert a { color: inherit; font-family: ui-monospace, monospace; }
@@ -835,7 +835,7 @@ label[hidden], [hidden] { display: none !important; }
 .wtick.missed::after, .wtick.skipped::after { border-color: var(--muted); border-style: dashed; }
 .wnow { position: absolute; top: 2px; margin-left: -1px; width: 2px; height: 34px; pointer-events: none; background: var(--ink); border-radius: 999px; }
 .wnow span { position: absolute; top: -2px; left: var(--sp-1); font-size: var(--fs-meta); font-weight: 700; white-space: nowrap;
-  color: var(--ink); line-height: 1; }
+  color: var(--ink); line-height: 1; background: var(--surface); padding: 1px var(--sp-1); border-radius: var(--sp-1); }
 .wnow.right span { left: auto; right: var(--sp-1); }
 .wends { display: flex; justify-content: space-between; font-size: var(--fs-meta); color: var(--muted); margin: -8px 2px 0; }
 .wkey { display: flex; flex-wrap: wrap; gap: var(--sp-1) var(--sp-3); margin: 0; padding: 0; list-style: none; font-size: var(--fs-meta); color: var(--muted); }

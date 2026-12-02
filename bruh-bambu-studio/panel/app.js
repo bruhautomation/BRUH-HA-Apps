@@ -555,11 +555,10 @@ function readings(p) {
 function spool(t, active, p) {
   const level = t.remaining != null ? t.remaining : 100;
   const colour = t.colour || "#c9d2da";
-  // The colour's name comes from design.js's table (the printer sends a hex).
-  const named = t.colour ? colourName(t.colour).replace(/^./, (c) => c.toUpperCase()) : "";
-  const words = [named, t.type].filter(Boolean).join(" ") || "Empty";
+  // The filament's own name, else a colour word from its hex (design.js).
+  const words = trayWords(t) || "Empty";
   return el("button", { type: "button", class: `spool${active ? " active" : ""}`,
-    title: `${words}${t.name && t.name !== t.type ? ` (${t.name})` : ""}${t.remaining != null ? ` · ${t.remaining}% left` : ""}. Press to read the tray's tag again.`,
+    title: `${words}${t.remaining != null ? ` · ${t.remaining}% left` : ""}. Press to read the tray's tag again.`,
     onclick: () => (t.slot === "external" ? command(p, "refresh") : command(p, "ams_refresh", { value: t.slot })) },
   el("span", { class: "reel", style: `--c:${colour};--l:${level}` }, el("i", {})),
   el("b", {}, t.slot === "external" ? "Ext" : `${(t.slot % 4) + 1}`),
@@ -817,7 +816,10 @@ async function watchSet(p, changes) {
 // says what it is for when pressed (a phone shows no title).
 function watchTimeline(p, w) {
   const points = (w.plan && w.plan.checkpoints) || [];
-  const total = (w.plan && w.plan.total_layers) || p.total_layers;
+  // An estimated plan is built from the layer count the printer reported when
+  // the print started, which can be a first guess: the printer's own count wins.
+  const planned = (w.plan && w.plan.total_layers) || 0;
+  const total = (w.plan && w.plan.source === "estimate" && p.printing && p.total_layers) || planned || p.total_layers;
   if (!points.length || !total) return null;
   const at = (layer) => Math.max(0, Math.min(100, (layer / total) * 100));
   const reason = el("p", { class: "wreason hint" });
@@ -889,7 +891,7 @@ function watchTimeline(p, w) {
       el("li", {}, el("i", { class: "k-blind" }), "Could not see"),
       el("li", {}, el("i", { class: "k-missed" }), "Missed")),
     reason,
-    w.plan.source === "gcode" ? null : el("p", { class: "hint" }, "Looks are spread evenly over the layers."));
+    w.plan.source === "gcode" ? null : el("p", { class: "hint" }, `The print's file could not be read, so looks are spread evenly over all ${total} layers.`));
 }
 
 // When it looks, and what it does about a moving bed: said by the ⓘ. One
