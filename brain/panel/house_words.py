@@ -508,6 +508,88 @@ _BRAIN_INTEGRATION = re.compile(
     r"\b(?:the\s+)?brAIn(?:['’]s)?\s+(?:custom\s+)?integration\b", re.I)
 
 
+# A weather service's station code ("KXYZ"), which a household has no
+# reason to know (#1587, #1589). Decided by the house's own registry, never
+# a list of codes: a `weather` entity whose object id starts with a short
+# token that its friendly name also carries in capitals is named by that
+# code, and the code in a sentence is that feed.
+_CODE_TOKEN = re.compile(r"\b[A-Z][A-Z0-9]{2,4}\b")
+
+
+def _row_name(row) -> str:
+    return str((row.get("name") if isinstance(row, dict) else row) or "").strip()
+
+
+def station_codes(names: Mapping | None) -> dict[str, str]:
+    """``{code: what to call it}`` for every weather feed the names map
+    knows by a station code: "the <rest of its name> weather feed" when
+    its friendly name says more than the code, else "the weather feed"."""
+    out: dict[str, str] = {}
+    for eid, row in (names or {}).items():
+        eid = str(eid)
+        if not eid.startswith("weather."):
+            continue
+        token = eid.split(".", 1)[1].split("_", 1)[0]
+        code = token.upper()
+        if not (3 <= len(token) <= 5) or not re.search(r"[a-z]", token):
+            continue
+        name = _row_name(row)
+        if not re.search(r"\b" + re.escape(code) + r"\b", name):
+            continue
+        rest = " ".join(re.sub(r"\b" + re.escape(code) + r"\b", " ", name)
+                        .replace("(", " ").replace(")", " ").split())
+        said = (f"the {rest} weather feed"
+                if len(rest.split()) >= 2 and "weather" not in rest.lower()
+                else "the weather feed")
+        out.setdefault(code, said)
+    return out
+
+
+def source_name(entity_id: str, names: Mapping | None) -> str:
+    """What a sentence calls a data source: its friendly name, or for a
+    weather feed known by a station code, the feed (`station_codes`)."""
+    eid = str(entity_id or "")
+    row = (names or {}).get(eid)
+    name = _row_name(row) if row is not None else ""
+    if eid.startswith("weather."):
+        token = eid.split(".", 1)[1].split("_", 1)[0].upper()
+        said = station_codes({eid: row or ""}).get(token)
+        if said:
+            return said
+    return name or eid.split(".", 1)[-1].replace("_", " ")
+
+
+def without_station_codes(text: str, names) -> str:
+    """``text`` with every weather station's code said as its feed: "the
+    KXYZ airport temperature" is "the airport temperature", "KXYZ read
+    31 °F" is "The weather feed read 31 °F". Text with no code in it, or a
+    house with none, comes back as it was."""
+    if not isinstance(text, str) or not _CODE_TOKEN.search(text):
+        return text
+    # A callable is asked only now: most sentences hold no capitals run.
+    codes = station_codes(names() if callable(names) else names)
+    found = [c for c in codes if re.search(r"\b" + re.escape(c) + r"\b", text)]
+    if not found:
+        return text
+    out = text
+    for code in found:
+        said = codes[code]
+        rx = re.compile(r"(?P<art>\b[Tt]he\s+)?\b" + re.escape(code)
+                        + r"\b(?P<pos>['’]s)?(?P<next>\s+(?=[A-Za-z]))?")
+
+        def swap(m: re.Match, said=said) -> str:
+            art, pos, nxt = m.group("art"), m.group("pos"), m.group("next")
+            if art and nxt and not pos:
+                return art                  # "the KXYZ airport temperature"
+            word = said + (pos or "") + (nxt or "")
+            if art:
+                word = art[0] + word[1:]    # "The KXYZ's": keep its capital
+            return _cap_at_start(m.string, m.start(), word)
+
+        out = rx.sub(swap, out)
+    return out
+
+
 def one_name(text: str) -> str:
     """``text`` with the assistant's other names turned to "brAIn" (#832):
     "the companion", "the in-game companion" (brAIn in the game), "the

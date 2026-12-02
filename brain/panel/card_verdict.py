@@ -142,6 +142,12 @@ HOLD_WHY = ("nothing happened since the last card, so the last card was kept "
 QUIET_WHY = ("all fine and nothing changed since the last card, so the last "
              "card was kept rather than replaced with one saying so again")
 
+# What a card says when its run could not make the comparison its verdict
+# would rest on (#1578, #1590): brAIn's sentence, shown in place of a chip,
+# and never folded into the quiet line. A card whose run named the input
+# it lacked (`missing`) says which (`server._missing_line`).
+NO_COMPARISON = "brAIn had nothing to compare this with."
+
 # The card's one judgement, and the only words it may take. The panel
 # draws it as one chip; the summary never says it again.
 FINE, LOOK, ACTION = "all fine", "worth a look", "needs action"
@@ -215,7 +221,7 @@ def lead_verdict(summary: str) -> tuple[str, str, bool]:
 
 def _title_verdict(title: str) -> tuple[str, str]:
     """`(title without a trailing verdict, the verdict)`: "Sump: normal"."""
-    subject, sep, rest = str(title or "").partition(":")
+    subject, sep, rest = card_claims.subject_split(title)
     if sep and subject.strip():
         verdict = verdict_of_sentence(rest)
         if verdict:
@@ -256,6 +262,13 @@ def legacy(card: dict, open_rows=()) -> dict:
         if after.strip() and is_reassurance(clause):
             out["summary"], _ = strip_reassurance(summary)
             out["verdict"] = FINE
+    if card.get("unchecked"):
+        out["unchecked"] = str(card["unchecked"])
+    if unchecked(card, out["verdict"], open_rows):
+        # Stored as worth a look over what its run could not read: shown
+        # as the check it was not, with brAIn's line and no step (#1578).
+        out["verdict"] = ""
+        out["unchecked"] = card.get("unchecked") or NO_COMPARISON
     if out["verdict"] in (LOOK, ACTION):
         step = next_step(card, out["verdict"], open_rows)
         if (out["verdict"] == LOOK and not step and nothing_to_act(card)
@@ -396,7 +409,7 @@ def _capital(text: str) -> str:
 
 def _strip_title(title: str) -> tuple[str, bool]:
     """The title with a verdict taken off, and whether one was."""
-    subject, sep, rest = title.partition(":")
+    subject, sep, rest = card_claims.subject_split(title)
     if sep and says_fine(rest):
         return subject.strip(), True
     m = re.match(r"^(.*?)\s+(?:looks|look|is|are|seems|remains|stays)\s+"
@@ -491,12 +504,47 @@ def title_echo(title: str, sentence: str) -> int:
     return count
 
 
+_WORD = re.compile(r"[A-Za-z][A-Za-z'’]{3,}")
+# The share of a sentence's words that come from the title for it to be the
+# title said again in other words, and the fewest such words.
+ECHO_SHARE = 0.6
+ECHO_MIN_WORDS = 3
+
+
+def _stems(text: str) -> set[str]:
+    """The words of four letters or more, each by its first four: "heated",
+    "heater" and "heat" are one word, "defrost" and "defrosts" another."""
+    return {w.lower()[:4] for w in _WORD.findall(text or "")}
+
+
+def restates(title: str, sentence: str) -> bool:
+    """Whether a sentence is the title again in other words (#1590): it
+    adds no figure the title lacks, compares nothing, and most of its words
+    are the title's. Read off the two fields, never a list of words."""
+    title_claim = title or ""
+    words = _stems(sentence)
+    shared = words & _stems(title_claim)
+    if len(shared) < ECHO_MIN_WORDS or len(shared) < ECHO_SHARE * len(words):
+        return False
+    known = _figures(title_claim)
+    if any(not any(abs(n - m) <= 0.02 * max(abs(n), abs(m), 1.0)
+                   for m in known) for n in _figures(sentence)):
+        return False
+    return not (card_claims._NEWS.search(sentence)
+                or any(True for _ in _pairs(sentence)))
+
+
 def drop_title_echo(title: str, summary: str) -> tuple[str, bool]:
-    """The summary without a first sentence that only restates the title."""
+    """The summary without a first sentence that only restates the title:
+    two of its figures again, or its words again with nothing added."""
     parts = _SENTENCE_END.split(summary or "", maxsplit=1)
     if len(parts) < 2 or not parts[1].strip():
         return summary, False
-    if title_echo(title, parts[0]) < 2:
+    if title_echo(title, parts[0]) < 2 and not restates(title, parts[0]):
+        return summary, False
+    if all(card_claims.is_gap(p) for p in _sentences(parts[1])):
+        # What follows is only what brAIn could not see: the restated
+        # sentence is still the card's one statement about the house.
         return summary, False
     return _capital(parts[1]), True
 
@@ -510,7 +558,7 @@ def _finish(out: dict, changed: list[str]) -> None:
         out["summary"] = body
         changed.append("no opening reassurance")
     title = str(out.get("title") or "")
-    subject, sep, rest = title.partition(":")
+    subject, sep, rest = card_claims.subject_split(title)
     if sep and subject.strip() and is_reassurance(rest.strip()):
         out["title"] = subject.strip()[:120]
         if "no opening reassurance" not in changed:
@@ -595,6 +643,59 @@ def initial_verdict(obj: dict) -> str:
     return said if said in (LOOK, ACTION) else ""
 
 
+def compares(obj: dict) -> bool:
+    """Whether the card states a comparison anywhere: a tile with a delta
+    or a usual that is a value, a pair of figures (`_pairs`), or a title or
+    summary sentence that compares (`card_claims._NEWS`) and is not itself
+    about a gap."""
+    obj = obj or {}
+    for h in obj.get("highlights") or []:
+        if not isinstance(h, dict):
+            continue
+        for key in ("delta", "usual"):
+            said = h.get(key)
+            said = said.strip() if isinstance(said, str) else ""
+            if said and not card_claims._GAP_VALUE.fullmatch(said):
+                return True
+    texts = [str(obj.get("title") or "")] + _sentences(
+        str(obj.get("summary") or ""))
+    for text in texts:
+        if card_claims.is_gap(text):
+            continue
+        if any(True for _ in _pairs(text)) or card_claims._NEWS.search(text):
+            return True
+    return False
+
+
+def says_gap(obj: dict) -> bool:
+    """Whether the card says what brAIn could not see: a summary sentence
+    about missing data (`card_claims.is_gap`) or a tile with no value."""
+    obj = obj or {}
+    if any(card_claims.is_gap(p) for p in _sentences(str(obj.get("summary") or ""))):
+        return True
+    return any(isinstance(h, dict) and card_claims._GAP_VALUE.fullmatch(
+        str(h.get("value") or "")) for h in obj.get("highlights") or [])
+
+
+def unchecked(obj: dict, verdict: str, open_rows=()) -> str:
+    """Why a card that asks for a look is really one brAIn could not check
+    (#1578, #1587), or "": "missing" when its run named an input it could
+    not read, "no comparison" when it says what it lacked and compares
+    nothing. Only a "worth a look" that nothing typed on the card supports
+    (no finding, offer or tile marked, no open finding it names) — a look
+    with a reason keeps its chip, and "needs action" is never touched."""
+    obj = obj or {}
+    if verdict != LOOK or not nothing_to_act(obj):
+        return ""
+    if open_row_named(obj, open_rows) is not None:
+        return ""
+    if obj.get("missing"):
+        return "missing"
+    if says_gap(obj) and not compares(obj):
+        return "no comparison"
+    return ""
+
+
 def review(obj: dict, previous: dict | None = None,
            open_rows=(), others=(), names_in=None, asked: bool = False) -> dict:
     """What to do with one parsed card (`_review`), with the reassurance,
@@ -616,6 +717,11 @@ def review(obj: dict, previous: dict | None = None,
         # carries the judgement its own lead gave.
         verdict, obj = FINE, {**obj, "verdict": FINE}
     got = _review(obj, previous, open_rows, verdict)
+    # An input the run could not read (`missing`) is never a quiet card
+    # kept or folded: the card says so (#1578).
+    lacked = bool((obj or {}).get("missing"))
+    if lacked and got["hold"]:
+        got = {"obj": dict(obj), "hold": "", "changed": []}
     if calmed:
         got["changed"].append("worth a look over its own normal lead")
     fixed = claims_fixed(obj, open_rows)
@@ -626,7 +732,7 @@ def review(obj: dict, previous: dict | None = None,
     if got["hold"]:
         return got
     out = got["obj"]
-    blind = "" if asked else card_claims.blind_lead(out, verdict)
+    blind = "" if asked or lacked else card_claims.blind_lead(out, verdict)
     if blind and open_row_named(out, open_rows) is None:
         # Its headline is what brAIn could not see, or that nothing
         # happened: not news (`card_claims`). The last card stays; a first
@@ -637,17 +743,35 @@ def review(obj: dict, previous: dict | None = None,
                 got["fixed"] = fixed
             return got
         out["blind"] = True
+    # A "worth a look" whose only news is what brAIn could not read is a
+    # check that was not made (#1578, #1587): no chip, no step (the step
+    # was the missing input's), and brAIn's own line says so. Decided
+    # before the gaps are trimmed, so the run's gap sentences go with it.
+    why = unchecked(out, verdict, open_rows)
+    if why:
+        verdict = ""
+        out.pop("next", None)
+        got["changed"].append(f"worth a look over {why}")
+    got["unchecked"] = why or ("missing" if lacked else "")
     # Before `_finish`: the title's figures are read against the body the
     # model wrote, before a summary sentence restating them is taken off.
     card_claims.title_figures_agree(out, got["changed"])
     _finish(out, got["changed"])
     card_claims.trim_gaps(out, got["changed"], verdict)
+    if got["unchecked"]:
+        # brAIn's own line says what could not be compared; the run's gap
+        # sentence beside the card's news would say it twice.
+        parts = _sentences(str(out.get("summary") or ""))
+        kept = [p for p in parts if not card_claims.is_gap(p)]
+        if kept and len(kept) != len(parts):
+            out["summary"] = " ".join(kept)
+            got["changed"].append("a gap brAIn says itself")
     _strip_verdict_sentence(out, got["changed"])
     _not_another_cards_lead(out, got["changed"], others, names_in)
     changed = got["changed"]
     if "no verdict over nothing new" in changed:
         verdict = ""
-    elif verdict != ACTION and any(c in changed for c in (
+    elif verdict != ACTION and not why and any(c in changed for c in (
             "no fine verdict over an open finding", "no fine verdict over a rise",
             "a figure that disagrees with an open finding")):
         verdict = LOOK
@@ -873,6 +997,9 @@ def folds_quiet(card: dict, open_rows=()) -> bool:
     rather than giving a card of its own."""
     card = card or {}
     shown = legacy(card, open_rows)
+    if card.get("unchecked") or shown.get("unchecked"):
+        # A check brAIn could not make is not a quiet house (#1578).
+        return False
     if (card.get("blind") and nothing_to_act(card)
             and shown["verdict"] not in (LOOK, ACTION)):
         # A headline that was a blind spot or a non-event (`card_claims`).
@@ -964,11 +1091,12 @@ def _review(obj: dict, previous: dict | None = None,
     return {"obj": out, "hold": "", "changed": changed}
 
 
-__all__ = ["ACTION", "FINE", "HOLD_WHY", "LOOK", "NEXT_MAX", "QUIET_WHY", "RISE",
-           "VERDICTS", "calm_lead", "claims_fixed", "clean_verdict", "disagreeing_row",
+__all__ = ["ACTION", "FINE", "HOLD_WHY", "LOOK", "NEXT_MAX", "NO_COMPARISON",
+           "QUIET_WHY", "RISE", "VERDICTS", "calm_lead", "claims_fixed",
+           "clean_verdict", "compares", "disagreeing_row", "says_gap", "unchecked",
            "departs", "drop_title_echo", "folds_quiet", "initial_verdict",
            "is_reassurance", "lead_verdict", "legacy", "no_change",
            "nothing_to_act", "quiet_now", "verdict_of_sentence",
            "lead_clause", "next_step", "nothing_new", "open_row_named", "quiet",
-           "strip_reassurance", "title_echo",
+           "restates", "strip_reassurance", "title_echo",
            "review", "rises", "says_fine", "strip_verdict", "when_said"]

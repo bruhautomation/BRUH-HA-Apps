@@ -473,10 +473,16 @@ CARD_SCHEMA = {
                     "label": {"type": "string"},
                     "value": {"type": "string"},
                     "delta": {"type": "string"},
+                    # What is normal for THIS house (#1590): a count or a
+                    # reading with no usual beside it leaves the reader to
+                    # guess whether it matters, so it is given or the tile
+                    # is left out. Shown where `delta` is (`_generate`).
+                    "usual": {"type": "string",
+                              "description": "This house's usual for this figure, from what brAIn measured or this unit's own history on like days (\"usually 3–4 a night\"); a count or reading with no usual to give is left out; \"\" only for a tile that is neither."},
                     "status": {"type": "string",
                                "enum": ["good", "warning", "serious", "critical"]},
                 },
-                "required": ["label", "value"],
+                "required": ["label", "value", "usual"],
                 "additionalProperties": False,
             },
         },
@@ -520,6 +526,11 @@ CARD_SCHEMA = {
         # the server asks each one's own check again (`server._generate`).
         "fixed": {"type": "array", "items": {"type": "string"}},
         "live": {"type": "array", "items": {"type": "string"}},
+        # The inputs a comparison needed that the run could not read even
+        # from another source (#1587): brAIn says so on the card in its own
+        # words and gives no verdict that asks anybody to look at it.
+        "missing": {"type": "array", "items": {"type": "string"},
+                    "description": "entity_ids of inputs this card needed and could not read from any source; never said in the summary, a finding or the step."},
         # Counts and hours brAIn computes itself from the recorder over the
         # last week (`card_figures`), drawn as the card's first tiles and
         # computed again when a later run fails (#1499).
@@ -550,16 +561,16 @@ CARD_SCHEMA = {
 }
 
 
-_CARD_CONTRACT = """THE CARD IS A GLANCE, NOT A REPORT. The highlights ARE the product: concrete numbers with names and times. The title holds the conclusion. The summary's FIRST sentence says what this means for the household, in everyday words: whether anything is wrong and whether it matters, judged against this house's own norm ("The backup heater ran for about 6 minutes last night, which is normal for a night this cold"). No term only a specialist knows and at most one figure in it; the measurements (the X compared with Y) come after it and in the highlights, never the title's figures again. `verdict` is picked from that sentence: expected (the season, the weather, this house's usual) or nothing changed is all fine, and a change the season explains (cooling stopping in November, heating starting) is normal. When all is normal, title and summary both say so in one short sentence, with at most two highlights, none with a status, and "html": "".
+_CARD_CONTRACT = """THE CARD IS A GLANCE, NOT A REPORT. The highlights ARE the product: concrete numbers with names and times. The title states the conclusion ("Heat pump: heating as usual for the cold"), never a list of tallies. The summary's FIRST sentence says what this means for the household, in everyday words: whether anything is wrong and whether it matters, judged against this house's own norm ("The backup heater ran for about 6 minutes last night, which is normal for a night this cold"). No term only a specialist knows and at most one figure in it; the measurements (the X compared with Y) come after it and in the highlights, never the title's figures again. `verdict` is picked from that sentence: expected (the season, the weather, this house's usual) or nothing changed is all fine, and a change the season explains (cooling stopping in November, heating starting) is normal. When all is normal, title and summary both say so in one short sentence, with at most two highlights, none with a status, and "html": "".
 
-A CARD EXISTS FOR A CHANGE OR A DECISION. If the honest conclusion is "nothing unusual", "nothing happened" or "no comparison possible", the card is not worth showing: brAIn drops it. A card worth keeping names ONE thing to do, or says everything is normal in a single sentence. Every number is given against a normal the reader can see ("62 °F, usually 68 °F"), and the Y of the verdict is this unit's OWN history on like days ("5 defrosts vs usually 2–3 on days below freezing"), never a textbook range. Any range says what it is a range of ("a defrost usually warms the coil to 89–101 °F"). A weather station is "the weather station" (or "the nearest airport" when it is one), never its code. A term only a specialist knows (aux heat, defrost, stage, setpoint, differential) is said in everyday words ("the backup heater", "the outdoor unit melting frost") or left out.
+A CARD EXISTS FOR A CHANGE OR A DECISION. If the honest conclusion is "nothing unusual", "nothing happened" or "no comparison possible", the card is not worth showing: brAIn drops it. A card worth keeping names ONE thing to do, or says everything is normal in a single sentence. Every count or reading carries this house's usual (a tile's `usual`, from what brAIn measured or the unit's history) or is left out, and the Y of the verdict is this unit's OWN history on like days ("5 defrosts vs usually 2–3 on days below freezing"), never a textbook range. Any range says what it is a range of ("a defrost usually warms the coil to 89–101 °F"). A weather station is "the weather station" (or "the nearest airport" when it is one), never its code. A term only a specialist knows (aux heat, defrost, stage, setpoint, differential) is said in everyday words ("the backup heater", "the outdoor unit melting frost") or left out.
 
 OUTPUT CONTRACT (strict JSON; title, summary, highlights and html are required):
 {"title": "max 60 chars", "verdict": "all fine|worth a look|needs action", "next": "a step", "summary": "1-2 sentences, max ~220 chars, the first what it means for the household",
- "highlights": [{"label": "Metric", "value": "42 kWh", "delta": "+12% vs avg (optional)", "status": "good|warning|serious|critical (optional)"}],
+ "highlights": [{"label": "Metric", "value": "42 kWh", "usual": "usually 30–35 kWh", "delta": "+12% vs avg (optional)", "status": "good|warning|serious|critical (optional)"}],
  "hypotheses": ["optional, usually none"], "learned": ["optional, max 3"],
  "findings": [{"text": "ONE sentence, under 120 chars", "detail": "the evidence", "fix": "the specific change", "severity": "info|warning|serious|critical", "fixable": true, "entity_id": "sensor.example (optional)"}],
- "opportunities": [{"text": "optional, max 2", "entities": ["light.example"]}], "fixed": ["entity_ids of listed problems already fixed"],
+ "opportunities": [{"text": "optional, max 2", "entities": ["light.example"]}], "fixed": ["entity_ids of listed problems already fixed"], "missing": ["entity_ids of inputs no source could give"],
  "tags": ["2-4 lowercase topic tags"], "live": ["optional entity_ids to keep current"],
  "figures": [{"label": "Defrosts", "entity_id": "binary_sensor.example", "state": "on", "attribute": "(optional)", "measure": "times|hours"}], "html": "one complete self-contained HTML document"}
 
@@ -571,6 +582,7 @@ learned: durable NEW discoveries about this home, one plain fact each, no advice
 findings: things that are BROKEN and have an owner. It names the entity, the number and when it started, in its true state ("offline for 10 days", never "struggling"), each name once and any list whole; "fix" is ONE chosen step, never "either…or", "if not" or "also confirm"; "fixable" is true ONLY when software could make the change (config, rename, service call; never batteries or re-pairing). severity: critical = safety or data loss; serious = not working; warning = degraded or will break soon; info = worth tidying. A conclusion of fine files none; an empty list is usual. Never repeat a finding the prompt lists as reported or dismissed; an open one about a device this card covers is the verdict on it: point to it in one clause, never call that device fine.
 opportunities: usually none. An automation this home clearly lacks, as the one sentence the household would say to ask for it, with the entity_ids it names. Never something broken (a finding).
 figures: max 4, optional. A count of the times an entity entered a state ("times") or the hours it spent in it ("hours") over the last 7 days, read off its state or one attribute (an hvac_action of "defrosting"). brAIn counts these itself from the history, shows them as the first highlights and keeps them current when a later run fails; never write the same figure as a highlight.
+missing: an input a comparison needed that no source could give (try the next one under OUTDOOR SOURCES first). brAIn says it on the card itself: the summary, findings and step never mention it, and a missing input alone is never worth a look.
 live: max 12 entity_ids to keep current, ONLY when watching them change is the story. Register `window.brainLive(callback)` once: it hands you {entity_id: {state, attributes, unit, name}} now and on every refresh. Draw the snapshot values first so the page works with no live data; never poll or fetch.
 
 THE HTML DOCUMENT:
@@ -587,11 +599,11 @@ ANALYSIS RULES:
 - Read every number against this house's own normal (its usual, last week) and say which side it is on. Never call it fine with your own figures rising by more than half.
 - Plain words: never a tool or its cap, "baseline", "readings window", "this hour of the week" or a field name; a limit that matters is "at least 10". No unit to look up or made up (°F·h, degree-hours, "2.4x", "min per °F per hour", "kWh of one per kWh of another"): compare like with like in everyday units (minutes, °F, kWh per load), "twice the usual", with the raw value beside any claim about it. No coined measure ("lit spells", "door swings", "safety gap", "coasted"): say what happened ("the light came on 13 times"). A threshold says whose it is ("your usual limit is 350 gal between cycles"), never a bare "flag". A partial day is compared with the same hours of other days.
 - A reading carries the time it was taken ("at 12:31"), never "now": the card is read hours later. "Now" only for what `live` keeps current.
-- One style: times of day in the house's clock (the prompt says which; data times are local unless suffixed Z), dates "13 Oct" (the year only when it is not this year; never 2026-10-13), ranges "13–19 Oct", durations "6 h 42 min", temperatures in whole degrees in the unit the house's data gives them ("66 °F" in a Fahrenheit house, "19 °C" in a Celsius one), never converted to the other.
+- One style: times of day in the house's clock (the prompt says which; data times are local unless suffixed Z) — today the time alone, another day this week with its weekday ("Mon 6:42 PM"), older with its date — dates "13 Oct" (the year only when it is not this year; never 2026-10-13), ranges "13–19 Oct", durations "6 h 42 min", temperatures in whole degrees in the unit the house's data gives them ("66 °F" in a Fahrenheit house, "19 °C" in a Celsius one), never converted to the other.
 - REASON LIKE A DETECTIVE: cross-reference related entities to reach what no single sensor states, and cite the chain; "device_context" holds clues.
 - KNOWN FACTS and ANSWERED QUESTIONS in the prompt are established truth: use them, never rediscover or contradict them without new evidence, never re-ask.
 - GO DEEPER: with your previous analysis in the prompt, lead with what CHANGED and go one level deeper on the rest — a repeated headline is a failed run.
-- Title and summary suit a reader who saw no earlier card: no chains of sensor names or raw temperatures; introduce each name and number once (what it is, normal against now) or leave it out.
+- Title and summary suit a reader who saw no earlier card: no chains of sensor names or raw temperatures; introduce each name and number once (what it is, normal against now) or leave it out, and call each device by the same name every time.
 - Each card stands alone: never refer to an earlier card or run ("the last card", "as before"), never call something a mystery you do not explain here, and never open with a bare verdict ("Normal.", "Needs action.") — say what the figures mean. "More", "again", "still", "new" or "outdated" only with the earlier value stated in the same card; never answer a worry nobody raised here. With no reading newer than the last card, say "nothing new since <date>" and what holds now, with no verdict.
 - Anything that could have done harm (a door or freezer left open, a device dropping off, a leak, a temperature excursion) ends with the consequence, checked in readings you have, or one clear thing to do.
 - Calling a reading unusual names the cause you checked, or says none was found and gives one next step; "not a leak" needs its evidence. Before describing a missing or odd event, check its sensor's availability and battery; if it was offline, the sensor is the story.
@@ -698,6 +710,7 @@ def _framing(
     pending: str | None = None,
     clock: str | None = None,
     others: str | None = None,
+    outdoor: str | None = None,
 ) -> list[str]:
     """Everything the analyst is told before it is told about the data.
 
@@ -755,6 +768,11 @@ def _framing(
     # commonest thing a homeowner marks Wrong.
     if house and house.strip():
         parts.append("\n" + house.strip())
+
+    # Every outdoor reading brAIn knows and whether it is there now, so a
+    # weather feed that is down is replaced rather than reported (#1587).
+    if outdoor and outdoor.strip():
+        parts.append("\n" + outdoor.strip())
 
     if knowledge and knowledge.strip():
         parts.append("\n" + knowledge.strip())
@@ -818,6 +836,7 @@ def build_prompt(
     pending: str | None = None,
     clock: str | None = None,
     others: str | None = None,
+    outdoor: str | None = None,
 ) -> str:
     """Assemble the user prompt: analysis focus + the data bundle.
 
@@ -835,7 +854,7 @@ def build_prompt(
     """
     parts = _framing(category, question, feedback, knowledge, findings,
                      hypothesis_budget, previous, house, refine, pending,
-                     clock, others)
+                     clock, others, outdoor)
     parts.append(
         "\nHOME DATA SNAPSHOT (JSON). Sections: meta (now, timezone, location name), areas, "
         "entities (e=entity_id, s=state, n=friendly name — ABSENT when it is just the "
@@ -869,6 +888,7 @@ def build_orientation_prompt(
     pending: str | None = None,
     clock: str | None = None,
     others: str | None = None,
+    outdoor: str | None = None,
 ) -> str:
     """The searching path's prompt: the map, not the territory.
 
@@ -880,7 +900,7 @@ def build_orientation_prompt(
     """
     parts = _framing(category, question, feedback, knowledge, findings,
                      hypothesis_budget, previous, house, refine, pending,
-                     clock, others)
+                     clock, others, outdoor)
     parts.append(
         "\nMAP OF THIS HOME (JSON). NOT the data — the shape of it. Sections: meta (now, "
         "timezone, location name), entity_count (how many entities exist in total), "

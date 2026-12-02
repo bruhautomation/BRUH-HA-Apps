@@ -201,10 +201,113 @@ _ISO_DATE_RE = re.compile(
     r"(?![\w-])")
 
 
-def said_dates(text, now: float | None = None) -> str:
-    """``text`` with every ISO date said the one short way (`day`)."""
-    if not isinstance(text, str) or "-" not in text:
+# ---------------------------------------------------------------------------
+# The house's clock (#1589)
+# ---------------------------------------------------------------------------
+#
+# A card said "4:19 PM" and the finding under it "since 18:46": a check
+# writes its times with `%H:%M`, a model writes whatever its prompt showed
+# it, and one page read in two clocks. The house's style is Core's country
+# (else its zone, `brief.clock_style`), which the server knows and a leaf
+# cannot read, so the server hands it in (`CLOCK_STYLE`, a callable giving
+# '12h' or '24h'); with none, nothing is converted. Every shown sentence
+# goes through `said_dates`, which says each clock time in that style;
+# brAIn's own sentences say a moment with `moment`.
+CLOCK_STYLE = None
+_CLOCK_CACHE: dict = {"at": 0.0, "style": ""}
+
+
+def house_clock_style() -> str:
+    """'12h' or '24h' for this house, or '' when nobody said."""
+    hook = CLOCK_STYLE
+    if hook is None:
+        return ""
+    now = time.monotonic()
+    if _CLOCK_CACHE["at"] and now - _CLOCK_CACHE["at"] < _UNIT_TTL_S:
+        return _CLOCK_CACHE["style"]
+    try:
+        style = str(hook() or "")
+    except Exception:  # noqa: BLE001 — no style is no conversion
+        style = ""
+    style = style if style in ("12h", "24h") else ""
+    _CLOCK_CACHE.update(at=now, style=style)
+    return style
+
+
+def clock_time(hour: int, minute: int, style: str = "24h") -> str:
+    """One time of day in a clock style: '22:20' or '10:20 PM'."""
+    hour, minute = int(hour) % 24, int(minute) % 60
+    if style != "12h":
+        return f"{hour:02d}:{minute:02d}"
+    return f"{(hour % 12) or 12}:{minute:02d} {'AM' if hour < 12 else 'PM'}"
+
+
+def moment(ts, tz=None, now: float | None = None, style: str | None = None) -> str:
+    """A past or coming moment as a person reads it, one rule everywhere:
+    the time alone today ('4:19 PM'), with its weekday within six days
+    ('Mon 4:19 PM'), and with its date further off ('26 Nov 4:19 PM').
+    "" for a value that is not a time."""
+    try:
+        when = float(ts)
+    except (TypeError, ValueError):
+        return ""
+    if not when:
+        return ""
+    if when > 1e11:
+        when /= 1000.0
+    style = house_clock_style() if style is None else style
+    try:
+        d = _dt.datetime.fromtimestamp(when, tz) if tz is not None else \
+            _dt.datetime.fromtimestamp(when)
+        ref = _dt.datetime.fromtimestamp(
+            time.time() if now is None else now, d.tzinfo)
+    except (OverflowError, OSError, ValueError):
+        return ""
+    said = clock_time(d.hour, d.minute, style or "24h")
+    days = abs((d.date() - ref.date()).days)
+    if days == 0:
+        return said
+    if days <= 6:
+        return f"{d:%a} {said}"
+    return f"{day(when, tz, now=now)} {said}"
+
+
+# A clock time in a sentence. A two-digit hour is the 24-hour clock's
+# ("18:46", "07:05" — what `%H:%M` writes); "6:42 PM" is the 12-hour one.
+# A one-digit hour with no AM/PM is left as written: it could be either.
+_CLOCK_24_RE = re.compile(
+    r"(?<![\d:.,/])([01]\d|2[0-3]):([0-5]\d)(?![\d:])"
+    r"(?!\s?[AaPp]\.?[Mm]\b)")
+_CLOCK_12_RE = re.compile(
+    r"(?<![\d:.,/])(1[0-2]|0?[1-9]):([0-5]\d)\s?([AaPp])\.?[Mm]\.?(?![\w])")
+
+
+def said_clocks(text, style: str | None = None) -> str:
+    """``text`` with every clock time said in the house's style."""
+    if not isinstance(text, str) or ":" not in text:
         return text
+    style = house_clock_style() if style is None else style
+    if style == "12h":
+        return _CLOCK_24_RE.sub(
+            lambda m: clock_time(int(m.group(1)), int(m.group(2)), "12h"),
+            text)
+    if style == "24h":
+        def one(m: re.Match) -> str:
+            hour = int(m.group(1)) % 12
+            if m.group(3).lower() == "p":
+                hour += 12
+            return clock_time(hour, int(m.group(2)), "24h")
+        return _CLOCK_12_RE.sub(one, text)
+    return text
+
+
+def said_dates(text, now: float | None = None) -> str:
+    """``text`` with every ISO date said the one short way (`day`), and
+    every clock time in the house's style (`said_clocks`)."""
+    if not isinstance(text, str):
+        return text
+    if "-" not in text:
+        return said_clocks(text)
     this_year = _dt.datetime.fromtimestamp(
         time.time() if now is None else now).year
 
@@ -223,7 +326,7 @@ def said_dates(text, now: float | None = None) -> str:
             said += f" {d.year}"
         return f"{said} {d:%H:%M}" if clock else said
 
-    return _ISO_DATE_RE.sub(one, text)
+    return said_clocks(_ISO_DATE_RE.sub(one, text))
 
 
 def times(value) -> str:
@@ -262,6 +365,7 @@ def ago_minutes(minutes) -> str:
     return span(m * 60) + " ago"
 
 
-__all__ = ["MINUS", "ago_minutes", "count", "day", "house_unit",
-           "in_house_unit", "number", "quantity", "said_dates", "span",
+__all__ = ["MINUS", "ago_minutes", "clock_time", "count", "day",
+           "house_clock_style", "house_unit", "in_house_unit", "moment",
+           "number", "quantity", "said_clocks", "said_dates", "span",
            "temperature", "temperature_unit", "times", "unit_text"]
