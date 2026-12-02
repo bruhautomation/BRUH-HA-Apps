@@ -301,6 +301,13 @@ class PrinterWatch:
         self.record["plan_note"] = note
         self.record["sensitivity"] = sensitivity
 
+    @staticmethod
+    def _count_moved(old, new) -> bool:
+        """A layer count that changed materially (more than 10 %), not jitter."""
+        if not old:
+            return True
+        return abs(new - old) > 0.1 * max(old, new)
+
     def replan(self) -> None:
         with self.lock:
             if self.record and self.record.get("plan") and not self.record.get("finished_at"):
@@ -392,8 +399,8 @@ class PrinterWatch:
         if rec.get("plan") is None and not self.reading_plan and state in ACTIVE:
             self._start_plan_reading(summary)
         plan_ = rec.get("plan") or {}
-        if plan_.get("source") == "estimate" and not plan_.get("total_layers") \
-                and summary.get("total_layers"):
+        if plan_.get("source") == "estimate" and summary.get("total_layers") \
+                and self._count_moved(plan_.get("total_layers"), summary["total_layers"]):
             self._plan(summary["total_layers"], rec.get("plan_note") or "")
             self._save()
         if state in ("finish", "failed") and rec.get("finished_at") is None:

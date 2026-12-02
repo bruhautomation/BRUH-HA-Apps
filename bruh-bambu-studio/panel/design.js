@@ -358,7 +358,7 @@ function trayColours() {
       const m = /^#?([0-9a-f]{6})/i.exec(String(t.colour || ""));
       if (!m) continue;
       const hex = `#${m[1].toUpperCase()}`;
-      if (!out.has(hex)) out.set(hex, `${printer.name} AMS ${t.slot + 1}: ${[colourName(hex), t.type].filter(Boolean).join(" ")}`);
+      if (!out.has(hex)) out.set(hex, `${printer.name} AMS ${t.slot + 1}: ${trayWords(t) || colourName(hex)}`);
     }
   }
   return out;
@@ -511,22 +511,41 @@ async function send(e) {
 }
 
 // --------------------------------------------------------------- print ---
-const COLOUR_NAMES = { black: [0, 0, 0], white: [255, 255, 255], grey: [128, 128, 128],
-  silver: [192, 192, 192], red: [200, 30, 30], orange: [240, 130, 20], yellow: [240, 210, 30],
-  green: [40, 160, 60], blue: [30, 90, 200], cyan: [0, 180, 220], purple: [120, 50, 160],
-  pink: [240, 120, 170], brown: [120, 80, 40], beige: [220, 200, 160], gold: [210, 170, 50] };
-
-// "#1E9FE0" → "blue": a tray read by the colour a person would call it.
+// "#8671CB" → "purple": a tray read by the colour a person would call it,
+// from the hue (what the eye names) and lightness/saturation, not the nearest
+// of a few RGB points, which called a pale purple "grey".
 function colourName(colour) {
   const m = /^#?([0-9a-f]{6})/i.exec(String(colour || ""));
   if (!m) return String(colour || "");
-  const rgb = [0, 2, 4].map((i) => parseInt(m[1].slice(i, i + 2), 16));
-  let best = "", bestD = Infinity;
-  for (const [name, ref] of Object.entries(COLOUR_NAMES)) {
-    const d = ref.reduce((sum, v, i) => sum + (v - rgb[i]) ** 2, 0);
-    if (d < bestD) { best = name; bestD = d; }
-  }
-  return best;
+  const [r, g, b] = [0, 2, 4].map((i) => parseInt(m[1].slice(i, i + 2), 16) / 255);
+  const hi = Math.max(r, g, b), lo = Math.min(r, g, b), d = hi - lo;
+  const l = (hi + lo) / 2;
+  const sat = d === 0 ? 0 : d / (1 - Math.abs(2 * l - 1));
+  if (l < 0.12) return "black";
+  if (l > 0.92) return "white";
+  if (sat < 0.14) return l > 0.75 ? "silver" : "grey";
+  let h = hi === r ? ((g - b) / d) % 6 : hi === g ? (b - r) / d + 2 : (r - g) / d + 4;
+  h = (h * 60 + 360) % 360;
+  if (h < 15 || h >= 345) return l > 0.72 ? "pink" : "red";
+  if (h < 40) return l < 0.4 ? "brown" : l > 0.8 ? "beige" : "orange";
+  if (h < 55) return l < 0.3 ? "brown" : l < 0.5 ? "gold" : "yellow";
+  if (h < 70) return "yellow";
+  if (h < 165) return "green";
+  if (h < 200) return "cyan";
+  if (h < 245) return "blue";
+  if (h < 290) return "purple";
+  return l > 0.65 ? "pink" : "purple";
+}
+
+// A tray's label: the filament's own name ("PLA Basic" names a product line,
+// not a colour) with the colour word beside it unless the name already says
+// one; without a name, colour + type.
+const COLOUR_WORDS = /\b(black|white|grey|gray|silver|red|orange|yellow|green|blue|cyan|purple|pink|brown|beige|gold)\b/i;
+function trayWords(t) {
+  const own = t.name && t.name !== t.type ? t.name : "";
+  const named = t.colour ? colourName(t.colour).replace(/^./, (c) => c.toUpperCase()) : "";
+  if (own) return named && !COLOUR_WORDS.test(own) ? `${own} · ${named}` : own;
+  return [named, t.type].filter(Boolean).join(" ");
 }
 
 // Print offers three ways: brAIn does it all, the person does it here, or
@@ -603,7 +622,7 @@ async function loadPlan() {
         el("span", {}, el("i", { style: `background:${b.colour || "transparent"}` }), ` ${b.name}`),
         el("select", { name: `body:${b.name}` },
           ...plan.trays.map((t) => el("option", { value: String(t.slot), selected: t.slot === b.recommended_slot },
-            `AMS ${t.slot + 1}: ${[colourName(t.colour), t.type].filter(Boolean).join(" ")}${t.remaining != null ? ` · ${t.remaining}%` : ""}`)),
+            `AMS ${t.slot + 1}: ${trayWords(t)}${t.remaining != null ? ` · ${t.remaining}%` : ""}`)),
           el("option", { value: "external", selected: b.recommended_slot == null || !plan.trays.length },
             "External spool"))));
       const missing = plan.bodies.filter((b) => b.recommended_slot == null)
