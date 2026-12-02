@@ -1422,7 +1422,8 @@ def record_stand_down(check_id: str, row,
                           f"when {backed} backs it, until you agree "
                           "with one"}
     if check_id in STAND_DOWN_SILENT:
-        if wrong < SILENT_MIN_WRONG or row.get("last") != "wrong":
+        if (wrong < SILENT_MIN_WRONG or row.get("last") != "wrong"
+                or rule_record.lifted(row)):
             return None
         reason = (f"you marked {wrong} of this rule's {total} reports "
                   "wrong, the latest among them, so brAIn has stopped "
