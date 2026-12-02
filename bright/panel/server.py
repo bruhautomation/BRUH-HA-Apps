@@ -59,6 +59,7 @@ if str(HERE) not in sys.path:
 
 import atomic_write  # noqa: E402
 import ha_client  # noqa: E402
+import ha_ws  # noqa: E402
 import media_source  # noqa: E402
 import jobs  # noqa: E402
 import panel_port  # noqa: E402
@@ -780,6 +781,62 @@ async def h_map_upsert(request: web.Request) -> web.Response:
     except ValueError as exc:
         return web.json_response({"error": str(exc)}, status=400)
     return web.json_response({"fixture": fixture})
+
+
+async def h_map_areas(request: web.Request) -> web.Response:
+    """The room Home Assistant already has for each light on the map.
+
+    The zone suggestion reads names, and a house whose lights are all
+    called "Light 7" has said nothing there. Home Assistant's own areas
+    are where such a house put the answer (a bulb's device sits in an
+    area; a switch light's entity or device does), so the panel asks for
+    them over the connection it already uses for media. Best effort: with
+    no answer (not under the Supervisor, or no admin rights) this is an
+    empty map and the suggestion falls back to the names.
+
+    Answers `{"areas": {fixture id: area name}}` for lights that have one.
+    """
+    areas, devices, entities = await asyncio.gather(
+        ha_ws.command({"type": "config/area_registry/list"}),
+        ha_ws.command({"type": "config/device_registry/list"}),
+        ha_ws.command({"type": "config/entity_registry/list"}))
+    if any("error" in r for r in (areas, devices, entities)):
+        return web.json_response({"areas": {}})
+    return web.json_response({"areas": _fixture_areas(
+        light_map.load()["fixtures"], areas.get("result") or [],
+        devices.get("result") or [], entities.get("result") or [])})
+
+
+def _fixture_areas(fixtures: list[dict], areas: list, devices: list,
+                   entities: list) -> dict[str, str]:
+    """Map each fixture id to its Home Assistant area name, where it has one."""
+    names = {a.get("area_id"): str(a.get("name") or "").strip() for a in areas}
+    by_serial: dict[str, str] = {}
+    device_area: dict[str, str] = {}
+    for device in devices:
+        area = names.get(device.get("area_id")) or ""
+        if not area:
+            continue
+        device_area[device.get("id")] = area
+        for kind, value in (list(device.get("connections") or [])
+                            + list(device.get("identifiers") or [])):
+            serial = re.sub(r"[^0-9a-f]", "", str(value).lower())
+            if len(serial) == 12:
+                by_serial[serial] = area
+    by_entity = {}
+    for entity in entities:
+        area = (names.get(entity.get("area_id"))
+                or device_area.get(entity.get("device_id")) or "")
+        if area:
+            by_entity[entity.get("entity_id")] = area
+    out = {}
+    for fixture in fixtures:
+        area = (by_serial.get(str(fixture.get("serial") or "").lower())
+                if fixture.get("kind") == "lifx"
+                else by_entity.get(fixture.get("entity_id")))
+        if area:
+            out[fixture["id"]] = area
+    return out
 
 
 async def h_map_remove(request: web.Request) -> web.Response:
@@ -3129,6 +3186,7 @@ def build_app() -> web.Application:
     app.router.add_delete("/api/map/fixture/{fixture_id}", h_map_remove)
     app.router.add_post("/api/map/import-lifx", h_map_import_lifx)
     app.router.add_get("/api/map/candidates", h_map_candidates)
+    app.router.add_get("/api/map/areas", h_map_areas)
     app.router.add_post("/api/map/add-lifx", h_map_add_lifx)
     # Effects — the builder, the preview, the presets
     app.router.add_get("/api/effects/catalog", h_effects_catalog)

@@ -17,8 +17,8 @@
     <span class="brand-name">BRight</span>
     <span class="brand-sub">light show director</span>
   </div>
-  <div class="tabs-wrap">
-  <button type="button" class="tabs-more start" id="tabsBack" aria-label="Earlier tabs" hidden>‹</button>
+  <div class="tabs-wrap" id="tabsWrap">
+  <button type="button" class="tabs-more start" id="tabsBack" aria-label="Earlier tabs" disabled>‹</button>
   <nav class="tabs" id="tabs">
     <button class="tab active" data-tab="lab">Lab</button>
     <button class="tab" data-tab="map">Light Map</button>
@@ -29,7 +29,7 @@
     <button class="tab" data-tab="calibrate">Calibrate</button>
     <button class="tab" data-tab="party">Party</button>
   </nav>
-  <button type="button" class="tabs-more end" id="tabsOn" aria-label="More tabs" hidden>›</button>
+  <button type="button" class="tabs-more end" id="tabsOn" aria-label="More tabs" disabled>›</button>
   </div>
  </div>
 </header>
@@ -122,6 +122,12 @@
     <p class="muted tab-intro">Place each light and give it a role — the
       director choreographs from this map.</p>
 
+    <!-- Zones from Home Assistant's rooms and the lights' names, offered
+         first because lights with no zone are the one thing no effect can
+         work around, and never applied until somebody accepts them
+         (`suggestZones` in app.js). -->
+    <div id="mapSuggest" class="map-suggest card" hidden></div>
+
     <div class="card">
       <div class="card-head">
         <h3>The room</h3>
@@ -178,9 +184,6 @@
         <p id="mapMissingText" class="small"></p>
         <button id="btnImportLifx" class="btn primary small" type="button">Add all to the map</button>
       </div>
-      <!-- Zones read off the lights' names, offered and never applied until
-           somebody accepts them (`suggestZones` in app.js). -->
-      <div id="mapSuggest" class="map-suggest" hidden></div>
       <input type="search" id="mapSearch" class="map-search" hidden
              placeholder="Find a light or zone" aria-label="Find a light or zone">
       <div id="mapList" class="list"></div>
@@ -198,7 +201,7 @@
         room, unsaved — look at it, then keep it or change it.</p>
       <textarea id="fxAsk" class="fx-ask" maxlength="200" rows="2"
                 aria-label="Describe the effect"
-                placeholder="bounce a warm pulse between the two window lamps"></textarea>
+                placeholder="e.g. bounce a warm pulse between two lamps"></textarea>
       <div class="demo-controls">
         <button id="btnFxAsk" class="btn primary">Write it</button>
         <button id="btnFxInvent" class="btn small"
@@ -215,29 +218,56 @@
         <select id="fxType"></select>
       </div>
       <p id="fxBlurb" class="muted small"></p>
-      <div class="demo-controls form-grid">
-        <label>Name <input type="text" id="fxName" maxlength="48"
-                           placeholder="peak chase"></label>
-        <label>BPM <input type="number" id="fxBpm" value="120" min="30"
-                          max="300"></label>
-        <label>Seconds <input type="number" id="fxSeconds" value="12" min="2"
-                              max="60"></label>
-        <label>Travels
-          <select id="fxOrder"></select>
+      <!-- The detail behind the effect, folded: the sentence above writes
+           it, this is for changing a number afterwards. -->
+      <details class="info-toggle" id="fxAdjust">
+        <summary>Adjust</summary>
+        <div class="demo-controls form-grid">
+          <label>Name <input type="text" id="fxName" maxlength="48"
+                             placeholder="name this effect"></label>
+          <label>BPM <input type="number" id="fxBpm" value="120" min="30"
+                            max="300"></label>
+          <label>Seconds <input type="number" id="fxSeconds" value="12" min="2"
+                                max="60"></label>
+          <label>Travels
+            <select id="fxOrder"></select>
+          </label>
+          <label>Locked to
+            <select id="fxAlign"></select>
+          </label>
+          <label>Palette
+            <select id="fxPalette"></select>
+          </label>
+        </div>
+        <div id="fxParams" class="fx-params"></div>
+        <label class="fx-flag">
+          <input type="checkbox" id="fxRespectRoles" checked>
+          Keep role manners (candles stay calm, nothing exceeds its role's
+          ceiling)
         </label>
-        <label>Locked to
-          <select id="fxAlign"></select>
-        </label>
-        <label>Palette
-          <select id="fxPalette"></select>
-        </label>
+      </details>
+    </div>
+
+    <div class="card">
+      <div class="card-head">
+        <h3>Preview</h3>
+        <span>
+          <button id="btnFxPreview" class="btn primary">Preview</button>
+          <button id="btnFxPlay" class="btn small">▶ Play</button>
+          <button id="btnFxLive" class="btn">Run it on the lights</button>
+        </span>
       </div>
-      <div id="fxParams" class="fx-params"></div>
-      <label class="fx-flag">
-        <input type="checkbox" id="fxRespectRoles" checked>
-        Keep role manners (candles stay calm, nothing exceeds its role's
-        ceiling)
-      </label>
+      <div class="demo-controls fx-keep">
+        <input type="text" id="fxPresetName" maxlength="48"
+               placeholder="Name to keep it under" aria-label="Name to keep this effect under">
+        <button id="btnFxSave" class="btn primary">Keep</button>
+      </div>
+      <div id="fxFloor" class="map-floor preview-floor"></div>
+      <canvas id="fxTimeline" class="fx-timeline" height="120"></canvas>
+      <input type="range" id="fxScrub" min="0" max="100" value="0"
+             class="fx-scrub">
+      <div id="fxCost" class="cal-status"></div>
+      <div id="fxStatus" class="cal-status"></div>
     </div>
 
     <div class="card">
@@ -258,29 +288,7 @@
 
     <div class="card">
       <div class="card-head">
-        <h3>Preview</h3>
-        <span>
-          <button id="btnFxPreview" class="btn primary">Preview</button>
-          <button id="btnFxPlay" class="btn small">▶ Play</button>
-          <button id="btnFxLive" class="btn">Run it on the lights</button>
-        </span>
-      </div>
-      <div id="fxFloor" class="map-floor preview-floor"></div>
-      <canvas id="fxTimeline" class="fx-timeline" height="120"></canvas>
-      <input type="range" id="fxScrub" min="0" max="100" value="0"
-             class="fx-scrub">
-      <div id="fxCost" class="cal-status"></div>
-      <div id="fxStatus" class="cal-status"></div>
-    </div>
-
-    <div class="card">
-      <div class="card-head">
         <h3>Saved effects</h3>
-        <span>
-          <input type="text" id="fxPresetName" maxlength="48"
-                 placeholder="name it">
-          <button id="btnFxSave" class="btn primary small">Save this effect</button>
-        </span>
       </div>
       <p class="muted small">A saved effect keeps its lights as well as its
         settings — "kitchen chase" is the chase <em>and</em> the three lights

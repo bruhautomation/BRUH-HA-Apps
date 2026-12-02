@@ -749,6 +749,23 @@ def scan_all(folders) -> list[dict]:
     return tracks
 
 
+MAX_PROGRESSION = 400
+
+
+def _progression(analysis: dict) -> str:
+    """The chord names in order, space-joined, a repeat folded into one.
+
+    A clip is a stretch cut out of a recording, so its chords are a
+    stretch of the full song's chords; the panel compares the two strings.
+    """
+    names: list[str] = []
+    for chord in ((analysis.get("music") or {}).get("chords")) or []:
+        name = str((chord or {}).get("name") or "").replace(" ", "")
+        if name and (not names or names[-1] != name):
+            names.append(name)
+    return " ".join(names[:MAX_PROGRESSION])
+
+
 def scan(folder: Path, cache: "_HashCache | None" = None) -> list[dict]:
     """Every audio file under `folder`, with its hash and analysis state."""
     tracks = []
@@ -799,6 +816,11 @@ def scan(folder: Path, cache: "_HashCache | None" = None) -> list[dict]:
                 "notes": len(((analysis.get("music") or {})
                               .get("notes")) or []),
                 "lyrics": bool((analysis.get("lyrics") or {}).get("synced")),
+                # What the music IS, for telling a clip cut from a song
+                # from another song at the same tempo: the key and the
+                # chord run, as heard (consecutive repeats folded).
+                "key": str(((analysis.get("music") or {}).get("key")) or ""),
+                "progression": _progression(analysis),
             }
             # The file's own tags, when it has any: a title tag that is not
             # simply the file name is what the song is called, and the
