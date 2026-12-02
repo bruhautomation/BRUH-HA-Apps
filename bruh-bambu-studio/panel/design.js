@@ -537,11 +537,14 @@ function colourName(colour) {
   return l > 0.65 ? "pink" : "purple";
 }
 
-// A tray's label: the filament's own name when it has one, else colour + type.
+// A tray's label: the filament's own name ("PLA Basic" names a product line,
+// not a colour) with the colour word beside it unless the name already says
+// one; without a name, colour + type.
+const COLOUR_WORDS = /\b(black|white|grey|gray|silver|red|orange|yellow|green|blue|cyan|purple|pink|brown|beige|gold)\b/i;
 function trayWords(t) {
   const own = t.name && t.name !== t.type ? t.name : "";
-  if (own) return own;
   const named = t.colour ? colourName(t.colour).replace(/^./, (c) => c.toUpperCase()) : "";
+  if (own) return named && !COLOUR_WORDS.test(own) ? `${own} · ${named}` : own;
   return [named, t.type].filter(Boolean).join(" ");
 }
 
