@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.2.8
+
+### Fixed
+
+- Target temperature and Cook time can be set while the appliance is offline, ready for the next cook (they only store the setting and send nothing); they stay unavailable only while a cook is open and the appliance cannot be reached (1560).
+- The seafood presets' safety note no longer talks about raw-safe fish for shrimp: it says to use very fresh or previously frozen seafood, in every language (1561).
+
 ## 0.2.7
 
 ### Changed
