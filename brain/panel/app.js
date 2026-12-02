@@ -3495,23 +3495,12 @@ function renderModelField(data) {
 
 // "How hard brAIn thinks" shifts the tiers each job runs on, and a model
 // chosen above replaces the tiers for every run — so with one chosen the
-// select changes nothing. It used to look exactly as live as when it
-// mattered; now it is disabled and its line says why. The saved value is
-// kept, so choosing the automatic model again brings it back as it was.
-const THINKING_NOTE = "Every run is tiered by its job (Haiku looks, Sonnet thinks, "
-  + "Opus acts); this shifts the tiers.";
-
+// group changes nothing, and it is hidden rather than shown greyed out
+// (#1599). The saved value is kept, so choosing the automatic model again
+// brings it back as it was.
 function syncThinking(model) {
-  const sel = $("#setThinking");
-  const note = $("#setThinkingNote");
-  const fixed = Boolean(model) && model !== CUSTOM_MODEL;
-  if (sel) { sel.disabled = fixed; paintChoices("setThinking"); }
-  if (note) {
-    note.textContent = fixed
-      ? "Not used while a model is chosen above: every run uses that model. "
-        + "Pick CLI default to use the tiers."
-      : THINKING_NOTE;
-  }
+  const group = $("#setThinkingGroup");
+  if (group) group.hidden = Boolean(model) && model !== CUSTOM_MODEL;
 }
 
 function renderSettingsForm(data) {
@@ -3825,8 +3814,10 @@ function renderSetSummaries(data) {
       : st.dangerously_skip_permissions === true
         ? "Acts without asking" : "Asks before it acts",
       st.yolo_mode === true || st.dangerously_skip_permissions === true);
-    const policy = String(st.notify_policy || "").trim();
-    setSummary("setSumNotify", (policy ? `“${policy}”` : "Urgent alerts only")
+    const floor = NOTIFY_FLOOR_WORDS[st.notify_level || st.notify_min_severity]
+      || NOTIFY_FLOOR_WORDS.critical;
+    setSummary("setSumNotify", floor.charAt(0).toUpperCase() + floor.slice(1)
+      + (String(st.notify_policy || "").trim() ? " · your note" : "")
       + (st.speak_first === true ? " · said aloud" : ""));
     if (typeof d.personality_summary === "string") {
       setSummary("setSumPersonality", d.personality_summary);
@@ -18450,13 +18441,54 @@ const HOUSE_MODE_WORDS = {
 // is not overwritten while it has focus: `refreshOpenSettings` already
 // skips a dialog with focus inside it, and a save re-renders only after
 // the change that triggered it has landed.
-// The severity floor the house set, in words: what reaches a phone.
+// The severity floor, in words: what reaches a phone. The four are the
+// levels the page offers, one for each severity brAIn files at (#1598).
 const NOTIFY_FLOOR_WORDS = {
   critical: "urgent alerts only",
   serious: "serious problems and urgent alerts",
   warning: "warnings, serious problems and urgent alerts",
   info: "every finding",
 };
+const NOTIFY_LEVELS = [
+  ["critical", "Urgent only", "Leaks, smoke, a freezing pipe: what cannot wait."],
+  ["serious", "Serious problems too", "Also what is badly wrong but can wait a little."],
+  ["warning", "Warnings too", "Also smaller problems worth knowing about."],
+  ["info", "Everything", "Every finding brAIn files, even what needs nothing from you."],
+];
+
+function paintNotifyLevels(settings) {
+  const host = $("#setNotifyLevel");
+  if (!host) return;
+  const level = settings.notify_level || settings.notify_min_severity || "critical";
+  host.textContent = "";
+  NOTIFY_LEVELS.forEach(([id, name, about]) => {
+    const row = el("label", "choice");
+    const input = el("input");
+    input.type = "radio";
+    input.name = "choice-notify-level";
+    input.checked = id === level;
+    input.addEventListener("change", () => {
+      if (!input.checked) return;
+      saveSettings({ notify_level: id }, `Saved — ${NOTIFY_FLOOR_WORDS[id]} will notify you`);
+    });
+    row.appendChild(input);
+    row.appendChild(el("span", "choicetext", `${name} — ${about}`));
+    host.appendChild(row);
+  });
+}
+
+// The rule as it stands, in plain words: the level, then what is added to it.
+function notifyRuleWords(settings) {
+  const level = settings.notify_level || settings.notify_min_severity;
+  const policy = String(settings.notify_policy || "").trim();
+  const extra = Array.isArray(settings.notify_policy_learned)
+    ? settings.notify_policy_learned.length : 0;
+  let said = `brAIn notifies you about ${NOTIFY_FLOOR_WORDS[level] || NOTIFY_FLOOR_WORDS.critical}.`;
+  if (policy) said += ` It also follows your note, \u201c${policy}\u201d.`;
+  if (extra) said += ` ${extra === 1 ? "1 line" : `${extra} lines`} added from your answers also apply.`;
+  if (settings.speak_first === true) said += " Urgent problems are also said aloud.";
+  return said;
+}
 
 function renderNotifyPolicy(settings) {
   // Speaking first is strictly opt-in, so only an explicit true ticks it:
@@ -18466,19 +18498,9 @@ function renderNotifyPolicy(settings) {
   const box = $("#setNotifyPolicy");
   if (!box) return;
   if (document.activeElement !== box) box.value = settings.notify_policy || "";
-  // The rule as it stands, in words, before the box that changes it.
+  paintNotifyLevels(settings);
   const now = $("#setNotifyNow");
-  if (now) {
-    const policy = String(settings.notify_policy || "").trim();
-    const extra = Array.isArray(settings.notify_policy_learned)
-      ? settings.notify_policy_learned.length : 0;
-    let said = policy
-      ? `Right now: brAIn follows your sentence, \u201c${policy}\u201d.`
-      : `Right now: ${NOTIFY_FLOOR_WORDS[settings.notify_min_severity] || NOTIFY_FLOOR_WORDS.critical}.`;
-    if (extra) said += ` ${extra === 1 ? "1 line" : `${extra} lines`} added from your answers also apply.`;
-    if (settings.speak_first === true) said += " Urgent problems are also said aloud.";
-    now.textContent = said;
-  }
+  if (now) now.textContent = notifyRuleWords(settings);
   const list = $("#setNotifyLearned");
   const learned = Array.isArray(settings.notify_policy_learned)
     ? settings.notify_policy_learned : [];
