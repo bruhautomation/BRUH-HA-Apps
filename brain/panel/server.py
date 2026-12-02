@@ -1789,6 +1789,11 @@ def _findings_notify_target() -> tuple[str, str]:
                                      "")).strip().lower()
     if severity not in findings_store.SEVERITIES:
         severity = notify_router.DEFAULT_MIN_SEVERITY
+    # What somebody pressed on ⚙ › Notifications is the newest word on how
+    # much should ring a phone, so it is read before the option (#1598).
+    chosen = str(settings_store.load().get("notify_level") or "")
+    if chosen in findings_store.SEVERITIES:
+        severity = chosen
     return service, severity
 
 
@@ -5732,6 +5737,14 @@ def _score_words(row: dict, muted: bool) -> dict:
         # brAIn's own reports (#1477): the same arithmetic `triage.gate`
         # reads.
         row["held_back"] = rule_record.held_words(row)
+    # The household's say over the hold (1577): Let it report on a held
+    # rule, and the line that says a lifted one is reporting at their word.
+    row["can_lift"] = bool(row.get("held_back")) and rule_record.quietable(
+        source) and not muted
+    if rule_record.lifted(row) and not muted:
+        row["lifted_words"] = ("You let this rule report again. Marking "
+                               "another of its reports wrong holds it back "
+                               "again.")
     return row
 
 
@@ -5895,12 +5908,27 @@ async def _end_mute_offer(finding: dict, spec: dict,
 async def _end_self_care(finding: dict, spec: dict,
                          note: str) -> tuple[dict, str]:
     """Yes takes the out-of-date line out of brAIn's instructions
-    (`self_care.correct`); No leaves it. No memory line either way."""
+    (`self_care.correct`), or stores the voice the household chose and
+    changes the lines naming the old one (1534); No leaves it. No memory
+    line either way."""
+    said = ""
+    voice = str((finding.get("self_edit") or {}).get("voice") or "")
     if spec.get("label") == "accepted":
         try:
             done = await asyncio.to_thread(self_care.correct, finding)
             log.info("self-care: %s an instruction line",
                      "took out" if done else "found no longer")
+            if voice:
+                # What the chat and the terminal read, rewritten now, and
+                # the owner told in one line what changed.
+                await asyncio.to_thread(_write_terminal_prompt)
+                _refresh_claude_md()
+                now_voice = personality.identity().get("voice") or ""
+                if now_voice.lower() == voice.lower():
+                    said = (f"Done — {personality.assistant_name()} speaks "
+                            f"with {voice} now, in the chat and the "
+                            "terminal too")
+                    await asyncio.to_thread(_voice_mismatch_closed)
         except (OSError, ValueError) as exc:
             log.warning("could not correct brAIn's instructions: %s", exc)
 
@@ -5908,7 +5936,84 @@ async def _end_self_care(finding: dict, spec: dict,
         findings_store.settle_and_clear(finding["ts"], spec["kind"], note=note)
         return _findings_payload()
 
-    return await asyncio.to_thread(settle), ""
+    payload = await asyncio.to_thread(settle)
+    if said:
+        payload["said"] = said
+    return payload, ""
+
+
+def _voice_in_memory() -> str:
+    """The voice brAIn's memory says the household chose, or "": the newest
+    remembered fact that says so outright (`personality.voice_named`, the
+    reader growth notes already go through), else memory.md when every
+    line there that says so names the same one. Never raises."""
+    try:
+        rows = sorted((r for r in facts_store._load()
+                       if not str(r.get("predicate") or "").startswith(
+                           facts_store.EXCEPTION_PREFIX)),
+                      key=lambda r: float(r.get("ts") or 0), reverse=True)
+        for row in rows:
+            said = personality.voice_named(row.get("text"))
+            if said:
+                return said
+        named = {personality.voice_named(line)
+                 for line in _read_shared_memory().splitlines()} - {""}
+        return named.pop() if len(named) == 1 else ""
+    except Exception as exc:  # noqa: BLE001 — unread asks nothing
+        log.debug("could not read memory for brAIn's voice: %s", exc)
+        return ""
+
+
+def _voice_choice_pass() -> int:
+    """brAIn's memory records the household choosing a voice while the
+    stored voice is another (1534): ask ONE question whose Yes makes it the
+    voice (`self_care.choice_question`). A No is the settled ledger's, and
+    the same question is not asked again. Once the stored voice is the
+    chosen one and no file names a replaced voice, a row about brAIn's
+    voice is over and closes by itself. How many questions were filed."""
+    who = personality.identity()
+    stored = str(who.get("voice") or "")
+    chosen = _voice_in_memory()
+    if not personality.enabled() or not chosen:
+        return 0
+    if stored.lower() == chosen.lower():
+        _voice_mismatch_closed()
+        return 0
+    try:
+        return 1 if findings_store.add_case(
+            self_care.choice_question(chosen, stored)) else 0
+    except Exception as exc:  # noqa: BLE001
+        log.debug("could not ask about brAIn's voice: %s", exc)
+        return 0
+
+
+def _voice_mismatch_closed() -> int:
+    """Close the rows about brAIn's voice once nothing disagrees with the
+    stored one: the voice is stored and no line of brAIn's own files names
+    a voice it replaced (`self_care.voice_conflicts`). A model's row whose
+    words are about brAIn's voice (`house_words.about_self` and its voice
+    sentence) leaves the list as a resolved row does (no ledger, no memory
+    line), with a line on the decision trail. How many closed."""
+    voice = str(personality.identity().get("voice") or "")
+    if not voice or self_care.voice_conflicts(voice):
+        return 0
+    closed = 0
+    for row in findings_store.list_all():
+        source = str(row.get("source") or "")
+        if (row.get("status") not in ("open", "held", "triaging", "needs_you")
+                or not findings_store._model_written(source)):
+            continue
+        words = " ".join(str(row.get(k) or "") for k in ("text", "claim"))
+        if not (house_words.about_self(words)
+                and house_words._VOICE_SENTENCE.search(words)):
+            continue
+        if findings_store.remove(int(row.get("ts") or 0)):
+            closed += 1
+            decision_trail.note(
+                "explained", "", f"brAIn speaks with {voice} now, as the "
+                "household chose, so this was over", check=source,
+                source=source, text=str(row.get("text") or ""))
+    return closed
 
 
 def _mute_offer_undo(entry: dict) -> None:
@@ -15690,6 +15795,10 @@ async def _resident_apply(batch: list[dict], verdicts: dict[int, dict],
     # Filed rows the look gave `watch` and no floor keeps shown: held if
     # their investigation is parked or comes back empty (#1420).
     watch_rows: set[int] = set()
+    # Filed rows from a rule nobody here has ever agreed with (1577): held
+    # with their record unless their investigation rewrites them on a
+    # measurement. {ts: the row's record}.
+    record_gated: dict[int, str] = {}
     for i, signal in enumerate(batch, 1):
         answer = verdicts.get(i) or {"verdict": "watch",
                                      "why": resident.SKIPPED,
@@ -15760,6 +15869,9 @@ async def _resident_apply(batch: list[dict], verdicts: dict[int, dict],
             # the investigation rewrites it, sets it aside, or could not
             # run — `_settle_looked_into` shows it then, exactly as before.
             looked_into[ts] = card_why
+            if (signal.get("record_hold")
+                    and await asyncio.to_thread(_unconfirmed_record, signal)):
+                record_gated[ts] = str(signal["record_hold"])
             to_investigate.append((signal, why, ts))
             continue
         if ts:
@@ -15828,7 +15940,8 @@ async def _resident_apply(batch: list[dict], verdicts: dict[int, dict],
         investigated = await _resident_investigations(
             to_investigate, now, settings, thinking)
         settled = await _settle_looked_into(looked_into, run_id, now,
-                                            hold=watch_rows)
+                                            hold=watch_rows,
+                                            by_record=record_gated)
     finally:
         RESIDENT_LOOKED_INTO.difference_update(looked_into)
     held_first = len(moved) - len(shown)
@@ -15849,7 +15962,8 @@ async def _resident_apply(batch: list[dict], verdicts: dict[int, dict],
 
 async def _settle_looked_into(looked_into: dict[int, str], run_id: str,
                               now: float, *,
-                              hold: set[int] | None = None) -> dict:
+                              hold: set[int] | None = None,
+                              by_record: dict[int, str] | None = None) -> dict:
     """Show what an investigation was sent to answer, once it has answered.
 
     Three endings, read off the store rather than off the investigation's
@@ -15882,7 +15996,11 @@ async def _settle_looked_into(looked_into: dict[int, str], run_id: str,
     # on the decision trail — rather than shown arguing against itself
     # (#1420). The store's not-news slot keeps a lock, an alarm, a leak or
     # smoke sensor, a security check or a critical row shown (`record_triage`).
-    waiting = {ts: (("held", "", True) if ts in (hold or ()) else
+    # A row from a rule nobody here has agreed with whose investigation
+    # wrote nothing is held with that record, as silence holds it (1577):
+    # the look keeping it was no fresh evidence (`rule_record.unconfirmed`).
+    waiting = {ts: (("held", (by_record or {})[ts]) if ts in (by_record or {})
+                    else ("held", "", True) if ts in (hold or ()) else
                     ("elevated", why))
                for ts, why in looked_into.items()
                if statuses.get(ts) == "triaging"}
@@ -16344,6 +16462,26 @@ async def _resident_investigate(signal: dict, now: float, thinking: str,
         case["entity_id"] = subject
 
     if refining is not None:
+        # A row from a rule nobody here has ever agreed with is shown only on
+        # a measurement its investigation read (1577); otherwise it is held
+        # with that record, in History, and the trail says so.
+        gate = await asyncio.to_thread(
+            _record_gate, signal, {run_id, case_run})
+        if gate:
+            held = await asyncio.to_thread(findings_store.hold_after_look,
+                                           refines, gate, case_run, now,
+                                           by_record=True)
+            if held:
+                await asyncio.to_thread(decision_trail.note_many, [{
+                    "kind": "record",
+                    "subject": str(refining.get("entity_id") or ""),
+                    "check": str(refining.get("source") or "")
+                    .removeprefix("check:"),
+                    "reason": gate,
+                    "text": str(refining.get("text") or "")}], now)
+            await _outcome(signal, "held" if held else "moved_on", case_run,
+                           now, why, refines, row=held, case=case, said=gate)
+            return False
         row = await asyncio.to_thread(findings_store.refine, refines, case,
                                       case_run, now)
         if row is None:
@@ -16412,6 +16550,51 @@ def _resident_answered_wrong(signal: dict, now: float) -> bool:
                    + ", so brAIn did not look into it again."),
         "text": str(signal.get("text") or "")}], now)
     return True
+
+
+def _unconfirmed_record(signal: dict) -> dict | None:
+    """The scorecard row of the rule a filed row's signal came from, when
+    that rule is held and nobody here has ever agreed with it
+    (`rule_record.unconfirmed`, 1577), else None. Never a signal the
+    never-ignore floors keep (safety, protected, hot) nor a row the
+    not-news floor keeps. Never raises."""
+    try:
+        if resident.never_ignore(signal)[0]:
+            return None
+        ts = int(signal.get("finding_ts") or 0)
+        row = findings_store.get(ts) if ts else None
+        if (not row or rule_record.never_held(row)
+                or findings_store.not_news_floor(row)):
+            # A lock, an alarm, a leak or smoke sensor, a security check,
+            # high stakes, critical or protected: shown as the look said.
+            return None
+        source = str(row.get("source") or "")
+        record = next((r for r in findings_store.scorecard()
+                       if r.get("source") == source), None)
+        return record if rule_record.unconfirmed(record) else None
+    except Exception as exc:  # noqa: BLE001 — unread holds nothing back
+        log.debug("could not read a rule's record: %s", exc)
+        return None
+
+
+def _record_gate(signal: dict, run_ids) -> str:
+    """Why a refined row is held rather than shown, or "" (1577): its rule
+    is unconfirmed here (`_unconfirmed_record`) and the investigation read
+    no measurement (`resident.read_a_measurement` over its tool calls; one
+    that cannot be read showed none)."""
+    if not signal.get("record_hold"):
+        return ""
+    record = _unconfirmed_record(signal)
+    if record is None:
+        return ""
+    try:
+        for rid in sorted(r for r in run_ids or () if r):
+            reads = conversations.tool_reads(engine.CLAUDE_HOME, rid)
+            if reads and resident.read_a_measurement(reads.get("tools")):
+                return ""
+    except Exception as exc:  # noqa: BLE001 — an unread run showed nothing
+        log.debug("could not read an investigation's tools: %s", exc)
+    return rule_record.unconfirmed_reason(record)
 
 
 def _resident_stand_down(signal: dict, case: dict, run_ids, now: float) -> str:
@@ -18287,6 +18470,10 @@ async def _checks_loop() -> None:
             if time.time() - schedule_store.get(MUTE_OFFER_KEY) >= MUTE_OFFER_EVERY_S:
                 schedule_store.set(MUTE_OFFER_KEY, time.time())
                 await _mute_offer_pass(time.time())
+                # A voice the household chose, found in memory while
+                # brAIn's stored voice is another (1534): free, the same
+                # stamp.
+                await asyncio.to_thread(_voice_choice_pass)
             # The development loop, when somebody switched it on: it decides
             # for itself whether an hour has passed (`_devloop_tick`).
             await _devloop_tick()
@@ -26113,6 +26300,42 @@ async def h_findings_unmute(request: web.Request) -> web.Response:
     return web.json_response(await asyncio.to_thread(apply))
 
 
+async def h_findings_hold(request: web.Request) -> web.Response:
+    """POST {source, held}: the household's say over a rule held by its own
+    record (1577). ``held: false`` is "Let it report": the hold lifts at
+    the rule's Wrong count now, and the next Wrong holds it again
+    (`rule_record.lifted`); ``held: true`` takes that back. Only a rule
+    brAIn may quiet at all (`rule_record.quietable`); nothing is muted,
+    settled or brought back by it."""
+    body = await _json_body(request)
+    source = _source_of(body)
+    if not rule_record.quietable(source):
+        raise web.HTTPConflict(text="brAIn never holds that one back")
+    held = (body or {}).get("held")
+    if not isinstance(held, bool):
+        raise web.HTTPBadRequest(text="say whether to hold it, as {held: "
+                                      "true} or {held: false}")
+
+    def apply() -> dict:
+        lifted = dict(settings_store.holds_lifted())
+        if held:
+            lifted.pop(source, None)
+        else:
+            row = next((r for r in findings_store.scorecard()
+                        if r.get("source") == source), None)
+            lifted[source] = int((row or {}).get("wrong") or 0)
+        settings_store.save({"holds_lifted": lifted})
+        return {"ok": True, **_findings_payload()}
+    try:
+        payload = await asyncio.to_thread(apply)
+    except ValueError as exc:
+        raise web.HTTPBadRequest(text=str(exc)) from None
+    log.info("%s the record hold on %s at the owner's press",
+             "put back" if held else "lifted",
+             source.replace("\r", "").replace("\n", ""))
+    return web.json_response(payload)
+
+
 async def h_finding_advice(request: web.Request) -> web.Response:
     """Replace what a finding says to do with what the conversation reached.
 
@@ -32350,6 +32573,7 @@ def make_app() -> web.Application:
     # only for tidiness; the path does not collide.
     app.router.add_post("/api/findings/mute", h_findings_mute)
     app.router.add_post("/api/findings/unmute", h_findings_unmute)
+    app.router.add_post("/api/findings/hold", h_findings_hold)
     # Before the {ts} pattern, which would otherwise swallow it.
     app.router.add_get("/api/proposals", h_proposals)
     app.router.add_get("/api/playbook/{ts}/rehearsal", h_playbook_rehearsal)

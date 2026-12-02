@@ -211,13 +211,16 @@ function builtinBox(cfg, type) {
   const paint = (h) => {
     el.textContent = '';
     const head = document.createElement('div');
-    head.textContent = "Home Assistant's " + (type || 'card') + ' card (drawn by Home Assistant, not in this preview)'
-      + (ids.length ? ':' : '');
+    // One short label, then a short line per entity: a long sentence above
+    // each tile made a card's items read as prose (1567).
+    head.textContent = (type || 'card') + ' · Home Assistant\u2019s own card';
+    head.style.cssText = 'font-size:12px;opacity:.7;white-space:nowrap;overflow:hidden;text-overflow:ellipsis';
     el.appendChild(head);
     ids.slice(0, 12).forEach((id) => {
       const st = h && h.states ? h.states[id] : null;
       const row = document.createElement('div');
       row.textContent = ((st && st.attributes && st.attributes.friendly_name) || id) + ' · ' + (st ? st.state : 'missing');
+      row.style.cssText = 'overflow:hidden;text-overflow:ellipsis;white-space:nowrap';
       el.appendChild(row);
     });
     if (ids.length > 12) { const more = document.createElement('div'); more.textContent = 'and ' + (ids.length - 12) + ' more'; el.appendChild(more); }

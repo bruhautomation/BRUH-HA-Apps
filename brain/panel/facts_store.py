@@ -1360,7 +1360,20 @@ def recall(query: str = "", subject: str = "", subjects=(), limit: int = 20,
 # hundred rows of a store holding two thousand, in an order nobody could
 # name. A person wants every row, searchable, in an order they chose.
 BROWSE_SORTS = ("newest", "oldest", "subject", "certain")
-BROWSE_KINDS = ("house", "area", "entity", "person", "rule", "unwatched")
+BROWSE_KINDS = ("house", "area", "entity", "person", "rule", "unwatched", "auto")
+
+# Who a person is when a fact came from them: they said it, confirmed it or
+# corrected a guess. A fact a producer keeps one of per key (`keyed`: a
+# season's totals, a server's tallies) is a summary, not something anybody
+# taught, and the browser keeps those in a group of their own (#1565).
+TAUGHT_SOURCES = frozenset({"user", "panel", "homeowner", "confirmed",
+                            "correction", "feedback"})
+
+
+def _group_of(row: dict) -> str:
+    """The browser's group for a row: ``auto`` for a producer's own
+    summary, else what the row is about."""
+    return "auto" if row.get("keyed") else _kind_of(row)
 BROWSE_MAX = 200
 
 
@@ -1481,20 +1494,26 @@ def browse(*, query: str = "", kind: str = "", source: str = "",
         return not wanted or bool(wanted & set(_subjects_of(row)))
 
     base = [r for r in live if matches_query(r) and matches_subject(r)]
+    # Producer summaries are their own group and are left out of every
+    # other view, so the first screen is what people taught or corrected.
+    def in_view(row: dict) -> bool:
+        return _group_of(row) == "auto" if kind == "auto" \
+            else _group_of(row) != "auto" and (not kind or _kind_of(row) == kind)
+
     kinds: dict[str, int] = {k: 0 for k in BROWSE_KINDS}
     sources: dict[str, int] = {}
     for row in base:
         if not source or str(row.get("source") or "") == source:
-            k = _kind_of(row)
+            k = _group_of(row)
             kinds[k] = kinds.get(k, 0) + 1
-        if not kind or _kind_of(row) == kind:
+        if in_view(row):
             src = str(row.get("source") or "")
             sources[src] = sources.get(src, 0) + 1
     subject_counts: dict[str, int] = {}
     for row in live:
         if not matches_query(row):
             continue
-        if kind and _kind_of(row) != kind:
+        if not in_view(row):
             continue
         if source and str(row.get("source") or "") != source:
             continue
@@ -1508,7 +1527,7 @@ def browse(*, query: str = "", kind: str = "", source: str = "",
                      for subj, n in subject_counts.items()]),
         key=lambda r: (-r["count"], (r["name"] or r["id"]).lower()))[:SUBJECT_FACET_MAX]
     rows = [r for r in base
-            if (not kind or _kind_of(r) == kind)
+            if in_view(r)
             and (not source or str(r.get("source") or "") == source)]
 
     def subject_key(row: dict):
@@ -1527,7 +1546,9 @@ def browse(*, query: str = "", kind: str = "", source: str = "",
     else:
         # Newest first, the house before an app's world: a game's choice pad
         # filed a moment ago is not what opening Knowledge is for (#1301).
+        # What people taught or corrected comes first (#1565).
         rows.sort(key=lambda r: (bool(app_subject(str(r.get("subject") or ""))),
+                                 str(r.get("source") or "") not in TAUGHT_SOURCES,
                                  -int(r.get("ts") or 0), str(r.get("id") or "")))
 
     offset = max(0, int(offset or 0))

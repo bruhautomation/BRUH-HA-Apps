@@ -1,5 +1,17 @@
 # Changelog
 
+## 0.2.7
+
+### Changed
+
+- Tank's Plan a mix shows each crop's season state (Needs cover, Covered, Growing, Dormant, Finished), lists crops that need cover first, and says when nothing needs cover and when the next spray window is (1544).
+
+### Fixed
+
+- The Last spray card says "20 sprays this year", and Today shows the same count in the same words (1547).
+- Weather and Today decide dark and daylight from the house's own sunrise, sunset and local time: the greeting turns to evening at sunset, a clear sky shows a moon after dark, and Today's forecast tile matches the current conditions (1546).
+- Picks in the harvest log, Today and the Home Assistant card show pounds and ounces like the season totals, not grams (1545).
+
 ## 0.2.6
 
 ### Changed

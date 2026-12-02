@@ -2,6 +2,56 @@
 
 All notable changes to **brAIn**, newest first. This project adheres to [Semantic Versioning](https://semver.org).
 
+## 5.5.58
+
+### Added
+
+- ⚙ › Notifications offers four tappable levels (urgent only, serious problems too, warnings too, everything), keeps your own sentence as an optional refinement, and states the resulting rule in plain words; a level pressed here takes precedence over the add-on's notification option until "Use the add-on's setting" clears it (1598).
+
+### Changed
+
+- Knowledge opens on what you taught or corrected; figures brAIn keeps up to date by itself sit under a "Summaries" filter, and the filters take about half the height on a phone (1565).
+- Timeline › Locks & safety folds repeated plain lock cycles into one line ("locked and unlocked 6 times"; a jam is never folded), shows every row's time in the same place, and marks a safety problem apart, first in its section (1566).
+- ⚙ › Model & usage describes the models in plain words, hides "How hard it thinks" while a model is chosen, and folds the tuning numbers under Advanced (1599).
+
+## 5.5.57
+
+### Changed
+
+- House-book questions read as plain questions labelled Question, say in one sentence why they are asked now, sit after the problems, and no longer count toward what needs you (1586).
+- To Do's add box is one row with an Add button, each item shows one line of detail, and a red tick says "Urgent" or "Matters a lot" (1597).
+
+### Fixed
+
+- A Needs you card whose text is cut on a phone shows a "More" that opens it in place, so the cause and the step can be read without Details (1563).
+- An insight card no longer repeats its title above its heading, and the line explaining how insight cards differ from the dashboard moved from above the first card to the foot of the Cards view (1596).
+- House book chips hold short names only; a longer note shows as text, and entity ids are said as words (1600).
+
+## 5.5.56
+
+### Changed
+
+- Morph no longer suggests removing, folding, demoting or reordering a group or card only because it is tapped rarely (a lock, an alarm or a status read at a glance is wanted though untapped), and a refused demotion is remembered (1584).
+- A list of doors or sensors that only repeats tiles already in the same room is not drawn outside Edit, and an "unusual for this hour" note shows once (1570).
+- Morph's card rules ask that a person without a photo gets an initial badge and that a tile's tappable header is a 40px target; the house is asked once whether brAIn should check its own cards against the new rules (1571, 1569).
+
+### Fixed
+
+- A garden or soil sensor that has read exactly 0% all day, or reads 0% with a low battery, says "Sensor offline · check the probe" instead of showing dry soil (1568).
+- The Lock chip, climate chips and steppers, Ask's suggestion chips and the reply Send button are at least 40px (44px on a phone), and the chip keeps its word whole (1572, 1569).
+- An opened equipment or door list keeps each device on one line with its state and time, shortening only the name (1567).
+
+## 5.5.55
+
+### Changed
+
+- A rule you have marked Wrong every time (three or more, never agreed with) shows a report only when a measurement backs it or it gets worse; ⚙ › Diagnostics says so beside the rule, with Let it report and Hold back again. Safety rules are never held this way (1577).
+
+### Fixed
+
+- When brAIn's memory records the household choosing a different speaking voice, brAIn asks once to switch, quoting every line it would change; Yes makes it the voice for chat and terminal speech, says so, and the mismatch finding closes by itself (1534).
+- A Minecraft command or skin change the server could not confirm says why (1591).
+
 ## 5.5.54
 
 ### Changed

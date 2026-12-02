@@ -194,7 +194,10 @@ def _action(item: dict) -> str:
 
 def _is_change(item: dict) -> bool:
     """Takes something away or moves it: the proposals a No is kept against."""
-    return _action(item) in ("move", "remove")
+    act = _action(item)
+    # A change in place argued from how often it was pressed is a demotion
+    # (shrunk, folded, trimmed) and is kept against like a removal (1584).
+    return act in ("move", "remove") or (act == "change" and item.get("ground") == "use")
 
 
 # A card that holds a control is wanted for standby whether or not anybody
@@ -547,7 +550,7 @@ def rests_on_disuse(row: dict, d: dict) -> bool:
     if not _is_change(row):
         return False
     if row.get("ground") == "use":
-        return True
+        return True  # moves, removals and in-place changes alike (1584)
     card = str(row.get("card") or "")
     if card:
         return card in set(d.get("never_used") or []) and card not in set(d.get("dead") or [])
@@ -745,6 +748,8 @@ def add_suggestions(rows: list[dict], dash: dict) -> int:
                 "status": "open", "created": time.time()}
         if row.get("action") in ACTIONS:
             item["action"] = row["action"]
+        if row.get("ground") in GROUNDS:
+            item["ground"] = row["ground"]
         if row.get("founded"):
             item["founded"] = True
         if moves:
@@ -1612,9 +1617,11 @@ def build_prompt(d: dict, dash_text: str, lessons, declined: dict,
         "Usage over the last 30 days (counts only):",
         json.dumps({k: d[k] for k in ("days_with_use", "events", "by_kind")}),
         *([(d.get("log") or {}).get("sentence")] if (d.get("log") or {}).get("sentence") else []),
-        "Never suggest moving, hiding or removing a card or section, or moving it lower, because it",
-        "was pressed rarely or never: a card is glanced at as people scroll by, and a control is",
-        "wanted for standby however rarely it is used. Never suggest removing or hiding a card that",
+        "Never suggest moving, hiding, removing, folding, shrinking or demoting a card, group or",
+        "section, or moving it lower, because it was pressed rarely or never: a card or a status",
+        "group is read at a glance without a tap, and a control (a lock, an alarm) is wanted for",
+        "standby however rarely it is used. Tap counts are not a ground for any change that takes",
+        "something away or makes it less prominent. Never suggest removing or hiding a card that",
         "holds a control (lights, a lights group, switches, locks, covers, fans, a thermostat, media,",
         "scenes), nor a group or section with one in it, even while it is unavailable. The only",
         "cards that may be removed are those listed below as gone or long unavailable; the",

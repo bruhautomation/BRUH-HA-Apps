@@ -282,7 +282,10 @@ function bayWords(roll, twin) {
   parts.push(el('span', 'rname', stock ? stock.name : 'empty'));
   if (twin && S.rolls.length > 1 && roll.side === activeSide())
     parts.push(el('span', 'rtag', 'prints text'));
-  if (roll.low) parts.push(el('span', 'rlow', `${roll.remaining} left`));
+  /* A counted roll says how many are left wherever the rolls are on
+   * screen (#1551); it turns warm when it runs low. */
+  if (roll.loaded && S.settings.track_remaining !== false && roll.remaining > 0)
+    parts.push(el('span', roll.low ? 'rlow' : 'rcount', `${roll.remaining} left`));
   return parts;
 }
 
@@ -1878,7 +1881,10 @@ function countBlock(roll, stock) {
       + 'a roll is running low. The printer itself cannot tell.');
     set.onclick = ask;
     row.append(set, el('span', 'est', 'Not counted yet'));
-    return [row];
+    /* What setting the count does, said under it (#1551): a grey "Not
+     * counted yet" beside a button did not say what counting was for. */
+    return [row, el('p', 'est hint',
+      'Tell me how many are on the roll and I\u2019ll warn you before it runs out.')];
   }
   /* The bar is a control, not a readout. The count is an estimate that
    * drifts the moment somebody prints from another machine or throws
@@ -3462,6 +3468,20 @@ function historyThumb(entry) {
   });
   return image;
 }
+/* The part of the label's words the title does not already show. The title
+ * is the label's first words cut at 80 characters, so two prints that begin
+ * the same read as one row twice; repeating those same first words on a
+ * second line, cut again, kept the one place they differ out of sight. What
+ * is shown is what follows the title (a cut word's tail, the next text box),
+ * and it wraps rather than being cut short. */
+function historyRest(words, ...shown) {
+  if (!words || shown.includes(words)) return '';
+  const head = shown.find((h) => h && words.startsWith(h));
+  if (!head) return words.length > 160 ? `${words.slice(0, 159)}\u2026` : words;
+  const rest = words.slice(head.length).replace(/^[\s\u00b7]+/, '');
+  if (!rest) return '';
+  return `\u2026 ${rest.length > 160 ? `${rest.slice(0, 159)}\u2026` : rest}`;
+}
 /* Every text box's words, for the picture's alt text. */
 const labelWords = (label) => ((label && label.elements) || [])
   .filter((e) => e.type === 'text')
@@ -3489,8 +3509,7 @@ function renderHistory() {
     const words = labelWords(entry.label);
     const from = entry.template && entry.template !== title
       ? `${entry.template} template`
-      : (words && words !== entry.title && words !== title
-        ? (words.length > 80 ? `${words.slice(0, 79)}\u2026` : words) : '');
+      : historyRest(words, entry.title, title);
     if (from) text.append(el('span', 'from', from));
     const stock = stockById(entry.stock);
     const stockName = stock ? stock.name : entry.stock;

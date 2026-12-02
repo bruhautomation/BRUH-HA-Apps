@@ -1,4 +1,10 @@
-import { fetchWeather, getCurrentSprayRating, nextSprayOpening, rainAhead } from '@/lib/weather';
+import {
+  fetchWeather,
+  getCurrentSprayRating,
+  greetingFor,
+  nextSprayOpening,
+  rainAhead,
+} from '@/lib/weather';
 import { SPRAY_RATING, LOCATION } from '@/config/thresholds';
 import { getSprayRecordsForCrop, computeCoverage } from '@/lib/protection';
 import { buildPhiByProductGroup, computeCropPhi } from '@/lib/phi';
@@ -341,8 +347,7 @@ export default async function TodayPage() {
       hourCycle: 'h23',
     }).format(now)
   );
-  const greeting =
-    localHour < 12 ? 'Good morning' : localHour < 18 ? 'Good afternoon' : 'Good evening';
+  const greeting = greetingFor(localHour, weather?.current.isDay);
   const dateFull = new Intl.DateTimeFormat('en-US', {
     timeZone: LOCATION.timezone,
     weekday: 'long',

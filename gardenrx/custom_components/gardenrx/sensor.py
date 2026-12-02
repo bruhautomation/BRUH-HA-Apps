@@ -69,6 +69,8 @@ def _spray_attrs(d: dict) -> dict[str, Any]:
         "products": last.get("products", []),
         "crops": last.get("crops", []),
         "this_year": s.get("this_year"),
+        # "20 sprays this year", worded once in the app, as Today shows it.
+        "this_year_text": last.get("thisYearText"),
         "recent": s.get("recent", []),
         "queued": s.get("queued", []),
         "phi": (d.get("phi") or {}).get("crops", []),

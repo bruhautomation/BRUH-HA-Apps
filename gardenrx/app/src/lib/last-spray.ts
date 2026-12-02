@@ -21,7 +21,16 @@ export type LastSprayDay = {
   crops: string[];
   /** One sentence for all of that day's sprays, without the date. */
   summary: string;
+  /** Sprays logged so far this year (each spray counts once, however many crops). */
+  thisYear: number;
+  /** `thisYear` with its unit: "20 sprays this year". */
+  thisYearText: string;
 };
+
+/** "1 spray this year" / "20 sprays this year": the one wording every screen uses. */
+export function sprayYearText(n: number): string {
+  return `${n} spray${n === 1 ? '' : 's'} this year`;
+}
 
 function names(list: string[]): string {
   const uniq = [...new Set(list)];
@@ -43,6 +52,7 @@ export function lastSprayDay(input: {
     .filter((e) => typeof e.date === 'string' && e.date.slice(0, 10) <= today)
     .sort((a, b) => b.date.localeCompare(a.date) || b.id - a.id);
   if (!past.length) return null;
+  const thisYear = past.filter((e) => e.date.slice(0, 4) === today.slice(0, 4)).length;
   const date = past[0].date.slice(0, 10);
   const day = past.filter((e) => e.date.slice(0, 10) === date);
 
@@ -68,6 +78,8 @@ export function lastSprayDay(input: {
     count: day.length,
     products: [...new Set(parts.flatMap((p) => p.products))],
     crops: [...new Set(parts.flatMap((p) => p.crops))],
+    thisYear,
+    thisYearText: sprayYearText(thisYear),
     summary:
       day.length === 1
         ? parts[0].text

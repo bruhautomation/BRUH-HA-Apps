@@ -686,14 +686,14 @@ const CLIMATE_CSS = `<style>
 .cl-lab{font-size:12px;font-weight:700;letter-spacing:.09em;text-transform:uppercase;color:var(--quiet)}
 .cl-step{display:flex;align-items:center}
 .cl-val{font-family:'Bricolage Grotesque','Manrope',sans-serif;font-size:22px;font-weight:400;letter-spacing:-.02em;font-variant-numeric:tabular-nums;min-width:40px;text-align:center}
-.cl-sq{position:relative;width:26px;height:26px;border-radius:50%;border:0;padding:0;background:transparent;color:var(--quiet);display:grid;place-items:center;cursor:pointer;transition:background-color .2s ease,color .2s ease}
+.cl-sq{position:relative;width:var(--btn-h);height:var(--btn-h);border-radius:50%;border:0;padding:0;background:transparent;color:var(--quiet);display:grid;place-items:center;cursor:pointer;transition:background-color .2s ease,color .2s ease}
 .cl-sq::before{content:"";position:absolute;inset:-7px}
 .cl-val.pend{color:var(--muted)}
 .cl-sq:hover{background:var(--chip);color:var(--text)}
 .cl-ctl{margin-top:12px;padding-top:8px;border-top:1px solid var(--line);container-type:inline-size}
 .cl-in{display:flex;flex-wrap:nowrap;align-items:center;gap:6px 0;white-space:nowrap}
 .cl-seg{display:inline-flex;gap:4px}
-.cl-seg button{position:relative;border:0;margin:0;font:inherit;font-size:12px;font-weight:600;color:var(--muted);background:color-mix(in oklab,var(--text) 5%,transparent);padding:0 12px;min-height:var(--btn-h-sm);border-radius:999px;white-space:nowrap;cursor:pointer;transition:background-color .2s ease,color .2s ease}
+.cl-seg button{position:relative;border:0;margin:0;font:inherit;font-size:12px;font-weight:600;color:var(--muted);background:color-mix(in oklab,var(--text) 5%,transparent);padding:0 12px;min-height:var(--btn-h);border-radius:999px;white-space:nowrap;cursor:pointer;transition:background-color .2s ease,color .2s ease}
 .cl-seg button:hover{color:var(--text);background:color-mix(in oklab,var(--text) 10%,transparent)}
 .cl-seg button::before{content:"";position:absolute;inset:-8px -1px}
 .cl-sq:focus-visible,.cl-seg button:focus-visible{outline:2px solid var(--sky);outline-offset:2px}
@@ -868,7 +868,8 @@ function goneBox(ctx, figure, size, ic, more) {
 // that fell straight there is a dead probe, not dry soil.
 function deadProbe(ctx) {
   const st = ctx.st;
-  if (!isMoisture(st) || parseFloat(st.state) !== 0) return '';
+  if (!isMoisture(st) && !(st && ['humidity', 'moisture'].includes(st.attributes.device_class))) return '';
+  if (parseFloat(st.state) !== 0) return '';
   const now = Date.now();
   const rows = history.stats(ctx.hass, ctx.card.entity, now - 86400000, now, '5minute');
   if (!Array.isArray(rows)) return '';
@@ -1085,8 +1086,8 @@ const list = {
       const nm = (ctx.card.options && ctx.card.options.names) || {};
       const one = rows.length === 1 && rows[0];
       const head = one ? `${nm[one.e] || one.name} ${rowWord(one).toLowerCase()}` : summary;
-      const seg = (r) => `<button type="button" class="lseg" data-ctl="1" data-act="member" data-v="${esc(r.e)}" data-member="${esc(r.e)}" aria-pressed="${ctx.member === r.e}">${one ? '' : `${esc(nm[r.e] || r.name)} <span style="color:${rowTone(r)};font-weight:600">${esc(rowWord(r).toLowerCase())}</span> `}${r.st ? esc(since(r.st.last_changed).replace('since ', '')) : ''}</button>`;
-      return `<style>.lseg{all:unset;cursor:pointer;border-radius:6px;white-space:nowrap}.lseg:hover{color:var(--text)}.lseg:focus-visible{outline:2px solid var(--sky)}</style><div class="box" style="box-shadow:inset 0 0 0 1px ${openRows.length ? mix(tone, 35) : 'var(--line)'};min-height:56px;padding:8px 14px;justify-content:center"><div class="row" style="gap:12px">${icon(rows.some((r) => r.st && ['door', 'window', 'garage_door', 'opening'].includes(r.st.attributes.device_class)) ? 'door' : 'shield', { color: tone, active: !!attention.length, size: 20 })}<span class="nv" style="flex:1;min-width:0"><b style="font-size:14px;white-space:normal;color:${openRows.length ? tone : 'var(--text)'}">${esc(head)}</b><span class="small" style="display:flex;flex-wrap:wrap;gap:0 10px">${rows.slice(0, 6).map(seg).join('')}</span></span>${ctx.hint ? `<span class="hint">${esc(ctx.hint)}</span>` : ''}</div></div>`;
+      const seg = (r) => `<button type="button" class="lseg" data-ctl="1" data-act="member" data-v="${esc(r.e)}" data-member="${esc(r.e)}" aria-pressed="${ctx.member === r.e}">${one ? '' : `<span class="lsn">${esc(nm[r.e] || r.name)}</span><span style="color:${rowTone(r)};font-weight:600">${esc(rowWord(r).toLowerCase())}</span>`}${r.st ? `<span>${esc(since(r.st.last_changed).replace('since ', ''))}</span>` : ''}</button>`;
+      return `<style>.lseg{all:unset;display:inline-flex;align-items:center;gap:.3em;max-width:100%;vertical-align:bottom;cursor:pointer;border-radius:6px;white-space:nowrap}.lseg{position:relative}.lseg::before{content:"";position:absolute;inset:-14px -4px}.nv .lseg span{display:block;flex:none;-webkit-line-clamp:unset;overflow:visible}.nv .lseg .lsn{flex:0 1 auto;min-width:0;overflow:hidden;text-overflow:ellipsis}.lseg:hover{color:var(--text)}.lseg:focus-visible{outline:2px solid var(--sky)}</style><div class="box" style="box-shadow:inset 0 0 0 1px ${openRows.length ? mix(tone, 35) : 'var(--line)'};min-height:56px;padding:8px 14px;justify-content:center"><div class="row" style="gap:12px">${icon(rows.some((r) => r.st && ['door', 'window', 'garage_door', 'opening'].includes(r.st.attributes.device_class)) ? 'door' : 'shield', { color: tone, active: !!attention.length, size: 20 })}<span class="nv" style="flex:1;min-width:0"><b style="font-size:14px;white-space:normal;color:${openRows.length ? tone : 'var(--text)'}">${esc(head)}</b><span class="small" style="display:flex;flex-wrap:wrap;gap:0 10px">${rows.slice(0, 6).map(seg).join('')}</span></span>${ctx.hint ? `<span class="hint">${esc(ctx.hint)}</span>` : ''}</div></div>`;
     }
     const shown = rows;
     return `<div class="box" style="box-shadow:inset 0 0 0 1px ${openRows.length ? mix(tone, 35) : 'var(--line)'};padding:12px 12px 8px 16px"><div class="rowb">${ctx.card.name ? `<b style="font-size:14px">${esc(ctx.name)}</b>` : ''}<span class="flex1"></span>${ctx.hint ? `<span class="hint">${esc(ctx.hint)}</span>` : ''}<span style="font-size:13px;font-weight:700;color:${tone}">${esc(summary)}</span></div>
@@ -1309,6 +1310,13 @@ const lovelace = {
 };
 
 export const hollowList = (c) => !!c && c.type === 'list' && !(c.entities || []).length;
+// A list whose every sensor is already a tile of its own in the same room says the same states twice (1570): outside Edit the tiles are enough.
+export function echoedList(c, siblings) {
+  if (!c || c.type !== 'list' || !(c.entities || []).length) return false;
+  const shown = new Set();
+  (siblings || []).forEach((o) => { if (o && o !== c && o.type !== 'list') [o.entity, ...(o.entities || [])].forEach((e) => { if (typeof e === 'string') shown.add(e); }); });
+  return c.entities.every((e) => shown.has(e));
+}
 export const TYPES = { light, light_group: lightGroup, cover_group: lightGroup, fan_group: lightGroup, fan, cover, lock, switch: sw, button, vacuum, climate, sensor, readings, meter, media, camera, list, person, weather, alarm, scenes, entity, note, lovelace };
 
 // A thing that is unavailable (or missing) is not switched or slid: a tap

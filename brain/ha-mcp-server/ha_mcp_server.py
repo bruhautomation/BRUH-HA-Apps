@@ -3483,10 +3483,14 @@ def _mc_skin(value, player):
         if result.get("error"):
             return {"error": f"The server refused the skin: {result['error']}"}
         worked, line = rules.skin_answer(skin, target, result.get("reply"))
+    if worked is None and _mc_note(result):
+        # The add-on's reason it could not confirm it (1591 follow-up), so
+        # the person hears why, on either path.
+        line += " " + _mc_note(result)
     out = {"done": worked is not False, "player": target, "skin": skin,
            "server_reply": _reply(result), "said": line}
     if worked is None:
-        said = str(result.get("note") or "")[:300]
+        said = _mc_note(result)
         out["note"] = ("The server said nothing back: it may not have SkinsRestorer "
                        "(minecraft_addons list), so do not say it worked."
                        + (f" {said}" if said else ""))
@@ -3959,7 +3963,19 @@ def minecraft_command(command):
     result = _addon_call("bruh_minecraft", "rcon_command", {"command": command})
     if result.get("error"):
         return result
-    return {"command": command, "server_reply": _reply(result)}
+    out = {"command": command, "server_reply": _reply(result)}
+    note = _mc_note(result)
+    if note:
+        # BRUH Minecraft 1.20.5: why the answer is not known (SkinsRestorer
+        # stayed silent), so it is not said to have worked (1591 follow-up).
+        out["note"] = note
+    return out
+
+
+def _mc_note(result) -> str:
+    """BRUH Minecraft's own `note` beside a reply: its sentence about why an
+    outcome is not known, capped."""
+    return " ".join(str((result or {}).get("note") or "").split())[:300]
 
 
 def minecraft_server(action):

@@ -26,6 +26,7 @@ import type {
   Variety,
 } from '@/lib/database.types';
 import { buildPhiByProductGroup, computeCropPhi } from '@/lib/phi';
+import { pickAmount } from '@/lib/pick-amount';
 import { lastSprayDay } from '@/lib/last-spray';
 
 export const SUMMARY_VERSION = 1;
@@ -166,6 +167,7 @@ export function buildSummary(rows: GardenRows, now: Date, timeZone: string) {
         variety: h.variety_id != null ? (varietyById.get(h.variety_id)?.name ?? null) : null,
         weight: Number(h.weight),
         unit: h.unit,
+        amount: pickAmount(Number(h.weight), h.unit),
         lb: round(harvestLb(h, crop), 3),
         value: round(harvestValue(h, crop)),
         harvested_at: h.harvested_at,

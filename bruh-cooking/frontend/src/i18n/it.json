@@ -233,7 +233,7 @@
   "presets.delete_confirm": "Eliminare {name} per tutti?",
   "presets.update_confirm": "Sostituire le impostazioni di {name} con quelle attuali?",
   "presets.frozen": "Surgelato",
-  "presets.note.raw_safe_fish": "Usa pesce adatto al consumo crudo.",
+  "presets.note.raw_safe_fish": "Usa pesce o crostacei freschissimi o già congelati: non pastorizza.",
   "presets.disclaimer": "Le preimpostazioni sono un punto di partenza. Segui una guida di cucina affidabile e verifica che il cibo sia cotto in modo sicuro.",
   "presets.error.cook_running": "Prima interrompi la cottura: le preimpostazioni valgono per la successiva.",
   "presets.error.unknown_appliance": "Questo elettrodomestico non è più nel pannello.",

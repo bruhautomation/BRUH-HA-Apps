@@ -481,6 +481,27 @@ def edit_persona_lines(edits, path: str | None = None) -> bool:
     return True
 
 
+def set_voice(voice, path: str | None = None) -> bool:
+    """Store the voice the household chose, remembering the one it
+    replaced: the Yes on brAIn's question about a voice choice it found in
+    memory (`self_care.choice_question`, 1534). Whether it changed."""
+    import atomic_write  # noqa: PLC0415 — panel-local
+
+    voice = _one_line(voice, VOICE_MAX)
+    target = path or STORE
+    if not voice or not _voice_holds(voice) or not writable(target):
+        return False
+    with atomic_write.locked(target):
+        data = load(target)
+        if str(data.get("voice") or "").lower() == voice.lower():
+            return False
+        _set_voice(data, voice)
+        data["updated_at"] = int(time.time())
+        data["morph_import"] = False
+        _write(data, target)
+    return True
+
+
 def remove_growth(at, text, path: str | None = None) -> bool:
     """Take back one growth entry the assistant wrote itself. Returns
     whether one went. An entry the household settled is never removed
@@ -610,7 +631,7 @@ _CHANGED = r"(?:changed|switched|set|moved|updated)"
 _FROM = r"(?:\s+from\s+[^.;\n]{1,%d}?)?" % VOICE_MAX
 _VOICE_NAME = r"[“\"']?(?P<v>[^\W_][\w'’-]*(?: [\w'’-]+){0,3}?)[”\"']?"
 _NAME_ENDS = (r"(?=\s*(?:\b(?:voice|for|on|in|at|when|while|now|after|from|"
-              r"instead)\b|[.,;:!?)]|$))")
+              r"instead|as)\b|[.,;:!?()]|$))")
 _VOICE_NOTES = tuple(re.compile(p, re.I) for p in (
     # "the voice changed (from A) to B", "the voice is now B"
     r"\bvoice\s+(?:(?:has|had|was|is|got)\s+)?(?:now\s+)?(?:been\s+)?"
@@ -622,6 +643,21 @@ _VOICE_NOTES = tuple(re.compile(p, re.I) for p in (
     # "speaks with the B voice", "now uses the B voice"
     r"\b(?:speaks?|speaking|talks?|answers?|uses?|using)\s+(?:with\s+|in\s+)?"
     r"the\s+" + _VOICE_NAME + r"\s+voice\b",
+    # The household's choice of brAIn's OWN voice, said as one (1534):
+    # "chose B as brAIn's voice", "picked “B” as its voice". Only with the
+    # voice named as brAIn's (never "the voice", which may be a speaker's
+    # or a TV's: "picked the Dutch voice for the TV speaker" is not this),
+    # or the name quoted.
+    r"\b(?:chose|picked|selected|settled on|went with)\s+(?:the\s+)?"
+    + _VOICE_NAME + r"(?:\s+\([^)]{1,40}\))?\s+as\s+(?:its|my|your|"
+    r"brAIn['’]s|the assistant['’]s)\s+(?:own\s+)?(?:spoken\s+)?voice\b",
+    r"\b(?:chose|picked|selected|settled on|went with)\s+(?:the\s+)?"
+    r"[“\"](?P<v>[^\W_][\w'’-]*(?: [\w'’-]+){0,3}?)[”\"]"
+    r"(?:\s+\([^)]{1,40}\))?\s+(?:as\s+(?:its|my|your|brAIn['’]s|"
+    r"the assistant['’]s)\s+(?:spoken\s+)?)?voice\b",
+    r"\b(?:its|your|brAIn['’]s|the assistant['’]s)\s+voice\s+(?:they|we|"
+    r"the household|the family|you)\s+(?:chose|"
+    r"picked|want(?:ed)?)\s+is\s+(?:the\s+)?" + _VOICE_NAME + _NAME_ENDS,
 ))
 # Words a voice's name is not made of: what a sentence goes on with.
 _NOT_A_NAME = frozenset("""

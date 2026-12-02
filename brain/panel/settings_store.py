@@ -239,6 +239,11 @@ DEFAULTS = {
     # looking at the row that earned it, and because the scorecard that
     # argues for it lives on the same tab.
     "muted_sources": [],
+    # Rules whose hold by their own record the household lifted in
+    # ⚙ › Diagnostics ("Let it report", 1577): ``{source: the Wrong count
+    # it was lifted at}``. Another Wrong past that count holds it again
+    # (`findings_store.scorecard`'s `hold_lifted`, `rule_record.lifted`).
+    "holds_lifted": {},
     # See the module docstring. A panel setting because it is chosen while
     # looking at the reference brAIn picked and the reasons it gave.
     "thermal_outdoor": None,
@@ -315,6 +320,32 @@ def clean_sources(value) -> list[str]:
     if len(out) > MAX_MUTED:
         raise ValueError(f"at most {MAX_MUTED} producers can be muted")
     return out
+
+
+def clean_holds_lifted(value) -> dict[str, int]:
+    """``{producer id: Wrong count}`` — trimmed, capped — or a ValueError."""
+    if value is None:
+        return {}
+    if not isinstance(value, dict):
+        raise ValueError("holds_lifted must map producer ids to counts")
+    out: dict[str, int] = {}
+    for key, count in value.items():
+        key = str(key or "").strip()[:MAX_SOURCE_CHARS]
+        if not key or isinstance(count, bool) or not isinstance(count, int):
+            raise ValueError("every lifted hold is a producer id and a count")
+        out[key] = max(0, count)
+    if len(out) > MAX_MUTED:
+        raise ValueError(f"at most {MAX_MUTED} holds can be lifted")
+    return out
+
+
+def holds_lifted() -> dict[str, int]:
+    """The lifted holds. Never raises: unreadable lifts nothing, so a rule
+    the household keeps marking Wrong stays held."""
+    try:
+        return clean_holds_lifted(load().get("holds_lifted"))
+    except (ValueError, OSError):
+        return {}
 
 
 def muted() -> set[str]:
@@ -414,6 +445,10 @@ def load() -> dict:
     except ValueError:
         # A list that cannot be read mutes nothing: the wrong direction
         # here hides a card.
+        pass
+    try:
+        out["holds_lifted"] = clean_holds_lifted(data.get("holds_lifted"))
+    except ValueError:
         pass
     _load_notify_policy(data, out)
     for key in ("model", "chat_model"):
@@ -559,9 +594,11 @@ def save(fields: dict) -> dict:
             clean[key] = _one_line(value, HEADER_TEXT_MAX)
         elif key == "muted_sources":
             clean[key] = clean_sources(value)
+        elif key == "holds_lifted":
+            clean[key] = clean_holds_lifted(value)
         elif key == "occasion_calendars":
             clean[key] = clean_calendars(value)
-        elif key in NOTIFY_POLICY_KEYS or key == "speak_first":
+        elif key in NOTIFY_POLICY_KEYS or key in ("speak_first", "notify_level"):
             clean[key] = clean_notify_policy(key, value)
         elif key == "honeytoken_entities":
             clean[key] = clean_entity_list(value)
@@ -716,8 +753,16 @@ NOTIFY_CLAUSE_MAX = 200
 #                           default: a voice in the room is louder than a
 #                           phone in a pocket, and nobody should meet it
 #                           without having asked for it (`household.py`).
+#   notify_level         — how far down the severities a phone may ring, the
+#                           panel's answer to the floor the add-on option
+#                           sets: one of the four severities, or "" for "the
+#                           option decides". Chosen on ⚙ › Notifications as a
+#                           few plain levels, and read by
+#                           `server._findings_notify_target` before the option
+#                           because the person pressed it last (#1598).
+NOTIFY_LEVELS = ("critical", "serious", "warning", "info")
 DEFAULTS.update({"notify_policy": "", "notify_policy_learned": [],
-                 "speak_first": False})
+                 "speak_first": False, "notify_level": ""})
 
 _CONTROL = re.compile(r"[\x00-\x1f\x7f]+")
 
@@ -752,6 +797,13 @@ def clean_notify_policy(key: str, value):
     if key == "speak_first":
         if not isinstance(value, bool):
             raise ValueError("speak_first must be a boolean")
+        return value
+    if key == "notify_level":
+        if value in (None, ""):
+            return ""
+        if value not in NOTIFY_LEVELS:
+            raise ValueError("notify_level must be one of "
+                             + ", ".join(NOTIFY_LEVELS))
         return value
     if key == "notify_policy":
         if value is None:
@@ -790,6 +842,11 @@ def _load_notify_policy(data: dict, out: dict) -> None:
     # Anything but an explicit True is off: a value that could not be read
     # must not start a voice in somebody's kitchen.
     out["speak_first"] = data.get("speak_first") is True
+    try:
+        out["notify_level"] = clean_notify_policy(
+            "notify_level", data.get("notify_level"))
+    except ValueError:
+        out["notify_level"] = ""
 
 
 def notify_policy_text(settings: dict | None = None) -> str:

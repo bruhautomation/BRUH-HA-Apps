@@ -830,6 +830,13 @@ def on_feed(case: dict) -> bool:
                 and case.get("status") == "watching")
 
 
+def _asked_only(case: dict) -> bool:
+    """A house-book question is asked, not a fault: it is on the feed and
+    in the book's own list, and it is not counted as a decision the house
+    needs (1586). Decided by the row's source, never its words."""
+    return str(case.get("source") or "") == "house_book"
+
+
 def open_count(now: float | None = None) -> int:
     """What a badge counts: cases waiting on a person, right now.
 
@@ -849,7 +856,7 @@ def open_count(now: float | None = None) -> int:
         waiting = findings_store.waiting_look_count(now)
     except Exception:  # noqa: BLE001 — the cases are the badge's floor
         waiting = 0
-    return len(list_cases("open", now=now)) + waiting
+    return len([c for c in list_cases("open", now=now) if not _asked_only(c)]) + waiting
 
 
 def queue_count(now: float | None = None) -> int:
@@ -875,7 +882,8 @@ def queue_count(now: float | None = None) -> int:
         waiting = findings_store.waiting_look_count(now)
     except Exception:  # noqa: BLE001 — the cases are the count's floor
         waiting = 0
-    return len(list_cases("open", now=now, stores=STORES)) + waiting
+    return len([c for c in list_cases("open", now=now, stores=STORES)
+                if not _asked_only(c)]) + waiting
 
 
 def get(value: str, now: float | None = None) -> dict | None:

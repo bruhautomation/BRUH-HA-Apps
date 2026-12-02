@@ -199,14 +199,16 @@ p { margin: 0; }
 .chip .rname { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
 .chip .rtag { color: var(--accent); font-weight: 600; flex: none; }
 /* A roll running low says so where the rolls are always on screen. */
-.chip .rlow { color: var(--warn); font-weight: 600; flex: none; }
-.chip .rlow::before { content: "\00b7\00a0"; color: var(--ink-3); font-weight: 400; }
+.chip .rlow, .chip .rcount { flex: none; }
+.chip .rlow { color: var(--warn); font-weight: 600; }
+.chip .rcount { color: var(--ink-2); }
+.chip .rlow::before, .chip .rcount::before { content: "\00b7\00a0"; color: var(--ink-3); font-weight: 400; }
 /* A wide bar's roll chip is two short lines — "Left · prints text" over
  * the name — so two names and the printer still share the tab row at
  * 1200px instead of wrapping it. */
 .roll-chip { display: inline-grid; grid-template-columns: auto auto 1fr; column-gap: var(--sp-1);
   align-content: center; text-align: left; padding-top: 2px; padding-bottom: 2px; }
-.roll-chip .side, .roll-chip .rtag, .roll-chip .rlow { font-size: var(--fs-meta); line-height: var(--lh-meta); }
+.roll-chip .side, .roll-chip .rtag, .roll-chip .rlow, .roll-chip .rcount { font-size: var(--fs-meta); line-height: var(--lh-meta); }
 .roll-chip .rname { grid-column: 1 / -1; grid-row: 2; max-width: 170px;
   line-height: var(--lh-body); }
 .roll-chip .rname:first-child { grid-row: 1; }
@@ -613,6 +615,7 @@ input[type="checkbox"] { width: 20px; height: 20px; min-height: 0; }
    found: the roll with no count, and the printer card's two questions. */
 .btnline { display: flex; flex-wrap: wrap; align-items: center; gap: var(--sp-2) var(--sp-3);
   margin: var(--sp-2) 0; }
+.bay .est.hint { margin: 0 0 var(--sp-2); }
 .btnline .est { font-size: var(--fs-meta); line-height: var(--lh-meta); color: var(--ink-2); }
 
 /* The stock list is one card, its rows divided by hairlines. */

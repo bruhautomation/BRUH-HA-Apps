@@ -12,8 +12,16 @@ import {
   fetchQueuedSprays,
   fetchInventory,
   buildIngredientRecord,
+  buildIngredientMap,
 } from '@/lib/queries';
-import { fetchWeather, findBestSprayWindows, getCurrentSprayRating } from '@/lib/weather';
+import {
+  fetchWeather,
+  findBestSprayWindows,
+  getCurrentSprayRating,
+  nextSprayOpening,
+} from '@/lib/weather';
+import { cropStages, groupStages } from '@/lib/coverage-season';
+import { cropSeasonState, type SeasonState } from '@/lib/crop-season-state';
 import { applyPhenology } from '@/lib/phenology';
 import { SprayPlanner } from '@/components/spray-planner/index';
 import { SectionTabs, SPRAY_TABS } from '@/components/shell/section-tabs';
@@ -61,6 +69,27 @@ export default async function TankPage(props: PageProps<'/tank'>) {
   // the planner's bloom interlock and stage badges reflect today, not a stale snapshot.
   const effectiveStages = applyPhenology(varietyStages, varieties, crops, cropGroups, new Date());
 
+  // Each crop's season state by the rule Today asks for a spray with, so the
+  // list below says which crops need cover and which are resting.
+  const now = new Date();
+  const groupStage = groupStages(cropGroups, now);
+  const ingredientsById = buildIngredientMap(productIngredients, activeIngredients);
+  const seasonStates: Record<number, SeasonState> = {};
+  for (const crop of crops) {
+    seasonStates[crop.id] = cropSeasonState({
+      crop,
+      stages: cropStages(crop.id, varieties, effectiveStages, groupStage(crop.crop_group_id)),
+      sprayEvents,
+      sprayEventProducts,
+      sprayEventCrops,
+      products,
+      ingredientMap: ingredientsById,
+      precipHistory: weather?.precipHistory ?? [],
+      now,
+    });
+  }
+  const nextOpening = weather ? (nextSprayOpening(weather.hourly, now)?.label ?? null) : null;
+
   // Crops handed off from the Today dashboard ("Plan a spray") — validated
   // against the active crop list so a stale/invalid id is simply ignored.
   const validCropIds = new Set(crops.map((c) => c.id));
@@ -96,6 +125,8 @@ export default async function TankPage(props: PageProps<'/tank'>) {
         inventoryProductIds={inventoryProductIds}
         inventoryData={inventory}
         initialCropIds={initialCropIds}
+        seasonStates={seasonStates}
+        nextOpening={nextOpening}
       />
     </PageShell>
   );

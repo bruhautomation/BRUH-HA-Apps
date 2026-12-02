@@ -233,7 +233,7 @@
   "presets.delete_confirm": "Usunąć program „{name}” dla wszystkich?",
   "presets.update_confirm": "Zastąpić ustawienia programu „{name}” bieżącymi?",
   "presets.frozen": "Mrożonki",
-  "presets.note.raw_safe_fish": "Użyj ryby, którą można jeść na surowo.",
+  "presets.note.raw_safe_fish": "Użyj bardzo świeżych lub wcześniej mrożonych ryb albo owoców morza: to nie pasteryzuje.",
   "presets.disclaimer": "Programy to punkt wyjścia. Kieruj się sprawdzonym poradnikiem kulinarnym i upewnij się, że jedzenie jest bezpiecznie przyrządzone.",
   "presets.error.cook_running": "Najpierw zatrzymaj gotowanie: programy ustawiają następne.",
   "presets.error.unknown_appliance": "Tego urządzenia nie ma już w panelu.",

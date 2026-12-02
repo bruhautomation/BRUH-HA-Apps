@@ -32,6 +32,9 @@ export interface DailyForecast {
   precipChance: number; // max chance of precip that day, %
   windSpeedMax: number;
   weatherCode: number;
+  /** "YYYY-MM-DDTHH:MM" on the garden's clock; absent in data fetched without them. */
+  sunrise?: string;
+  sunset?: string;
 }
 
 export interface WeatherData {
@@ -48,7 +51,7 @@ export interface WeatherData {
  */
 export async function fetchWeather(): Promise<WeatherData> {
   // Current + forecast
-  const forecastUrl = `https://api.open-meteo.com/v1/forecast?latitude=${LOCATION.lat}&longitude=${LOCATION.lon}&current=temperature_2m,relative_humidity_2m,wind_speed_10m,precipitation,weather_code,is_day&hourly=temperature_2m,relative_humidity_2m,wind_speed_10m,precipitation,weather_code,is_day&daily=temperature_2m_max,temperature_2m_min,precipitation_sum,precipitation_probability_max,wind_speed_10m_max,weather_code&temperature_unit=fahrenheit&wind_speed_unit=mph&precipitation_unit=inch&forecast_days=7&timezone=${encodeURIComponent(LOCATION.timezone)}`;
+  const forecastUrl = `https://api.open-meteo.com/v1/forecast?latitude=${LOCATION.lat}&longitude=${LOCATION.lon}&current=temperature_2m,relative_humidity_2m,wind_speed_10m,precipitation,weather_code,is_day&hourly=temperature_2m,relative_humidity_2m,wind_speed_10m,precipitation,weather_code,is_day&daily=temperature_2m_max,temperature_2m_min,precipitation_sum,precipitation_probability_max,wind_speed_10m_max,weather_code,sunrise,sunset&temperature_unit=fahrenheit&wind_speed_unit=mph&precipitation_unit=inch&forecast_days=7&timezone=${encodeURIComponent(LOCATION.timezone)}`;
 
   // Historical precipitation (past 30 days)
   const now = new Date();
@@ -99,7 +102,19 @@ export async function fetchWeather(): Promise<WeatherData> {
     precipChance: forecast.daily.precipitation_probability_max?.[i] ?? 0,
     windSpeedMax: forecast.daily.wind_speed_10m_max[i],
     weatherCode: forecast.daily.weather_code[i],
+    sunrise: forecast.daily.sunrise?.[i],
+    sunset: forecast.daily.sunset?.[i],
   }));
+
+  // One daylight rule for everything: the garden's own sunrise and sunset on
+  // its own clock, so Today, Weather and the spray grid cannot disagree. The
+  // forecast's per-hour flag is only the fallback when a day has no sunset.
+  const nowStamp: string = forecast.current.time ?? localStamp(new Date());
+  current.isDay = daylightBetween(nowStamp, nowStamp, daily) ?? current.isDay;
+  for (const h of hourly) {
+    h.isDay =
+      daylightBetween(h.time.slice(0, 16), addMinutes(h.time.slice(0, 16), 60), daily) ?? h.isDay;
+  }
 
   // Parse precipitation history
   const precipHistory: Array<{ time: string; precipitation: number }> = [];
@@ -122,6 +137,38 @@ export async function fetchWeather(): Promise<WeatherData> {
   }
 
   return { current, hourly, daily, precipHistory };
+}
+
+/** "YYYY-MM-DDTHH:MM" plus `min` minutes, as a clock value (no zone is involved). */
+function addMinutes(stamp: string, min: number): string {
+  return new Date(Date.parse(stamp + ':00Z') + min * 60000).toISOString().slice(0, 16);
+}
+
+/**
+ * Is there any daylight between two stamps on the garden's clock, by that
+ * day's sunrise and sunset? An hour that holds the sunset is still daylight,
+ * so its rating shows. Undefined when the day's sunrise/sunset are not known.
+ */
+export function daylightBetween(
+  from: string,
+  to: string,
+  daily: DailyForecast[]
+): boolean | undefined {
+  const day = daily.find((d) => d.date === from.slice(0, 10));
+  if (!day?.sunrise || !day.sunset) return undefined;
+  const rise = day.sunrise.slice(0, 16);
+  const set = day.sunset.slice(0, 16);
+  return from === to ? from >= rise && from < set : to > rise && from < set;
+}
+
+/**
+ * The part of the day, for the greeting: morning until noon, afternoon until
+ * the sun is down (or 6 pm if that is not known), evening after.
+ */
+export function greetingFor(localHour: number, isDay: boolean | undefined): string {
+  if (localHour < 12) return 'Good morning';
+  if (isDay === false) return 'Good evening';
+  return localHour < 18 ? 'Good afternoon' : 'Good evening';
 }
 
 /** Open-Meteo's is_day (1 or 0) as a boolean; undefined when it is not there. */

@@ -281,7 +281,7 @@ class GardenHarvestCard extends GardenCard {
       ${recent.map((h) => {
         const armed = this._armed === `h${h.id}`;
         return `<div class="row"><div class="grow"><div class="name">${esc(h.crop || 'Unknown crop')}${h.variety ? ` · ${esc(h.variety)}` : ''}</div>
-          <div class="muted">${num(h.weight, 2)} ${esc(h.unit)} · ${esc(shortDate(h.harvested_at))}${h.value ? ` · ${money(h.value)}` : ''}</div></div>
+          <div class="muted">${esc(h.amount || `${num(h.weight, 2)} ${h.unit}`)} · ${esc(shortDate(h.harvested_at))}${h.value ? ` · ${money(h.value)}` : ''}</div></div>
           <button class="${armed ? 'armed' : ''}" data-del="${h.id}" aria-label="Delete this pick" ${this._busy ? 'disabled' : ''}>${armed ? 'Tap again' : 'Delete'}</button></div>`;
       }).join('')}</div></div>` : '';
 
@@ -357,7 +357,7 @@ class GardenSprayCard extends GardenCard {
     const heading = this._heading(morph, 'Last spray');
     const last = s.state && s.state !== 'unknown' && s.state !== 'unavailable'
       ? `<div class="hero"><span class="big">${esc(ago(a.days_ago))}</span>
-          <span class="muted">${heading ? '' : 'last spray · '}${esc(shortDate(s.state))}${a.this_year ? ` · ${a.this_year} this year` : ''}</span></div>
+          <span class="muted">${heading ? '' : 'last spray · '}${esc(shortDate(s.state))}${a.this_year ? ` · ${esc(a.this_year_text || `${a.this_year} spray${a.this_year === 1 ? '' : 's'} this year`)}` : ''}</span></div>
         ${a.summary ? `<div class="muted">${esc(a.summary)}</div>` : ''}`
       : morph ? '' : '<div class="empty">No sprays logged yet.</div>';
 

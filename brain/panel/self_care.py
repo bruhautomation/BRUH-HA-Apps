@@ -130,7 +130,7 @@ def _voice_question(voice: str, conflicts) -> dict:
     what = " and ".join(f"“{_what(k)}”" for k in keys)
     # Every line the Yes changes is quoted: a press is agreement to what
     # it can see.
-    quoted = " and “".join(textclip.clip(line, QUOTE_MAX)
+    quoted = "” and “".join(textclip.clip(line, QUOTE_MAX)
                            for _k, line, _n in conflicts)
     claim = (f"brAIn's voice is now {voice}, but its instructions for {what} "
              f"still say “{quoted}”. Shall brAIn change "
@@ -160,6 +160,47 @@ def voice_questions(voice: str, old: str = "") -> list[dict]:
     for found in voice_conflicts(voice, old):
         by_key.setdefault(found[0], []).append(found)
     return [_voice_question(voice, found) for found in by_key.values()]
+
+
+def choice_question(chosen: str, stored: str = "") -> dict:
+    """The household's voice choice, found in memory while the stored voice
+    is another (1534): ONE question whose Yes stores ``chosen`` — which the
+    chat and the terminal read over any instruction line naming another
+    voice (`personality.prompt_block`) — and changes every line of brAIn's
+    instruction overrides and persona that names ``stored`` (quoted, as
+    `voice_questions` quotes them). Never a write without the press: those
+    files are words a person wrote."""
+    conflicts = voice_conflicts(chosen, stored) if stored else []
+    was = (f"brAIn still speaks with {stored}" if stored else
+           "brAIn has no voice stored")
+    claim = (f"brAIn's memory says the household chose {chosen} as brAIn's "
+             f"voice, but {was}. Shall brAIn speak with {chosen} from now "
+             "on?")
+    # Every line the Yes changes is quoted, in the detail the card shows
+    # under the question: a press is agreement to what it can see.
+    detail = ""
+    if conflicts:
+        keys = list(dict.fromkeys(k for k, _l, _n in conflicts))
+        what = " and ".join(f"“{_what(k)}”" for k in keys)
+        quoted = "” and “".join(textclip.clip(line, QUOTE_MAX)
+                               for _k, line, _n in conflicts)
+        detail = (f"Yes also changes its instructions for {what}, which "
+                  f"say “{quoted}”, to say {chosen}.")
+    return {
+        "text": f"Make {chosen} brAIn's spoken voice?",
+        "claim": claim,
+        "detail": detail,
+        "fix": "",
+        "kind": "question",
+        "severity": "info",
+        "fixable": False,
+        "source": SOURCE,
+        "source_title": SOURCE_TITLE,
+        "entity_id": "",
+        "self_edit": {"voice": chosen,
+                      "edits": [{"key": k, "line": line, "new": new}
+                                for k, line, new in conflicts]},
+    }
 
 
 def as_question(obj: dict) -> dict | None:
@@ -204,6 +245,10 @@ def correct(row: dict) -> bool:
     edit = (row or {}).get("self_edit") or {}
     edits = edit.get("edits") if isinstance(edit.get("edits"), list) else [
         {"key": edit.get("key"), "line": edit.get("line"), "new": None}]
+    # A voice choice (`choice_question`): stored first, so the lines are
+    # changed to the voice that is now the stored answer.
+    voiced = bool(edit.get("voice")) and personality.set_voice(
+        str(edit["voice"]))
     by_key: dict[str, list] = {}
     for e in edits:
         if not isinstance(e, dict) or not str(e.get("line") or ""):
@@ -221,8 +266,9 @@ def correct(row: dict) -> bool:
                 [(line, new) for line, new in pairs if new is not None]) or done
         else:
             done = instructions.edit_lines(key, pairs) or done
-    return done
+    return done or voiced
 
 
-__all__ = ["PERSONA_KEY", "SOURCE", "SOURCE_TITLE", "as_question", "correct",
+__all__ = ["PERSONA_KEY", "SOURCE", "SOURCE_TITLE", "as_question", "choice_question",
+           "correct",
            "stale_line", "voice_conflicts", "voice_questions"]

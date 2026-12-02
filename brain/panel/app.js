@@ -1752,9 +1752,14 @@ function makeCard(catInfo, insight, fallbackId) {
     catRow.appendChild(el("span", "badge", "custom prompt"));
   }
   if (disabled) catRow.appendChild(el("span", "badge off", "disabled"));
-  titles.appendChild(catRow);
-  titles.appendChild(el("h3", null,
-    shown ? shown.title : (catInfo ? catInfo.title : "Custom insight")));
+  const headline = shown ? shown.title : (catInfo ? catInfo.title : "Custom insight");
+  // The line over the title says what the card is ABOUT; when that is the
+  // title itself (a card with no headline of its own yet) it is said once
+  // (1596), not cut in the eyebrow and again in bold under it.
+  const sameWords = (a, b) => String(a || "").trim().toLowerCase()
+    === String(b || "").trim().toLowerCase();
+  if (!sameWords(catName, headline) || catRow.children.length) titles.appendChild(catRow);
+  titles.appendChild(el("h3", null, headline));
   head.appendChild(titles);
   const actions = el("div", "actions");
   if (disabled) {
@@ -3490,23 +3495,12 @@ function renderModelField(data) {
 
 // "How hard brAIn thinks" shifts the tiers each job runs on, and a model
 // chosen above replaces the tiers for every run — so with one chosen the
-// select changes nothing. It used to look exactly as live as when it
-// mattered; now it is disabled and its line says why. The saved value is
-// kept, so choosing the automatic model again brings it back as it was.
-const THINKING_NOTE = "Every run is tiered by its job (Haiku looks, Sonnet thinks, "
-  + "Opus acts); this shifts the tiers.";
-
+// group changes nothing, and it is hidden rather than shown greyed out
+// (#1599). The saved value is kept, so choosing the automatic model again
+// brings it back as it was.
 function syncThinking(model) {
-  const sel = $("#setThinking");
-  const note = $("#setThinkingNote");
-  const fixed = Boolean(model) && model !== CUSTOM_MODEL;
-  if (sel) { sel.disabled = fixed; paintChoices("setThinking"); }
-  if (note) {
-    note.textContent = fixed
-      ? "Not used while a model is chosen above: every run uses that model. "
-        + "Pick CLI default to use the tiers."
-      : THINKING_NOTE;
-  }
+  const group = $("#setThinkingGroup");
+  if (group) group.hidden = Boolean(model) && model !== CUSTOM_MODEL;
 }
 
 function renderSettingsForm(data) {
@@ -3820,8 +3814,10 @@ function renderSetSummaries(data) {
       : st.dangerously_skip_permissions === true
         ? "Acts without asking" : "Asks before it acts",
       st.yolo_mode === true || st.dangerously_skip_permissions === true);
-    const policy = String(st.notify_policy || "").trim();
-    setSummary("setSumNotify", (policy ? `“${policy}”` : "Urgent alerts only")
+    const floor = NOTIFY_FLOOR_WORDS[st.notify_level || st.notify_min_severity]
+      || NOTIFY_FLOOR_WORDS.critical;
+    setSummary("setSumNotify", floor.charAt(0).toUpperCase() + floor.slice(1)
+      + (String(st.notify_policy || "").trim() ? " · your note" : "")
       + (st.speak_first === true ? " · said aloud" : ""));
     if (typeof d.personality_summary === "string") {
       setSummary("setSumPersonality", d.personality_summary);
@@ -7171,6 +7167,32 @@ function qFix(text) {
   return box;
 }
 
+// A card's body and Fix end in an ellipsis past a few lines, so the cause
+// and the step must have a way to be read whole that is not hidden in
+// Details (1563): a "More" under whatever is cut, found after layout (a
+// width decides what is cut), and kept across a repaint by the card's id.
+const cardsExpanded = new Set();
+function qMoreRefresh(root) {
+  (root || document).querySelectorAll(".qcard").forEach((card) => {
+    const id = card.dataset.caseId || "";
+    card.querySelectorAll(":scope > .qmore").forEach((b) => b.remove());
+    const open = id && cardsExpanded.has(id);
+    card.classList.toggle("qexpanded", !!open);
+    const cut = [...card.querySelectorAll(":scope > .card-body, :scope .qfixtext")]
+      .some((n) => n.scrollHeight > n.clientHeight + 1);
+    if (!cut && !open) return;
+    const btn = el("button", "btn-tertiary qmore", open ? "Less" : "More");
+    btn.type = "button";
+    btn.setAttribute("aria-expanded", open ? "true" : "false");
+    btn.addEventListener("click", () => {
+      if (cardsExpanded.has(id)) cardsExpanded.delete(id); else cardsExpanded.add(id);
+      qMoreRefresh(card.parentNode);
+    });
+    const anchor = card.querySelector(":scope > details");
+    if (anchor) card.insertBefore(btn, anchor); else card.appendChild(btn);
+  });
+}
+
 function qDetails() {
   const box = el("details", "qdetails");
   box.appendChild(el("summary", null, "Details"));
@@ -7385,10 +7407,25 @@ function phaseLine(text) {
 // which is what "Stop raising these" used to be a separate press for.
 const IGNORE_VERBS = new Set(["wrong", "decline", "drop", "no"]);
 
+// A house-book question reads as a question (1586): no "House book:" lead on
+// the title (the chip says Question and the meta says where it came from)
+// and no account of what brAIn looked up first on a stored row (new rows are
+// written without it), because that narration made it read as a fault.
+const isBookRow = (r) => !!r && r.source === "house_book";
+function bookQuestionWords(r, title, body) {
+  if (!isBookRow(r)) return { title, body };
+  return {
+    title: String(title || "").replace(/^House book:\s*/, ""),
+    body: String(body || "").replace(/\s*brAIn looked in Home Assistant first:.*$/s, ""),
+  };
+}
+
 function makeCase(row) {
+  const said = bookQuestionWords(row, row.claim, row.detail);
   const card = qCard({
     id: row.id, chip: row.chip || (row.urgent ? "urgent" : "problem"),
-    meta: caseMeta(row), title: row.claim, body: row.detail, who: row.who,
+    meta: caseMeta(row), title: said.title, body: said.body, who: row.who,
+    counted: !isBookRow(row),
   });
   card.dataset.situation = row.situation || "";
   caseItemsNodes(row).forEach((n) => card.appendChild(n));
@@ -7943,7 +7980,9 @@ function makeLooseFinding(f) {
       : f.severity === "info" && !looseAtStake(f) ? "tidy" : "problem",
     meta: [f.severity === "critical" ? "" : actWords(f), sourceName(f), f.waiting_look || !(f.triage || {}).verdict
       || (f.triage || {}).verdict === "untriaged" ? "Unchecked" : ""],
-    title: f.text, body: f.detail, who: f.who,
+    title: bookQuestionWords(f, f.text, f.detail).title,
+    body: bookQuestionWords(f, f.text, f.detail).body, who: f.who,
+    counted: !isBookRow(f),
   });
   const gap = f.source === "house_book" || asked;
   if (f.fix && !gap) card.appendChild(qFix(f.fix));
@@ -8561,7 +8600,9 @@ function todayCards() {
   feed.forEach((c) => out.push({ id: c.id, group: caseGroup(c), urgent: !!c.urgent,
     act: c.act, security: isSecuritySource(c.source),
     change: c.kind === "change" || c.finding_status === "fixed", severity: c.severity,
-    unchecked: !!(c.unchecked || c.waiting_look), make: () => makeCase(c) }));
+    unchecked: !!(c.unchecked || c.waiting_look),
+    // A house-book question is asked, not a fault: shown, never counted (1586).
+    counted: isBookRow(c) ? false : undefined, make: () => makeCase(c) }));
   looseClaims.forEach((h) => out.push({ id: `h:${h.ts}`, group: "questions",
     make: () => makeLooseQuestion(h) }));
   loose.forEach((f) => {
@@ -8571,6 +8612,7 @@ function todayCards() {
       group: f.source === "house_book" ? "questions"
         : f.asked === true && f.kind === "question" ? "questions"
         : f.severity === "info" && !security && !looseAtStake(f) ? "tidy" : "problems",
+      counted: isBookRow(f) ? false : undefined,
       urgent: f.severity === "critical", act: f.act, severity: f.severity, security,
       unchecked: !!(f.waiting_look || !t.verdict || t.verdict === "untriaged"),
       make: () => makeLooseFinding(f) });
@@ -8618,7 +8660,7 @@ function waitingNote(n) {
 function todayLead(groups, chores = 0) {
   const box = el("div", "qlead");
   const counted = GROUP_ORDER.filter((g) => g !== "waiting")
-    .reduce((n, g) => n + groups[g].length, 0);
+    .reduce((n, g) => n + groups[g].filter((c) => c.counted !== false).length, 0);
   let text;
   if (!counted && chores) {
     text = chores === 1
@@ -8678,6 +8720,7 @@ function todayGroup(g, items, lead) {
     const fresh = todayGroup(g, items, lead);
     sec.replaceWith(fresh);
     fresh.querySelector(".qgrouphead").focus();
+    qMoreRefresh(fresh);
   });
   sec.appendChild(head);
   if (!open) return sec;
@@ -8747,6 +8790,7 @@ function renderFindings() {
   }
   renderTodo();
   renderHistory();
+  qMoreRefresh(list);
 }
 
 // The parts of Today that follow the status poll: the banner, the status
@@ -8999,6 +9043,20 @@ function todoTime(t) {
   return t ? timeAgo(new Date(t * 1000).toISOString()) : "";
 }
 
+// What a red tick means, in words: only the two severities that colour it.
+const TODO_SEVERITY_WORDS = { critical: "Urgent", serious: "Matters a lot" };
+
+// Where a task came from and when: the row's one grey line when it has no
+// fix line, and the first line of its story when opened.
+function todoMeta(item) {
+  const meta = [item.origin === "finding" ? (sourceName(item) || "From a finding") : "Added by you"];
+  if (item.added_at) meta.push("added " + todoTime(item.added_at));
+  // The house reported this chore's problem again while it waited, and the
+  // report was held here rather than filed as a second card.
+  if (item.seen_again_at) meta.push("seen again " + todoTime(item.seen_again_at));
+  return meta;
+}
+
 function makeTodo(item) {
   const id = String(item.id);
   const open = todoUi.open != null && String(todoUi.open) === id;
@@ -9025,13 +9083,18 @@ function makeTodo(item) {
   head.type = "button";
   head.setAttribute("aria-expanded", open ? "true" : "false");
   head.appendChild(el("span", "todotitle", headline));
-  if (item.line && !open) head.appendChild(el("span", "todofix", prettyText(item.line)));
-  const meta = [item.origin === "finding" ? (sourceName(item) || "From a finding") : "Added by you"];
-  if (item.added_at) meta.push("added " + todoTime(item.added_at));
-  // The house reported this chore's problem again while it waited, and the
-  // report was held here rather than filed as a second card.
-  if (item.seen_again_at) meta.push("seen again " + todoTime(item.seen_again_at));
-  head.appendChild(el("span", "item-state", meta.join(" · ")));
+  // ONE secondary line (1597): a row said its fix line and then where it
+  // came from and when, two or three lines of small grey text under every
+  // item. The line, or without one where it came from, leads; the rest is in
+  // the story when the row opens. A red tick is named here in words.
+  const sevWord = TODO_SEVERITY_WORDS[item.severity] || "";
+  const meta = todoMeta(item);
+  const second = el("span", "todofix");
+  if (sevWord) second.appendChild(el("span", "todosev", sevWord));
+  const secondText = item.line && !open ? prettyText(item.line) : open ? "" : meta.join(" \u00b7 ");
+  if (sevWord && secondText) second.appendChild(document.createTextNode(" \u00b7 "));
+  if (secondText) second.appendChild(document.createTextNode(secondText));
+  if (sevWord || secondText) head.appendChild(second);
   head.addEventListener("click", () => {
     todoUi.open = open ? null : id;
     renderTodo();
@@ -9061,6 +9124,7 @@ function todoStory(item, row) {
   };
   say("", item.claim);
   say("", item.detail);
+  say("", todoMeta(item).join(" \u00b7 "));
   say("Try", item.fix || item.line);
   if (item.seen_again_text) say("Last reported as", item.seen_again_text);
 
@@ -9828,10 +9892,14 @@ function factSubjectText(f) {
 const FACT_KIND_WORDS = {
   "": "All", house: "House", area: "Rooms", entity: "Devices",
   person: "People", rule: "Rules you set", unwatched: "Not watched",
+  auto: "Summaries",
 };
 // What a person narrows by. "All" is the chip that clears the others, and a
 // kind this house holds nothing of is left out.
-const FACT_CHIPS = ["", "area", "entity", "house", "rule", "unwatched"];
+// "Summaries" are the facts a producer keeps one of and rewrites as its
+// figures move (a season's totals): hidden from every other view, and
+// not counted under All, so the list opens on what people taught (#1565).
+const FACT_CHIPS = ["", "area", "entity", "house", "rule", "unwatched", "auto"];
 
 function makeFactRow(f) {
   // The fact, and what it is about. Who taught it, when, and the run it
@@ -9955,7 +10023,7 @@ function makeFactRow(f) {
 // The browser's state. One request per change of search, filter or sort,
 // and "Show more" appends the next page rather than refetching the ones
 // already on screen.
-const FACTS_PAGE = 50;
+const FACTS_PAGE = 20;
 const factsView = {
   q: "", kind: "", source: "", sort: "newest", subject: "",
   rows: [], total: 0, all: 0, facets: null, seq: 0, error: "",
@@ -10007,14 +10075,19 @@ function paintFactChips() {
   // A chip is a filter and the list under it says how many there are; the
   // count on each is how many a press would show.
   const kinds = (factsView.facets || {}).kinds || {};
-  const total = Object.values(kinds).reduce((a, b) => a + (Number(b) || 0), 0);
+  const total = Object.entries(kinds).reduce(
+    (a, [k, b]) => a + (k === "auto" ? 0 : Number(b) || 0), 0);
   FACT_CHIPS.forEach((k) => {
     const n = k ? (Number(kinds[k]) || 0) : total;
     if (k && !n && factsView.kind !== k) return;
     const on = factsView.kind === k;
     const chip = el("button", "pill" + (on ? " active" : ""));
     chip.type = "button";
+    chip.dataset.kind = k;
     chip.appendChild(el("span", null, FACT_KIND_WORDS[k]));
+    if (k === "auto") {
+      tip(chip, "Figures brAIn keeps up to date by itself, such as a season's totals. Nobody taught them, so they stay out of the other lists.");
+    }
     chip.appendChild(el("span", "pillcount", String(n)));
     chip.setAttribute("aria-pressed", on ? "true" : "false");
     chip.addEventListener("click", () => {
@@ -10025,7 +10098,7 @@ function paintFactChips() {
   });
 }
 
-const FACT_SOURCE_NONE = "Anyone";
+const FACT_SOURCE_NONE = "All";
 function paintFactSources() {
   const sel = $("#kKnownSource");
   if (!sel) return;
@@ -13080,6 +13153,10 @@ function epStates(ep) {
     return n ? `${n} device${n === 1 ? "" : "s"} went unavailable`
       + (off ? ` · ${off} still offline` : " and came back") : "";
   }
+  // A lock's cycles: "locked and unlocked 6 times" (`episodes._repeatable`).
+  if (ep.kind === "repeat" && String(ep.entity_id || "").startsWith("lock.")) {
+    return `locked and unlocked ${ep.times} times`;
+  }
   if (ep.kind === "repeat") return `${ep.first} ${ep.times} times`;
   const off = ep.kind === "mass" && ep.first && ep.offline
     ? ` · ${ep.offline} still offline` : "";
@@ -13373,9 +13450,12 @@ function actSection(sec) {
     row.dataset.key = key;
     row.dataset.entity = ep.entity_id || "";
     if (ep.kind) row.dataset.kind = ep.kind;
+    if (ep.problem) row.dataset.problem = "1";
     const cause = epCause(ep);
     const note = epNote(ep);
+    // A safety problem is marked in words, apart from the routine rows.
     row.innerHTML = `<span class="what"><b>${esc(ep.called || ep.name)}</b>`
+      + (ep.problem ? '<span class="actflag">Safety problem</span>' : "")
       + `<span class="st">${esc(epStates(ep))}</span></span>`
       + `<span class="when">${esc(epWhen(ep, sec.reads))}</span>`
       + (cause ? `<span class="cause">${esc(cause)}</span>` : "")
@@ -18133,6 +18213,44 @@ function clearBookFilters() {
   renderUpBook();
 }
 
+// A household id in the book's prose as the name a person knows it by, or
+// failing that the words in its object id ("script.night_lights" → "night
+// lights"): an id is never household text (1600). Only a real Home Assistant
+// domain is read as an id, so "e.g" or "3.5" are left alone.
+const BOOK_DOMAINS = "automation|script|scene|light|switch|sensor|binary_sensor|climate|"
+  + "cover|fan|lock|media_player|input_boolean|input_number|input_select|input_text|"
+  + "input_datetime|input_button|number|select|button|camera|vacuum|water_heater|"
+  + "alarm_control_panel|valve|siren|humidifier|device_tracker|person|zone|update|"
+  + "weather|sun|event|todo|calendar|remote|lawn_mower";
+const BOOK_ID = new RegExp(`\\b(?:${BOOK_DOMAINS})\\.([a-z0-9_]+)\\b`, "g");
+function bookPlain(text) {
+  const names = state.names || {};
+  return String(text || "").replace(BOOK_ID, (id, obj) =>
+    (names[id] && names[id].name) ? names[id].name : obj.replace(/_/g, " "));
+}
+
+// What a citation chip says: a short name only. A fact's chip is the word
+// for what it is and the fact's own sentence moves to a note under the line;
+// any other label that is long, or is a bare id, is the kind's word or the
+// id's words. `note` is "" unless there is something more to read.
+const BOOK_KIND_WORDS = { automation: "An automation", script: "A script", scene: "A scene",
+  area: "A room", entity: "A device", fact: "Something brAIn learned" };
+const BOOK_CHIP_MAX = 32;
+function bookChip(src, entry) {
+  let label = bookPlain(src.label || "").trim();
+  // An automation or script with no name of its own is cited by its id.
+  if (/^[a-z0-9]+(_[a-z0-9]+)+$/.test(label)) label = label.replace(/_/g, " ");
+  const kind = String(src.key || "").split(":")[0];
+  const kindWord = BOOK_KIND_WORDS[kind] || "";
+  if (kind === "fact") {
+    const same = String(entry.text || "").replace(/\W+/g, "").toLowerCase()
+      === label.replace(/\W+/g, "").toLowerCase();
+    return { name: kindWord, note: label && !same ? label : "" };
+  }
+  if (label && label.length <= BOOK_CHIP_MAX) return { name: label, note: "" };
+  return { name: kindWord || "A source", note: label };
+}
+
 // One line of the book: its words, what they came from, and the two
 // presses every line has — correct it, or take it out — behind its ⋯.
 function bookEntryNode(entry) {
@@ -18177,15 +18295,20 @@ function bookEntryNode(entry) {
     }, 0);
     return li;
   }
-  li.appendChild(el("span", "booktext", entry.text));
+  li.appendChild(el("span", "booktext", bookPlain(entry.text)));
   // Under the sentence, one row: where it came from, then ⋯ holding Edit
   // and Delete — so the sentence has the card's whole width and is never
   // squeezed into a column beside two icons.
   const foot = el("div", "bookfoot");
   const chips = el("span", "upchips");
+  const notes = [];
   for (const src of entry.sources || []) {
-    chips.appendChild(el("span", "upchip" + (src.key === "you" ? " you" : ""), src.label));
+    const chip = bookChip(src, entry);
+    chips.appendChild(el("span", "upchip" + (src.key === "you" ? " you" : ""), chip.name));
+    if (chip.note) notes.push(chip.note);
   }
+  // A longer note a chip used to hold is ordinary text under the line.
+  notes.forEach((n) => li.appendChild(el("p", "booknote", n)));
   if (entry.edited) chips.appendChild(el("span", "upchip you", "Edited by you"));
   foot.appendChild(chips);
   const menu = cardMenuButton([
@@ -18317,13 +18440,62 @@ const HOUSE_MODE_WORDS = {
 // is not overwritten while it has focus: `refreshOpenSettings` already
 // skips a dialog with focus inside it, and a save re-renders only after
 // the change that triggered it has landed.
-// The severity floor the house set, in words: what reaches a phone.
+// The severity floor, in words: what reaches a phone. The four are the
+// levels the page offers, one for each severity brAIn files at (#1598).
 const NOTIFY_FLOOR_WORDS = {
   critical: "urgent alerts only",
   serious: "serious problems and urgent alerts",
   warning: "warnings, serious problems and urgent alerts",
   info: "every finding",
 };
+const NOTIFY_LEVELS = [
+  ["critical", "Urgent only", "Leaks, smoke, a freezing pipe: what cannot wait."],
+  ["serious", "Serious problems too", "Also what is badly wrong but can wait a little."],
+  ["warning", "Warnings too", "Also smaller problems worth knowing about."],
+  ["info", "Everything", "Every finding brAIn files, even what needs nothing from you."],
+];
+
+function paintNotifyLevels(settings) {
+  const host = $("#setNotifyLevel");
+  if (!host) return;
+  const level = settings.notify_level || settings.notify_min_severity || "critical";
+  host.textContent = "";
+  NOTIFY_LEVELS.forEach(([id, name, about]) => {
+    const row = el("label", "choice");
+    const input = el("input");
+    input.type = "radio";
+    input.name = "choice-notify-level";
+    input.checked = id === level;
+    input.addEventListener("change", () => {
+      if (!input.checked) return;
+      saveSettings({ notify_level: id }, `Saved — ${NOTIFY_FLOOR_WORDS[id]} will notify you`);
+    });
+    row.appendChild(input);
+    row.appendChild(el("span", "choicetext", `${name} — ${about}`));
+    host.appendChild(row);
+  });
+  // The way back: drop the level chosen here and follow the add-on's own.
+  if (settings.notify_level) {
+    const back = el("button", "btn ghost", "Use the add-on's setting");
+    back.type = "button";
+    back.addEventListener("click", () => saveSettings({ notify_level: "" },
+      "Back to the add-on's setting"));
+    host.appendChild(back);
+  }
+}
+
+// The rule as it stands, in plain words: the level, then what is added to it.
+function notifyRuleWords(settings) {
+  const level = settings.notify_level || settings.notify_min_severity;
+  const policy = String(settings.notify_policy || "").trim();
+  const extra = Array.isArray(settings.notify_policy_learned)
+    ? settings.notify_policy_learned.length : 0;
+  let said = `brAIn notifies you about ${NOTIFY_FLOOR_WORDS[level] || NOTIFY_FLOOR_WORDS.critical}.`;
+  if (policy) said += ` It also follows your note, \u201c${policy}\u201d.`;
+  if (extra) said += ` ${extra === 1 ? "1 line" : `${extra} lines`} added from your answers also apply.`;
+  if (settings.speak_first === true) said += " Urgent problems are also said aloud.";
+  return said;
+}
 
 function renderNotifyPolicy(settings) {
   // Speaking first is strictly opt-in, so only an explicit true ticks it:
@@ -18333,19 +18505,9 @@ function renderNotifyPolicy(settings) {
   const box = $("#setNotifyPolicy");
   if (!box) return;
   if (document.activeElement !== box) box.value = settings.notify_policy || "";
-  // The rule as it stands, in words, before the box that changes it.
+  paintNotifyLevels(settings);
   const now = $("#setNotifyNow");
-  if (now) {
-    const policy = String(settings.notify_policy || "").trim();
-    const extra = Array.isArray(settings.notify_policy_learned)
-      ? settings.notify_policy_learned.length : 0;
-    let said = policy
-      ? `Right now: brAIn follows your sentence, \u201c${policy}\u201d.`
-      : `Right now: ${NOTIFY_FLOOR_WORDS[settings.notify_min_severity] || NOTIFY_FLOOR_WORDS.critical}.`;
-    if (extra) said += ` ${extra === 1 ? "1 line" : `${extra} lines`} added from your answers also apply.`;
-    if (settings.speak_first === true) said += " Urgent problems are also said aloud.";
-    now.textContent = said;
-  }
+  if (now) now.textContent = notifyRuleWords(settings);
   const list = $("#setNotifyLearned");
   const learned = Array.isArray(settings.notify_policy_learned)
     ? settings.notify_policy_learned : [];
@@ -18589,6 +18751,22 @@ async function loadDiagAccuracy() {
       v.appendChild(stop);
     }
     if (r.held_back) v.appendChild(el("span", "faultsay", r.held_back));
+    // The household's say over a rule held by its own record (1577): Let
+    // it report lifts the hold; a lifted rule says so and can be held again.
+    if (r.source && r.can_lift) {
+      const lift = el("button", "btn tiny", "Let it report");
+      lift.setAttribute("aria-label", `Let it report: stop holding back ${name}`);
+      lift.addEventListener("click", () => setHold(r.source, false, lift));
+      v.appendChild(document.createTextNode(" "));
+      v.appendChild(lift);
+    } else if (r.source && r.lifted_words) {
+      v.appendChild(el("span", "faultsay", r.lifted_words));
+      const back = el("button", "btn tiny", "Hold back again");
+      back.setAttribute("aria-label", `Hold back again: ${name}`);
+      back.addEventListener("click", () => setHold(r.source, true, back));
+      v.appendChild(document.createTextNode(" "));
+      v.appendChild(back);
+    }
     v.insertAdjacentHTML("beforeend", techDetail(r.source));
     row.appendChild(v);
     host.appendChild(row);
@@ -18630,6 +18808,19 @@ function scoreCount(r) {
 function scoreVerdict(r) {
   if (r.verdict) return r.verdict;
   return (Number(r.wrong) || 0) > (Number(r.confirmed) || 0) ? "doubtful" : "trusted";
+}
+
+async function setHold(source, held, btn) {
+  btn.disabled = true;
+  try {
+    await api("api/findings/hold", {
+      method: "POST", body: JSON.stringify({ source, held }) });
+    toast(held ? "Holding this rule's reports back again"
+      : "This rule reports again until you mark another one wrong");
+  } catch (e) {
+    toast(e.message);
+  }
+  loadDiagAccuracy();
 }
 
 async function setMute(source, on, btn) {

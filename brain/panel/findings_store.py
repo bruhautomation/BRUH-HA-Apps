@@ -2079,8 +2079,12 @@ def _shape(entry: dict) -> dict:
                   "new": str(e.get("new") or "")[:2000]}
                  for e in edit["edits"][:20]
                  if isinstance(e, dict) and e.get("key") and e.get("line")]
-        if edits:
-            out["self_edit"] = {"edits": edits}
+        # A voice the household chose, which the Yes stores
+        # (`self_care.choice_question`, 1534).
+        voice = " ".join(str(edit.get("voice") or "").split())[:80]
+        if edits or voice:
+            out["self_edit"] = {"edits": edits,
+                                **({"voice": voice} if voice else {})}
     # A house change asked for in Minecraft that waits for a person
     # (`minecraft_approvals`): the exact call its Yes runs, who asked, and
     # when it stops waiting. Absent on every other row.
@@ -2264,10 +2268,11 @@ def open_count() -> int:
     """
     now = time.time()
     return len([e for e in _load()
-                if (e.get("status", "open") in UNSETTLED_STATUSES
-                    and str(e.get("text") or "").strip()
-                    and not (e.get("snoozed_until") or 0) > now)
-                or triage.waiting_too_long(e, now)])
+                if e.get("source") != "house_book"
+                and ((e.get("status", "open") in UNSETTLED_STATUSES
+                      and str(e.get("text") or "").strip()
+                      and not (e.get("snoozed_until") or 0) > now)
+                     or triage.waiting_too_long(e, now))])
 
 
 def waiting_look_count(now: float | None = None) -> int:
@@ -2275,7 +2280,8 @@ def waiting_look_count(now: float | None = None) -> int:
     every badge beside the open ones, and shown on the feed with
     `triage.WAITING`. Off the raw entries, `open_count`'s reason."""
     now = time.time() if now is None else now
-    return len([e for e in _load() if triage.waiting_too_long(e, now)])
+    return len([e for e in _load() if e.get("source") != "house_book"
+                and triage.waiting_too_long(e, now)])
 
 
 def is_known(text: str) -> bool:
@@ -5195,9 +5201,15 @@ def scorecard(release: str | None = None, keep=None) -> list[dict]:
             if label == "wrong":
                 row["last_wrong_ts"] = max(row["last_wrong_ts"], _wrong_at(e))
     rows = list(by.values())
+    lifted = _holds_lifted()
     for r in rows:
         r["total"] = r["confirmed"] + r["wrong"]
         r.pop("example_ts", None)
+        # The household lifted this rule's hold at this many Wrongs ("Let it
+        # report", 1577); one more Wrong and it holds again.
+        at = lifted.get(r["source"])
+        if at is not None and r["wrong"] <= at:
+            r["hold_lifted"] = True
         # How many of the household's latest answers about this rule, in a
         # row, were Wrong — a key answered Wrong again counts each time
         # (`wrong_count`). `rule_record.holds` reads it (#698).
@@ -5208,6 +5220,14 @@ def scorecard(release: str | None = None, keep=None) -> list[dict]:
             r["streak"] += weight
     rows.sort(key=lambda r: (-r["total"], r["source"]))
     return rows
+
+
+def _holds_lifted() -> dict[str, int]:
+    try:
+        import settings_store  # noqa: PLC0415 — a leaf; read per call
+        return settings_store.holds_lifted()
+    except Exception:  # noqa: BLE001 — unreadable lifts nothing
+        return {}
 
 
 # `triage.gate` reads the scorecard for a rule's record (`rule_record.holds`)
