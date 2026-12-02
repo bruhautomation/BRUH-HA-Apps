@@ -1,7 +1,7 @@
 {
   "version": 1,
-  "last_retro": "2026-11-24",
-  "last_ux_audit": "2026-11-24",
+  "last_retro": "2026-12-02",
+  "last_ux_audit": "2026-12-02",
   "lessons": [
     {
       "id": "2026-10-07-notes-are-the-record",
@@ -161,7 +161,7 @@
       "evidence": "A subagent found the dashboard tools present; the refusal was wording (Lovelace).",
       "enforced_by": "prose",
       "first_seen": "2026-10-28",
-      "last_relevant": "2026-10-28"
+      "last_relevant": "2026-12-02"
     },
     {
       "id": "2026-10-29-brief-names-files-if-they-exist",
@@ -353,7 +353,7 @@
       "evidence": "#1263, #1264, #1315, #1323; brAIn 5.5.5 (#745).",
       "enforced_by": "prose",
       "first_seen": "2026-11-24",
-      "last_relevant": "2026-11-24"
+      "last_relevant": "2026-12-02"
     },
     {
       "id": "2026-11-24-hold-reason-not-carried",
@@ -426,6 +426,46 @@
       "enforced_by": "prose",
       "first_seen": "2026-11-24",
       "last_relevant": "2026-11-24"
+    },
+    {
+      "id": "2026-12-02-error-words-first",
+      "rule": "Read an error's own words before the log lines around it: a fault whose text is a Python exception is a code bug until shown otherwise, whatever the neighbouring lines say about the network.",
+      "evidence": "Insight runs ending 'unhashable type: dict' (1495) were fixed as a network outage in #815; the fault came back, the canary (1516) reverted #815 (#829), and the cause was a duplicate function name (#831).",
+      "enforced_by": "prose",
+      "first_seen": "2026-12-02",
+      "last_relevant": "2026-12-02"
+    },
+    {
+      "id": "2026-12-02-duplicate-defs",
+      "rule": "Grep for 'def <name>(' before adding a helper to a large module: a second module-level def silently replaces the first for every caller, and ruff misses it when the name is used in between.",
+      "evidence": "server._shares_subject (insight cards failing every run, 1541/1542/1592, #831) and findings_store._words (To Do lines, #833) were both shadowed by later defs.",
+      "enforced_by": "prose",
+      "first_seen": "2026-12-02",
+      "last_relevant": "2026-12-02"
+    },
+    {
+      "id": "2026-12-02-rewrite-whitelist",
+      "rule": "A rewrite of free text shown to the household (durations, clock times, restated sentences) whitelists the one shape it means to change and leaves everything else as written; probe it with rates, ratios, durations and one-word verdicts before review.",
+      "evidence": "Each regressed ordinary sentences in review: 'on for 2 hours a day' became '3 days a day' (#834, 1575 declined after two rounds), 'This is normal.' was dropped as a restatement (#833, 1537 taken out), 'runtime 01:30 h' became '1:30 AM h' (#835).",
+      "enforced_by": "prose",
+      "first_seen": "2026-12-02",
+      "last_relevant": "2026-12-02"
+    },
+    {
+      "id": "2026-12-02-answers-need-readers",
+      "rule": "An answer or exception written for one producer needs a reader on that producer's own filing path; check every producer the write covers, and do not drop the old snooze until the new reader exists.",
+      "evidence": "#837 wrote exception:<producer> for insight and Resident cards that nothing read, and had replaced the Resident's 30-day snooze; caught by the second reviewer.",
+      "enforced_by": "prose",
+      "first_seen": "2026-12-02",
+      "last_relevant": "2026-12-02"
+    },
+    {
+      "id": "2026-12-02-reviewer-premise",
+      "rule": "Check a reviewer's 'worse than main' against main itself (git show origin/main:<path>), not against an earlier round of the same branch.",
+      "evidence": "#834 round 2 called present-tense durations a regression against main; elapsed.py did not exist on main, and the reviewer withdrew that premise.",
+      "enforced_by": "prose",
+      "first_seen": "2026-12-02",
+      "last_relevant": "2026-12-02"
     }
   ],
   "retired": [
@@ -573,5 +613,6 @@
         "why": "The November 2026 suite cut (8c61f55) removed the test machinery it names; the loop no longer runs or writes it."
       }
     }
-  ]
+  ],
+  "last_ablation": "2026-12-02"
 }
