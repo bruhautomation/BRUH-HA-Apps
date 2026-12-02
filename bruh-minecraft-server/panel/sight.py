@@ -15,6 +15,8 @@ its own folder:
   `looking_at_entity`), what they hold and carry, what is around them, the
   blocks they just placed or broke, the biome and the light.
 * `blocks(dimension, box)` — every block state in a box as it is NOW.
+* `tops(dimension, box, skip)` — the highest block of each column in a box,
+  as it is now: a build's picture from above (1581).
 
 Everything here fails soft: without the plugin (vanilla, Fabric, Forge,
 Folia, a server still starting) every call answers None and the callers
@@ -166,6 +168,25 @@ class Sight:
             return got
         return decode_blocks(got)
 
+    def tops(self, dimension: str, box: tuple, skip: Callable[[str], bool]
+             ) -> dict[tuple[int, int], tuple[str, int] | None] | None:
+        """{(x, z): (block name, y) or None} for every column of the box: its
+        highest block that `skip` (given the short name, e.g. `oak_stairs`)
+        does not pass over, as it is now. None when the plugin cannot read
+        it all (not running, a refusal, a chunk never generated): read the
+        disk for it instead."""
+        x1, y1, z1, x2, y2, z2 = (int(v) for v in box)
+        x1, x2 = sorted((x1, x2))
+        y1, y2 = sorted((y1, y2))
+        z1, z2 = sorted((z1, z2))
+        if (x2 - x1 + 1) * (y2 - y1 + 1) * (z2 - z1 + 1) > BOX_MAX:
+            return None
+        got = self._call("/v1/blocks", {"dimension": dimension, "x1": x1, "y1": y1, "z1": z1,
+                                        "x2": x2, "y2": y2, "z2": z2}, BLOCKS_TIMEOUT_S)
+        if not isinstance(got, dict) or "unread" in got or "error" in got:
+            return None
+        return decode_tops(got, skip)
+
     # -- the companion's thoughts (the plugin's bubble and journal) ---------------
     def thought(self, payload: dict[str, Any]) -> dict[str, Any] | None:
         """One step of the companion's thinking for one player: the bubble
@@ -205,6 +226,35 @@ def decode_blocks(got: dict[str, Any]) -> dict[tuple[int, int, int], str] | None
                 v = cells[i]
                 i += 1
                 out[(x, y, z)] = palette[v] if 0 <= v < len(palette) else "minecraft:air"
+    return out
+
+
+def decode_tops(got: dict[str, Any], skip: Callable[[str], bool]
+                ) -> dict[tuple[int, int], tuple[str, int] | None] | None:
+    """The plugin's palette-and-indices answer as each column's highest
+    block that `skip` does not pass over: {(x, z): (short name, y) or None}."""
+    try:
+        x1, y1, z1, x2, y2, z2 = (int(v) for v in got["box"])
+        names = [str(p).split("[", 1)[0].split(":", 1)[-1] for p in got["palette"]]
+        cells = got["cells"]
+    except (KeyError, TypeError, ValueError):
+        return None
+    ny = y2 - y1 + 1
+    if len(cells) != (x2 - x1 + 1) * ny * (z2 - z1 + 1):
+        return None
+    solid = [not skip(n) for n in names]
+    out: dict[tuple[int, int], tuple[str, int] | None] = {}
+    i = 0
+    for x in range(x1, x2 + 1):
+        for z in range(z1, z2 + 1):
+            top = None
+            for k in range(ny - 1, -1, -1):
+                v = cells[i + k]
+                if 0 <= v < len(names) and solid[v]:
+                    top = (names[v], y1 + k)
+                    break
+            out[(x, z)] = top
+            i += ny
     return out
 
 
