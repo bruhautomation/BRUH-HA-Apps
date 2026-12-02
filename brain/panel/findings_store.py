@@ -77,7 +77,6 @@ from pathlib import Path
 
 import answers
 import atomic_write
-import elapsed
 import house_words
 import numfmt
 import personality
@@ -1127,71 +1126,10 @@ def shown_words(entry: dict) -> dict:
         dated = numfmt.said_dates(said)
         if dated != said:
             out[key] = dated
-    out.update(_said_now(entry, out))
     technical = clean_technical(technical)
     if technical != before:
         out["technical"] = technical
     return out
-
-
-def _said_now(entry: dict, out: dict) -> dict:
-    """The row's title and detail with every length of time and "today",
-    "yesterday", "tonight" said from now rather than from when the words
-    were written (1575; `elapsed.said_now`). From the moment each field was
-    written (`said_at`, else the row's `ts`), and a title's stretch from the
-    detail's when the two are one stretch, so they never disagree. A row
-    that is over is said as of when it ended. A person's words are theirs;
-    the stored words, the key, are never touched."""
-    source = str(entry.get("source") or "")
-    if not (_model_written(source) or source.startswith("check:")):
-        return {}
-    # A check's words are re-said every pass (`refresh_details` stamps
-    # them); one filed before the stamp says its words as written. A
-    # model's were written when the row was filed unless a stamp says not.
-    ts = 0.0 if source.startswith("check:") else float(entry.get("ts") or 0)
-    stamps = clean_said_at(entry.get("said_at"))
-    shown_head = out.get("text") is not None and out.get("text") == \
-        entry.get("headline")
-    shown_body = out.get("detail") is not None and out.get("detail") == \
-        entry.get("shown_detail")
-    said_at = {
-        "text": stamps.get("headline" if shown_head else "text") or ts,
-        "claim": stamps.get("claim") or ts,
-        "detail": stamps.get("shown_detail" if shown_body else "detail") or ts,
-    }
-    fields = {k: out.get(k, entry.get(k)) for k in said_at}
-    over = int(entry.get("settled_at") or 0)
-    now = (over if over and entry.get("status") not in LIVE_STATUSES
-           + CROSS_FOLD_STATUSES else time.time())
-    try:
-        return elapsed.said_now(fields, said_at, now, _tz_now())
-    except Exception as exc:  # noqa: BLE001 — words as written beat no card
-        log.debug("could not re-say a row's times: %s", exc)
-        return {}
-
-
-def clean_said_at(value) -> dict:
-    """``{field: epoch seconds}``: when each of a row's words was written."""
-    if not isinstance(value, dict):
-        return {}
-    out = {}
-    for key in ("text", "claim", "headline", "detail", "shown_detail"):
-        try:
-            got = int(value.get(key) or 0)
-        except (TypeError, ValueError):
-            continue
-        if got > 0:
-            out[key] = got
-    return out
-
-
-def _stamp_said(entry: dict, *keys: str, at: float | None = None) -> None:
-    """Record that ``keys`` of a stored row were (re)written ``at``."""
-    stamps = clean_said_at(entry.get("said_at"))
-    when_ = int(at if at is not None else time.time())
-    for key in keys:
-        stamps[key] = when_
-    entry["said_at"] = stamps
 
 
 def shown(entry: dict) -> dict:
@@ -2092,11 +2030,6 @@ def _shape(entry: dict) -> dict:
     if explained:
         # What a Wrong on this row explains (`server._record_exception`).
         out["explained"] = explained
-    # When each of its words was written, for the display to say a length
-    # of time from (`_said_now`, 1575). Absent on a row never rewritten.
-    said_at = clean_said_at(entry.get("said_at"))
-    if said_at:
-        out["said_at"] = said_at
     until = clean_valid_until(entry.get("valid_until"))
     if until:
         out["valid_until"] = until
@@ -2695,8 +2628,6 @@ def _fill(host: dict, entry: dict) -> bool:
     for key in ("detail", "fix"):
         if not str(host.get(key) or "").strip() and entry.get(key):
             host[key] = entry[key]
-            if key == "detail":
-                _stamp_said(host, "detail")
             if key == "fix" and entry.get("fix_by"):
                 host["fix_by"] = entry["fix_by"]
             changed = True
@@ -2763,7 +2694,6 @@ def _absorb(host: dict | None, entry: dict) -> bool:
     if not detail or host.get("detail") == detail:
         return False
     host["detail"] = detail
-    _stamp_said(host, "detail")
     if (host.get("status") == "held"
             and not (host.get("triage") or {}).get("elevated_by_person")):
         _send_to_look(host)
@@ -3938,12 +3868,9 @@ def refine(ts: int, case: dict, run_id: str = "",
         if run_id:
             merged["investigation"] = {"run_id": run_id}
         entry.update(_case_fields(merged))
-        if case.get("claim"):
-            _stamp_said(entry, "claim", at=when)
         detail = str(case.get("detail") or "").strip()
         if detail:
             entry["detail"] = textclip.shorten(detail, MAX_DETAIL)
-            _stamp_said(entry, "detail", at=when)
         fix = str(case.get("fix") or "").strip()
         if fix:
             entry["fix"] = textclip.shorten(fix, MAX_FIX)
@@ -5479,9 +5406,6 @@ def migrate_folds() -> dict:
             newest = max(rows, key=lambda r: int(r.get("ts") or 0))
             if newest.get("detail"):
                 host["detail"] = newest["detail"]
-                _stamp_said(host, "detail", at=(
-                    clean_said_at(newest.get("said_at")).get("detail")
-                    or int(newest.get("ts") or 0) or None))
             for r in rows:
                 if r is not host:
                     drop.add(id(r))
@@ -5719,8 +5643,6 @@ def refresh_details(objs: list[dict]) -> int:
                 cur.get("severity"))
             moved = (str(cur.get("source") or "").startswith("check:")
                      and names_moved(cur.get("detail"), entry["detail"]))
-            if cur.get("detail") != entry["detail"]:
-                _stamp_said(cur, "detail")
             cur["detail"] = entry["detail"]
             cur["severity"] = entry["severity"]
             if (rose or moved) and _held_by_answer(cur):
@@ -5781,8 +5703,6 @@ def refresh_details(objs: list[dict]) -> int:
             for key in ("todo_text", "todo_line", "headline", "shown_detail"):
                 if entry.get(key) and cur.get(key) != entry[key]:
                     cur[key] = entry[key]
-                    if key in ("headline", "shown_detail"):
-                        _stamp_said(cur, key)
                     changed += 1
     if changed:
         _write(items)
