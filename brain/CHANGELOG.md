@@ -2,6 +2,19 @@
 
 All notable changes to **brAIn**, newest first. This project adheres to [Semantic Versioning](https://semver.org).
 
+## 5.5.57
+
+### Changed
+
+- House-book questions read as plain questions labelled Question, say in one sentence why they are asked now, sit after the problems, and no longer count toward what needs you (1586).
+- To Do's add box is one row with an Add button, each item shows one line of detail, and a red tick says "Urgent" or "Matters a lot" (1597).
+
+### Fixed
+
+- A Needs you card whose text is cut on a phone shows a "More" that opens it in place, so the cause and the step can be read without Details (1563).
+- An insight card no longer repeats its title above its heading, and the line explaining how insight cards differ from the dashboard moved from above the first card to the foot of the Cards view (1596).
+- House book chips hold short names only; a longer note shows as text, and entity ids are said as words (1600).
+
 ## 5.5.56
 
 ### Changed
