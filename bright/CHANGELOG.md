@@ -5,6 +5,22 @@ All notable changes to the **BRight** add-on are documented here.
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and this
 project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## 0.24.5
+
+### Added
+
+- Light Map leads with "Suggest zones" when lights have no zone, from your Home Assistant rooms first and light names second (a numbered series like "Light 1, Light 2" is never offered as a zone), and Effects can pick lights by zone (1556).
+
+### Changed
+
+- Effects shows the sentence and the effect type first, keeps the numbers under "Adjust", puts Preview and Keep near the top, and fades hint text so it cannot be mistaken for a value (1555).
+- A clip cut from a song that is also in the library is recognised from the music itself (shorter, same tempo and key, its chords a stretch of the song's) and listed under Short clips as "clip of …" on Library, Shows and Party (1554).
+
+### Fixed
+
+- On a phone, the ‹ › tab arrows sit beside the tabs instead of over them, only when the tabs do not all fit, and the open tab is always fully in view (1557).
+- The speaker picker on Shows and Party shows the speaker's name followed by "best calibrated" and fits a phone screen (1553).
+
 ## 0.24.4
 
 ### Changed
