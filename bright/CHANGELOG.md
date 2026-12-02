@@ -14,7 +14,7 @@ project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 ### Changed
 
 - Effects shows the sentence and the effect type first, keeps the numbers under "Adjust", puts Preview and Keep near the top, and fades hint text so it cannot be mistaken for a value (1555).
-- A clip cut from a song that is also in the library is recognised from the music itself (shorter, same tempo and key, its chords a stretch of the song's) and listed under Short clips as "clip of …" on Library, Shows and Party (1554).
+- A clip cut from a song that is also in the library is recognised from the music itself (shorter, same tempo and key, its chords a stretch of the song's) and labelled "clip of …" on Library, Shows and Party when exactly one song matches (1554).
 
 ### Fixed
 
