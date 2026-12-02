@@ -1,5 +1,15 @@
 # Changelog
 
+## 0.15.6
+
+### Changed
+
+- A roll with no count says what setting it does ("Tell me how many are on the roll and I'll warn you before it runs out"), and a counted roll shows "N left" in the top bar and the phone status chip (1551).
+
+### Fixed
+
+- History rows show the part of the label's text that follows the title, so similar prints can be told apart (1552).
+
 ## 0.15.5
 
 ### Changed
