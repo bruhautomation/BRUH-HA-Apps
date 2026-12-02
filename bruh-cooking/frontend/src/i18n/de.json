@@ -233,7 +233,7 @@
   "presets.delete_confirm": "{name} für alle löschen?",
   "presets.update_confirm": "Einstellungen von {name} durch die aktuellen ersetzen?",
   "presets.frozen": "Tiefgekühlt",
-  "presets.note.raw_safe_fish": "Verwende nur Fisch, der zum Rohverzehr geeignet ist.",
+  "presets.note.raw_safe_fish": "Verwende sehr frische oder zuvor tiefgekühlte Meeresfrüchte oder Fisch: das pasteurisiert nicht.",
   "presets.disclaimer": "Voreinstellungen sind ein Ausgangspunkt. Halte dich an eine verlässliche Anleitung und prüfe, ob die Lebensmittel sicher gegart sind.",
   "presets.error.cook_running": "Stoppe zuerst den Garvorgang: Voreinstellungen gelten für den nächsten.",
   "presets.error.unknown_appliance": "Dieses Gerät ist nicht mehr im Panel.",

@@ -233,7 +233,7 @@
   "presets.delete_confirm": "Supprimer {name} pour tout le monde\u00a0?",
   "presets.update_confirm": "Remplacer les réglages de {name} par les réglages actuels\u00a0?",
   "presets.frozen": "Surgelé",
-  "presets.note.raw_safe_fish": "Utilisez un poisson pouvant être consommé cru.",
+  "presets.note.raw_safe_fish": "Utilisez des poissons ou fruits de mer très frais ou déjà congelés : cela ne pasteurise pas.",
   "presets.disclaimer": "Les préréglages sont un point de départ. Suivez un guide de cuisson fiable et vérifiez que les aliments sont cuits sans risque.",
   "presets.error.cook_running": "Arrêtez d'abord la cuisson\u00a0: les préréglages s'appliquent à la suivante.",
   "presets.error.unknown_appliance": "Cet appareil ne figure plus dans le panneau.",

@@ -233,7 +233,7 @@
   "presets.delete_confirm": "¿Eliminar {name} para todos?",
   "presets.update_confirm": "¿Sustituir los ajustes de {name} por los actuales?",
   "presets.frozen": "Congelado",
-  "presets.note.raw_safe_fish": "Usa pescado apto para comer crudo.",
+  "presets.note.raw_safe_fish": "Usa pescado o marisco muy fresco o previamente congelado: no pasteuriza.",
   "presets.disclaimer": "Los preajustes son un punto de partida. Sigue una guía de cocina fiable y comprueba que la comida se cocina de forma segura.",
   "presets.error.cook_running": "Detén primero la cocción: los preajustes se aplican a la siguiente.",
   "presets.error.unknown_appliance": "Este aparato ya no está en el panel.",
