@@ -610,20 +610,46 @@ export function fellToZero(pts) {
 // The probe's battery, as its own sensor says it (a voltage or a percentage),
 // from the same device, else from an entity named like it, else its own
 // battery_level attribute: "battery 1.6 V".
-export function batteryOf(hass, eid) {
+function batterySensor(hass, eid) {
   const S = (hass && hass.states) || {}; const reg = (hass && hass.entities) || {};
   const own = reg[eid]; const stem = String(eid).split('.')[1].replace(/_?(soil_)?moisture$/, '');
   const ids = own && own.device_id ? Object.keys(reg).filter((e) => e !== eid && reg[e].device_id === own.device_id)
     : stem ? Object.keys(S).filter((e) => e !== eid && domainOf(e) === 'sensor' && e.split('.')[1].startsWith(stem)) : [];
-  const b = ids.map((e) => S[e]).find((s) => s && isFinite(parseFloat(s.state)) && /battery/i.test(`${s.entity_id} ${s.attributes.friendly_name || ''} ${s.attributes.device_class || ''}`));
+  return ids.map((e) => S[e]).find((s) => s && isFinite(parseFloat(s.state)) && /battery/i.test(`${s.entity_id} ${s.attributes.friendly_name || ''} ${s.attributes.device_class || ''}`));
+}
+export function batteryOf(hass, eid) {
+  const b = batterySensor(hass, eid);
   if (b) return 'battery ' + fmt(b.state, b.attributes.unit_of_measurement || '');
-  const lvl = S[eid] && S[eid].attributes && S[eid].attributes.battery_level;
+  const lvl = hass && hass.states && hass.states[eid] && hass.states[eid].attributes && hass.states[eid].attributes.battery_level;
   return lvl != null && isFinite(Number(lvl)) ? `battery ${lvl}%` : '';
+}
+// 1568: a percentage sensor with a battery on its own device that sits at
+// exactly 0 for the whole window (or reads 0 with a flat battery) is a probe
+// with nothing to say, not bone-dry soil. Decided from the registry's device
+// and the readings, never from the entity's name. `pts` is [time, value].
+const FLAT_MS = 12 * 3600000;
+export function flatZero(pts) {
+  const v = (pts || []).filter((p) => p && isFinite(p[1]));
+  return v.length >= 2 && v.every((p) => p[1] === 0) && v[v.length - 1][0] - v[0][0] >= FLAT_MS;
+}
+function lowBattery(hass, eid) {
+  const b = batterySensor(hass, eid);
+  const n = b ? parseFloat(b.state) : NaN;
+  if (b && (b.attributes.unit_of_measurement || '%') === '%') return n <= 15;
+  const lvl = Number(hass && hass.states && hass.states[eid] && hass.states[eid].attributes && hass.states[eid].attributes.battery_level);
+  return isFinite(lvl) && lvl <= 15;
+}
+function isPercentProbe(hass, st) {
+  if (!st || domainOf(st.entity_id) !== 'sensor' || (st.attributes || {}).unit_of_measurement !== '%') return false;
+  if ((st.attributes || {}).device_class === 'battery') return false;
+  return !!(batterySensor(hass, st.entity_id) || (st.attributes || {}).battery_level != null);
 }
 // What a moisture tile says instead of 0% when its probe went dead, or ''.
 export function probeOffline(hass, eid, pts) {
   const st = hass && hass.states && hass.states[eid];
-  if (!isMoisture(st) || !fellToZero(pts)) return '';
+  const zero = pts && pts.length && pts[pts.length - 1][1] === 0;
+  const probe = isMoisture(st) || isPercentProbe(hass, st);
+  if (!probe || !zero || !(fellToZero(pts) || flatZero(pts) || lowBattery(hass, eid))) return '';
   const bat = batteryOf(hass, eid);
   return 'Sensor offline · check the probe' + (bat ? ' · ' + bat : '');
 }
