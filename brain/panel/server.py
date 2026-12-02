@@ -12558,9 +12558,7 @@ def _sre_set_aside(now: float, states: dict | None = None) -> set[str]:
         for eid, rules in facts_store.exception_map(now).items():
             if set(rules) & (checks_ - {"*"}):
                 out.add(eid)
-            elif ("*" in rules or sre.SOURCE in rules) and not floored(eid):
-                # Stop watching, or the overnight card's own rule: "don't
-                # remind me" said on one of its cards (1574).
+            elif "*" in rules and not floored(eid):
                 out.add(eid)
         for eid in corrections.known_faulty(now):
             if eid not in out and not floored(eid):
@@ -16533,20 +16531,6 @@ def _resident_answered_wrong(signal: dict, now: float) -> bool:
     if resident.never_ignore(signal)[0]:
         return False
     subject = str(signal.get("subject") or "")
-    stopped = findings_store.told_to_stop()
-    if stopped and findings_store.stopped_about(
-            {"entity_id": subject, "source": findings_store.RESIDENT_SOURCE},
-            stopped, findings_store._devices_of(set(stopped))):
-        # "Don't remind me" about it on a card brAIn wrote (1574): not
-        # looked into again, before the investigation is paid for.
-        RESIDENT_STATE["duplicates"] += 1
-        decision_trail.note_many([{
-            "kind": "exception", "subject": subject,
-            "check": findings_store.RESIDENT_SOURCE,
-            "reason": "You asked brAIn not to remind you about it, so "
-                      "brAIn did not look into it again.",
-            "text": str(signal.get("text") or "")}], now)
-        return True
     entry = findings_store.answered_wrong_about(
         subject, findings_store.RESIDENT_SOURCE)
     if entry is None:
@@ -24107,18 +24091,9 @@ def _asks_to_stop(finding: dict, note: str) -> bool:
     safety-class or protected device (`corrections.never_covered`).
     """
     source = str(finding.get("source") or "")
-    if (str(finding.get("severity") or "") == "critical"
+    if (not source.startswith("check:") or not rule_record.quietable(source)
+            or str(finding.get("severity") or "") == "critical"
             or not corrections.stops_telling(note)):
-        return False
-    if (source == findings_store.RESIDENT_SOURCE
-            or _device_answer_source(source)):
-        # The same instruction on a card a model wrote (a Resident case, the
-        # overnight check, an insight card) about one thing (1574): it was a
-        # month's snooze or nothing but a mark against the producer, and the
-        # thing came back. Now the rule on that producer and that thing,
-        # under the same floors (`_model_row_stops`).
-        return bool(_model_row_stops(finding))
-    if not source.startswith("check:") or not rule_record.quietable(source):
         return False
     eid = str(finding.get("entity_id") or "")
     items = findings_store.clean_items(finding.get("items"))
@@ -24129,28 +24104,6 @@ def _asks_to_stop(finding: dict, note: str) -> bool:
     # hold, never a rule on all of them.
     check_id = corrections.check_of(finding)
     return not any(_floor_covers(e, check_id) for e in [eid, *items] if e)
-
-
-def _model_row_stops(finding: dict) -> list[str]:
-    """The things a "stop telling me" on a model-written row may be written
-    on (1574), or [] when it may not: a Resident case's subjects, the one
-    device an overnight or insight card is about (`_device_answered`).
-    Never a row the not-news floor keeps (a harm or security producer, high
-    stakes, a leak or smoke sensor, a lock, an alarm), one `rule_record.
-    never_held` keeps (protected), nor any subject no correction may cover
-    (`_floor_covers`): then it stays the snooze or the mark it was."""
-    source = str(finding.get("source") or "")
-    if source == findings_store.RESIDENT_SOURCE:
-        subjects = _finding_subjects(finding)
-    else:
-        subjects = [s for s in [_device_answered(finding)] if s]
-    if not subjects:
-        return []
-    row = {**finding, "entity_id": subjects[0]}
-    if (findings_store.not_news_floor(row) or rule_record.never_held(row)
-            or any(_floor_covers(e, "") for e in subjects)):
-        return []
-    return subjects
 
 
 def _floor_covers(eid: str, check_id: str) -> bool:
@@ -24178,8 +24131,7 @@ def _said_back(finding: dict) -> str:
     more than was written; the correction's second look may widen it, and
     asks on the list when it would."""
     who = personality.assistant_name()
-    eid = (str(finding.get("entity_id") or "")
-           or findings_store.case_subject(finding))
+    eid = str(finding.get("entity_id") or "")
     name = str((_NAMES.get(eid) or {}).get("name") or "").strip()
     items = findings_store.clean_items(finding.get("items"))
     if name:
@@ -24427,11 +24379,6 @@ def _exception_rule(finding: dict, note: str = "") -> tuple[str, list[str]]:
         # every check, the overnight check's set-aside and the mesh records,
         # whichever producer's card it was said on (1582).
         return source, [entity_id]
-    if _device_answer_source(source) and _asks_to_stop(finding, note):
-        # "Don't remind me", "no more reminders", "ignore this" about the
-        # one thing the card is about (1574): the rule on this producer and
-        # that thing, which recall shows and Knowledge › Not watched undoes.
-        return source, _model_row_stops(finding)
     return "", []
 
 

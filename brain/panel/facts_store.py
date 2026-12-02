@@ -1662,26 +1662,6 @@ def exception_reasons(now: float | None = None) -> dict[str, list[str]]:
     return out
 
 
-def exception_rules(now: float | None = None) -> list[tuple[str, str, list[str]]]:
-    """``[(rule, reason, [entity_id, …])]`` for every live exception rule:
-    which rule it is (`exception:<rule>`), the words the person gave and the
-    entities it covers, for the readers that need all three
-    (`corrections.told_to_stop`)."""
-    now = time.time() if now is None else float(now)
-    out = []
-    for row in _load():
-        if _expired(row, now):
-            continue
-        predicate = str(row.get("predicate") or "")
-        if not predicate.startswith(EXCEPTION_PREFIX):
-            continue
-        ents = [s for s in _subjects_of(row) if subject_kind(s) == "entity"]
-        if ents:
-            out.append((predicate[len(EXCEPTION_PREFIX):].strip(),
-                        str(row.get("text") or ""), ents))
-    return out
-
-
 # ---------------------------------------------------------------------------
 # The prompt block
 # ---------------------------------------------------------------------------

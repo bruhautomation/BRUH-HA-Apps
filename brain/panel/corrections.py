@@ -548,30 +548,6 @@ def known_faulty(now: float | None = None) -> dict[str, str]:
     return out
 
 
-def told_to_stop(now: float | None = None) -> dict[str, str]:
-    """``{entity_id: reason}`` for every thing the household told brAIn to
-    stop telling them about on a card a model wrote (1574): a rule a Wrong
-    wrote under a model-written producer (the Resident, the overnight
-    check, an insight card — a rule name with no dot, never a check's and
-    never Stop watching's ``*``) whose words are that instruction
-    (`stops_telling`), the same reading the press made. What reads it
-    (`findings_store.add_many`, the Resident's first look) floors it again:
-    a lock, an alarm, a smoke, leak or gas sensor and a protected entity
-    are reported whatever was said."""
-    out: dict[str, str] = {}
-    try:
-        for rule, text, ents in facts_store.exception_rules(now):
-            if not rule or rule == "*" or "." in rule:
-                continue
-            if not stops_telling(text):
-                continue
-            for eid in ents:
-                out.setdefault(eid, text)
-    except Exception as exc:  # noqa: BLE001 — unread silences nothing
-        log.debug("told_to_stop: %s", exc)
-    return out
-
-
 # "This sensor is broken", strictly (#1202): the one reason that takes a
 # thermometer out of the freeze check and the heat model. `gone_for_good`
 # reads "the heater is broken" or "no longer used" as the device finished
@@ -887,17 +863,12 @@ def strict_floor(entity_id: str = "", source: str = "", *,
 # the others stay holds that lift when the report changes, because "I'll
 # replace it" is a promise about the device, not a wish never to hear of
 # it again.
-# "No more reminders" is the noun of the same instruction, and "ignore
-# this" said to brAIn is it too (1574): both were read as no reason at all,
-# so the Wrong only counted against the rule. "Don't ignore it" is not.
 _STOP_TELLING = (
-    r"(?:(?:don'?t|do not|stop|quit|no need to|please don'?t|no more)\s+"
-    r"(?:\w+\s+){0,2}?(?:remind(?:ing|ers?)?|nag(?:ging)?|bother(?:ing)?|"
+    r"(?:don'?t|do not|stop|quit|no need to|please don'?t|no more)\s+"
+    r"(?:\w+\s+){0,2}?(?:remind(?:ing)?|nag(?:ging)?|bother(?:ing)?|"
     r"bring(?:ing)? (?:\w+\s+){0,3}?up|mention(?:ing)?|"
     r"flag(?:ging)?|tell(?:ing)? me about|"
-    r"rais(?:e|ing) (?:this|it|that|these)|ask(?:ing)? me about)"
-    r"|(?<!n't )(?<!not )(?<!never )(?<!to )ignore (?:it|this|that|them|"
-    r"these|those))")
+    r"rais(?:e|ing) (?:this|it|that|these)|ask(?:ing)? me about)")
 _STOP_TELLING_RE = re.compile(r"\b" + _STOP_TELLING + r"\b", re.I)
 _ASKS_QUIET_RE = re.compile(
     r"\b(?:" + _STOP_TELLING +
@@ -962,21 +933,12 @@ _FALSE_REPORT_RE = re.compile(
     re.I)
 
 
-# "…, but keep telling me" takes the request back: the person wants to go
-# on hearing about it (1574's review).
-_KEEP_TELLING_RE = re.compile(
-    r"\b(?:keep|continue|carry on|go on)\s+(?:\w+\s+){0,2}?(?:tell(?:ing)?|"
-    r"remind(?:ing)?|flag(?:ging)?|report(?:ing)?|nag(?:ging)?|mention(?:ing)?|"
-    r"let(?:ting)? me know|me posted)\b", re.I)
-
-
 def deferral(note: str) -> bool:
     """Whether a reason asks not to be reminded for a while."""
     text = str(note or "")
     asked = bool(_ASKS_QUIET_RE.search(text)) or (
         bool(_AWARE_RE.search(text)) and not _FAULT_RE.search(text))
     return (asked and not temporary(text) and not gone_for_good(text)
-            and not _KEEP_TELLING_RE.search(text)
             and not _NOT_A_DEFERRAL_RE.search(text)
             and not _FALSE_REPORT_RE.search(text))
 
