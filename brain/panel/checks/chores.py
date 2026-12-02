@@ -1001,6 +1001,12 @@ def _outside_air(house: House, sensor: str, owner_named: bool) -> bool:
     sensor the household named as the machine's own reading is theirs."""
     if owner_named or not sensor:
         return False
+    # Where the household said the sensor sits (inside a cabinet, outdoors)
+    # is a fact about the sensor or the device it is on, whatever room it is
+    # assigned to: its air is the enclosure's, not a room's (1588).
+    for eid in (sensor, *house.siblings(sensor)):
+        if house.room_air_verdict(eid)[0] in ("placed", "marked"):
+            return True
     from .thermal import said_unconditioned  # noqa: PLC0415 — thermal is heavier
     return house.area_id_of(sensor) in said_unconditioned(house, placed=True)
 

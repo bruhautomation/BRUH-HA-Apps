@@ -922,6 +922,11 @@ CASE_SCHEMA = {
         # a sentence that mentions what the house knows is just as often
         # the problem ("the automation already locks it, yet…"), #697.
         "already": {"type": "string", "enum": ["", CASE_ANSWERED]},
+        # True when the claim is that ONE sensor's reading is out of date
+        # (it stopped reporting, or reports a value that cannot be current).
+        # Typed, so the row ends itself when that sensor next reports
+        # (`findings_store.clear_returned`) and never off the claim's words.
+        "stale": {"type": "boolean"},
     },
     "required": ["claim", "detail", "confidence", "stakes", "evidence",
                  "actions", "escalate"],
@@ -959,6 +964,13 @@ Answer with ONE JSON object and nothing else. What it means:
   run all winter?"); "done" when what you ask is that they go and look at
   or do something with their hands (look at the door, re-seat the cable)
   and say when it is done. Leave it empty for anything else.
+- "stale" — true only when the claim is that one sensor's reading is out
+  of date (it stopped reporting, or shows a value that cannot be current).
+  Then the claim names the fault, "<the sensor> is out of date", never a
+  conclusion about what it is doing ("is lying", "is wrong"); "detail" says
+  what it last reported and when, without retelling what made the house
+  look unusual; and "fix" is the ONE step (the battery, the hub, the
+  pairing). The card ends by itself when the sensor next reports.
 - "confidence" — 0 to 1, how sure you are of the claim.
 - "stakes" — how much it matters if you are right: "low", "medium", "high".
 - "fix" — ONE action, in one sentence, specific to this house: the
@@ -1399,6 +1411,7 @@ def parse_case(obj, *, read_entities=None) -> dict | None:
                      and stakes == "high"),
         **already,
         **answer_with,
+        **({"stale": True} if obj.get("stale") is True else {}),
     }
 
 

@@ -1881,6 +1881,10 @@ def _case_fields(entry: dict) -> dict:
     # literal True, so nothing on the wire can set it by being truthy.
     if entry.get("informational") is True:
         out["informational"] = True
+    # The claim is that one sensor's reading is out of date: ends when that
+    # sensor next reports (`clear_returned`). Only a literal True.
+    if entry.get("stale") is True:
+        out["stale"] = True
     claim = textclip.shorten(str(entry.get("claim") or "").strip(), MAX_CLAIM)
     if claim:
         out["claim"] = claim
@@ -3314,6 +3318,17 @@ def _reminders_answered_wrong() -> set[str]:
             and str(e.get("text") or "").rstrip().endswith(REMINDER_ASK)}
 
 
+def _device_of(eid: str) -> str:
+    entry = _names_now().get(eid) if eid else None
+    return str(entry.get("device") or "") if isinstance(entry, dict) else ""
+
+
+def _devices_of(entities: set[str]) -> set[str]:
+    """The devices these entities sit on, never "" (a device-less entity
+    shares nothing)."""
+    return {d for d in (_device_of(e) for e in entities) if d}
+
+
 def odometer_counter(row: dict) -> bool:
     """Whether a model-written row states a distance "overdue" ("19,766 miles
     overdue"): a service-due or odometer-style counter, which a car's
@@ -3380,6 +3395,10 @@ def add_many(objs: list[dict]) -> list[dict]:
     used = {int(f.get("ts") or 0) for f in items}
     todo_entities = _open_todo_entities() if objs else {}
     reminder_wrong = _reminders_answered_wrong() if objs else set()
+    # One vehicle's service reminders are one subject: a "don't remind me"
+    # on the distance sensor is an answer about the time sensor on the same
+    # device too (1583).
+    reminder_devices = _devices_of(reminder_wrong)
     lane_tripped = {str(f.get("entity_id") or "") for f in items
                     if f.get("source") == SAFETY_LANE_SOURCE
                     and f.get("entity_id")}
@@ -3410,7 +3429,9 @@ def add_many(objs: list[dict]) -> list[dict]:
             # A figure no real reminder reads is a question about its
             # setting (#722); a code-chosen key keeps its text.
             asked = misread_reminder(entry)
-            if (str(entry.get("entity_id") or "") in reminder_wrong
+            if ((str(entry.get("entity_id") or "") in reminder_wrong
+                    or _device_of(str(entry.get("entity_id") or ""))
+                    in reminder_devices)
                     and (asked or _overdue(" ".join(str(entry.get(k) or "")
                          for k in ("text", "claim", "detail", "fix"))))):
                 # Somebody said this sensor's reminder is set up wrong: no
@@ -3560,15 +3581,59 @@ def case_subject(row: dict, signal_subject: str = "") -> str:
     """
     row = row if isinstance(row, dict) else {}
     own = _entity_shaped(row.get("entity_id"))
-    if own:
-        return own
     subject = _entity_shaped(signal_subject)
-    if subject:
-        return subject
     named = {_entity_shaped(ev.get("entity")) for ev in row.get("evidence") or []
              if isinstance(ev, dict)}
     named.discard("")
+    # The entity the case's own title and fix NAME wins over one that merely
+    # started the look or sits in the evidence: a stuck door contact filed
+    # under the room's motion sensor taught the house to distrust the wrong
+    # sensor (1593).
+    said = _named_in_text(row, [e for e in (own, subject, *sorted(named)) if e])
+    if said:
+        return said
+    if own:
+        return own
+    if subject:
+        return subject
     return named.pop() if len(named) == 1 else ""
+
+
+def _named_in_text(row: dict, candidates: list[str]) -> str:
+    """The ONE candidate entity whose display name the row's headline, claim
+    or fix says, or "" (none, or several, or no names to compare). Decided
+    by the entity's registered name, never a list of words."""
+    names = _names_now()
+    if not names:
+        return ""
+    said = normalize(" ".join(str(row.get(k) or "")
+                              for k in ("text", "claim", "fix")))
+    if not said:
+        return ""
+    hit = []
+    for eid in dict.fromkeys(candidates):
+        entry = names.get(eid)
+        name = normalize((entry.get("name") if isinstance(entry, dict)
+                          else entry) or "")
+        if len(name) >= 4 and f" {name} " in f" {said} ":
+            hit.append((len(name), eid))
+    if not hit:
+        return ""
+    # A longer name that contains a shorter one ("Back door contact" and
+    # "Back door") is the one meant.
+    hit.sort(reverse=True)
+    top = [e for n, e in hit if n == hit[0][0]]
+    if len(top) != 1:
+        return ""
+    if any(e != top[0] and normalize(_name_of(names, e)) not in
+           normalize(_name_of(names, top[0])) for _n, e in hit):
+        return ""
+    return top[0]
+
+
+def _name_of(names: dict, eid: str) -> str:
+    entry = names.get(eid)
+    return str((entry.get("name") if isinstance(entry, dict) else entry) or "")
 
 
 @_mutates
@@ -5968,6 +6033,14 @@ def clear_returned(states, now: float | None = None,
                     and live.get("state") not in (None, "")
                     and not _no_reading(live.get("state"))
                     and _changed_at(live.get("last_changed"))
+                    > float(entry.get("ts") or now))
+        if not over and entry.get("stale") is True:
+            live = states.get(str(entry.get("entity_id") or ""))
+            over = (isinstance(live, dict)
+                    and live.get("state") not in (None, "")
+                    and not _no_reading(live.get("state"))
+                    and max(_changed_at(live.get("last_updated")),
+                            _changed_at(live.get("last_changed")))
                     > float(entry.get("ts") or now))
         down = bool(_reported_missing(entry)) or is_drop_report(entry)
         if not over and down and states:
