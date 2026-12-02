@@ -3,8 +3,9 @@
 <!-- Rendered from lessons.json by scripts/lessons.py. Do not edit:
      change lessons.json, then run `python3 scripts/lessons.py render --write`. -->
 
-Last retro: 2026-11-24
-Last UX audit: 2026-11-24
+Last retro: 2026-12-02
+Last UX audit: 2026-12-02
+Last ablation: 2026-12-02
 
 The fixer reads this index at the start of every run. Each line is one
 lesson: its id, how it is held (a guard rule, a test, a hook, or only
@@ -67,5 +68,10 @@ repository (`scripts/runs_record.py render`), not this file.
 - `2026-11-24-time-bound-rows-expire` (prose): A check skipped for missing data never clears its own rows: a warning tied to a time carries its own valid-until, and a safety check (freeze) never does.
 - `2026-11-24-touch-follows-width` (prose): Touch-target rules follow width as well as pointer:coarse: the house's walkthrough at 390px can run with a fine pointer; check a padded hit area with a hit test, since a ::before inside a horizontal scroller is clipped.
 - `2026-11-24-wrapped-bold-rules` (prose): A regex reading markdown bold on one line silently drops a bold sentence that wraps; card_rules missed three contract rules this way.
+- `2026-12-02-answers-need-readers` (prose): An answer or exception written for one producer needs a reader on that producer's own filing path; check every producer the write covers, and do not drop the old snooze until the new reader exists.
+- `2026-12-02-duplicate-defs` (prose): Grep for 'def <name>(' before adding a helper to a large module: a second module-level def silently replaces the first for every caller, and ruff misses it when the name is used in between.
+- `2026-12-02-error-words-first` (prose): Read an error's own words before the log lines around it: a fault whose text is a Python exception is a code bug until shown otherwise, whatever the neighbouring lines say about the network.
+- `2026-12-02-reviewer-premise` (prose): Check a reviewer's 'worse than main' against main itself (git show origin/main:<path>), not against an earlier round of the same branch.
+- `2026-12-02-rewrite-whitelist` (prose): A rewrite of free text shown to the household (durations, clock times, restated sentences) whitelists the one shape it means to change and leaves everything else as written; probe it with rates, ratios, durations and one-word verdicts before review.
 
 12 retired lesson(s) are kept in `lessons.json`.
