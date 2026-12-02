@@ -3454,16 +3454,19 @@ def _render_job(job_id: str, save_first: bool = False) -> dict:
         return {"error": "The job has no bounds to draw."}
     if save_first:
         # The world on disk is the world as of the last save; a build that
-        # just finished is likely still only in memory.
-        try:
-            with Rcon(RCON_HOST, _rcon_password(), port=RCON_PORT, timeout=5) as r:
-                r.command("save-all")
-            time.sleep(3)
-        except Exception:  # noqa: BLE001 — draw what is on disk
-            pass
+        # just finished is likely still only in memory. `save-all flush`
+        # waits for the write, where a bare `save-all` returned at once and
+        # Paper saved in the background: three seconds later most of a large
+        # build was not on disk yet, and its picture came out empty (1581).
+        fresh_read()
+        save_world()
     out = _picture_path(job_id)
+    sight = _sight()
     try:
-        result = mcmap.render_bounds(world_dir(), job["bounds"], out)
+        # The running server first (BRUH Sight): the build as it is now.
+        result = mcmap.render_bounds(
+            world_dir(), job["bounds"], out,
+            live=lambda dim, box: sight.tops(dim, box, lambda n: n in mcmap.AIR))
     except OSError as exc:
         result = {"error": f"The picture could not be written: {exc}"}
     if result.get("error"):
