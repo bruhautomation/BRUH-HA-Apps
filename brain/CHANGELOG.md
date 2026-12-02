@@ -2,6 +2,12 @@
 
 All notable changes to **brAIn**, newest first. This project adheres to [Semantic Versioning](https://semver.org).
 
+## 5.5.49
+
+### Removed
+
+- 5.5.40's change (#815: a run that could not reach Claude recorded as a network outcome, the retry after a short pause, one "Internet connection" fault during an outage) is taken back out. After the house installed it, the insight runs that end in error and the Resident runs that time out were both seen again, so the house's canary marked the release as regressed (1495, 1497).
+
 ## 5.5.48
 
 ### Changed
