@@ -239,6 +239,11 @@ DEFAULTS = {
     # looking at the row that earned it, and because the scorecard that
     # argues for it lives on the same tab.
     "muted_sources": [],
+    # Rules whose hold by their own record the household lifted in
+    # ⚙ › Diagnostics ("Let it report", 1577): ``{source: the Wrong count
+    # it was lifted at}``. Another Wrong past that count holds it again
+    # (`findings_store.scorecard`'s `hold_lifted`, `rule_record.lifted`).
+    "holds_lifted": {},
     # See the module docstring. A panel setting because it is chosen while
     # looking at the reference brAIn picked and the reasons it gave.
     "thermal_outdoor": None,
@@ -315,6 +320,32 @@ def clean_sources(value) -> list[str]:
     if len(out) > MAX_MUTED:
         raise ValueError(f"at most {MAX_MUTED} producers can be muted")
     return out
+
+
+def clean_holds_lifted(value) -> dict[str, int]:
+    """``{producer id: Wrong count}`` — trimmed, capped — or a ValueError."""
+    if value is None:
+        return {}
+    if not isinstance(value, dict):
+        raise ValueError("holds_lifted must map producer ids to counts")
+    out: dict[str, int] = {}
+    for key, count in value.items():
+        key = str(key or "").strip()[:MAX_SOURCE_CHARS]
+        if not key or isinstance(count, bool) or not isinstance(count, int):
+            raise ValueError("every lifted hold is a producer id and a count")
+        out[key] = max(0, count)
+    if len(out) > MAX_MUTED:
+        raise ValueError(f"at most {MAX_MUTED} holds can be lifted")
+    return out
+
+
+def holds_lifted() -> dict[str, int]:
+    """The lifted holds. Never raises: unreadable lifts nothing, so a rule
+    the household keeps marking Wrong stays held."""
+    try:
+        return clean_holds_lifted(load().get("holds_lifted"))
+    except (ValueError, OSError):
+        return {}
 
 
 def muted() -> set[str]:
@@ -414,6 +445,10 @@ def load() -> dict:
     except ValueError:
         # A list that cannot be read mutes nothing: the wrong direction
         # here hides a card.
+        pass
+    try:
+        out["holds_lifted"] = clean_holds_lifted(data.get("holds_lifted"))
+    except ValueError:
         pass
     _load_notify_policy(data, out)
     for key in ("model", "chat_model"):
@@ -559,6 +594,8 @@ def save(fields: dict) -> dict:
             clean[key] = _one_line(value, HEADER_TEXT_MAX)
         elif key == "muted_sources":
             clean[key] = clean_sources(value)
+        elif key == "holds_lifted":
+            clean[key] = clean_holds_lifted(value)
         elif key == "occasion_calendars":
             clean[key] = clean_calendars(value)
         elif key in NOTIFY_POLICY_KEYS or key == "speak_first":

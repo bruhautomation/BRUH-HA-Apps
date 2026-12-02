@@ -109,7 +109,8 @@ def quietable(source: str) -> bool:
 
 def qualifies(row: dict) -> bool:
     """A scorecard row lopsided enough to be read to the look."""
-    if not isinstance(row, dict) or not quietable(row.get("source")):
+    if (not isinstance(row, dict) or not quietable(row.get("source"))
+            or lifted(row)):
         return False
     try:
         wrong = int(row.get("wrong") or 0)
@@ -121,12 +122,21 @@ def qualifies(row: dict) -> bool:
                           and row.get("last") == "wrong")
 
 
+def lifted(row) -> bool:
+    """Whether the household pressed "Let it report" on this rule's hold
+    in ⚙ › Diagnostics and has not marked another of its reports Wrong
+    since (`findings_store.scorecard`'s `hold_lifted`, 1577). A lifted
+    record holds nothing back and is not read to the look."""
+    return isinstance(row, dict) and bool(row.get("hold_lifted"))
+
+
 def holds(row: dict) -> bool:
     """A scorecard row whose latest `HOLD_STREAK` answers were all Wrong,
     or which is Wrong at least `HOLD_WRONG` times and `HOLD_SHARE` of its
     answers with the latest a Wrong: its rule's rows are filed held
     (above)."""
-    if not isinstance(row, dict) or not quietable(row.get("source")):
+    if (not isinstance(row, dict) or not quietable(row.get("source"))
+            or lifted(row)):
         return False
     try:
         if int(row.get("streak") or 0) >= HOLD_STREAK:
@@ -137,6 +147,36 @@ def holds(row: dict) -> bool:
         return False
     return (wrong >= HOLD_WRONG and total > 0
             and wrong >= HOLD_SHARE * total and row.get("last") == "wrong")
+
+
+def unconfirmed(row) -> bool:
+    """A held rule nobody here has ever agreed with: Wrong at least
+    `HOLD_WRONG` times and confirmed never (1577). A look keeping one of
+    its rows is not fresh evidence for it — the look's opinion is the one
+    the household has answered Wrong every time — so a row from it is
+    shown only when the investigation that looked READ a measurement (a
+    baseline, what is normal, a room's physics, a trace:
+    `resident.read_a_measurement`, the Resident's own stand-down rule),
+    or when its report gets worse or names something new
+    (`findings_store.refresh_details`). Everything `holds` refuses (a
+    safety or security check, a lifted record) is refused here too."""
+    if not holds(row):
+        return False
+    try:
+        return (int(row.get("confirmed") or 0) == 0
+                and int(row.get("wrong") or 0) >= HOLD_WRONG)
+    except (TypeError, ValueError):
+        return False
+
+
+def unconfirmed_reason(row: dict) -> str:
+    """Why a row from an `unconfirmed` rule was set aside after a look."""
+    wrong = int((row or {}).get("wrong") or 0)
+    return (f"You marked every one of this rule's {wrong} reports you "
+            "answered wrong, so brAIn shows one only when a "
+            "measurement backs it or it gets worse. This one had neither, so "
+            "brAIn set it aside. Restore in History puts it back; Let it "
+            "report in Settings › Diagnostics lifts the hold.")
 
 
 def held_rules(scorecard) -> dict[str, dict]:
@@ -168,10 +208,17 @@ def held_words(row: dict) -> str:
     does with the rule's reports (#1477)."""
     wrong = int((row or {}).get("wrong") or 0)
     total = int((row or {}).get("total") or 0)
+    if unconfirmed(row):
+        return (f"{wrong} of {total} marked wrong and none agreed with, so "
+                "brAIn shows this rule's reports only when a measurement "
+                "backs one or it gets worse, and raises each thing it names "
+                "only once; the rest wait in History under Set aside by "
+                "brAIn. Let it report lifts this.")
     return (f"{wrong} of {total} marked wrong, so brAIn holds this rule's "
             "new reports back unless one carries fresh evidence, and raises "
             "each thing it names only once; they wait in History under Set "
-            "aside by brAIn. Agreeing with one of its reports lifts this.")
+            "aside by brAIn. Agreeing with one of its reports, or Let it "
+            "report, lifts this.")
 
 
 def resident_stand_down(scorecard, now: float) -> dict | None:
@@ -189,7 +236,7 @@ def measured_only(row, now: float) -> dict | None:
     for any producer's scorecard row. A house check that names a thing the
     household keeps answering Wrong about (`checks._util.STAND_DOWN_MEASURED`)
     reads it too (#1078). Unreadable is None."""
-    if not isinstance(row, dict):
+    if not isinstance(row, dict) or lifted(row):
         return None
     try:
         streak = int(row.get("streak") or 0)
