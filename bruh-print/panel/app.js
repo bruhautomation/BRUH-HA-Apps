@@ -284,7 +284,7 @@ function bayWords(roll, twin) {
     parts.push(el('span', 'rtag', 'prints text'));
   /* A counted roll says how many are left wherever the rolls are on
    * screen (#1551); it turns warm when it runs low. */
-  if (roll.loaded && roll.remaining > 0)
+  if (roll.loaded && S.settings.track_remaining !== false && roll.remaining > 0)
     parts.push(el('span', roll.low ? 'rlow' : 'rcount', `${roll.remaining} left`));
   return parts;
 }
