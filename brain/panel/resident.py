@@ -1386,7 +1386,9 @@ def parse_case(obj, *, read_entities=None) -> dict | None:
         "confidence": confidence,
         "stakes": stakes,
         "severity": SEVERITY_BY_STAKES[stakes],
-        "fix": _one_step(obj.get("fix")),
+        # An empty "what to do" beside a To Do line shows that line as the
+        # step, so the card never has a blank action it could have had (1536).
+        "fix": _one_step(obj.get("fix")) or _one_step(obj.get("todo_text")),
         "fix_by": "resident",
         "todo_text": _one_step(obj.get("todo_text")),
         "evidence": evidence,
@@ -2104,8 +2106,7 @@ def unfinished(case: dict, floor: str = "") -> tuple[str, str]:
     the claim above it is a headline withdrawn by its own text (#604) — the
     honest answer is no claim, or a held row. ``no_step``: a problem or an
     opportunity with no step, no errand and no action, which leaves the
-    reader unable to tell whether to do, answer or ignore (#616), a To Do
-    line alone included (1536). A
+    reader unable to tell whether to do, answer or ignore (#616). A
     high-stakes reply is never dropped for the second: silence there costs
     more than a card without a step.
     """
@@ -2129,11 +2130,10 @@ def unfinished(case: dict, floor: str = "") -> tuple[str, str]:
                 break
     if said:
         return "nothing_needed", textclip.shorten(said, MAX_WHY)
-    # The "what to do" is the step the card shows; a To Do line beside an
-    # empty one is the same errand under another heading, so it does not
-    # stand in for it (1536). The look is the run that reads the answer.
-    if (not fix and not case.get("actions")
-            and case.get("stakes") != "high"):
+    # A To Do line is the same errand as a step: `parse_case` shows it as
+    # the step when the reply left "fix" empty (1536), so it still counts.
+    if (not fix and not str(case.get("todo_text") or "").strip()
+            and not case.get("actions") and case.get("stakes") != "high"):
         return "no_step", ""
     return "", ""
 
