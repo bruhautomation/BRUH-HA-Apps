@@ -1752,9 +1752,14 @@ function makeCard(catInfo, insight, fallbackId) {
     catRow.appendChild(el("span", "badge", "custom prompt"));
   }
   if (disabled) catRow.appendChild(el("span", "badge off", "disabled"));
-  titles.appendChild(catRow);
-  titles.appendChild(el("h3", null,
-    shown ? shown.title : (catInfo ? catInfo.title : "Custom insight")));
+  const headline = shown ? shown.title : (catInfo ? catInfo.title : "Custom insight");
+  // The line over the title says what the card is ABOUT; when that is the
+  // title itself (a card with no headline of its own yet) it is said once
+  // (1596), not cut in the eyebrow and again in bold under it.
+  const sameWords = (a, b) => String(a || "").trim().toLowerCase()
+    === String(b || "").trim().toLowerCase();
+  if (!sameWords(catName, headline) || catRow.children.length) titles.appendChild(catRow);
+  titles.appendChild(el("h3", null, headline));
   head.appendChild(titles);
   const actions = el("div", "actions");
   if (disabled) {
@@ -7171,6 +7176,32 @@ function qFix(text) {
   return box;
 }
 
+// A card's body and Fix end in an ellipsis past a few lines, so the cause
+// and the step must have a way to be read whole that is not hidden in
+// Details (1563): a "More" under whatever is cut, found after layout (a
+// width decides what is cut), and kept across a repaint by the card's id.
+const cardsExpanded = new Set();
+function qMoreRefresh(root) {
+  (root || document).querySelectorAll(".qcard").forEach((card) => {
+    const id = card.dataset.caseId || "";
+    card.querySelectorAll(":scope > .qmore").forEach((b) => b.remove());
+    const open = id && cardsExpanded.has(id);
+    card.classList.toggle("qexpanded", !!open);
+    const cut = [...card.querySelectorAll(":scope > .card-body, :scope .qfixtext")]
+      .some((n) => n.scrollHeight > n.clientHeight + 1);
+    if (!cut && !open) return;
+    const btn = el("button", "btn-tertiary qmore", open ? "Less" : "More");
+    btn.type = "button";
+    btn.setAttribute("aria-expanded", open ? "true" : "false");
+    btn.addEventListener("click", () => {
+      if (cardsExpanded.has(id)) cardsExpanded.delete(id); else cardsExpanded.add(id);
+      qMoreRefresh(card.parentNode);
+    });
+    const anchor = card.querySelector(":scope > details");
+    if (anchor) card.insertBefore(btn, anchor); else card.appendChild(btn);
+  });
+}
+
 function qDetails() {
   const box = el("details", "qdetails");
   box.appendChild(el("summary", null, "Details"));
@@ -7385,10 +7416,25 @@ function phaseLine(text) {
 // which is what "Stop raising these" used to be a separate press for.
 const IGNORE_VERBS = new Set(["wrong", "decline", "drop", "no"]);
 
+// A house-book question reads as a question (1586): no "House book:" lead on
+// the title (the chip says Question and the meta says where it came from)
+// and no account of what brAIn looked up first on a stored row (new rows are
+// written without it), because that narration made it read as a fault.
+const isBookRow = (r) => !!r && r.source === "house_book";
+function bookQuestionWords(r, title, body) {
+  if (!isBookRow(r)) return { title, body };
+  return {
+    title: String(title || "").replace(/^House book:\s*/, ""),
+    body: String(body || "").replace(/\s*brAIn looked in Home Assistant first:.*$/s, ""),
+  };
+}
+
 function makeCase(row) {
+  const said = bookQuestionWords(row, row.claim, row.detail);
   const card = qCard({
     id: row.id, chip: row.chip || (row.urgent ? "urgent" : "problem"),
-    meta: caseMeta(row), title: row.claim, body: row.detail, who: row.who,
+    meta: caseMeta(row), title: said.title, body: said.body, who: row.who,
+    counted: !isBookRow(row),
   });
   card.dataset.situation = row.situation || "";
   caseItemsNodes(row).forEach((n) => card.appendChild(n));
@@ -7943,7 +7989,9 @@ function makeLooseFinding(f) {
       : f.severity === "info" && !looseAtStake(f) ? "tidy" : "problem",
     meta: [f.severity === "critical" ? "" : actWords(f), sourceName(f), f.waiting_look || !(f.triage || {}).verdict
       || (f.triage || {}).verdict === "untriaged" ? "Unchecked" : ""],
-    title: f.text, body: f.detail, who: f.who,
+    title: bookQuestionWords(f, f.text, f.detail).title,
+    body: bookQuestionWords(f, f.text, f.detail).body, who: f.who,
+    counted: !isBookRow(f),
   });
   const gap = f.source === "house_book" || asked;
   if (f.fix && !gap) card.appendChild(qFix(f.fix));
@@ -8561,7 +8609,9 @@ function todayCards() {
   feed.forEach((c) => out.push({ id: c.id, group: caseGroup(c), urgent: !!c.urgent,
     act: c.act, security: isSecuritySource(c.source),
     change: c.kind === "change" || c.finding_status === "fixed", severity: c.severity,
-    unchecked: !!(c.unchecked || c.waiting_look), make: () => makeCase(c) }));
+    unchecked: !!(c.unchecked || c.waiting_look),
+    // A house-book question is asked, not a fault: shown, never counted (1586).
+    counted: isBookRow(c) ? false : undefined, make: () => makeCase(c) }));
   looseClaims.forEach((h) => out.push({ id: `h:${h.ts}`, group: "questions",
     make: () => makeLooseQuestion(h) }));
   loose.forEach((f) => {
@@ -8571,6 +8621,7 @@ function todayCards() {
       group: f.source === "house_book" ? "questions"
         : f.asked === true && f.kind === "question" ? "questions"
         : f.severity === "info" && !security && !looseAtStake(f) ? "tidy" : "problems",
+      counted: isBookRow(f) ? false : undefined,
       urgent: f.severity === "critical", act: f.act, severity: f.severity, security,
       unchecked: !!(f.waiting_look || !t.verdict || t.verdict === "untriaged"),
       make: () => makeLooseFinding(f) });
@@ -8618,7 +8669,7 @@ function waitingNote(n) {
 function todayLead(groups, chores = 0) {
   const box = el("div", "qlead");
   const counted = GROUP_ORDER.filter((g) => g !== "waiting")
-    .reduce((n, g) => n + groups[g].length, 0);
+    .reduce((n, g) => n + groups[g].filter((c) => c.counted !== false).length, 0);
   let text;
   if (!counted && chores) {
     text = chores === 1
@@ -8678,6 +8729,7 @@ function todayGroup(g, items, lead) {
     const fresh = todayGroup(g, items, lead);
     sec.replaceWith(fresh);
     fresh.querySelector(".qgrouphead").focus();
+    qMoreRefresh(fresh);
   });
   sec.appendChild(head);
   if (!open) return sec;
@@ -8747,6 +8799,7 @@ function renderFindings() {
   }
   renderTodo();
   renderHistory();
+  qMoreRefresh(list);
 }
 
 // The parts of Today that follow the status poll: the banner, the status
@@ -8999,6 +9052,20 @@ function todoTime(t) {
   return t ? timeAgo(new Date(t * 1000).toISOString()) : "";
 }
 
+// What a red tick means, in words: only the two severities that colour it.
+const TODO_SEVERITY_WORDS = { critical: "Urgent", serious: "Matters a lot" };
+
+// Where a task came from and when: the row's one grey line when it has no
+// fix line, and the first line of its story when opened.
+function todoMeta(item) {
+  const meta = [item.origin === "finding" ? (sourceName(item) || "From a finding") : "Added by you"];
+  if (item.added_at) meta.push("added " + todoTime(item.added_at));
+  // The house reported this chore's problem again while it waited, and the
+  // report was held here rather than filed as a second card.
+  if (item.seen_again_at) meta.push("seen again " + todoTime(item.seen_again_at));
+  return meta;
+}
+
 function makeTodo(item) {
   const id = String(item.id);
   const open = todoUi.open != null && String(todoUi.open) === id;
@@ -9025,13 +9092,18 @@ function makeTodo(item) {
   head.type = "button";
   head.setAttribute("aria-expanded", open ? "true" : "false");
   head.appendChild(el("span", "todotitle", headline));
-  if (item.line && !open) head.appendChild(el("span", "todofix", prettyText(item.line)));
-  const meta = [item.origin === "finding" ? (sourceName(item) || "From a finding") : "Added by you"];
-  if (item.added_at) meta.push("added " + todoTime(item.added_at));
-  // The house reported this chore's problem again while it waited, and the
-  // report was held here rather than filed as a second card.
-  if (item.seen_again_at) meta.push("seen again " + todoTime(item.seen_again_at));
-  head.appendChild(el("span", "item-state", meta.join(" · ")));
+  // ONE secondary line (1597): a row said its fix line and then where it
+  // came from and when, two or three lines of small grey text under every
+  // item. The line, or without one where it came from, leads; the rest is in
+  // the story when the row opens. A red tick is named here in words.
+  const sevWord = TODO_SEVERITY_WORDS[item.severity] || "";
+  const meta = todoMeta(item);
+  const second = el("span", "todofix");
+  if (sevWord) second.appendChild(el("span", "todosev", sevWord));
+  const secondText = item.line && !open ? prettyText(item.line) : open ? "" : meta.join(" \u00b7 ");
+  if (sevWord && secondText) second.appendChild(document.createTextNode(" \u00b7 "));
+  if (secondText) second.appendChild(document.createTextNode(secondText));
+  if (sevWord || secondText) head.appendChild(second);
   head.addEventListener("click", () => {
     todoUi.open = open ? null : id;
     renderTodo();
@@ -9061,6 +9133,7 @@ function todoStory(item, row) {
   };
   say("", item.claim);
   say("", item.detail);
+  say("", todoMeta(item).join(" \u00b7 "));
   say("Try", item.fix || item.line);
   if (item.seen_again_text) say("Last reported as", item.seen_again_text);
 
@@ -18133,6 +18206,44 @@ function clearBookFilters() {
   renderUpBook();
 }
 
+// A household id in the book's prose as the name a person knows it by, or
+// failing that the words in its object id ("script.night_lights" → "night
+// lights"): an id is never household text (1600). Only a real Home Assistant
+// domain is read as an id, so "e.g" or "3.5" are left alone.
+const BOOK_DOMAINS = "automation|script|scene|light|switch|sensor|binary_sensor|climate|"
+  + "cover|fan|lock|media_player|input_boolean|input_number|input_select|input_text|"
+  + "input_datetime|input_button|number|select|button|camera|vacuum|water_heater|"
+  + "alarm_control_panel|valve|siren|humidifier|device_tracker|person|zone|update|"
+  + "weather|sun|event|todo|calendar|remote|lawn_mower";
+const BOOK_ID = new RegExp(`\\b(?:${BOOK_DOMAINS})\\.([a-z0-9_]+)\\b`, "g");
+function bookPlain(text) {
+  const names = state.names || {};
+  return String(text || "").replace(BOOK_ID, (id, obj) =>
+    (names[id] && names[id].name) ? names[id].name : obj.replace(/_/g, " "));
+}
+
+// What a citation chip says: a short name only. A fact's chip is the word
+// for what it is and the fact's own sentence moves to a note under the line;
+// any other label that is long, or is a bare id, is the kind's word or the
+// id's words. `note` is "" unless there is something more to read.
+const BOOK_KIND_WORDS = { automation: "An automation", script: "A script", scene: "A scene",
+  area: "A room", entity: "A device", fact: "Something brAIn learned" };
+const BOOK_CHIP_MAX = 32;
+function bookChip(src, entry) {
+  let label = bookPlain(src.label || "").trim();
+  // An automation or script with no name of its own is cited by its id.
+  if (/^[a-z0-9]+(_[a-z0-9]+)+$/.test(label)) label = label.replace(/_/g, " ");
+  const kind = String(src.key || "").split(":")[0];
+  const kindWord = BOOK_KIND_WORDS[kind] || "";
+  if (kind === "fact") {
+    const same = String(entry.text || "").replace(/\W+/g, "").toLowerCase()
+      === label.replace(/\W+/g, "").toLowerCase();
+    return { name: kindWord, note: label && !same ? label : "" };
+  }
+  if (label && label.length <= BOOK_CHIP_MAX) return { name: label, note: "" };
+  return { name: kindWord || "A source", note: label };
+}
+
 // One line of the book: its words, what they came from, and the two
 // presses every line has — correct it, or take it out — behind its ⋯.
 function bookEntryNode(entry) {
@@ -18177,15 +18288,20 @@ function bookEntryNode(entry) {
     }, 0);
     return li;
   }
-  li.appendChild(el("span", "booktext", entry.text));
+  li.appendChild(el("span", "booktext", bookPlain(entry.text)));
   // Under the sentence, one row: where it came from, then ⋯ holding Edit
   // and Delete — so the sentence has the card's whole width and is never
   // squeezed into a column beside two icons.
   const foot = el("div", "bookfoot");
   const chips = el("span", "upchips");
+  const notes = [];
   for (const src of entry.sources || []) {
-    chips.appendChild(el("span", "upchip" + (src.key === "you" ? " you" : ""), src.label));
+    const chip = bookChip(src, entry);
+    chips.appendChild(el("span", "upchip" + (src.key === "you" ? " you" : ""), chip.name));
+    if (chip.note) notes.push(chip.note);
   }
+  // A longer note a chip used to hold is ordinary text under the line.
+  notes.forEach((n) => li.appendChild(el("p", "booknote", n)));
   if (entry.edited) chips.appendChild(el("span", "upchip you", "Edited by you"));
   foot.appendChild(chips);
   const menu = cardMenuButton([

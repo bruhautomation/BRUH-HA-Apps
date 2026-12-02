@@ -4237,20 +4237,21 @@ body.term-classic #termMode .ico-out { display: block; }
      which is the one place the answer has to be. */
 }
 
-/* Adding something to the to-do list. One row, and it wraps rather than
-   shrinking: a text box squeezed to a sliver beside a button is the design
-   bar's own failure, and a wrap is something a measure can see. The input
+/* Adding something to the to-do list. One row at every width (1597): the box
+   takes what the short "Add" button leaves, so the list starts under it
+   instead of a second row down. The input
    takes the 16px floor from the `pointer: coarse` block like every other
    text control — it must not set its own, or it beats that rule on
    specificity and iOS zooms the panel inside the ingress iframe. */
 .todoadd {
   display: flex;
-  flex-wrap: wrap;
+  flex-wrap: nowrap;
   gap: var(--sp-2);
   margin: 0 0 var(--sp-4);
 }
+.todoadd .btn-secondary { flex: none; min-width: 44px; min-height: 44px; }
 .todoadd input {
-  flex: 1 1 220px;
+  flex: 1 1 0;
   min-width: 0;
   min-height: var(--btn-h);
   padding: 0 var(--sp-3);
@@ -6404,8 +6405,11 @@ input[type="range"]:focus-visible { outline: 2px solid var(--accent); outline-of
 .qplan .qfixtext { -webkit-line-clamp: unset; display: block; }
 /* Opening Details opens the card: the account and the step it clamps above
    are read whole there, so no field is only ever seen cut (#560). */
+.qcard.qexpanded > .card-body,
+.qcard.qexpanded .qfixtext,
 .qcard:has(> details.qdetails[open]) > .card-body,
 .qcard:has(> details.qdetails[open]) .qfixtext { -webkit-line-clamp: unset; display: block; }
+.qcard > .qmore { justify-self: start; min-height: 44px; }
 .qplan .findsteps { margin: 0; padding-left: var(--sp-5); font-size: var(--fs-body); line-height: var(--lh-body); }
 .qplan .findrisk, .qcard > .findrisk, .qcard .qundoline {
   margin: 0; font-size: var(--fs-body); line-height: var(--lh-body); color: var(--ink-2);
@@ -6529,6 +6533,9 @@ p.qplanline { margin: 0; font-size: var(--fs-body); line-height: var(--lh-body);
 }
 .todotitle { font-size: var(--fs-body); line-height: var(--lh-body); color: var(--ink); transition: color .18s ease; }
 .todofix { font-size: var(--fs-meta); line-height: var(--lh-meta); color: var(--ink-3); }
+.todosev { font-weight: 600; }
+.todorow[data-severity="critical"] .todosev,
+.todorow[data-severity="serious"] .todosev { color: var(--critical-ink); }
 .todomore {
   flex: 1 1 100%; min-width: 0; display: grid; gap: var(--sp-2);
   padding: 0 0 var(--sp-2) calc(var(--touch) + var(--sp-3));
@@ -7081,6 +7088,8 @@ button.kfactsubj:hover { color: var(--accent-2);
   margin-top: var(--sp-2); }
 .upchip.you { color: var(--accent-2);
   background: color-mix(in srgb, var(--accent) 12%, var(--surface)); }
+.booknote { margin: var(--sp-1) 0 0; font-size: var(--fs-body); line-height: var(--lh-body);
+  color: var(--ink-2); overflow-wrap: anywhere; }
 .bookgaps h3 { margin: 0 0 var(--sp-2); font-size: var(--fs-meta); font-weight: 600;
   color: var(--ink-3); }
 .bookgaprow { display: flex; flex-wrap: wrap; gap: var(--sp-2); }
@@ -7616,7 +7625,7 @@ html.in-shell .hl .d { color: var(--ink-3); }
    One line above the pane's heading (#695) that opens on a press — a phone
    has no hover — saying how a card differs from the dashboard. A 40px
    target at every width, 44px on touch. */
-.aboutcards { margin: 0 0 var(--sp-3); }
+.aboutcards { margin: var(--sp-4) 0 var(--sp-3); }
 .aboutline {
   appearance: none; border: 0; background: none; padding: 0; margin: 0;
   display: inline-flex; align-items: center; gap: var(--sp-1); min-height: var(--btn-h);
