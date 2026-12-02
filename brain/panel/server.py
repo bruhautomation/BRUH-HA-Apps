@@ -23994,11 +23994,31 @@ def _exception_rule(finding: dict, note: str = "") -> tuple[str, list[str]]:
         return (check_id, subjects)
     if source == findings_store.RESIDENT_SOURCE:
         return "resident", _finding_subjects(finding)
-    entity_id = str(finding.get("entity_id") or "")
-    if (source == sre.SOURCE and entity_id
+    entity_id = _device_answered(finding)
+    if (_device_answer_source(source) and entity_id
             and corrections.gone_for_good(note)):
-        return sre.SOURCE, [entity_id]
+        # The device is finished with: the rule `known_faulty` reads for
+        # every check, the overnight check's set-aside and the mesh records,
+        # whichever producer's card it was said on (1582).
+        return source, [entity_id]
     return "", []
+
+
+def _device_answer_source(source: str) -> bool:
+    """A model-written producer other than the Resident (the overnight
+    check, an insight card): its Wrong writes a rule only for a reason that
+    finishes the device, and its scoping is the clean-up question alone,
+    never the `correct` job, whose scopes are a check's."""
+    return (source == sre.SOURCE
+            or (findings_store._model_written(source)
+                and source != findings_store.RESIDENT_SOURCE))
+
+
+def _device_answered(finding: dict) -> str:
+    """The entity an answer on ``finding`` is about: its own, else the one
+    its words and evidence name (`findings_store.case_subject`)."""
+    return (str(finding.get("entity_id") or "")
+            or findings_store.case_subject(finding))
 
 
 def _is_resident_condition(finding: dict, note: str) -> bool:
@@ -26778,10 +26798,11 @@ async def _scope_correction(finding: dict, note: str,
     # that finishes the device (`_exception_rule`), and the clean-up
     # question is all there is to scope — never the `correct` job, whose
     # scopes are a check's.
-    overnight = source == sre.SOURCE
+    overnight = _device_answer_source(source)
     asked = corrections.asks_cleanup(note)
-    if (base_ids and (source.startswith("check:") or overnight)
-            and finding.get("entity_id")
+    if (base_ids and (source.startswith("check:") or overnight
+                      or source == findings_store.RESIDENT_SOURCE)
+            and _device_answered(finding)
             and (asked or corrections.out_of_use(note))
             and not corrections.conditional(note)):
         # "Remove it from automations", "stop caring about it", or "it is
@@ -26789,7 +26810,8 @@ async def _scope_correction(finding: dict, note: str,
         # #1315): a question that lists what mentions the device, never an
         # edit or a rule. "Not in use" alone asks only where there is
         # something to take it out of; otherwise it is scoped as before.
-        eid = str(finding.get("entity_id") or "")
+        eid = _device_answered(finding)
+        finding = {**finding, "entity_id": eid}
         family, classes, device = _device_family(eid)
         offer = None
         try:
@@ -26807,7 +26829,7 @@ async def _scope_correction(finding: dict, note: str,
                 about=str(finding.get("claim") or finding.get("text") or ""),
                 device_classes=classes,
                 protected=automation_writer.protected_patterns(),
-                rule=sre.SOURCE if overnight else "",
+                rule="" if source.startswith("check:") else source,
             ) if (asked or mentions) else None
             offer = (await asyncio.to_thread(findings_store.add_case, row)
                      if row else None)

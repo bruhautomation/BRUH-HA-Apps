@@ -392,7 +392,7 @@ def _plain_error(house: House, error) -> tuple[str, list[str]]:
     unavailable"), and an id is a thing a person has to translate; each
     one the house has a domain for becomes its name (or the id read
     aloud), and the ids go in the row's evidence instead."""
-    text = " ".join(str(error or "").split())
+    text = " ".join(house_words.without_links(error).split())
     ids: list[str] = []
     services = set(house.snap.get("services") or ())
 
@@ -649,8 +649,117 @@ def _error_key(error) -> str:
     return re.sub(r"\d+", "#", " ".join(str(error or "").lower().split()))
 
 
-def _trace_fix(item: dict, stopped: dict, failed: int, runs: int) -> str:
+_NO_ANSWER = ("unavailable", "unknown")
+
+
+def _failed_on_settled(house: House, item: dict, last: dict) -> bool:
+    """True, with its trail line, when the step a run failed at calls a
+    device the household said is finished with (not in use, retired, broken:
+    `House.settled_device`, the one reader every check shares). Its failing
+    is expected, and a card about it is a card about a decision somebody
+    already made (1582)."""
+    path = last.get("last_step")
+    node = _walk_step(_config_for(house, item), path)
+    if not isinstance(node, dict):
+        return False
+    targets = list(dict.fromkeys(_step_candidates(house, node)))
+    if not targets:
+        return False
+    # Every target of the step must be settled: a step that also calls a
+    # device that is in use is still a step worth reporting.
+    for eid in targets:
+        if not house.settled_device(house.device_of(eid), eid,
+                                    "auto.trace_error"):
+            return False
+    house.gave_up("auto.trace_error", [{"entity_id": item["entity_id"]}],
+                  f"it failed calling {join_names([house.label(e) for e in targets], limit=3)},"
+                  " which you said is not in use", kind="explained")
+    return True
+
+
+def _explained_by_owner(house: House, item: dict, last: dict) -> bool:
+    """True, with its trail line, when the household already explained
+    this automation failing at the devices its failed step could not reach
+    (an overnight card answered "it only switches the light, the lamp
+    stays powered"): the overnight check's identity for that error,
+    `sre.reach_key`'s "<automation>|did not reach <devices>", read off the
+    snapshot (`explained_errors`). Only while a target is down, as there:
+    the same automation failing at a device that answers is news (1582)."""
+    explained = set(house.snap.get("explained_errors") or ())
+    eid = str(item.get("entity_id") or "")
+    kind, _, obj = eid.partition(".")
+    if not explained or kind not in ("automation", "script") or not obj:
+        return False
+    node = _walk_step(_config_for(house, item), last.get("last_step"))
+    if not isinstance(node, dict):
+        return False
+    down = set()
+    for target in _step_candidates(house, node):
+        st = house.states.get(target)
+        if isinstance(st, dict) and str(st.get("state") or "") in (
+                "unavailable", "unknown", ""):
+            dev = house.device_of(target)
+            down.add(str((dev or {}).get("id") or target))
+    if not down or f"{kind}:{obj}|did not reach {','.join(sorted(down))}" \
+            not in explained:
+        return False
+    house.gave_up("auto.trace_error", [{"entity_id": eid}],
+                  "you explained this on the overnight check's card",
+                  kind="explained")
+    return True
+
+
+def _failed_player(house: House, item: dict, path: str, stopped: dict) -> dict:
+    """``stopped``, or the one media player the failed step targets when the
+    error names nobody ("command to the player failed")."""
+    if (stopped or {}).get("entity"):
+        return stopped
+    node = _walk_step(_config_for(house, item), path)
+    players = [e for e in _step_candidates(house, node)
+               if domain_of(e) == "media_player"] if isinstance(node, dict) else []
+    if len(set(players)) != 1:
+        return {}
+    return {"who": house.label(players[0]), "entity": players[0]}
+
+
+def player_words(house: House, stopped: dict) -> dict:
+    """What the house knows of the media player a failed step called:
+    ``{"state", "said", "offline"}``, or {} when the step's failing target is
+    not a media player. The call it could not make is the player's, so the
+    card says which player, whether it answers now and since when (1533)."""
+    eid = str((stopped or {}).get("entity") or "")
+    if not eid or domain_of(eid) != "media_player":
+        return {}
+    st = house.states.get(eid) or {}
+    state = str(st.get("state") or "")
+    since = when(parse_ts(st.get("last_changed"))) if parse_ts(
+        st.get("last_changed")) else ""
+    if state in _NO_ANSWER or not state:
+        # An unavailable state began when it last answered.
+        said = (f"{stopped['who']} is not answering now"
+                + (f" and has been unavailable since {since}" if since else "") + ".")
+        return {"state": state, "said": said, "offline": True,
+                "who": stopped["who"]}
+    return {"state": state,
+            "said": f"{stopped['who']} answers now ({state}).",
+            "offline": False, "who": stopped["who"]}
+
+
+def _trace_fix(item: dict, stopped: dict, failed: int, runs: int,
+               player: dict | None = None) -> str:
     """The step a failed run's card proposes, or why there is none yet."""
+    if player:
+        who = player["who"]
+        if player["offline"]:
+            return (f"Switch {who} on and check it is on the network: "
+                    f"{item['alias']} works again by itself once it answers.")
+        if failed == 1 and runs > 1:
+            return (f"Nothing to change: {who} answers now and the call "
+                    "failed once. brAIn says so again if it keeps failing.")
+        return (f"{who} answers now, so it refused the call while it "
+                "looked fine from here. Restart it; if the calls keep "
+                "failing after that, the fault is in the player itself "
+                "and nothing in this house can change it.")
     if failed == 1 and runs > 1:
         other = ("its other run" if runs == 2
                  else f"its other {runs - 1} runs")
@@ -700,6 +809,10 @@ def trace_error(snap: dict, now: float) -> list[dict]:
             continue
         if not house.should_report(item["entity_id"], "auto.trace_error"):
             continue
+        if _failed_on_settled(house, item, last):
+            continue
+        if _explained_by_owner(house, item, last):
+            continue
         failing.append({"item": item, "rows": rows, "last": last,
                         "failed": sum(1 for r in rows if _errored(r))})
 
@@ -745,6 +858,9 @@ def trace_error(snap: dict, now: float) -> list[dict]:
             step = step_words(house, item, last.get("last_step"))
             stopped = stopped_words(house, item, last.get("last_step"),
                                     str(last.get("error") or ""))
+            targeted = _failed_player(house, item, last.get("last_step"),
+                                      stopped)
+            player = player_words(house, targeted)
             # The cause in plain words first, then Core's own (#1318).
             meaning = house_words.known_log_meaning(error)
             tally = (f" {failed} of its last {len(rows)} runs ended in an "
@@ -760,11 +876,15 @@ def trace_error(snap: dict, now: float) -> list[dict]:
                               f": {error[:300].rstrip('.')}." if error else
                               ": the run ended in an error.")
                            + (f" {stopped['said']}" if stopped else "")
+                           + (f" {player['said']}" if player else "")
                            + tally),
-                "fix": _trace_fix(item, stopped, failed, len(rows)),
+                "fix": _trace_fix(item, stopped, failed, len(rows), player),
                 # A single failure among clean runs is most often something
-                # transient (a device that did not answer once).
-                "severity": ("warning" if failed == 1 and len(rows) > 1
+                # transient (a device that did not answer once); a player
+                # that answers now and failed once is not even that.
+                "severity": ("info" if player and not player["offline"]
+                             and failed == 1 and len(rows) > 1
+                             else "warning" if failed == 1 and len(rows) > 1
                              else "serious"),
                 "fixable": True,
                 "entity_id": item["entity_id"],

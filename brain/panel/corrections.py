@@ -489,7 +489,7 @@ _UNUSED_WORDS = (
     r"(?:it|them|(?:this|that|these|those|the)(?:\s+\w+)?)\s+any ?more|"
     r"(?:don'?t|do not|doesn'?t|not)\s+(?:use|using)\s+(?:it|them|"
     r"(?:this|that|these|those|the)(?:\s+\w+)?)\b|"
-    r"(?:not|no longer) in use|not used(?! to)\b|retired|"
+    r"(?:not|no longer) in use|not used(?! to)\b|(?<!not )(?<!n't )unused\b|retired|"
     r"decommission(?:ed)?|thrown (?:out|away)|got rid of|gave (?:it|them) "
     r"away|binned|scrapped")
 _BROKEN_WORDS = (
@@ -1378,8 +1378,13 @@ def condition_offer_row(finding: dict, note: str, *, entity_name: str = "",
 # once); Yes is the only thing that writes.
 _CLEANUP_RE = re.compile(
     r"^\W*(?:(?:please|pls|just)\s+)?(?:"
-    r"(?:remove|delete|take|pull)\s+(?:it|them|this|that)\s+"
-    r"(?:from|out of)\s+(?:all\s+|the\s+|my\s+|our\s+)*"
+    r"(?:remove|delete|take|pull|drop)\s+(?:it|them|this|that)\s+"
+    r"(?:from|out of)\s+(?:all\s+|the\s+|my\s+|our\s+|any\s+)*"
+    r"(?:automations?|scripts?|scenes?|dashboards?)"
+    # "(it) should be dropped from automations" (1582).
+    r"|(?:(?:it|they|this|that)\s+)?(?:should|can|must|needs? to)\s+be\s+"
+    r"(?:removed|dropped|deleted|pulled|taken)\s+(?:from|out of)\s+"
+    r"(?:all\s+|the\s+|my\s+|our\s+|any\s+)*"
     r"(?:automations?|scripts?|scenes?|dashboards?)"
     r"|(?:stop|quit)\s+caring\s+about\s+(?:it|them|this|that)"
     r")\W*$", re.I)

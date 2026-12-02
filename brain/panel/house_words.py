@@ -380,6 +380,25 @@ _RAW_LOG_RE = re.compile(
 _LOG_SENTENCES = re.compile(r"(?<=[.!?])\s+")
 
 
+# A URL by its structure: a scheme, "://", then everything up to white space
+# or a closing quote/bracket. Its path and query string go with it: a signed
+# stream address carries a token there, and what a person needs from it is
+# only that an address was involved (1535).
+_URL_RE = re.compile(r"\b[a-z][a-z0-9+.\-]{1,15}://[^\s'\"<>)\]}]+", re.I)
+# What is left of one cut loose from its scheme: a query string.
+_QUERY_RE = re.compile(r"[?&][\w.%\-]+=[^\s'\"<>&)]*")
+
+
+def without_links(text: str, said: str = "a web address") -> str:
+    """``text`` with every URL, and any bare query string, replaced by
+    ``said``. Structure, never a list of words: a token is secret wherever
+    it sits in a link, and the rest of the sentence (which step failed, what
+    Home Assistant said) is left as it was."""
+    out = _URL_RE.sub(said, str(text or ""))
+    out = _QUERY_RE.sub("", out)
+    return out
+
+
 def without_log_text(text: str) -> str:
     """``text`` less every sentence that pastes a log line, a status code
     or JSON instead of saying what it means."""
