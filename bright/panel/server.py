@@ -814,15 +814,22 @@ def _fixture_areas(fixtures: list[dict], areas: list, devices: list,
     by_serial: dict[str, str] = {}
     device_area: dict[str, str] = {}
     for device in devices:
-        area = names.get(device.get("area_id")) or ""
-        if not area:
-            continue
-        device_area[device.get("id")] = area
-        for kind, value in (list(device.get("connections") or [])
-                            + list(device.get("identifiers") or [])):
-            serial = re.sub(r"[^0-9a-f]", "", str(value).lower())
-            if len(serial) == 12:
-                by_serial[serial] = area
+        try:
+            area = names.get(device.get("area_id")) or ""
+            if not area:
+                continue
+            device_area[device.get("id")] = area
+            for pair in (list(device.get("connections") or [])
+                         + list(device.get("identifiers") or [])):
+                # A registry pair can carry more than two parts; the first
+                # two are the kind and the value, anything shorter is no pair.
+                if not isinstance(pair, (list, tuple)) or len(pair) < 2:
+                    continue
+                serial = re.sub(r"[^0-9a-f]", "", str(pair[1]).lower())
+                if len(serial) == 12:
+                    by_serial[serial] = area
+        except (AttributeError, TypeError):
+            continue  # one malformed device never costs the others
     by_entity = {}
     for entity in entities:
         area = (names.get(entity.get("area_id"))
