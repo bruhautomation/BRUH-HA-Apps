@@ -49,6 +49,16 @@ class BrevilleSettingNumber(BrevilleEntity, RestoreNumber):
     _attr_mode = NumberMode.BOX
 
     @property
+    def available(self) -> bool:
+        # These hold the next cook's settings, which are kept here and sent only
+        # when a cook starts, so they stay editable while the appliance is
+        # offline. Once a cook is open they edit that cook, which is a command
+        # to the appliance: out of contact that cannot be sent, so not then.
+        if self.appliance.status.active:
+            return super().available
+        return self.appliance.on_account
+
+    @property
     def oven_mode(self) -> OvenMode | None:
         """The mode whose limits apply: the running one, else the selected one."""
         appliance = self.appliance

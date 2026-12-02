@@ -120,7 +120,7 @@ export interface Preset {
   builtin: boolean;
   /** A custom preset's name; built-in ones are translated by id. */
   name: string | null;
-  /** "raw_safe_fish": use fish that's safe to eat raw. */
+  /** "raw_safe_fish": use very fresh or previously frozen seafood. */
   note: string | null;
   settings: PresetSettings;
 }

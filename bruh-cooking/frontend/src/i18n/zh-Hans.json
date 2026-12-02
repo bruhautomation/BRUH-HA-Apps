@@ -233,7 +233,7 @@
   "presets.delete_confirm": "要为所有人删除“{name}”吗？",
   "presets.update_confirm": "要用当前设置替换“{name}”的设置吗？",
   "presets.frozen": "冷冻",
-  "presets.note.raw_safe_fish": "请使用可以生吃的鱼。",
+  "presets.note.raw_safe_fish": "请使用非常新鲜或事先冷冻过的海鲜：这样做不会巴氏杀菌。",
   "presets.disclaimer": "预设仅供参考。请遵循可靠的烹饪指南，并确保食物已安全烹熟。",
   "presets.error.cook_running": "请先停止烹饪：预设用于设置下一次烹饪。",
   "presets.error.unknown_appliance": "此设备已不在面板中。",

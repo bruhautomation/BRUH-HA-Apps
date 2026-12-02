@@ -39,7 +39,7 @@ MAX_NAME_LENGTH = 40
 SHORT_COOK_BELOW_C = 54.5
 SHORT_COOK_MAX_S = 2 * HOUR + 30 * MINUTE
 # Seafood below this (the FDA Food Code's 145 °F) isn't pasteurized: use fish
-# that's safe to eat raw.
+# or shellfish that is very fresh or was frozen first.
 SEAFOOD_SAFE_C = 63.0
 
 NOTE_RAW_SAFE_FISH = "raw_safe_fish"
@@ -148,7 +148,7 @@ DESCRIPTIONS: dict[str, str] = {
     "pot_roast": "A pot roast, slow cooked until tender.",
 }
 
-RAW_SAFE_FISH_TEXT = "Use fish that is safe to eat raw: this does not pasteurize it."
+RAW_SAFE_FISH_TEXT = "Use very fresh or previously frozen seafood: this does not pasteurize it."
 
 
 def describe_preset(preset: Preset) -> str | None:
