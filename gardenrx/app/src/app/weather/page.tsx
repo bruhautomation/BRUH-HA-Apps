@@ -21,7 +21,10 @@ import { SectionHeader } from '@/components/ui/section-header';
 
 export const dynamic = 'force-dynamic';
 
-function wxEmoji(code: number): string {
+/** The icon for a weather code; after sunset a clear or mostly clear sky is a moon. */
+function wxEmoji(code: number, dark = false): string {
+  if (dark && code <= 1) return '🌙';
+  if (dark && code === 2) return '☁️';
   if (code === 0) return '☀️';
   if (code <= 2) return '🌤️';
   if (code === 3) return '☁️';
@@ -127,7 +130,7 @@ export default async function WeatherPage() {
         {/* conditions now */}
         <div className="card panel">
           <div className="mb-3 flex items-center gap-3">
-            <div className="text-(length:--fs-display)">{wxEmoji(current.weatherCode)}</div>
+            <div className="text-(length:--fs-display)">{wxEmoji(current.weatherCode, dark)}</div>
             <div>
               <div className="font-display text-2xl font-semibold leading-none">
                 {Math.round(current.temp)}°
@@ -213,7 +216,10 @@ export default async function WeatherPage() {
                     day: 'numeric',
                   })}
                 </div>
-                <div className="fc-ico">{wxEmoji(d.weatherCode)}</div>
+                <div className="fc-ico">
+                  {/* Today's tile is the sky as it is now, so it matches the icon above. */}
+                  {i === 0 ? wxEmoji(current.weatherCode, dark) : wxEmoji(d.weatherCode)}
+                </div>
                 <div className="fc-hi">{Math.round(d.tempHigh)}°</div>
                 <div className="fc-lo">{Math.round(d.tempLow)}°</div>
                 {d.precipSum > 0.01 && <div className="fc-rain">{d.precipSum.toFixed(2)}″</div>}
