@@ -1893,6 +1893,10 @@ def _case_fields(entry: dict) -> dict:
     # literal True, so nothing on the wire can set it by being truthy.
     if entry.get("informational") is True:
         out["informational"] = True
+    # The claim is that one sensor's reading is out of date: ends when that
+    # sensor next reports (`clear_returned`). Only a literal True.
+    if entry.get("stale") is True:
+        out["stale"] = True
     claim = textclip.shorten(str(entry.get("claim") or "").strip(), MAX_CLAIM)
     if claim:
         out["claim"] = claim
@@ -3114,6 +3118,7 @@ REMINDER_MISREAD_X = 2
 _UNIT = (r"(miles?|mi|km|kilomet(?:er|re)s?|days?|weeks?|months?|hours?|"
          r"hrs?)")
 _NUMBER = r"(\d[\d,]*(?:\.\d+)?)"
+_HEDGE = r"(?:(?:about|around|roughly|nearly|almost|over|some|more than)\s+)?"
 _LATE_WORD = r"(?:overdue|past due|late|past (?:its|the|their) (?:due )?(?:date|time))"
 _OVERDUE_RES = (
     # "19,766 miles overdue", "19,766 miles past its date"
@@ -3129,6 +3134,18 @@ _OVERDUE_RES = (
     # due whatever words surround it; "5 -20 miles" is a range, not this.
     re.compile(r"(?<![\w.])(?<!\d )[-\u2212]" + _NUMBER + r"\s*" + _UNIT
                + r"\b(?:\s+(?:remaining|left))?", re.I),
+    # The same figure with a few words, a hedge or a colon between (1583):
+    # "overdue for service by about 19,766 miles", "overdue: 19,766 miles",
+    # "overdue (19,766 miles)".
+    re.compile(r"\b(?:overdue|past due)\b(?:\s+[a-z']+){0,4}?\s+by\s+"
+               + _HEDGE + _NUMBER + r"\s*" + _UNIT + r"\b", re.I),
+    re.compile(r"\b(?:overdue|past due)\s*[:(\u2014-]\s*" + _HEDGE + _NUMBER
+               + r"\s*" + _UNIT + r"\b\)?", re.I),
+    # "19,766 miles past its service", "19,766 miles over the service
+    # interval".
+    re.compile(_NUMBER + r"\s*" + _UNIT + r"\s+(?:past|over|beyond)\s+"
+               r"(?:(?:its|the|their)\s+)?(?:next\s+|last\s+)?service\b",
+               re.I),
 )
 # "every 1,000 miles", "interval is 1,000 miles", and the other way round:
 # "a 5,000-mile interval".
@@ -3196,8 +3213,12 @@ def reminder_reading(row: dict) -> dict | None:
     attribute that says so, in the same unit (#1501). Read off the live
     state (`READING`), never the words.
     """
-    state = _subject_reading(row)
-    if not state:
+    return _due_counter(_subject_reading(row))
+
+
+def _due_counter(state) -> dict | None:
+    """`reminder_reading` of one live state."""
+    if not isinstance(state, dict) or not state:
         return None
     attrs = state.get("attributes") or {}
     unit = _HA_UNIT_KEY.get(str(attrs.get("unit_of_measurement") or "").strip())
@@ -3314,16 +3335,102 @@ def misread_reminder(row: dict) -> dict | None:
 _DISTANCE_UNITS = frozenset({"mi", "km"})
 
 
-def _reminders_answered_wrong() -> set[str]:
+def _reminder_sensor(eid: str) -> str:
+    """The unit of ``eid`` when it is a reminder's counter by structure (a
+    `sensor` reading a number in a distance or time unit: miles or days
+    to or past a service), else "". Never a safety device (`_floored`)."""
+    state = _state_of(eid)
+    if not state:
+        return ""
+    attrs = state.get("attributes") or {}
+    unit = _HA_UNIT_KEY.get(str(attrs.get("unit_of_measurement") or "").strip())
+    try:
+        float(state.get("state"))
+    except (TypeError, ValueError):
+        return ""
+    return "" if not unit or _floored(eid) else unit
+
+
+def _floored(eid: str) -> bool:
+    """A thing no answer about another may silence: a lock, an alarm, a
+    smoke, gas, CO or leak sensor or anything on such a device, or a
+    protected entity (`corrections.never_covered`)."""
+    names = _names_now()
+    own = names.get(eid) if isinstance(names.get(eid), dict) else {}
+    device = str(own.get("device") or "")
+    classes = {str(n.get("class") or "") for n in names.values()
+               if isinstance(n, dict) and device and n.get("device") == device}
+    try:
+        import corrections  # noqa: PLC0415 — the store imports no producer eagerly
+        try:
+            import automation_writer  # noqa: PLC0415
+            protected = automation_writer.protected_patterns()
+        except Exception:  # noqa: BLE001 — unread: the class floor still holds
+            protected = ()
+        return corrections.never_covered(
+            eid, "", device_class=str(own.get("class") or ""),
+            device_classes=classes - {""}, protected=protected)
+    except Exception:  # noqa: BLE001 — in doubt, never silenced
+        return True
+
+
+def _answered_reminder(row: dict, eid: str) -> bool:
+    """Whether an answer on ``row`` (a ledger entry or a held row) is about
+    a reminder: the question brAIn asks about one, or a row about a
+    reminder's counter (`_reminder_sensor`) that stated it overdue in that
+    counter's own unit ("You don't need to remind me", 1583)."""
+    if _floored(eid):
+        return False
+    if str(row.get("text") or "").rstrip().endswith(REMINDER_ASK):
+        return True
+    unit = _reminder_sensor(eid)
+    if not unit:
+        return False
+    late = _overdue(" ".join(str(row.get(k) or "") for k in
+                             ("text", "headline", "claim", "detail")))
+    return bool(late and _UNIT_KEY.get(late.group(2).lower(), "") == unit)
+
+
+def _state_of(eid: str) -> dict | None:
+    hook = READING
+    if not eid.startswith("sensor.") or hook is None:
+        return None
+    try:
+        state = hook(eid)
+    except Exception:  # noqa: BLE001 — a reading is evidence, never the write
+        return None
+    return state if isinstance(state, dict) else None
+
+
+def _reminders_answered_wrong(items: list[dict] | None = None) -> set[str]:
     """The entities whose reminder somebody said was set up wrong (#1325).
 
     A Wrong on "Is the reminder's setting right?" is an answer about that
     sensor's reminder, whoever asks next: the per-producer fold kept only
     the producer that asked from asking again, so the overnight check or
-    another card reading the same counter filed it once more."""
-    return {str(e.get("entity_id") or "") for e in _load_settled()
-            if e.get("kind") == "ignored" and e.get("entity_id")
-            and str(e.get("text") or "").rstrip().endswith(REMINDER_ASK)}
+    another card reading the same counter filed it once more. So is a Wrong
+    on, or a "don't remind me" holding, a row about a reminder's counter
+    that stated it overdue (`_answered_reminder`, 1583). Never a safety
+    device."""
+    answered = [e for e in _load_settled() if e.get("kind") == "ignored"]
+    held = [f for f in items or () if _held_by_answer(f)]
+    out = set()
+    for e in answered + held:
+        eid = str(e.get("entity_id") or "")
+        if eid and _answered_reminder(e, eid):
+            out.add(eid)
+    return out
+
+
+def _device_of(eid: str) -> str:
+    entry = _names_now().get(eid) if eid else None
+    return str(entry.get("device") or "") if isinstance(entry, dict) else ""
+
+
+def _devices_of(entities: set[str]) -> set[str]:
+    """The devices these entities sit on, never "" (a device-less entity
+    shares nothing)."""
+    return {d for d in (_device_of(e) for e in entities) if d}
 
 
 def odometer_counter(row: dict) -> bool:
@@ -3391,7 +3498,11 @@ def add_many(objs: list[dict]) -> list[dict]:
             live_subject.setdefault(k, f)
     used = {int(f.get("ts") or 0) for f in items}
     todo_entities = _open_todo_entities() if objs else {}
-    reminder_wrong = _reminders_answered_wrong() if objs else set()
+    reminder_wrong = _reminders_answered_wrong(items) if objs else set()
+    # One vehicle's service reminders are one subject: a "don't remind me"
+    # on the distance sensor is an answer about the time sensor on the same
+    # device too (1583).
+    reminder_devices = _devices_of(reminder_wrong)
     lane_tripped = {str(f.get("entity_id") or "") for f in items
                     if f.get("source") == SAFETY_LANE_SOURCE
                     and f.get("entity_id")}
@@ -3422,11 +3533,21 @@ def add_many(objs: list[dict]) -> list[dict]:
             # A figure no real reminder reads is a question about its
             # setting (#722); a code-chosen key keeps its text.
             asked = misread_reminder(entry)
-            if (str(entry.get("entity_id") or "") in reminder_wrong
-                    and (asked or _overdue(" ".join(str(entry.get(k) or "")
-                         for k in ("text", "claim", "detail", "fix"))))):
-                # Somebody said this sensor's reminder is set up wrong: no
-                # producer reports it overdue again.
+            about_ = (str(entry.get("entity_id") or "")
+                      or (case_subject(entry) if reminder_wrong else ""))
+            words = " ".join(str(entry.get(k) or "")
+                             for k in ("text", "claim", "detail", "fix"))
+            if (reminder_wrong and about_ and not _floored(about_) and (
+                    # This very counter, reported overdue in any words
+                    # (#1325) ...
+                    (about_ in reminder_wrong and (asked or _overdue(words)))
+                    # ... or another reminder counter on the same device,
+                    # by structure: the question, or a counter's reading.
+                    or (_device_of(about_) in reminder_devices
+                        and (asked or (_reminder_sensor(about_) and (
+                            _overdue(words) or reminder_reading(entry))))))):
+                # Somebody said this reminder is not to be reported: no
+                # producer reports it, or the vehicle's others, again.
                 continue
             if not asked and odometer_counter(entry):
                 # A distance counting past its date with no interval to
@@ -3572,15 +3693,59 @@ def case_subject(row: dict, signal_subject: str = "") -> str:
     """
     row = row if isinstance(row, dict) else {}
     own = _entity_shaped(row.get("entity_id"))
-    if own:
-        return own
     subject = _entity_shaped(signal_subject)
-    if subject:
-        return subject
     named = {_entity_shaped(ev.get("entity")) for ev in row.get("evidence") or []
              if isinstance(ev, dict)}
     named.discard("")
+    # The entity the case's own title and fix NAME wins over one that merely
+    # started the look or sits in the evidence: a stuck door contact filed
+    # under the room's motion sensor taught the house to distrust the wrong
+    # sensor (1593).
+    said = _named_in_text(row, [e for e in (own, subject, *sorted(named)) if e])
+    if said:
+        return said
+    if own:
+        return own
+    if subject:
+        return subject
     return named.pop() if len(named) == 1 else ""
+
+
+def _named_in_text(row: dict, candidates: list[str]) -> str:
+    """The ONE candidate entity whose display name the row's headline, claim
+    or fix says, or "" (none, or several, or no names to compare). Decided
+    by the entity's registered name, never a list of words."""
+    names = _names_now()
+    if not names:
+        return ""
+    said = normalize(" ".join(str(row.get(k) or "")
+                              for k in ("text", "claim", "fix")))
+    if not said:
+        return ""
+    hit = []
+    for eid in dict.fromkeys(candidates):
+        entry = names.get(eid)
+        name = normalize((entry.get("name") if isinstance(entry, dict)
+                          else entry) or "")
+        if len(name) >= 4 and f" {name} " in f" {said} ":
+            hit.append((len(name), eid))
+    if not hit:
+        return ""
+    # A longer name that contains a shorter one ("Back door contact" and
+    # "Back door") is the one meant.
+    hit.sort(reverse=True)
+    top = [e for n, e in hit if n == hit[0][0]]
+    if len(top) != 1:
+        return ""
+    if any(e != top[0] and normalize(_name_of(names, e)) not in
+           normalize(_name_of(names, top[0])) for _n, e in hit):
+        return ""
+    return top[0]
+
+
+def _name_of(names: dict, eid: str) -> str:
+    entry = names.get(eid)
+    return str((entry.get("name") if isinstance(entry, dict) else entry) or "")
 
 
 @_mutates
@@ -5980,6 +6145,14 @@ def clear_returned(states, now: float | None = None,
                     and live.get("state") not in (None, "")
                     and not _no_reading(live.get("state"))
                     and _changed_at(live.get("last_changed"))
+                    > float(entry.get("ts") or now))
+        if not over and entry.get("stale") is True:
+            live = states.get(str(entry.get("entity_id") or ""))
+            over = (isinstance(live, dict)
+                    and live.get("state") not in (None, "")
+                    and not _no_reading(live.get("state"))
+                    and max(_changed_at(live.get("last_updated")),
+                            _changed_at(live.get("last_changed")))
                     > float(entry.get("ts") or now))
         down = bool(_reported_missing(entry)) or is_drop_report(entry)
         if not over and down and states:

@@ -2,6 +2,24 @@
 
 All notable changes to **brAIn**, newest first. This project adheres to [Semantic Versioning](https://semver.org).
 
+## 5.5.53
+
+### Changed
+
+- A finding that a sensor is out of date is titled by the fault, gives one step, and closes itself when the sensor reports again (1585).
+- A script that fails on a media player says which player, whether it answers now and since when it was unavailable, and what to do; how serious it is follows whether the failure repeats (1533).
+
+### Fixed
+
+- A finding about a door contact is filed under that contact, not under another sensor named in its evidence (1593).
+- Humidity readings from a sensor you said sits inside a box or cabinet no longer raise the dehumidifier chore (1588).
+- A service reminder stated as impossibly overdue is asked about as probably never reset, and "don't remind me" on one service reminder silences that vehicle's other service reminders (1583).
+- Saying a device is not in use on any card, the overnight check's included, stops every check from reporting it and offers to take it out of automations; an automation error you explained on an overnight card is not reported again while the device stays unreachable (1582).
+
+### Security
+
+- Web addresses and tokens in a failed automation's or script's error are removed from the finding, which still names the failed step (1535).
+
 ## 5.5.52
 
 ### Changed
