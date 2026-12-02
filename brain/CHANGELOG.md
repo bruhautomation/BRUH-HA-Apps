@@ -2,6 +2,20 @@
 
 All notable changes to **brAIn**, newest first. This project adheres to [Semantic Versioning](https://semver.org).
 
+## 5.5.56
+
+### Changed
+
+- Morph no longer suggests removing, folding, demoting or reordering a group or card only because it is tapped rarely (a lock, an alarm or a status read at a glance is wanted though untapped), and a refused demotion is remembered (1584).
+- A list of doors or sensors that only repeats tiles already in the same room is not drawn outside Edit, and an "unusual for this hour" note shows once (1570).
+- Morph's card rules ask that a person without a photo gets an initial badge and that a tile's tappable header is a 40px target; the house is asked once whether brAIn should check its own cards against the new rules (1571, 1569).
+
+### Fixed
+
+- A garden or soil sensor that has read exactly 0% all day, or reads 0% with a low battery, says "Sensor offline · check the probe" instead of showing dry soil (1568).
+- The Lock chip, climate chips and steppers, Ask's suggestion chips and the reply Send button are at least 40px (44px on a phone), and the chip keeps its word whole (1572, 1569).
+- An opened equipment or door list keeps each device on one line with its state and time, shortening only the name (1567).
+
 ## 5.5.55
 
 ### Changed
