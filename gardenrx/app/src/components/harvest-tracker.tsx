@@ -13,16 +13,14 @@ import { createClient } from '@/lib/db/client';
 import { CropAvatar } from '@/components/crop-glyph';
 import { HarvestCharts } from '@/components/harvest-charts';
 import { cropsByCategory } from '@/lib/crop-category';
+import { pickAmount } from '@/lib/pick-amount';
 import { Plus, Trash2, Scale, Info, AlertTriangle } from 'lucide-react';
 
 const UNITS = ['lb', 'oz', 'kg', 'g', 'ct'];
 const DATE_RE = /^\d{4}-\d{2}-\d{2}$/;
 
 /* ── helpers ── */
-function fmtAmount(w: number, unit: string) {
-  const n = Math.round(Number(w) * 1000) / 1000; // trim float noise
-  return `${n} ${unit}`;
-}
+const fmtAmount = pickAmount;
 function fmtMoney(n: number) {
   return '$' + n.toFixed(2);
 }

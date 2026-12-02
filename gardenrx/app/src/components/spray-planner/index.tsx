@@ -18,6 +18,7 @@ import { useSprayerGallons } from '@/lib/use-sprayer-gallons';
 import { productLabel } from '@/lib/product-label';
 import { cropPillStyle, colorsForCrop } from '@/lib/crop-colors';
 import { cropsByCategory } from '@/lib/crop-category';
+import { SEASON_LABEL } from '@/lib/crop-season-state';
 import { AREA_STYLE } from '@/lib/area-meta';
 import { SprayWindowTimeline } from '@/components/spray-window-timeline';
 import { COVERAGE_DEFAULTS } from '@/config/thresholds';
@@ -115,6 +116,12 @@ export function SprayPlanner(props: SprayPlannerProps) {
     const needs = planAhead ? cropNeeds.map((cn) => ({ ...cn, needsFungicide: true })) : cropNeeds;
     return generateMixPlans(needs, plannerData, overrides);
   }, [cropNeeds, plannerData, overrides, planAhead]);
+
+  const needCoverCount = props.crops.filter((c) => props.seasonStates[c.id] === 'needs').length;
+  const restingCount = props.crops.filter((c) => {
+    const st = props.seasonStates[c.id];
+    return st === 'dormant' || st === 'finished';
+  }).length;
 
   const effectiveExpanded = expandedMix ?? mixPlans[0]?.id ?? null;
   const showMixes = selectedCropIds.length > 0;
@@ -410,8 +417,26 @@ export function SprayPlanner(props: SprayPlannerProps) {
           )}
         </div>
 
+        {!needCoverCount && (
+          <p className="mb-3 rounded-xl bg-card px-3 py-2 text-sm text-muted-foreground ring-1 ring-border/50">
+            Nothing needs cover right now
+            {restingCount === props.crops.length
+              ? ': every crop is dormant or finished.'
+              : '.'}{' '}
+            {props.nextOpening
+              ? `The next good spray window is ${props.nextOpening}.`
+              : 'No good spray window in the next 3 days.'}
+          </p>
+        )}
+
         <div className="space-y-4">
-          {cropsByCategory(props.crops, props.cropGroups).map(({ category, crops }) => {
+          {cropsByCategory(props.crops, props.cropGroups).map(({ category, crops: inCategory }) => {
+            // Crops that need cover come first; the order is otherwise kept.
+            const crops = [...inCategory].sort(
+              (a, b) =>
+                Number(props.seasonStates[b.id] === 'needs') -
+                Number(props.seasonStates[a.id] === 'needs')
+            );
             const Icon = AREA_STYLE[category].icon;
             return (
               <div key={category}>
@@ -456,7 +481,20 @@ export function SprayPlanner(props: SprayPlannerProps) {
                         >
                           {selected && <Check className="w-3 h-3 text-white" />}
                         </div>
-                        <span className="font-medium text-sm truncate">{crop.name}</span>
+                        <span className="min-w-0">
+                          <span className="block font-medium text-sm truncate">{crop.name}</span>
+                          {props.seasonStates[crop.id] && (
+                            <span
+                              className={`block text-xs ${
+                                props.seasonStates[crop.id] === 'needs'
+                                  ? 'font-medium text-terra-600'
+                                  : 'text-muted-foreground'
+                              }`}
+                            >
+                              {SEASON_LABEL[props.seasonStates[crop.id]]}
+                            </span>
+                          )}
+                        </span>
                         {inBloom && (
                           <span className="inline-flex items-center gap-0.5 text-xs font-medium text-pink-600 ml-auto shrink-0">
                             <Flower2 className="w-3 h-3" />

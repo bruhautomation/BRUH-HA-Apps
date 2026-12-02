@@ -11,6 +11,7 @@ import type {
   SprayEventProduct,
   SprayEventCrop,
 } from '@/lib/database.types';
+import type { SeasonState } from '@/lib/crop-season-state';
 import type { CurrentConditions, HourlyForecast, DailyForecast, SprayRating } from '@/lib/weather';
 
 export interface SprayPlannerProps {
@@ -63,4 +64,8 @@ export interface SprayPlannerProps {
   }>;
   /** Crops to pre-select on load (e.g. handed off from the Today dashboard). */
   initialCropIds?: number[];
+  /** Each crop's season state (Needs cover, Dormant, Finished ...), by crop id. */
+  seasonStates: Record<number, SeasonState>;
+  /** The next good spray window, "tomorrow 8–11 am", or null if the forecast has none. */
+  nextOpening: string | null;
 }
