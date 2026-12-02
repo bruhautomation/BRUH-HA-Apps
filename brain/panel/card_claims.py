@@ -38,7 +38,7 @@ GAP_LINE_MAX = 110
 _GAP = re.compile(
     r"\b(?:can(?:no|['’])?t|cannot|could(?:n['’]t| not)|unable to)\s+"
     r"(?:see|tell|read|compare|confirm|know|say|check)\b"
-    r"|\bnothing to compare\b"
+    r"|\bnothing to compare\b|\bno\s+(?:\w+\s+){1,4}to compare\b"
     r"|\bno (?:earlier |previous |prior |older )?(?:comparison|baseline|"
     r"history|data|records?|recording|readings?|samples?)\b"
     r"|\b(?:history|data|records?|recording|readings?|log)\b[^.;]{0,40}?"
@@ -104,9 +104,25 @@ _SENTENCE_END = re.compile(r"(?<=[.!?…])\s+(?=[A-Z0-9“\"']|brAIn\b)")
 _ATTENTION = ("warning", "serious", "critical")
 
 
+# The colon after a title's subject; a clock time's ("since 18:46") is
+# not one.
+_SUBJECT_COLON = re.compile(r"(?<!\d):|:(?!\d)")
+
+
+def subject_split(title: str) -> tuple[str, str, str]:
+    """`str.partition(":")` on a title, at the colon that ends its subject
+    rather than one inside a clock time: "Back door open since 18:46" has
+    no subject, and cut there its "46" read as a bare figure (#1589)."""
+    title = str(title or "")
+    m = _SUBJECT_COLON.search(title)
+    if not m:
+        return title, "", ""
+    return title[:m.start()], ":", title[m.end():]
+
+
 def _claim(title: str) -> str:
     """The title's claim: what follows "Subject:", else the whole title."""
-    subject, sep, rest = str(title or "").partition(":")
+    subject, sep, rest = subject_split(title)
     return rest.strip() if sep and rest.strip() else str(title or "")
 
 
@@ -470,7 +486,7 @@ def title_figures(title: str) -> list[dict]:
     """The figures in a title's claim (its subject is a name: "Bedroom 2"
     is not a figure), with positions in the WHOLE title."""
     title = str(title or "")
-    subject, sep, rest = title.partition(":")
+    subject, sep, rest = subject_split(title)
     offset = len(subject) + 1 if sep and rest.strip() else 0
     claim = title[offset:]
     figs = []
@@ -527,7 +543,7 @@ _PREP = frozenset("of to in on at for from by over since until after before "
 
 
 def _tidy_title(title: str) -> str:
-    subject, sep, rest = title.partition(":")
+    subject, sep, rest = subject_split(title)
     if not sep:
         return title.strip()
     words = rest.split()
@@ -575,4 +591,4 @@ def title_figures_agree(out: dict, changed: list[str]) -> None:
 
 
 __all__ = ["BLIND_WHY", "GAP_LINE_MAX", "blind_lead", "finding_twin",
-           "is_gap", "title_figures", "title_figures_agree", "trim_gaps"]
+           "is_gap", "subject_split", "title_figures", "title_figures_agree", "trim_gaps"]

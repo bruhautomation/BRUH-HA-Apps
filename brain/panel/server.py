@@ -2058,13 +2058,10 @@ async def _brief_overnight(now: float) -> dict:
 
 def _house_clock(ts: float, style: str | None = None) -> str:
     """A time on the house's clock, in the house's style: "11:20 PM", and
-    "Tue 9:00 AM" when it is not today (a weekly limit's reset)."""
-    local = _local_now(ts)
-    said = brief.format_clock(local.hour, local.minute,
-                              style or _clock_style())
-    if local.date() != _local_now(time.time()).date():
-        said = f"{local:%a} {said}"
-    return said
+    "Tue 9:00 AM" when it is not today (a weekly limit's reset): the one
+    rule every card and finding says a moment by (`numfmt.moment`)."""
+    tz, _name = baselines.house_timezone()
+    return numfmt.moment(ts, tz, style=style or _clock_style())
 
 
 def _clock_style() -> str:
@@ -2084,6 +2081,11 @@ def _clock_style() -> str:
     except Exception:  # noqa: BLE001 — no zone is no zone's answer
         name = ""
     return brief.clock_style(country, name)
+
+
+# Every shown sentence says its clock times in this house's style
+# (`numfmt.said_dates`, #1589): the leaf asks here.
+numfmt.CLOCK_STYLE = _clock_style
 
 
 def _brief_subjects(state: dict) -> list[str]:
@@ -6173,6 +6175,130 @@ async def _house_prompt_block(now: float | None = None) -> str:
 
 
 # ---------------------------------------------------------------------------
+# A card's outdoor inputs, and what it could not read (#1538, #1587)
+# ---------------------------------------------------------------------------
+#
+# A heat card whose weather feed had been down for days came back "worth a
+# look", with "check why the <station code> weather feed is unavailable" as
+# the household's step: brAIn had the feed's state, another weather entity
+# and the house's own outdoor thermometer in hand and handed none of them
+# to the run. The run is shown every outdoor source brAIn knows, available
+# or not and since when; it names what it still could not read in its typed
+# `missing` field, and brAIn — not the run — says that on the card, in its
+# own words (`_missing_line`), with no verdict that asks anybody to look.
+OUTDOOR_SOURCES_MAX = 6
+_OUTDOOR_DOMAINS = frozenset({"climate", "weather"})
+
+
+def _source_said(eid: str) -> str:
+    """A data source as the household reads it (`house_words.source_name`)."""
+    return house_words.source_name(eid, _NAMES)
+
+
+def _since_said(st: dict) -> str:
+    ts = checks._util.parse_ts((st or {}).get("last_changed"))
+    return f" since {_house_clock(ts)}" if ts else ""
+
+
+def _outdoor_sources_block(cat: dict, question: str | None) -> str:
+    """The OUTDOOR SOURCES block for a card that may compare with the
+    weather (a climate card, the overview, an asked card), or "": every
+    weather entity and the outdoor thermometers the nightly pass ranked
+    (`thermal.rank_outdoor`), each with its state now off the last checks
+    pass's read. No new read: what brAIn already holds."""
+    domains = set(cat.get("domains") or ())
+    if question is None and domains and not domains & _OUTDOOR_DOMAINS:
+        return ""
+    states = _READINGS
+    ids = [eid for eid in sorted(states) if eid.startswith("weather.")]
+    try:
+        store = thermal.load()
+    except Exception:  # noqa: BLE001 — no store is no thermometers to add
+        store = {}
+    ranked = [str(c.get("entity_id") or "") for c in
+              store.get("outdoor_candidates") or []
+              if isinstance(c, dict) and c.get("eligible")]
+    for eid in [str(store.get("outdoor") or "")] + ranked:
+        if eid and eid not in ids:
+            ids.append(eid)
+    lines = []
+    for eid in ids[:OUTDOOR_SOURCES_MAX]:
+        st = states.get(eid) or {}
+        state = str(st.get("state") or "")
+        attrs = st.get("attributes") or {}
+        if not st:
+            said = "not read yet"
+        elif state in ("unavailable", "unknown", ""):
+            said = "unavailable" + _since_said(st)
+        elif eid.startswith("weather."):
+            temp = attrs.get("temperature")
+            said = (numfmt.temperature(temp, attrs.get("temperature_unit"),
+                                       whole=True)
+                    if temp is not None else state)
+        else:
+            said = numfmt.temperature(state, attrs.get("unit_of_measurement"),
+                                      whole=True)
+        lines.append(f"- {_source_said(eid)} ({eid}): {said}")
+    if not lines:
+        return ""
+    return ("OUTDOOR SOURCES (every outdoor reading brAIn knows here, as it "
+            "stands now). When the one a comparison needs is unavailable, "
+            "use the next available one and say which; a source none of "
+            "these can stand in for goes in `missing`, never in the summary, "
+            "a finding or the step:\n" + "\n".join(lines))
+
+
+def _names_of_sources(eids) -> list[str]:
+    """Every way a sentence may name these sources: the id, the friendly
+    name, the name brAIn says, and a weather feed's station code."""
+    out: list[str] = []
+    codes = {v: k for k, v in house_words.station_codes(
+        {e: _NAMES.get(e) or "" for e in eids or ()}).items()}
+    for eid in eids or ():
+        row = _NAMES.get(eid) or {}
+        said = _source_said(eid)
+        for name in (eid, row.get("name"), said, codes.get(said)):
+            if name and str(name) not in out:
+                out.append(str(name))
+    return out
+
+
+def _down_feeds_named(text: str) -> list[str]:
+    """The weather feeds a sentence names (by id, name or station code)
+    that are unavailable now, off the last checks pass's states."""
+    if not text:
+        return []
+    out = []
+    for eid, st in _READINGS.items():
+        if not eid.startswith("weather.") or str(
+                (st or {}).get("state") or "") not in ("unavailable", "unknown"):
+            continue
+        if any(len(n) >= 3 and re.search(r"(?<![\w.])" + re.escape(n)
+                                         + r"(?![\w])", text, re.I)
+               for n in _names_of_sources([eid])):
+            out.append(eid)
+    return out
+
+
+def _missing_line(eids) -> str:
+    """brAIn's one sentence for the inputs a card could not read: each by
+    the name the household knows it by, and why when brAIn knows (the
+    feed's state and since when). "" for none."""
+    said = []
+    for eid in eids or ():
+        st = _READINGS.get(eid) or {}
+        state = str(st.get("state") or "")
+        why = (" (unavailable" + _since_said(st) + ")"
+               if st and state in ("unavailable", "unknown", "") else "")
+        said.append(_source_said(eid) + why)
+    if not said:
+        return ""
+    names = said[0] if len(said) == 1 else \
+        ", ".join(said[:-1]) + " and " + said[-1]
+    return f"brAIn could not compare this with {names}."
+
+
+# ---------------------------------------------------------------------------
 # What a card says this house is missing, offered as an automation
 # ---------------------------------------------------------------------------
 #
@@ -6390,6 +6516,8 @@ async def _generate(insight_id: str) -> None:
                        house=await _house_prompt_block(),
                        refine=refine or None,
                        clock=await asyncio.to_thread(_clock_style),
+                       outdoor=await asyncio.to_thread(
+                           _outdoor_sources_block, cat, question),
                        others=await asyncio.to_thread(
                            _other_cards_block, insight_id,
                            _card_covers(cat, previous, question)))
@@ -6471,6 +6599,19 @@ async def _generate(insight_id: str) -> None:
         highlights = obj.get("highlights")
         if not isinstance(highlights, list):
             highlights = []
+        # A tile's usual for this house is drawn where a comparison is
+        # (`delta`), so every surface that draws a tile shows it (#1590).
+        highlights = [
+            {**h, "delta": h["usual"].strip()}
+            if isinstance(h, dict) and isinstance(h.get("usual"), str)
+            and h["usual"].strip() and not str(h.get("delta") or "").strip()
+            else h for h in highlights]
+        # The inputs the run could not read from any source (#1587).
+        missing = _clean_entity_ids(obj.get("missing"), 8)
+        # A weather feed the step sends the household to that is down now
+        # is a missing input too, typed or not: its state says so.
+        missing += [e for e in _down_feeds_named(str(obj.get("next") or ""))
+                    if e not in missing]
         # The counts and hours the card asked brAIn to keep (`figures`):
         # brAIn's own numbers from the history, first among the tiles, so
         # the run's part is what they mean (#1499).
@@ -6487,7 +6628,9 @@ async def _generate(insight_id: str) -> None:
         # never held — somebody asked, and the answer is what they get.
         open_rows = _open_rows_for_verdict(cat["id"])
         verdict = card_verdict.review(
-            {**obj, "highlights": highlights}, previous, open_rows=open_rows,
+            {**obj, "highlights": highlights, "missing": missing,
+             "missing_said": _names_of_sources(missing)}, previous,
+            open_rows=open_rows,
             others=await asyncio.to_thread(_other_card_subjects, insight_id),
             names_in=_entities_named_in, asked=question is not None)
         # A card that says a problem on the list is already dealt with —
@@ -6532,6 +6675,12 @@ async def _generate(insight_id: str) -> None:
             verdict["obj"].get("verdict"))
         quiet_card = card_verdict.quiet_now(
             {**obj, "highlights": highlights}, previous, card_judgement)
+        # What brAIn could not check, in its own one sentence: the inputs
+        # the run named, else that there was nothing to compare with.
+        not_checked = ""
+        if verdict.get("unchecked"):
+            not_checked = (_missing_line(missing)
+                           or card_verdict.NO_COMPARISON)
         # Hypotheses, not open questions. propose() enforces the cap and the
         # never-twice rule in code — the prompt states the budget, but a model
         # that ignores it must not be able to grow the queue anyway.
@@ -6644,8 +6793,10 @@ async def _generate(insight_id: str) -> None:
                if verdict["obj"].get("next") else {}),
             # All fine about nothing that changed: Reports folds it into
             # its "All quiet" line rather than a card of its own.
-            "quiet": bool(quiet_card) or blind,
+            "quiet": (bool(quiet_card) or blind) and not not_checked,
             **({"blind": True} if blind else {}),
+            **({"unchecked": not_checked} if not_checked else {}),
+            **({"missing": missing} if missing else {}),
             **({"gather": gather} if gather else {}),
             **({"reads_house": reads_house} if reads_house is not None else {}),
             "focus_used": cat.get("focus", "") if question is None else "",
@@ -10671,6 +10822,21 @@ def _card_run_reads(card: dict) -> bool | None:
     return _CARD_RUN_READS[sid]
 
 
+def _not_finished_line(failed: dict, card: dict) -> str:
+    """brAIn's sentence for a card whose last run failed: when it tried,
+    and the card's own date for what is shown instead."""
+    tried = _house_clock(float(failed.get("at") or 0)) if failed.get("at") \
+        else ""
+    try:  # `generated_at` is the process's local time, the house's
+        made = time.mktime(time.strptime(
+            str(card.get("generated_at") or "")[:19], "%Y-%m-%dT%H:%M:%S"))
+    except (ValueError, OverflowError):
+        made = 0.0
+    shown = f" What follows is from {_house_clock(made)}." if made else ""
+    return ("brAIn could not finish checking this"
+            + (f" at {tried}" if tried else "") + "." + shown)
+
+
 def _insights_listing() -> list[dict]:
     """Every stored card as Reports reads it: its one verdict, whether it
     folds (quiet, superseded, a finding's twin), its tags and heading. The
@@ -10719,6 +10885,24 @@ def _insights_listing() -> list[dict]:
         # the prose it was written into). The file is not touched.
         ins["quiet"] = card_verdict.folds_quiet(ins, verdict_rows)
         ins.update(card_verdict.legacy(ins, verdict_rows))
+        # Its last run did not finish (#1578): what is shown is an older
+        # card, so it is not "All quiet" and asks nobody to look on the
+        # strength of a check that was not made. A card that needs action
+        # keeps saying so; the line says the check did not finish.
+        failed = CARD_FAILURES.get(str(ins.get("id") or ""))
+        if failed:
+            ins["unchecked"] = _not_finished_line(failed, ins)
+            ins["quiet"] = False
+            # A look a finding, an offer, a marked tile or an open row
+            # backs stands; only an unbacked one, or "all fine", goes.
+            backed = ins.get("verdict") == card_verdict.LOOK and (
+                not card_verdict.nothing_to_act(ins)
+                or card_verdict.open_row_named(ins, verdict_rows) is not None)
+            if ins.get("verdict") != card_verdict.ACTION and not backed:
+                ins.pop("verdict", None)
+        if ins.get("unchecked") and ins.get("verdict") not in (
+                card_verdict.LOOK, card_verdict.ACTION):
+            ins.pop("next", None)
         if not ins.get("verdict"):
             ins.pop("verdict", None)
         if ins.get("id") in superseded:
@@ -10739,6 +10923,13 @@ def _insights_listing() -> list[dict]:
             if isinstance(ins.get(key), str):
                 ins[key] = findings_store.plain_said(ins[key],
                                                      step=key == "next")
+        # And its tiles in the house's clock and names (#1589).
+        if isinstance(ins.get("highlights"), list):
+            ins["highlights"] = [
+                {k: findings_store.house_style(v)
+                 if k in ("label", "value", "delta") and isinstance(v, str)
+                 else v for k, v in h.items()} if isinstance(h, dict) else h
+                for h in ins["highlights"]]
         # The heading an asked card carries in place of "Custom". A
         # category card is headed by its category, which the panel
         # reads live off the definition so a rename shows at once.
@@ -11225,6 +11416,8 @@ async def _prompt_preview(cat: dict, mode: str) -> dict:
                        covers=_card_covers(cat, previous)),
                    house=await _house_prompt_block(),
                    clock=await asyncio.to_thread(_clock_style),
+                   outdoor=await asyncio.to_thread(
+                       _outdoor_sources_block, cat, None),
                    others=await asyncio.to_thread(
                        _other_cards_block, cat_id, _card_covers(cat, previous)))
 
@@ -11240,6 +11433,9 @@ async def _prompt_preview(cat: dict, mode: str) -> dict:
         {"name": "What brAIn has measured", "chars": len(framing["house"] or ""),
          "what": "Baselines, rhythms, room heat loss — so the card checks a "
                  "reading against normal before calling it unusual."},
+        {"name": "Outdoor sources", "chars": len(framing["outdoor"] or ""),
+         "what": "Every outdoor reading brAIn knows and whether it is there "
+                 "now, so a weather feed that is down is replaced."},
         {"name": "Dead ends", "chars": len(framing["knowledge"] or ""),
          "what": "Guesses you rejected, so they are not re-asked."},
         {"name": "The work list", "chars": len(framing["findings"] or ""),

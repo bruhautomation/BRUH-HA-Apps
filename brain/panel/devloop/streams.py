@@ -1238,6 +1238,10 @@ def design_context(insights: list, findings: list) -> str:
         summary = _said(ins.get("summary"), 600)
         if title or summary:
             chip = f"[{ins['verdict']}] " if ins.get("verdict") else ""
+            if ins.get("unchecked"):
+                # Reports draws the check brAIn could not make as its own
+                # state, with brAIn's line (#1578).
+                chip += f"[couldn't check: {_said(ins['unchecked'], 160)}] "
             step = _said(ins.get("next"), 200)
             parts.append(f"- {chip}{title} — {summary}"
                          + (f" — Next: {step}" if step else ""))

@@ -1025,8 +1025,9 @@ Answer with ONE JSON object and nothing else. What it means:
   hall light"), no raw state tokens (not_home is "away", finish is
   "finished"), no MAC or IP addresses, no protocol names (ARP, mDNS).
 - TIMES are in the house's local time, the way every other screen shows
-  them ("06:00", "since 14:10 yesterday") — never "UTC", never an ISO
-  stamp with a Z.
+  them: the time alone today ("06:00"), with its weekday another day this
+  week ("since Mon 14:10"), with its date further back — never "UTC",
+  never an ISO stamp with a Z.
 - """ + prompt_kit.DEVICE_WORDS + """
 - Never brAIn's Supervisor slug (the hex prefix and "_brain" a log line
   carries) or its container name.

@@ -1859,6 +1859,9 @@ function makeCard(catInfo, insight, fallbackId) {
     // taken off the same way the server does for a stored card).
     const chip = verdictChip(shown);
     if (chip) card.appendChild(chip);
+    // Why, in brAIn's one sentence (the feed it could not read and since
+    // when, or that its last run did not finish).
+    if (shown.unchecked) card.appendChild(el("p", "nextstep unchecked", shown.unchecked));
     // The first sentence is what the card means for the household; the
     // figures behind it are one press away under Details (#1298).
     const [lead, rest] = shown.summary
@@ -2003,7 +2006,10 @@ const VERDICT_CHIPS = {
 };
 function verdictChip(insight) {
   const v = VERDICT_CHIPS[String((insight && insight.verdict) || "")];
-  return v ? el("span", `vchip vchip-${v[0]}`, v[1]) : null;
+  if (v) return el("span", `vchip vchip-${v[0]}`, v[1]);
+  // A check brAIn could not make — its run failed, or lacked what the
+  // comparison needed — is its own state, never "All quiet" (#1578).
+  return insight && insight.unchecked ? el("span", "vchip vchip-unchecked", "Couldn’t check") : null;
 }
 // A past run's summary as the stored card is shown: a first sentence that
 // is only a verdict ("Needs action.", "Verdict: normal.") is the chip's.
