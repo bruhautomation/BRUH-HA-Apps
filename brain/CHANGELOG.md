@@ -2,6 +2,12 @@
 
 All notable changes to **brAIn**, newest first. This project adheres to [Semantic Versioning](https://semver.org).
 
+## 5.5.58
+
+### Fixed
+
+- "What brAIn checked" no longer repeats the card's title or detail, and keeps the cause, verdict or step that follows a restated lead ("… because the auto-close automation is off", "This is normal."), which a look that opened by naming the card used to lose entirely (1537).
+
 ## 5.5.57
 
 ### Changed
