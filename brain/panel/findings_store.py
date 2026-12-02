@@ -1018,6 +1018,26 @@ def _said_words(text) -> tuple:
                  if w not in _ARTICLES)
 
 
+# A card sentence followed only by a non-restrictive clause whose subject is
+# brAIn itself ("…, which brAIn is following.", "…, which I am watching.")
+# is the card read back with brAIn's own attention added (#448): no cause,
+# verdict or step. The clause runs to the end of the sentence with no other
+# clause after it, so "…, which brAIn is following, but the door…" stays.
+_SELF_WHICH_RE = re.compile(
+    r"^(?P<lead>.+?),\s+which\s+(?:brain\s+(?:is|was|has been)"
+    r"|i\s+(?:am|was|have been))\s+[^,;:]+[.!?;]?$", re.I)
+
+
+def _restates(sentence: str, card: set) -> bool:
+    """Whether one look sentence is only one of the card's sentences again:
+    the same words in order, or that followed by brAIn's own "which" clause
+    (`_SELF_WHICH_RE`)."""
+    if _said_words(sentence) in card:
+        return True
+    m = _SELF_WHICH_RE.match(sentence.strip())
+    return bool(m) and _said_words(m.group("lead")) in card
+
+
 def without_restated(reason, entry: dict) -> str:
     """A look's ``reason`` without the sentences that restate its card (1537).
 
@@ -1041,7 +1061,7 @@ def without_restated(reason, entry: dict) -> str:
     if not card:
         return said
     parts = [s.strip() for s in _SENTENCE_SPLIT_RE.split(said) if s.strip()]
-    kept = [s for s in parts if _said_words(s) not in card]
+    kept = [s for s in parts if not _restates(s, card)]
     if len(kept) == len(parts):
         return said
     out = " ".join(kept).strip()
