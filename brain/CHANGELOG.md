@@ -2,6 +2,12 @@
 
 All notable changes to **brAIn**, newest first. This project adheres to [Semantic Versioning](https://semver.org).
 
+## 5.5.50
+
+### Removed
+
+- 5.5.31's change (#801) is taken back out: check names kept out of household text, every temperature carried with its unit (°C or °F as the house uses), and a sensor raised and then marked Wrong counted as too loud. After the house installed it, a sensor's "too quiet" report came back, so the house's canary marked the release as regressed (1473). Temperatures from a °F sensor and check names in household text go back to how they were in 5.5.30 until the change is made again (1471, 1480).
+
 ## 5.5.49
 
 ### Removed
