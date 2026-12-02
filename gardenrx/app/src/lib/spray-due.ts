@@ -10,8 +10,8 @@ import {
   buildIngredientMap,
 } from '@/lib/queries';
 import { applyPhenology } from '@/lib/phenology';
-import { getSprayRecordsForCrop, computeCoverage } from '@/lib/protection';
-import { cropStages, groupStages, needsCoverageNow, sprayMissing } from '@/lib/coverage-season';
+import { cropStages, groupStages } from '@/lib/coverage-season';
+import { cropSeasonState } from '@/lib/crop-season-state';
 
 /**
  * Whether any active crop needs a spray now, by the rule Today uses (see
@@ -36,30 +36,18 @@ export async function anySprayDue(
   const ingredientMap = buildIngredientMap(pis, ais);
   const effective = applyPhenology(varietyStages, varieties, crops, cropGroups, now);
   const groupStage = groupStages(cropGroups, now);
-  return crops.some((crop) => {
-    const stages = cropStages(crop.id, varieties, effective, groupStage(crop.crop_group_id));
-    if (!crop.track_fungicide && !crop.track_insecticide) return false;
-    const records = getSprayRecordsForCrop(
-      crop.id,
-      history.sprayEvents,
-      history.sprayEventProducts,
-      history.sprayEventCrops,
-      products,
-      ingredientMap
-    );
-    return (
-      sprayMissing({
-        active: needsCoverageNow(stages.map((stage) => ({ stage }))),
-        inBloom: stages.includes('bloom'),
-        monitorFung: crop.track_fungicide,
-        monitorIns: crop.track_insecticide,
-        fung: crop.track_fungicide
-          ? computeCoverage(records, 'fungicide', now, precipHistory)
-          : null,
-        ins: crop.track_insecticide
-          ? computeCoverage(records, 'insecticide', now, precipHistory)
-          : null,
-      }).length > 0
-    );
-  });
+  return crops.some(
+    (crop) =>
+      cropSeasonState({
+        crop,
+        stages: cropStages(crop.id, varieties, effective, groupStage(crop.crop_group_id)),
+        sprayEvents: history.sprayEvents,
+        sprayEventProducts: history.sprayEventProducts,
+        sprayEventCrops: history.sprayEventCrops,
+        products,
+        ingredientMap,
+        precipHistory,
+        now,
+      }) === 'needs'
+  );
 }
