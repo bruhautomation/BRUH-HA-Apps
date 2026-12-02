@@ -863,12 +863,17 @@ def strict_floor(entity_id: str = "", source: str = "", *,
 # the others stay holds that lift when the report changes, because "I'll
 # replace it" is a promise about the device, not a wish never to hear of
 # it again.
+# "No more reminders" is the noun of the same instruction, and "ignore
+# this" said to brAIn is it too (1574): both were read as no reason at all,
+# so the Wrong only counted against the rule. "Don't ignore it" is not.
 _STOP_TELLING = (
-    r"(?:don'?t|do not|stop|quit|no need to|please don'?t|no more)\s+"
-    r"(?:\w+\s+){0,2}?(?:remind(?:ing)?|nag(?:ging)?|bother(?:ing)?|"
+    r"(?:(?:don'?t|do not|stop|quit|no need to|please don'?t|no more)\s+"
+    r"(?:\w+\s+){0,2}?(?:remind(?:ing|ers?)?|nag(?:ging)?|bother(?:ing)?|"
     r"bring(?:ing)? (?:\w+\s+){0,3}?up|mention(?:ing)?|"
     r"flag(?:ging)?|tell(?:ing)? me about|"
-    r"rais(?:e|ing) (?:this|it|that|these)|ask(?:ing)? me about)")
+    r"rais(?:e|ing) (?:this|it|that|these)|ask(?:ing)? me about)"
+    r"|(?<!n't )(?<!not )(?<!never )(?<!to )ignore (?:it|this|that|them|"
+    r"these|those))")
 _STOP_TELLING_RE = re.compile(r"\b" + _STOP_TELLING + r"\b", re.I)
 _ASKS_QUIET_RE = re.compile(
     r"\b(?:" + _STOP_TELLING +
