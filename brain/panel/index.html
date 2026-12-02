@@ -457,15 +457,6 @@
       <span class="needstext"><b id="needsStripCount"></b><span id="needsStripSub"></span></span>
       <span class="needsgo">Review</span>
     </button>
-    <!-- What an insight card is, against the Home tab: ONE line, above the
-         pane's title (#695: a second one under it read as the page saying
-         it twice), that opens on a press (a phone has no hover). The Home
-         tab is named by its own label; `renderAboutCards` fills both. -->
-    <div class="aboutcards">
-      <button id="aboutCardsBtn" class="aboutline" type="button" aria-expanded="false"
-              aria-controls="aboutCards">How insight cards differ from the dashboard</button>
-      <div id="aboutCards" class="aboutbody" hidden></div>
-    </div>
     <div class="insighthead">
       <h1 class="panetitle">Insight cards</h1>
       <input id="reportSearch" class="reportsearch" type="search" autocomplete="off"
@@ -482,6 +473,15 @@
         <div id="schedList" class="schedlist"></div>
       </details>
     </section>
+    <!-- What an insight card is, against the Home tab: ONE line, at the foot of
+         the cards (1596: it sat above the first card, ahead of everything the
+         pane is for), that opens on a press (a phone has no hover). The Home
+         tab is named by its own label; `renderAboutCards` fills both. -->
+    <div class="aboutcards">
+      <button id="aboutCardsBtn" class="aboutline" type="button" aria-expanded="false"
+              aria-controls="aboutCards">How insight cards differ from the dashboard</button>
+      <div id="aboutCards" class="aboutbody" hidden></div>
+    </div>
 
   </section>
 </div>
@@ -517,7 +517,7 @@
       <form id="todoAdd" class="todoadd">
         <input id="todoText" type="text" maxlength="200" autocomplete="off"
                placeholder="Add to To Do…" aria-label="Add to To Do">
-        <button type="submit" class="btn-secondary">Add to To Do</button>
+        <button type="submit" class="btn-secondary">Add</button>
       </form>
       <div id="todoList" class="todolist"></div>
     </section>

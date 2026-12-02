@@ -243,6 +243,14 @@ def _fact_rows() -> list[dict]:
     return out[-MAX_FACTS:]
 
 
+def _id_words(ident: str) -> str:
+    """An unnamed automation or script is cited by the words in its id
+    (``night_lights`` → ``night lights``): the label is what a chip on the
+    page shows, and an id is never household text."""
+    ident = str(ident)
+    return ident.replace("_", " ") if re.fullmatch(r"[a-z0-9]+(_[a-z0-9]+)+", ident) else ident
+
+
 def digest(snap: dict) -> dict:
     """The house as sources with ids, and an index of what may be cited.
 
@@ -259,7 +267,7 @@ def digest(snap: dict) -> dict:
         if not isinstance(auto, dict):
             continue
         aid = str(auto.get("id") or f"position-{i}")
-        alias = str(auto.get("alias") or aid)
+        alias = str(auto.get("alias") or _id_words(aid))
         index[f"automation:{aid}"] = alias
         autos.append({"id": aid, "alias": alias,
                       "description": textclip.clip(
@@ -272,7 +280,7 @@ def digest(snap: dict) -> dict:
     for sid, body in list((snap.get("scripts") or {}).items())[:MAX_SCRIPTS]:
         if not isinstance(body, dict):
             continue
-        alias = str(body.get("alias") or sid)
+        alias = str(body.get("alias") or _id_words(sid))
         index[f"script:{sid}"] = alias
         scripts.append({"id": str(sid), "alias": alias,
                         "config": _compact(body.get("sequence"))})
@@ -861,40 +869,6 @@ def lookup(text: str, about: str, dig: dict) -> dict | None:
     return None
 
 
-def looked_first(about: str, dig: dict) -> str:
-    """What brAIn looked up before asking, and did not find (#1310): the
-    sentence a house-book question carries so the person sees the registry
-    and the automations were read first. Built from the same maps
-    `lookup` read, never from the question's words."""
-    names = dig.get("names") or {}
-    rooms = dig.get("placed") if isinstance(dig.get("placed"), dict) else {}
-    if not about:
-        return ("brAIn looked in Home Assistant first: no room, automation "
-                "or script there answers this.")
-    called = (names.get(about) or [about])[0]
-    area = str((rooms or {}).get(about) or "")
-    room = _area_name(area, dig) if area else ""
-    if not room:
-        for e in dig.get("entities") or []:
-            if isinstance(e, dict) and e.get("id") == about and e.get("area"):
-                room = str(e["area"])
-    runs = [f"“{r['alias']}”"
-            for r in ((dig.get("operated") or {}).get(about) or [])]
-    runs += [f"the script “{r['alias']}”"
-             for r in ((dig.get("scripted") or {}).get(about) or [])]
-    runs = list(dict.fromkeys(runs))
-    where = (f"{called} is in the {room}" if room
-             else f"{called} has no room set")
-    if runs:
-        listed = " and ".join(runs[:2])
-        more = f" and {len(runs) - 2} more" if len(runs) > 2 else ""
-        what = f"{listed}{more} operate{'s' if len(runs) == 1 else ''} it, " \
-               "but none says this"
-    else:
-        what = "no automation or script operates it"
-    return f"brAIn looked in Home Assistant first: {where}, and {what}."
-
-
 def registry_answers(text: str, about: str, dig: dict) -> str:
     """Why a question to the homeowner is already answered (`lookup`), or
     ""."""
@@ -1033,10 +1007,7 @@ def parse(answer: dict | None, dig: dict, request: str = "",
         questions.append({"question": textclip.clip(text, MAX_QUESTION),
                           "why": textclip.clip(redact_text(str(q.get("why") or "")), 300),
                           "subject": key,
-                          "label": textclip.clip(index[key], MAX_LABEL),
-                          # What was looked up and not found (#1310).
-                          "looked": redact_text(looked_first(
-                              _about_entity(key, dig), dig))})
+                          "label": textclip.clip(index[key], MAX_LABEL)})
     sections = [{"key": k, "title": SECTIONS[k], "entries": out_sections[k]}
                 for k in SECTIONS if out_sections.get(k)]
     return {"sections": sections, "questions": questions,
@@ -1048,6 +1019,14 @@ def parse(answer: dict | None, dig: dict, request: str = "",
 # before it changed (`findings_store.shown_fix`).
 FIX = ("Your answer goes into the house book: the plain-language guide brAIn "
        "writes for anyone looking after this house.")
+
+
+def _why_now(q: dict) -> str:
+    """The one sentence saying why this is asked now: the model's reason,
+    cut at its first sentence, else what the book lacks."""
+    why = re.sub(r"\s+", " ", str(q.get("why") or "")).strip()
+    first = re.split(r"(?<=[.!?])\s", why, maxsplit=1)[0] if why else ""
+    return first or f"The house book has nothing about {q['label']} yet."
 
 
 def question_rows(questions: list[dict], asked: list[str],
@@ -1062,11 +1041,11 @@ def question_rows(questions: list[dict], asked: list[str],
             "entity:") else ""
         out.append({
             "text": f"House book: {q['question']}",
-            # Why a reader needs it, then what brAIn looked up first and
-            # did not find there (#1310).
-            "detail": " ".join(x for x in (
-                q["why"] or f"About {q['label']}.", q.get("looked") or "")
-                if x),
+            # One sentence on why it is asked now (1586). What brAIn looked
+            # up first is not said: the question is only asked when the house
+            # could not answer it, and the narration made a question read as
+            # a fault report.
+            "detail": _why_now(q),
             # Says what the house book is and never "answer it here": this
             # sentence reaches surfaces with no box to answer in (the
             # mirror, a development-loop review), and Needs you draws the

@@ -2268,10 +2268,11 @@ def open_count() -> int:
     """
     now = time.time()
     return len([e for e in _load()
-                if (e.get("status", "open") in UNSETTLED_STATUSES
-                    and str(e.get("text") or "").strip()
-                    and not (e.get("snoozed_until") or 0) > now)
-                or triage.waiting_too_long(e, now)])
+                if e.get("source") != "house_book"
+                and ((e.get("status", "open") in UNSETTLED_STATUSES
+                      and str(e.get("text") or "").strip()
+                      and not (e.get("snoozed_until") or 0) > now)
+                     or triage.waiting_too_long(e, now))])
 
 
 def waiting_look_count(now: float | None = None) -> int:
@@ -2279,7 +2280,8 @@ def waiting_look_count(now: float | None = None) -> int:
     every badge beside the open ones, and shown on the feed with
     `triage.WAITING`. Off the raw entries, `open_count`'s reason."""
     now = time.time() if now is None else now
-    return len([e for e in _load() if triage.waiting_too_long(e, now)])
+    return len([e for e in _load() if e.get("source") != "house_book"
+                and triage.waiting_too_long(e, now)])
 
 
 def is_known(text: str) -> bool:
