@@ -2,6 +2,18 @@
 
 All notable changes to **brAIn**, newest first. This project adheres to [Semantic Versioning](https://semver.org).
 
+## 5.5.58
+
+### Added
+
+- ⚙ › Notifications offers four tappable levels (urgent only, serious problems too, warnings too, everything), keeps your own sentence as an optional refinement, and states the resulting rule in plain words; a level pressed here takes precedence over the add-on's notification option until it is cleared (1598).
+
+### Changed
+
+- Knowledge opens on what you taught or corrected; figures brAIn keeps up to date by itself sit under a "Summaries" filter, and the filters take about half the height on a phone (1565).
+- Timeline › Locks & safety folds repeated lock cycles into one line ("locked and unlocked 6 times"), shows every row's time in the same place, and marks a safety problem apart, first in its section (1566).
+- ⚙ › Model & usage describes the models in plain words, hides "How hard it thinks" while a model is chosen, and folds the tuning numbers under Advanced (1599).
+
 ## 5.5.57
 
 ### Changed
