@@ -984,31 +984,28 @@ _REASON_ENTITY_RE = re.compile(r"(?<![\w.])([a-z_]+)\.([a-z0-9_]+)(?![\w.])")
 
 def _unrestated(reason, entry: dict) -> str:
     """A look's ``reason`` without the sentences the card already says
-    (1537): a sentence of it that is, once normalised, a sentence of the
-    row's title, claim or detail (or holds one of three words or more, or
-    sits inside one) is the card read back and adds no cause, verdict or
-    step. Compared by sentence, never by a word list; what is left is
-    returned as written, "" when nothing new is."""
+    (1537): a sentence whose words (stop words aside) are all but wholly
+    the row's title, claim or detail's own is the card read back and adds
+    no cause, verdict or step. Compared by sentence and whole words, never
+    a list of phrases; a sentence that restates and adds keeps all of it,
+    and "" comes back when nothing new is left."""
     text = str(reason or "").strip()
     if not text:
         return ""
-    own = []
+    card = set()
     for field in ((entry or {}).get("text"), (entry or {}).get("claim"),
                   (entry or {}).get("detail")):
-        if isinstance(field, str):
-            own += [normalize(p) for p in _SENTENCE_SPLIT_RE.split(field)]
-    own = [o for o in own if o]
+        card |= {w for w in normalize(field if isinstance(field, str)
+                                      else "").split()
+                 if w not in _TURNED_DOWN_STOP}
 
     def restated(sentence: str) -> bool:
-        said = normalize(sentence)
-        if not said:
-            return True
-        if said in own:
-            return True
-        if len(said.split()) < 3:
-            return False
-        return any(len(o.split()) >= 3 and (o in said or said in o)
-                   for o in own)
+        # Whole words, never substrings: a sentence is the card read back
+        # when it has (almost) no word the card has not already used. One
+        # that restates and then adds a cause keeps its new part.
+        words = [w for w in normalize(sentence).split()
+                 if w not in _TURNED_DOWN_STOP]
+        return len(set(words) - card) < 2
 
     kept = [s for s in _SENTENCE_SPLIT_RE.split(text) if not restated(s)]
     return " ".join(kept).strip()
