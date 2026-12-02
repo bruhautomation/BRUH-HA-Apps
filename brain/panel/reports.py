@@ -487,16 +487,15 @@ def _why_looks_waited(runs, resident) -> str:
     parts = []
     if limited:
         parts.append(f"The account's usage limit refused {limited} of "
-                     "brAIn's checks in the last day; those findings are "
-                     "checked once it lifts.")
+                     "brAIn's checks in the last day; the rows are checked "
+                     "once it lifts.")
     if failed:
         parts.append(f"{failed} of its runs failed.")
     if said:
         parts.append(f"brAIn's checks last said: {said[:140]}.")
     if not parts:
-        parts.append("A finding brAIn could not finish checking is checked "
-                     "again next time, so nothing is lost: brAIn's checks "
-                     "are failing or paused.")
+        parts.append("Each check that fails puts its rows back for the next "
+                     "one, so this is checks failing or paused, not a row lost.")
     return " ".join(parts)
 
 
@@ -657,12 +656,81 @@ def _run_meaning(outcome: str, error: str) -> tuple[str, str]:
     return meaning, action
 
 
+# The opening every "wait and see" action in RUN_MEANINGS shares, and what
+# it becomes once the fault HAS repeated (1564): "nothing to do unless it
+# keeps happening" beside "3 times in the last day" told somebody to wait
+# for the thing they were looking at. Our own constants, read as such.
+_UNLESS_REPEATS = "nothing to do unless it keeps happening"
+
+
+def _run_action(action: str, repeated: bool) -> str:
+    """The action for a run fault, said for what has happened: once, or
+    more than once."""
+    if not repeated or not action.startswith(_UNLESS_REPEATS):
+        return action
+    rest = action[len(_UNLESS_REPEATS):].lstrip(" ,;")
+    rest = rest[len("then "):] if rest.startswith("then ") else rest
+    return ("it keeps happening, so " + rest if rest
+            else "it keeps happening, so use Report a problem below")
+
+
+def _run_parts(outcome: str, error: str) -> tuple[str, str, str]:
+    """(what happened, the run's own last words or "", what to do).
+
+    The last words are a sentence of their own, said after the action:
+    ⚙ › Diagnostics shows a row's first sentence and puts the rest under
+    More, and a raw exception in the first sentence was the whole row
+    (1564)."""
+    code = _run_code(outcome, error)
+    meaning, action = RUN_MEANINGS[code]
+    said = ""
+    if code in ("crash", "error"):
+        raw = _run_said(error)
+        said = f"Claude's last words were “{raw}”." if raw else ""
+        if not raw:
+            meaning += " and gave no reason"
+    return meaning, said, action
+
+
 def _run_sentence(outcome: str, n: int, when: str, error: str = "") -> str:
     """What a failed background job means for the owner, and what to do."""
     times = (f"{n} times in the last day" if n > 1 else "once in the last day")
     last = f", last at {when}" if when else ""
-    meaning, action = _run_meaning(outcome, error)
-    return _sentence(f"{meaning} ({times}{last})", action)
+    meaning, said, action = _run_parts(outcome, error)
+    return " ".join(p for p in (
+        _sentence(f"{meaning} ({times}{last}).",
+                  _run_action(action, n > 1)), said) if p)
+
+
+_COUNT_WORDS = ("No", "One", "Two", "Three", "Four", "Five", "Six", "Seven",
+                "Eight", "Nine", "Ten")
+# What several subjects of one kind of run are called in a grouped row.
+_SUBJECT_NOUNS = {"insight": ("insight card", "insight cards"),
+                  "card": ("insight card", "insight cards"),
+                  "ask": ("question", "questions")}
+
+
+def _grouped_run_sentence(source: str, outcome: str, error: str,
+                          counts: list[int], when: str,
+                          subjects: list[str] = ()) -> str:
+    """Several subjects that failed for one cause, as one sentence
+    ("Two insight cards could not finish, 3 tries each"), then what it
+    means, what to do now that it has repeated, and the last words."""
+    one, many = _SUBJECT_NOUNS.get(source, ("job", "jobs"))
+    k = len(counts)
+    head = (_COUNT_WORDS[k] if k < len(_COUNT_WORDS) else str(k)) \
+        + f" {many if k != 1 else one} could not finish, "
+    head += (f"{plain_words.plural(counts[0], 'try', 'tries')} each"
+             if len(set(counts)) == 1
+             else f"{plain_words.plural(sum(counts), 'try', 'tries')} in all")
+    head += f" in the last day{f', last at {when}' if when else ''}."
+    meaning, said, action = _run_parts(outcome, error)
+    names = [f"“{x}”" for x in subjects if x]
+    which = ("They are " + ", ".join(names[:-1]) + " and " + names[-1] + "."
+             if len(names) > 1 else "")
+    return " ".join(p for p in (
+        head, which, _sentence(f"Each time {meaning}.",
+                        _run_action(action, True)), said) if p)
 
 
 def _faults(diag) -> list[dict]:
@@ -715,44 +783,83 @@ def _faults(diag) -> list[dict]:
     # `what` (it is stable per card); the time is in `detail`, because a
     # fingerprint is taken over `where|what` with digits folded and a
     # weekday is not a digit.
-    grouped: dict[tuple, list] = {}
+    #
+    # And the same cause on several subjects is ONE row (1564): two cards
+    # that died on one exception were two rows each opening with the same
+    # raw sentence. The cause is the run's kind, stage, outcome and error;
+    # the subjects ride inside it.
+    grouped: dict[tuple, dict] = {}
     for row in reversed(failures):
         extra = row.get("extra") if isinstance(row.get("extra"), dict) else {}
         stage = extra.get("stage") or ""
         key = (str(row.get("source") or "a run"), str(stage),
-               str(row.get("outcome") or "badly"), str(row.get("error") or ""),
-               _run_subject(extra))
-        grouped.setdefault(key, [key, 0, 0, ""])
-        grouped[key][1] += 1
+               str(row.get("outcome") or "badly"), str(row.get("error") or ""))
+        group = grouped.setdefault(key, {})
+        subject = _run_subject(extra)
+        seen = group.setdefault(subject, [0, 0, ""])
+        seen[0] += 1
         ts = int(row.get("ts") or 0)
-        if ts >= grouped[key][2]:
-            grouped[key][2] = ts
+        if ts >= seen[1]:
+            seen[1] = ts
             # Why a voice worker ended (`extra.ended`, the pool's
             # `Worker.end_reason`), the newest row's: "partial" alone said a
             # turn broke and nothing of how. Detail only — never the key.
-            grouped[key][3] = str(extra.get("ended") or "")[:120]
-    distinct = list(grouped.values())
-    for (where, stage, outcome, error, subject), n, last, ended in \
-            distinct[:FAULTS_PER_KIND]:
+            seen[2] = str(extra.get("ended") or "")[:120]
+    # A lone timeout is no fault (`_lone_timeout`, the problem file's
+    # floor, over the payload's own counts): one run of a source past its
+    # time limit in a day of that source's runs is the wall clock doing
+    # its job, and each one used to open an issue of its own (1540, 1523).
+    by_source = runs.get("by_source") if isinstance(runs.get("by_source"), dict) else None
+    distinct = []
+    for key, group in grouped.items():
+        counts = (by_source or {}).get(key[0])
+        if (key[2] == "timeout" and isinstance(counts, dict)
+                and int(counts.get("timeout") or 0) <= 1):
+            continue
+        named = {s: v for s, v in group.items() if s}
+        if len(named) >= 2:
+            distinct.append((key, group))
+        else:
+            # One subject (or none) per row, as before.
+            for subject, v in group.items():
+                distinct.append((key, {subject: v}))
+    for (where, stage, outcome, error), group in distinct[:FAULTS_PER_KIND]:
+        n = sum(v[0] for v in group.values())
+        last = max(v[1] for v in group.values())
+        ended = next((v[2] for v in group.values() if v[1] == last), "")
         when = _clock(last)
         # The machine half first (the code or the CLI's line, and when), then
         # what it means and whether to do anything: the detail is the body of
         # the issue a house files, and "partial; last at Mon 18:51" said
         # neither. `what` stays the fingerprint and does not carry it.
         meaning, action = _run_meaning(outcome, error)
+        subjects = [s for s in group if s]
         detail = "; ".join(part for part in (
+            ", ".join(subjects) if len(subjects) > 1 else "",
             error[:160] + (f" (worker ended: {ended})" if ended else ""),
             f"last at {when}" if when else "") if part)
         detail = (detail.rstrip(".") + ". " if detail else "") \
-            + _sentence(meaning, action)
-        _row(out, f"Run ({where}{f' · {stage}' if stage else ''})",
+            + _sentence(meaning, _run_action(action, n > 1))
+        place = f"Run ({where}{f' · {stage}' if stage else ''})"
+        if len(subjects) > 1:
+            one, many = _SUBJECT_NOUNS.get(where, ("job", "jobs"))
+            _row(out, place,
+                 f"{len(subjects)} {many}: ended {outcome} ({n} times)",
+                 detail, title=plain_words.job_name(where),
+                 sentence=_grouped_run_sentence(
+                     where, outcome, error,
+                     [group[s][0] for s in subjects], when, subjects))
+            continue
+        subject = subjects[0] if subjects else ""
+        _row(out, place,
              (f"{subject}: " if subject else "") + f"ended {outcome}"
              + (f" ({n} times)" if n > 1 else ""), detail,
              title=plain_words.job_name(where)
              + (f": {subject}" if subject else ""),
              sentence=_run_sentence(outcome, n, when, error))
     if len(distinct) > FAULTS_PER_KIND:
-        rest = sum(n for _key, n, _last, _ended in distinct[FAULTS_PER_KIND:])
+        rest = sum(v[0] for _key, group in distinct[FAULTS_PER_KIND:]
+                   for v in group.values())
         _row(out, "Runs", f"{rest} more failed runs in the last day",
              "see the journal below", title="Other background jobs",
              sentence=f"{plain_words.plural(rest, 'more job')} did not "
@@ -1101,7 +1208,7 @@ def _faults(diag) -> list[dict]:
                 # aside unless one carries fresh evidence. A mute is still
                 # the person's, and the row says how.
                 detail = ("this rule is often wrong about this house; brAIn "
-                          "now shows its reports only when one brings fresh "
+                          "now holds its rows back unless one carries fresh "
                           "evidence, and muting it stays your choice")
                 ask = ("brAIn has asked on Needs you whether to stop raising "
                        "these; answer it there to stop it altogether"
@@ -1109,9 +1216,8 @@ def _faults(diag) -> list[dict]:
                        "To stop it altogether, Ignore one of its cards with "
                        "“Ignore all like this” ticked")
                 sentence = _sentence(
-                    f"{record}, so brAIn now shows its reports only when one "
-                    "brings fresh, specific evidence; the rest wait in "
-                    "History under Set aside by brAIn", ask)
+                    f"{record}, so brAIn now holds this rule's cards back "
+                    "unless one carries fresh, specific evidence", ask)
             elif source in offered:
                 sentence = _sentence(
                     f"{record}. brAIn has asked on Needs you whether to "
@@ -1582,6 +1688,47 @@ def describe_run(row: dict) -> tuple[str, str, str]:
     return headline, what, look
 
 
+# A timeout files a report only when it is not alone (1540, 1523): one
+# Resident look past its 120 s among two hundred that finished that day, or
+# one follow-up that ran long while Home Assistant was restarting, is the
+# wall clock doing its job, and each wrote a problem file of its own. A
+# second timeout of the same source inside the window, or a timeout right
+# after another one of that source however long ago, is a pattern and files.
+TIMEOUT_REPEAT_WINDOW_S = 24 * 3600
+
+
+def _lone_timeout(row: dict) -> bool:
+    """Whether this timeout is the only one its source has had in the last
+    day, and the run before it of that source did not time out either.
+
+    Read off the journal the row was just appended to."""
+    if journal.outcome_of(row) != "timeout":
+        return False
+    source = row.get("source")
+    ts = row.get("ts")
+    if not isinstance(ts, (int, float)):
+        return False
+    try:
+        rows = [r for r in journal.tail(journal.MAX_LINES)
+                if isinstance(r, dict) and r.get("source") == source
+                and isinstance(r.get("ts"), (int, float)) and r["ts"] <= ts]
+    except Exception:  # noqa: BLE001 — could not look: file
+        return False
+    # This row itself, the newest of its own kind at its time.
+    for i in range(len(rows) - 1, -1, -1):
+        if rows[i] == row:
+            del rows[i]
+            break
+    if not rows:
+        # Nothing earlier of this source in the journal: one timeout is
+        # all there is, and the next one finds this row and files.
+        return True
+    if journal.outcome_of(rows[-1]) == "timeout":
+        return False
+    return not any(journal.outcome_of(r) == "timeout"
+                   and ts - r["ts"] <= TIMEOUT_REPEAT_WINDOW_S for r in rows)
+
+
 def file_run_failure(row: dict, diagnostics=None, now: float | None = None) -> str | None:
     """One report for a failed journal row. The row IS the run section, and
     its own ``ts`` is the report's time — the file is about when the run
@@ -1589,6 +1736,8 @@ def file_run_failure(row: dict, diagnostics=None, now: float | None = None) -> s
     # `outcome_of`, not the stored word: a row written `error` whose text
     # is the account's usage limit is a rest, and files nothing.
     if not isinstance(row, dict) or journal.outcome_of(row) not in FAILURE_OUTCOMES:
+        return None
+    if _lone_timeout(row):
         return None
     if now is None and isinstance(row.get("ts"), (int, float)) and row["ts"] > 0:
         now = float(row["ts"])

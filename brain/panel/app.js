@@ -783,7 +783,9 @@ function renderUsageChip() {
     `Claude usage — session ${est ? "an estimated " : ""}`
     + `${Math.round(u.used_percent)}%`
     + (hasWeek ? `, week ${Math.round(u.week_percent)}%` : "")
-    + (est ? ". Your account's own usage is unavailable." : "")
+    + (est ? (estimateFor(u.limits)
+      ? `. Your account's own usage has been unavailable for ${estimateFor(u.limits)}.`
+      : ". Your account's own usage is unavailable.") : "")
     + (halted ? ". Automatic insights are paused until it resets." : "")
     + ". Press for detail.");
   chip.classList.remove("hidden");
@@ -875,11 +877,29 @@ function budgetNoLimitNote(u) {
 // The tracker knows exactly what stopped it, so its own status is what gets
 // said, with the two codes people misread spelled out: a rate limit is the
 // endpoint's, not the account's, and an API key has no window to report.
+//
+// Every case also says how long the figure has been an estimate (1576):
+// "an estimate" read the same five minutes in and a day and a half in.
+function estimateFor(lim) {
+  const since = Number(lim && lim.estimate_since) || 0;
+  const s = Date.now() / 1000 - since;
+  if (!since || s < 60) return "";
+  if (s < 3600) return `${Math.floor(s / 60)} min`;
+  if (s < 2 * 86400) {
+    const h = Math.floor(s / 3600);
+    return `${h} hour${h === 1 ? "" : "s"}`;
+  }
+  return `${Math.floor(s / 86400)} days`;
+}
+
 function limitsNote(u) {
   const lim = u && u.limits;
   if (!lim || !lim.code) return "";
-  const back = lim.next_attempt
-    ? ` brAIn tries again at <b>${esc(fmtClock(lim.next_attempt))}</b>.` : "";
+  const age = estimateFor(lim);
+  const back = (age ? ` The figure has been an estimate for <b>${esc(age)}</b>.`
+                    : "")
+    + (lim.next_attempt
+      ? ` brAIn tries again at <b>${esc(fmtClock(lim.next_attempt))}</b>.` : "");
   const say = (head, body) =>
     `<p class="pnote"><b>${head}</b> ${body}${back}</p>`;
   switch (lim.code) {
@@ -946,8 +966,8 @@ function limitsNote(u) {
         return say("Anthropic's usage endpoint has refused brAIn for over a day.",
           `Every request has been answered with a rate limit, so the figure `
           + `above is brAIn's own estimate. This is not your account's usage; `
-          + `brAIn keeps asking every few hours and the add-on log says what `
-          + `it was told.`);
+          + `brAIn keeps asking, a little less often each time and at least `
+          + `twice a day, and the add-on log says what it was told.`);
       }
       return say("Anthropic is rate-limiting the usage endpoint itself.",
         `This is not your account's usage and no amount of quota clears it. `
@@ -2341,11 +2361,7 @@ function quietName(c) {
   return String(c.title || "").trim() || String(c.eyebrow || "").trim() || "Report";
 }
 
-// The server's one-sentence verdict for the list (`quiet_why`, #1480): the
-// list draws no chip, so its line says what is fine. The opened card keeps
-// its summary under its chip, so the verdict is said once there too.
 function quietWhy(c) {
-  if (c.quiet_why) return String(c.quiet_why);
   const text = withoutVerdictLead(String(c.summary || "").trim());
   const [lead, rest] = splitLead(text);
   return lead || rest;
@@ -3308,7 +3324,8 @@ function renderUsageMeter(usage, budgetPct, noLimit, autoOn) {
   $("#usageText").textContent = (usage.source === "account"
     ? `Session ${Math.round(usage.used_percent || 0)}%${reset}.`
     : `Session about ${Math.round(usage.used_percent || 0)}% (≈${spent} tokens by brAIn, `
-      + `an estimate)${reset}.`) + weekLine
+      + `an estimate${estimateFor(usage.limits)
+        ? ` for ${estimateFor(usage.limits)}` : ""})${reset}.`) + weekLine
     + (noLimit ? " No budget mark." : ` Budget mark at ${budgetPct}%.`);
   // Why the figure is an estimate, when it is one, and what brAIn's own
   // runs spent: the same two blocks the header pill's popover carries.

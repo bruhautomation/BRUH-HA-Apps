@@ -246,11 +246,15 @@ AUTH_PROBLEMS = ("no_oauth_token", "api_key_has_no_usage_limits", "http_401",
 # poll is minutes: a 429 in the CLI's bucket is rare and means something is
 # genuinely wrong (a changed policy, a flagged token), and a few wasted
 # requests spread over an evening is a cheap way to notice the moment it
-# comes back.
-RATE_LIMIT_BACKOFF_S = (3600, 7200, 14400)
-# A ceiling on a server-supplied Retry-After, so one absurd header cannot
-# park the tracker for a day.
-RETRY_AFTER_MAX_S = 6 * 3600
+# comes back. The ladder goes on lengthening past an evening (1576): it
+# used to stop at four hours, so a wall that lasted a day and a half was
+# asked ten times at the same four-hour cadence, each ask sustaining it. A
+# wall that long is now asked about twice a day.
+RATE_LIMIT_BACKOFF_S = (3600, 7200, 14400, 28800, 43200)
+# A ceiling on a server-supplied Retry-After (and on a backoff resumed after
+# a restart), so one absurd header cannot park the tracker for days. It is
+# the ladder's last rung, so a header may lengthen any rung up to it.
+RETRY_AFTER_MAX_S = 12 * 3600
 # What to wait after five consecutive failures that are *not* rate limits.
 # Also longer than POLL_INTERVAL, for the same reason.
 FAILURE_BACKOFF_S = 3600
