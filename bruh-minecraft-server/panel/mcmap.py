@@ -30,13 +30,14 @@ server for a `save-all` before it draws a build that has just finished.
 from __future__ import annotations
 
 import gzip
+import math
 import os
 import re
 import struct
 import zlib
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Any
+from typing import Any, Callable
 
 # ---------------------------------------------------------------------------
 # NBT
@@ -598,7 +599,7 @@ KEYWORDS: tuple[tuple[str, tuple[int, int, int]], ...] = (
     ("iron", (220, 220, 220)), ("diamond", (98, 237, 228)), ("emerald", (42, 203, 88)),
     ("lapis", (31, 67, 140)), ("amethyst", (133, 97, 191)), ("glowstone", (250, 213, 140)),
     ("lantern", (250, 200, 110)), ("torch", (250, 200, 110)), ("glass", (200, 230, 240)),
-    ("brick", (150, 97, 83)), ("terracotta", (152, 94, 67)), ("mangrove", (117, 54, 48)),
+    ("stone_brick", (122, 121, 122)), ("tuff_brick", (98, 104, 96)), ("brick", (150, 97, 83)), ("terracotta", (152, 94, 67)), ("mangrove", (117, 54, 48)),
     ("cherry", (226, 178, 172)), ("bamboo", (193, 173, 80)), ("crimson", (101, 48, 70)),
     ("warped", (43, 104, 99)), ("dark_oak", (66, 43, 20)), ("spruce", (115, 85, 49)),
     ("birch", (192, 175, 121)), ("jungle", (160, 115, 80)), ("acacia", (168, 90, 50)),
@@ -642,35 +643,75 @@ def _clip(lo: int, hi: int) -> tuple[int, int]:
     return lo, hi
 
 
+LIVE_CELLS = 262_144     # BRUH Sight's cap on one read; a box is read in tiles under it
+WORLD_FLOOR = -2048      # below every world's floor: "all the way down"
+
+
+def _live_tops(live: Callable[[tuple], dict | None], x1: int, z1: int, x2: int, z2: int,
+               y_top: int, y_bottom: int) -> dict[tuple[int, int], tuple[str, int] | None]:
+    """The columns BRUH Sight could read, tile by tile: {(x, z): top or None}.
+    A tile it could not read is left out, and read from the disk."""
+    span = y_top - y_bottom + 1
+    side = max(1, min(64, math.isqrt(LIVE_CELLS // max(1, span))))
+    out: dict[tuple[int, int], tuple[str, int] | None] = {}
+    for tz in range(z1, z2 + 1, side):
+        for tx in range(x1, x2 + 1, side):
+            got = live((tx, y_bottom, tz, min(x2, tx + side - 1), y_top, min(z2, tz + side - 1)))
+            if got:
+                out.update(got)
+    return out
+
+
 def top_blocks(region: Path, x1: int, z1: int, x2: int, z2: int,
-               y_top: int = 319, y_bottom: int = -64) -> list[list[tuple[str, int] | None]]:
-    """The top block of every column in the box, as rows (north to south)."""
+               y_top: int = 319, y_bottom: int = -64, *,
+               live: Callable[[tuple], dict | None] | None = None,
+               ground: bool = False) -> list[list[tuple[str, int] | None]]:
+    """The top block of every column in the box, as rows (north to south).
+
+    `live` reads a box from the running server (BRUH Sight's `tops`): the
+    world as it is now, where the region files are the last save (1581).
+    With `ground`, a column with nothing between the heights shows what is
+    below them — the land the build stands on — at its own height."""
     x1, x2 = _clip(x1, x2)
     z1, z2 = _clip(z1, z2)
+    known = _live_tops(live, x1, z1, x2, z2, y_top, y_bottom) if live else {}
     chunks: dict[tuple[int, int], Chunk | None] = {}
     rows = []
     for z in range(z1, z2 + 1):
         row = []
         for x in range(x1, x2 + 1):
-            key = (x >> 4, z >> 4)
-            if key not in chunks:
-                root = read_chunk(region, *key)
-                chunks[key] = Chunk(root) if root else None
-            chunk = chunks[key]
-            row.append(chunk.top(x & 15, z & 15, y_top, y_bottom) if chunk else None)
+            cell = known.get((x, z))
+            if cell is None:
+                key = (x >> 4, z >> 4)
+                if key not in chunks:
+                    root = read_chunk(region, *key)
+                    chunks[key] = Chunk(root) if root else None
+                chunk = chunks[key]
+                if chunk and (x, z) not in known:
+                    cell = chunk.top(x & 15, z & 15, y_top, y_bottom)
+                if chunk and cell is None and ground:
+                    cell = chunk.top(x & 15, z & 15, y_bottom - 1, WORLD_FLOOR)
+            row.append(cell)
         rows.append(row)
     return rows
 
 
-def paint(rows: list[list[tuple[str, int] | None]]) -> tuple[int, int, list[bytes]]:
+def paint(rows: list[list[tuple[str, int] | None]],
+          floor: int | None = None) -> tuple[int, int, list[bytes]]:
     """RGBA pixel rows for a grid of top blocks, shaded like an in-game map.
 
     A block higher than the one north of it is lighter and a lower one
     darker, which is how a Minecraft map shows height without contour lines.
+    With `floor` (a build's lowest height), the build's blocks are lit by
+    how high they stand and the land below the floor is drawn dimmed, so a
+    build of the same grey stone as its ground still stands out (1581).
     """
     h = len(rows)
     w = len(rows[0]) if h else 0
     scale = max(1, min(8, TARGET_PX // max(1, w, h)))
+    heights = [c[1] for row in rows for c in row
+               if c is not None and (floor is None or c[1] >= floor)]
+    lo, hi = (min(heights), max(heights)) if heights else (0, 0)
     out = []
     for zi, row in enumerate(rows):
         line = bytearray()
@@ -681,9 +722,13 @@ def paint(rows: list[list[tuple[str, int] | None]]) -> tuple[int, int, list[byte
                 name, y = cell
                 r, g, b = colour(name)
                 north = rows[zi - 1][xi] if zi else None
+                f = 1.0
                 if north is not None and "water" not in name:
                     f = 1.12 if y > north[1] else 0.86 if y < north[1] else 1.0
-                    r, g, b = (min(255, int(c * f)) for c in (r, g, b))
+                if floor is not None:
+                    f *= 0.62 if y < floor else 0.85 + 0.3 * ((y - lo) / (hi - lo) if hi > lo else 1)
+                if f != 1.0:
+                    r, g, b = (max(0, min(255, int(c * f))) for c in (r, g, b))
                 px = (r, g, b, 255)
             line.extend(bytes(px) * scale)
         out.extend([bytes(line)] * scale)
@@ -708,12 +753,16 @@ def write_png(path: Path, width: int, height: int, rows: list[bytes]) -> None:
     os.replace(tmp, path)
 
 
-def render_bounds(world_dir: Path, bounds: dict[str, Any], out: Path) -> dict[str, Any]:
+def render_bounds(world_dir: Path, bounds: dict[str, Any], out: Path, *,
+                  live: Callable[[str, tuple], dict | None] | None = None) -> dict[str, Any]:
     """Draw a build's box from above into `out`.
 
     `bounds` is the build log's: x1, z1, x2, z2, optional y1/y2 (the top
-    block is looked for between them) and dimension. Answers what was
-    drawn, or `{"error": ...}` in words when there was nothing to draw.
+    block is looked for between them, and the land below them is drawn
+    dimmed where nothing stands) and dimension. `live(dimension, box)` is
+    BRUH Sight's `tops`, read first; the region files fill what it cannot.
+    Answers what was drawn, or `{"error": ...}` in words when there was
+    nothing to draw.
     """
     try:
         x1, z1, x2, z2 = (int(bounds[k]) for k in ("x1", "z1", "x2", "z2"))
@@ -721,14 +770,16 @@ def render_bounds(world_dir: Path, bounds: dict[str, Any], out: Path) -> dict[st
         return {"error": "A picture needs the build's corners (x1, z1, x2, z2)."}
     ys = [int(bounds[k]) for k in ("y1", "y2") if isinstance(bounds.get(k), (int, float))]
     y_top, y_bottom = (max(ys), min(ys)) if len(ys) == 2 else (319, -64)
-    region = region_dir(world_dir, str(bounds.get("dimension") or "overworld"))
-    if not region.is_dir():
+    dimension = str(bounds.get("dimension") or "overworld")
+    region = region_dir(world_dir, dimension)
+    if not region.is_dir() and live is None:
         return {"error": f"The world has no region files at {region}."}
-    rows = top_blocks(region, x1, z1, x2, z2, y_top, y_bottom)
-    filled = sum(1 for row in rows for c in row if c is not None)
+    reader = (lambda box: live(dimension, box)) if live else None
+    rows = top_blocks(region, x1, z1, x2, z2, y_top, y_bottom, live=reader, ground=len(ys) == 2)
+    filled = sum(1 for row in rows for c in row if c is not None and c[1] >= y_bottom)
     if not filled:
         return {"error": "Nothing is saved in that box yet (the chunks are not on disk)."}
-    w, h, pixels = paint(rows)
+    w, h, pixels = paint(rows, floor=y_bottom if len(ys) == 2 else None)
     write_png(out, w, h, pixels)
     return {"path": str(out), "width": w, "height": h, "columns": filled}
 

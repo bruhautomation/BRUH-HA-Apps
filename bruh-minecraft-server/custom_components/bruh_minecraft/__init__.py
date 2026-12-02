@@ -271,7 +271,9 @@ def _reply(answer: dict[str, Any]) -> dict[str, Any]:
     text = str(reply).strip() if reply is not None else ""
     if refused(text):
         raise HomeAssistantError(f"The Minecraft server refused it: {text}")
-    return {"reply": text}
+    # A plugin that answers late and said nothing in time says so here
+    # (SkinsRestorer, 1591), so an empty reply is never the whole answer.
+    return {"reply": text, "note": answer["note"]} if answer.get("note") else {"reply": text}
 
 
 # How long a skin is waited for: the add-on's own 30 s, and the round trip.
@@ -284,9 +286,10 @@ def _register_services(hass: HomeAssistant) -> None:
 
     async def handle_command(call: ServiceCall) -> dict[str, Any]:
         command = call.data["command"]
-        # SkinsRestorer answers a skin command seconds after RCON returns,
-        # and the add-on waits up to 30 s for it (scripts/skins.py).
-        late = re.match(r"^/?(?:skinsrestorer:)?skin\s", str(command).strip(), re.IGNORECASE)
+        # SkinsRestorer answers its commands seconds after RCON returns, and
+        # the add-on waits up to 30 s for it (scripts/skins.py).
+        late = re.match(r"^/?(?:skinsrestorer:)?(?:skin|skins|sr|skinsrestorer)(?:\s|$)",
+                        str(command).strip(), re.IGNORECASE)
         return await run(command, timeout=SKIN_TIMEOUT if late else 15.0)
 
     async def handle_set_skin(call: ServiceCall) -> dict[str, Any]:

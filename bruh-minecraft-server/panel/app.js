@@ -150,23 +150,33 @@
   // Tabs
   // ------------------------------------------------------------------
   // On a phone the tab strip is one row that scrolls sideways inside itself.
-  // An edge with more tabs past it shows a ‹ or › button that scrolls the
-  // strip, so a cut tab reads as "there is more", and the open tab is
-  // brought clear of those buttons: when a tab is pressed, when the page
-  // opens, and when the screen turns (as BRight's strip does).
-  const TAB_EDGE_PX = 52;
+  // While it does not fit, a ‹ and a › sit beside it — in the row, never
+  // over a tab (1559) — and each fades out at its own end, keeping its
+  // place so the strip does not jump while it is swiped. The open tab is
+  // brought fully into sight: when a tab is pressed, when the page opens,
+  // and when the screen turns (as BRight's strip does).
+  const TAB_EDGE_PX = 8;
   const tabStrip = $('.tabs-in');
   const tabsBack = $('#tabsBack');
   const tabsOn = $('#tabsOn');
   function tabEdges() {
     const end = tabStrip.scrollWidth - tabStrip.clientWidth;
-    tabsBack.hidden = !(tabStrip.scrollLeft > 1);
-    tabsOn.hidden = !(end > 1 && tabStrip.scrollLeft < end - 1);
+    tabsBack.classList.toggle('at-end', !(tabStrip.scrollLeft > 1));
+    tabsOn.classList.toggle('at-end', !(end > 1 && tabStrip.scrollLeft < end - 1));
+  }
+  // Whether the arrows are needed at all: measured without them, so the
+  // room they take does not decide it. Only on a resize, never on a scroll.
+  function measureTabs() {
+    tabsBack.hidden = true;
+    tabsOn.hidden = true;
+    const over = tabStrip.scrollWidth - tabStrip.clientWidth > 1;
+    tabsBack.hidden = !over;
+    tabsOn.hidden = !over;
   }
   function revealTab(button) {
     if (button && tabStrip.scrollWidth > tabStrip.clientWidth) {
-      const left = button.offsetLeft - TAB_EDGE_PX;
-      const right = button.offsetLeft + button.offsetWidth + TAB_EDGE_PX;
+      const left = button.offsetLeft - tabStrip.offsetLeft - TAB_EDGE_PX;
+      const right = left + button.offsetWidth + 2 * TAB_EDGE_PX;
       if (left < tabStrip.scrollLeft) tabStrip.scrollLeft = Math.max(0, left);
       else if (right > tabStrip.scrollLeft + tabStrip.clientWidth) tabStrip.scrollLeft = right - tabStrip.clientWidth;
     }
@@ -175,7 +185,7 @@
   tabsBack.addEventListener('click', () => tabStrip.scrollBy({ left: -tabStrip.clientWidth * 0.7, behavior: 'smooth' }));
   tabsOn.addEventListener('click', () => tabStrip.scrollBy({ left: tabStrip.clientWidth * 0.7, behavior: 'smooth' }));
   tabStrip.addEventListener('scroll', tabEdges, { passive: true });
-  window.addEventListener('resize', () => revealTab($('.tab.active')));
+  window.addEventListener('resize', () => { measureTabs(); revealTab($('.tab.active')); });
   $$('.tab').forEach((tab) => {
     tab.addEventListener('click', () => {
       $$('.tab').forEach((t) => t.classList.remove('active'));
@@ -199,6 +209,7 @@
       if (m) m.scrollTop = 0;
     });
   });
+  measureTabs();
   revealTab($('.tab.active'));
 
 

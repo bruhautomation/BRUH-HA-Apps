@@ -100,30 +100,83 @@ async def _rcon_answer(command: str) -> str:
     return await asyncio.to_thread(console_reply.command, _exec, command, CONSOLE_LOG)
 
 
-async def skin(skin_value: Any, player: Any, cmd: str | None = None) -> dict[str, Any]:
-    """Put a skin on one player and say whether it went on, in
-    SkinsRestorer's words (scripts/skins.py: its answer comes seconds
-    after RCON returns)."""
+# One skin is waited for at a time: SkinsRestorer's console lines do not
+# always name the player, so two waits side by side could take each other's
+# answer. They wait beside the request loop, never in it (1591): a skin's
+# 30 s used to hold every other request, so the next skin, or a plain
+# status, outlived the integration's own wait and came back as no answer.
+_SKIN_LOCK = asyncio.Lock()
+# How long one skin request may take in all, queueing included: inside the
+# integration's 45 s (SKIN_TIMEOUT), so the answer always gets back.
+SKIN_BUDGET_S = 40.0
+
+
+async def skin(skin_value: Any, player: Any, cmd: str | None = None,
+               received: float | None = None) -> dict[str, Any]:
+    """Put a skin on one player and say whether it went on: from what
+    SkinsRestorer stored for them, or its own words (scripts/skins.py: its
+    answer comes seconds after RCON returns)."""
     pw = _rcon_password()
 
     def _exec(c: str) -> str:
         with Rcon(RCON_HOST, pw, port=RCON_PORT, timeout=5) as r:
             return r.command(c)
 
+    if skins.installed(SERVER_DIR) is False:
+        return {"ok": False, "error": skins.NOT_INSTALLED}
     try:
-        out = await asyncio.to_thread(skins.apply, _exec, skin_value, player, CONSOLE_LOG,
-                                      SERVER_DIR, cmd=cmd)
+        cmd = cmd or skins.command(skin_value, player)
     except ValueError as exc:
         return {"ok": False, "error": str(exc)}
+    received = time.monotonic() if received is None else received
+    async with _SKIN_LOCK:
+        wait = min(skins.SKIN_WAIT_S, SKIN_BUDGET_S - (time.monotonic() - received))
+        if wait < 3:
+            return {"ok": False, "error": "Another skin change was still being waited for. "
+                                          "Try this one again in a moment."}
+        out = await asyncio.to_thread(skins.apply, _exec, skin_value, player, CONSOLE_LOG,
+                                      SERVER_DIR, cmd=cmd, wait=wait)
     if out["worked"] is False:
         return {"ok": False, "worked": False, "reply": out["reply"],
                 "error": f"SkinsRestorer did not change the skin: {out['reply']}"}
     answer = {"ok": True, "worked": out["worked"], "reply": out["reply"],
               "player": str(player)}
+    if out.get("stored"):
+        answer["stored"] = True
     if out["worked"] is None:
-        answer["note"] = (f"SkinsRestorer said nothing within {skins.SKIN_WAIT_S:.0f} s, so it "
-                          "is not known whether the skin went on (is SkinsRestorer installed?).")
+        answer["note"] = skins.unsure(SERVER_DIR, str(player).strip(), wait)
     return answer
+
+
+async def skinsrestorer(command: str) -> dict[str, Any]:
+    """Any other SkinsRestorer command through rcon_command, with its late
+    answer waited for (scripts/skins.py `console`)."""
+    if skins.installed(SERVER_DIR) is False:
+        return {"ok": False, "error": skins.NOT_INSTALLED}
+    pw = _rcon_password()
+
+    def _exec(c: str) -> str:
+        with Rcon(RCON_HOST, pw, port=RCON_PORT, timeout=5) as r:
+            return r.command(c)
+
+    async with _SKIN_LOCK:
+        reply, heard = await asyncio.to_thread(skins.console, _exec, command, CONSOLE_LOG,
+                                               wait=min(skins.SKIN_WAIT_S, SKIN_BUDGET_S - 5))
+    answer: dict[str, Any] = {"ok": True, "reply": reply}
+    if not heard:
+        answer["note"] = (f"SkinsRestorer said nothing within {skins.SKIN_WAIT_S:.0f} seconds, "
+                          "so it is not known what the command did.")
+    return answer
+
+
+def slow(request: dict[str, Any]) -> bool:
+    """A request that waits on SkinsRestorer, and so runs beside the loop."""
+    kind = request.get("kind")
+    if kind == "skin":
+        return True
+    payload = request.get("payload") or {}
+    command = str(payload.get("command", "") if isinstance(payload, dict) else "")
+    return kind == "command" and bool(skins.SR_COMMAND.match(command.strip().lstrip("/")))
 
 
 _LIST_RE = re.compile(
@@ -362,7 +415,7 @@ async def companion(kind: str, payload: dict[str, Any]) -> dict[str, Any]:
     return {"ok": False, "error": f"unknown kind '{kind}'"}
 
 
-async def handle(request: dict[str, Any]) -> dict[str, Any]:
+async def handle(request: dict[str, Any], received: float | None = None) -> dict[str, Any]:
     kind = request.get("kind", "")
     payload = request.get("payload", {}) or {}
     try:
@@ -373,14 +426,21 @@ async def handle(request: dict[str, Any]) -> dict[str, Any]:
             sr = skins.COMMAND.match(command)
             if sr:
                 # SkinsRestorer answers seconds later: wait for its word (#760).
-                out = await skin(None, sr.group("player"), cmd=command)
-                return {"ok": True, "reply": out.get("reply") or out.get("error") or ""}
+                out = await skin(None, sr.group("player"), cmd=command, received=received)
+                if out.get("error") and not out.get("reply"):
+                    return {"ok": False, "error": out["error"]}
+                answer = {"ok": True, "reply": out.get("reply") or out.get("error") or ""}
+                if out.get("note"):
+                    answer["note"] = out["note"]
+                return answer
+            if skins.SR_COMMAND.match(command):
+                return await skinsrestorer(command.replace("\n", " "))
             # A check's `run say ok` would be in every player's chat (#761).
             reply = await _rcon_answer(console_reply.quiet_probe(command.replace("\n", " ")))
             return {"ok": True, "reply": reply}
 
         if kind == "skin":
-            return await skin(payload.get("skin"), payload.get("player"))
+            return await skin(payload.get("skin"), payload.get("player"), received=received)
 
         if kind == "status":
             return await status()
@@ -459,17 +519,33 @@ async def handle(request: dict[str, Any]) -> dict[str, Any]:
         return {"ok": False, "error": str(exc)}
 
 
+async def _answer(path: Path, data: dict[str, Any], req_id: str, received: float) -> None:
+    try:
+        result = await handle(data, received)
+    except Exception as exc:  # noqa: BLE001
+        result = {"ok": False, "error": str(exc)}
+    _write_response(req_id, result)
+    path.unlink(missing_ok=True)
+
+
 async def request_loop() -> None:
     SHARED.mkdir(parents=True, exist_ok=True)
     REQ_DIR.mkdir(parents=True, exist_ok=True)
     RES_DIR.mkdir(parents=True, exist_ok=True)
+    # Requests answered beside the loop (`slow`), by file, so the loop does
+    # not take one up twice while it is still being waited on.
+    waiting: dict[Path, asyncio.Task] = {}
 
     while True:
+        for done in [p for p, t in waiting.items() if t.done()]:
+            waiting.pop(done)
         try:
             items = sorted(REQ_DIR.glob("*.json"))
         except OSError:
             items = []
         for path in items:
+            if path in waiting:
+                continue
             try:
                 data = json.loads(path.read_text())
             except Exception as exc:  # noqa: BLE001
@@ -478,12 +554,11 @@ async def request_loop() -> None:
                 continue
             req_id = str(data.get("id", path.stem))
             _log(f"request {data.get('kind')} id={req_id[:8]}")
-            try:
-                result = await handle(data)
-            except Exception as exc:  # noqa: BLE001
-                result = {"ok": False, "error": str(exc)}
-            _write_response(req_id, result)
-            path.unlink(missing_ok=True)
+            received = time.monotonic()
+            if isinstance(data, dict) and slow(data):
+                waiting[path] = asyncio.create_task(_answer(path, data, req_id, received))
+                continue
+            await _answer(path, data, req_id, received)
         await asyncio.sleep(POLL_INTERVAL)
 
 

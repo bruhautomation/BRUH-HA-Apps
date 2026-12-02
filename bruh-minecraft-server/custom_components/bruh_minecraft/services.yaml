@@ -1,6 +1,6 @@
 rcon_command:
   name: Run RCON command
-  description: Execute an arbitrary server command. Do not include the leading slash. Returns the server's reply; when a plugin answers only on the server console (SkinsRestorer, Skript), the console lines it wrote right after the command. A block or entity check that ends in "run say WORD" is sent without the say, so it answers "Test passed" or "Test failed" here instead of in every player's chat.
+  description: Execute an arbitrary server command. Do not include the leading slash. Returns the server's reply; when a plugin answers only on the server console (SkinsRestorer, Skript), the console lines it wrote right after the command (a SkinsRestorer command is waited for up to 30 seconds, with a note when it said nothing). A block or entity check that ends in "run say WORD" is sent without the say, so it answers "Test passed" or "Test failed" here instead of in every player's chat.
   fields:
     command:
       name: Command
@@ -579,7 +579,7 @@ companion_edit:
 
 set_skin:
   name: Set a player's skin
-  description: Put a skin on one player through SkinsRestorer, or give them their own back, and answer with whether it went on in SkinsRestorer's words — it is waited for (up to 30 seconds), since SkinsRestorer answers after fetching the skin. Fails with SkinsRestorer's reason when it could not.
+  description: Put a skin on one player through SkinsRestorer, or give them their own back, and answer with whether it went on, read from the record SkinsRestorer saved for that player, or its own words — waited for up to 30 seconds, since SkinsRestorer answers after fetching the skin. Fails with SkinsRestorer's reason when it could not, and says so when SkinsRestorer is not installed.
   fields:
     player:
       name: Player
@@ -589,7 +589,7 @@ set_skin:
         text: {}
     skin:
       name: Skin
-      description: A Java Edition player's name (their skin is used), an https link to a skin picture (a PNG), or clear for their own skin.
+      description: A Java Edition player's name (their skin is used), the name of a skin SkinsRestorer already holds, an https link to a skin picture (a PNG), or clear for their own skin.
       required: true
       selector:
         text: {}
