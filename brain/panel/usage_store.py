@@ -418,8 +418,9 @@ OVERDUE_DETAIL = {
     "http_429": (
         "The usage endpoint has refused every request for {hours} hours "
         "now, so the usage figure is brAIn's own estimate. This is not the "
-        "account's usage; the tracker goes on asking every few hours and "
-        "the add-on log says what it was told."),
+        "account's usage; the tracker goes on asking, a little less often "
+        "each time and at least twice a day, and the add-on log says what "
+        "it was told."),
 }
 
 
@@ -500,6 +501,15 @@ def limits_problem() -> dict:
                              code, "It has been the answer for {hours} "
                              "hours now.").format(hours=f"{hours:.0f}")
                          ).strip()
+    # When the figure became an estimate: the last real reading going
+    # stale, or, with no reading ever, the verdict itself. Every place the
+    # estimate is shown says its age from this (1576) — "an estimate" read
+    # the same after five minutes and after a day and a half.
+    read_at = _parse_iso_epoch(data.get("updated_at"))
+    if read_at and not data.get("error"):
+        out["estimate_since"] = read_at + LIMITS_MAX_AGE_S
+    elif since:
+        out["estimate_since"] = since
     limit = OVERDUE_AFTER.get(code)
     if limit and since and time.time() - since >= limit:
         hours = (time.time() - since) / 3600

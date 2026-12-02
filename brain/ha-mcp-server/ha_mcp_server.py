@@ -2401,7 +2401,13 @@ def get_health():
             "source": usage.get("source"),
             "limits": usage.get("limits") or None,
         },
-        "daemons": {name: bool((row or {}).get("running"))
+        # True when running; a stopped one this configuration never asked
+        # for carries why instead of a bare False ("not used (fast mode)"),
+        # because `assist_listener: false` beside a verdict of ok read as
+        # voice being down (1573). Only a False is a daemon that should be
+        # running, and `problems` names every one of those.
+        "daemons": {name: (True if row.get("running")
+                           else (row.get("not_used") or False))
                     for name, row in daemons.items()
                     if isinstance(row, dict)},
         "versions": result.get("versions") or {},
