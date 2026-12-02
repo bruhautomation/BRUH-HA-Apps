@@ -5732,6 +5732,14 @@ def _score_words(row: dict, muted: bool) -> dict:
         # brAIn's own reports (#1477): the same arithmetic `triage.gate`
         # reads.
         row["held_back"] = rule_record.held_words(row)
+    # The household's say over the hold (1577): Let it report on a held
+    # rule, and the line that says a lifted one is reporting at their word.
+    row["can_lift"] = bool(row.get("held_back")) and rule_record.quietable(
+        source) and not muted
+    if rule_record.lifted(row) and not muted:
+        row["lifted_words"] = ("You let this rule report again. Marking "
+                               "another of its reports wrong holds it back "
+                               "again.")
     return row
 
 
@@ -15784,6 +15792,10 @@ async def _resident_apply(batch: list[dict], verdicts: dict[int, dict],
     # Filed rows the look gave `watch` and no floor keeps shown: held if
     # their investigation is parked or comes back empty (#1420).
     watch_rows: set[int] = set()
+    # Filed rows from a rule nobody here has ever agreed with (1577): held
+    # with their record unless their investigation rewrites them on a
+    # measurement. {ts: the row's record}.
+    record_gated: dict[int, str] = {}
     for i, signal in enumerate(batch, 1):
         answer = verdicts.get(i) or {"verdict": "watch",
                                      "why": resident.SKIPPED,
@@ -15854,6 +15866,9 @@ async def _resident_apply(batch: list[dict], verdicts: dict[int, dict],
             # the investigation rewrites it, sets it aside, or could not
             # run — `_settle_looked_into` shows it then, exactly as before.
             looked_into[ts] = card_why
+            if (signal.get("record_hold")
+                    and await asyncio.to_thread(_unconfirmed_record, signal)):
+                record_gated[ts] = str(signal["record_hold"])
             to_investigate.append((signal, why, ts))
             continue
         if ts:
@@ -15922,7 +15937,8 @@ async def _resident_apply(batch: list[dict], verdicts: dict[int, dict],
         investigated = await _resident_investigations(
             to_investigate, now, settings, thinking)
         settled = await _settle_looked_into(looked_into, run_id, now,
-                                            hold=watch_rows)
+                                            hold=watch_rows,
+                                            by_record=record_gated)
     finally:
         RESIDENT_LOOKED_INTO.difference_update(looked_into)
     held_first = len(moved) - len(shown)
@@ -15943,7 +15959,8 @@ async def _resident_apply(batch: list[dict], verdicts: dict[int, dict],
 
 async def _settle_looked_into(looked_into: dict[int, str], run_id: str,
                               now: float, *,
-                              hold: set[int] | None = None) -> dict:
+                              hold: set[int] | None = None,
+                              by_record: dict[int, str] | None = None) -> dict:
     """Show what an investigation was sent to answer, once it has answered.
 
     Three endings, read off the store rather than off the investigation's
@@ -15976,7 +15993,11 @@ async def _settle_looked_into(looked_into: dict[int, str], run_id: str,
     # on the decision trail — rather than shown arguing against itself
     # (#1420). The store's not-news slot keeps a lock, an alarm, a leak or
     # smoke sensor, a security check or a critical row shown (`record_triage`).
-    waiting = {ts: (("held", "", True) if ts in (hold or ()) else
+    # A row from a rule nobody here has agreed with whose investigation
+    # wrote nothing is held with that record, as silence holds it (1577):
+    # the look keeping it was no fresh evidence (`rule_record.unconfirmed`).
+    waiting = {ts: (("held", (by_record or {})[ts]) if ts in (by_record or {})
+                    else ("held", "", True) if ts in (hold or ()) else
                     ("elevated", why))
                for ts, why in looked_into.items()
                if statuses.get(ts) == "triaging"}
@@ -16438,6 +16459,26 @@ async def _resident_investigate(signal: dict, now: float, thinking: str,
         case["entity_id"] = subject
 
     if refining is not None:
+        # A row from a rule nobody here has ever agreed with is shown only on
+        # a measurement its investigation read (1577); otherwise it is held
+        # with that record, in History, and the trail says so.
+        gate = await asyncio.to_thread(
+            _record_gate, signal, {run_id, case_run})
+        if gate:
+            held = await asyncio.to_thread(findings_store.hold_after_look,
+                                           refines, gate, case_run, now,
+                                           by_record=True)
+            if held:
+                await asyncio.to_thread(decision_trail.note_many, [{
+                    "kind": "record",
+                    "subject": str(refining.get("entity_id") or ""),
+                    "check": str(refining.get("source") or "")
+                    .removeprefix("check:"),
+                    "reason": gate,
+                    "text": str(refining.get("text") or "")}], now)
+            await _outcome(signal, "held" if held else "moved_on", case_run,
+                           now, why, refines, row=held, case=case, said=gate)
+            return False
         row = await asyncio.to_thread(findings_store.refine, refines, case,
                                       case_run, now)
         if row is None:
@@ -16506,6 +16547,51 @@ def _resident_answered_wrong(signal: dict, now: float) -> bool:
                    + ", so brAIn did not look into it again."),
         "text": str(signal.get("text") or "")}], now)
     return True
+
+
+def _unconfirmed_record(signal: dict) -> dict | None:
+    """The scorecard row of the rule a filed row's signal came from, when
+    that rule is held and nobody here has ever agreed with it
+    (`rule_record.unconfirmed`, 1577), else None. Never a signal the
+    never-ignore floors keep (safety, protected, hot) nor a row the
+    not-news floor keeps. Never raises."""
+    try:
+        if resident.never_ignore(signal)[0]:
+            return None
+        ts = int(signal.get("finding_ts") or 0)
+        row = findings_store.get(ts) if ts else None
+        if (not row or rule_record.never_held(row)
+                or findings_store.not_news_floor(row)):
+            # A lock, an alarm, a leak or smoke sensor, a security check,
+            # high stakes, critical or protected: shown as the look said.
+            return None
+        source = str(row.get("source") or "")
+        record = next((r for r in findings_store.scorecard()
+                       if r.get("source") == source), None)
+        return record if rule_record.unconfirmed(record) else None
+    except Exception as exc:  # noqa: BLE001 — unread holds nothing back
+        log.debug("could not read a rule's record: %s", exc)
+        return None
+
+
+def _record_gate(signal: dict, run_ids) -> str:
+    """Why a refined row is held rather than shown, or "" (1577): its rule
+    is unconfirmed here (`_unconfirmed_record`) and the investigation read
+    no measurement (`resident.read_a_measurement` over its tool calls; one
+    that cannot be read showed none)."""
+    if not signal.get("record_hold"):
+        return ""
+    record = _unconfirmed_record(signal)
+    if record is None:
+        return ""
+    try:
+        for rid in sorted(r for r in run_ids or () if r):
+            reads = conversations.tool_reads(engine.CLAUDE_HOME, rid)
+            if reads and resident.read_a_measurement(reads.get("tools")):
+                return ""
+    except Exception as exc:  # noqa: BLE001 — an unread run showed nothing
+        log.debug("could not read an investigation's tools: %s", exc)
+    return rule_record.unconfirmed_reason(record)
 
 
 def _resident_stand_down(signal: dict, case: dict, run_ids, now: float) -> str:
@@ -26248,6 +26334,36 @@ async def h_findings_unmute(request: web.Request) -> web.Response:
     return web.json_response(await asyncio.to_thread(apply))
 
 
+async def h_findings_hold(request: web.Request) -> web.Response:
+    """POST {source, held}: the household's say over a rule held by its own
+    record (1577). ``held: false`` is "Let it report": the hold lifts at
+    the rule's Wrong count now, and the next Wrong holds it again
+    (`rule_record.lifted`); ``held: true`` takes that back. Only a rule
+    brAIn may quiet at all (`rule_record.quietable`); nothing is muted,
+    settled or brought back by it."""
+    body = await _json_body(request)
+    source = _source_of(body)
+    if not rule_record.quietable(source):
+        raise web.HTTPConflict(text="brAIn never holds that one back")
+    held = bool((body or {}).get("held"))
+
+    def apply() -> dict:
+        lifted = dict(settings_store.holds_lifted())
+        if held:
+            lifted.pop(source, None)
+        else:
+            row = next((r for r in findings_store.scorecard()
+                        if r.get("source") == source), None)
+            lifted[source] = int((row or {}).get("wrong") or 0)
+        settings_store.save({"holds_lifted": lifted})
+        return {"ok": True, **_findings_payload()}
+    payload = await asyncio.to_thread(apply)
+    log.info("%s the record hold on %s at the owner's press",
+             "put back" if held else "lifted",
+             source.replace("\r", "").replace("\n", ""))
+    return web.json_response(payload)
+
+
 async def h_finding_advice(request: web.Request) -> web.Response:
     """Replace what a finding says to do with what the conversation reached.
 
@@ -32485,6 +32601,7 @@ def make_app() -> web.Application:
     # only for tidiness; the path does not collide.
     app.router.add_post("/api/findings/mute", h_findings_mute)
     app.router.add_post("/api/findings/unmute", h_findings_unmute)
+    app.router.add_post("/api/findings/hold", h_findings_hold)
     # Before the {ts} pattern, which would otherwise swallow it.
     app.router.add_get("/api/proposals", h_proposals)
     app.router.add_get("/api/playbook/{ts}/rehearsal", h_playbook_rehearsal)

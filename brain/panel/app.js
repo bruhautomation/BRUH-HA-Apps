@@ -18589,6 +18589,22 @@ async function loadDiagAccuracy() {
       v.appendChild(stop);
     }
     if (r.held_back) v.appendChild(el("span", "faultsay", r.held_back));
+    // The household's say over a rule held by its own record (1577): Let
+    // it report lifts the hold; a lifted rule says so and can be held again.
+    if (r.source && r.can_lift) {
+      const lift = el("button", "btn tiny", "Let it report");
+      lift.setAttribute("aria-label", `Let it report: stop holding back ${name}`);
+      lift.addEventListener("click", () => setHold(r.source, false, lift));
+      v.appendChild(document.createTextNode(" "));
+      v.appendChild(lift);
+    } else if (r.source && r.lifted_words) {
+      v.appendChild(el("span", "faultsay", r.lifted_words));
+      const back = el("button", "btn tiny", "Hold back again");
+      back.setAttribute("aria-label", `Hold back again: ${name}`);
+      back.addEventListener("click", () => setHold(r.source, true, back));
+      v.appendChild(document.createTextNode(" "));
+      v.appendChild(back);
+    }
     v.insertAdjacentHTML("beforeend", techDetail(r.source));
     row.appendChild(v);
     host.appendChild(row);
@@ -18630,6 +18646,19 @@ function scoreCount(r) {
 function scoreVerdict(r) {
   if (r.verdict) return r.verdict;
   return (Number(r.wrong) || 0) > (Number(r.confirmed) || 0) ? "doubtful" : "trusted";
+}
+
+async function setHold(source, held, btn) {
+  btn.disabled = true;
+  try {
+    await api("api/findings/hold", {
+      method: "POST", body: JSON.stringify({ source, held }) });
+    toast(held ? "Holding this rule's reports back again"
+      : "This rule reports again until you mark another one wrong");
+  } catch (e) {
+    toast(e.message);
+  }
+  loadDiagAccuracy();
 }
 
 async function setMute(source, on, btn) {
