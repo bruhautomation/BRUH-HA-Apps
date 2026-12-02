@@ -16260,7 +16260,7 @@ def _resident_stand_down(signal: dict, case: dict, run_ids, now: float) -> str:
         # freezer. The same arithmetic, over the answers about this case's
         # entities, their devices and their kind of reading.
         record = rule_record.resident_stand_down(
-            findings_store.scorecard(keep=lambda e: _shares_subject(
+            findings_store.scorecard(keep=lambda e: _report_shares_subject(
                 str(e.get("entity_id") or ""), subjects)), now)
         if record is None:
             return ""
@@ -16287,10 +16287,16 @@ def _case_subjects(signal: dict, case: dict) -> list[str]:
     return seen
 
 
-def _shares_subject(eid: str, subjects: list[str]) -> bool:
+def _report_shares_subject(eid: str, subjects: list[str]) -> bool:
     """Whether a report about ``eid`` is about the same thing as these
     entities (`_wrong_about_same`'s three tests): one of them, on one of
-    their devices, or a reading of the same device class."""
+    their devices, or a reading of the same device class.
+
+    Its own name, never `_shares_subject`: that is the card helper
+    `_other_cards_block` calls with ``(card, covers)``, and a second
+    module-level def under the same name replaced it for every caller —
+    so each card run beside another card asked ``card in covers`` and
+    ended "unhashable type: 'dict'" (1541, 1542, 1592)."""
     if not eid or not subjects:
         return False
     if eid in subjects:
