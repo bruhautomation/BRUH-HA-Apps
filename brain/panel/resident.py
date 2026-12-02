@@ -420,9 +420,8 @@ Rules:
   homeowner", "already on the list" says nothing). A row that can wait
   until somebody next looks is "watch" and its "why" says so;
   "investigate" and "act" say what makes it matter now, never that it
-  can wait. It adds a cause, a verdict or a next step: never a sentence
-  the row's title or detail already says, and when it rests on a device it
-  names that device and the state you read for it.
+  can wait. When it rests on a device it names that device and the state
+  you read for it.
 - """ + prompt_kit.ADDRESS + """
 - A device that something USES is not a device with nothing behind it.
   When the prompt says what an entity is used by, or what brAIn knows

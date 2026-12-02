@@ -982,35 +982,6 @@ def house_reason(reason) -> str:
 _REASON_ENTITY_RE = re.compile(r"(?<![\w.])([a-z_]+)\.([a-z0-9_]+)(?![\w.])")
 
 
-def _unrestated(reason, entry: dict) -> str:
-    """A look's ``reason`` without the sentences the card already says
-    (1537): a sentence whose words (stop words aside) are all but wholly
-    the row's title, claim or detail's own is the card read back and adds
-    no cause, verdict or step. Compared by sentence and whole words, never
-    a list of phrases; a sentence that restates and adds keeps all of it,
-    and "" comes back when nothing new is left."""
-    text = str(reason or "").strip()
-    if not text:
-        return ""
-    card = set()
-    for field in ((entry or {}).get("text"), (entry or {}).get("claim"),
-                  (entry or {}).get("detail")):
-        card |= {w for w in normalize(field if isinstance(field, str)
-                                      else "").split()
-                 if w not in _TURNED_DOWN_STOP}
-
-    def restated(sentence: str) -> bool:
-        # Whole words, never substrings: a sentence is the card read back
-        # when it has (almost) no word the card has not already used. One
-        # that restates and then adds a cause keeps its new part.
-        words = [w for w in normalize(sentence).split()
-                 if w not in _TURNED_DOWN_STOP]
-        return len(set(words) - card) < 2
-
-    kept = [s for s in _SENTENCE_SPLIT_RE.split(text) if not restated(s)]
-    return " ".join(kept).strip()
-
-
 def _names_another_entity(reason, entry: dict) -> bool:
     """Whether a look's reason names an entity id the row is not about —
     neither its own entity nor one in its evidence. Such a reason was
@@ -1237,9 +1208,7 @@ def shown_look(record: dict, entry: dict) -> dict:
         # is two answers on one card (#443). Not shown until a look writes
         # one about the row as it is — which costs no run of its own.
         return {**record, "reason": ""}
-    said = _unrestated(house_reason(record["reason"]), entry)
-    if not said:
-        return {**record, "reason": ""}
+    said = house_reason(record["reason"])
     # A look's conclusion is a model's sentence a person reads: "you", and
     # no tool name, hex code or build string (#562, #563). A file name stays
     # (`tests/test_open_row_look_reason.py` holds it on screen).
