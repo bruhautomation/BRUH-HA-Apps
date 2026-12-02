@@ -982,6 +982,38 @@ def house_reason(reason) -> str:
 _REASON_ENTITY_RE = re.compile(r"(?<![\w.])([a-z_]+)\.([a-z0-9_]+)(?![\w.])")
 
 
+def _unrestated(reason, entry: dict) -> str:
+    """A look's ``reason`` without the sentences the card already says
+    (1537): a sentence of it that is, once normalised, a sentence of the
+    row's title, claim or detail (or holds one of three words or more, or
+    sits inside one) is the card read back and adds no cause, verdict or
+    step. Compared by sentence, never by a word list; what is left is
+    returned as written, "" when nothing new is."""
+    text = str(reason or "").strip()
+    if not text:
+        return ""
+    own = []
+    for field in ((entry or {}).get("text"), (entry or {}).get("claim"),
+                  (entry or {}).get("detail")):
+        if isinstance(field, str):
+            own += [normalize(p) for p in _SENTENCE_SPLIT_RE.split(field)]
+    own = [o for o in own if o]
+
+    def restated(sentence: str) -> bool:
+        said = normalize(sentence)
+        if not said:
+            return True
+        if said in own:
+            return True
+        if len(said.split()) < 3:
+            return False
+        return any(len(o.split()) >= 3 and (o in said or said in o)
+                   for o in own)
+
+    kept = [s for s in _SENTENCE_SPLIT_RE.split(text) if not restated(s)]
+    return " ".join(kept).strip()
+
+
 def _names_another_entity(reason, entry: dict) -> bool:
     """Whether a look's reason names an entity id the row is not about —
     neither its own entity nor one in its evidence. Such a reason was
@@ -1208,7 +1240,9 @@ def shown_look(record: dict, entry: dict) -> dict:
         # is two answers on one card (#443). Not shown until a look writes
         # one about the row as it is — which costs no run of its own.
         return {**record, "reason": ""}
-    said = house_reason(record["reason"])
+    said = _unrestated(house_reason(record["reason"]), entry)
+    if not said:
+        return {**record, "reason": ""}
     # A look's conclusion is a model's sentence a person reads: "you", and
     # no tool name, hex code or build string (#562, #563). A file name stays
     # (`tests/test_open_row_look_reason.py` holds it on screen).
@@ -6417,7 +6451,7 @@ def _covered(row: dict, covers: dict, names: dict) -> bool:
     return False
 
 
-def _words(text: str) -> set[str]:
+def _settled_words(text: str) -> set[str]:
     out = set()
     for w in normalize(text).split():
         if len(w) < 2 or w in _TURNED_DOWN_STOP:
@@ -6443,7 +6477,7 @@ def turned_down(text: str, entities=()) -> dict | None:
         if not key:
             return None
         named = {str(e) for e in entities or () if e}
-        said = _words(text)
+        said = _settled_words(text)
         for entry in _load_settled():
             if entry.get("kind") != "ignored":
                 continue
@@ -6452,7 +6486,7 @@ def turned_down(text: str, entities=()) -> dict | None:
             eid = str(entry.get("entity_id") or "")
             if not eid or eid not in named:
                 continue
-            theirs = _words(entry.get("text") or "")
+            theirs = _settled_words(entry.get("text") or "")
             if theirs and len(theirs & said) / len(theirs) >= TURNED_DOWN_SHARE:
                 return entry
     except Exception:  # noqa: BLE001 — "could not read" turns nothing down

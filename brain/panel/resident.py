@@ -420,7 +420,9 @@ Rules:
   homeowner", "already on the list" says nothing). A row that can wait
   until somebody next looks is "watch" and its "why" says so;
   "investigate" and "act" say what makes it matter now, never that it
-  can wait.
+  can wait. It adds a cause, a verdict or a next step: never a sentence
+  the row's title or detail already says, and when it rests on a device it
+  names that device and the state you read for it.
 - """ + prompt_kit.ADDRESS + """
 - A device that something USES is not a device with nothing behind it.
   When the prompt says what an entity is used by, or what brAIn knows
@@ -2102,7 +2104,8 @@ def unfinished(case: dict, floor: str = "") -> tuple[str, str]:
     the claim above it is a headline withdrawn by its own text (#604) — the
     honest answer is no claim, or a held row. ``no_step``: a problem or an
     opportunity with no step, no errand and no action, which leaves the
-    reader unable to tell whether to do, answer or ignore (#616). A
+    reader unable to tell whether to do, answer or ignore (#616), a To Do
+    line alone included (1536). A
     high-stakes reply is never dropped for the second: silence there costs
     more than a card without a step.
     """
@@ -2126,8 +2129,11 @@ def unfinished(case: dict, floor: str = "") -> tuple[str, str]:
                 break
     if said:
         return "nothing_needed", textclip.shorten(said, MAX_WHY)
-    if (not fix and not str(case.get("todo_text") or "").strip()
-            and not case.get("actions") and case.get("stakes") != "high"):
+    # The "what to do" is the step the card shows; a To Do line beside an
+    # empty one is the same errand under another heading, so it does not
+    # stand in for it (1536). The look is the run that reads the answer.
+    if (not fix and not case.get("actions")
+            and case.get("stakes") != "high"):
         return "no_step", ""
     return "", ""
 
