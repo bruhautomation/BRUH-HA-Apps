@@ -2,6 +2,18 @@
 
 All notable changes to **brAIn**, newest first. This project adheres to [Semantic Versioning](https://semver.org).
 
+## 5.5.55
+
+### Changed
+
+- A rule you have marked Wrong every time (three or more, never agreed with) shows a report only when a measurement backs it or it gets worse; ⚙ › Diagnostics says so beside the rule, with Let it report and Hold back again. Safety rules are never held this way (1577).
+
+### Fixed
+
+- "Don't remind me", "no more reminders" or "ignore this" on an overnight, insight or brAIn-written card stops reports about that thing for good (shown in recall and in Knowledge › Not watched, where Watch again undoes it) instead of only counting against the rule; never for a lock, alarm or other safety device (1574).
+- When brAIn's memory records the household choosing a different speaking voice, brAIn asks once to switch, quoting every line it would change; Yes makes it the voice for chat and terminal speech, says so, and the mismatch finding closes by itself (1534).
+- A Minecraft command or skin change the server could not confirm says why (1591).
+
 ## 5.5.54
 
 ### Changed
