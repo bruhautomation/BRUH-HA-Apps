@@ -233,7 +233,7 @@
   "presets.delete_confirm": "Delete {name} for everyone?",
   "presets.update_confirm": "Replace {name}'s settings with the current ones?",
   "presets.frozen": "Frozen",
-  "presets.note.raw_safe_fish": "Use fish that's safe to eat raw.",
+  "presets.note.raw_safe_fish": "Use very fresh or previously frozen seafood: this does not pasteurize it.",
   "presets.disclaimer": "Presets are a starting point. Follow a trusted cooking guide, and check that food is cooked safely.",
   "presets.error.cook_running": "Stop the cook first: presets fill in the next one.",
   "presets.error.unknown_appliance": "This appliance isn't in the panel any more.",
