@@ -689,9 +689,23 @@ def unchecked(obj: dict, verdict: str, open_rows=()) -> str:
         return ""
     if open_row_named(obj, open_rows) is not None:
         return ""
+    step = " ".join(str(obj.get("next") or "").split())
     if obj.get("missing"):
-        return "missing"
-    if says_gap(obj) and not compares(obj):
+        # The step, when there is one, decides: one about the missing
+        # input itself ("check why the weather feed is unavailable") is
+        # brAIn's to take, any other is the household's and stands.
+        said = [str(n) for n in obj.get("missing_said") or obj["missing"]
+                if len(str(n)) >= 3]
+        if not step or any(re.search(r"(?<![\w.])" + re.escape(n)
+                                     + r"(?![\w])", step, re.I)
+                           for n in said):
+            return "missing"
+        return ""
+    # With no typed input: only a card with no step whose every sentence is
+    # a gap or that nothing happened. A card that reports something going
+    # on now ("the freezer door is open") keeps what it says.
+    if not step and says_gap(obj) and card_claims._only_absence(obj) \
+            and not compares(obj):
         return "no comparison"
     return ""
 

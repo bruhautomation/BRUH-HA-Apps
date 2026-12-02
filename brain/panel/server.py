@@ -6248,6 +6248,38 @@ def _outdoor_sources_block(cat: dict, question: str | None) -> str:
             "a finding or the step:\n" + "\n".join(lines))
 
 
+def _names_of_sources(eids) -> list[str]:
+    """Every way a sentence may name these sources: the id, the friendly
+    name, the name brAIn says, and a weather feed's station code."""
+    out: list[str] = []
+    codes = {v: k for k, v in house_words.station_codes(
+        {e: _NAMES.get(e) or "" for e in eids or ()}).items()}
+    for eid in eids or ():
+        row = _NAMES.get(eid) or {}
+        said = _source_said(eid)
+        for name in (eid, row.get("name"), said, codes.get(said)):
+            if name and str(name) not in out:
+                out.append(str(name))
+    return out
+
+
+def _down_feeds_named(text: str) -> list[str]:
+    """The weather feeds a sentence names (by id, name or station code)
+    that are unavailable now, off the last checks pass's states."""
+    if not text:
+        return []
+    out = []
+    for eid, st in _READINGS.items():
+        if not eid.startswith("weather.") or str(
+                (st or {}).get("state") or "") not in ("unavailable", "unknown"):
+            continue
+        if any(len(n) >= 3 and re.search(r"(?<![\w.])" + re.escape(n)
+                                         + r"(?![\w])", text, re.I)
+               for n in _names_of_sources([eid])):
+            out.append(eid)
+    return out
+
+
 def _missing_line(eids) -> str:
     """brAIn's one sentence for the inputs a card could not read: each by
     the name the household knows it by, and why when brAIn knows (the
@@ -6576,6 +6608,10 @@ async def _generate(insight_id: str) -> None:
             else h for h in highlights]
         # The inputs the run could not read from any source (#1587).
         missing = _clean_entity_ids(obj.get("missing"), 8)
+        # A weather feed the step sends the household to that is down now
+        # is a missing input too, typed or not: its state says so.
+        missing += [e for e in _down_feeds_named(str(obj.get("next") or ""))
+                    if e not in missing]
         # The counts and hours the card asked brAIn to keep (`figures`):
         # brAIn's own numbers from the history, first among the tiles, so
         # the run's part is what they mean (#1499).
@@ -6592,7 +6628,8 @@ async def _generate(insight_id: str) -> None:
         # never held — somebody asked, and the answer is what they get.
         open_rows = _open_rows_for_verdict(cat["id"])
         verdict = card_verdict.review(
-            {**obj, "highlights": highlights, "missing": missing}, previous,
+            {**obj, "highlights": highlights, "missing": missing,
+             "missing_said": _names_of_sources(missing)}, previous,
             open_rows=open_rows,
             others=await asyncio.to_thread(_other_card_subjects, insight_id),
             names_in=_entities_named_in, asked=question is not None)
@@ -10856,7 +10893,12 @@ def _insights_listing() -> list[dict]:
         if failed:
             ins["unchecked"] = _not_finished_line(failed, ins)
             ins["quiet"] = False
-            if ins.get("verdict") != card_verdict.ACTION:
+            # A look a finding, an offer, a marked tile or an open row
+            # backs stands; only an unbacked one, or "all fine", goes.
+            backed = ins.get("verdict") == card_verdict.LOOK and (
+                not card_verdict.nothing_to_act(ins)
+                or card_verdict.open_row_named(ins, verdict_rows) is not None)
+            if ins.get("verdict") != card_verdict.ACTION and not backed:
                 ins.pop("verdict", None)
         if ins.get("unchecked") and ins.get("verdict") not in (
                 card_verdict.LOOK, card_verdict.ACTION):

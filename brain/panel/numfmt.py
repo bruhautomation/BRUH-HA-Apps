@@ -282,15 +282,53 @@ _CLOCK_12_RE = re.compile(
     r"(?<![\d:.,/])(1[0-2]|0?[1-9]):([0-5]\d)\s?([AaPp])\.?[Mm]\.?(?![\w])")
 
 
+# What says a two-digit "HH:MM" is a time of day rather than a duration, a
+# ratio or a score: the word or date before it ("at", "since", "Mon",
+# "22 Nov"), or nothing else in the text at all (a tile's value). The other
+# end of a range ("07:00–09:30", "from 07:00 to 09:30") is one when its
+# first end was. Anything else is left as written (#1589).
+_MONTHS_RX = r"(?:jan|feb|mar|apr|may|jun|jul|aug|sep|sept|oct|nov|dec)[a-z]*"
+_CLOCK_BEFORE = re.compile(
+    r"(?:\b(?:at|since|until|till|by|from|before|after|around|between)"
+    r"|\b(?:mon|tue|wed|thu|fri|sat|sun)[a-z]*\.?"
+    r"|\b\d{1,2}\s+" + _MONTHS_RX + r"\.?,?"
+    r"|\b" + _MONTHS_RX + r"\s+\d{1,2},?"
+    r"|\b(?:today|yesterday|tomorrow|tonight),?)\s+$", re.I)
+_RANGE_BEFORE = re.compile(r"\s*(?:[–—-]|\bto\b|\band\b)\s*$", re.I)
+# A unit after it makes it a length of time or a ratio: "01:30 h".
+_CLOCK_NOT_AFTER = re.compile(
+    r"\s?(?:h|hrs?|hours?|mins?|minutes?|s|secs?|seconds?|x)\b", re.I)
+
+
+def _is_clock(text: str, m: re.Match, prev_end: int | None) -> bool:
+    if _CLOCK_NOT_AFTER.match(text, m.end()):
+        return False
+    before = text[:m.start()]
+    if not before.strip() and not text[m.end():].strip():
+        return True                     # the whole text is the time
+    if _CLOCK_BEFORE.search(before):
+        return True
+    return prev_end is not None and bool(
+        _RANGE_BEFORE.fullmatch(text[prev_end:m.start()]))
+
+
 def said_clocks(text, style: str | None = None) -> str:
-    """``text`` with every clock time said in the house's style."""
+    """``text`` with every clock time said in the house's style: a 24-hour
+    "18:46" only where its context says it is a time of day (`_is_clock`),
+    a "6:46 PM" always (its AM/PM says so)."""
     if not isinstance(text, str) or ":" not in text:
         return text
     style = house_clock_style() if style is None else style
     if style == "12h":
-        return _CLOCK_24_RE.sub(
-            lambda m: clock_time(int(m.group(1)), int(m.group(2)), "12h"),
-            text)
+        out, last, prev_end = [], 0, None
+        for m in _CLOCK_24_RE.finditer(text):
+            if _is_clock(text, m, prev_end):
+                out += [text[last:m.start()],
+                        clock_time(int(m.group(1)), int(m.group(2)), "12h")]
+                last, prev_end = m.end(), m.end()
+            else:
+                prev_end = None
+        return "".join(out) + text[last:] if out else text
     if style == "24h":
         def one(m: re.Match) -> str:
             hour = int(m.group(1)) % 12
