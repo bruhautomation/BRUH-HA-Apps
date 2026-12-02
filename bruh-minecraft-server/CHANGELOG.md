@@ -5,6 +5,15 @@ All notable changes to the **BRUH Minecraft Server** add-on are documented here.
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and this
 project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## 1.20.5
+
+### Fixed
+
+- Setting a player's skin answers from what SkinsRestorer saved for them, says plainly when SkinsRestorer is not installed, and a second skin or a status request no longer times out behind the first; other SkinsRestorer commands are waited for and say so when the plugin stayed silent (1591).
+- A finished build's picture shows the buildings and the land around them, read from the running server and saved first, even for a large build just finished on Paper (1581).
+- On a phone, the ‹ › tab arrows sit beside the tabs instead of over them, and the open tab is always fully in view (1559).
+- On a phone, resource pack names in Add-ons show on one line instead of one letter per line (1558).
+
 ## 1.20.4
 
 ### Changed
