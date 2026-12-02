@@ -13,7 +13,6 @@ All notable changes to **brAIn**, newest first. This project adheres to [Semanti
 
 - A finding about a door contact is filed under that contact, not under another sensor named in its evidence (1593).
 - Humidity readings from a sensor you said sits inside a box or cabinet no longer raise the dehumidifier chore (1588).
-- How long something has lasted on a card ("offline for 19 days", "yesterday", "tonight") is worked out when the card is shown, so it stays true while the card is open, and the title and detail give the same length (1575).
 - A service reminder stated as impossibly overdue is asked about as probably never reset, and "don't remind me" on one service reminder silences that vehicle's other service reminders (1583).
 - Saying a device is not in use on any card, the overnight check's included, stops every check from reporting it and offers to take it out of automations; an automation error you explained on an overnight card is not reported again while the device stays unreachable (1582).
 
