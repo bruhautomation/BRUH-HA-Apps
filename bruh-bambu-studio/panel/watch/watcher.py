@@ -392,8 +392,8 @@ class PrinterWatch:
         if rec.get("plan") is None and not self.reading_plan and state in ACTIVE:
             self._start_plan_reading(summary)
         plan_ = rec.get("plan") or {}
-        if plan_.get("source") == "estimate" and not plan_.get("total_layers") \
-                and summary.get("total_layers"):
+        if plan_.get("source") == "estimate" and summary.get("total_layers") \
+                and summary["total_layers"] != plan_.get("total_layers"):
             self._plan(summary["total_layers"], rec.get("plan_note") or "")
             self._save()
         if state in ("finish", "failed") and rec.get("finished_at") is None:
