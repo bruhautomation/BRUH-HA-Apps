@@ -5895,12 +5895,27 @@ async def _end_mute_offer(finding: dict, spec: dict,
 async def _end_self_care(finding: dict, spec: dict,
                          note: str) -> tuple[dict, str]:
     """Yes takes the out-of-date line out of brAIn's instructions
-    (`self_care.correct`); No leaves it. No memory line either way."""
+    (`self_care.correct`), or stores the voice the household chose and
+    changes the lines naming the old one (1534); No leaves it. No memory
+    line either way."""
+    said = ""
+    voice = str((finding.get("self_edit") or {}).get("voice") or "")
     if spec.get("label") == "accepted":
         try:
             done = await asyncio.to_thread(self_care.correct, finding)
             log.info("self-care: %s an instruction line",
                      "took out" if done else "found no longer")
+            if voice:
+                # What the chat and the terminal read, rewritten now, and
+                # the owner told in one line what changed.
+                await asyncio.to_thread(_write_terminal_prompt)
+                _refresh_claude_md()
+                now_voice = personality.identity().get("voice") or ""
+                if now_voice.lower() == voice.lower():
+                    said = (f"Done — {personality.assistant_name()} speaks "
+                            f"with {voice} now, in the chat and the "
+                            "terminal too")
+                    await asyncio.to_thread(_voice_mismatch_closed)
         except (OSError, ValueError) as exc:
             log.warning("could not correct brAIn's instructions: %s", exc)
 
@@ -5908,7 +5923,84 @@ async def _end_self_care(finding: dict, spec: dict,
         findings_store.settle_and_clear(finding["ts"], spec["kind"], note=note)
         return _findings_payload()
 
-    return await asyncio.to_thread(settle), ""
+    payload = await asyncio.to_thread(settle)
+    if said:
+        payload["said"] = said
+    return payload, ""
+
+
+def _voice_in_memory() -> str:
+    """The voice brAIn's memory says the household chose, or "": the newest
+    remembered fact that says so outright (`personality.voice_named`, the
+    reader growth notes already go through), else memory.md when every
+    line there that says so names the same one. Never raises."""
+    try:
+        rows = sorted((r for r in facts_store._load()
+                       if not str(r.get("predicate") or "").startswith(
+                           facts_store.EXCEPTION_PREFIX)),
+                      key=lambda r: float(r.get("ts") or 0), reverse=True)
+        for row in rows:
+            said = personality.voice_named(row.get("text"))
+            if said:
+                return said
+        named = {personality.voice_named(line)
+                 for line in _read_shared_memory().splitlines()} - {""}
+        return named.pop() if len(named) == 1 else ""
+    except Exception as exc:  # noqa: BLE001 — unread asks nothing
+        log.debug("could not read memory for brAIn's voice: %s", exc)
+        return ""
+
+
+def _voice_choice_pass() -> int:
+    """brAIn's memory records the household choosing a voice while the
+    stored voice is another (1534): ask ONE question whose Yes makes it the
+    voice (`self_care.choice_question`). A No is the settled ledger's, and
+    the same question is not asked again. Once the stored voice is the
+    chosen one and no file names a replaced voice, a row about brAIn's
+    voice is over and closes by itself. How many questions were filed."""
+    who = personality.identity()
+    stored = str(who.get("voice") or "")
+    chosen = _voice_in_memory()
+    if not personality.enabled() or not chosen:
+        return 0
+    if stored.lower() == chosen.lower():
+        _voice_mismatch_closed()
+        return 0
+    try:
+        return 1 if findings_store.add_case(
+            self_care.choice_question(chosen, stored)) else 0
+    except Exception as exc:  # noqa: BLE001
+        log.debug("could not ask about brAIn's voice: %s", exc)
+        return 0
+
+
+def _voice_mismatch_closed() -> int:
+    """Close the rows about brAIn's voice once nothing disagrees with the
+    stored one: the voice is stored and no line of brAIn's own files names
+    a voice it replaced (`self_care.voice_conflicts`). A model's row whose
+    words are about brAIn's voice (`house_words.about_self` and its voice
+    sentence) leaves the list as a resolved row does (no ledger, no memory
+    line), with a line on the decision trail. How many closed."""
+    voice = str(personality.identity().get("voice") or "")
+    if not voice or self_care.voice_conflicts(voice):
+        return 0
+    closed = 0
+    for row in findings_store.list_all():
+        source = str(row.get("source") or "")
+        if (row.get("status") not in ("open", "held", "triaging", "needs_you")
+                or not findings_store._model_written(source)):
+            continue
+        words = " ".join(str(row.get(k) or "") for k in ("text", "claim"))
+        if not (house_words.about_self(words)
+                and house_words._VOICE_SENTENCE.search(words)):
+            continue
+        if findings_store.remove(int(row.get("ts") or 0)):
+            closed += 1
+            decision_trail.note(
+                "explained", "", f"brAIn speaks with {voice} now, as the "
+                "household chose, so this was over", check=source,
+                source=source, text=str(row.get("text") or ""))
+    return closed
 
 
 def _mute_offer_undo(entry: dict) -> None:
@@ -18289,6 +18381,10 @@ async def _checks_loop() -> None:
             if time.time() - schedule_store.get(MUTE_OFFER_KEY) >= MUTE_OFFER_EVERY_S:
                 schedule_store.set(MUTE_OFFER_KEY, time.time())
                 await _mute_offer_pass(time.time())
+                # A voice the household chose, found in memory while
+                # brAIn's stored voice is another (1534): free, the same
+                # stamp.
+                await asyncio.to_thread(_voice_choice_pass)
             # The development loop, when somebody switched it on: it decides
             # for itself whether an hour has passed (`_devloop_tick`).
             await _devloop_tick()

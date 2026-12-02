@@ -2079,8 +2079,12 @@ def _shape(entry: dict) -> dict:
                   "new": str(e.get("new") or "")[:2000]}
                  for e in edit["edits"][:20]
                  if isinstance(e, dict) and e.get("key") and e.get("line")]
-        if edits:
-            out["self_edit"] = {"edits": edits}
+        # A voice the household chose, which the Yes stores
+        # (`self_care.choice_question`, 1534).
+        voice = " ".join(str(edit.get("voice") or "").split())[:80]
+        if edits or voice:
+            out["self_edit"] = {"edits": edits,
+                                **({"voice": voice} if voice else {})}
     # A house change asked for in Minecraft that waits for a person
     # (`minecraft_approvals`): the exact call its Yes runs, who asked, and
     # when it stops waiting. Absent on every other row.
