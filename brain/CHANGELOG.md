@@ -2,6 +2,18 @@
 
 All notable changes to **brAIn**, newest first. This project adheres to [Semantic Versioning](https://semver.org).
 
+## 5.5.52
+
+### Changed
+
+- Findings tell apart devices that share a name (by model, position or role) and the step names the exact one to touch (1594); a reading against brAIn's own baseline is said as time and amount since the last run and when it starts to matter, never a bare percentage (1580); finding text leaves out why a check fired and what it ruled out, and says installer steps in plain words (1579); a finding's title names its subject, and what the owner told brAIn about a device (a sensor marked broken) is read before writing it (1539).
+- "What a look said" shows only what the look added (a cause, a verdict, a next step), never a sentence the card's title or detail already says (1537).
+- A case whose "what to do" came back empty shows its To Do line as the step, and the look names the device it checked and the state it read, saying "could not determine" only after trying (1536).
+
+### Fixed
+
+- A To Do step that only repeats its headline is no longer shown as a second line: two helpers in the findings store shared one name, and the later one replaced the earlier for every caller.
+
 ## 5.5.51
 
 ### Changed
