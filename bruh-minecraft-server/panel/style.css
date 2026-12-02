@@ -232,20 +232,23 @@ p { margin: 0; }
   min-height: var(--btn-h);
 }
 .tabs-in::-webkit-scrollbar { display: none; }
-/* The ‹ › buttons over the strip's ends, only on a phone and only where
-   more tabs lie past that edge (app.js tabEdges). */
-.tabs { position: relative; }
+/* The ‹ › buttons at the strip's ends, only on a phone and only while the
+   tabs do not fit (app.js measureTabs). They sit in the row beside the strip,
+   never over a tab (1559); one at its own end fades out and keeps its place. */
 .tabs-more { display: none; }
 @media (max-width: 639.98px) {
+  .tabs:has(.tabs-more:not([hidden])) { display: flex; align-items: stretch; }
+  .tabs:has(.tabs-more:not([hidden])) .tabs-in { flex: 1 1 auto; min-width: 0; margin: 0; padding: 0; }
   .tabs-more:not([hidden]) {
     display: flex; align-items: center; justify-content: center;
-    position: absolute; z-index: 1; top: 0; bottom: 0; width: var(--btn-h);
+    flex: none; width: var(--btn-h);
     border: 0; padding: 0; cursor: pointer;
     background: var(--bg-card); color: var(--fg);
     font: inherit; font-size: var(--fs-title); line-height: 1; font-weight: 700;
   }
-  .tabs-more.start { left: 0; box-shadow: 6px 0 8px -4px rgba(0, 0, 0, .18); }
-  .tabs-more.end { right: 0; box-shadow: -6px 0 8px -4px rgba(0, 0, 0, .18); }
+  .tabs-more.start { box-shadow: 6px 0 8px -4px rgba(0, 0, 0, .18); }
+  .tabs-more.end { box-shadow: -6px 0 8px -4px rgba(0, 0, 0, .18); }
+  .tabs-more.at-end { visibility: hidden; }
 }
 .tab:hover { color: var(--fg); }
 .tab.active { color: var(--fg); border-bottom-color: var(--accent-ink); }
@@ -605,6 +608,10 @@ footer {
   .addon-row .addon-icon { grid-row: span 2; }
   .addon-row .addon-status { grid-column: 2; grid-row: 2; justify-self: start; }
   .addon-row .addon-row-actions { grid-column: 3; grid-row: 1 / span 2; }
+  /* Two actions (a resource pack's Use in this world and Remove) take a row
+     of their own under the name: beside it they left the name one letter
+     wide (1558). */
+  .addon-row .addon-row-actions:has(> .btn + .btn) { grid-column: 2 / -1; grid-row: auto; justify-content: flex-start; }
   .software-row { grid-template-columns: minmax(0, 1fr); }
   .software-row .addon-status, .software-when { justify-self: start; }
   .setup-card { padding: var(--card-pad); }
