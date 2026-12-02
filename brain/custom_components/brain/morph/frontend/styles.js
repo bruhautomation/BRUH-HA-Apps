@@ -168,7 +168,7 @@ section.sec[data-state="asleep"] .mtile{opacity:1}
 .replyrow{display:flex;align-items:center;gap:12px;flex-wrap:wrap}
 .morph .replyin{flex:1 1 200px;min-width:0;background:transparent;border:0;border-bottom:1px solid var(--cc,var(--line2));border-radius:0;padding:8px 0;font-size:16px;color:var(--text);outline:none}
 .replyin::placeholder{color:var(--quiet)}
-.replysend{flex:none;min-height:var(--btn-h-sm);padding:0 16px;border-radius:var(--m-tile-radius);border:1px solid var(--cc,var(--line2));background:transparent;color:var(--text);font:inherit;font-size:14px;font-weight:600;cursor:pointer}
+.replysend{flex:none;min-height:var(--btn-h);padding:0 16px;border-radius:var(--m-tile-radius);border:1px solid var(--cc,var(--line2));background:transparent;color:var(--text);font:inherit;font-size:14px;font-weight:600;cursor:pointer}
 .replysend:active{background:var(--cc,var(--line2));color:#fff}
 .casewords{display:inline-flex;flex-wrap:wrap;gap:0 16px}
 .casewords .wd{font-size:14px}
@@ -176,9 +176,10 @@ section.sec[data-state="asleep"] .mtile{opacity:1}
 .todorow{display:flex;align-items:center;gap:12px;min-height:44px;padding:8px 8px;border-top:1px solid var(--line);cursor:pointer;touch-action:pan-y;user-select:none;-webkit-user-select:none;transition:transform .2s var(--ease)}
 .todorow:first-child{border-top:0}
 .todorow .lx span:first-child{font-size:14px}
-.actword{flex:none;display:inline-flex;align-items:center;gap:8px;box-sizing:border-box;min-height:var(--btn-h-sm);padding:0 12px;border:1px solid color-mix(in oklab,var(--ac) 65%,transparent);border-radius:999px;font-size:14px;font-weight:700;color:color-mix(in oklab,var(--ac) 75%,var(--text));white-space:nowrap}
+.actword{flex:none;display:inline-flex;align-items:center;gap:8px;box-sizing:border-box;min-height:var(--btn-h);min-width:var(--btn-h);justify-content:center;padding:0 12px;border:1px solid color-mix(in oklab,var(--ac) 65%,transparent);border-radius:999px;font-size:14px;font-weight:700;color:color-mix(in oklab,var(--ac) 75%,var(--text));white-space:nowrap}
 .actword.armed{color:var(--ink);background:var(--ac);border-color:var(--ac)}
-@media (pointer:coarse),(max-width:639.98px){.actword{min-height:var(--btn-h)}}
+/* A tile's button is a finger target on every screen (1572): 40px at least, and nothing inside it shrinks, so its word is never cut. */
+.actword>*{flex:none}
 /* A narrow TILE (not a narrow window: a five-column room at 1200 has them too) gives the button's words up: the noun goes, and a button that has an icon is only the icon (its name is its aria-label), so the state beside it keeps its words whole. */
 @container (max-width:260px){.actnoun{display:none}.actword{padding:0 8px;font-size:12px}.actword.hasicon{width:40px;padding:0;justify-content:center}.actword.hasicon .acttext{display:none}}
 .keeprow .wd{font-size:14px}
@@ -560,7 +561,7 @@ ${STATUS_RULES}
 .bartoast:empty{display:none}
 .yamlbox{display:flex;flex-direction:column;gap:8px;margin-top:16px}
 /* Small words that act (Undo, Show me, Turn off) keep their look and get a 44px reach. */
-.wd.mini{min-height:var(--btn-h-sm);position:relative}.wd.mini::before{content:"";position:absolute;inset:-8px -4px}
+.wd.mini{min-height:var(--btn-h);position:relative}.wd.mini::before{content:"";position:absolute;inset:-8px -4px}
 .wd.sug{font-size:14px;min-height:var(--btn-h)}.wd.sug.small{font-size:14px}
 .wd.opt{font-size:14px;font-weight:600;text-transform:none;letter-spacing:0}.wd.opt.light{font-weight:inherit}
 /* The story's opened tables. */

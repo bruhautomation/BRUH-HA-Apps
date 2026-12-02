@@ -592,6 +592,12 @@ Then use it in `dashboard.yaml` as `type: custom:morph-pets`. The contract:
   with nothing on it. An icon-only button carries an `aria-label`. A button
   that cannot be pressed right now is dimmed or not drawn, never left
   looking like the others.
+- **A person without a photo gets a round badge with their initial, never
+  an empty or striped placeholder.** Use the person entity's
+  `entity_picture` when it has one; otherwise draw the first letter of the
+  friendly name on the theme's accent colour. A tile's tappable header is
+  part of the 40px rule above: a 32px header row is too small however wide
+  it is.
 - **A broken card is this house's to fix**, by a Tell or in a chat, not a bug
   in Morph: Morph offers the fix as a suggestion on the dashboard rather than
   sending it to Morph's developers.

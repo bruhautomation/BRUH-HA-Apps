@@ -33,7 +33,7 @@
 import { Engine } from './engine.js';
 import { CSS as STYLES, FONTS_URL } from './styles.js';
 import { floorFields } from './floor.js';
-import { TYPES, typeOf, hueColor, listWord, climatePending, tileAria, sceneWords, stateWord, fanHasSpeed, hollowList } from './cards.js';
+import { TYPES, typeOf, hueColor, listWord, climatePending, tileAria, sceneWords, stateWord, fanHasSpeed, hollowList, echoedList } from './cards.js';
 import * as history from './history.js';
 import * as snap from './snap.js';
 import * as upc from './upcoming.js';
@@ -924,7 +924,7 @@ class MorphPanel extends HTMLElement {
       ask = `<div data-ask="1" aria-busy="${busy}" style="display:flex;flex-direction:column;gap:var(--sp-3)">
 <label class="askrow">${SPARK}<input class="askin" type="text" data-keep="ask" data-act-enter="ask" placeholder="${edit ? `Tell ${esc(this.who())} how to change this dashboard…` : 'Ask or tell the house…'}" aria-label="${edit ? `Tell ${esc(this.who())} how to change this dashboard` : 'Ask or tell the house'}">${busy ? '<span class="pulse askbusy" aria-hidden="true"></span>' : ''}</label>
 ${this.tellBox('dashboard')}
-${sugs.length && !(this.s.tell && this.s.tell.kind === 'dashboard') ? `<div class="sugs">${sugs.map((s) => `<button type="button" class="wd" data-act="ask-sug" data-v="${esc(s)}" style="font-size:14px;min-height:34px">${esc(s)}</button>`).join('')}</div>` : ''}
+${sugs.length && !(this.s.tell && this.s.tell.kind === 'dashboard') ? `<div class="sugs">${sugs.map((s) => `<button type="button" class="wd" data-act="ask-sug" data-v="${esc(s)}" style="font-size:14px;min-height:var(--btn-h)">${esc(s)}</button>`).join('')}</div>` : ''}
 ${asks.map((a) => this.answerHtml(a)).join('')}</div>`;
     }
     // The clock sits in line with the ask bar (its underline level with the
@@ -1681,7 +1681,8 @@ ${asks.map((a) => this.answerHtml(a)).join('')}</div>`;
       // `options.when` instead; a group whose cards are all hidden goes too.
       const shown = (c) => this.s.edit || !(c.options && c.options.when) || this.whenMet(c.options.when);
       // A list with nothing in it is not drawn outside Edit (in Edit it says how to fill it).
-      let cards = (g.cards || []).filter((c) => !lifted.has(c.id) && !this.isHeadCard(c) && shown(c) && (this.s.edit || !hollowList(c)));
+      const inRoom = (sec.groups || []).filter((x) => !x.when || this.s.edit || this.whenMet(x.when)).flatMap((x) => (x.cards || []).filter(shown));
+      let cards = (g.cards || []).filter((c) => !lifted.has(c.id) && !this.isHeadCard(c) && shown(c) && (this.s.edit || !(hollowList(c) || echoedList(c, inRoom))));
       // Cards keep their configured order (house change, Oct 2026).
       // A card that leads its room carries a because line, so it is a
       // row of its own kind: beside plain strips of its type it was a
@@ -1991,7 +1992,7 @@ ${asks.map((a) => this.answerHtml(a)).join('')}</div>`;
     const res = this.salApplied;
     const needs = this.casesPlaced().filter((k) => k._sec === sec.id).length;
     const meta = [tword, here == null || slept ? '' : here ? 'someone here' : '', sec.hidden ? 'hidden' : ''].filter(Boolean).join(' · ');
-    const because = state === 'attention' && res ? (() => { const x = Object.values(res.items).find((y) => y.sec === sec.id && ['lead', 'now'].includes(y.band) && y.why && !res.now.includes(y.id)); return x ? `<p class="secbecause" style="color:${x.why.color}">${esc(x.why.text)}</p>` : ''; })() : '';
+    const because = state === 'attention' && res ? (() => { const x = Object.values(res.items).find((y) => y.sec === sec.id && y.band === 'now' && y.why && y.why.kind !== 'none' && !res.now.includes(y.id)); return x ? `<p class="secbecause" style="color:${x.why.color}">${esc(x.why.text)}</p>` : ''; })() : '';
     let editor = '';
     if (edit && open) {
       const floors = (this.dash.floors || []);
