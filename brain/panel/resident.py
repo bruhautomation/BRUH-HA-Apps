@@ -420,7 +420,8 @@ Rules:
   homeowner", "already on the list" says nothing). A row that can wait
   until somebody next looks is "watch" and its "why" says so;
   "investigate" and "act" say what makes it matter now, never that it
-  can wait.
+  can wait. When it rests on a device it names that device and the state
+  you read for it.
 - """ + prompt_kit.ADDRESS + """
 - A device that something USES is not a device with nothing behind it.
   When the prompt says what an entity is used by, or what brAIn knows
@@ -1384,7 +1385,9 @@ def parse_case(obj, *, read_entities=None) -> dict | None:
         "confidence": confidence,
         "stakes": stakes,
         "severity": SEVERITY_BY_STAKES[stakes],
-        "fix": _one_step(obj.get("fix")),
+        # An empty "what to do" beside a To Do line shows that line as the
+        # step, so the card never has a blank action it could have had (1536).
+        "fix": _one_step(obj.get("fix")) or _one_step(obj.get("todo_text")),
         "fix_by": "resident",
         "todo_text": _one_step(obj.get("todo_text")),
         "evidence": evidence,
@@ -2126,6 +2129,8 @@ def unfinished(case: dict, floor: str = "") -> tuple[str, str]:
                 break
     if said:
         return "nothing_needed", textclip.shorten(said, MAX_WHY)
+    # A To Do line is the same errand as a step: `parse_case` shows it as
+    # the step when the reply left "fix" empty (1536), so it still counts.
     if (not fix and not str(case.get("todo_text") or "").strip()
             and not case.get("actions") and case.get("stakes") != "high"):
         return "no_step", ""

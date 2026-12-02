@@ -6417,7 +6417,7 @@ def _covered(row: dict, covers: dict, names: dict) -> bool:
     return False
 
 
-def _words(text: str) -> set[str]:
+def _settled_words(text: str) -> set[str]:
     out = set()
     for w in normalize(text).split():
         if len(w) < 2 or w in _TURNED_DOWN_STOP:
@@ -6443,7 +6443,7 @@ def turned_down(text: str, entities=()) -> dict | None:
         if not key:
             return None
         named = {str(e) for e in entities or () if e}
-        said = _words(text)
+        said = _settled_words(text)
         for entry in _load_settled():
             if entry.get("kind") != "ignored":
                 continue
@@ -6452,7 +6452,7 @@ def turned_down(text: str, entities=()) -> dict | None:
             eid = str(entry.get("entity_id") or "")
             if not eid or eid not in named:
                 continue
-            theirs = _words(entry.get("text") or "")
+            theirs = _settled_words(entry.get("text") or "")
             if theirs and len(theirs & said) / len(theirs) >= TURNED_DOWN_SHARE:
                 return entry
     except Exception:  # noqa: BLE001 — "could not read" turns nothing down
