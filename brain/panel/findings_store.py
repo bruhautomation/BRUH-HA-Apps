@@ -1002,18 +1002,56 @@ def _names_another_entity(reason, entry: dict) -> bool:
     return False
 
 
-def _names_itself(reason, entry: dict) -> bool:
-    """Whether a look's reason contains the row's own sentence — its text
-    or claim, three words or more, normalised — rather than a conclusion
-    about the house."""
-    said = normalize(str(reason or ""))
+# Articles are the one difference a restatement may have: "Garage door left
+# open" and "The garage door left open" say the same thing. Any other word
+# the card lacks — a "not", a "normal", a cause, a step — makes the
+# sentence the look's own.
+_ARTICLES = frozenset({"a", "an", "the"})
+# The fields a card prints as its title and detail (a check's `headline` and
+# `shown_detail` over its `text` and `detail`, `shown_words`).
+_CARD_FIELDS = ("text", "claim", "headline", "detail", "shown_detail")
+
+
+def _said_words(text) -> tuple:
+    """A sentence's words in order, case, punctuation and articles aside."""
+    return tuple(w for w in normalize(str(text or "")).split()
+                 if w not in _ARTICLES)
+
+
+def without_restated(reason, entry: dict) -> str:
+    """A look's ``reason`` without the sentences that restate its card (1537).
+
+    A look often opens by saying the card again ("Garage door left open.")
+    and only then concludes. A sentence whose words, in order, are exactly
+    one of the card's own sentences (its title, claim or a detail sentence)
+    is that card read back, and is dropped. Every other sentence is kept as
+    written — one that opens with the card and goes on to a cause, one
+    word of verdict, a negation of the card, a step — because whatever it
+    adds is the conclusion. Nothing left means the look said nothing the
+    card does not.
+    """
+    said = str(reason or "").strip()
     if not said:
-        return False
-    for text in ((entry or {}).get("text"), (entry or {}).get("claim")):
-        own = normalize(str(text or ""))
-        if len(own.split()) >= 3 and own in said:
-            return True
-    return False
+        return ""
+    entry = entry if isinstance(entry, dict) else {}
+    card = {_said_words(s)
+            for key in _CARD_FIELDS
+            for s in _SENTENCE_SPLIT_RE.split(str(entry.get(key) or ""))}
+    card.discard(())
+    if not card:
+        return said
+    parts = [s.strip() for s in _SENTENCE_SPLIT_RE.split(said) if s.strip()]
+    kept = [s for s in parts if _said_words(s) not in card]
+    if len(kept) == len(parts):
+        return said
+    out = " ".join(kept).strip()
+    if not out:
+        return ""
+    # A clause after a semicolon now standing first starts a sentence, and
+    # one that stood before a dropped clause now ends one.
+    if out.endswith(";"):
+        out = out[:-1].rstrip() + "."
+    return out[0].upper() + out[1:]
 
 
 def _plainly(text, entry: dict, files: bool = True,
@@ -1209,10 +1247,11 @@ def shown_look(record: dict, entry: dict) -> dict:
         return {**record, "reason": ""}
     if _names_another_entity(record["reason"], entry):
         return {**record, "reason": ""}
-    # A reason that names the very row it is on ("<this row's title>, which
-    # brAIn is following") reads the finding back with a word added, and
-    # says nothing the card does not (#448).
-    if _names_itself(record["reason"], entry):
+    # A sentence that only says the card again is not shown, and a reason
+    # that is nothing else is none (1537). A sentence that opens with the
+    # card and goes on to say why is the conclusion, and kept whole.
+    restated = without_restated(record["reason"], entry)
+    if not restated:
         return {**record, "reason": ""}
     if quotes_other_counts(record["reason"], entry.get("detail")):
         # The check refreshed the row's numbers after the look wrote its
@@ -1220,7 +1259,7 @@ def shown_look(record: dict, entry: dict) -> dict:
         # is two answers on one card (#443). Not shown until a look writes
         # one about the row as it is — which costs no run of its own.
         return {**record, "reason": ""}
-    said = house_reason(record["reason"])
+    said = house_reason(restated)
     # A look's conclusion is a model's sentence a person reads: "you", and
     # no tool name, hex code or build string (#562, #563). A file name stays
     # (`tests/test_open_row_look_reason.py` holds it on screen).
