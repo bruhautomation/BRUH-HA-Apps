@@ -77,6 +77,7 @@ from pathlib import Path
 
 import answers
 import atomic_write
+import elapsed
 import house_words
 import numfmt
 import personality
@@ -1126,10 +1127,71 @@ def shown_words(entry: dict) -> dict:
         dated = numfmt.said_dates(said)
         if dated != said:
             out[key] = dated
+    out.update(_said_now(entry, out))
     technical = clean_technical(technical)
     if technical != before:
         out["technical"] = technical
     return out
+
+
+def _said_now(entry: dict, out: dict) -> dict:
+    """The row's title and detail with every length of time and "today",
+    "yesterday", "tonight" said from now rather than from when the words
+    were written (1575; `elapsed.said_now`). From the moment each field was
+    written (`said_at`, else the row's `ts`), and a title's stretch from the
+    detail's when the two are one stretch, so they never disagree. A row
+    that is over is said as of when it ended. A person's words are theirs;
+    the stored words, the key, are never touched."""
+    source = str(entry.get("source") or "")
+    if not (_model_written(source) or source.startswith("check:")):
+        return {}
+    # A check's words are re-said every pass (`refresh_details` stamps
+    # them); one filed before the stamp says its words as written. A
+    # model's were written when the row was filed unless a stamp says not.
+    ts = 0.0 if source.startswith("check:") else float(entry.get("ts") or 0)
+    stamps = clean_said_at(entry.get("said_at"))
+    shown_head = out.get("text") is not None and out.get("text") == \
+        entry.get("headline")
+    shown_body = out.get("detail") is not None and out.get("detail") == \
+        entry.get("shown_detail")
+    said_at = {
+        "text": stamps.get("headline" if shown_head else "text") or ts,
+        "claim": stamps.get("claim") or ts,
+        "detail": stamps.get("shown_detail" if shown_body else "detail") or ts,
+    }
+    fields = {k: out.get(k, entry.get(k)) for k in said_at}
+    over = int(entry.get("settled_at") or 0)
+    now = (over if over and entry.get("status") not in LIVE_STATUSES
+           + CROSS_FOLD_STATUSES else time.time())
+    try:
+        return elapsed.said_now(fields, said_at, now, _tz_now())
+    except Exception as exc:  # noqa: BLE001 — words as written beat no card
+        log.debug("could not re-say a row's times: %s", exc)
+        return {}
+
+
+def clean_said_at(value) -> dict:
+    """``{field: epoch seconds}``: when each of a row's words was written."""
+    if not isinstance(value, dict):
+        return {}
+    out = {}
+    for key in ("text", "claim", "headline", "detail", "shown_detail"):
+        try:
+            got = int(value.get(key) or 0)
+        except (TypeError, ValueError):
+            continue
+        if got > 0:
+            out[key] = got
+    return out
+
+
+def _stamp_said(entry: dict, *keys: str, at: float | None = None) -> None:
+    """Record that ``keys`` of a stored row were (re)written ``at``."""
+    stamps = clean_said_at(entry.get("said_at"))
+    when_ = int(at if at is not None else time.time())
+    for key in keys:
+        stamps[key] = when_
+    entry["said_at"] = stamps
 
 
 def shown(entry: dict) -> dict:
@@ -2030,6 +2092,11 @@ def _shape(entry: dict) -> dict:
     if explained:
         # What a Wrong on this row explains (`server._record_exception`).
         out["explained"] = explained
+    # When each of its words was written, for the display to say a length
+    # of time from (`_said_now`, 1575). Absent on a row never rewritten.
+    said_at = clean_said_at(entry.get("said_at"))
+    if said_at:
+        out["said_at"] = said_at
     until = clean_valid_until(entry.get("valid_until"))
     if until:
         out["valid_until"] = until
@@ -2628,6 +2695,8 @@ def _fill(host: dict, entry: dict) -> bool:
     for key in ("detail", "fix"):
         if not str(host.get(key) or "").strip() and entry.get(key):
             host[key] = entry[key]
+            if key == "detail":
+                _stamp_said(host, "detail")
             if key == "fix" and entry.get("fix_by"):
                 host["fix_by"] = entry["fix_by"]
             changed = True
@@ -2694,6 +2763,7 @@ def _absorb(host: dict | None, entry: dict) -> bool:
     if not detail or host.get("detail") == detail:
         return False
     host["detail"] = detail
+    _stamp_said(host, "detail")
     if (host.get("status") == "held"
             and not (host.get("triage") or {}).get("elevated_by_person")):
         _send_to_look(host)
@@ -3106,6 +3176,7 @@ REMINDER_MISREAD_X = 2
 _UNIT = (r"(miles?|mi|km|kilomet(?:er|re)s?|days?|weeks?|months?|hours?|"
          r"hrs?)")
 _NUMBER = r"(\d[\d,]*(?:\.\d+)?)"
+_HEDGE = r"(?:(?:about|around|roughly|nearly|almost|over|some|more than)\s+)?"
 _LATE_WORD = r"(?:overdue|past due|late|past (?:its|the|their) (?:due )?(?:date|time))"
 _OVERDUE_RES = (
     # "19,766 miles overdue", "19,766 miles past its date"
@@ -3121,6 +3192,18 @@ _OVERDUE_RES = (
     # due whatever words surround it; "5 -20 miles" is a range, not this.
     re.compile(r"(?<![\w.])(?<!\d )[-\u2212]" + _NUMBER + r"\s*" + _UNIT
                + r"\b(?:\s+(?:remaining|left))?", re.I),
+    # The same figure with a few words, a hedge or a colon between (1583):
+    # "overdue for service by about 19,766 miles", "overdue: 19,766 miles",
+    # "overdue (19,766 miles)".
+    re.compile(r"\b(?:overdue|past due)\b(?:\s+[a-z']+){0,4}?\s+by\s+"
+               + _HEDGE + _NUMBER + r"\s*" + _UNIT + r"\b", re.I),
+    re.compile(r"\b(?:overdue|past due)\s*[:(\u2014-]\s*" + _HEDGE + _NUMBER
+               + r"\s*" + _UNIT + r"\b\)?", re.I),
+    # "19,766 miles past its service", "19,766 miles over the service
+    # interval".
+    re.compile(_NUMBER + r"\s*" + _UNIT + r"\s+(?:past|over|beyond)\s+"
+               r"(?:(?:its|the|their)\s+)?(?:next\s+|last\s+)?service\b",
+               re.I),
 )
 # "every 1,000 miles", "interval is 1,000 miles", and the other way round:
 # "a 5,000-mile interval".
@@ -3188,8 +3271,12 @@ def reminder_reading(row: dict) -> dict | None:
     attribute that says so, in the same unit (#1501). Read off the live
     state (`READING`), never the words.
     """
-    state = _subject_reading(row)
-    if not state:
+    return _due_counter(_subject_reading(row))
+
+
+def _due_counter(state) -> dict | None:
+    """`reminder_reading` of one live state."""
+    if not isinstance(state, dict) or not state:
         return None
     attrs = state.get("attributes") or {}
     unit = _HA_UNIT_KEY.get(str(attrs.get("unit_of_measurement") or "").strip())
@@ -3306,16 +3393,47 @@ def misread_reminder(row: dict) -> dict | None:
 _DISTANCE_UNITS = frozenset({"mi", "km"})
 
 
-def _reminders_answered_wrong() -> set[str]:
+def _is_reminder(row: dict, eid: str) -> bool:
+    """Whether ``row`` (a row or a ledger entry) is about a reminder: the
+    question asked about one, words stating one overdue, or a subject that
+    reads as a due counter past zero."""
+    said = " ".join(str(row.get(k) or "") for k in
+                    ("text", "headline", "claim", "detail"))
+    return bool(str(row.get("text") or "").rstrip().endswith(REMINDER_ASK)
+                or _overdue(said) or _due_counter(_state_of(eid)))
+
+
+def _state_of(eid: str) -> dict | None:
+    hook = READING
+    if not eid.startswith("sensor.") or hook is None:
+        return None
+    try:
+        state = hook(eid)
+    except Exception:  # noqa: BLE001 — a reading is evidence, never the write
+        return None
+    return state if isinstance(state, dict) else None
+
+
+def _reminders_answered_wrong(items: list[dict] | None = None) -> set[str]:
     """The entities whose reminder somebody said was set up wrong (#1325).
 
     A Wrong on "Is the reminder's setting right?" is an answer about that
     sensor's reminder, whoever asks next: the per-producer fold kept only
     the producer that asked from asking again, so the overnight check or
     another card reading the same counter filed it once more."""
-    return {str(e.get("entity_id") or "") for e in _load_settled()
-            if e.get("kind") == "ignored" and e.get("entity_id")
-            and str(e.get("text") or "").rstrip().endswith(REMINDER_ASK)}
+    out = set()
+    # The question itself, or a Wrong on a row that stated a reminder
+    # overdue as a fact ("You don't need to remind me", 1583): either is
+    # the household saying this reminder is not to be reported. And a row
+    # an answer holds ("don't remind me" until it changes) says the same
+    # while it holds.
+    answered = [e for e in _load_settled() if e.get("kind") == "ignored"]
+    held = [f for f in items or () if _held_by_answer(f)]
+    for e in answered + held:
+        eid = str(e.get("entity_id") or "")
+        if eid and _is_reminder(e, eid):
+            out.add(eid)
+    return out
 
 
 def _device_of(eid: str) -> str:
@@ -3394,7 +3512,7 @@ def add_many(objs: list[dict]) -> list[dict]:
             live_subject.setdefault(k, f)
     used = {int(f.get("ts") or 0) for f in items}
     todo_entities = _open_todo_entities() if objs else {}
-    reminder_wrong = _reminders_answered_wrong() if objs else set()
+    reminder_wrong = _reminders_answered_wrong(items) if objs else set()
     # One vehicle's service reminders are one subject: a "don't remind me"
     # on the distance sensor is an answer about the time sensor on the same
     # device too (1583).
@@ -3429,11 +3547,15 @@ def add_many(objs: list[dict]) -> list[dict]:
             # A figure no real reminder reads is a question about its
             # setting (#722); a code-chosen key keeps its text.
             asked = misread_reminder(entry)
-            if ((str(entry.get("entity_id") or "") in reminder_wrong
-                    or _device_of(str(entry.get("entity_id") or ""))
-                    in reminder_devices)
-                    and (asked or _overdue(" ".join(str(entry.get(k) or "")
-                         for k in ("text", "claim", "detail", "fix"))))):
+            about_ = (str(entry.get("entity_id") or "")
+                      or (case_subject(entry) if reminder_wrong else ""))
+            if (reminder_wrong and about_
+                    and (about_ in reminder_wrong
+                         or _device_of(about_) in reminder_devices)
+                    and (asked or reminder_reading(entry)
+                         or _overdue(" ".join(str(entry.get(k) or "")
+                                     for k in ("text", "claim", "detail",
+                                               "fix"))))):
                 # Somebody said this sensor's reminder is set up wrong: no
                 # producer reports it overdue again.
                 continue
@@ -3768,9 +3890,12 @@ def refine(ts: int, case: dict, run_id: str = "",
         if run_id:
             merged["investigation"] = {"run_id": run_id}
         entry.update(_case_fields(merged))
+        if case.get("claim"):
+            _stamp_said(entry, "claim", at=when)
         detail = str(case.get("detail") or "").strip()
         if detail:
             entry["detail"] = textclip.shorten(detail, MAX_DETAIL)
+            _stamp_said(entry, "detail", at=when)
         fix = str(case.get("fix") or "").strip()
         if fix:
             entry["fix"] = textclip.shorten(fix, MAX_FIX)
@@ -5306,6 +5431,9 @@ def migrate_folds() -> dict:
             newest = max(rows, key=lambda r: int(r.get("ts") or 0))
             if newest.get("detail"):
                 host["detail"] = newest["detail"]
+                _stamp_said(host, "detail", at=(
+                    clean_said_at(newest.get("said_at")).get("detail")
+                    or int(newest.get("ts") or 0) or None))
             for r in rows:
                 if r is not host:
                     drop.add(id(r))
@@ -5543,6 +5671,8 @@ def refresh_details(objs: list[dict]) -> int:
                 cur.get("severity"))
             moved = (str(cur.get("source") or "").startswith("check:")
                      and names_moved(cur.get("detail"), entry["detail"]))
+            if cur.get("detail") != entry["detail"]:
+                _stamp_said(cur, "detail")
             cur["detail"] = entry["detail"]
             cur["severity"] = entry["severity"]
             if (rose or moved) and _held_by_answer(cur):
@@ -5603,6 +5733,8 @@ def refresh_details(objs: list[dict]) -> int:
             for key in ("todo_text", "todo_line", "headline", "shown_detail"):
                 if entry.get(key) and cur.get(key) != entry[key]:
                     cur[key] = entry[key]
+                    if key in ("headline", "shown_detail"):
+                        _stamp_said(cur, key)
                     changed += 1
     if changed:
         _write(items)

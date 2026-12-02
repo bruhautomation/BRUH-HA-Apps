@@ -677,6 +677,38 @@ def _failed_on_settled(house: House, item: dict, last: dict) -> bool:
     return True
 
 
+def _explained_by_owner(house: House, item: dict, last: dict) -> bool:
+    """True, with its trail line, when the household already explained
+    this automation failing at the devices its failed step could not reach
+    (an overnight card answered "it only switches the light, the lamp
+    stays powered"): the overnight check's identity for that error,
+    `sre.reach_key`'s "<automation>|did not reach <devices>", read off the
+    snapshot (`explained_errors`). Only while a target is down, as there:
+    the same automation failing at a device that answers is news (1582)."""
+    explained = set(house.snap.get("explained_errors") or ())
+    eid = str(item.get("entity_id") or "")
+    kind, _, obj = eid.partition(".")
+    if not explained or kind not in ("automation", "script") or not obj:
+        return False
+    node = _walk_step(_config_for(house, item), last.get("last_step"))
+    if not isinstance(node, dict):
+        return False
+    down = set()
+    for target in _step_candidates(house, node):
+        st = house.states.get(target)
+        if isinstance(st, dict) and str(st.get("state") or "") in (
+                "unavailable", "unknown", ""):
+            dev = house.device_of(target)
+            down.add(str((dev or {}).get("id") or target))
+    if not down or f"{kind}:{obj}|did not reach {','.join(sorted(down))}" \
+            not in explained:
+        return False
+    house.gave_up("auto.trace_error", [{"entity_id": eid}],
+                  "you explained this on the overnight check's card",
+                  kind="explained")
+    return True
+
+
 def _failed_player(house: House, item: dict, path: str, stopped: dict) -> dict:
     """``stopped``, or the one media player the failed step targets when the
     error names nobody ("command to the player failed")."""
@@ -778,6 +810,8 @@ def trace_error(snap: dict, now: float) -> list[dict]:
         if not house.should_report(item["entity_id"], "auto.trace_error"):
             continue
         if _failed_on_settled(house, item, last):
+            continue
+        if _explained_by_owner(house, item, last):
             continue
         failing.append({"item": item, "rows": rows, "last": last,
                         "failed": sum(1 for r in rows if _errored(r))})
