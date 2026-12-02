@@ -643,12 +643,20 @@ _VOICE_NOTES = tuple(re.compile(p, re.I) for p in (
     # "speaks with the B voice", "now uses the B voice"
     r"\b(?:speaks?|speaking|talks?|answers?|uses?|using)\s+(?:with\s+|in\s+)?"
     r"the\s+" + _VOICE_NAME + r"\s+voice\b",
-    # The household's choice, said as one (1534): "chose B as brAIn's
-    # voice", "picked the B voice", "the voice they chose is B".
+    # The household's choice of brAIn's OWN voice, said as one (1534):
+    # "chose B as brAIn's voice", "picked “B” as its voice". Only with the
+    # voice named as brAIn's (never "the voice", which may be a speaker's
+    # or a TV's: "picked the Dutch voice for the TV speaker" is not this),
+    # or the name quoted.
     r"\b(?:chose|picked|selected|settled on|went with)\s+(?:the\s+)?"
-    + _VOICE_NAME + r"(?:\s+\([^)]{1,40}\))?\s+(?:as\s+(?:the|its|my|"
-    r"brAIn['’]s|the assistant['’]s)\s+(?:spoken\s+)?)?voice\b",
-    r"\bvoice\s+(?:they|we|the household|the family|you)\s+(?:chose|"
+    + _VOICE_NAME + r"(?:\s+\([^)]{1,40}\))?\s+as\s+(?:its|my|your|"
+    r"brAIn['’]s|the assistant['’]s)\s+(?:own\s+)?(?:spoken\s+)?voice\b",
+    r"\b(?:chose|picked|selected|settled on|went with)\s+(?:the\s+)?"
+    r"[“\"](?P<v>[^\W_][\w'’-]*(?: [\w'’-]+){0,3}?)[”\"]"
+    r"(?:\s+\([^)]{1,40}\))?\s+(?:as\s+(?:its|my|your|brAIn['’]s|"
+    r"the assistant['’]s)\s+(?:spoken\s+)?)?voice\b",
+    r"\b(?:its|your|brAIn['’]s|the assistant['’]s)\s+voice\s+(?:they|we|"
+    r"the household|the family|you)\s+(?:chose|"
     r"picked|want(?:ed)?)\s+is\s+(?:the\s+)?" + _VOICE_NAME + _NAME_ENDS,
 ))
 # Words a voice's name is not made of: what a sentence goes on with.

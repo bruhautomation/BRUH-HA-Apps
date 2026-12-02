@@ -16533,6 +16533,20 @@ def _resident_answered_wrong(signal: dict, now: float) -> bool:
     if resident.never_ignore(signal)[0]:
         return False
     subject = str(signal.get("subject") or "")
+    stopped = findings_store.told_to_stop()
+    if stopped and findings_store.stopped_about(
+            {"entity_id": subject, "source": findings_store.RESIDENT_SOURCE},
+            stopped, findings_store._devices_of(set(stopped))):
+        # "Don't remind me" about it on a card brAIn wrote (1574): not
+        # looked into again, before the investigation is paid for.
+        RESIDENT_STATE["duplicates"] += 1
+        decision_trail.note_many([{
+            "kind": "exception", "subject": subject,
+            "check": findings_store.RESIDENT_SOURCE,
+            "reason": "You asked brAIn not to remind you about it, so "
+                      "brAIn did not look into it again.",
+            "text": str(signal.get("text") or "")}], now)
+        return True
     entry = findings_store.answered_wrong_about(
         subject, findings_store.RESIDENT_SOURCE)
     if entry is None:
@@ -26345,7 +26359,10 @@ async def h_findings_hold(request: web.Request) -> web.Response:
     source = _source_of(body)
     if not rule_record.quietable(source):
         raise web.HTTPConflict(text="brAIn never holds that one back")
-    held = bool((body or {}).get("held"))
+    held = (body or {}).get("held")
+    if not isinstance(held, bool):
+        raise web.HTTPBadRequest(text="say whether to hold it, as {held: "
+                                      "true} or {held: false}")
 
     def apply() -> dict:
         lifted = dict(settings_store.holds_lifted())
@@ -26357,7 +26374,10 @@ async def h_findings_hold(request: web.Request) -> web.Response:
             lifted[source] = int((row or {}).get("wrong") or 0)
         settings_store.save({"holds_lifted": lifted})
         return {"ok": True, **_findings_payload()}
-    payload = await asyncio.to_thread(apply)
+    try:
+        payload = await asyncio.to_thread(apply)
+    except ValueError as exc:
+        raise web.HTTPBadRequest(text=str(exc)) from None
     log.info("%s the record hold on %s at the owner's press",
              "put back" if held else "lifted",
              source.replace("\r", "").replace("\n", ""))

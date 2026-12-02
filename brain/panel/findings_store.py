@@ -3426,6 +3426,31 @@ def _reminders_answered_wrong(items: list[dict] | None = None) -> set[str]:
     return out
 
 
+def told_to_stop() -> dict[str, str]:
+    """`corrections.told_to_stop`, read once per batch. Unreadable is
+    nothing: the direction that files the row."""
+    try:
+        import corrections  # noqa: PLC0415 — the store imports no producer eagerly
+        return corrections.told_to_stop()
+    except Exception as exc:  # noqa: BLE001
+        log.debug("could not read the stop rules: %s", exc)
+        return {}
+
+
+def stopped_about(entry: dict, stopped: dict, devices: set[str]) -> str:
+    """The entity a model-written row is about when the household told
+    brAIn to stop telling them about it or its device (1574), else "".
+    Never a row the not-news floor keeps (a harm or security producer,
+    high stakes, critical, a lock, an alarm, a leak or smoke sensor) nor a
+    thing `_floored` keeps (anything on such a device, or protected)."""
+    about = str(entry.get("entity_id") or "") or case_subject(entry)
+    if not about or not (about in stopped or _device_of(about) in devices):
+        return ""
+    if not_news_floor({**entry, "entity_id": about}) or _floored(about):
+        return ""
+    return about
+
+
 def _device_of(eid: str) -> str:
     entry = _names_now().get(eid) if eid else None
     return str(entry.get("device") or "") if isinstance(entry, dict) else ""
@@ -3507,6 +3532,11 @@ def add_many(objs: list[dict]) -> list[dict]:
     # on the distance sensor is an answer about the time sensor on the same
     # device too (1583).
     reminder_devices = _devices_of(reminder_wrong)
+    # The things the household said "don't remind me" about on a card a
+    # model wrote (1574): no model-written producer files about them, or
+    # another entity of their device, again (`told_to_stop`).
+    stopped = told_to_stop() if objs else {}
+    stopped_devices = _devices_of(set(stopped))
     lane_tripped = {str(f.get("entity_id") or "") for f in items
                     if f.get("source") == SAFETY_LANE_SOURCE
                     and f.get("entity_id")}
@@ -3552,6 +3582,11 @@ def add_many(objs: list[dict]) -> list[dict]:
                             _overdue(words) or reminder_reading(entry))))))):
                 # Somebody said this reminder is not to be reported: no
                 # producer reports it, or the vehicle's others, again.
+                continue
+            if (stopped and entry.get("kind") != "question"
+                    and stopped_about(entry, stopped, stopped_devices)):
+                # A question brAIn asks (a clean-up, a correction to widen)
+                # is not a report about it, and is still asked.
                 continue
             if not asked and odometer_counter(entry):
                 # A distance counting past its date with no interval to
