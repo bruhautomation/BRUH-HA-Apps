@@ -5,8 +5,8 @@
 ### Fixed
 
 - The green "in use" tag on the active AMS tray and the "Now" label on the failure-detection timeline are readable in light and dark themes (1550).
-- Failure detection's "Where it looks" scale covers the whole print: an estimated plan follows the printer's own layer count instead of a first guess, and the hint says looks are spread over all of its layers (1549).
-- AMS trays are labelled with the filament's own name when it has one, otherwise with a colour word that matches the swatch (named from hue, lightness and saturation) (1548).
+- Failure detection's "Where it looks" scale covers the whole print: an estimated plan follows the printer's own layer count instead of a first guess (re-planned only when the count moves by more than a tenth), and the hint says looks are spread over all of its layers (1549).
+- AMS trays are labelled with the filament's own name plus a colour word that matches the swatch (named from hue, lightness and saturation), for example "PLA Basic · Purple", so two trays of one product line can be told apart (1548).
 
 ## 0.5.5
 
