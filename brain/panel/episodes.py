@@ -452,6 +452,10 @@ def group(actions: list[dict], classes: dict[str, str] | None = None,
     out = _fold_dropouts(out, restarts, live or {})
     for ep in out:
         ep.pop("_last", None)
+    # Problems are marked before folding, so a marked row is never folded.
+    for ep in out:
+        if ep.get("entity_id") and _is_problem(ep, classes.get(ep["entity_id"], "")):
+            ep["problem"] = True
     out = _fold_repeats(out)
     _mark_restarts(out, restarts)
     out.extend(restarts)
@@ -459,9 +463,6 @@ def group(actions: list[dict], classes: dict[str, str] | None = None,
     # doing (`_fold_repeats`): a lock opening is read before a sensor that
     # flipped all afternoon.
     # A safety problem reads before the routine rows of its section.
-    for ep in out:
-        if ep.get("entity_id") and _is_problem(ep, classes.get(ep["entity_id"], "")):
-            ep["problem"] = True
     out.sort(key=lambda e: (_ORDER[e["subject"]], not e.get("problem"),
                             e.get("kind") == "repeat",
                             -e["ended"], -e["started"]))
@@ -884,11 +885,24 @@ REPEAT_NEVER = frozenset({"security", "openings", "people", "system"})
 REPEAT_LOCKS = "lock"
 
 
+LOCK_PLAIN = {"locked": "locked", "locking": "locked",
+              "unlocked": "unlocked", "unlocking": "unlocked"}
+
+
 def _repeatable(ep: dict) -> bool:
-    return (ep.get("subject") not in REPEAT_NEVER
-            or (ep.get("subject") == "security"
-                and domain_of(str(ep.get("entity_id") or "")) == REPEAT_LOCKS
-                and ep.get("first") != ep.get("last")))
+    if ep.get("subject") not in REPEAT_NEVER:
+        return True
+    if (ep.get("subject") != "security" or ep.get("problem")
+            or domain_of(str(ep.get("entity_id") or "")) != REPEAT_LOCKS):
+        return False
+    # Every state the row went through must be a plain lock state, the first
+    # and last of them the two sides of one cycle: a jam, an unknown or any
+    # other state inside it keeps the row on its own (#1566).
+    seen = [_norm(ep.get("first")), _norm(ep.get("last"))]
+    seen += [_norm(st.get("state")) for st in ep.get("states") or []]
+    if any(x not in LOCK_PLAIN for x in seen):
+        return False
+    return LOCK_PLAIN[seen[0]] != LOCK_PLAIN[seen[1]]
 
 
 # What a safety row is, read from the entity's domain, its device class and

@@ -10098,7 +10098,7 @@ function paintFactChips() {
   });
 }
 
-const FACT_SOURCE_NONE = "all";
+const FACT_SOURCE_NONE = "All";
 function paintFactSources() {
   const sel = $("#kKnownSource");
   if (!sel) return;
@@ -13154,9 +13154,8 @@ function epStates(ep) {
       + (off ? ` · ${off} still offline` : " and came back") : "";
   }
   // A lock's cycles: "locked and unlocked 6 times" (`episodes._repeatable`).
-  if (ep.kind === "repeat" && String(ep.entity_id || "").startsWith("lock.")
-      && ep.last && ep.last !== ep.first) {
-    return `${ep.last} and ${ep.first} ${ep.times} times`;
+  if (ep.kind === "repeat" && String(ep.entity_id || "").startsWith("lock.")) {
+    return `locked and unlocked ${ep.times} times`;
   }
   if (ep.kind === "repeat") return `${ep.first} ${ep.times} times`;
   const off = ep.kind === "mass" && ep.first && ep.offline
@@ -18475,6 +18474,14 @@ function paintNotifyLevels(settings) {
     row.appendChild(el("span", "choicetext", `${name} — ${about}`));
     host.appendChild(row);
   });
+  // The way back: drop the level chosen here and follow the add-on's own.
+  if (settings.notify_level) {
+    const back = el("button", "btn ghost", "Use the add-on's setting");
+    back.type = "button";
+    back.addEventListener("click", () => saveSettings({ notify_level: "" },
+      "Back to the add-on's setting"));
+    host.appendChild(back);
+  }
 }
 
 // The rule as it stands, in plain words: the level, then what is added to it.
