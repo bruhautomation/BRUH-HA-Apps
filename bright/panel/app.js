@@ -929,14 +929,15 @@
     }
     const existing = new Map((zones || []).map((z) => [z.toLowerCase(), z]));
     const groups = new Map();
-    // A series name ("Light 1", "Light 2" ...) says which bulb, not which
-    // room: when every light that shares a first word is that word and a
-    // number, the word is not offered as a zone.
-    const series = (word) => fixtures.every((f, i) => {
-      const w = named[i];
-      return String(w[shared] || "").toLowerCase() !== word.toLowerCase() ||
-        (w.length === shared + 2 && /^\p{N}+$/u.test(w[shared + 1]));
-    });
+    // The word every unzoned bulb's name starts with ("Light 1", "Light 2",
+    // a default label) says which bulb, not which room. A numbered word
+    // that only SOME lights carry ("Kitchen 1, Kitchen 2, Lounge 1") splits
+    // the set into groups and is a room.
+    const bulbs = fixtures.map((f, i) => ({ f, w: named[i] }))
+      .filter((x) => !x.f.zone && x.f.kind !== "ha");
+    const series = (word) => bulbs.length > 1 && bulbs.every(({ w }) =>
+      String(w[shared] || "").toLowerCase() === word.toLowerCase() &&
+      w.length === shared + 2 && /^\p{N}+$/u.test(w[shared + 1]));
     fixtures.forEach((fixture, index) => {
       if (fixture.zone) return;
       // The room Home Assistant already has for the light wins over a
@@ -1111,7 +1112,7 @@
         api("api/map/areas").then((answer) => {
           mapAreas = answer.areas || {};
           if (Object.keys(mapAreas).length) renderMapList();
-        }).catch(() => {}).finally(() => { mapAreasAsked = false; });
+        }).catch(() => {});
       }
     } catch (error) {
       $("mapStatus").textContent = "failed: " + error.message;
@@ -1973,10 +1974,6 @@
       if (!result.has(a.hash)) result.set(a.hash, b);
       if (!result.has(b.hash)) result.set(b.hash, a);
     };
-    // A clip heard to be a stretch of a full song, whatever its name.
-    for (const [clipHash, full] of findClipSources(tracks)) {
-      mark(tracks.find((t) => t.hash === clipHash), full);
-    }
     const norm = (text) => String(text).normalize("NFKC").toLowerCase()
       .replace(/[^\p{L}\p{M}\p{N}]+/gu, "");
     const tagKey = (t) => {
@@ -2022,6 +2019,11 @@
         }
       }
     }
+    // Last, so the tag and name matches above keep the pairs they found: a
+    // clip heard to be a stretch of one full song, whatever its name.
+    for (const [clipHash, full] of findClipSources(tracks)) {
+      mark(tracks.find((t) => t.hash === clipHash), full);
+    }
     return result;
   }
 
@@ -2040,9 +2042,9 @@
       .map((t) => ({ t, chords: t.summary.progression.split(" ") }));
     for (const clip of heard) {
       const inner = clip.chords.slice(1, -1);
-      if (inner.length < CLIP_CHORDS - 2) continue;
+      if (inner.length < CLIP_CHORDS) continue;
       const wanted = " " + inner.join(" ") + " ";
-      let best = null;
+      const found = [];
       for (const full of heard) {
         const c = clip.t.summary;
         const f = full.t.summary;
@@ -2050,9 +2052,10 @@
         if (Math.abs(c.bpm / f.bpm - 1) > 0.01) continue;
         if ((c.key || f.key) && c.key !== f.key) continue;
         if (!(" " + full.chords.join(" ") + " ").includes(wanted)) continue;
-        if (!best || f.duration < best.t.summary.duration) best = full;
+        found.push(full);
       }
-      if (best) result.set(clip.t.hash, best.t);
+      // Two songs that both hold the run is "cannot tell", not a guess.
+      if (found.length === 1) result.set(clip.t.hash, found[0].t);
     }
     return result;
   }
@@ -2104,8 +2107,7 @@
     }
     const clipDirs = new Set(Array.from(perDir.entries())
       .filter(([, n]) => n.all > 1 && n.short * 2 > n.all).map(([dir]) => dir));
-    const cut = findClipSources(tracks);
-    return new Set(tracks.filter((t) => short(t) || cut.has(t.hash) ||
+    return new Set(tracks.filter((t) => short(t) ||
       ((t.summary || {}).duration && clipDirs.has(dirOf(t)))).map((t) => t.hash));
   }
 
@@ -2123,8 +2125,8 @@
     title.textContent = "Short clips · " + count;
     const note = document.createElement("p");
     note.className = "muted small";
-    note.textContent = "Under " + clock(CLIP_MAX_S) + ", in a folder of " +
-      "them, or heard to be cut from a longer song: usually a drop" +
+    note.textContent = "Under " + clock(CLIP_MAX_S) + ", or in a folder of " +
+      "them: usually a drop cut from a song" +
       (hasSongs ? " that is also listed above in full." : ".");
     head.append(title, note);
     return head;

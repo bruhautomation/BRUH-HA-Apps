@@ -1397,7 +1397,7 @@ details[open] > summary .fold-label[data-hide]::after { content: attr(data-hide)
 /* A placeholder is a hint, never a value: muted and italic, so "peak chase"
    in a box cannot be mistaken for the name somebody saved. (The hints
    themselves are words about the field, not a plausible value.) */
-::placeholder { color: var(--muted); font-style: italic; opacity: .75; }
+#pane-effects ::placeholder { color: var(--muted); font-style: italic; opacity: .75; }
 .fx-keep { align-items: center; }
 .fx-keep input { flex: 1 1 160px; min-width: 0; }
 
