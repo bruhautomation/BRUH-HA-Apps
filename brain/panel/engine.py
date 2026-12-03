@@ -149,25 +149,25 @@ PTY_ROWS = 50
 # hatch and the field stays a free-text add-on option, so a model released
 # after this build still works by typing its id.
 MODEL_CHOICES = [
-    {"id": "", "group": "Recommended",
-     "label": "Automatic", "hint": "brAIn picks a model for each job"},
+    {"id": "", "group": "Automatic",
+     "label": "CLI default", "hint": "whatever Claude Code picks for your plan"},
     {"id": "opus", "group": "Always the latest",
-     "label": "Opus", "hint": "the most thorough, and the heaviest on your plan"},
+     "label": "Opus", "hint": "most capable tier"},
     {"id": "sonnet", "group": "Always the latest",
-     "label": "Sonnet", "hint": "a good balance of speed and care"},
+     "label": "Sonnet", "hint": "balanced speed and smarts"},
     {"id": "haiku", "group": "Always the latest",
-     "label": "Haiku", "hint": "the quickest, and the lightest on your plan"},
+     "label": "Haiku", "hint": "fastest, cheapest"},
     # The current generation first. The top pin used to be Opus 5 labelled
     # "deepest analysis" — a release behind what the `opus` alias already
     # resolves to, and dearer per token than it — and a pin in this list
     # is a GLOBAL override (it moves every job off the plan), so the stale
     # pin moved a whole install onto the older, pricier model.
     {"id": "claude-opus-5-5", "group": "Pinned versions",
-     "label": "Claude Opus 5.5", "hint": "the most thorough, and the heaviest on your plan"},
+     "label": "Claude Opus 5.5", "hint": "deepest analysis, most tokens"},
     {"id": "claude-sonnet-5-5", "group": "Pinned versions",
-     "label": "Claude Sonnet 5.5", "hint": "a good balance of speed and care"},
+     "label": "Claude Sonnet 5.5", "hint": "great default for insights"},
     {"id": "claude-haiku-4-5", "group": "Pinned versions",
-     "label": "Claude Haiku 4.5", "hint": "the quickest, and the lightest on your plan"},
+     "label": "Claude Haiku 4.5", "hint": "cheapest runs"},
     {"id": "claude-opus-5", "group": "Previous generation",
      "label": "Claude Opus 5", "hint": ""},
     {"id": "claude-sonnet-5", "group": "Previous generation",
