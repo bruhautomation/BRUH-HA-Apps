@@ -208,6 +208,19 @@ was never touched. So, for every `devloop:look` issue:
   option, a new dependency or a new permission, and builds on what brAIn
   already measures. One that needs any of the three is declined, naming
   which and citing the code it would change (`path:line`).
+- **A rewrite of free text the household sees whitelists one shape.** A
+  fix that changes words at display time (re-saying a duration or a clock
+  time, dropping a restated sentence, converting a unit inside prose)
+  rewrites the one shape it can positively identify and leaves every other
+  sentence exactly as written. Before it is pushed, its pull request shows
+  a probe table of input → output covering at least: the shape it targets;
+  a rate or frequency ("2 hours a day", "per cycle"); a finished span
+  ("ran for 30 minutes"); a ratio or score ("10:30", "18:46 final"); a
+  one-word verdict ("This is normal.", "Close it."); a negation ("is not
+  open"); and a sentence that restates and then adds a cause. A display
+  rewrite without that table goes back to the fixer before review. In the
+  run of 2026-12-02 every such rewrite (#833, #834, #835, #844) broke one
+  of these shapes in review, and three were taken out.
 - **The issue's `Done when:` line is the bar** for the fix, its test and
   its reviewer. An issue without one (a fault's `done_when` may be empty)
   gets one from you, in the pull request.
@@ -512,8 +525,8 @@ rest on the runs after, until every note in `docs/notes/` is done:
 When `Last ablation:` is 90 or more days ago (or absent) and `runs.jsonl`
 holds at least 12 runs since it, disable ONE harness component for the
 next week of runs, in this order, one per quarter, starting after the last
-one recorded: the Sonnet → Opus escalation (fix on Opus only), the
-hostile re-read of the subagent's diff, batch size 8 (use 4), pipelining,
+one recorded: the Sonnet → Opus escalation (done 2026-12-02: kept
+removed, Opus now fixes everything), the hostile re-read of the subagent's diff, batch size 8 (use 4), pipelining,
 the weekly UX audit. Every row of those runs carries
 `"ablation": {"component": "<name>", "disabled": true}`. After the week,
 `S/runs_record.py ablation runs.jsonl <name> --held held.json`:
@@ -610,17 +623,17 @@ in this checkout, or in a worktree for a batch prepared ahead
 (*Pipelining*). The judging of a fix is not yours alone: the reviewer gate
 decides whether it merges.
 
-- **Sonnet** (`model: "sonnet"`) is the default: copy, layout and CSS, a
-  check's floor or wording, a missing case in one function, docs, a fault
-  whose log or test points at its cause, and a UI redesign whose pane and
-  measure the issue names. A batch that fails on Sonnet is retried on Opus
-  (below), so the default costs one attempt, never the quality bar.
-- **Opus** (`model: "opus"`) from the start only where a wrong first
-  attempt is costly or likely: a race or an ordering bug, a fault with no
-  source a log or test points at, anything touching what an unattended run
-  may do, every `devloop:came-back` issue, an idea that adds behaviour
-  across more than one module, and every batch while the monitor's
-  `consequence` says `fixer_model: opus`.
+- **Opus** (`model: "opus"`) fixes every batch: copy and CSS as much as
+  a race or a safety-lane change. The owner chose this on 2026-12-02 after
+  the first ablation (the Sonnet → Opus escalation switched off for a week:
+  fixes that came back fell from 11.7% to 1.5%) and a run where three of
+  nine Sonnet batches needed a second review round and one left issues
+  half-done. It spends more of the owner's usage allowance per batch;
+  fewer, fuller batches (*Batch the fixes*) are how a run keeps that down.
+- **Sonnet** (`model: "sonnet"`) no longer fixes. It is a reviewer,
+  evaluator and auditor tier (*The reviewer gate*), and the cheap model
+  for read-only chores the orchestrator hands off (a designer's read of
+  screenshots, a lookup across many files).
 - **Fable** (`model: "fable"`) almost never. It costs several times what
   Opus does from the same usage allowance the owner uses every day, so it
   is a press, not a rung: no script ever names it (`escalate_model`,
@@ -642,18 +655,23 @@ decides whether it merges.
 **Escalate the issue, never the batch.** A batch that fails on its tier
 (red checks three times, or the reviewer asks for changes twice) is almost
 always one or two issues failing, not all of them. Take the issue(s) the
-failing check or the reviewer names out of the batch, ship the rest on the
-model that wrote them, and retry only those issues, alone, one tier up.
-Re-running a whole batch on a higher tier because one issue in it was hard
-spends the expensive model on the easy work too. If Opus also fails on an
-issue (and the Fable rule does not apply), close it declined with what was
-tried, the failing check or the reviewer's reason, and the plan for the
-next attempt.
+failing check or the reviewer names out of the batch, ship the rest, and
+retry only those issues once more, alone, on Opus, with the earlier
+attempt's diff and the reviewers' reasons in the prompt. Re-running a
+whole batch because one issue in it was hard spends the run on the easy
+work again. If that solo attempt also fails (and the Fable rule does not
+apply), close the issue declined with what was tried, the failing check or
+the reviewer's reason, and the plan for the next attempt. (The scripts'
+ladder, `escalate_model`, `retry_model` and `rerun_model`, is spent at
+Opus: where one of them names no next model or says `decline` for an Opus
+fix, this solo attempt is the last try, and a canary revert or a fix that
+came back twice is declined with a plan as before.)
 
 **Reviewers, evaluators and auditors never run on Fable.** Judging a diff
 against its `done_when` does not need the top tier, and the merge gate
-only asks for a *different* tier from the fixer: Sonnet's fix is reviewed
-on Opus, Opus's and Fable's on Sonnet.
+only asks for a *different* tier from the fixer: an Opus or Fable fix is
+reviewed on Sonnet, and the second reviewer a tier C or M change needs is
+Haiku.
 
 A run's model spend is part of its record: `models` in its row lists every
 tier used, and a run whose row lists `fable` without a `fable` reason is a
@@ -690,7 +708,7 @@ The prompt also carries, word for word:
   that ends without one is continued with SendMessage and asked for it,
   never started again from nothing.
 
-Give a Sonnet batch about 20 minutes and an Opus batch about 45. A subagent
+Give a batch about 45 minutes. A subagent
 still going well past that is usually installing or running something it
 does not need: ask it with SendMessage what it is doing.
 
@@ -815,8 +833,8 @@ After every check is green, and before any merge:
    summary. Save the log or summary to a file and run `S/merge_gate.py tier
    <file>`. A tier you cannot find is C. Never classify the diff yourself.
 2. **Spawn the reviewer** for the first round: a fresh Agent on a
-   different model from the fixer (Sonnet's fix gets Opus; Opus's or
-   Fable's gets Sonnet; never Fable), which never saw the fix's
+   different model from the fixer (an Opus or Fable fix gets Sonnet;
+   never Fable), which never saw the fix's
    reasoning. Its prompt holds exactly three things:
    - each issue's `done_when` (the verified block's, or the one you wrote
      in the PR);
@@ -824,7 +842,10 @@ After every check is green, and before any merge:
    - the test evidence: each command the batch ran and its output.
 
    Never the subagent's report, the PR body, your reasoning, or the issue
-   body. Tell it: skip style and naming; judge only whether the diff meets
+   body. When the diff rewrites household-facing free text at display time
+   (*What a good fix is*), the evidence includes the fixer's probe table,
+   and the reviewer is told to re-run it on the shapes listed there and to
+   block on any ordinary sentence the rewrite changes. Tell it: skip style and naming; judge only whether the diff meets
    each `done_when`, whether the tests prove it (a test that would pass
    without the fix proves nothing), and whether it breaks anything else;
    end with one line, `verdict: approve`, `verdict: request_changes` (with
@@ -898,6 +919,22 @@ and a red check is read from its log before anything is re-run.
 `devloop-guard` must have run and passed: a guard that did not run is not a
 pass, so if it shows as skipped on a `devloop` branch, stop and say so
 rather than merge.
+
+**When CI does not start.** GitHub Actions can stop creating runs for a
+while (on 2026-12-02 it created none for about two hours). If a pull
+request has no check runs at all 20 minutes after its last push, look at
+the repository's most recent workflow runs: if nothing anywhere has
+started in that time, Actions is stalled, not this pull request. Never
+push an empty commit, close and reopen, or re-run anything to kick it.
+Keep preparing the one batch ahead, then wait with a background timer that
+checks every ten minutes. If nothing has started 60 minutes after the
+stall was noticed, end the run early: leave the waiting pull request open
+with its issues on `devloop:fixing` (step 2 of the next run finishes it),
+leave the issues no batch reached open as they are, write the run's row
+with `left_open` counting both and a note naming the stall, close the lock,
+and notify the owner in one line that the run stopped on a GitHub Actions
+stall and how many reports wait for the next run. A stall is never a
+reason to merge without CI.
 
 ### Merging
 
