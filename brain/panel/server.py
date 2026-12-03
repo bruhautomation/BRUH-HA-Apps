@@ -1789,11 +1789,6 @@ def _findings_notify_target() -> tuple[str, str]:
                                      "")).strip().lower()
     if severity not in findings_store.SEVERITIES:
         severity = notify_router.DEFAULT_MIN_SEVERITY
-    # What somebody pressed on ⚙ › Notifications is the newest word on how
-    # much should ring a phone, so it is read before the option (#1598).
-    chosen = str(settings_store.load().get("notify_level") or "")
-    if chosen in findings_store.SEVERITIES:
-        severity = chosen
     return service, severity
 
 
