@@ -3228,7 +3228,10 @@ def _flicker_row(house: House, item: dict, trig: dict, path: str,
     seconds = max(seconds, 2 * FLICKER_STEP_S)
     if seconds > step_edit.MAX_HOLD_S:
         return None
-    if not house.should_report(item["entity_id"], "auto.flicker"):
+    # And about the sensor: what the owner said of it (retired, broken)
+    # reaches this check too (#1656, #1666).
+    if not house.should_report(item["entity_id"], "auto.flicker") \
+            or not house.should_report(sensor, "auto.flicker"):
         return None
     moved = list(dict.fromkeys(
         m["entity_id"] for m in answers
