@@ -541,6 +541,11 @@ def typed_reason(kind: str, words: str = "") -> str:
     return f"{lead}: “{textclip.clip(words, 200)}”" if words else lead + "."
 
 
+def is_typed_reason(text: str) -> bool:
+    """Whether a `known_faulty` reason is a typed answer's sentence."""
+    return bool(_TYPED_LEAD_RE.match(str(text or "")))
+
+
 def gone_for_good(note: str) -> bool:
     """Whether a reason says the device is retired, unused or broken."""
     text = str(note or "")
@@ -872,6 +877,10 @@ def broken_answer(entity_id: str, check_id: str = "", *, faulty,
         return ""
     if check.startswith(SECURITY_PREFIX):
         return ""
+    if is_typed_reason(reason) and food_floor(eid, device_class=device_class):
+        # A typed answer never sets aside a thing that keeps food, water or
+        # the home safe (`food_floor`, #1656 review).
+        return ""
     if never is not None:
         if never(eid, check):
             return ""
@@ -987,6 +996,31 @@ def record_floor(entity_id: str = "", *, device_class: str = "",
             or str(device_class or "") in RECORD_NEVER_CLASSES
             or _WARY_WORDS_RE.search(f"{eid} {name or ''}")):
         return "it is about food, water, heat or security"
+    return ""
+
+
+# What an owner's typed answer (`checks._util.BROKEN_RULE` / `RETIRED_RULE`)
+# never sets aside: a device that keeps food, water or a home safe — a
+# freezer or fridge probe, a water heater, a leak, smoke or gas sensor, a
+# lock (#1656 review). Narrower than `record_floor` on purpose: that floor
+# takes every thermometer, and a pipe probe the owner calls broken is
+# exactly what the typed answer is for. The checks add a temperature whose
+# own measured usual is cold (`House._food_floor`), which a name may not say.
+FOOD_FLOOR_CLASSES = frozenset({"moisture", "water", "smoke", "gas",
+                                "carbon_monoxide", "co", "safety", "lock",
+                                "tamper"})
+FOOD_FLOOR_DOMAINS = frozenset({"lock", "alarm_control_panel", "siren",
+                                "water_heater", "valve"})
+
+
+def food_floor(entity_id: str = "", *, device_class: str = "",
+               name: str = "") -> str:
+    """Why an owner's typed answer may NOT set this entity aside, or ""."""
+    eid = str(entity_id or "")
+    if (_domain(eid) in FOOD_FLOOR_DOMAINS
+            or str(device_class or "") in FOOD_FLOOR_CLASSES
+            or _WARY_WORDS_RE.search(f"{eid} {name or ''}")):
+        return "it keeps food, water or the home safe"
     return ""
 
 

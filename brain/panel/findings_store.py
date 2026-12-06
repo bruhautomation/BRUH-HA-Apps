@@ -5931,7 +5931,9 @@ def _named_words(detail) -> set[str]:
 # The owner's own words a check's row quotes at the end of its detail
 # (`checks._cite_owner`, #1675): brAIn's citation, not something the check
 # found, so it never makes a re-report "name something new".
-_OWNER_CITE_RE = re.compile(r"\s*You told brAIn: “[^”]*”\s*$")
+_OWNER_CITE_RE = re.compile(
+    r"\s*(?:You told brAIn|You said this sensor may be broken|"
+    r"You said this is no longer in use)(?:: “[^”]*”|\.)\s*$")
 
 
 def names_moved(old, new) -> bool:

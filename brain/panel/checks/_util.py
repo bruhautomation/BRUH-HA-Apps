@@ -504,6 +504,21 @@ SET_ASIDE_RULES = (RETIRED_RULE, BROKEN_RULE)
 CAUSED_CHECKS = frozenset({"auto.trace_error", "auto.conflict"})
 
 
+# Whether a `known_faulty` reason is the sentence it keeps for a typed
+# answer (`corrections.is_typed_reason`), read lazily.
+def _TYPED_FAULTY(text: str) -> bool:  # noqa: N802 — a module-level reader
+    try:
+        import corrections  # noqa: PLC0415 — lazy: it imports the stores
+    except Exception:  # noqa: BLE001
+        return False
+    return corrections.is_typed_reason(text)
+
+
+# A temperature whose own measured usual is at or under this is cold storage
+# (`budget_lane.COLD_USUAL_MAX_C`, the same bar), whatever it is called.
+COLD_USUAL_MAX_C = 8.0
+
+
 def _device_settled_check(check_id: str) -> bool:
     """Whether a device said to be finished with or broken is settled for
     this check (`DEVICE_SETTLED`, and every network check)."""
@@ -637,8 +652,9 @@ class House:
             return "broken", "you said this sensor is broken"
         aside = self.owner_set_aside(entity_id, "", own_only=True)
         if aside is not None:
-            # Not in use, or Stop watching, about this sensor itself: its
-            # reading is evidence of nothing either (#1656).
+            # The owner's typed answer that this sensor is broken or not in
+            # use (#1656) — never Stop watching, which a freeze warning does
+            # not read, and never a thing `_food_floor` keeps.
             return "broken", str(aside["said"])
         if isinstance(table, dict) and ROOM_AIR_SAID_RULE in (
                 table.get(entity_id) or ()):
@@ -711,6 +727,66 @@ class House:
             return None
         return rule if isinstance(rule, dict) else {"text": ""}
 
+    def _class_of(self, entity_id: str) -> str:
+        attrs = (self.states.get(entity_id) or {}).get("attributes") or {}
+        reg = self.registry.get(entity_id) or {}
+        return str(attrs.get("device_class") or reg.get("device_class")
+                   or reg.get("original_device_class") or "")
+
+    def _record_floored(self, entity_id: str) -> bool:
+        """Food, water, heat or security by `corrections.record_floor` (a
+        temperature, a door, a moisture sensor, a lock): the answers about
+        it close its reading checks only at `WRONG_LIMIT`, as before."""
+        try:
+            import corrections  # noqa: PLC0415 — lazy: it imports the stores
+        except Exception:  # noqa: BLE001 — unread is floored: shows a card
+            return True
+        return bool(corrections.record_floor(
+            entity_id, device_class=self._class_of(entity_id),
+            name=self.name(entity_id)))
+
+    def _food_floor(self, entity_id: str) -> bool:
+        """A thing an owner's typed answer never sets aside
+        (`corrections.food_floor`: a freezer or fridge, water, a leak,
+        smoke or gas sensor, a lock), on this entity or its device — and a
+        temperature whose own measured usual is cold, which is cold storage
+        whatever it is called (`COLD_USUAL_MAX_C`)."""
+        try:
+            import corrections  # noqa: PLC0415 — lazy: it imports the stores
+        except Exception:  # noqa: BLE001
+            return True
+        for eid in [entity_id, *self.siblings(entity_id)]:
+            klass = self._class_of(eid)
+            device = self.device_of(eid)
+            name = " ".join(n for n in (self.name(eid), self.device_name(
+                device) if device else "") if n)
+            if corrections.food_floor(eid, device_class=klass, name=name):
+                return True
+            if klass == "temperature":
+                entry = (((self.snap.get("baselines") or {}).get("entities")
+                          or {}).get(eid) or {})
+                usual = num((entry.get("overall") or {}).get("median")
+                            if isinstance(entry, dict) else None)
+                unit = str(((self.states.get(eid) or {}).get("attributes")
+                            or {}).get("unit_of_measurement") or "")
+                cold = COLD_USUAL_MAX_C * 1.8 + 32 if unit == "°F" \
+                    else COLD_USUAL_MAX_C
+                if usual is not None and usual <= cold:
+                    return True
+        return False
+
+    def typed_kept(self, entity_id: str) -> dict | None:
+        """The owner's typed answer on a thing `_food_floor` keeps reported
+        (#1656 review): not a set-aside, but what its row must say — "you
+        said this sensor may be broken"."""
+        if not self._food_floor(entity_id):
+            return None
+        for kind in SET_ASIDE_RULES:
+            rule = self._typed_rule(entity_id, kind)
+            if rule is not None:
+                return {**rule, "kind": kind}
+        return None
+
     def owner_set_aside(self, entity_id: str, check_id: str = "*", *,
                         own_only: bool = False) -> dict | None:
         """The owner's answer that sets this thing aside for every check,
@@ -718,14 +794,16 @@ class House:
 
         Read from structure, never from the words: a typed answer
         (`RETIRED_RULE`, `BROKEN_RULE`) on this entity or, unless
-        ``own_only``, another entity of its device; Stop watching (`*`) on
-        this entity when ``own_only`` (`unwatched` answers it for the rest);
-        and the owner's own words calling THIS sensor broken
-        (`said_broken`, strict). Never a pair the whole-entity rule may not
-        cover (`_never_whole`: a lock, an alarm, a leak, smoke or gas
-        sensor, the protected list, a check in `NEVER_CHECKS`) — a freeze
-        warning asks `room_air_verdict`, which says the room was not
-        measured rather than fine.
+        ``own_only``, another entity of its device; and the owner's own
+        words calling THIS sensor broken (`said_broken`, strict). Never Stop
+        watching: `unwatched` answers that, and never for the freeze
+        warning. Never a pair the whole-entity rule may not cover
+        (`_never_whole`: a lock, an alarm, a leak, smoke or gas sensor, the
+        protected list, a check in `NEVER_CHECKS`), and never a thing that
+        keeps food, water or the home safe (`_food_floor`: its row says
+        what was said instead, `typed_kept`) — a freeze warning asks
+        `room_air_verdict`, which says the room was not measured rather
+        than fine.
         """
         if not entity_id or "." not in entity_id:
             return None
@@ -734,6 +812,8 @@ class House:
         if str(check_id).startswith("sec."):
             return None
         if self._never_whole(entity_id, check_id if check_id != "*" else ""):
+            return None
+        if self._food_floor(entity_id):
             return None
         names = [entity_id] if own_only else [entity_id,
                                               *self.siblings(entity_id)]
@@ -750,12 +830,6 @@ class House:
                         "said": said,
                         "scope": "entity" if eid == entity_id else "device",
                         "via": eid}
-        if own_only and self._typed_rule(entity_id, "*") is not None:
-            rule = self._typed_rule(entity_id, "*") or {}
-            said = "you asked brAIn to stop watching it"
-            return {**rule, "kind": "unwatched", "scope": "entity",
-                    "via": entity_id, "said": said,
-                    "text": str(rule.get("text") or "") or said}
         words = self.said_broken(entity_id)
         if words:
             return {"kind": BROKEN_RULE, "text": words, "scope": "entity",
@@ -956,7 +1030,7 @@ class House:
         return self._explains_now(entity_id, rule)
 
     def withheld_by(self, entity_id: str, check_id: str,
-                    cause: str = "") -> dict | None:
+                    cause: str = "", set_aside: bool = True) -> dict | None:
         """The correction that stands this check down for this entity, or None.
 
         Four scopes, narrowest first (`corrections.SCOPES`): this check on
@@ -971,9 +1045,12 @@ class House:
         Then the owner's answer setting the thing aside for every check
         (`owner_set_aside`: not in use, broken). ``cause`` is the row's own
         (`CAUSED_CHECKS`): a rule written about another cause does not
-        stand it down.
+        stand it down. ``set_aside=False`` leaves the typed answer out: a
+        reading past a safety limit is raised whatever was said about the
+        sensor (`checks.baseline.crosses_safety_limit`).
         """
-        aside = self.owner_set_aside(entity_id, check_id)
+        aside = self.owner_set_aside(entity_id, check_id) if set_aside \
+            else None
         if aside is not None:
             return aside
         table = self.snap.get("corrections")
@@ -1012,7 +1089,8 @@ class House:
             return {**hit, "scope": "check"}
         return None
 
-    def unwatched(self, entity_id: str, check_id: str = "*") -> dict | None:
+    def unwatched(self, entity_id: str, check_id: str = "*",
+                  typed: bool = True) -> dict | None:
         """The owner's Stop watching on this entity or its device, or None.
 
         Only the explicit rule about everything on a thing (`*`, what the
@@ -1046,8 +1124,8 @@ class House:
                 # Or the owner's typed answer that it is not in use or
                 # broken (`owner_set_aside`), which reaches every check too.
                 rule = next((rules_of(eid)[k] for k in SET_ASIDE_RULES
-                             if k in rules_of(eid)), None)
-                if rule is None:
+                             if k in rules_of(eid)), None) if typed else None
+                if rule is None or self._food_floor(entity_id):
                     continue
                 rule = rule if isinstance(rule, dict) else {}
                 return {**rule, "text": str(rule.get("text") or "")
@@ -1100,7 +1178,12 @@ class House:
         except Exception:  # noqa: BLE001
             pass
         own = (answers.get(entity_id) or {}).get(check_id)
-        limit = 1 if check_id in ONE_WRONG else WRONG_LIMIT
+        # Food, water, heat or security (`_record_floored`): a stuck
+        # reading closes at `WRONG_LIMIT`, as it always did (#1658 review).
+        floored = check_id in (READING_CHECKS | {"dev.frozen"}) \
+            and self._record_floored(entity_id)
+        limit = 1 if (check_id in ONE_WRONG and not (
+            floored and check_id == "dev.frozen")) else WRONG_LIMIT
         if isinstance(own, dict) and int(own.get("wrong") or 0) >= limit:
             times = int(own["wrong"])
             return {"text": "you marked this wrong" + (
@@ -1116,7 +1199,10 @@ class House:
             times = sum(int(((answers.get(entity_id) or {}).get(cid) or {})
                             .get("wrong") or 0) for cid in READING_CHECKS)
             stood = self.stand_down(check_id)
-            if times >= 1:
+            # One Wrong closes the three; on food, water, heat or security
+            # it takes `WRONG_LIMIT` unless the record stands the check
+            # down, exactly as before (#1667 review).
+            if times >= (WRONG_LIMIT if floored and not stood else 1):
                 said = ("you marked this sensor's readings wrong"
                         + ("" if times == 1 else f" {times} times"))
                 if stood:
@@ -1131,7 +1217,12 @@ class House:
         # and the drop goes on the trail.
         faulty = self.snap.get("faulty")
         if finished and isinstance(faulty, dict) and faulty:
+            typed = _TYPED_FAULTY if self._food_floor(entity_id) else None
             for eid in [entity_id, *self.siblings(entity_id)]:
+                if typed and typed(str(faulty.get(eid) or "")):
+                    # A typed answer never sets a food, water or safety
+                    # thing aside (`_food_floor`); its row says it instead.
+                    continue
                 said = broken(eid, check_id, faulty=faulty,
                               never=lambda _e, c: self._never_covered(
                                   entity_id, c),
@@ -1237,7 +1328,7 @@ class House:
                 said = reason
                 break
             rule = (rules_of.get(eid) or {}).get("*")
-            if rule is None:
+            if rule is None and not self._food_floor(eid):
                 # The owner's typed answer: not in use, or broken.
                 rule = next(((rules_of.get(eid) or {})[k]
                              for k in SET_ASIDE_RULES
@@ -1247,8 +1338,10 @@ class House:
                     if isinstance(rule, dict) else ""
                 said = said or "you asked brAIn to stop watching it"
                 break
-            if not rules_of and isinstance(facts, dict) \
-                    and {"*", *SET_ASIDE_RULES} & set(facts.get(eid) or ()):
+            if not rules_of and isinstance(facts, dict) and (
+                    "*" in (facts.get(eid) or ())
+                    or (set(SET_ASIDE_RULES) & set(facts.get(eid) or ())
+                        and not self._food_floor(eid))):
                 said = "you asked brAIn to stop watching it"
                 break
         if said:

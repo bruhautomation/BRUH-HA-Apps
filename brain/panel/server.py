@@ -14973,7 +14973,13 @@ def _settled_devices() -> tuple[dict[str, str], dict[str, list[str]]]:
     an alarm or a protected entity is named whatever was said. The names
     are the entity's and its device's, as the last checks pass read them,
     less any that is also a room's."""
-    said: dict[str, str] = dict(corrections.known_faulty())
+    said: dict[str, str] = {
+        eid: reason for eid, reason in corrections.known_faulty().items()
+        # A typed answer never sets aside a thing that keeps food, water or
+        # the home safe (`corrections.food_floor`, #1656 review).
+        if not (corrections.is_typed_reason(reason) and corrections.food_floor(
+            eid, device_class=_device_class(eid),
+            name=str((_NAMES.get(eid) or {}).get("name") or "")))}
     try:
         for eid, checks_off in facts_store.exception_map().items():
             if "*" in checks_off and eid not in said:

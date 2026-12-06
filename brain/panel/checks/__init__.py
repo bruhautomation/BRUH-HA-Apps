@@ -186,7 +186,11 @@ def _watched_only(house: House, cid: str, found: list) -> list:
         named = [str(e) for e in [(row or {}).get("entity_id"),
                                   *((row or {}).get("items") or ())]
                  if isinstance(e, str) and "." in e and " " not in e]
-        rules = [house.unwatched(e, cid) for e in dict.fromkeys(named)]
+        # A reading past a safety limit (`_safety_limit`, `base.unusual`'s
+        # freezing line) is raised whatever was typed about the sensor;
+        # only Stop watching holds it, as it always did.
+        typed = not (row or {}).get("_safety_limit")
+        rules = [house.unwatched(e, cid, typed) for e in dict.fromkeys(named)]
         if not named or not all(rules):
             kept.append(row)
             continue
@@ -221,6 +225,21 @@ def _cite_owner(house: House, found: list) -> list:
     out = []
     for row in found:
         eid = str((row or {}).get("entity_id") or "")
+        kept = house.typed_kept(eid) if "." in eid else None
+        if kept is not None:
+            # A typed answer on a thing that keeps food, water or the home
+            # safe is not a set-aside; the row says it was given (#1656
+            # review).
+            words = " ".join(str(kept.get("text") or "").split())
+            lead = ("You said this sensor may be broken"
+                    if kept["kind"] == "broken"
+                    else "You said this is no longer in use")
+            cite = f"{lead}: “{words[:CITE_CHARS]}”" if words else lead + "."
+            detail = str(row.get("detail") or "")
+            out.append(row if cite in detail else {
+                **row, "detail": (detail.rstrip() + " " if detail else "")
+                + cite})
+            continue
         said = house.owner_explained(eid) if "." in eid else None
         text = " ".join(str((said or {}).get("text") or "").split())
         if not text or text.startswith("you said this is not"):

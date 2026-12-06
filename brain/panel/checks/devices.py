@@ -1615,7 +1615,8 @@ def frozen(snap: dict, now: float) -> list[dict]:
         # nature, and a week of it is how it normally reads (#1658).
         held = int(((((snap.get("baselines") or {}).get("entities") or {})
                      .get(eid) or {}).get("holds") or 0))
-        if held and not house._never_whole(eid, "dev.frozen"):  # noqa: SLF001
+        if (held and not house._never_whole(eid, "dev.frozen")  # noqa: SLF001
+                and not house._food_floor(eid)):  # noqa: SLF001
             house.gave_up("dev.frozen", [{"entity_id": eid}], (
                 "its own readings over the last four weeks held one value "
                 f"for days at a time and then changed ({held} time"
