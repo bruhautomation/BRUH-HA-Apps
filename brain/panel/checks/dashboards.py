@@ -232,6 +232,7 @@ def missing_line(house: House, dead: list[str], budget: int = 160) -> str:
 NAME_RATIO = 0.85
 DEVICE_NAME_RATIO = 0.6
 NAME_MARGIN = 0.05
+_DIGITS_RE = re.compile(r"\d+")
 _NUMBER_SUFFIX_RE = re.compile(r"^(.+)_(\d{1,2})$")
 
 
@@ -242,6 +243,12 @@ def _noun(domain: str) -> str:
 def _closest(obj: str, candidates: list[str], floor: float) -> str:
     """The one candidate whose id is closest to ``obj``'s, or "" when none
     reaches ``floor`` or two are near-equal."""
+    # A name that differs only in its numbers is a sibling, not a
+    # successor: zone 1 and zone 2 are two things (the number Home
+    # Assistant adds to a re-added device is `replacement`'s first rule).
+    shape = _DIGITS_RE.sub("#", obj)
+    candidates = [c for c in candidates
+                  if _DIGITS_RE.sub("#", c.partition(".")[2]) != shape]
     scored = sorted(((difflib.SequenceMatcher(None, obj, c.partition(".")[2])
                       .ratio(), c) for c in candidates), reverse=True)
     if not scored or scored[0][0] < floor:

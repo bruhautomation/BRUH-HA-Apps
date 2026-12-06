@@ -7206,7 +7206,8 @@ async def _run_plan(job_id: str) -> None:
         # A check that worked out the one edit (`step_edit`, #1686): the
         # plan is that edit, built without a model, unless the person
         # rewrote what the box said.
-        plan = await asyncio.to_thread(_step_edit_plan, finding, change)
+        maps = (await _step_maps() or {}) if finding.get("step_edit") else None
+        plan = await asyncio.to_thread(_step_edit_plan, finding, change, maps)
         if plan is not None:
             await _store_plan(job_id, ts, plan)
             return
@@ -7248,7 +7249,8 @@ async def _run_plan(job_id: str) -> None:
 LAST_SERVICES: list[str] = []
 
 
-def _step_edit_plan(finding: dict, change: str) -> dict | None:
+def _step_edit_plan(finding: dict, change: str,
+                    maps: dict | None = None) -> dict | None:
     """The plan for a check's own edit (`step_edit.plan`), or None: when
     the row carries none, the person wrote a different change, or the
     automation no longer holds the step (then a model plans as before)."""
@@ -7268,7 +7270,8 @@ def _step_edit_plan(finding: dict, change: str) -> dict | None:
                 and str(c.get("id")) == str(edit.get("id"))), None)
     # The services Home Assistant has now (the last checks pass): a step
     # removed for calling a missing action is removed only while it is.
-    return step_edit.plan(edit, cfg, said, LAST_SERVICES) if cfg else None
+    return step_edit.plan(edit, cfg, said, LAST_SERVICES,
+                          maps) if cfg else None
 
 
 async def _store_plan(job_id: str, ts: int, plan: dict) -> None:
@@ -7615,6 +7618,8 @@ async def _typed_plan_extras(plan: dict) -> dict:
         shown = await asyncio.to_thread(typed_fix.edit_preview, op)
         if shown.get("error"):
             return _refuse_plan(plan, shown["error"])
+        # What Apply checks the entry against (`typed_fix.stale_edit`).
+        op["before_hash"] = shown["before_hash"]
         entry: dict = {"diff": shown["diff"]}
         try:
             import aiohttp  # noqa: PLC0415

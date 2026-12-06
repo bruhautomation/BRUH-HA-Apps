@@ -3157,6 +3157,46 @@ def _was_on(moves: list[dict], at: float, now_state: str) -> bool | None:
     return now_state == "on" if now_state in ("on", "off") else None
 
 
+# A switch or sensor whose class makes it a safety or security thing: a
+# wait on what drives it, or on what it triggers, is not offered.
+_UNSAFE_CLASSES = frozenset({"siren", "valve", "lock", "safety", "smoke",
+                             "gas", "carbon_monoxide", "moisture", "tamper",
+                             "problem", "door", "garage_door", "gate",
+                             "window", "opening", "garage", "vibration",
+                             "heat", "cold"})
+_SECURITY_DOMAINS = frozenset({"alarm_control_panel", "lock", "siren",
+                               "valve"})
+
+
+def _hold_allowed(house: House, config: dict, sensor: str) -> bool:
+    """Whether `auto.flicker` may offer a wait: every step acts only on a
+    light, fan, toggle helper or player (`step_edit.hold_safe`,
+    which `_apply_hold` asks again), none of what it moves is a safety or
+    security thing or protected, and the trigger sensor is not one either
+    (its own class, or a device that is also an alarm panel, lock, siren
+    or valve)."""
+    if not step_edit.hold_safe(config):
+        return False
+    import automation_writer  # noqa: PLC0415 — the one protected list
+
+    patterns = automation_writer.protected_patterns()
+    key = "actions" if "actions" in config else "action"
+    moved: list[str] = []
+    for _path, step in step_edit._walk_steps(config.get(key), key):
+        moved += _target_ids(step)[0]
+    for eid in [*moved, sensor]:
+        attrs = (house.states.get(eid) or {}).get("attributes") or {}
+        reg = house.registry.get(eid) or {}
+        klass = str(attrs.get("device_class") or reg.get("device_class")
+                    or reg.get("original_device_class") or "")
+        if klass in _UNSAFE_CLASSES or house._never_whole(eid, "") \
+                or automation_writer.is_protected(eid, patterns):
+            return False
+        if any(domain_of(s) in _SECURITY_DOMAINS for s in house.siblings(eid)):
+            return False
+    return True
+
+
 def _flicker_class(house: House, eid: str) -> str:
     attrs = (house.states.get(eid) or {}).get("attributes") or {}
     cls = str(attrs.get("device_class") or (house.registry.get(eid) or {})
@@ -3214,6 +3254,8 @@ def _flicker_row(house: House, item: dict, trig: dict, path: str,
     to = trig.get("to")
     if not isinstance(sensor, str) or not sensor.startswith("binary_sensor.") \
             or to not in ("on", "off") or not _flicker_class(house, sensor):
+        return None
+    if not _hold_allowed(house, item["config"], sensor):
         return None
     stays = _short_stays(moves.get(sensor) or [], to)
     if len(stays) < FLICKER_MIN:

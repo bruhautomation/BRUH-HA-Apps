@@ -110,6 +110,64 @@ def _trigger_entities(trig: dict) -> list[str]:
     return [str(e) for e in ids]
 
 
+# What an automation given a `hold` may act on: things whose late or missed
+# answer costs a light, a fan or a song. Anything else — a lock, an alarm,
+# a siren, a valve, a cover, a script or scene whose actions this cannot
+# see, a device action, an area or device target — and the wait is not
+# offered: a delay on a security or safety response is not a tidy-up.
+# Not `switch`: a switch may be a siren, a valve's relay or a pump, and
+# what it is cannot be read from the config.
+HOLD_DOMAINS = frozenset({"light", "fan", "input_boolean", "media_player"})
+# Actions that act on nothing in the house.
+HOLD_TARGETLESS = frozenset({"notify", "persistent_notification"})
+# Steps that only wait, decide or name values.
+_HOLD_FLOW_KEYS = frozenset({"delay", "wait_template", "wait_for_trigger",
+                             "condition", "variables", "stop", "choose",
+                             "if", "sequence", "parallel", "alias",
+                             "enabled", "continue_on_error", "then", "else",
+                             "default", "conditions", "timeout"})
+_SCOPE_KEYS = ("area_id", "device_id", "label_id", "floor_id")
+
+
+def hold_safe(config) -> bool:
+    """Whether every step of an automation acts only on what a `hold` may
+    delay (`HOLD_DOMAINS`, or a notification). Unknown is unsafe: a step
+    this cannot read, a template, a scope target, a script, a scene."""
+    if not isinstance(config, dict):
+        return False
+    key = "actions" if "actions" in config else "action"
+    steps = list(_walk_steps(config.get(key), key))
+    if not steps:
+        return False
+    for _path, step in steps:
+        service = str(step.get("action") or step.get("service") or "")
+        if not service:
+            if "device_id" in step or "scene" in step or "event" in step \
+                    or not set(step) <= _HOLD_FLOW_KEYS:
+                return False
+            if "repeat" in step:
+                return False
+            continue
+        domain = service.strip().lower().partition(".")[0]
+        if "{" in service:
+            return False
+        if domain in HOLD_TARGETLESS:
+            continue
+        if domain not in HOLD_DOMAINS:
+            return False
+        ids: list[str] = []
+        for holder in (step.get("target"), step.get("data"), step):
+            if not isinstance(holder, dict):
+                continue
+            if any(holder.get(k) for k in _SCOPE_KEYS):
+                return False
+            ids += _ids(holder.get("entity_id"))
+        if not ids or any("{" in e or e.partition(".")[0] not in HOLD_DOMAINS
+                          for e in ids):
+            return False
+    return True
+
+
 def _apply_hold(new: dict, edit: dict) -> dict | None:
     """``new`` with the trigger's ``for:`` added, or None when the trigger
     at the path is no longer a state trigger on that one entity going to
@@ -118,6 +176,10 @@ def _apply_hold(new: dict, edit: dict) -> dict | None:
     if parent is None or not isinstance(parent[i], dict):
         return None
     trig = parent[i]
+    # Never a wait on an automation that may act on a lock, an alarm, a
+    # siren, a valve, a cover, or anything this cannot read.
+    if not hold_safe(new):
+        return None
     kind = str(trig.get("trigger") or trig.get("platform") or "").lower()
     if kind != "state" or _trigger_entities(trig) != [edit["entity"]]:
         return None
@@ -229,7 +291,29 @@ def apply(config: dict, edit: dict, services=None) -> dict | None:
     return new
 
 
-def plan(edit: dict, config: dict, said: str, services=None) -> dict | None:
+def still_foreign(edit: dict, config: dict, maps) -> bool:
+    """For a `drop` or `disable` written because the step's targets were
+    not its integration's: whether the registries still say so now. False
+    when ``maps`` is falsy (could not look) — a step that became valid
+    must not be switched off on an old reading."""
+    edit = clean(edit)
+    if not edit or edit["do"] not in ("drop", "disable"):
+        return True
+    if not maps:
+        return False
+    parent, i = _parent(copy.deepcopy(config), edit["path"])
+    if parent is None:
+        return False
+    found = strangers(parent[i], maps)
+    if not found:
+        return False
+    if edit["do"] == "drop":
+        return set(edit["drop"]) <= set(found["entities"])
+    return bool(found["all"])
+
+
+def plan(edit: dict, config: dict, said: str, services=None,
+         maps=None) -> dict | None:
     """The plan a press on the card's button stores: one `edit_automation`
     op with the new config, the household's sentence as its one step,
     validated by the same `plan_ops.clean_ops` a model's plan is. None when
@@ -238,6 +322,10 @@ def plan(edit: dict, config: dict, said: str, services=None) -> dict | None:
     import plan_ops  # noqa: PLC0415 — the one validator of an op
 
     edit = clean(edit)
+    # A registry-based edit is re-read against the registries now, when the
+    # caller passes them (`None`: not asked, as before).
+    if maps is not None and not still_foreign(edit, config, maps):
+        return None
     new = apply(config, edit, services)
     if new is None:
         return None
