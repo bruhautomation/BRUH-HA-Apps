@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.2.11
+
+### Removed
+
+- 0.2.8's change (#853) is taken back out to be made again: the development loop's run monitor flagged how it was checked (scratch tests written during the fix), so the change is redone from scratch. Until then the freeze headline, the card's Delete, the stock amounts and Tank's crop words go back to how they were in 0.2.7 (1621, 1622, 1623, 1624).
+
 ## 0.2.10
 
 ### Removed
