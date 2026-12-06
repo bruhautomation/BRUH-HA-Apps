@@ -457,9 +457,6 @@ export function SprayPlanner(props: SprayPlannerProps) {
                     });
 
                     const cropColors = colorsForCrop(crop.id);
-                    const needs = props.seasonStates[crop.id] === 'needs';
-                    // The Crops list's word for this crop, so the two screens agree.
-                    const word = props.statusWords[crop.id] ?? null;
                     return (
                       <button
                         key={crop.id}
@@ -486,23 +483,22 @@ export function SprayPlanner(props: SprayPlannerProps) {
                         </div>
                         <span className="min-w-0">
                           <span className="block font-medium text-sm truncate">{crop.name}</span>
-                          {(needs || word) && (
-                            <span className="block text-xs text-muted-foreground">
-                              {needs && (
-                                <span className="font-medium text-terra-600">
-                                  {SEASON_LABEL.needs}
-                                  {word ? ' · ' : ''}
-                                </span>
-                              )}
-                              {word}
+                          {props.seasonStates[crop.id] && (
+                            <span
+                              className={`block text-xs ${
+                                props.seasonStates[crop.id] === 'needs'
+                                  ? 'font-medium text-terra-600'
+                                  : 'text-muted-foreground'
+                              }`}
+                            >
+                              {SEASON_LABEL[props.seasonStates[crop.id]]}
                             </span>
                           )}
                         </span>
                         {inBloom && (
                           <span className="inline-flex items-center gap-0.5 text-xs font-medium text-pink-600 ml-auto shrink-0">
-                            <Flower2 className="w-3 h-3" aria-hidden="true" />
-                            {/* The status word already says Bloom when it is the top stage. */}
-                            {word === 'Bloom' ? null : 'Bloom'}
+                            <Flower2 className="w-3 h-3" />
+                            Bloom
                           </span>
                         )}
                       </button>

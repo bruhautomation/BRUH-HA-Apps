@@ -21,7 +21,7 @@ import {
   nextSprayOpening,
 } from '@/lib/weather';
 import { cropStages, groupStages } from '@/lib/coverage-season';
-import { cropSeasonState, cropStatusWord, type SeasonState } from '@/lib/crop-season-state';
+import { cropSeasonState, type SeasonState } from '@/lib/crop-season-state';
 import { applyPhenology } from '@/lib/phenology';
 import { SprayPlanner } from '@/components/spray-planner/index';
 import { SectionTabs, SPRAY_TABS } from '@/components/shell/section-tabs';
@@ -74,20 +74,11 @@ export default async function TankPage(props: PageProps<'/tank'>) {
   const now = new Date();
   const groupStage = groupStages(cropGroups, now);
   const ingredientsById = buildIngredientMap(productIngredients, activeIngredients);
-  const groupName = new Map(cropGroups.map((g) => [g.id, g.name]));
   const seasonStates: Record<number, SeasonState> = {};
-  // Each crop's status in the Crops list's own word, from the one helper.
-  const statusWords: Record<number, string | null> = {};
   for (const crop of crops) {
-    const stages = cropStages(crop.id, varieties, effectiveStages, groupStage(crop.crop_group_id));
-    statusWords[crop.id] = cropStatusWord({
-      name: crop.name,
-      groupName: crop.crop_group_id ? (groupName.get(crop.crop_group_id) ?? null) : null,
-      stages,
-    });
     seasonStates[crop.id] = cropSeasonState({
       crop,
-      stages,
+      stages: cropStages(crop.id, varieties, effectiveStages, groupStage(crop.crop_group_id)),
       sprayEvents,
       sprayEventProducts,
       sprayEventCrops,
@@ -135,7 +126,6 @@ export default async function TankPage(props: PageProps<'/tank'>) {
         inventoryData={inventory}
         initialCropIds={initialCropIds}
         seasonStates={seasonStates}
-        statusWords={statusWords}
         nextOpening={nextOpening}
       />
     </PageShell>

@@ -27,7 +27,6 @@ import type {
 } from '@/lib/database.types';
 import { buildPhiByProductGroup, computeCropPhi } from '@/lib/phi';
 import { pickAmount } from '@/lib/pick-amount';
-import { stockAmount } from '@/lib/stock-amount';
 import { lastSprayDay } from '@/lib/last-spray';
 
 export const SUMMARY_VERSION = 1;
@@ -271,8 +270,6 @@ export function buildSummary(rows: GardenRows, now: Date, timeZone: string) {
         product: brandOf(inv.product_id),
         quantity: round(Number(inv.quantity) || 0),
         unit: inv.unit,
-        // What the card shows: the Stock page's own words for this row.
-        amount: stockAmount(Number(inv.quantity) || 0, inv.unit, capacity),
         pct,
         low: (Number(inv.quantity) || 0) <= 0 || (pct != null && pct <= LOW_STOCK_PCT),
       };
