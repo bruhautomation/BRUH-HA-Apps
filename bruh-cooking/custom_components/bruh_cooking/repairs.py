@@ -54,7 +54,9 @@ class RestartFlow(RepairsFlow):
         if user_input is not None:
             try:
                 await self.hass.services.async_call("homeassistant", "restart")
-            except Exception:  # noqa: BLE001 - the issue stays up and says what to do by hand
+            except Exception:  # noqa: BLE001 - the next check raises the notice again
+                # Finishing the flow removes the issue; while the copies still
+                # differ, async_check_restart puts it back within RESTART_CHECK.
                 _LOGGER.exception("Could not restart Home Assistant")
             return self.async_create_entry(data={})
         return self.async_show_form(

@@ -16,8 +16,7 @@ import { getSprayRecordsForCrop, computeCoverage, type CoverageInfo } from '@/li
 import { buildPhiByProductGroup, computeCropPhi } from '@/lib/phi';
 import { harvestSeason } from '@/lib/harvest-windows';
 import { applyPhenology } from '@/lib/phenology';
-import { stageVarColor } from '@/lib/stage-color';
-import { cropStatusWord, topStage } from '@/lib/crop-season-state';
+import { stageIndex, stageVarColor, stageLabel } from '@/lib/stage-color';
 import { CropsBoard, type CropCardModel, type CovCell } from '@/components/crops/crops-board';
 import { needsCoverageNow, dueTypes, cropStages, groupStages } from '@/lib/coverage-season';
 import { isAnnualCrop } from '@/lib/crop-catalog';
@@ -93,7 +92,9 @@ export default async function CropsPage() {
   const cards: CropCardModel[] = crops.map((crop) => {
     const cropVarieties = varieties.filter((v) => v.crop_id === crop.id);
     const stages = cropStages(crop.id, varieties, effectiveStages, groupStage(crop.crop_group_id));
-    const top = topStage(stages);
+    const topStage = stages.length
+      ? stages.reduce((a, b) => (stageIndex(b) > stageIndex(a) ? b : a))
+      : null;
     const inBloom = stages.includes('bloom');
 
     const trackFung = crop.track_fungicide;
@@ -140,6 +141,7 @@ export default async function CropsPage() {
     const gName = crop.crop_group_id ? (groupName.get(crop.crop_group_id) ?? null) : null;
     // An annual at rest is done for the year, not dormant: nothing comes back.
     const annual = isAnnualCrop(crop.name, gName);
+    const finished = annual && resting && topStage != null;
     const category =
       (gName && GROUP_CATEGORY[gName]) ?? (ORCHARD_NONGROUP.has(crop.name) ? 'Orchard' : 'Garden');
 
@@ -149,8 +151,8 @@ export default async function CropsPage() {
       group: gName,
       category,
       varietyCount: cropVarieties.length,
-      stageLabel: cropStatusWord({ name: crop.name, groupName: gName, stages }),
-      stageColor: top ? stageVarColor(top) : 'var(--ink-3)',
+      stageLabel: finished ? 'Finished for the year' : topStage ? stageLabel(topStage) : null,
+      stageColor: topStage ? stageVarColor(topStage) : 'var(--ink-3)',
       inBloom,
       trackFung,
       trackIns,
