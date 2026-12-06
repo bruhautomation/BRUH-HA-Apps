@@ -207,8 +207,9 @@ async def test_an_offline_appliance_says_how_long_and_why(
     await push(hass, socket, csj("OFFLINE", 0))
     answer = (await ask(hass, "get_status", appliance="countertop"))["appliances"][0]
     assert answer["offline_cause"] == "device"
-    assert answer["offline_reason"].startswith("Offline for ")
-    assert "appliance is not answering" in answer["offline_reason"]
+    assert answer["offline_reason"].startswith(
+        "The appliance is not answering and has not been heard from for "
+    )
     state = hass.states.get("sensor.countertop_status")
     assert state.state == "offline" and state.attributes["offline_cause"] == "device"
 
