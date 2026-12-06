@@ -1,5 +1,23 @@
 # Changelog
 
+## 0.2.12
+
+### Added
+
+- The harvest summary Home Assistant reads gives each crop this season's spray count beside its weight, value and picks, so brAIn can say which crops took the most sprays for what they gave (1676).
+
+### Changed
+
+- Recent picks on the Lovelace card: Delete is a quiet bin icon that asks for a second tap, instead of a bold Delete button on every row (1622).
+- Your stock shows each amount with at most one decimal and in one unit per row, in the house's US units: fluid ounces or gallons for liquids, ounces or pounds for dry products (1623).
+
+### Fixed
+
+- Today's hero no longer says "All clear" when a freeze is forecast within 24 hours: it shows "Freeze tonight" with the low and what to do, also when there is no hourly forecast. A freeze is named by its night ("tonight", "tomorrow night"), or "this morning" for a cold hour still ahead after dawn, never by the weekday of the dawn low (1621).
+- Tank's crop tiles use the same status word as Crops for every crop (1624).
+
+These are 0.2.8's and 0.2.9's changes, made again after 0.2.10 and 0.2.11 took them out.
+
 ## 0.2.11
 
 ### Removed
