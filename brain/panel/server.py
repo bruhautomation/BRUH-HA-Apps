@@ -232,6 +232,7 @@ import music_assistant
 import mute_offer
 import self_care
 import house_words
+import importance
 import plain_words
 import notify_learn
 import notify_router
@@ -264,6 +265,7 @@ import shadow_findings
 import signals
 import synthesis
 import terminal_proxy
+import step_edit
 import textclip
 import thermal
 import timed_actions
@@ -7193,8 +7195,15 @@ async def _run_plan(job_id: str) -> None:
     try:
         # the route already claimed it on disk — this is the in-memory half
         _set_job(job_id, state="planning", error="")
-        memory = await asyncio.to_thread(_read_shared_memory)
         change = str(job.get("change") or "").strip()
+        # A check that worked out the one edit (`step_edit`, #1686): the
+        # plan is that edit, built without a model, unless the person
+        # rewrote what the box said.
+        plan = await asyncio.to_thread(_step_edit_plan, finding, change)
+        if plan is not None:
+            await _store_plan(job_id, ts, plan)
+            return
+        memory = await asyncio.to_thread(_read_shared_memory)
         prompt = fixer.build_plan_prompt(
             finding, memory=memory,
             protected=automation_writer.protected_patterns(),
@@ -7208,27 +7217,7 @@ async def _run_plan(job_id: str) -> None:
             raise RuntimeError(result["error"] or "the plan run failed")
 
         plan = fixer.parse_plan(result["text"], result.get("data"))
-        # The floors asked at the plan, and an edit's diff and replay.
-        plan = await _typed_plan_extras(plan)
-        row = await asyncio.to_thread(findings_store.set_plan, ts, plan)
-        if row is None:
-            # The finding was settled, or somebody pressed Cancel, while
-            # the run was out. `record_triage`'s rule: a verdict arriving
-            # late about a row that has moved on must not drag it back.
-            _set_job(job_id, state="done", error="")
-            log.info("plan for finding %s arrived after the row moved on", ts)
-            return
-        _set_job(job_id, state="done", error="")
-        log.info("finding %s planned: %s", ts,
-                 f"{len(plan['steps'])} step(s)" if plan["can_fix"]
-                 else "brAIn would not make this change itself")
-        # YOLO mode: nobody presses Apply, the plan is carried out at once.
-        if yolo_mode() and plan.get("can_fix"):
-            why = await _start_apply(row)
-            if why:
-                log.info("YOLO mode could not apply finding %s: %s", ts, why)
-            else:
-                log.info("YOLO mode is applying finding %s's plan", ts)
+        await _store_plan(job_id, ts, plan)
     except Exception as exc:  # noqa: BLE001 — job errors surface in the UI
         # No journal line here: `engine._run_cli` already records every `-p`
         # run whatever happened to it, and a second one would count this
@@ -7246,6 +7235,59 @@ async def _run_plan(job_id: str) -> None:
             log.warning("could not put finding %s back to open: %s",
                         ts, store_exc)
         _set_job(job_id, state="error", error=str(exc)[:500])
+
+
+# The house's services as the last checks pass read them (`step_edit`).
+LAST_SERVICES: list[str] = []
+
+
+def _step_edit_plan(finding: dict, change: str) -> dict | None:
+    """The plan for a check's own edit (`step_edit.plan`), or None: when
+    the row carries none, the person wrote a different change, or the
+    automation no longer holds the step (then a model plans as before)."""
+    edit = finding.get("step_edit")
+    if not edit:
+        return None
+    said = str(finding.get("fix") or "")
+    if change and " ".join(change.split()) != " ".join(said.split()):
+        return None
+    try:
+        configs = checks.snapshot.load_configs()
+    except Exception as exc:  # noqa: BLE001 — a model plans instead
+        log.debug("could not read the automations for a step edit: %s", exc)
+        return None
+    cfg = next((c for c in configs.get("automations") or []
+                if isinstance(c, dict)
+                and str(c.get("id")) == str(edit.get("id"))), None)
+    # The services Home Assistant has now (the last checks pass): a step
+    # removed for calling a missing action is removed only while it is.
+    return step_edit.plan(edit, cfg, said, LAST_SERVICES) if cfg else None
+
+
+async def _store_plan(job_id: str, ts: int, plan: dict) -> None:
+    """A parsed plan onto its row: the floors asked, an edit's diff and
+    replay added, the job finished, and YOLO's apply when that is on."""
+    # The floors asked at the plan, and an edit's diff and replay.
+    plan = await _typed_plan_extras(plan)
+    row = await asyncio.to_thread(findings_store.set_plan, ts, plan)
+    if row is None:
+        # The finding was settled, or somebody pressed Cancel, while
+        # the run was out. `record_triage`'s rule: a verdict arriving
+        # late about a row that has moved on must not drag it back.
+        _set_job(job_id, state="done", error="")
+        log.info("plan for finding %s arrived after the row moved on", ts)
+        return
+    _set_job(job_id, state="done", error="")
+    log.info("finding %s planned: %s", ts,
+             f"{len(plan['steps'])} step(s)" if plan["can_fix"]
+             else "brAIn would not make this change itself")
+    # YOLO mode: nobody presses Apply, the plan is carried out at once.
+    if yolo_mode() and plan.get("can_fix"):
+        why = await _start_apply(row)
+        if why:
+            log.info("YOLO mode could not apply finding %s: %s", ts, why)
+        else:
+            log.info("YOLO mode is applying finding %s's plan", ts)
 
 
 def _close_fix_window(ts: int, started: float, ended: float) -> None:
@@ -14460,6 +14502,7 @@ def _note_registry(snapshot: dict) -> None:
     # is known by its domain whatever that is called (`house_words.ids`).
     if snapshot.get("services"):
         house_words.note_services(snapshot.get("services"))
+        LAST_SERVICES[:] = sorted(str(x) for x in snapshot.get("services") or ())
     try:
         states = snapshot.get("states") or {}
         if isinstance(states, dict) and states:
@@ -14966,6 +15009,22 @@ def _act_of(row: dict, urgent: bool = False) -> str:
     except Exception as exc:  # noqa: BLE001 — a word on a card, never the list
         log.debug("could not weigh a card's stakes: %s", exc)
         return answers_mod.act_tier(row, urgent)
+
+
+def _importance_of(row: dict) -> str:
+    """What a card costs the household (`importance.class_of`, #1691):
+    security, safety, a feature somebody uses, or cosmetic, from the
+    producer and what each entity it is about IS (the registry's class;
+    a food or water probe by `corrections.record_floor`). Never raises."""
+    try:
+        def food(eid: str) -> bool:
+            name = str((_NAMES.get(eid) or {}).get("name") or "")
+            return bool(eid.split(".", 1)[0] == "sensor"
+                        and corrections.record_floor(eid, name=name))
+        return importance.class_of(row, _device_class, food)
+    except Exception as exc:  # noqa: BLE001 — a word on a card, never the list
+        log.debug("could not weigh what a card costs: %s", exc)
+        return "feature"
 
 
 def _registry_answers(case: dict, subject: str = "") -> str:
@@ -18287,6 +18346,31 @@ async def _trial_result(session, row: dict, person_rows: list[dict],
         trials.evaluate, config, history, person_rows, started, end, tz, now)
 
 
+# The names of the brAIn automations the last checks pass set aside for
+# failing while the usage limit refused brAIn's runs (`checks.automations.
+# LIMIT_REASON`): the usage-limit fault names them as what it affects.
+LIMIT_AFFECTED: list[str] = []
+
+
+def _note_limit_affected(result: dict, snapshot: dict) -> None:
+    """``LIMIT_AFFECTED`` from this pass's withheld trail. Never raises."""
+    try:
+        from checks import automations as _autos  # noqa: PLC0415
+        states = snapshot.get("states") or {}
+        names = []
+        for row in result.get("withheld") or []:
+            if row.get("reason") != _autos.LIMIT_REASON:
+                continue
+            eid = str(row.get("subject") or "")
+            name = str(((states.get(eid) or {}).get("attributes") or {})
+                       .get("friendly_name") or "an automation")
+            if name not in names:
+                names.append(name)
+        LIMIT_AFFECTED[:] = names[:6]
+    except Exception as exc:  # noqa: BLE001 — a sentence on a fault row
+        log.debug("could not note what the usage limit affects: %s", exc)
+
+
 async def run_checks(reason: str = "schedule") -> dict:
     """One pass of every house check, applied to the findings store.
 
@@ -18330,6 +18414,7 @@ async def run_checks(reason: str = "schedule") -> dict:
         await asyncio.to_thread(_record_garden, snapshot, started)
         await asyncio.to_thread(_record_game, snapshot, started)
         result = checks.run_all(snapshot, started)
+        _note_limit_affected(result, snapshot)
 
         def apply() -> tuple[list[dict], int, list[dict], dict]:
             ran_sources = checks.sources_ran(result["ran"])
@@ -21502,6 +21587,10 @@ def _diagnostics_payload() -> dict:
                 "streak": int(RATE_LIMIT_STATE.get("streak") or 0),
                 "detail": journal.scrub(RATE_LIMIT_STATE.get("detail") or ""),
             },
+            # The automations that call brAIn and failed while the limit
+            # refused its runs, which the fault row names as affected
+            # rather than each being a problem of its own (#1669).
+            "limit_affected": list(LIMIT_AFFECTED),
         },
     }
     # Derived last, from everything above it. The verdict is part of the
@@ -23440,6 +23529,7 @@ def _cases_payload(now: float | None = None) -> dict:
         # chip, which never calls a row about food, water, heat or security
         # a tidy-up.
         case["act"] = _act_of(case, case["urgent"])
+        case["importance"] = _importance_of(case)
         case["chip"] = answers_mod.chip(case, case["urgent"])
         # Ignore's reason chips on the Resident's own reports
         # (`answers.reason_chips`): words for the box, never a press.
@@ -23781,6 +23871,7 @@ def _findings_payload() -> dict:
         row["reason_chips"] = answers_mod.reason_chips(row, urgent)
         # How soon to act (#1327), the same word a case carries.
         row["act"] = _act_of(row, urgent)
+        row["importance"] = _importance_of(row)
     for row in open_claims:
         row["who"] = _who_for("yes", name=name)
     # The badge's number, and it is THE queue count (`cases.queue_count`)

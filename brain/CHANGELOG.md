@@ -2,6 +2,18 @@
 
 All notable changes to **brAIn**, newest first. This project adheres to [Semantic Versioning](https://semver.org).
 
+## 5.5.62
+
+### Changed
+
+- A failed automation is titled by what it is for and what went wrong ("The front door check can't reach its sensor"), with one sentence of cause and a button that names its action; Home Assistant's own error text moves to the Technical line (1640).
+- Findings put "nothing at risk" first when that is so, never name which check noticed them, and give an app's menu path only when brAIn read it on a page; otherwise they say "the setting for it" (1661).
+- Finding titles and details are shown in household words: no ids, no "entity", no log phrases, a quoted automation name said as a name (1670).
+- A look that only restates the card, or says nothing, is not shown, and the look is asked for the measured fact behind each claim (1671).
+- Every open problem has a next step, or says there is nothing to do and offers to dismiss it or ask brAIn to change or turn it off; a finding is offered as fixable only when brAIn has an edit to make, such as removing an automation step that calls a service that no longer exists (1683, 1686).
+- An automation of brAIn's own that fails because Claude's usage limit refused it is not a second problem: the usage-limit line names it as affected, and it comes back only if it still fails after the window resets (1669).
+- Needs you orders problems by what they cost the household (security, safety, a feature someone uses, cosmetic) and shows that word on each (1691).
+
 ## 5.5.61
 
 ### Changed

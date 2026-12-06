@@ -337,6 +337,11 @@ _LOG_MEANINGS = (
     (re.compile(r"missing or not currently available|not currently available"
                 r"|\bunavailable\b", re.I),
      "something it tried to use is unavailable"),
+    # "No zwave_js nodes found for given targets": an integration's own
+    # action sent to something that integration does not control.
+    (re.compile(r"\bno [\w-]+(?: [\w-]+){0,2} (?:nodes?|devices?) "
+                r"(?:were |was )?found\b", re.I),
+     "it was sent to something that integration does not control"),
     (re.compile(r"\b404\b|not found|no such", re.I),
      "it asked for something that is no longer there"),
     (re.compile(r"json|decod|pars(?:e|ing)|unexpected (?:response|data|value)"

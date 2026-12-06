@@ -439,6 +439,25 @@ def tail(n: int = 50) -> list[dict]:
     return out
 
 
+REFUSALS_TAIL = 4000
+
+
+def refusals(hours: float = 48.0, now: float | None = None) -> list[float]:
+    """When the account's usage limit refused a run, newest last, over the
+    last ``hours``: what lets a check tell a brAIn automation failing BECAUSE
+    of the limit from one failing on its own (#1669)."""
+    now = time.time() if now is None else now
+    out = []
+    for row in tail(REFUSALS_TAIL):
+        try:
+            ts = float(row.get("ts") or 0)
+        except (TypeError, ValueError):
+            continue
+        if ts >= now - hours * 3600 and outcome_of(row) == "rate_limited":
+            out.append(ts)
+    return sorted(out)
+
+
 def summary(hours: float = 24.0, now: float | None = None) -> dict:
     """What happened in the window, by source and by outcome.
 

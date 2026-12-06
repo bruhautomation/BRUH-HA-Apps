@@ -18,12 +18,14 @@ import logging
 import os
 import re
 
+import finding_words
 import house_words
 
 from ._util import (DAY, House, age_days, domain_of, entity_list,
                     evidence_for, join_names, listify, merged_names,
                     target_offline_error,
-                    parse_ts, state_words, walk, when)
+                    parse_ts, spell_integration, state_words, walk,
+                    when)
 
 log = logging.getLogger("brain.checks.automations")
 
@@ -231,6 +233,19 @@ def _closest_notify(target: str, services: set[str]) -> str:
     return candidates[0] if len(candidates) == 1 else ""
 
 
+def _top_step_calling(config: dict, missing: list[str]) -> str:
+    """The path ("action/2") of the one top-level step that calls one of
+    ``missing``, or "" when none or several do."""
+    steps = config.get("actions", config.get("action"))
+    steps = [steps] if isinstance(steps, dict) else steps
+    if not isinstance(steps, list):
+        return ""
+    hits = [i for i, st in enumerate(steps) if isinstance(st, dict)
+            and str(st.get("action") or st.get("service") or "").strip()
+            .lower() in missing]
+    return f"action/{hits[0]}" if len(hits) == 1 else ""
+
+
 def dead_service(snap: dict, now: float) -> list[dict]:
     house = House(snap)
     services = set(snap.get("services") or [])
@@ -247,19 +262,56 @@ def dead_service(snap: dict, now: float) -> list[dict]:
             if not house.should_report(item["entity_id"], "auto.dead_service"):
                 continue
             hint = _closest_notify(missing[0], services)
-            out.append({
+            said = {"kind": kind, "alias": item.get("alias") or "",
+                    "key": (f"automation.{item['config'].get('id')}"
+                            if kind == "Automation" else f"script.{item['id']}")}
+            what = purpose(house, said)
+            what = what[:1].upper() + what[1:]
+            row = {
                 "text": f"{_label(kind, item)} calls a service that no "
                         "longer exists",
+                # What the household reads (#1670): what stops, in words.
+                "headline": f"{what} uses an action Home Assistant no longer has",
                 "detail": "Not registered: " + join_names(missing) + ". "
                           "The action fails every time it runs.",
+                "shown_detail": ("That step fails every time it runs, and "
+                                 "anything after it in the same list does "
+                                 "not happen."),
                 "fix": (f"Change it to {hint} — the only mobile notify "
                         "service registered now." if hint else
                         "Change the action to a service that exists "
                         "(Developer tools → Actions lists them)."),
                 "severity": "serious",
-                "fixable": True,
+                # Fixable only where brAIn knows the change: a notify
+                # service with one obvious successor, or one top-level step
+                # it can remove (#1686). Otherwise a person picks the action.
+                "fixable": bool(hint),
                 "entity_id": item["entity_id"],
-            })
+                "technical": [f"Not registered: {', '.join(missing)}"[:180]],
+                "touches": touches(house, said),
+            }
+            path = (_top_step_calling(item["config"], missing)
+                    if kind == "Automation" and not hint
+                    and item["config"].get("id") is not None else "")
+            if path:
+                node = _walk_step(item["config"], path)
+                doing = _doing(house, node) or "do its job"
+                row["step_edit"] = {
+                    "id": str(item["config"]["id"]), "path": path,
+                    "do": "remove",
+                    "service": str(node.get("action") or node.get("service")
+                                   or "").strip().lower(),
+                    "targets": _target_ids(node)[0]}
+                row["fix_label"] = "Remove the step"
+                row["fix"] = (f"Remove the step that would {doing}: Home "
+                              "Assistant no longer has that action, so the "
+                              "step fails every time. Or change it to an "
+                              "action that exists.")
+                row["fixable"] = True
+                row["shown_detail"] = (f"The step that would {doing} fails "
+                                       "every time it runs, so the steps "
+                                       "after it do not happen.")
+            out.append(row)
     return out
 
 
@@ -745,17 +797,141 @@ def player_words(house: House, stopped: dict) -> dict:
             "offline": False, "who": stopped["who"]}
 
 
+def purpose(house: House, item: dict) -> str:
+    """What an automation is FOR, as a card's title names it (#1640): "the
+    Front door automation" from the one thing its triggers watch, else its
+    alias when that is a name rather than a sentence ("the “Warm the car”
+    automation"), else "an automation". Never the whole alias: a sentence-
+    long one ran a title to seven lines on a phone."""
+    kind = str(item.get("kind") or "Automation").lower()
+    cfg = _config_for(house, item) or {}
+    watched: list[str] = []
+    for trig in _triggers(cfg):
+        watched += [e for e in _watched(house, trig) if e not in watched]
+    names = list(dict.fromkeys(house.label(e) for e in watched if e))
+    if len(names) == 1:
+        return f"the {names[0]} {kind}"
+    alias = " ".join(str(item.get("alias") or "").split())
+    if alias and len(alias) <= finding_words.ALIAS_NAME_MAX:
+        return f"the “{alias}” {kind}"
+    return f"an {kind}" if kind == "automation" else f"a {kind}"
+
+
+def touches(house: House, item: dict, node=None) -> list[str]:
+    """The entities an automation watches and the failed step acts on: what
+    its row's consequence class is read from (`importance`), never shown."""
+    cfg = _config_for(house, item) or {}
+    out: list[str] = []
+    for trig in _triggers(cfg):
+        out += _watched(house, trig)
+    if isinstance(node, dict):
+        out += _target_ids(node)[0]
+    return [e for e in dict.fromkeys(out) if "." in e][:12]
+
+
+def _platform(house: House, eid: str) -> str:
+    return str((house.registry.get(eid) or {}).get("platform") or "")
+
+
+def _not_its_devices(house: House, node) -> list[str]:
+    """The targets of a step calling an integration's own action that are
+    not that integration's devices ("refresh value" of Z-Wave sent to a
+    button another hub provides): read off the registry's platform, and
+    only for an integration that has devices here. [] otherwise."""
+    if not isinstance(node, dict):
+        return []
+    service = str(node.get("action") or node.get("service") or "")
+    domain = service.partition(".")[0]
+    if not domain or domain not in {_platform(house, e)
+                                    for e in house.registry}:
+        return []
+    ids, templates = _target_ids(node)
+    if templates:
+        return []
+    # An entity's own action ("light.turn_on" on a light) is never this:
+    # its platform is a hub's, and the action is the entity domain's.
+    return [e for e in ids if _platform(house, e)
+            and domain_of(e) != domain and _platform(house, e) != domain]
+
+
+def _step_change(house: House, item: dict, path: str, stopped: dict,
+                 later: list) -> dict:
+    """The one change a failed step's card can offer as an edit, or {}:
+    ``{"edit", "said", "label", "who"}``. Only for an automation in
+    automations.yaml (the writer edits that file), and only a change the
+    trace and the registry show: the step's action is gone (remove it), its
+    integration was sent something it does not control (take that out), or
+    a named device did not answer and steps after it were skipped (let the
+    rest run past it)."""
+    key = str(item.get("key") or "")
+    domain, _, ident = key.partition(".")
+    if domain != "automation" or not ident:
+        return {}
+    node = _walk_step(_config_for(house, item), path)
+    if not isinstance(node, dict):
+        return {}
+    services = set(house.snap.get("services") or ())
+    service = str(node.get("action") or node.get("service") or "").strip().lower()
+    doing = _doing(house, node) or "do its job"
+    if services and "." in service and "{" not in service \
+            and service not in services:
+        edit = {"id": ident, "path": path, "do": "remove",
+                "service": service, "targets": _target_ids(node)[0]}
+        return {"edit": edit, "label": "Remove the step",
+                "said": (f"Remove the step that would {doing}: Home "
+                         "Assistant no longer has that action, so the step "
+                         "fails every time and the rest never runs.")}
+    strangers = _not_its_devices(house, node)
+    if strangers:
+        names = join_names([house.label(e) for e in strangers], limit=3)
+        hub = spell_integration(service.partition(".")[0])
+        ids = _target_ids(node)[0]
+        kept = [house.label(e) for e in ids if e not in strangers]
+        edit = {"id": ident, "path": path, "do": "drop", "drop": strangers,
+                "service": service, "targets": ids}
+        short = house.label(strangers[0]) if len(strangers) == 1 else ""
+        return {"edit": edit, "who": names,
+                "label": (f"Take out {short}" if short and len(short) <= 24
+                          else "Fix the step"),
+                "said": (f"Take {names} out of that step: "
+                         + (f"it is not a {hub} device" if len(strangers) == 1
+                            else f"they are not {hub} devices")
+                         + ", so the step fails every time."
+                         + (f" {join_names(kept, limit=3)} still "
+                            "gets it." if kept else ""))}
+    if stopped and later:
+        edit = {"id": ident, "path": path, "do": "carry_on",
+                "service": service, "targets": _target_ids(node)[0]}
+        return {"edit": edit, "label": "Let the rest run",
+                "said": (f"Let the steps after it run even when "
+                         f"{stopped['who']} does not answer, so the rest of "
+                         "the automation still happens. Or bring "
+                         f"{stopped['who']} back so it answers.")}
+    return {}
+
+
+# What a card says when brAIn knows no change that would stop the error:
+# the choice is the household's, and the card says which choices there are.
+NO_KNOWN_CHANGE = ("brAIn cannot tell from the error which change would stop "
+                   "it. Ask brAIn to rewrite the failing step, turn the "
+                   "automation off in Home Assistant, or dismiss this if it "
+                   "does what you want.")
+
+
 def _trace_fix(item: dict, stopped: dict, failed: int, runs: int,
                player: dict | None = None) -> str:
-    """The step a failed run's card proposes, or why there is none yet."""
+    """The step a failed run's card proposes when no edit is offered, or
+    why there is none: never empty, and never a promise of a change brAIn
+    has not worked out (#1683)."""
     if player:
         who = player["who"]
         if player["offline"]:
             return (f"Switch {who} on and check it is on the network: "
-                    f"{item['alias']} works again by itself once it answers.")
+                    "the automation works again by itself once it answers.")
         if failed == 1 and runs > 1:
             return (f"Nothing to change: {who} answers now and the call "
-                    "failed once. brAIn says so again if it keeps failing.")
+                    "failed once. brAIn says so again if it keeps failing; "
+                    "dismiss this if you don't need to hear about it.")
         return (f"{who} answers now, so it refused the call while it "
                 "looked fine from here. Restart it; if the calls keep "
                 "failing after that, the fault is in the player itself "
@@ -767,14 +943,52 @@ def _trace_fix(item: dict, stopped: dict, failed: int, runs: int,
                 + (f"{stopped['who']} not answering once"
                    if stopped else "one thing not answering once")
                 + " is the likelier cause, and brAIn says so again if it "
-                "keeps failing.")
+                "keeps failing. Dismiss this if you don't need to hear "
+                "about it.")
     if stopped:
-        return (f"Bring {stopped['who']} back so it answers, or let Fix "
-                "mark that step to carry on past an error, so the rest of "
-                f"{item['alias']} still runs when {stopped['who']} does "
-                "not answer.")
-    return ("Fix proposes the change that stops this error, for you to "
-            "approve, or edit the automation in Home Assistant.")
+        return (f"Bring {stopped['who']} back so it answers: the automation "
+                "works again by itself once it does.")
+    return NO_KNOWN_CHANGE
+
+
+# A brAIn automation (one that calls brAIn's own actions) fails while the
+# account's usage limit refuses brAIn's runs: that is the limit, already
+# shown as a fault, and not a second problem with a different fix (#1669).
+# A run is the limit's when a refusal was journaled within this long of it.
+LIMIT_SLACK_S = 15 * 60
+LIMIT_REASON = ("it failed while the account's usage limit was refusing "
+                "brAIn's runs; it is raised only if it still fails after the "
+                "limit lifts")
+
+
+def calls_brain(config) -> bool:
+    """Whether an automation or script calls one of brAIn's own actions."""
+    return any(s.partition(".")[0] == "brain" for s in _service_calls(config))
+
+
+def _failed_on_limit(house: House, item: dict, last: dict) -> bool:
+    """True, with its trail line, when ``last`` is a run that failed at one
+    of brAIn's own actions while the usage limit refused brAIn's runs."""
+    refusals = [float(t) for t in house.snap.get("limit_refusals") or ()
+                if isinstance(t, (int, float))]
+    if not refusals:
+        return False
+    # Only a failure AT a brAIn action: a brAIn automation whose other step
+    # failed (a light, a lock) is that failure, and it is filed.
+    node = _walk_step(_config_for(house, item), last.get("last_step"))
+    service = (str(node.get("action") or node.get("service") or "")
+               if isinstance(node, dict) else "")
+    if service.strip().lower().partition(".")[0] != "brain":
+        return False
+    # The run failed beside a refusal (brAIn's action was refused as it
+    # ran); one that failed after the window reset has none near it.
+    start, end = _trace_start_ts(last), _trace_end_ts(last)
+    if not any(start - LIMIT_SLACK_S <= t <= end + LIMIT_SLACK_S
+               for t in refusals):
+        return False
+    house.gave_up("auto.trace_error", [{"entity_id": item["entity_id"]}],
+                  LIMIT_REASON, kind="explained")
+    return True
 
 
 def trace_error(snap: dict, now: float) -> list[dict]:
@@ -813,6 +1027,8 @@ def trace_error(snap: dict, now: float) -> list[dict]:
             continue
         if _explained_by_owner(house, item, last):
             continue
+        if _failed_on_limit(house, item, last):
+            continue
         failing.append({"item": item, "rows": rows, "last": last,
                         "failed": sum(1 for r in rows if _errored(r))})
 
@@ -837,13 +1053,18 @@ def trace_error(snap: dict, now: float) -> list[dict]:
                            f"{error[:300].rstrip('.')}. One cause behind them "
                            f"all is likelier than {len(members)} separate "
                            "faults."),
-                "fix": "Fix proposes one change to the cause they share, "
-                       "for you to approve; one repair is likely to clear "
-                       "every one of them.",
+                # One cause is likelier than N faults, and which change
+                # stops it is not in the error: no edit is offered, so the
+                # card is not marked as one brAIn can fix (#1686).
+                "headline": (f"{len(members)} automations stop at the same "
+                             "error"),
+                "fix": "Ask brAIn to find the cause they share: one repair "
+                       "is likely to clear every one of them. Or dismiss "
+                       "this if they do what you want.",
                 "severity": ("serious" if any(
                     not (f["failed"] == 1 and len(f["rows"]) > 1)
                     for f in members) else "warning"),
-                "fixable": True,
+                "fixable": False,
                 "entity_id": entity_ids[0],
                 "evidence": (evidence_for(entity_ids, "ended in this error",
                                           limit=12)
@@ -854,45 +1075,76 @@ def trace_error(snap: dict, now: float) -> list[dict]:
         for f in members:
             item, rows, last, failed = (f["item"], f["rows"], f["last"],
                                         f["failed"])
-            error, ids = _plain_error(house, last.get("error"))
-            step = step_words(house, item, last.get("last_step"))
-            stopped = stopped_words(house, item, last.get("last_step"),
-                                    str(last.get("error") or ""))
-            targeted = _failed_player(house, item, last.get("last_step"),
-                                      stopped)
-            player = player_words(house, targeted)
-            # The cause in plain words first, then Core's own (#1318).
-            meaning = house_words.known_log_meaning(error)
-            tally = (f" {failed} of its last {len(rows)} runs ended in an "
-                     "error." if len(rows) > 1 else
-                     " It is the only run Home Assistant still keeps.")
-            row = {
-                "text": f"{_label_of(item)} failed the last time it ran",
-                "detail": (f"On {when(_trace_start(last))}"
-                           + (f", {step}" if step else "")
-                           + (f": {meaning} (Home Assistant said: "
-                              f"{error[:300].rstrip('.')})." if meaning and
-                              error else
-                              f": {error[:300].rstrip('.')}." if error else
-                              ": the run ended in an error.")
-                           + (f" {stopped['said']}" if stopped else "")
-                           + (f" {player['said']}" if player else "")
-                           + tally),
-                "fix": _trace_fix(item, stopped, failed, len(rows), player),
-                # A single failure among clean runs is most often something
-                # transient (a device that did not answer once); a player
-                # that answers now and failed once is not even that.
-                "severity": ("info" if player and not player["offline"]
-                             and failed == 1 and len(rows) > 1
-                             else "warning" if failed == 1 and len(rows) > 1
-                             else "serious"),
-                "fixable": True,
-                "entity_id": item["entity_id"],
-            }
-            if ids:
-                row["evidence"] = evidence_for(ids, "named in the error")
-            out.append(row)
+            out.append(_failed_row(house, item, rows, last, failed))
     return out
+
+
+def _failed_row(house: House, item: dict, rows: list[dict], last: dict,
+                failed: int) -> dict:
+    """One automation's failed-run row. Its `text` is the key it has always
+    been filed under; what the household reads is `headline` (what the
+    automation is for, and what it cannot reach) and `shown_detail` (one
+    plain sentence of cause), with Core's own words under Technical (#1640,
+    #1670). Fixable only with an edit brAIn worked out (`step_edit`), and the
+    button says what that edit does (#1686)."""
+    path = last.get("last_step")
+    error, ids = _plain_error(house, last.get("error"))
+    step = step_words(house, item, path)
+    stopped = stopped_words(house, item, path, str(last.get("error") or ""))
+    targeted = _failed_player(house, item, path, stopped)
+    player = player_words(house, targeted)
+    meaning = house_words.known_log_meaning(error)
+    later = _steps_after(_config_for(house, item), path)
+    blip = failed == 1 and len(rows) > 1
+    change = {} if blip or player else _step_change(house, item, path,
+                                                    stopped, later)
+    tally = (f" {failed} of its last {len(rows)} runs ended in an error."
+             if len(rows) > 1 else
+             " It is the only run Home Assistant still keeps.")
+    what = purpose(house, item)
+    who = change.get("who") or (stopped or {}).get("who") or ""
+    headline = (f"{what} can't reach {who}" if who else
+                f"{what} stops before it finishes")
+    cause = (f"It stopped {step}" if step else "It stopped partway")
+    cause += (f": {meaning}." if meaning else
+              ": Home Assistant refused that step." if error else ".")
+    row = {
+        "text": f"{_label_of(item)} failed the last time it ran",
+        "headline": headline[:1].upper() + headline[1:],
+        "detail": (f"On {when(_trace_start(last))}"
+                   + (f", {step}" if step else "")
+                   + (f": {meaning} (Home Assistant said: "
+                      f"{error[:300].rstrip('.')})." if meaning and
+                      error else
+                      f": {error[:300].rstrip('.')}." if error else
+                      ": the run ended in an error.")
+                   + (f" {stopped['said']}" if stopped else "")
+                   + (f" {player['said']}" if player else "")
+                   + tally),
+        "shown_detail": (cause
+                         + (f" {stopped['said']}" if stopped else "")
+                         + (f" {player['said']}" if player else "")
+                         + tally),
+        "fix": change.get("said") or _trace_fix(item, stopped, failed,
+                                                len(rows), player),
+        # A single failure among clean runs is most often something
+        # transient (a device that did not answer once); a player that
+        # answers now and failed once is not even that.
+        "severity": ("info" if player and not player["offline"]
+                     and blip else "warning" if blip else "serious"),
+        "fixable": bool(change),
+        "entity_id": item["entity_id"],
+        "touches": touches(house, item, _walk_step(_config_for(house, item),
+                                                   path)),
+    }
+    if change:
+        row["step_edit"] = change["edit"]
+        row["fix_label"] = change["label"]
+    if error:
+        row["technical"] = [f"Home Assistant said: {error[:180]}"]
+    if ids:
+        row["evidence"] = evidence_for(ids, "named in the error")
+    return row
 
 
 # Core keeps five traces per automation by default, so a motion-triggered
