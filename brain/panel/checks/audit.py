@@ -400,7 +400,21 @@ def custom_unused(snap: dict, now: float) -> list[dict]:
 # addon.needed_stopped — an add-on an integration needs, stopped
 # ---------------------------------------------------------------------------
 
-def needed_stopped(snap: dict) -> list[tuple[dict, list[dict]]]:
+def addon_dependents(snap: dict, addon: dict) -> str:
+    """The integrations set up from this add-on's discovery, by name, or
+    ""."""
+    offers = {str(d) for d in addon.get("discovery") or ()}
+    if not offers:
+        return ""
+    return join_names(sorted({
+        str(e.get("title") or e.get("domain"))
+        for e in snap.get("config_entries") or ()
+        if isinstance(e, dict) and e.get("source") == "hassio"
+        and not e.get("disabled_by") and str(e.get("domain") or "") in offers}))
+
+
+def needed_stopped(snap: dict, any_boot: bool = False
+                   ) -> list[tuple[dict, list[dict]]]:
     """``[(add-on, [entries])]``: an add-on that announced a service an
     integration was set up from (`source: hassio`, the Supervisor's own
     discovery), stopped. Only `boot: manual` — `sys.addon_down` reports an
@@ -414,9 +428,10 @@ def needed_stopped(snap: dict) -> list[tuple[dict, list[dict]]]:
     for a in (snap.get("supervisor") or {}).get("addons") or ():
         if not isinstance(a, dict) or not a.get("installed", True):
             continue
-        if str(a.get("boot") or "") != "manual":
+        if not any_boot and str(a.get("boot") or "") != "manual":
             continue
-        if str(a.get("state") or "") in ("started", "startup", "error", ""):
+        if str(a.get("state") or "") in ("started", "startup", "") or (
+                not any_boot and a.get("state") == "error"):
             continue
         offers = {str(d) for d in a.get("discovery") or ()}
         needs = [e for e in entries if str(e.get("domain") or "") in offers]
@@ -426,20 +441,24 @@ def needed_stopped(snap: dict) -> list[tuple[dict, list[dict]]]:
 
 
 def addon_needed(snap: dict, now: float) -> list[dict]:
+    from .system import addon_stop_said, addon_stopped_text  # noqa: PLC0415
+
     rows = []
     for addon, needs in needed_stopped(snap):
         name = str(addon.get("name") or addon.get("slug") or "an add-on")
         who = join_names(sorted({str(e.get("title") or e.get("domain"))
                                  for e in needs}))
         rows.append({
-            "text": f"{who} needs the {name} add-on, and it is stopped",
-            "detail": (f"{who} was set up from the {name} add-on, which is "
-                       "stopped and set to start only by hand, so "
-                       + ("it has" if len(needs) == 1 else "they have")
+            # The add-on's own row text (`system.addon_stopped_text`), so
+            # "Leave stopped" on it is one answer for the add-on and for
+            # what needs it (#1688).
+            "text": addon_stopped_text(name),
+            "detail": (addon_stop_said(addon) + f" {who} was set up from "
+                       "it, so " + ("it has" if len(needs) == 1
+                                    else "they have")
                        + " nothing to talk to."),
-            "fix": (f"Start {name} under Settings > Add-ons and turn on "
-                    f"Start on boot, or delete {who} under Settings > "
-                    "Devices & services if you no longer use it."),
+            "fix": (f"Start {name}, or leave it stopped if you no longer "
+                    f"use {who}."),
             "severity": "warning",
             "fixable": False,
             "entity_id": "",

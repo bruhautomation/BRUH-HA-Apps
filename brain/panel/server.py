@@ -25703,6 +25703,51 @@ async def h_finding_elevate(request: web.Request) -> web.Response:
         "elevated": True, **(await asyncio.to_thread(_findings_payload))})
 
 
+ADDON_ROW_SOURCES = ("check:sys.addon_down", "check:addon.needed_stopped")
+
+
+async def h_finding_start_addon(request: web.Request) -> web.Response:
+    """Start now, on a stopped or crashed add-on's row (#1688): the add-on
+    the row names, found by its own row text (`system.addon_texts`, an
+    identity, never a pattern) in the Supervisor's list, started through
+    the same call the overnight healing makes (`healing.perform`, which
+    writes it to the action ledger first)."""
+    import aiohttp  # noqa: PLC0415
+    from checks import system as sys_checks  # noqa: PLC0415
+
+    finding = _finding_or_404(request)
+    if str(finding.get("source") or "") not in ADDON_ROW_SOURCES:
+        raise web.HTTPBadRequest(text="This row is not about an add-on.")
+    text = str(finding.get("text") or "")
+    try:
+        async with aiohttp.ClientSession() as session:
+            listed = await checks.snapshot._supervisor_get(session, "/addons")
+            addons = (listed or {}).get("addons") or []
+            target = next((a for a in addons if isinstance(a, dict)
+                           and text in sys_checks.addon_texts(a)), None)
+            if target is None or not target.get("slug"):
+                raise web.HTTPConflict(
+                    text="brAIn could not find that add-on in the "
+                         "Supervisor's list any more.")
+            name = str(target.get("name") or target["slug"])
+            ok, why = await healing.perform(session, {
+                "remedy": "addon.start", "verb": "start",
+                "kind": "supervisor",
+                "path": f"/addons/{target['slug']}/start",
+                "target": target["slug"], "label": name, "entities": [],
+                "sentence": f"started the {name} add-on"})
+    except web.HTTPException:
+        raise
+    except Exception as exc:  # noqa: BLE001 — said, never a 500
+        log.warning("could not start an add-on: %s", exc)
+        raise web.HTTPConflict(text="The Supervisor could not be reached.")
+    if not ok:
+        raise web.HTTPConflict(text=f"{name} did not start: {why}")
+    log.info("started the %s add-on on the household's press",
+             log_safe(name))
+    return web.json_response({"ok": True, "started": name})
+
+
 async def h_finding_recheck(request: web.Request) -> web.Response:
     finding = _finding_or_404(request)
     return web.json_response(await _recheck_finding(finding))
@@ -33227,6 +33272,8 @@ def make_app() -> web.Application:
     # and "recheck" is not an ending, so it must not fall into the table
     # of them.
     app.router.add_post("/api/finding/{ts}/recheck", h_finding_recheck)
+    app.router.add_post("/api/finding/{ts}/start_addon",
+                        h_finding_start_addon)
     app.router.add_post("/api/finding/{ts}/elevate", h_finding_elevate)
     # Before the generic {verb} route, like snooze and discuss: this ending
     # has to create the item before the row it reads is deleted, which the

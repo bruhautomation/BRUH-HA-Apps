@@ -489,10 +489,14 @@ def _addon_attempts(finding: dict, snap: dict, patterns: list[str]) -> list[dict
     # The row's text is its identity: the store dedupes on it, so it is
     # the one stable id a finding has. `addon_down` files two rows and
     # only one of them is startable.
-    if str(finding.get("text") or "") != sys_checks.ADDON_STOPPED_TEXT:
-        return []
+    text = str(finding.get("text") or "")
+    whole = text == sys_checks.ADDON_STOPPED_TEXT   # a row from before #1688
     out = []
     for target in _addon_targets(snap):
+        # One row per add-on since #1688: the row names its own.
+        if not whole and text != sys_checks.addon_stopped_text(
+                target["label"]):
+            continue
         # An add-on is a container, not an entity, and expanding a slug
         # into the entities the `hassio` integration created for it means
         # matching on a unique_id shape nothing guarantees. So it is not
