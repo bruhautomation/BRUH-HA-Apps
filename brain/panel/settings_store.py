@@ -598,7 +598,7 @@ def save(fields: dict) -> dict:
             clean[key] = clean_holds_lifted(value)
         elif key == "occasion_calendars":
             clean[key] = clean_calendars(value)
-        elif key in NOTIFY_POLICY_KEYS or key == "speak_first":
+        elif key in NOTIFY_POLICY_KEYS or key in ("speak_first", "notify_level"):
             clean[key] = clean_notify_policy(key, value)
         elif key == "honeytoken_entities":
             clean[key] = clean_entity_list(value)
@@ -753,8 +753,17 @@ NOTIFY_CLAUSE_MAX = 200
 #                           default: a voice in the room is louder than a
 #                           phone in a pocket, and nobody should meet it
 #                           without having asked for it (`household.py`).
+#   notify_level          — how far down the severities a phone may ring,
+#                           chosen on ⚙ › Notifications as a few plain levels
+#                           (#1598): one of `NOTIFY_LEVELS`, or "" for "the
+#                           add-on option decides", the default, so an
+#                           install that never presses a level behaves as
+#                           every release before it. Read by
+#                           `server._findings_notify_target` over the option,
+#                           because it is what somebody pressed last.
+NOTIFY_LEVELS = ("critical", "serious", "warning", "info")
 DEFAULTS.update({"notify_policy": "", "notify_policy_learned": [],
-                 "speak_first": False})
+                 "speak_first": False, "notify_level": ""})
 
 _CONTROL = re.compile(r"[\x00-\x1f\x7f]+")
 
@@ -789,6 +798,13 @@ def clean_notify_policy(key: str, value):
     if key == "speak_first":
         if not isinstance(value, bool):
             raise ValueError("speak_first must be a boolean")
+        return value
+    if key == "notify_level":
+        if value is None or value == "":
+            return ""
+        if not isinstance(value, str) or value not in NOTIFY_LEVELS:
+            raise ValueError("notify_level must be one of "
+                             + ", ".join(NOTIFY_LEVELS))
         return value
     if key == "notify_policy":
         if value is None:
@@ -827,6 +843,9 @@ def _load_notify_policy(data: dict, out: dict) -> None:
     # Anything but an explicit True is off: a value that could not be read
     # must not start a voice in somebody's kitchen.
     out["speak_first"] = data.get("speak_first") is True
+    # A level that cannot be read is no level: the add-on option decides.
+    level = data.get("notify_level")
+    out["notify_level"] = level if isinstance(level, str) and level in NOTIFY_LEVELS else ""
 
 
 def notify_policy_text(settings: dict | None = None) -> str:

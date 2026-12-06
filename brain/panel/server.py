@@ -122,6 +122,7 @@ import contextlib
 import contextvars
 import fcntl
 import functools
+import gzip
 import hashlib
 import base64
 import json
@@ -1789,6 +1790,16 @@ def _findings_notify_target() -> tuple[str, str]:
                                      "")).strip().lower()
     if severity not in findings_store.SEVERITIES:
         severity = notify_router.DEFAULT_MIN_SEVERITY
+    # A level pressed on ⚙ › Notifications (#1598) is the newest word on
+    # what may ring a phone, so it is read over the option. Unset — every
+    # install that never pressed one — the option decides, as before; a
+    # settings file that cannot be read changes nothing.
+    try:
+        chosen = settings_store.load().get("notify_level")
+    except Exception:  # noqa: BLE001 — the floor never fails on this
+        chosen = ""
+    if isinstance(chosen, str) and chosen in findings_store.SEVERITIES:
+        severity = chosen
     return service, severity
 
 
@@ -9975,7 +9986,7 @@ async def h_index(request: web.Request) -> web.Response:
     # after style.css. `?nohouse=1` is the safe mode and skips both.
     html = await asyncio.to_thread(house_ui.render, html,
                                    house_ui.wants_off(request.query))
-    return web.Response(text=html, content_type="text/html")
+    return await _text_response(request, "index.html", html, "text/html", {})
 
 
 async def h_house_file(request: web.Request) -> web.Response:
@@ -10017,12 +10028,73 @@ async def h_house_outcome(request: web.Request) -> web.Response:
     return web.json_response(out)
 
 
+# The panel's own files, gzipped for a client that accepts it (#1684): about
+# app.js, style.css and the page, whole, on every cold load, which a
+# phone over remote access pulled uncompressed. Compressed once per version of the
+# file (the cache below is keyed on the text itself, so an edit is a new
+# entry) and off the loop; stdlib only. A client that does not say gzip
+# gets the bytes as they are, and every answer says `Vary: Accept-Encoding`
+# so nothing in between hands one client's answer to the other.
+GZIP_MIN_BYTES = 1024
+GZIP_LEVEL = 6
+_GZIP_CACHE: dict[str, tuple[str, bytes]] = {}
+
+
+def _accepts_gzip(request: web.Request) -> bool:
+    """Whether the request's Accept-Encoding takes gzip (a ``q=0`` refuses
+    it). Never raises."""
+    try:
+        header = str(request.headers.get("Accept-Encoding") or "")
+        for part in header.split(","):
+            token, _sep, params = part.strip().partition(";")
+            if token.strip().lower() not in ("gzip", "*"):
+                continue
+            q = params.strip().lower()
+            if q.startswith("q="):
+                try:
+                    return float(q[2:]) > 0
+                except ValueError:
+                    return False
+            return True
+    except Exception:  # noqa: BLE001 — unreadable is "send it plain"
+        return False
+    return False
+
+
+def _gzipped(key: str, text: str) -> bytes:
+    """``text`` gzipped, from memory when this exact text was compressed
+    last time under ``key``."""
+    digest = hashlib.sha1(text.encode("utf-8", "surrogatepass")).hexdigest()
+    cached = _GZIP_CACHE.get(key)
+    if cached is not None and cached[0] == digest:
+        return cached[1]
+    body = gzip.compress(text.encode("utf-8"), compresslevel=GZIP_LEVEL, mtime=0)
+    _GZIP_CACHE[key] = (digest, body)
+    return body
+
+
+async def _text_response(request: web.Request, key: str, text: str,
+                         ctype: str, headers: dict) -> web.Response:
+    """A text answer, gzipped when the client takes it. A compression that
+    fails sends the text plain."""
+    headers = {**headers, "Vary": "Accept-Encoding"}
+    if len(text) >= GZIP_MIN_BYTES and _accepts_gzip(request):
+        try:
+            body = await asyncio.to_thread(_gzipped, key, text)
+        except Exception as exc:  # noqa: BLE001 — plain is still an answer
+            log.debug("could not gzip %s: %s", key, exc)
+        else:
+            return web.Response(body=body, content_type=ctype, charset="utf-8",
+                                headers={**headers, "Content-Encoding": "gzip"})
+    return web.Response(text=text, content_type=ctype, headers=headers)
+
+
 def _static(name: str, ctype: str):
     async def handler(request: web.Request) -> web.Response:
-        return web.Response(
-            text=await asyncio.to_thread(_read_static, name), content_type=ctype,
-            headers={"Cache-Control": "public, max-age=86400"},
-        )
+        text = await asyncio.to_thread(_read_static, name)
+        return await _text_response(
+            request, name, text, ctype,
+            {"Cache-Control": "public, max-age=86400"})
     return handler
 
 
@@ -10542,8 +10614,80 @@ async def h_changelog(request: web.Request) -> web.Response:
     })
 
 
+# What `/api/status` reads off disk (`_status_payload`), held in memory and
+# read again behind the answer (#1684). On a large house the read is slow,
+# and every viewer polls it: a first paint waited on it and so did every
+# poll. A copy younger than `STATUS_FRESH_S` is the answer; an
+# older one up to `STATUS_STALE_MAX_S` is the answer too while a fresh one
+# is read behind it, one read at a time; past that, or after anything
+# somebody did (`status_fresh_middleware` marks every request that is not a
+# read), the answer waits for a fresh read, so a press is never answered
+# with what was true before it. `?fresh=1` asks for that too. The parts of
+# the answer that live in memory (the sign-in check, the jobs, the queue)
+# are read per request as before.
+STATUS_FRESH_S = 3.0
+STATUS_STALE_MAX_S = 600.0
+_STATUS_CACHE: dict = {"at": 0.0, "value": None, "gen": 0, "held_gen": -1,
+                       "task": None, "task_gen": -1}
+
+
+def _status_invalidate() -> None:
+    """Something changed: the next status answer waits for a fresh read."""
+    _STATUS_CACHE["gen"] = int(_STATUS_CACHE.get("gen") or 0) + 1
+
+
+async def _status_compute(gen: int):
+    value = await asyncio.to_thread(_status_payload)
+    if gen == _STATUS_CACHE["gen"]:
+        _STATUS_CACHE.update(at=time.monotonic(), value=value, held_gen=gen)
+    return value
+
+
+def _status_task() -> asyncio.Future:
+    """The read in flight for the current generation, started if none is."""
+    gen = int(_STATUS_CACHE.get("gen") or 0)
+    task = _STATUS_CACHE.get("task")
+    if task is None or task.done() or _STATUS_CACHE.get("task_gen") != gen:
+        task = asyncio.ensure_future(_status_compute(gen))
+        # A read behind the answer that fails is logged, never left as an
+        # unretrieved exception; the next poll reads again.
+        task.add_done_callback(
+            lambda t: t.cancelled() or (t.exception() and log.debug(
+                "status read failed: %s", t.exception())))
+        _STATUS_CACHE.update(task=task, task_gen=gen)
+    return task
+
+
+async def _status_read(fresh: bool = False):
+    """``(auth, read)`` for `/api/status`, from memory when it can be."""
+    value = _STATUS_CACHE.get("value")
+    held = value is not None and _STATUS_CACHE.get("held_gen") == _STATUS_CACHE["gen"]
+    age = time.monotonic() - float(_STATUS_CACHE.get("at") or 0)
+    if not fresh and held and age < STATUS_FRESH_S:
+        return value
+    if not fresh and held and age < STATUS_STALE_MAX_S:
+        _status_task()
+        return value
+    return await asyncio.shield(_status_task())
+
+
+@web.middleware
+async def status_fresh_middleware(request: web.Request, handler):
+    """Anything that is not a read may change what `/api/status` says, so
+    the next answer waits for a fresh read (`_status_read`)."""
+    try:
+        return await handler(request)
+    finally:
+        if request.method not in ("GET", "HEAD", "OPTIONS"):
+            _status_invalidate()
+
+
 async def h_status(request: web.Request) -> web.Response:
-    auth, read = await asyncio.to_thread(_status_payload)
+    try:
+        auth, read = await _status_read("fresh" in request.query)
+    except Exception as exc:  # noqa: BLE001 — answered the way it always was
+        log.debug("status cache unread, reading directly: %s", exc)
+        auth, read = await asyncio.to_thread(_status_payload)
     # Re-earn a verdict that has gone stale. Lazy on purpose — see
     # AUTH_RECHECK_S: this is the one path a person looking at the panel
     # already drives, so the cost lands where somebody is asking and
@@ -23744,6 +23888,9 @@ FINDING_VERBS = {
              "noted": "Fixed by the homeowner on {date}: {text}. They said: "
                       "{note}",
              "source": "homeowner",
+             # The template is the record of a chore, not a fact about the
+             # house: Knowledge keeps it with the records (#1565).
+             "record": True,
              "label": "done", "hint": True},
     # "I've read what brAIn changed" — the ending for an automated fix,
     # which already wrote its own memory line when it made the change.
@@ -23995,7 +24142,8 @@ async def _end_finding(finding: dict, spec: dict, note: str, *,
         await _submit_memory(
             fact, source=spec.get("source", "homeowner"),
             subject=subjects[0] if subjects else "", subjects=subjects[1:],
-            run_id=str(finding.get("run_id") or ""))
+            run_id=str(finding.get("run_id") or ""),
+            record=spec.get("record") is True)
     # And the rule it corrects. Wrong on a check's row is the homeowner
     # saying this rule has this entity wrong — the sensor is not stuck, it
     # is a contact on a cupboard nobody opens — and until 2.2 that landed
@@ -25678,7 +25826,9 @@ async def _decide_proposal(ts: int, verb: str,
         return {"error": "that proposal has already been answered"}, 409
     fact = proposals.memory_line(row, status)
     if fact:
-        await _submit_memory(fact, source="homeowner")
+        # The record of a suggestion answered, kept apart from what brAIn
+        # knows about the house on Knowledge (#1565).
+        await _submit_memory(fact, source="homeowner", record=True)
 
     if applied and row.get("kind") == "intent":
         # A proposal is answered and gone; an armed intent is a state of
@@ -27841,7 +27991,7 @@ def _write_shared_memory(text: str) -> None:
 def _queue_memory_fact(fact: str, source: str = "panel",
                       confidence: str = "medium", *, subject: str = "",
                       subjects=(), run_id: str = "",
-                      expires: str = "") -> None:
+                      expires: str = "", record: bool = False) -> None:
     """Append a candidate fact to the memory inbox.
 
     The panel does NOT write memory.md. One writer owns that document —
@@ -27860,6 +28010,7 @@ def _queue_memory_fact(fact: str, source: str = "panel",
     Absent keys are not written, so a line from a writer that knows none
     of this is the line it always was.
     """
+    is_record = record is True
     try:
         MEMORY_INBOX_DIR.mkdir(parents=True, exist_ok=True)
         record = {"ts": int(time.time()), "source": source, "fact": fact,
@@ -27875,6 +28026,10 @@ def _queue_memory_fact(fact: str, source: str = "panel",
             record["run_id"] = str(run_id)[:64]
         if expires:
             record["expires"] = str(expires)[:10]
+        if is_record:
+            # The record of something done, not a fact about the house
+            # (`facts_store.is_record`).
+            record["record"] = True
         line = json.dumps(record, ensure_ascii=False)
         path = MEMORY_INBOX_DIR / f"{int(time.time())}-{source}.jsonl"
         with open(path, "a", encoding="utf-8") as f:
@@ -32416,7 +32571,8 @@ def make_app() -> web.Application:
     # export — the document plus every ledger. Everything else is far
     # smaller.
     app = web.Application(client_max_size=1024 * 1024,
-                          middlewares=[crash_middleware, starting_middleware])
+                          middlewares=[crash_middleware, starting_middleware,
+                                       status_fresh_middleware])
     app.router.add_get("/", h_index)
     app.router.add_get("/api/ready", h_ready)
     app.router.add_get("/style.css", _static("style.css", "text/css"))
