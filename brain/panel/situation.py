@@ -244,7 +244,9 @@ def build_frame(states, *, now: float, tz, tz_name: str = "",
 
     `door_pairs` is `closures.door_pairs` off the last checks pass: a
     lock's own door sensor outvoted by its door's contact sensor while the
-    lock is locked is a shut door here (`closures.outvoted`, #1130)."""
+    lock is locked is a shut door here (`closures.outvoted`, #1130); one
+    that disagrees with the contact while the lock is unlocked is said as a
+    disagreement, never as an open door (`closures.disputed`)."""
     import baselines  # noqa: PLC0415 — the hour-of-week bucket, one answer
     import closures  # noqa: PLC0415
 
@@ -295,6 +297,7 @@ def build_frame(states, *, now: float, tz, tz_name: str = "",
     bucket = baselines.hour_of_week(now, tz or dt.timezone.utc)
     open_rows = []
     shut_by_contact = closures.outvoted(smap, door_pairs)
+    in_dispute = closures.disputed(smap, door_pairs)
     for eid, st in sorted(smap.items()):
         attrs = st.get("attributes") or {}
         if not closures.is_closure(eid, attrs):
@@ -304,8 +307,22 @@ def build_frame(states, *, now: float, tz, tz_name: str = "",
         if eid in shut_by_contact:
             continue
         usual = closures.usual_open(shut.get(eid) or {}, bucket)
+        # A lock is unlocked, never "open": the frame said every closure
+        # "is open", and a closed door left unlocked came out of the model
+        # as "the back door is open" over a door card that says Closed.
+        word = "unlocked" if eid.startswith("lock.") else "open"
+        # A lock's own door sensor that says open while the door's contact
+        # says closed (the lock unlocked) is a disagreement, not an open
+        # door: the summary must not say "open" over a door card that
+        # says Closed.
+        against = ""
+        if eid in in_dispute:
+            word = "disputed"
+            contact = str(in_dispute[eid].get("contact") or "")
+            against = _name(contact, smap.get(contact) or {}, names)
         open_rows.append({
-            "entity_id": eid, "name": _name(eid, st, names),
+            "entity_id": eid, "name": _name(eid, st, names), "word": word,
+            **({"against": against} if against else {}),
             "usual_open": None if usual is None else round(float(usual), 2),
             "unusual": usual is not None and usual < UNUSUAL_SHARE})
     open_rows.sort(key=lambda r: (not r["unusual"], r["entity_id"]))
@@ -531,10 +548,19 @@ def render(frame: dict) -> str:
             bits.append(f"{row['lights_on']} light(s) on")
         lines.append(f"[room:{name}] " + "; ".join(bits))
     for r in frame.get("closures") or []:
+        if r.get("word") == "disputed":
+            against = r.get("against") or "the door's contact sensor"
+            lines.append(f"[closure:{r['entity_id']}] {r['name']} reads open "
+                         f"while {against} "
+                         "on the same door reads closed, and the lock is not "
+                         "locked: the two sensors disagree about whether the "
+                         "door is open, so never say it is open")
+            continue
+        word = "unlocked" if r.get("word") == "unlocked" else "open"
         usual = ("never watched at this hour" if r.get("usual_open") is None
-                 else f"usually open {round(r['usual_open'] * 100)}% of "
+                 else f"usually {word} {round(r['usual_open'] * 100)}% of "
                       "this hour")
-        lines.append(f"[closure:{r['entity_id']}] {r['name']} is open — "
+        lines.append(f"[closure:{r['entity_id']}] {r['name']} is {word} — "
                      f"{usual}" + (" (unusual)" if r.get("unusual") else ""))
     for r in frame.get("appliances") or []:
         lines.append(f"[appliance:{r['entity_id']}] {r['name']} is running "
