@@ -121,6 +121,7 @@
         "name": "Fout",
         "state": {
           "none": "Geen",
+          "offline": "Offline",
           "other": "Overig",
           "button_pressed": "Gestopt met de knop",
           "low_water_level": "Laag waterniveau",
@@ -389,7 +390,14 @@
     },
     "restart_required": {
       "title": "Start Home Assistant opnieuw op om de update van BRUH Cooking af te ronden",
-      "description": "BRUH Cooking {version} is geïnstalleerd, maar Home Assistant draait nog {loaded}, de versie die bij de laatste start is geladen, dus de verbeteringen uit de update werken nog niet. Herstart Home Assistant (Instellingen > Systeem > Herstarten) om hem te laden. Deze melding verdwijnt na de herstart."
+      "fix_flow": {
+        "step": {
+          "confirm": {
+            "title": "Home Assistant herstarten?",
+            "description": "BRUH Cooking {version} is geïnstalleerd, maar Home Assistant draait nog {loaded}, de versie die bij de laatste start is geladen, dus de verbeteringen uit de update werken nog niet. Herstart Home Assistant (Instellingen > Systeem > Herstarten) om hem te laden. Deze melding verdwijnt na de herstart.\n\nVerstuur om nu te herstarten: automatiseringen en verbindingen pauzeren even."
+          }
+        }
+      }
     }
   },
   "exceptions": {
