@@ -210,7 +210,7 @@ const css = (morph) => `
 // or the camera could not see: the icon says what the words say.
 const SHIELD_ALERT = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12,1L3,5V11C3,16.55 6.84,21.74 12,23C17.16,21.74 21,16.55 21,11V5L12,1M11,7H13V13H11V7M11,15H13V17H11V15Z"/></svg>';
 const SHIELD_OK = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12,1L3,5V11C3,16.55 6.84,21.74 12,23C17.16,21.74 21,16.55 21,11V5L12,1M10,17L6,13L7.41,11.59L10,14.17L16.59,7.58L18,9L10,17Z"/></svg>';
-const WATCH_WORDS = { idle: 'On · waiting for a print', watching: 'Watching', looking: 'brAIn is looking',
+const WATCH_WORDS = { idle: 'On · waiting for a print', watching: 'Watching', looking: 'brAIn is looking', unsure: 'Could not check',
   basic: 'Watching (without brAIn)', warning: 'Warning', failure: 'Print failed', covered: 'Camera covered — not checking',
   dark: 'Too dark to see — not checking', frozen: 'Camera frozen — not checking', no_camera: 'No camera — not checking' };
 
@@ -288,11 +288,15 @@ class BruhBambuCard extends HTMLElement {
     const lightOff = dark && p.attrs.chamber_light === false;
     const next = a.next_look_layer ? `the next look is at layer ${a.next_look_layer}` : 'it looks again later in the print';
     const why = String(a.last_look || '').trim().replace(/[.\s]+$/, '');
+    // A look that saw the print but could not tell (a bed seen edge-on) is
+    // calm the same way, and says which look it was.
+    const unsure = d.state === 'unsure';
     const words = lightOff ? "Couldn't see the print — light is off"
+      : unsure ? `The look${a.last_look_layer ? ` at layer ${a.last_look_layer}` : ''} couldn't check the print; ${next}.`
       : blind ? `The last look couldn't see the print${why ? `: ${why}` : ''}. Nothing is needed; ${next}.`
         : `${WATCH_WORDS[d.state] || d.state}${d.state === 'watching' && a.next_look_layer ? ` · next look at layer ${a.next_look_layer}` : ''}`;
     // The "!" shield for any look that could not see; its colour says how much it matters.
-    const shield = tone || lightOff || blind ? SHIELD_ALERT : SHIELD_OK;
+    const shield = tone || lightOff || blind || unsure ? SHIELD_ALERT : SHIELD_OK;
     return `<div class="watch quiet ${tone || (lightOff ? 'warn' : '')}"><div class="line" title="${esc(a.sentence || words)}">${shield}<span class="text"><b>Failure detection</b> <span>${esc(words)}</span></span></div></div>`;
   }
 

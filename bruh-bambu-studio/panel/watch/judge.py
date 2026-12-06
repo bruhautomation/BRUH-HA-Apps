@@ -35,6 +35,12 @@ PLATE = ("empty", "has_print", "unknown")
 # anything must be before somebody is told, by the sensitivity chosen.
 PAUSE_AT = {"low": 0.85, "medium": 0.75, "high": 0.65}
 WARN_AT = {"low": 0.7, "medium": 0.55, "high": 0.4}
+# A look that says the print is fine with less certainty than this did not
+# check it (a bed seen edge-on, a smear): it is "unsure", said as "could not
+# check", and looked at again a few layers on instead of at the plan's next
+# look. A warning or a failure is never made unsure: those keep their own
+# thresholds above.
+UNSURE_BELOW = 0.5
 # Problems that are worth a word but never worth stopping a print for.
 NEVER_PAUSE = {"stringing", "warping", "other"}
 
@@ -168,7 +174,7 @@ def parse(data) -> dict | None:
 
 def decide(answer: dict, *, sensitivity: str = "medium", mode: str = "pause",
            ignored=(), no_pause=()) -> str:
-    """What a checked verdict means: ok, watch, warning, failure (pause), ignored or blind.
+    """What a checked verdict means: ok, unsure, watch, warning, failure (pause), ignored or blind.
 
     `ignored` are problems somebody said to ignore on this print: they are
     recorded and raise nothing. `no_pause` are problems somebody already
@@ -178,7 +184,7 @@ def decide(answer: dict, *, sensitivity: str = "medium", mode: str = "pause",
     if verdict == "cannot_see":
         return "blind"
     if verdict == "ok":
-        return "ok"
+        return "unsure" if confidence < UNSURE_BELOW else "ok"
     pause_at = PAUSE_AT.get(sensitivity, PAUSE_AT["medium"])
     warn_at = WARN_AT.get(sensitivity, WARN_AT["medium"])
     if problem in ignored:
