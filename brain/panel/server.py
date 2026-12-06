@@ -7800,8 +7800,34 @@ def _also_found_rows(extras, finding: dict) -> list[dict]:
             < FACTS_REGISTRY_FRESH_S):
         known = _FACTS_CTX["entities"]
     title = f"Noticed while fixing “{textclip.clip(finding.get('text') or '', 60)}”"
-    return [{"text": extra, "source": "fix", "source_title": title}
+    rows = [{"text": extra, "source": "fix", "source_title": title}
             for extra in fixer.house_problems(extras, known)]
+    # What the household already settled or said about the thing a note is
+    # about (#1665): a device finished with, broken or not watched is not
+    # raised again by a fix's aside, and anything else they said about it
+    # is quoted on the row.
+    try:
+        settled, _names = _settled_devices()
+    except Exception as exc:  # noqa: BLE001 — unread settles nothing
+        log.debug("could not read the settled devices for a fix: %s", exc)
+        settled = {}
+    out = []
+    for row in rows:
+        # The entities the note names by id, as the registry knows them.
+        named = [e for e in dict.fromkeys(_ENTITY_ID_RE.findall(
+            str(row.get("text") or ""))) if e in _NAMES]
+        gone = next((e for e in named if e in settled), "")
+        if gone:
+            decision_trail.note(
+                "exception", gone, settled[gone], check="fix",
+                text=str(row.get("text") or ""))
+            continue
+        out.append(_cite_corrections(row, named))
+    return out
+
+
+# An entity id written out in a sentence.
+_ENTITY_ID_RE = re.compile(r"(?<![\w.])[a-z_]+\.[a-z0-9_]+(?![\w.])")
 
 
 # -- restoring what a fix's service calls changed (a press, never a timer) --
@@ -14947,7 +14973,13 @@ def _settled_devices() -> tuple[dict[str, str], dict[str, list[str]]]:
     an alarm or a protected entity is named whatever was said. The names
     are the entity's and its device's, as the last checks pass read them,
     less any that is also a room's."""
-    said: dict[str, str] = dict(corrections.known_faulty())
+    said: dict[str, str] = {
+        eid: reason for eid, reason in corrections.known_faulty().items()
+        # A typed answer never sets aside a thing that keeps food, water or
+        # the home safe (`corrections.food_floor`, #1656 review).
+        if not (corrections.is_typed_reason(reason) and corrections.food_floor(
+            eid, device_class=_device_class(eid),
+            name=str((_NAMES.get(eid) or {}).get("name") or "")))}
     try:
         for eid, checks_off in facts_store.exception_map().items():
             if "*" in checks_off and eid not in said:
@@ -16670,6 +16702,11 @@ async def _resident_investigate(signal: dict, now: float, thinking: str,
     subject = findings_store.case_subject(case, str(signal.get("subject") or ""))
     if subject:
         case["entity_id"] = subject
+    # What the household already told brAIn about the things it is about
+    # (#1665): said on the case, so a proposal is never read as if they had
+    # not answered — the look was handed the same words.
+    case = await asyncio.to_thread(_cite_corrections, case,
+                                   _case_subjects(signal, case))
 
     if refining is not None:
         # A row from a rule nobody here has ever agreed with is shown only on
@@ -16861,6 +16898,29 @@ def _resident_stand_down(signal: dict, case: dict, run_ids, now: float) -> str:
     except Exception as exc:  # noqa: BLE001 — never the filing's failure
         log.debug("could not read brAIn's own record for a case: %s", exc)
         return ""
+
+
+def _cite_corrections(case: dict, entities) -> dict:
+    """``case`` with the owner's corrections about its entities, their
+    devices and their rooms quoted at the end of its detail
+    (`corrections.owner_words`, #1665). The words are the household's;
+    never raises."""
+    try:
+        names = [str(e) for e in entities or () if e]
+        family = []
+        for eid in names:
+            family += [e for e in _device_family(eid)[0] if e not in family]
+        areas = [f"area:{a}" for a in _areas_of(family) if a]
+        said = corrections.owner_words([*family, *areas])
+    except Exception as exc:  # noqa: BLE001 — a citation never costs a case
+        log.debug("could not read the corrections for a case: %s", exc)
+        return case
+    detail = str(case.get("detail") or "")
+    quotes = [textclip.clip(t, 160) for _s, t in said if t not in detail]
+    if not quotes:
+        return case
+    return {**case, "detail": (detail.rstrip() + " " if detail else "")
+            + " ".join(f"You told brAIn: “{q}”" for q in quotes)}
 
 
 def _case_subjects(signal: dict, case: dict) -> list[str]:
@@ -24269,8 +24329,10 @@ async def _end_finding(finding: dict, spec: dict, note: str, *,
             _record_condition if _is_resident_condition(finding, note)
             else _record_exception, finding, note)
         if written and not (_is_resident_condition(finding, note)
-                            or _unwatchable_condition(finding, note)):
-            # What the press wrote, said back in one line (#1479).
+                            or _unwatchable_condition(finding, note)
+                            or not _exception_rule(finding, note)[0]):
+            # What the press wrote, said back in one line (#1479) — a rule,
+            # never the reason kept alone (`_record_reason`).
             payload["said"] = _said_back(finding)
         if written:
             # Private to the press that made it: the route turns it into
@@ -24738,6 +24800,38 @@ def _device_family(eid: str) -> tuple[list[str], set[str], str]:
     return family, {c for c in classes if c}, device
 
 
+def _record_reason(finding: dict, note: str) -> list[str]:
+    """A Wrong whose reason writes no rule (an insight card's, a fix's
+    "also found", the overnight check's), about one entity: the owner's
+    words kept as a correction under that entity (#1675), so `recall` for
+    it returns them and the next look at it is handed them. A fact only —
+    nothing is stood down by it. Never a bare acknowledgement. Returns its
+    id for the undo token; never raises."""
+    words = " ".join(str(note or "").split())
+    source = str(finding.get("source") or "")
+    if (not _device_answer_source(source) or finding.get("asked") is True
+            or corrections.is_offer(finding)
+            or source in (corrections.SOURCE, corrections.CLEANUP_SOURCE,
+                          findings_store.MORPH_SOURCE)):
+        # A question brAIn asked, an offer, a clean-up card or one of
+        # Morph's suggestions: an answer to it, not a fact about a device.
+        return []
+    eid = _device_answered(finding)
+    if (not words or "." not in eid or " " in eid
+            or facts_store.bare_acknowledgement(words)):
+        return []
+    try:
+        row, _created = facts_store.add(
+            words, subject=eid, source="correction",
+            run_id=str(finding.get("run_id") or ""), confidence=0.95,
+            about=str(finding.get("claim") or finding.get("text") or ""),
+            finding_key=findings_store.normalize(finding.get("text") or ""))
+    except Exception as exc:  # noqa: BLE001 — `_record_exception`'s rule
+        log.debug("could not keep the reason for %s: %s", log_safe(eid), exc)
+        return []
+    return [row["id"]] if row else []
+
+
 def _record_exception(finding: dict, note: str) -> list[str]:
     """Best effort, `file_incident`'s rule: an ending must not fail on it.
 
@@ -24747,7 +24841,7 @@ def _record_exception(finding: dict, note: str) -> list[str]:
         return _ask_about_condition(finding, note)
     rule, subjects = _exception_rule(finding, note)
     if not rule or not subjects:
-        return []
+        return _record_reason(finding, note)
     report = str(finding.get("claim") or finding.get("text") or "")
     text = facts_store.exception_text(report, note)
     # One fact carries at most `MAX_SUBJECTS`, so a row naming more items is
@@ -24769,13 +24863,24 @@ def _record_exception(finding: dict, note: str) -> list[str]:
                 # (`checks._util.explained_range`): the rule holds while the
                 # reading stays in it, and the reading leaving it is news.
                 explained=findings_store.clean_explained(
-                    finding.get("explained")) if rule != "resident" else None)
+                    finding.get("explained")) if rule != "resident" else None,
+                # The one cause the row was about (#1664): the rule holds
+                # for it alone, and another failure is news.
+                cause=findings_store.clean_cause(finding.get("cause"))
+                if rule in checks._util.CAUSED_CHECKS else "")
         except Exception as exc:  # noqa: BLE001
             log.debug("could not record the exception for %s: %s",
                       log_safe(chunk[0]), exc)
             continue
         if row:
             ids.append(row["id"])
+    if (rule == "resident" and finding.get("entity_id")
+            and " ".join(str(note or "").split()) == answers_mod.BROKEN_CHIP):
+        # The fixed reason "Sensor is broken" (`answers.REASON_CHIPS`): a
+        # choice the card offered, so its answer is typed (#1656).
+        got = _record_device_state(finding, "broken", note)
+        if got.get("ok"):
+            ids.append(got["id"])
     return ids
 
 
@@ -25015,6 +25120,56 @@ def _mark_not_room_air(finding: dict, *, placed: bool = False) -> dict:
         if placed else "you said it does not measure the room's air: the "
         "heat model, the climate checks, the frost warning and the unusual-"
         "reading check leave it out", check=rule,
+        source=str(finding.get("source") or ""),
+        text=str(finding.get("text") or ""))
+    return {"ok": True, "id": row["id"], "name": name}
+
+
+def _record_device_state(finding: dict, kind: str, words: str,
+                         entity_id: str = "") -> dict:
+    """The owner's typed answer about the device a report was about (#1656,
+    #1666): `exception:retired` or `exception:broken` on that entity, which
+    every check reads (`House.owner_set_aside`) and every other reader
+    through `corrections.known_faulty`. ``{"ok", "id", "name"}`` or
+    ``{"error"}``. Written only by structure — the second look's
+    `device_state` with the owner's own words found in what they wrote, the
+    fixed "Sensor is broken" reason, Yes on the clean-up question — and
+    never about a safety-class, protected or lock device (the floor every
+    whole-thing rule has, `corrections.never_covered` over the device's
+    classes). It carries the report's key, so the Wrong's Undo and "Let
+    brAIn raise it again" take it back with the rest."""
+    eid = str(entity_id or finding.get("entity_id") or "")
+    if kind not in corrections.DEVICE_STATES or "." not in eid:
+        return {"error": "nothing to set aside"}
+    family, classes, _device = _device_family(eid)
+    if corrections.never_covered(
+            eid, "", device_class=_device_class(eid),
+            protected=automation_writer.protected_patterns(),
+            device_classes=classes):
+        return {"error": "brAIn always watches safety, security and "
+                         "protected devices"}
+    name = str((_NAMES.get(eid) or {}).get("name") or "") or eid
+    words = " ".join(str(words or "").split())
+    try:
+        row, _created = facts_store.add(
+            textclip.clip(words, corrections.MAX_REASON) or (
+                f"{name} is no longer in use" if kind == "retired"
+                else f"{name} is broken"),
+            subject=eid, source="correction",
+            predicate=facts_store.EXCEPTION_PREFIX + kind, confidence=0.95,
+            about=str(finding.get("claim") or finding.get("text") or ""),
+            finding_key=findings_store.normalize(finding.get("text") or ""))
+    except Exception as exc:  # noqa: BLE001 — never the ending's failure
+        log.debug("could not keep what %s is: %s", log_safe(eid), exc)
+        return {"error": "brAIn could not write that down"}
+    if not row:
+        return {"error": "brAIn could not write that down"}
+    decision_trail.note(
+        "exception", eid,
+        ("you said it is no longer in use" if kind == "retired"
+         else "you said it is broken")
+        + ": no check raises it or reads it as evidence, and the overnight "
+        "check and brAIn's own looks leave it out", check=kind,
         source=str(finding.get("source") or ""),
         text=str(finding.get("text") or ""))
     return {"ok": True, "id": row["id"], "name": name}
@@ -27461,6 +27616,7 @@ async def _scope_correction(finding: dict, note: str,
     """
     now = time.time()
     source = str(finding.get("source") or "")
+    cleanup_result = None
     # The overnight check's row: its rule is written only for a reason
     # that finishes the device (`_exception_rule`), and the clean-up
     # question is all there is to scope — never the `correct` job, whose
@@ -27477,41 +27633,21 @@ async def _scope_correction(finding: dict, note: str,
         # #1315): a question that lists what mentions the device, never an
         # edit or a rule. "Not in use" alone asks only where there is
         # something to take it out of; otherwise it is scoped as before.
-        eid = _device_answered(finding)
-        finding = {**finding, "entity_id": eid}
-        family, classes, device = _device_family(eid)
-        offer = None
-        try:
-            from checks import snapshot as _snapshot  # noqa: PLC0415
-            configs = (await asyncio.to_thread(
-                _snapshot.load_configs)).get("automations") or []
-            mentions = corrections.automations_referencing(
-                configs, [*_finding_subjects(finding), *family], [device])
-            row = await asyncio.to_thread(
-                corrections.cleanup_offer_row, finding, note,
-                entity_name=str((_NAMES.get(eid) or {}).get("name") or ""),
-                automations=mentions,
-                finding_key=findings_store.normalize(
-                    finding.get("text") or ""),
-                about=str(finding.get("claim") or finding.get("text") or ""),
-                device_classes=classes,
-                protected=automation_writer.protected_patterns(),
-                rule="" if source.startswith("check:") else source,
-            ) if (asked or mentions) else None
-            offer = (await asyncio.to_thread(findings_store.add_case, row)
-                     if row else None)
-        except Exception as exc:  # noqa: BLE001 — an ending must not fail
-            log.debug("could not ask about cleaning up: %s", exc)
+        offer, _mentions = await _cleanup_question(finding, note, asked)
         if offer:
             CORRECTION_STATE["offered"] += 1
-            return {"plan": None, "ids": [], "offer": offer,
-                    "sentence": "Got it — brAIn will stop flagging this "
-                                "one. It has put a question on your list "
-                                "with the automations that mention it, and "
-                                "will only treat it as unused if you say "
-                                "yes."}
+            # What the press answers with when no second look follows; one
+            # that does (below) may also read the device as retired, and
+            # then says so in its own sentence.
+            cleanup_result = {
+                "plan": None, "ids": [], "offer": offer,
+                "sentence": "Got it — brAIn will stop flagging this "
+                            "one. It has put a question on your list "
+                            "with the automations that mention it, and "
+                            "will only treat it as unused if you say "
+                            "yes."}
     if overnight:
-        return None
+        return cleanup_result
     if base_ids and (_is_resident_condition(finding, note)
                      or (str(finding.get("source") or "").startswith("check:")
                          and corrections.conditional(note))):
@@ -27536,10 +27672,10 @@ async def _scope_correction(finding: dict, note: str,
             sentence = corrections.conditional_confirmation(name, note=note)
         return {"plan": None, "ids": [], "offer": None, "sentence": sentence}
     if not base_ids or not note.strip() or not engine.get_auth():
-        return None
+        return cleanup_result
     if not _correction_day_ok(now):
         CORRECTION_STATE["last_error"] = "the day's cap is spent"
-        return None
+        return cleanup_result
     CORRECTION_STATE["runs"] += 1
     CORRECTION_STATE["last"] = now
     eid = str(finding.get("entity_id") or "")
@@ -27566,7 +27702,7 @@ async def _scope_correction(finding: dict, note: str,
         CORRECTION_STATE["failed"] += 1
         CORRECTION_STATE["last_error"] = str(
             result.get("error") or "an unreadable reply")[:200]
-        return None
+        return cleanup_result
     the_plan = corrections.plan(
         reply, finding, area_id=area_id, note=note,
         device_class=str(named.get("class") or ""),
@@ -27579,11 +27715,35 @@ async def _scope_correction(finding: dict, note: str,
         finding_key=key, about=report)
     if not applied["written"] and applied["why"]:
         log.info("a correction was taken back before it was scoped")
-        return None
+        return cleanup_result
     placed = await asyncio.to_thread(
         _record_placement, the_plan, finding, note, area_id=area_id,
         area_name=area_name, finding_key=key, about=report)
     applied["ids"] = list(applied["ids"]) + placed["ids"]
+    # What the device itself is, when the words said so for good (#1656,
+    # #1666): the typed answer every check reads. Not in use asks, too,
+    # whether to take it out of the automations that mention it — or says
+    # none do.
+    state = str(the_plan.get("device_state") or "")
+    state_said = ""
+    cleanup = None
+    if state:
+        got = await asyncio.to_thread(_record_device_state, finding, state,
+                                      note)
+        if got.get("ok"):
+            applied["ids"].append(got["id"])
+            state_said = (f"now treats {got['name']} as no longer in use, "
+                          "so no check raises it"
+                          if state == "retired" else
+                          f"now treats {got['name']} as broken, so no check "
+                          "reads it or raises it")
+            if state == "retired" and cleanup_result is None:
+                cleanup, mentions = await _cleanup_question(
+                    finding, note, False)
+                if cleanup is None and mentions == []:
+                    state_said += "; no automation mentions it"
+            elif state == "retired":
+                cleanup = cleanup_result["offer"]
     offer = None
     if the_plan["offer"]:
         row = await asyncio.to_thread(
@@ -27599,12 +27759,64 @@ async def _scope_correction(finding: dict, note: str,
         check_title=check_title)
     if placed["said"]:
         sentence = sentence.rstrip(".") + ", and " + placed["said"] + "."
+    if state_said:
+        sentence = sentence.rstrip(".") + ", and " + state_said + "."
+    if cleanup:
+        offer = offer or cleanup
+        sentence = (sentence.rstrip(".") + ". It has put a question on your "
+                    "list with the automations that mention it.")
+    elif cleanup_result is not None:
+        # The clean-up question was asked before the second look read the
+        # words; it is the answer's question either way, and Yes on it is
+        # what treats the device as unused.
+        offer = offer or cleanup_result["offer"]
+        sentence = (sentence.rstrip(".") + ". It has put a question on your "
+                    "list with the automations that mention it: Yes treats "
+                    "it as no longer in use.")
     log.info("correction on %s: %s%s%s", log_safe(eid or report[:40]),
              the_plan["scope"],
              f" {the_plan['until']}" if the_plan["until"] else "",
              " (offered wider)" if offer else "")
     return {"plan": the_plan, "ids": applied["ids"], "sentence": sentence,
             "offer": offer}
+
+
+async def _cleanup_question(finding: dict, note: str,
+                            asked: bool) -> tuple[dict | None, list | None]:
+    """The clean-up question for a device said to be out of use (#1264,
+    #1315, #1666): ``(the filed question or None, the automations that
+    mention the device, or None when they could not be read)``. Filed when
+    the reason asked for it (``asked``) or something mentions the device;
+    Yes alone writes, and a Yes that lists automations files the card that
+    takes the device out of them (`corrections.cleanup_edit_row`) — planned
+    and shown before anything is applied. Never raises."""
+    source = str(finding.get("source") or "")
+    eid = _device_answered(finding)
+    finding = {**finding, "entity_id": eid}
+    family, classes, device = _device_family(eid)
+    mentions = None
+    try:
+        from checks import snapshot as _snapshot  # noqa: PLC0415
+        configs = (await asyncio.to_thread(
+            _snapshot.load_configs)).get("automations") or []
+        mentions = corrections.automations_referencing(
+            configs, [*_finding_subjects(finding), *family], [device])
+        row = await asyncio.to_thread(
+            corrections.cleanup_offer_row, finding, note,
+            entity_name=str((_NAMES.get(eid) or {}).get("name") or ""),
+            automations=mentions,
+            finding_key=findings_store.normalize(finding.get("text") or ""),
+            about=str(finding.get("claim") or finding.get("text") or ""),
+            device_classes=classes,
+            protected=automation_writer.protected_patterns(),
+            rule="" if source.startswith("check:") else source,
+        ) if (asked or mentions) else None
+        offer = (await asyncio.to_thread(findings_store.add_case, row)
+                 if row else None)
+    except Exception as exc:  # noqa: BLE001 — an ending must not fail
+        log.debug("could not ask about cleaning up: %s", exc)
+        offer = None
+    return offer, mentions
 
 
 def _record_placement(the_plan: dict, finding: dict, note: str, *,

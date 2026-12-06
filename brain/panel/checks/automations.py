@@ -729,6 +729,22 @@ def _failed_on_settled(house: House, item: dict, last: dict) -> bool:
     return True
 
 
+def trace_cause(house: House, item: dict, last: dict) -> str:
+    """What a failed run failed AT, as the key a Wrong on its row is kept
+    under (`cause`, #1664): the automation and the entities its failed step
+    called, else the automation and its error folded (`_error_key`). An
+    owner who says the lamp is unpowered on purpose has answered this
+    automation failing at that lamp — not the same automation failing at
+    another device, or with another error where no device is named."""
+    eid = str(item.get("entity_id") or "")
+    node = _walk_step(_config_for(house, item), last.get("last_step"))
+    targets = (sorted(set(_step_candidates(house, node)))
+               if isinstance(node, dict) else [])
+    if targets:
+        return f"{eid}|" + ",".join(targets)
+    return f"{eid}|error:{_error_key(last.get('error'))}"
+
+
 def _explained_by_owner(house: House, item: dict, last: dict) -> bool:
     """True, with its trail line, when the household already explained
     this automation failing at the devices its failed step could not reach
@@ -1021,7 +1037,9 @@ def trace_error(snap: dict, now: float) -> list[dict]:
         later = parse_ts(attrs.get("last_triggered"))
         if later is not None and later > _trace_end_ts(last) + LATER_RUN_SLACK_S:
             continue
-        if not house.should_report(item["entity_id"], "auto.trace_error"):
+        cause = trace_cause(house, item, last)
+        if not house.should_report(item["entity_id"], "auto.trace_error",
+                                   cause):
             continue
         if _failed_on_settled(house, item, last):
             continue
@@ -1030,7 +1048,8 @@ def trace_error(snap: dict, now: float) -> list[dict]:
         if _failed_on_limit(house, item, last):
             continue
         failing.append({"item": item, "rows": rows, "last": last,
-                        "failed": sum(1 for r in rows if _errored(r))})
+                        "failed": sum(1 for r in rows if _errored(r)),
+                        "cause": cause})
 
     groups: dict[str, list[dict]] = {}
     for f in failing:
@@ -1075,7 +1094,9 @@ def trace_error(snap: dict, now: float) -> list[dict]:
         for f in members:
             item, rows, last, failed = (f["item"], f["rows"], f["last"],
                                         f["failed"])
-            out.append(_failed_row(house, item, rows, last, failed))
+            # What a Wrong on it is about (`trace_cause`, #1664).
+            out.append({**_failed_row(house, item, rows, last, failed),
+                        "cause": f["cause"]})
     return out
 
 
@@ -2783,7 +2804,12 @@ def conflicting(snap: dict, now: float) -> list[dict]:
         # asked of both: the row is filed under whichever sorts first, so
         # asking only that one let the rule somebody keeps answering about
         # come back under every new partner it was filed beside.
-        if any(not house.should_report(r, "auto.conflict") for r in rules):
+        # What a Wrong on it is about (#1664): these two rules over these
+        # entities. The same two rules fighting over another light, or one
+        # of them fighting a third, is a new disagreement.
+        cause = "|".join(key) + "|" + ",".join(sorted(p["entities"]))
+        if any(not house.should_report(r, "auto.conflict", cause)
+               for r in rules):
             continue
         # What the two rules fight over, explained by the household: a Wrong
         # with a reason, or a correction, given about THIS — on a conflict
@@ -2793,7 +2819,7 @@ def conflicting(snap: dict, now: float) -> list[dict]:
         # read under any check it quietened a real fight between two rules.
         explained = next(((e, said) for e in [*sorted(p["entities"]), *rules]
                           for said in [house.owner_explained(
-                              e, CONFLICT_EXPLAINS)] if said),
+                              e, CONFLICT_EXPLAINS, cause=cause)] if said),
                          None)
         if explained:
             house.gave_up("auto.conflict", [{"entity_id": subject}],
@@ -2824,6 +2850,7 @@ def conflicting(snap: dict, now: float) -> list[dict]:
             "severity": "warning",
             "fixable": False,
             "entity_id": subject,
+            "cause": cause,
             "evidence": [{"entity": r, "value": "one of the two rules",
                           "when": ""} for r in rules],
         })

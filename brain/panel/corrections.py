@@ -79,6 +79,10 @@ LIFETIMES = ("permanent", "date", "month", "season")
 # that its room is not heated (`checks._util.UNHEATED_RULE`), both written
 # by `server._scope_correction` under the report's key.
 PLACEMENTS = ("enclosed", "outdoors", "unheated_room")
+# What the second look may say the device itself is, for good (#1656,
+# #1666): written as the typed answer `exception:<state>` on the entity
+# (`checks._util.BROKEN_RULE` / `RETIRED_RULE`), which every check reads.
+DEVICE_STATES = ("broken", "retired")
 SEASONS = ("spring", "summer", "autumn", "winter")
 # Meteorological seasons, northern; a southern house reads them swapped.
 _SEASON_MONTHS = {"spring": (3, 4, 5), "summer": (6, 7, 8),
@@ -161,7 +165,12 @@ SYSTEM = prompt_kit.assemble(
   reason "This sensor sits inside the pump box."
 - "The garage is not heated" → entity_check, permanent, placement
   unheated_room, placement_quote "The garage is not heated",
-  reason "The garage is not heated".""",
+  reason "The garage is not heated".
+- "Ignore it, that probe is broken" → entity, permanent, device_state
+  broken, state_quote "that probe is broken", reason "".
+- "The spare remote is not in use any more" → entity, permanent,
+  device_state retired, state_quote "The spare remote is not in use",
+  reason "".""",
     rules="""\
 - Scope, widest last: entity_check (this rule, this device — the
   default), entity (every rule about this device), check_area (this rule,
@@ -177,6 +186,13 @@ SYSTEM = prompt_kit.assemble(
 - placement_quote: with a placement, the homeowner's own words that say
   it, copied exactly from what they wrote. No such words, no placement:
   "I only use that room for laundry" says nothing about its heating.
+- device_state says what the device itself is, only when the words say
+  so, for good: broken (it reads wrong or does not work, so its readings
+  mean nothing), retired (nobody uses it any more, it was removed or
+  unplugged for good), else "". Being repaired, unplugged for now, or a
+  reading that is normal for it is "".
+- state_quote: with a device_state, the homeowner's own words that say
+  it, copied exactly from what they wrote.
 - reason is the standing truth about the HOUSE the correction implies,
   under 20 words, never about a person and never about the report — or
   "" when there is none.""",
@@ -205,6 +221,12 @@ SCHEMA = {
         "placement_quote": {"type": "string", "description":
                             "For a placement: the homeowner's own words "
                             "that say it, copied exactly, or \"\"."},
+        "device_state": {"type": "string", "enum": ["", *DEVICE_STATES],
+                         "description": "What the device itself is, for "
+                                        "good, when the words say so."},
+        "state_quote": {"type": "string", "description":
+                        "For a device_state: the homeowner's own words "
+                        "that say it, copied exactly, or \"\"."},
     },
     "required": ["scope", "lifetime"],
     "additionalProperties": False,
@@ -501,9 +523,34 @@ _GONE_RE = re.compile(r"\b(?:" + _UNUSED_WORDS + r"|" + _BROKEN_WORDS + r")",
                       re.I)
 
 
+# The owner's typed answer about a device (`checks._util.RETIRED_RULE` /
+# `BROKEN_RULE`, #1656, #1666), said by `known_faulty` in one of these
+# sentences so every reader of its map takes it without reading the owner's
+# words: the record is the answer, whatever they typed beside it.
+TYPED_RETIRED = "You said it is no longer in use"
+TYPED_BROKEN = "You said this sensor is broken"
+_TYPED_LEAD_RE = re.compile(
+    "^(?:" + re.escape(TYPED_RETIRED) + "|" + re.escape(TYPED_BROKEN) + ")\\b")
+
+
+def typed_reason(kind: str, words: str = "") -> str:
+    """The sentence `known_faulty` keeps for a typed answer of ``kind``
+    (`retired` or `broken`), with the owner's words when there are any."""
+    lead = TYPED_RETIRED if kind == "retired" else TYPED_BROKEN
+    words = " ".join(str(words or "").split())
+    return f"{lead}: “{textclip.clip(words, 200)}”" if words else lead + "."
+
+
+def is_typed_reason(text: str) -> bool:
+    """Whether a `known_faulty` reason is a typed answer's sentence."""
+    return bool(_TYPED_LEAD_RE.match(str(text or "")))
+
+
 def gone_for_good(note: str) -> bool:
     """Whether a reason says the device is retired, unused or broken."""
     text = str(note or "")
+    if _TYPED_LEAD_RE.match(text):
+        return True
     return bool(_GONE_RE.search(text)) and not temporary(text)
 
 
@@ -523,6 +570,90 @@ _REPORT_ECHO_RE = re.compile(
     re.S)
 
 
+# How many of the owner's corrections a proposal quotes (`owner_words`).
+OWNER_WORDS_MAX = 2
+
+
+def owner_said_map(now: float | None = None) -> dict[str, str]:
+    """``{entity_id: the owner's newest words about it}`` over every live
+    correction (`owner_words`' rows), for the checks snapshot: a check's row
+    about the entity quotes them (`checks._cite_owner`, #1675). Unreadable
+    is empty."""
+    now = time.time() if now is None else float(now)
+    try:
+        rows = facts_store.export_rows()
+    except Exception as exc:  # noqa: BLE001
+        log.debug("owner_said_map: %s", exc)
+        return {}
+    best: dict[str, tuple[int, str]] = {}
+    for row in rows:
+        if str(row.get("source") or "") != SOURCE:
+            continue
+        if facts_store._expired(row, now):  # noqa: SLF001
+            continue
+        text = " ".join(str(row.get("text") or "").split())
+        if not text or is_report_echo(text):
+            continue
+        named = row.get("subjects") if isinstance(row.get("subjects"), list) \
+            else [row.get("subject")]
+        stamp = int(row.get("ts") or 0)
+        for subject in named or ():
+            subject = str(subject or "")
+            if facts_store.subject_kind(subject) != "entity":
+                continue
+            if subject not in best or stamp > best[subject][0]:
+                best[subject] = (stamp, text)
+    return {eid: text for eid, (_ts, text) in best.items()}
+
+
+def owner_words(subjects, now: float | None = None,
+                limit: int = OWNER_WORDS_MAX) -> list[tuple[str, str]]:
+    """``[(subject, the owner's words)]``: the corrections the household
+    gave about these entities or rooms (``area:<id>``), newest first (#1665,
+    #1675) — every live fact a correction wrote (a Wrong's rule or its
+    reason, a typed answer, a room said to be unheated) that carries the
+    owner's own words, never a report echoed back. Read before a proposal
+    about them is raised, so it is said beside what they told brAIn.
+    Unreadable is none."""
+    wanted = {str(s) for s in subjects or () if s}
+    if not wanted:
+        return []
+    now = time.time() if now is None else float(now)
+    try:
+        rows = facts_store.export_rows()
+    except Exception as exc:  # noqa: BLE001
+        log.debug("owner_words: %s", exc)
+        return []
+    found = []
+    for row in rows:
+        if str(row.get("source") or "") != SOURCE:
+            continue
+        if facts_store._expired(row, now):  # noqa: SLF001
+            continue
+        named = row.get("subjects") if isinstance(row.get("subjects"), list) \
+            else [row.get("subject")]
+        hit = next((str(n) for n in named or () if str(n) in wanted), "")
+        text = " ".join(str(row.get("text") or "").split())
+        if not hit or not text or is_report_echo(text):
+            continue
+        found.append((int(row.get("ts") or 0), hit, text))
+    found.sort(key=lambda r: -r[0])
+    out: list[tuple[str, str]] = []
+    for _ts, hit, text in found:
+        if any(text == t for _h, t in out):
+            continue
+        out.append((hit, text))
+        if len(out) >= max(1, int(limit)):
+            break
+    return out
+
+
+def is_report_echo(text: str) -> bool:
+    """Whether a rule's text is the report's words a bare Wrong stored
+    (`facts_store.exception_text`), not the owner's."""
+    return bool(_REPORT_ECHO_RE.match(str(text or "").strip()))
+
+
 def known_faulty(now: float | None = None) -> dict[str, str]:
     """``{entity_id: reason}`` for every entity somebody said is broken or
     finished with, read off the rules a Wrong wrote (`gone_for_good`).
@@ -533,7 +664,15 @@ def known_faulty(now: float | None = None) -> dict[str, str]:
     """
     out: dict[str, str] = {}
     try:
+        # The owner's typed answer first (`typed_rows`): no words read.
+        for eid, (kind, words) in typed_rows(now).items():
+            out[eid] = typed_reason(kind, words)
+    except Exception as exc:  # noqa: BLE001 — unread holds nothing back
+        log.debug("known_faulty typed: %s", exc)
+    try:
         for eid, texts in facts_store.exception_reasons(now).items():
+            if eid in out:
+                continue
             for text in texts:
                 # A bare Wrong stores the REPORT's words (`facts_store.
                 # exception_text`), and a report that said "the sensor is
@@ -545,6 +684,34 @@ def known_faulty(now: float | None = None) -> dict[str, str]:
                     break
     except Exception as exc:  # noqa: BLE001 — unread holds nothing back
         log.debug("known_faulty: %s", exc)
+    return out
+
+
+# The typed answers' rule ids (`checks._util.RETIRED_RULE`, `BROKEN_RULE`),
+# spelled here because this module is read by the checks snapshot and must
+# stay a leaf.
+SET_ASIDE_KINDS = ("retired", "broken")
+
+
+def typed_rows(now: float | None = None) -> dict[str, tuple[str, str]]:
+    """``{entity_id: (kind, the owner's words)}`` for every live typed
+    answer (`exception:retired`, `exception:broken`) — on the entity it was
+    written about, never fanned out: one such fact names one entity. Retired
+    wins over broken where both stand."""
+    now = time.time() if now is None else float(now)
+    out: dict[str, tuple[str, str]] = {}
+    for row in facts_store.export_rows():
+        predicate = str(row.get("predicate") or "")
+        kind = predicate[len(facts_store.EXCEPTION_PREFIX):] \
+            if predicate.startswith(facts_store.EXCEPTION_PREFIX) else ""
+        if kind not in SET_ASIDE_KINDS or facts_store._expired(row, now):  # noqa: SLF001
+            continue
+        eid = str(row.get("subject") or "")
+        if facts_store.subject_kind(eid) != "entity":
+            continue
+        if eid in out and out[eid][0] == "retired":
+            continue
+        out[eid] = (kind, str(row.get("text") or ""))
     return out
 
 
@@ -648,6 +815,15 @@ def sensor_said_broken(now: float | None = None) -> dict[str, str]:
         by_words.setdefault(words, set()).update(names)
     for row in rows:
         names = subjects(row)
+        if (str(row.get("predicate") or "")
+                == facts_store.EXCEPTION_PREFIX + "broken" and names[:1]
+                and facts_store.subject_kind(names[0]) == "entity"):
+            # The owner's typed answer (`checks._util.BROKEN_RULE`): one
+            # entity, no words to read.
+            out[names[0]] = str(row.get("text") or "") or TYPED_BROKEN
+            continue
+    for row in rows:
+        names = subjects(row)
         if len(names) != 1 or not names[0] or names[0] in out:
             continue
         eid = names[0]
@@ -700,6 +876,10 @@ def broken_answer(entity_id: str, check_id: str = "", *, faulty,
     if not reason or not gone_for_good(reason):
         return ""
     if check.startswith(SECURITY_PREFIX):
+        return ""
+    if is_typed_reason(reason) and food_floor(eid, device_class=device_class):
+        # A typed answer never sets aside a thing that keeps food, water or
+        # the home safe (`food_floor`, #1656 review).
         return ""
     if never is not None:
         if never(eid, check):
@@ -816,6 +996,31 @@ def record_floor(entity_id: str = "", *, device_class: str = "",
             or str(device_class or "") in RECORD_NEVER_CLASSES
             or _WARY_WORDS_RE.search(f"{eid} {name or ''}")):
         return "it is about food, water, heat or security"
+    return ""
+
+
+# What an owner's typed answer (`checks._util.BROKEN_RULE` / `RETIRED_RULE`)
+# never sets aside: a device that keeps food, water or a home safe — a
+# freezer or fridge probe, a water heater, a leak, smoke or gas sensor, a
+# lock (#1656 review). Narrower than `record_floor` on purpose: that floor
+# takes every thermometer, and a pipe probe the owner calls broken is
+# exactly what the typed answer is for. The checks add a temperature whose
+# own measured usual is cold (`House._food_floor`), which a name may not say.
+FOOD_FLOOR_CLASSES = frozenset({"moisture", "water", "smoke", "gas",
+                                "carbon_monoxide", "co", "safety", "lock",
+                                "tamper"})
+FOOD_FLOOR_DOMAINS = frozenset({"lock", "alarm_control_panel", "siren",
+                                "water_heater", "valve"})
+
+
+def food_floor(entity_id: str = "", *, device_class: str = "",
+               name: str = "") -> str:
+    """Why an owner's typed answer may NOT set this entity aside, or ""."""
+    eid = str(entity_id or "")
+    if (_domain(eid) in FOOD_FLOOR_DOMAINS
+            or str(device_class or "") in FOOD_FLOOR_CLASSES
+            or _WARY_WORDS_RE.search(f"{eid} {name or ''}")):
+        return "it keeps food, water or the home safe"
     return ""
 
 
@@ -1130,6 +1335,10 @@ def plan(reply: dict | None, finding: dict, *, today: dt.date | None = None,
                    "a wider correction")
     if scope == "check_area" and not area_id:
         scope, clamped = "entity_check", "brAIn does not know which room it is in"
+    if scope != "entity_check" and str(finding.get("cause") or ""):
+        # A report about one cause (#1664): the answer is about that cause,
+        # and another failure of the same thing is still news.
+        scope, clamped = "entity_check", "the report was about one cause"
     is_conditional = conditional(note)
     if is_conditional and scope != "entity_check":
         scope = "entity_check"
@@ -1144,7 +1353,17 @@ def plan(reply: dict | None, finding: dict, *, today: dt.date | None = None,
         # A placement stands only on the household's own words, found in
         # what they wrote (#1476): the model may not infer one.
         placement, quote = "", ""
+    state = str(reply.get("device_state") or "")
+    state_quote = " ".join(str(reply.get("state_quote") or "").split())
+    if (state not in DEVICE_STATES or not entity_id
+            or not quoted_from(state_quote, note) or temporary(note)
+            or is_conditional):
+        # The same rule as a placement: the household's own words, found
+        # in what they wrote, for good and unconditionally.
+        state, state_quote = "", ""
     return {
+        "device_state": state,
+        "state_quote": state_quote,
         "placement": placement,
         "placement_quote": quote,
         "scope": scope,
@@ -1198,7 +1417,8 @@ def apply_plan(the_plan: dict, finding: dict, base_ids, note: str, *,
                 predicate=str(row.get("predicate") or ""),
                 expires=expires, run_id=str(row.get("run_id") or ""),
                 about=str(row.get("about") or about),
-                finding_key=finding_key, explained=row.get("explained"))
+                finding_key=finding_key, explained=row.get("explained"),
+                cause=str(row.get("cause") or ""))
             if got:
                 ids.append(got["id"])
     # The reading the press explained bounds the wider rule too: "that's
@@ -1638,7 +1858,17 @@ def accept_offer(case_text: str, *, protected=(),
             predicate=facts_store.EXCEPTION_PREFIX + "*",
             expires="", confidence=0.95, about=str(offer.get("about") or ""),
             finding_key=str(offer.get("finding_key") or ""))
-        return ({"ids": [got["id"]], "why": "", "offer": offer} if got else
+        # And the typed answer every reader shares (#1666): the device is
+        # retired, so the Resident, the overnight check and the mesh
+        # records leave it out too (`known_faulty`).
+        retired, _ = facts_store.add(
+            str(offer.get("text") or "No longer in use"),
+            subject=str(offer["entity_id"]), source="correction",
+            predicate=facts_store.EXCEPTION_PREFIX + "retired",
+            expires="", confidence=0.95, about=str(offer.get("about") or ""),
+            finding_key=str(offer.get("finding_key") or ""))
+        ids = [r["id"] for r in (got, retired) if r]
+        return ({"ids": ids, "why": "", "offer": offer} if got else
                 {"ids": [], "why": "the facts store could not take it"})
     else:
         return {"ids": [], "why": "that offer is not one brAIn can widen"}
@@ -1733,6 +1963,10 @@ def scope_map(now: float | None = None, *, protected=None) -> dict:
         explained = row.get("explained")
         if isinstance(explained, list) and len(explained) == 2:
             rule["explained"] = explained
+        cause = str(row.get("cause") or "")
+        if cause:
+            # About one cause (#1664): `House._for_cause`.
+            rule["causes"] = [cause]
         subjects = row.get("subjects")
         if not isinstance(subjects, list) or not subjects:
             subjects = [row.get("subject") or ""]
@@ -1740,7 +1974,21 @@ def scope_map(now: float | None = None, *, protected=None) -> dict:
             subject = str(subject or "")
             kind = facts_store.subject_kind(subject)
             if kind == "entity" and subject != "house":
-                table["entity"].setdefault(subject, {})[check_id] = rule
+                held = table["entity"].setdefault(subject, {})
+                prior = held.get(check_id)
+                if isinstance(prior, dict) and ("causes" in prior
+                                                or "causes" in rule):
+                    # Two rules on one pair: about the causes each named,
+                    # and about every cause once either named none.
+                    both = (prior.get("causes"), rule.get("causes"))
+                    merged = {**prior, **rule}
+                    if None in both:
+                        merged.pop("causes", None)
+                    else:
+                        merged["causes"] = sorted({*both[0], *both[1]})
+                    held[check_id] = merged
+                else:
+                    held[check_id] = rule
             elif kind == "area" and check_id != "*":
                 area = subject.split(":", 1)[1]
                 table["area"].setdefault(area, {})[check_id] = rule

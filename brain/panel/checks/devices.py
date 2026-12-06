@@ -1609,6 +1609,20 @@ def frozen(snap: dict, now: float) -> list[dict]:
                                    + ", so the battery check owns this device",
                          "text": ""})
             continue
+        # A reading whose own last four weeks show it resting on one value
+        # for days and then moving (`baselines.completed_holds`: a tariff,
+        # a figure somebody changes now and then) holds one value by
+        # nature, and a week of it is how it normally reads (#1658).
+        held = int(((((snap.get("baselines") or {}).get("entities") or {})
+                     .get(eid) or {}).get("holds") or 0))
+        if (held and not house._never_whole(eid, "dev.frozen")  # noqa: SLF001
+                and not house._food_floor(eid)):  # noqa: SLF001
+            house.gave_up("dev.frozen", [{"entity_id": eid}], (
+                "its own readings over the last four weeks held one value "
+                f"for days at a time and then changed ({held} time"
+                f"{'' if held == 1 else 's'}), so a week on one value is "
+                "how it normally reads"), kind="explained")
+            continue
         if not house.should_report(eid, "dev.frozen"):
             # "It is a contact on a cupboard nobody opens" — said once,
             # on the Wrong button, and read here ever after.

@@ -10027,6 +10027,8 @@ function makeFactRow(f) {
     const rule = String(f.predicate).slice(10);
     bits.push(rule === "*" ? "no house check looks at it or its device"
       : rule === "room_air" ? "not read as a room's air or for heat"
+      : rule === "broken" ? "a broken sensor: no check raises it or reads it"
+      : rule === "retired" ? "no longer in use: no check raises it"
       : "stands " + rule + " down");
   }
   detail.appendChild(el("span", null, bits.filter(Boolean).join(" · ")));

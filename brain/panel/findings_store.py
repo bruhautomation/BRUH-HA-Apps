@@ -2126,6 +2126,10 @@ def _shape(entry: dict) -> dict:
     if explained:
         # What a Wrong on this row explains (`server._record_exception`).
         out["explained"] = explained
+    cause = clean_cause(entry.get("cause"))
+    if cause:
+        # Which cause a Wrong on this row is about (`server._record_exception`).
+        out["cause"] = cause
     until = clean_valid_until(entry.get("valid_until"))
     if until:
         out["valid_until"] = until
@@ -2496,6 +2500,17 @@ def clean_explained(value) -> list[float] | None:
     return [low, high]
 
 
+MAX_CAUSE = 255
+
+
+def clean_cause(value) -> str:
+    """A check's ``cause`` (#1664): which cause of its report this row is
+    about (`checks._util.CAUSED_CHECKS`), a key code built, or ""."""
+    if not isinstance(value, str):
+        return ""
+    return " ".join(value.split())[:MAX_CAUSE]
+
+
 def clean_valid_until(value) -> int:
     """A row's ``valid_until`` (epoch seconds), or 0 when it has none."""
     if isinstance(value, bool) or not isinstance(value, (int, float)):
@@ -2577,6 +2592,10 @@ def coerce(obj: dict) -> dict | None:
     explained = clean_explained(obj.get("explained"))
     if explained:
         entry["explained"] = explained
+    cause = (clean_cause(obj.get("cause"))
+             if entry["source"].startswith("check:") else "")
+    if cause:
+        entry["cause"] = cause
     until = (clean_valid_until(obj.get("valid_until"))
              if entry["source"].startswith("check:") else 0)
     if until:
@@ -3568,6 +3587,7 @@ def add_many(objs: list[dict]) -> list[dict]:
     suppressing = suppressing_keys()
     seen |= suppressing
     answered = answered_items()
+    wrong_causes = _wrong_causes()
     subjects = {k for k in (_folds_by_subject(f) for f in items) if k}
     subjects |= _subjects_answered_wrong()
     # entity -> the live model-written row about it (`CROSS_FOLD_STATUSES`),
@@ -3661,7 +3681,8 @@ def add_many(objs: list[dict]) -> list[dict]:
             # if it were still happening is not filed (#441).
             continue
         if normalize(entry["text"]) in seen and not _names_unanswered(
-                entry, live, answered):
+                entry, live, answered) and not _new_cause(
+                    entry, live, wrong_causes):
             continue
         # A check that reworded its sentence names the words it used to
         # file under (`was`): an answer a person gave to the old wording is
@@ -4917,6 +4938,15 @@ def _remember_settled(shaped: dict, kind: str, when: int = 0,
         recurrence = {"recurred": int(prior.get("recurred") or 0) + 1,
                       "previous_at": int(prior.get("ts") or 0)}
     stamp = when or int(time.time())
+    # Which causes a Wrong under this key was about (#1664): the row's own,
+    # with the earlier answers' — and none at all once any Wrong under it
+    # named no cause, which is an answer about every cause.
+    causes = None
+    cause = clean_cause(shaped.get("cause"))
+    if kind == "ignored" and cause:
+        earlier = prior.get("causes") if _wrong_at(prior) else []
+        if isinstance(earlier, list):
+            causes = sorted({*(clean_cause(c) for c in earlier), cause} - {""})
     # The level a battery was acknowledged at, read off the check's own
     # sentence ("8% as of …"): going further down than that is news
     # (`checks/devices.battery_low`).
@@ -4980,6 +5010,7 @@ def _remember_settled(shaped: dict, kind: str, when: int = 0,
         # (`answered_items`).
         **({"items": clean_items(shaped.get("items"))}
            if clean_items(shaped.get("items")) else {}),
+        **({"causes": causes} if causes else {}),
     })
     # A row that names config entries (`entry:<id>`) keeps one text however
     # many entries it is about, and each answer replaces the entry above:
@@ -5019,9 +5050,19 @@ def answered_checks() -> dict[str, dict[str, dict]]:
         if e.get("kind") == "ignored":
             wrong = max(1, int(e.get("wrong_count") or 1))
         note = str(e.get("note") or "").strip()
+        causes = e.get("causes") if isinstance(e.get("causes"), list) else None
         for subject in dict.fromkeys(s for s in subjects if s):
             row = out.setdefault(subject, {}).setdefault(
                 check, {"wrong": 0, "notes": []})
+            if wrong:
+                # The causes its Wrongs were about (`House._for_cause`):
+                # dropped for good once one named none.
+                if causes and not row.get("uncaused"):
+                    row["causes"] = sorted({*(row.get("causes") or ()),
+                                            *map(str, causes)})
+                elif not causes:
+                    row["uncaused"] = True
+                    row.pop("causes", None)
             row["wrong"] += wrong
             # When it was last answered, for an answer that holds only
             # until the thing changes (`House.answered_since`).
@@ -5153,6 +5194,29 @@ def _names_unanswered(entry: dict, live: set, answered: dict) -> bool:
     if key in live or key not in answered:
         return False
     return bool(set(clean_items(entry.get("items"))) - answered[key])
+
+
+def _wrong_causes() -> dict[str, set[str]]:
+    """``{key: {causes}}`` for the Wrongs that were about named causes only
+    (#1664). Never raises."""
+    try:
+        return {str(e.get("key") or ""): {str(c) for c in e["causes"]}
+                for e in _load_settled()
+                if e.get("kind") == "ignored"
+                and isinstance(e.get("causes"), list) and e["causes"]}
+    except Exception:  # noqa: BLE001
+        return {}
+
+
+def _new_cause(entry: dict, live: set, wrong_causes: dict) -> bool:
+    """A check's row whose text a Wrong settled, about a cause that Wrong
+    was not about (`cause`, #1664): the same automation failing at another
+    device, two rules fighting over another light. News, not the answered
+    report — while no live row holds the text."""
+    key = normalize(entry.get("text") or "")
+    cause = clean_cause(entry.get("cause"))
+    return bool(cause and key not in live and key in wrong_causes
+                and cause not in wrong_causes[key])
 
 
 def suppressing_keys(now: float | None = None) -> set[str]:
@@ -5774,6 +5838,10 @@ def refresh_details(objs: list[dict]) -> int:
         if entry.get("explained") and cur.get("explained") != entry["explained"]:
             cur["explained"] = entry["explained"]
             changed += 1
+        # And so is the cause a Wrong would be about.
+        if entry.get("cause") and cur.get("cause") != entry["cause"]:
+            cur["cause"] = entry["cause"]
+            changed += 1
         # And a forecast's warning lasts as long as its forecast says now.
         if entry.get("valid_until") and \
                 cur.get("valid_until") != entry["valid_until"]:
@@ -5860,6 +5928,14 @@ def _named_words(detail) -> set[str]:
     return {w[:-1] if len(w) > 3 and w.endswith("s") else w for w in words}
 
 
+# The owner's own words a check's row quotes at the end of its detail
+# (`checks._cite_owner`, #1675): brAIn's citation, not something the check
+# found, so it never makes a re-report "name something new".
+_OWNER_CITE_RE = re.compile(
+    r"\s*(?:You told brAIn|You said this sensor may be broken|"
+    r"You said this is no longer in use)(?:: “[^”]*”|\.)\s*$")
+
+
 def names_moved(old, new) -> bool:
     """Whether a check's re-report names different things, not merely a
     different count or time.
@@ -5869,7 +5945,8 @@ def names_moved(old, new) -> bool:
     becoming "since 4 Sep" is the same report. A check's detail is written
     by code, so its words are stable and only what it names moves them.
     """
-    return _named_words(old) != _named_words(new)
+    return (_named_words(_OWNER_CITE_RE.sub("", str(old or "")))
+            != _named_words(_OWNER_CITE_RE.sub("", str(new or ""))))
 
 
 def _verdict_outdated(entry: dict, now: float | None = None) -> None:
