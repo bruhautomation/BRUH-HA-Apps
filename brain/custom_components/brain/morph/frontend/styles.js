@@ -466,6 +466,11 @@ ${STATUS_RULES}
 .vchip{max-width:min(100%,180px)}
 .vchip .vnow{font-style:normal;font-size:12px;font-weight:600;color:var(--teal);margin-left:var(--sp-2)}
 .vtag{color:var(--teal);font-weight:600}
+.vchip .vcode{font-style:normal;font-size:12px;font-weight:600;color:var(--violet);margin-left:var(--sp-2)}
+.vedit{display:flex;flex-direction:column;gap:8px;min-width:0}
+.vedit label{display:flex;flex-direction:column;gap:4px;min-width:0}
+.vthread summary{min-height:var(--btn-h);display:flex;align-items:center;cursor:pointer}
+.vthread{display:flex;flex-direction:column;gap:var(--sp-1);min-width:0}
 .vround{display:flex;flex-direction:column;gap:8px;min-width:0}
 .vmark{display:flex;flex-direction:column;gap:8px;min-width:0}
 .vmark .fld{min-width:0;flex:1}

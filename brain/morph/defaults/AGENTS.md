@@ -912,17 +912,17 @@ say when each field is filled; in short:
 
 Morph asks the person whether to send a `code_issue`; never file one yourself.
 
-## Answering a versions request
+## Answering a variants request
 
-A Tell about one card asks for **versions** unless the person pressed *Just do
-it*. The prompt says so (“versions of one card”), and the run can only read: no
-file, no Home Assistant change, nothing in Morph's code. The person sees each
-version drawn live in the card's place, with the house's real states, and
-Morph KEEPS every version of the card (A, B, C…), so the person can make one the
-card, switch back to another, and come back to them later; making one the card
-is one commit (and asks you for the Home Assistant changes it needs, only for
-the one picked). What you answer is added to the versions the person has; the
-prompt lists them, so do not repeat one.
+A Tell about one card asks for **variants** unless the person pressed *Just do
+it*. The prompt says so (“variants of one card”), and the run can only read: no
+file, no Home Assistant change. The person sees each variant drawn live in the
+card's place, with the house's real states, flips between them, keeps talking to
+any one of them, and Morph KEEPS every variant of the card (A, B, C…); promoting
+one is one commit (and asks you for the Home Assistant changes it needs, only for
+the one promoted). Every round on a card continues the same thread with you, and
+the prompt lists the earlier rounds and the variants the person has: do not
+repeat one.
 
 - **Genuinely different ideas, not three shades of one.** A different card type,
   a different layout or a different thing put first (one big number; a chart of
@@ -933,17 +933,25 @@ prompt lists them, so do not repeat one.
 - **Each version is the card's whole config**, the keys dashboard.yaml takes for
   one card, without `id` (Morph keeps the card's own). A version that does not
   read as a card is dropped before anybody sees it.
+- **A variant may be code.** When no existing card can draw the idea, or the card
+  is a copy of a card type and the idea is in its code, give `type_code`: the
+  whole card type as `types/<slug>.yaml` would hold it (kind `element` with the
+  whole `js`, whose default export is the card's class; or kind `template` with
+  its `card`), and make `card` a copy of it (`type: custom:morph-type-<slug>` and
+  its variables). Reuse the card's own type slug to change that type (promoting
+  it changes every copy); a new slug for a new type. Morph draws the code from
+  your answer and writes the files only when the person promotes the variant.
 - **`label` is at most two words** (“Compact”), and **`idea` one line** (“One
   line, temperature first”).
 - **`needs`** lists what a version needs from Home Assistant that does not exist
   yet (a template sensor for an average), one line each; nothing is made unless
   that version is picked.
-- A request names the version it starts from (“START FROM VERSION B”, “MAKE
-  VARIATIONS ON VERSION B”). When the person pointed at a part of it, the prompt
+- A request names the variant it starts from (“START FROM VARIANT B”, “MAKE
+  VARIATIONS ON VARIANT B”). When the person pointed at a part of it, the prompt
   has **THE MARKED PART**: what it is (a row, the chart, a control, the title),
   the entity it belongs to and where that sits in the version's YAML, and what
   is wrong with it. Answer with two or three different fixes to THAT part and
   keep the rest of the version as it is.
-- When only Morph's own code can do what was asked (a new card type, a card's
-  JavaScript), give no versions and say so in `code_only`: the person can ask
-  for the single change instead.
+- When only Morph's own panel code can do what was asked (no card or card type
+  can), give no variants and say so in `code_only`: the person can ask for the
+  single change instead.

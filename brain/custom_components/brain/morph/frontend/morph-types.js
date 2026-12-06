@@ -234,6 +234,28 @@ export function apply(list) {
 
 export function registry() { return REG; }
 
+// A card type a variant carries (Morph's variants, service/versions.py),
+// drawn on the bench from the variant itself before anything is written to
+// /config/morph/types: a tag of its own per definition, never listed in
+// Home Assistant's card picker. The type's name the variant will be
+// promoted under is the variant's; this one is only the bench's.
+const BENCH = new Map(); // definition -> slug
+export function benchType(code) {
+  const sig = JSON.stringify(code || {});
+  if (BENCH.has(sig)) return BENCH.get(sig);
+  let h = 0;
+  for (let i = 0; i < sig.length; i++) h = (h * 31 + sig.charCodeAt(i)) | 0;
+  const slug = `bench-${(h >>> 0).toString(36)}-${BENCH.size + 1}`;
+  const def = { slug, name: code.name || code.slug, description: code.description || '', kind: code.kind, variables: code.variables || [] };
+  if (code.kind === 'element') def.module = URL.createObjectURL(new Blob([String(code.js || '')], { type: 'text/javascript' }));
+  else def.card = code.card;
+  REG.set(slug, def);
+  const tag = PREFIX + slug;
+  if (!customElements.get(tag)) customElements.define(tag, class extends MorphTypeCard { static get slug() { return slug; } });
+  BENCH.set(sig, slug);
+  return slug;
+}
+
 // The connection is the page's own: Home Assistant's root element holds hass.
 async function connection() {
   for (let i = 0; i < 300; i++) {

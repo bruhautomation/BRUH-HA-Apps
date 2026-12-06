@@ -1,40 +1,50 @@
-"""Versions of a card: every version brAIn makes of it is kept, drawn live in
-the card's own place, and any one of them can be made the card and back
-again, so a person can try A against B for as long as they like.
+"""A card's variants: a workbench for developing a card, kept server-side.
 
-A card's Tell asks brAIn for VERSIONS by default (the box's **Just do it**
-is the single change ``tell.py`` makes). A versions round is a task like a
-Tell, with three differences that are the point of it:
+A card's Tell opens its **variants** (the box's **Just do it** is the single
+change ``tell.py`` makes). Asking shows several variants of the card drawn
+live in its own place, with the house's real states; the person flips
+between them instantly, keeps talking to any one of them (or edits it by
+hand), and promotes one with a single undoable step.
 
+* **Everything about the bench lives here, never in the page.** Which card
+  has its variants open, the variant on screen, the round brAIn is working
+  on and the brAIn thread it belongs to (``bench`` on the card's row in
+  ``/data/morph/card-versions.json``), so a reload, a second device or a
+  restart of Morph finds the bench as it was. A round is a task brAIn runs
+  whether or not a page is open; one that was in flight when Morph stopped
+  is collected again when it starts (``resume``).
+* **One thread per card.** Every round on a card resumes the same brAIn
+  session (``brain.submit(thread=True)``: the session id comes back with
+  the answer and is kept on the bench), so "make B's chart taller" is said
+  to a brAIn that remembers B. The prompt also carries the bench's last
+  turns, so a session brAIn no longer holds loses nothing that matters.
 * **Nothing is changed while you choose.** The round runs with brAIn's
-  ``read_only`` tools, so it cannot write a file or touch Home Assistant
-  whatever its prompt says; the versions ride in its JSON answer, and
-  everything a version would need from Home Assistant (``needs``) is made
-  only when that version is picked. ``read_only`` also refuses ``Read``,
-  so the round is handed the card's YAML, its text on screen and the card
-  schema from AGENTS.md instead of a picture.
-* **Every version is a card Morph can draw.** Each one goes through the
-  store's own card normalizer (``store._card``) and one that does not read
-  is dropped and counted, never shown broken; a version equal to one
-  already kept is not a new version.
-* **Picking one is one commit.** With no ``needs`` Morph writes the card
-  into dashboard.yaml itself, only that card's lines (``store.write_card``;
-  the whole file only when that cannot be done surely), the card's id
-  kept, commits it authored ``person`` and files a
-  small ``use`` record beside the Tells, so Undo is a Tell's Undo: a revert
-  of that one commit, as a new commit. With ``needs`` it starts an ordinary
-  Tell naming the version and the Home Assistant changes it needs.
+  ``read_only`` tools and never with a person's words beside it (which
+  would let "act without asking" widen it), so it cannot write a file or
+  touch Home Assistant; the variants ride in its JSON answer, and
+  everything a variant needs from Home Assistant (``needs``) is made only
+  when that variant is promoted.
+* **A variant may be code.** Besides a card's config, a variant may carry
+  a card type (``code``: the ``types/<slug>.yaml`` definition and, for an
+  element, its ``.js``), drawn in the bench from the variant itself and
+  written into /config/morph only on promotion. The card as it is keeps a
+  snapshot of the type it uses, so promoting it again puts the old code
+  back.
+* **Every variant is a card Morph can draw.** Each goes through the
+  store's card normalizer (``store._card``); one that does not read, or a
+  type whose code does not, is dropped and counted, never drawn broken.
+* **Promotion is one commit.** With no ``needs`` Morph writes the card
+  (only its lines, ``store.write_card``) and the type files a code variant
+  carries, commits them authored ``person`` and files a ``use`` record
+  beside the Tells, so Undo is a Tell's Undo: a revert of that one commit.
+  With ``needs`` it starts an ordinary Tell naming the variant and the
+  Home Assistant changes it needs.
 
-**The versions are kept per card** in Morph's own state
-(``/data/morph/card-versions.json``), never in /config/morph, where the
-watcher commits everything: each one with a letter that never moves, the
-words it was asked with and the version it came from. The card as it is on
-the dashboard is always one of them (a card changed by hand or by a Tell is
-added as it is, so using a version never loses that change). A round is
-always built on one kept version, named by its key and read here, never a
-card off the wire, and what it brings back is ADDED to the set. A person
-removes a version themselves (never the card in use), and a removed one
-can be put back; past ``KEEP`` the oldest the card is not using moves to Removed.
+The card as it is on the dashboard is always one of the variants (a card
+changed by hand or by a Tell is added as it is, so promoting one never
+loses that change). A person removes a variant themselves (never the card
+in use), and a removed one can be put back; past ``KEEP`` the oldest the
+card is not using moves to Removed.
 """
 from __future__ import annotations
 
@@ -69,16 +79,44 @@ NEED_CHARS = 240
 MAX_NEEDS = 4
 SCHEMA_CHARS = 9000
 MARK_CHARS = 120
+THREAD_KEEP = 20
+THREAD_PROMPT = 6
+MAX_JS = 256 * 1024
+MAX_YAML = 64 * 1024
 KEPT = paths.DATA / "card-versions.json"
 CARD_ID = re.compile(r"^[a-z0-9_]{1,80}$")
 KEY = re.compile(r"^k[0-9]{1,6}$")
 ENTITY = re.compile(r"^[a-z_]+\.[a-z0-9_]{1,120}$")
+SLUG = re.compile(r"^[a-z0-9][a-z0-9-]{0,47}$")
+VAR_NAME = re.compile(r"^[a-z_][a-z0-9_]{0,39}$")
+TYPE_PREFIX = "custom:morph-type-"
+TYPE_KINDS = ("element", "template")
 HOWS = ("new", "more", "mark")
+# Asked with no words: the person wants to see what the card could be.
+SHOW_WORDS = "Show a few genuinely different takes on this card."
 # What a person can point at on a drawn version. The panel reads it off the
 # card's own markup; the words of a role are said here, not taken from it.
 ROLES = {"title": "the card's title", "value": "a value it shows", "row": "a row",
          "chart": "the chart", "control": "a control (a button or slider)", "icon": "an icon",
          "text": "a line of text", "card": "the whole card"}
+
+TYPE_SCHEMA = {
+    "type": "object", "additionalProperties": False,
+    "required": ["slug", "name", "kind"],
+    "properties": {
+        "slug": {"type": "string", "description": "The type's file name: lowercase letters, digits and "
+                                                  "hyphens. Reuse the card's own type slug to change that type."},
+        "name": {"type": "string", "description": "What Home Assistant's card picker shows."},
+        "description": {"type": "string"},
+        "kind": {"type": "string", "enum": list(TYPE_KINDS)},
+        "variables": {"type": "array", "items": {"type": "object"},
+                      "description": "What one copy sets: {name, label, required, default, selector}."},
+        "card": {"type": "object", "description": "kind template only: any Lovelace card config, with "
+                                                  "[[name]] where a variable goes."},
+        "js": {"type": "string", "description": "kind element only: the whole types/<slug>.js, an ES "
+                                                "module whose default export is the card's class."},
+    },
+}
 
 SCHEMA = {
     "type": "object",
@@ -86,31 +124,36 @@ SCHEMA = {
     "required": ["summary", "versions"],
     "properties": {
         "summary": {"type": "string",
-                    "description": "One sentence a person reads: what the versions try."},
+                    "description": "One sentence a person reads: what the variants try."},
         "versions": {
             "type": "array", "maxItems": MAX_VERSIONS,
             "items": {
                 "type": "object", "additionalProperties": False,
                 "required": ["label", "idea", "card"],
                 "properties": {
-                    "label": {"type": "string", "description": "At most two words: the version's name."},
+                    "label": {"type": "string", "description": "At most two words: the variant's name."},
                     "idea": {"type": "string", "description": "One line: what is different about it."},
                     "card": {"type": "object",
                              "description": "The card's WHOLE config, the keys dashboard.yaml takes for "
                                             "a card (type, entity or entities, name, icon, span, color, "
-                                            "options…), without `id`."},
+                                            "options…), without `id`. With `type_code`, the card is a "
+                                            "copy of that type: custom:morph-type-<slug> and its variables."},
+                    "type_code": {**TYPE_SCHEMA,
+                                  "description": "Only when this variant needs code: the card type it is a "
+                                                 "copy of, written whole. Nothing is written until the "
+                                                 "person promotes the variant."},
                     "needs": {"type": "array", "maxItems": MAX_NEEDS, "items": {"type": "string"},
-                              "description": "Only when this version needs something in Home Assistant "
+                              "description": "Only when this variant needs something in Home Assistant "
                                              "that does not exist yet (a template sensor, a helper), one "
                                              "line each. Nothing is made unless the person picks it."},
                 },
             },
-            "description": "Two or three genuinely different versions of the card.",
+            "description": "Two or three genuinely different variants of the card.",
         },
         "code_only": {"type": "string",
-                      "description": "Only when what was asked can only be done in Morph's code (a new "
-                                     "card type, a change to a card's JavaScript): say so in one sentence "
-                                     "and give no versions."},
+                      "description": "Only when what was asked needs a change to Morph's own panel code, "
+                                     "which no card or card type can make: say so in one sentence and "
+                                     "give no variants."},
     },
 }
 
@@ -129,6 +172,11 @@ def _same(a: dict, b: dict) -> bool:
     return _strip(a) == _strip(b)
 
 
+def _same_v(card: dict, code, entry: dict) -> bool:
+    """Whether a card (and the type code it carries) is that kept variant."""
+    return _same(card, entry["card"]) and (code or None) == (entry.get("code") or None)
+
+
 def letter(n: int) -> str:
     """A, B, … Z, AA, AB …: the n-th version's letter, kept for good."""
     out = ""
@@ -143,6 +191,16 @@ def _load() -> dict:
     data = paths.read_json(KEPT, {}) or {}
     cards = data.get("cards") if isinstance(data, dict) else None
     return {"cards": cards if isinstance(cards, dict) else {}}
+
+
+def _bench(row: dict) -> dict:
+    b = row.get("bench") if isinstance(row.get("bench"), dict) else {}
+    row["bench"] = {"open": b.get("open") is True, "show": str(b.get("show") or ""),
+                    "round": str(b.get("round") or ""), "session": str(b.get("session") or "")[:80],
+                    "thread": [t for t in (b.get("thread") or []) if isinstance(t, dict)][-THREAD_KEEP:],
+                    "used": b.get("used") if isinstance(b.get("used"), dict) else None,
+                    "at": float(b.get("at") or 0)}
+    return row["bench"]
 
 
 def _row(data: dict, card_id: str) -> dict:
@@ -161,31 +219,74 @@ def _row(data: dict, card_id: str) -> dict:
     row["removed"] = [v for v in (row.get("removed") or []) if isinstance(v, dict)
                       and isinstance(v.get("card"), dict) and KEY.match(str(v.get("key") or ""))]
     row["next"] = int(row.get("next") or 0)
+    _bench(row)
     return row
 
 
 def _add(row: dict, card: dict, *, label: str, idea: str = "", needs: list | None = None, ask: str = "",
-         came_from: str = "", at: float | None = None) -> dict:
+         came_from: str = "", at: float | None = None, code: dict | None = None) -> dict:
     n = row["next"]
     row["next"] = n + 1
     entry = {"key": f"k{n}", "letter": letter(n), "label": " ".join(str(label).split())[:LABEL_CHARS],
              "idea": " ".join(str(idea or "").split())[:IDEA_CHARS], "card": _strip(card),
              "needs": list(needs or []), "ask": wording.clip(ask, ASK_CHARS) if ask else "",
              "from": came_from, "at": round(at or time.time(), 3)}
+    if code:
+        entry["code"] = code
     row["versions"].append(entry)
     return entry
 
 
+def type_slug(card: dict) -> str:
+    """The card type a card is a copy of, or ""."""
+    inner = card.get("card") if card.get("type") == "lovelace" else card
+    ctype = str((inner or {}).get("type") or "")
+    slug = ctype[len(TYPE_PREFIX):] if ctype.startswith(TYPE_PREFIX) else ""
+    return slug if SLUG.match(slug) else ""
+
+
+def disk_code(slug: str) -> dict | None:
+    """A card type's files as they are in /config/morph/types, in the shape
+    a variant carries them, or None when there is no such type (or it does
+    not read: then it is nothing a variant could put back)."""
+    import yaml
+    if not SLUG.match(slug or ""):
+        return None
+    try:
+        text = (paths.TYPES_DIR / f"{slug}.yaml").read_text(encoding="utf-8")
+        raw = yaml.safe_load(text) if len(text) <= MAX_YAML else None
+    except (OSError, yaml.YAMLError):
+        return None
+    if not isinstance(raw, dict):
+        return None
+    raw = {**raw, "slug": slug}
+    js = paths.TYPES_DIR / f"{slug}.js"
+    if raw.get("kind", "element" if js.exists() else "template") == "element":
+        try:
+            raw["js"] = js.read_text(encoding="utf-8")
+        except OSError:
+            return None
+    code, _ = clean_code(raw)
+    return code
+
+
 def _current(row: dict, card: dict) -> str:
     """The key of the kept version that is the card now, adding the card as
-    it is when none is: the card in use is always one of the set."""
-    for v in row["versions"]:
-        if _same(v["card"], card):
-            return v["key"]
+    it is when none is: the card in use is always one of the set. A card
+    that is a copy of a card type is that type's code too: a variant
+    carrying other code for it is not the card now, and the card as it is
+    keeps a snapshot of the type, so promoting it later puts it back."""
+    slug = type_slug(card)
+    disk = disk_code(slug) if slug else None
+    same = [v for v in row["versions"] if _same(v["card"], card)]
+    hit = next((v for v in same if disk is not None and v.get("code") == disk), None) \
+        or next((v for v in same if not v.get("code")), None)
+    if hit:
+        return hit["key"]
     first = not row["versions"]
     key = _add(row, card, label="Original" if first else "Edited",
-               idea=("The card as it was before any version." if first
-                     else "The card as it was changed outside Versions."))["key"]
+               idea=("The card as it was before any variant." if first
+                     else "The card as it was changed outside its variants."), code=disk)["key"]
     _trim(row, key)
     return key
 
@@ -211,10 +312,29 @@ def _store(data: dict, card_id: str, row: dict) -> None:
     paths.write_json(KEPT, data)
 
 
+ROUND_KEYS = ("id", "mode", "how", "phase", "text", "say", "summary", "added", "dropped", "empty", "code_only",
+              "from", "mark", "started", "updated", "payload")
+
+
+def round_view(tid: str) -> dict | None:
+    """A round's state as the bench shows it, read from the Tells folder."""
+    st = tell.read_state(tid) if tid else None
+    if not isinstance(st, dict):
+        return None
+    out = {k: st[k] for k in ROUND_KEYS if k in st}
+    out["steps"] = (st.get("steps") or [])[-3:]
+    return out
+
+
 def _out(row: dict, card_id: str, cur: str) -> dict:
-    vs = [{**{k: v[k] for k in ("key", "letter", "label", "idea", "needs", "ask", "from", "at") if k in v},
+    vs = [{**{k: v[k] for k in ("key", "letter", "label", "idea", "needs", "ask", "from", "at", "code") if k in v},
            "card": {**v["card"], "id": card_id}} for v in row["versions"]]
-    return {"ok": True, "versions": vs, "current": cur, "keep": KEEP,
+    b = row["bench"]
+    keys = {v["key"] for v in row["versions"]}
+    bench = {"open": b["open"], "show": b["show"] if b["show"] in keys else cur,
+             "thread": b["thread"][-THREAD_PROMPT:], "remembers": bool(b["session"]),
+             "round": round_view(b["round"]), "used": b["used"]}
+    return {"ok": True, "versions": vs, "current": cur, "keep": KEEP, "bench": bench,
             "removed": [{"key": g["key"], "letter": g.get("letter") or "", "label": g.get("label") or ""}
                         for g in row["removed"]]}
 
@@ -224,7 +344,7 @@ def _entry(row: dict, key: str) -> dict | None:
 
 
 def kept(card_id: str) -> dict:
-    """A card's kept versions for its Versions box, the one in use named."""
+    """A card's variants and its bench, the one in use named."""
     if not CARD_ID.match(card_id or ""):
         return {"ok": False, "error": "That is not a card on this dashboard."}
     now = _find(store.read()[0], card_id)
@@ -238,6 +358,59 @@ def kept(card_id: str) -> dict:
         if row != was:
             _store(data, card_id, row)
         return _out(row, card_id, cur)
+
+
+def _only_open(data: dict, card_id: str) -> None:
+    """One bench open at a time: it is the one a reload brings back."""
+    for cid, other in data["cards"].items():
+        if cid != card_id and isinstance(other, dict) and isinstance(other.get("bench"), dict):
+            other["bench"]["open"] = False
+
+
+def bench(card_id: str, *, open_: bool | None = None, show: str | None = None) -> dict:
+    """Open or close a card's variants, or put a variant on screen. Saved
+    here so a reload (or another device) finds the bench as it was. Closing
+    the box never stops a round: it lands in the set either way."""
+    if not CARD_ID.match(card_id or "") or (show is not None and not KEY.match(show)):
+        return {"ok": False, "error": "That is not one of the variants."}
+    now = _find(store.read()[0], card_id)
+    if now is None:
+        return {"ok": False, "error": "That card is not on the dashboard any more."}
+    with _KEPT_LOCK:
+        data = _load()
+        row = _row(data, card_id)
+        cur = _current(row, now)
+        b = row["bench"]
+        if open_ is not None:
+            b["open"] = open_
+            if open_:
+                _only_open(data, card_id)
+                if (b["used"] or {}).get("undone"):
+                    b["used"] = None  # said once, when it was put back
+            else:
+                b["used"] = None
+        if show is not None and _entry(row, show):
+            b["show"] = show
+        b["at"] = time.time()
+        _store(data, card_id, row)
+        return _out(row, card_id, cur)
+
+
+def open_bench() -> dict:
+    """The bench a page should bring back after a reload: the card whose
+    variants are open (still on the dashboard), or none."""
+    with _KEPT_LOCK:
+        data = _load()
+    best = None
+    for cid, row in data["cards"].items():
+        b = (row or {}).get("bench") if isinstance(row, dict) else None
+        if isinstance(b, dict) and b.get("open") is True and CARD_ID.match(cid):
+            if best is None or float(b.get("at") or 0) > best[1]:
+                best = (cid, float(b.get("at") or 0))
+    if best is None:
+        return {"ok": True, "card": ""}
+    out = bench(best[0], open_=True)
+    return {**out, "card": best[0]} if out.get("ok") else {"ok": True, "card": ""}
 
 
 def remove(card_id: str, key: str, back: bool = False) -> dict:
@@ -260,35 +433,119 @@ def remove(card_id: str, key: str, back: bool = False) -> dict:
             row["versions"].append(gone)
             row["versions"].sort(key=lambda v: int(v["key"][1:]))
             _trim(row, cur, key)
+            row["bench"]["show"] = key
         else:
             entry = _entry(row, key)
             if entry is None:
                 return {"ok": False, "error": "That version is gone already."}
             if key == cur:
                 return {"ok": False, "error": "That version is the card now. Use another one first."}
+            i = row["versions"].index(entry)
             row["versions"].remove(entry)
             row["removed"] = ([entry] + row["removed"])[:REMOVED_KEEP]
+            if row["bench"]["show"] == key:
+                nxt = row["versions"][min(i, len(row["versions"]) - 1)] if row["versions"] else None
+                row["bench"]["show"] = nxt["key"] if nxt else cur
         _store(data, card_id, row)
         return _out(row, card_id, cur)
 
 
 def add(card_id: str, current: dict, got: list[dict], *, ask: str, came_from: str) -> tuple[list[str], int]:
     """Add a round's versions to the card's set: the keys added, and how
-    many were already kept (the same card config is one version)."""
+    many were already kept (the same card config and code is one version)."""
     with _KEPT_LOCK:
         data = _load()
         row = _row(data, card_id)
         cur = _current(row, current)
         keys, dup = [], 0
         for v in got:
-            if any(_same(v["card"], k["card"]) for k in row["versions"]):
+            if any(_same_v(v["card"], v.get("code"), k) for k in row["versions"]):
                 dup += 1
                 continue
             keys.append(_add(row, v["card"], label=v["label"], idea=v["idea"], needs=v["needs"], ask=ask,
-                             came_from=came_from)["key"])
+                             came_from=came_from, code=v.get("code"))["key"])
         _trim(row, cur, *keys)
         _store(data, card_id, row)
         return keys, dup
+
+
+def source(card_id: str, key: str) -> dict:
+    """A variant as text to edit by hand: its card as YAML, and its type's
+    code when it carries one."""
+    if not CARD_ID.match(card_id or "") or not KEY.match(key or ""):
+        return {"ok": False, "error": "That is not one of the variants."}
+    with _KEPT_LOCK:
+        row = _row(_load(), card_id)
+    entry = _entry(row, key)
+    if entry is None:
+        return {"ok": False, "error": "That variant is gone. Pick another one."}
+    out = {"ok": True, "key": key, "yaml": _yaml(entry["card"])}
+    code = entry.get("code")
+    if code:
+        out["code_kind"] = code["kind"]
+        out["code"] = code.get("js") if code["kind"] == "element" else _yaml(code.get("card") or {})
+    return out
+
+
+def edit(card_id: str, key: str, yaml_text: str, code_text: str | None = None) -> dict:
+    """A variant edited by hand. The card's YAML (and its type's code, for a
+    variant that carries some) goes through the same checks as brAIn's, and
+    replaces that variant in place; the card in use is the card, so an edit
+    of it is a new variant beside it. Nothing in /config/morph changes."""
+    import yaml
+    if not CARD_ID.match(card_id or "") or not KEY.match(key or ""):
+        return {"ok": False, "error": "That is not one of the variants."}
+    if len(yaml_text or "") > MAX_YAML or len(code_text or "") > MAX_JS:
+        return {"ok": False, "error": "That is too long for one card."}
+    now = _find(store.read()[0], card_id)
+    if now is None:
+        return {"ok": False, "error": "That card is not on the dashboard any more."}
+    try:
+        body = yaml.safe_load(yaml_text or "")
+    except yaml.YAMLError as exc:
+        return {"ok": False, "error": f"That does not read as YAML: {str(exc).splitlines()[0][:160]}"}
+    with _KEPT_LOCK:
+        data = _load()
+        row = _row(data, card_id)
+        cur = _current(row, now)
+        entry = _entry(row, key)
+        if entry is None:
+            return {"ok": False, "error": "That variant is gone. Pick another one."}
+        item = {"label": entry["label"], "idea": entry["idea"], "card": body, "needs": entry.get("needs") or []}
+        code = entry.get("code")
+        if code and code_text is not None:
+            code = dict(code)
+            if code["kind"] == "element":
+                code["js"] = code_text
+            else:
+                try:
+                    code["card"] = yaml.safe_load(code_text)
+                except yaml.YAMLError as exc:
+                    return {"ok": False, "error": f"The type does not read as YAML: {str(exc).splitlines()[0][:160]}"}
+        if code:
+            item["type_code"] = code
+        got, _, why = clean([item], {}, card_id)
+        if not got:
+            return {"ok": False, "error": why or "Morph could not draw that as a card."}
+        v = got[0]
+        if any(_same_v(v["card"], v.get("code"), k) for k in row["versions"]):
+            return {"ok": False, "error": "That is the same as a variant you have."}
+        if key == cur:
+            new = _add(row, v["card"], label=f"{entry['letter']} edited", idea=f"{entry['letter']} as you edited it.",
+                       needs=v["needs"], came_from=key, code=v.get("code"))
+            _trim(row, cur, new["key"])
+            row["bench"]["show"] = new["key"]
+        else:
+            entry["card"] = _strip(v["card"])
+            entry["needs"] = v["needs"]
+            entry.pop("code", None)
+            if v.get("code"):
+                entry["code"] = v["code"]
+            entry["at"] = round(time.time(), 3)
+            entry["edited"] = True
+            row["bench"]["show"] = key
+        _store(data, card_id, row)
+        return _out(row, card_id, cur)
 
 
 # ------------------------------------------------------------------ cards
@@ -317,15 +574,66 @@ def drawable(body, extra: tuple = ()) -> bool:
     return not ctype or ctype in store.MORPH_TYPES or ctype in extra or ctype.startswith("custom:")
 
 
-def clean(raw, current: dict, card_id: str) -> tuple[list[dict], int]:
-    """brAIn's versions as the panel may draw them, and how many were
-    dropped: each card through the store's normalizer, the card's own id
-    put on it, and none equal to the card or to a version before it."""
+def clean_variables(raw) -> list[dict]:
+    """A type's variables as the card picker's editor reads them (the
+    integration's ``cardtypes.clean_variables`` keeps the same)."""
+    out = []
+    for v in raw if isinstance(raw, list) else []:
+        if not isinstance(v, dict) or not VAR_NAME.match(str(v.get("name") or "")) or v["name"] == "type":
+            continue
+        row = {"name": v["name"]}
+        for k in ("label", "helper"):
+            if v.get(k):
+                row[k] = str(v[k])[:200]
+        if v.get("required") is True:
+            row["required"] = True
+        if isinstance(v.get("selector"), dict):
+            row["selector"] = v["selector"]
+        if "default" in v:
+            row["default"] = v["default"]
+        out.append(row)
+    return out[:30]
+
+
+def clean_code(raw) -> tuple[dict | None, str]:
+    """A card type a variant carries, as it would be written to
+    ``types/<slug>.yaml`` (and ``.js``), or None and why it cannot be."""
+    if not isinstance(raw, dict):
+        return None, "its card type is not a definition"
+    slug = str(raw.get("slug") or "").strip()
+    if not SLUG.match(slug):
+        return None, "its card type has no usable name"
+    kind = raw.get("kind")
+    if kind not in TYPE_KINDS:
+        return None, "its card type is neither an element nor a template"
+    code = {"slug": slug, "kind": kind, "name": " ".join(str(raw.get("name") or slug).split())[:60],
+            "description": " ".join(str(raw.get("description") or "").split())[:300],
+            "variables": clean_variables(raw.get("variables"))}
+    if kind == "template":
+        if not isinstance(raw.get("card"), dict) or not raw["card"].get("type"):
+            return None, "its template card type has no card"
+        code["card"] = raw["card"]
+    else:
+        js = raw.get("js")
+        if not isinstance(js, str) or not js.strip() or len(js) > MAX_JS:
+            return None, "its card type has no code"
+        if "export default" not in js:
+            return None, "its card type's code has no default export (the card's class)"
+        code["js"] = js
+    return code, ""
+
+
+def clean(raw, current: dict, card_id: str) -> tuple[list[dict], int, str]:
+    """brAIn's variants as the panel may draw them, how many were dropped,
+    and why the first one was: each card through the store's normalizer,
+    the card's own id put on it, a card type it carries checked, and none
+    equal to the card or to a variant before it."""
     if not isinstance(raw, list):
-        return [], 0
+        return [], 0, ""
     extra = tuple(morphcode.card_types())
     out: list[dict] = []
     dropped = 0
+    why = ""
     for i, item in enumerate(raw[:MAX_VERSIONS + 2]):
         if not isinstance(item, dict):
             dropped += 1
@@ -334,23 +642,42 @@ def clean(raw, current: dict, card_id: str) -> tuple[list[dict], int]:
         body = item.get("card")
         if isinstance(body, dict):
             body = {k: v for k, v in body.items() if k != "id"}
+        code = None
+        if item.get("type_code") is not None:
+            code, bad = clean_code(item.get("type_code"))
+            if code is None:
+                dropped += 1
+                why = why or bad
+                continue
+            if not isinstance(body, dict):
+                body = {}
+            if body.get("type") == "lovelace" and isinstance(body.get("card"), dict):
+                body = {**body["card"], **{k: v for k, v in body.items() if k in ("span", "name", "pin")}}
+            # The copy is of the type it carries, whatever it was called.
+            body = {**body, "type": TYPE_PREFIX + code["slug"]}
         if not drawable(body, extra):
             dropped += 1
+            why = why or "its type is not one Morph can draw"
             continue
         card = store._card(body, problems, f"version {i + 1}", extra)
         if not card or len(out) >= MAX_VERSIONS:
             dropped += 1
+            why = why or (problems[0] if problems else "")
             continue
         card["id"] = card_id
-        if _same(card, current) or any(_same(card, v["card"]) for v in out):
+        if (_same(card, current) and not code) or any(_same(card, v["card"]) and code == v.get("code")
+                                                      for v in out):
             dropped += 1
             continue
-        label = " ".join(str(item.get("label") or "").split())[:LABEL_CHARS] or f"Version {len(out) + 1}"
+        label = " ".join(str(item.get("label") or "").split())[:LABEL_CHARS] or f"Variant {len(out) + 1}"
         needs = [wording.clip(" ".join(str(n).split()), NEED_CHARS) for n in (item.get("needs") or [])
                  if isinstance(n, str) and n.strip()][:MAX_NEEDS] if isinstance(item.get("needs"), list) else []
-        out.append({"label": label, "idea": " ".join(str(item.get("idea") or "").split())[:IDEA_CHARS],
-                    "card": card, "needs": needs})
-    return out, dropped
+        v = {"label": label, "idea": " ".join(str(item.get("idea") or "").split())[:IDEA_CHARS],
+             "card": card, "needs": needs}
+        if code:
+            v["code"] = code
+        out.append(v)
+    return out, dropped, why
 
 
 def card_schema() -> str:
@@ -435,37 +762,65 @@ def mark_lines(mark: dict, words: str) -> list[str]:
     return lines
 
 
+def code_lines(code: dict, title: str) -> list[str]:
+    """A card type, as the prompt shows it: its definition and its code."""
+    import yaml
+    meta = {k: code[k] for k in ("name", "description", "kind", "variables", "card") if code.get(k) is not None}
+    lines = [f"{title} (types/{code['slug']}.yaml):", "```yaml",
+             yaml.safe_dump(meta, sort_keys=False, allow_unicode=True).strip(), "```"]
+    if code.get("js"):
+        lines += [f"types/{code['slug']}.js:", "```js", store.clip_lines(code["js"], 20000, "// … cut"), "```"]
+    return lines
+
+
+def thread_lines(thread: list[dict]) -> list[str]:
+    if not thread:
+        return []
+    lines = ["EARLIER IN THIS THREAD (rounds on this card, oldest first):"]
+    for t in thread[-THREAD_PROMPT:]:
+        lines.append(f"- On {t.get('base') or 'the card'}: “{t.get('ask') or ''}” → {t.get('say') or 'no answer'}"
+                     + (f" (made {', '.join(t['added'])})" if t.get("added") else ""))
+    return lines + [""]
+
+
 def build_prompt(target: dict, words: str, current: str, *, how: str = "new", base: dict | None = None,
-                 view: dict | None = None, mark: dict | None = None, kept_labels: list[str] | None = None) -> str:
+                 view: dict | None = None, mark: dict | None = None, kept_labels: list[str] | None = None,
+                 thread: list[dict] | None = None, card_code: dict | None = None) -> str:
     what = tell.what_of(target)
-    lines = ["MORPH · versions of one card on this house's dashboard (Morph, in /config/morph).", "",
+    lines = ["MORPH · variants of one card on this house's dashboard (Morph, in /config/morph).", "",
              "THE REQUEST", f"Asked: “{words}”", f"Target: {what}"]
     if target.get("path"):
         lines.append(f"Where: {str(target['path'])[:240]}")
     if target.get("entity"):
         lines.append(f"Entity: {str(target['entity'])[:120]}")
     lines.append("")
+    lines += thread_lines(thread or [])
     view = view or {}
     if view.get("text"):
         lines += ["What the card shows on screen now, as text"
                   + (f" ({view['w']}×{view['h']} px)" if view.get("w") and view.get("h") else "")
                   + f": {view['text']}", ""]
-    lines += ["THE CARD NOW (Morph's normalized form: defaults filled in)", "```yaml", current.strip(), "```", ""]
+    lines += ["THE CARD NOW (Morph's normalized form: defaults filled in)", "```yaml", current.strip(), "```"]
+    if card_code:
+        lines += code_lines(card_code, "It is a copy of this card type")
+    lines.append("")
     if base:
-        name = f"{base.get('letter') or ''} “{base.get('label') or 'this version'}”".strip()
-        lines += [{"more": f"MAKE VARIATIONS ON VERSION {name} ({base.get('idea') or 'no idea given'}), "
+        name = f"{base.get('letter') or ''} “{base.get('label') or 'this variant'}”".strip()
+        lines += [{"more": f"MAKE VARIATIONS ON VARIANT {name} ({base.get('idea') or 'no idea given'}), "
                            "not on the card as it is now:",
-                   "mark": f"CHANGE ONE PART OF VERSION {name} ({base.get('idea') or 'no idea given'}):",
-                   }.get(how, f"START FROM VERSION {name} ({base.get('idea') or 'no idea given'}), "
+                   "mark": f"CHANGE ONE PART OF VARIANT {name} ({base.get('idea') or 'no idea given'}):",
+                   }.get(how, f"START FROM VARIANT {name} ({base.get('idea') or 'no idea given'}), "
                              "not from the card as it is now:"),
                   "```yaml", _yaml(base.get("card") or {}), "```"]
+        if base.get("code"):
+            lines += code_lines(base["code"], "with the card type it carries")
         if base.get("needs"):
             lines.append("It needs from Home Assistant: " + "; ".join(base["needs"]))
         lines.append("")
     if mark:
         lines += mark_lines(mark, words)
     if kept_labels:
-        lines += ["The person already has these versions of the card (do not repeat them): "
+        lines += ["The person already has these variants of the card (do not repeat them): "
                   + "; ".join(kept_labels[:KEEP]) + ".", ""]
     learned = tell.lessons()
     if learned.strip():
@@ -474,22 +829,28 @@ def build_prompt(target: dict, words: str, current: str, *, how: str = "new", ba
     house_types = list(morphcode.card_types())
     lines += [
         "WHAT TO DO",
-        "- Answer with two or three versions of this card. The person sees each one drawn live in the",
-        "  card's place, with the house's real states, keeps all of them and switches between them;",
-        "  Morph makes one the card only when the person picks it.",
-        "- Change NOTHING: not dashboard.yaml, not Home Assistant, not Morph's code. This run can only",
-        "  read (your Home Assistant read tools work; files do not), and the versions ride in your answer.",
-        "- Each version is the card's WHOLE config, with the keys dashboard.yaml takes for one card (below).",
+        "- Answer with two or three variants of this card. The person sees each one drawn live in the",
+        "  card's place, with the house's real states, flips between them and keeps talking to any one;",
+        "  Morph makes one the card only when the person promotes it.",
+        "- Change NOTHING: not dashboard.yaml, not Home Assistant, not a file. This run can only read",
+        "  (your Home Assistant read tools work; files do not), and the variants ride in your answer.",
+        "- Each variant is the card's WHOLE config, with the keys dashboard.yaml takes for one card (below).",
         "  Leave out `id`: Morph keeps the card's own. A Lovelace card is `type: lovelace` with its config",
-        "  under `card:` (a `custom:` card may be written directly); a version of any other type is not shown.",
+        "  under `card:` (a `custom:` card may be written directly); a variant of any other type is not shown.",
+        "- A variant may be CODE: when no existing card can draw the idea, or the card is a copy of a card",
+        "  type and the idea is in its code, give `type_code`, the whole card type (kind `element` with the",
+        "  whole `js`, or kind `template` with its `card`), and make `card` a copy of it",
+        "  (`type: custom:morph-type-<slug>` and its variables). Reuse the card's own type slug to change",
+        "  that type (every copy of it changes when the person promotes the variant); a new slug for a new",
+        "  type. Morph draws the code from your answer and writes types/<slug>.* only on promotion.",
         "- Make them genuinely different ideas (a different type, layout or emphasis), not three shades of",
         "  one. Keep the card's entities unless the request asks otherwise, and check any entity you add",
         "  exists with your read tools.",
         "- `label` is at most two words; `idea` is one line saying what is different.",
-        "- `needs` only when a version needs something in Home Assistant that does not exist yet (a template",
-        "  sensor, a helper), one line each. Nothing is made unless the person picks that version.",
-        "- When what was asked can only be done in Morph's own code (a new card type, a card's JavaScript),",
-        "  give no versions and say so in `code_only`: the person can then ask for the single change.",
+        "- `needs` only when a variant needs something in Home Assistant that does not exist yet (a template",
+        "  sensor, a helper), one line each. Nothing is made unless the person picks that variant.",
+        "- `code_only` only when what was asked needs Morph's own panel code, which no card or card type",
+        "  can change: give no variants and say so; the person can then ask for the single change.",
         "- Follow the design rules in /config/morph/AGENTS.md as you know them: one control in one place,",
         "  quiet by default, no tooltips or empty-state text.",
         "",
@@ -505,30 +866,47 @@ def build_prompt(target: dict, words: str, current: str, *, how: str = "new", ba
 
 # ----------------------------------------------------------------- rounds
 
+RUNNING_PHASES = ("sending", "waiting", "working")
+
+
+def _set_round(card_id: str, tid: str, **extra) -> None:
+    with _KEPT_LOCK:
+        data = _load()
+        row = _row(data, card_id)
+        row["bench"]["round"] = tid
+        row["bench"].update(extra)
+        if extra.get("open"):
+            _only_open(data, card_id)
+        row["bench"]["at"] = time.time()
+        _store(data, card_id, row)
+
+
 def start(target: dict, words: str, *, view: dict | None = None, base_from: dict | None = None,
           mark=None) -> dict:
-    """Begin a versions round for one card, built on one of its kept
-    versions. The card is named by its id and the version by its key;
-    everything else about them is read here, never off the wire."""
+    """Begin a variants round for one card, built on one of its variants.
+    The card is named by its id and the variant by its key; everything else
+    about them is read here, never off the wire. The round's id goes on the
+    card's bench at once, so a page that reloads finds it."""
     fitted = wording.fit(words, "", cap=tell.MAX_WORDS)
-    words = fitted["words"]
-    if not words:
-        return {"error": "Say what should change."}
+    words = fitted["words"] or SHOW_WORDS
     if not brain.available():
         return {"error": brain.status()["sentence"]}
     card_id = str((target or {}).get("id") or "")
     if (target or {}).get("kind") != "card" or not CARD_ID.match(card_id):
-        return {"error": "Versions are made for one card."}
+        return {"error": "Variants are made for one card."}
     have = kept(card_id)
     if not have.get("ok"):
         return {"error": have["error"]}
+    busy = (have["bench"].get("round") or {})
+    if busy.get("phase") in RUNNING_PHASES:
+        return {"error": f"{brain.who()} is still making the last variants of this card.", "busy": busy.get("id")}
     named = tell.target_for("card", card_id)
     base_from = base_from if isinstance(base_from, dict) else {}
     how = base_from.get("how") if base_from.get("how") in HOWS else "new"
     key = str(base_from.get("key") or have["current"])
     base = next((v for v in have["versions"] if v["key"] == key), None)
     if base is None:
-        return {"error": "That version is gone. Pick another one."}
+        return {"error": "That variant is gone. Pick another one."}
     picked = None
     if how == "mark":
         picked = clean_mark(mark, base["card"])
@@ -538,12 +916,13 @@ def start(target: dict, words: str, *, view: dict | None = None, base_from: dict
     state = {"id": tid, "mode": "versions", "how": how, "text": words, "target": named,
              "phase": "sending", "steps": [], "started": time.time(), "scope": "ui",
              "view": tell.clean_view(view) if key == have["current"] else {},
-             "origin": "panel", "person_words": words, "from": key,
-             "base": {k: base.get(k) for k in ("key", "letter", "label", "idea", "card", "needs")},
+             "origin": "panel", "from": key,
+             "base": {k: base.get(k) for k in ("key", "letter", "label", "idea", "card", "needs", "code")},
              "kept": [f"{v['letter']} {v['label']}" for v in have["versions"]]}
     if picked:
         state["mark"] = picked
     tell._save(state)
+    _set_round(card_id, tid, open=True, show=key, used=None)
     tell._RUNNING[tid] = asyncio.get_running_loop().create_task(_run(state))
     return state
 
@@ -552,21 +931,46 @@ async def _run(state: dict) -> None:
     tid = state["id"]
     try:
         target = state["target"]
+        card_id = target.get("id") or ""
         tell._step(state, f"Reading {target.get('path') or tell.what_of(target)}")
         current_yaml = await asyncio.to_thread(tell.target_yaml, target)
         base = state.get("base") or {}
+        now = _find(store.read()[0], card_id) or {}
         # The card as it is needs no second copy: the base block is for a
-        # version that is not the card now.
-        on_card = (base.get("card") or {}) == _strip(_find(store.read()[0], target.get("id") or "") or {})
+        # variant that is not the card now.
+        on_card = _same(base.get("card") or {}, now)
+        slug = type_slug(now)
+        with _KEPT_LOCK:
+            b = _row(_load(), card_id)["bench"]
         prompt = build_prompt(target, state["text"], current_yaml, how=state.get("how") or "new",
-                              base=None if on_card and state.get("how") == "new" else base,
-                              view=state.get("view"), mark=state.get("mark"), kept_labels=state.get("kept"))
+                              base=None if on_card and state.get("how") == "new" and not base.get("code") else base,
+                              view=state.get("view"), mark=state.get("mark"), kept_labels=state.get("kept"),
+                              thread=b["thread"], card_code=disk_code(slug) if slug else None)
         state["payload"] = prompt
         model = settings.load().get("tell_model") or ""
+        # No person_words: a read-only round has nothing for the action gate
+        # to judge, and a person's words beside it would let "act without
+        # asking" give it the full grant. The thread is the card's.
         await asyncio.to_thread(brain.submit, tid, prompt, schema=SCHEMA, tools="read_only",
-                                timeout=TIMEOUT_S, model=model, person_words=state["person_words"])
+                                timeout=TIMEOUT_S, model=model, thread=True, session_id=b["session"])
         state["phase"] = "waiting"
-        tell._step(state, f"Asked {brain.who()} for versions — nothing changes until you pick one")
+        tell._step(state, f"Asked {brain.who()} for variants — nothing changes until you promote one")
+        await _collect(state)
+    except Exception as exc:  # noqa: BLE001 — a round must always end in a sentence
+        log.exception("versions %s failed", tid)
+        state["phase"] = "failed"
+        state["say"] = f"Morph could not finish asking for variants: {exc} The variants you had are still here."
+        tell._save(state)
+    finally:
+        tell._RUNNING.pop(tid, None)
+
+
+async def _collect(state: dict) -> None:
+    """Wait for brAIn's answer to a round and settle it. The waiting is
+    keyed only on the task id, so a Morph that restarted mid-round picks
+    it up again here (``resume``)."""
+    tid = state["id"]
+    if state.get("phase") == "waiting":
         deadline = time.time() + brain.CLAIM_GRACE_S
         while not brain.claimed(tid):
             if time.time() > deadline:
@@ -579,37 +983,71 @@ async def _run(state: dict) -> None:
             await asyncio.sleep(brain.POLL_S)
         state["phase"] = "working"
         tell._step(state, f"{brain.who()} is on it")
-        deadline = time.time() + TIMEOUT_S + 120
-        res, seen = None, 0
-        while res is None:
-            if time.time() > deadline:
-                break
-            seen = await asyncio.to_thread(tell._follow, state, seen)
-            res = await asyncio.to_thread(brain.result, tid)
-            if res is None:
-                await asyncio.sleep(brain.POLL_S)
-        await asyncio.to_thread(tell._follow, state, seen)
-        data, text, error = brain.answer_data(res) if res else (None, "", "timeout")
-        await asyncio.to_thread(settle, state, data, text, error, store.read()[0])
-        await asyncio.to_thread(learning.record_outcome, {
-            "kind": "versions", "id": tid, "text": state["text"], "target": "card",
-            "phase": state["phase"], "versions": len(state.get("added") or []),
-            "dropped": state.get("dropped", 0), "error": error, "at": time.time()})
-        tell._save(state)
-    except Exception as exc:  # noqa: BLE001 — a round must always end in a sentence
-        log.exception("versions %s failed", tid)
-        state["phase"] = "failed"
-        state["say"] = f"Morph could not finish asking for versions: {exc} The versions you had are still here."
-        tell._save(state)
-    finally:
-        tell._RUNNING.pop(tid, None)
+    deadline = float(state.get("started") or time.time()) + TIMEOUT_S + 120
+    res, seen = None, int(state.get("seen") or 0)
+    while res is None:
+        if time.time() > deadline:
+            break
+        seen = await asyncio.to_thread(tell._follow, state, seen)
+        state["seen"] = seen
+        res = await asyncio.to_thread(brain.result, tid)
+        if res is None:
+            await asyncio.sleep(brain.POLL_S)
+    await asyncio.to_thread(tell._follow, state, seen)
+    data, text, error = brain.answer_data(res) if res else (None, "", "timeout")
+    await asyncio.to_thread(settle, state, data, text, error, store.read()[0], res or {})
+    await asyncio.to_thread(learning.record_outcome, {
+        "kind": "versions", "id": tid, "text": state["text"], "target": "card",
+        "phase": state["phase"], "versions": len(state.get("added") or []),
+        "dropped": state.get("dropped", 0), "error": error, "at": time.time()})
+    tell._save(state)
 
 
-def settle(state: dict, data, text: str, error: str, dash: dict) -> None:
-    """Put brAIn's answer on the card's kept set and the round: the keys
-    added, how many did not read, and the sentence it ends on. The round
-    is written onto ``state`` only; the caller saves it. Whatever happens,
-    the versions already kept stay as they were."""
+def resume() -> int:
+    """At start: every round a bench was waiting on that had not landed when
+    Morph stopped is collected again (brAIn kept working on it; its answer
+    is in the results folder or on its way). One that never reached brAIn
+    says so. Returns how many were picked up."""
+    with _KEPT_LOCK:
+        data = _load()
+    n = 0
+    loop = asyncio.get_running_loop()
+    for cid, row in data["cards"].items():
+        tid = str(((row or {}).get("bench") or {}).get("round") or "") if isinstance(row, dict) else ""
+        st = tell.read_state(tid) if tid else None
+        if not isinstance(st, dict) or st.get("phase") not in RUNNING_PHASES or tid in tell._RUNNING:
+            continue
+        handed = (brain.tasks_dir() / f"{tid}.json").exists() or (brain.results_dir() / f"{tid}.json").exists()
+        if st["phase"] == "sending" and not handed:
+            st["phase"] = "failed"
+            st["say"] = "Morph restarted before handing this to brAIn. The variants you had are still here."
+            tell._save(st)
+            continue
+        if st["phase"] == "sending":
+            st["phase"] = "waiting"
+        tell._step(st, "Morph restarted; picking the round up again")
+
+        async def go(st=st, tid=tid):
+            try:
+                await _collect(st)
+            except Exception as exc:  # noqa: BLE001 — a round must always end in a sentence
+                log.exception("versions %s failed on resume", tid)
+                st["phase"] = "failed"
+                st["say"] = f"Morph could not finish this round: {exc} The variants you had are still here."
+                tell._save(st)
+            finally:
+                tell._RUNNING.pop(tid, None)
+        tell._RUNNING[tid] = loop.create_task(go())
+        n += 1
+    return n
+
+
+def settle(state: dict, data, text: str, error: str, dash: dict, res: dict | None = None) -> None:
+    """Put brAIn's answer on the card's variants, its bench and the round:
+    the keys added, how many did not read, the sentence it ends on, and the
+    turn (and the session brAIn answered in) on the card's thread. The
+    round is written onto ``state`` only; the caller saves it. Whatever
+    happens, the variants already kept stay as they were."""
     who = brain.who()
     card_id = (state.get("target") or {}).get("id") or ""
     current = _find(dash, card_id)
@@ -618,32 +1056,53 @@ def settle(state: dict, data, text: str, error: str, dash: dict) -> None:
     if error or data is None:
         state["phase"] = "failed"
         why = "it did not answer in time" if error == "timeout" else (error or "its answer did not read")
-        state["say"] = f"{who} could not make versions this time ({why}). The versions you had are still here."
-        return
-    if current is None:
+        state["say"] = f"{who} could not make variants this time ({why}). The variants you had are still here."
+    elif current is None:
         state["phase"] = "failed"
         state["say"] = "That card is not on the dashboard any more."
+    else:
+        got, dropped, why = clean(data.get("versions"), current, card_id)
+        added, dup = add(card_id, current, got, ask=state.get("text") or "", came_from=state.get("from") or "")
+        dropped += dup
+        state["added"] = added
+        state["dropped"] = dropped
+        code_only = wording.clip(str(data.get("code_only") or "").strip(), 400)
+        if code_only:
+            state["code_only"] = code_only
+        state["phase"] = "done"
+        n = len(added)
+        if not n:
+            state["empty"] = True
+            state["say"] = (code_only or f"{who} brought back no new variant Morph could draw"
+                            + (f" ({why})" if why else f" ({dropped} did not read or was one you have)" if dropped
+                               else "") + ".") + " Nothing changed. Just do it asks for the single change instead."
+        else:
+            state["say"] = (f"{n} new variant{'' if n == 1 else 's'}, added to the ones you have. "
+                            "Nothing changes until you promote one.")
+            if dropped:
+                state["say"] += (f" {dropped} more {'was' if dropped == 1 else 'were'} left out"
+                                 + (f" ({why})." if why else " (Morph could not draw it, or you have it already)."))
+    if not CARD_ID.match(card_id):
         return
-    got, dropped = clean(data.get("versions"), current, card_id)
-    added, dup = add(card_id, current, got, ask=state.get("text") or "", came_from=state.get("from") or "")
-    dropped += dup
-    state["added"] = added
-    state["dropped"] = dropped
-    code_only = wording.clip(str(data.get("code_only") or "").strip(), 400)
-    if code_only:
-        state["code_only"] = code_only
-    state["phase"] = "done"
-    n = len(added)
-    if not n:
-        state["empty"] = True
-        state["say"] = (code_only or f"{who} brought back no new version Morph could draw"
-                        + (f" ({dropped} did not read or was one you have)" if dropped else "") + ".") \
-            + " Nothing changed. Just do it asks for the single change instead."
-        return
-    state["say"] = (f"{n} new version{'' if n == 1 else 's'}, added to the ones you have. "
-                    "Nothing changes until you use one.")
-    if dropped:
-        state["say"] += f" {dropped} more {'was' if dropped == 1 else 'were'} left out (Morph could not draw {'it' if dropped == 1 else 'them'}, or you have {'it' if dropped == 1 else 'them'} already)."
+    with _KEPT_LOCK:
+        kept_data = _load()
+        row = _row(kept_data, card_id)
+        b = row["bench"]
+        letters = {v["key"]: v["letter"] for v in row["versions"]}
+        base = state.get("base") or {}
+        b["thread"] = (b["thread"] + [{"id": state.get("id"), "ask": wording.clip(state.get("text") or "", ASK_CHARS),
+                                       "base": f"{base.get('letter') or ''} {base.get('label') or ''}".strip(),
+                                       "say": wording.clip(state.get("summary") or state.get("say") or "", 300),
+                                       "added": [letters[k] for k in state["added"] if k in letters],
+                                       "at": round(time.time(), 3)}])[-THREAD_KEEP:]
+        sid = str((res or {}).get("session_id") or "")
+        if sid and re.fullmatch(r"[A-Za-z0-9-]{1,64}", sid):
+            b["session"] = sid
+        # Show the first new variant only when the person is still on the one
+        # the round was built on: one they flipped to meanwhile stays.
+        if state["added"] and b["show"] in ("", state.get("from")):
+            b["show"] = state["added"][0]
+        _store(kept_data, card_id, row)
 
 
 # -------------------------------------------------------------------- use
@@ -657,15 +1116,30 @@ def needs_words(version: dict) -> str:
             + "; ".join(version.get("needs") or []) + ". Keep the card's id.")
 
 
+def write_type(code: dict) -> bool:
+    """Write a variant's card type into /config/morph/types, the files the
+    integration serves. True when the type was there before (so promoting
+    the variant changes every copy of it)."""
+    import yaml
+    there = (paths.TYPES_DIR / f"{code['slug']}.yaml").exists()
+    meta = {k: code[k] for k in ("name", "description", "kind", "variables", "card")
+            if code.get(k) not in (None, "", [])}
+    paths.write_text(paths.TYPES_DIR / f"{code['slug']}.yaml",
+                     yaml.safe_dump(meta, sort_keys=False, allow_unicode=True))
+    if code["kind"] == "element":
+        paths.write_text(paths.TYPES_DIR / f"{code['slug']}.js", code["js"])
+    return there
+
+
 def use(p: dict) -> dict:
-    """Make a kept version the card. Runs under morphd's lock. ``seen`` is
-    the version the person saw as the card: when the card is not that any
-    more, using one now would overwrite a change made since, so it is said
-    first (``stale``) and the person decides (``over``)."""
+    """Promote a variant: make it the card. Runs under morphd's lock.
+    ``seen`` is the variant the person saw as the card: when the card is not
+    that any more, promoting one now would overwrite a change made since, so
+    it is said first (``stale``) and the person decides (``over``)."""
     card_id = str(p.get("card") or "")
     key = str(p.get("key") or "")
     if not CARD_ID.match(card_id) or not KEY.match(key):
-        return {"ok": False, "error": "That is not one of the versions."}
+        return {"ok": False, "error": "That is not one of the variants."}
     gitrepo.commit_pending()
     base = gitrepo.head()
     dash, problems, text = store.read()
@@ -683,37 +1157,46 @@ def use(p: dict) -> dict:
         _store(data, card_id, row)
         version = copy.deepcopy(_entry(row, key))
     if version is None:
-        return {"ok": False, "error": "That version is gone. Pick another one."}
-    if (seen is None or not _same(seen["card"], card)) and p.get("over") is not True:
+        return {"ok": False, "error": "That variant is gone. Pick another one."}
+    if (seen is None or seen["key"] != cur) and p.get("over") is not True:
         return {"ok": False, "stale": True,
-                "error": "This card was changed after you opened its versions, so using one now would "
-                         "replace that change (it is kept as a version). Use it anyway, or look again."}
+                "error": "This card was changed after you opened its variants, so promoting one now would "
+                         "replace that change (it is kept as a variant). Promote it anyway, or look again."}
     if key == cur:
-        return {"ok": False, "error": "That version is the card already."}
+        return {"ok": False, "error": "That variant is the card already."}
     label = f"{version['letter']} · {version['label']}"
     target = tell.target_for("card", card_id)
     if version.get("needs"):
-        # Home Assistant changes are a Tell's, made only for the version the
+        # Home Assistant changes are a Tell's, made only for the variant the
         # person picked.
         words = needs_words(version)
         st = tell.start(target, words, origin="version", note=label, person_words=words)
         if "error" in st:
             return {"ok": False, "error": st["error"]}
         return {"ok": True, "tell": True, **st}
-    card.clear()
-    card.update({"id": card_id, **version["card"]})
-    store.write_card(text, dash, card_id)
-    commit = gitrepo.commit(f"Used the version “{label}” of {target.get('label') or 'a card'}", "person")
+    code = version.get("code")
+    shared = False
+    if code and code != disk_code(code["slug"]):
+        shared = write_type(code)
+    if not _same(card, version["card"]):
+        card.clear()
+        card.update({"id": card_id, **version["card"]})
+        store.write_card(text, dash, card_id)
+    commit = gitrepo.commit(f"Promoted the variant “{label}” of {target.get('label') or 'a card'}", "person")
     if not commit:
-        return {"ok": False, "error": "That version is the card already."}
+        return {"ok": False, "error": "That variant is the card already."}
     back = tell.read_back(base, commit, target)
     tid = brain.new_id("morph")
-    state = {"id": tid, "mode": "use", "text": f"Use this version: {label}", "target": target, "phase": "done",
-             "started": time.time(), "commit": commit, "shows": back["shows"],
-             "say": f"“{label}” is the card now. The others are still here.",
+    say = f"“{label}” is the card now. The others are still here."
+    if shared:
+        say += f" Its card type “{code['name']}” changed with it, everywhere it is used."
+    state = {"id": tid, "mode": "use", "text": f"Promote this variant: {label}", "target": target, "phase": "done",
+             "started": time.time(), "commit": commit, "shows": back["shows"], "say": say,
              "used": {"label": label, "key": key, "was": cur},
-             "steps": [{"t": f"Wrote “{label}” into dashboard.yaml as one change", "tone": "good",
+             "steps": [{"t": f"Wrote “{label}” into /config/morph as one change", "tone": "good",
                         "at": time.time()}]}
+    if code:
+        state["cards"] = True
     if back["dropped"]:
         state["dropped"] = back["dropped"]
     if tell.ON_PUBLISH:
@@ -721,6 +1204,36 @@ def use(p: dict) -> dict:
         if isinstance(mirror, dict) and mirror.get("revision"):
             state["revision"] = mirror["revision"]
     tell._save(state)
+    # The way back is on the bench, so a reload still offers Undo.
+    with _KEPT_LOCK:
+        data = _load()
+        row = _row(data, card_id)
+        row["bench"]["used"] = {"id": tid, "say": say, "undone": False}
+        row["bench"]["show"] = key
+        _store(data, card_id, row)
     learning.record_outcome({"kind": "version_use", "id": tid, "label": label, "card": card_id,
                              "commit": commit, "base": base, "at": time.time()})
     return {"ok": True, **state}
+
+
+def undo_use(card_id: str, tid: str) -> dict:
+    """Undo a promotion (a Tell's Undo: a revert of its one commit), and say
+    so on the bench."""
+    if not CARD_ID.match(card_id or ""):
+        return {"ok": False, "error": "That is not a card on this dashboard."}
+    with _KEPT_LOCK:
+        used = _row(_load(), card_id)["bench"]["used"] or {}
+    if not tid or used.get("id") != tid:
+        return {"ok": False, "error": "There is nothing to put back for this one."}
+    out = tell.undo(tid)
+    if not out.get("ok"):
+        return out
+    now = _find(store.read()[0], card_id)
+    with _KEPT_LOCK:
+        data = _load()
+        row = _row(data, card_id)
+        cur = _current(row, now) if now else ""
+        row["bench"]["used"] = {"id": tid, "say": "Put back. The variants are all still here.", "undone": True}
+        row["bench"]["show"] = cur
+        _store(data, card_id, row)
+    return {**out, **kept(card_id)}
