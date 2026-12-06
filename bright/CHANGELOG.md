@@ -5,6 +5,12 @@ All notable changes to the **BRight** add-on are documented here.
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and this
 project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## 0.24.7
+
+### Removed
+
+- 0.24.6's change (#845) is taken back out: after the house installed it, the error it fixed was seen again, so the house's canary marked the release as regressed. Suggesting zones from rooms goes back to how it was in 0.24.5 (1606, 1607).
+
 ## 0.24.6
 
 ### Fixed
