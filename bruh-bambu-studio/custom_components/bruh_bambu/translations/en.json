@@ -41,6 +41,7 @@
           "idle": "Waiting for a print",
           "watching": "Watching",
           "looking": "Looking",
+          "unsure": "Could not check",
           "basic": "Watching (without brAIn)",
           "warning": "Warning",
           "failure": "Failure",

@@ -1,5 +1,17 @@
 # Changelog
 
+## 0.5.7
+
+### Added
+
+- Files has a Sliced / Not sliced filter (1625).
+
+### Changed
+
+- Files shows a file's name under its title when two rows share a title, when the title reads differently from the file, and for a designed part ("Design name · file …"), instead of a small 3MF/STL chip (1625).
+- The finished-print banner gives one instruction, "Take the part off, then tap Plate is clear", with the button across the card on a phone, and is shown only while the plate is not clear; failure detection says it is waiting for the part to be taken off, so the two never disagree (1626).
+- A failure-detection look that says the print is fine but is not sure (a bed seen edge-on) shows as "Could not check", names the layer, and looks again three layers on instead of at the plan's next look; a confident failure still pauses as before (1673).
+
 ## 0.5.6
 
 ### Fixed

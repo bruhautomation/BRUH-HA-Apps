@@ -648,12 +648,17 @@ fieldset.trays { border: 1px solid var(--line); border-radius: var(--control-rad
 .fslice.none { font-weight: 500; color: var(--muted); }
 /* Another format of the file above (an STL beside its 3MF): one group. */
 .frow.fsame { border-top-style: dashed; }
-.filebar { display: flex; gap: var(--sp-2); }
-.filebar input { flex: 1 1 auto; min-width: 0; }
-.filebar select { flex: none; max-width: 45%; }
+.filebar { display: flex; flex-wrap: wrap; gap: var(--sp-2); }
+.filebar input { flex: 1 1 240px; min-width: 0; }
+.filebar select { flex: none; }
+@media (max-width: 639.98px) {
+  /* A phone: the search on its own row, the two choices sharing the next. */
+  .filebar input { flex-basis: 100%; }
+  .filebar select { flex: 1 1 0; min-width: 0; }
+}
 .fname { display: block; overflow-wrap: anywhere; }
-.fkind { display: inline-block; padding: 0 var(--sp-2); border: 1px solid var(--line); border-radius: 999px;
-  font-size: var(--fs-meta); line-height: var(--lh-meta); font-weight: 600; color: var(--muted); vertical-align: 2px; }
+/* The file's own name, where the title does not say it. */
+.fsub { margin: 2px 0 0; font-size: var(--fs-body); color: var(--muted); overflow-wrap: anywhere; }
 .frow .grow { min-width: 0; }
 /* Print and the ⋯ menu stay beside the title block at every width wide
    enough for it; only an opened menu takes the row's whole width, in the
@@ -704,6 +709,11 @@ label[hidden], [hidden] { display: none !important; }
 @media (max-width: 639.98px) {
   .fthumb { width: 52px; height: 52px; }
   .jobpic { display: none; }
+  /* A print that is over: its one instruction gets the card's width beside
+     the ring, and Plate is clear a row of its own under it. */
+  .job.over { flex-wrap: wrap; }
+  .job.over .jobbtns { flex: 1 1 100%; }
+  .job.over .jobbtns button { flex: 1; }
   .tiles { grid-template-columns: none; grid-auto-flow: column; grid-auto-columns: minmax(0, 1fr); gap: var(--sp-2); }
   /* The icon and its name on one line, the reading under them: a bare
      reading left a phone guessing which tile was which. */
