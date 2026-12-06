@@ -2,6 +2,21 @@
 
 All notable changes to **brAIn**, newest first. This project adheres to [Semantic Versioning](https://semver.org).
 
+## 5.5.60
+
+### Changed
+
+- Memory › Knowledge opens on what people taught or corrected. brAIn's own records (figures it measured, its scorecard, the record of a request answered or a chore done) have their own Records filter and are left out of All, and the filters take about half the height on a phone (1565, 1642).
+- Memory › Timeline folds a lock's repeated locking and unlocking, and a sensor that tripped and cleared, into one row in a calm colour, with the time in the same place on every row; a safety problem that is still happening is marked apart and listed first (1566, 1639).
+- ⚙ › Notifications offers four levels to press, from urgent only to everything, and says the rule in plain words; the free text stays as an optional refinement, and an install that never presses a level keeps the add-on option's floor (1598).
+- ⚙ › Model & usage describes the models in plain words, hides the thinking control when a model is chosen that does not use it, and puts the tuning numbers under one closed Advanced group (1599).
+- Insights › Cards with no cards yet says in one sentence what will appear there and when, instead of a page holding only a link (1641).
+
+### Fixed
+
+- Opening the panel is faster over remote access: the page, app.js and style.css are sent gzipped to a browser that accepts it, /api/status answers from memory while a fresh read happens behind it, and a long conversation draws without a layout pass per message (1684).
+- 5.5.58's changes come back without the parts that could fail on a stored value: a settings file or a fact that cannot be read leaves the old behaviour in place.
+
 ## 5.5.59
 
 ### Removed
