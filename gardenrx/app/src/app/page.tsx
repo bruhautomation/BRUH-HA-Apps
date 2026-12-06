@@ -4,6 +4,7 @@ import {
   greetingFor,
   nextSprayOpening,
   rainAhead,
+  freezeNights,
 } from '@/lib/weather';
 import { SPRAY_RATING, LOCATION } from '@/config/thresholds';
 import { getSprayRecordsForCrop, computeCoverage } from '@/lib/protection';
@@ -364,6 +365,11 @@ export default async function TodayPage() {
     ? dailyHighs.slice(0, 7).reduce((s, t) => s + t, 0) / Math.min(7, dailyHighs.length)
     : null;
 
+  // Freezing nights ahead. One within 24 hours is Today's headline (it
+  // outranks an all-clear), and the off-season list then leaves it out.
+  const freezes = weather ? freezeNights(weather.hourly, weather.daily, now) : [];
+  const freezeSoon = freezes.find((f) => f.within24h) ?? null;
+
   // Off season: no crop is growing. The watering tip is left out (there is
   // nothing drawing on the soil) and Today says what it can instead.
   const anyGrowing = cropData.some((c) => c.active);
@@ -378,7 +384,7 @@ export default async function TodayPage() {
             : null,
           stage: c.stages[0]?.stage ?? 'dormant',
         })),
-        daily: weather?.daily ?? [],
+        freezes: freezes.filter((f) => f !== freezeSoon),
         lastSpray: lastSprayDay({
           events: sprayEvents,
           eventProducts: sprayEventProducts,
@@ -419,6 +425,7 @@ export default async function TodayPage() {
         unprotectedCount={unprotectedCount}
         totalCrops={cropData.length}
         phiCount={phiCount}
+        freeze={freezeSoon ? { word: freezeSoon.word, low: freezeSoon.low } : null}
       />
 
       <div className={`detail-grid${hasLeft && hasRight ? '' : ' is-single'}`}>
