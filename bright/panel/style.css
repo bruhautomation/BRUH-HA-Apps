@@ -774,6 +774,19 @@ select { max-width: 100%; min-width: 0; }
   max-width: none;
 }
 .party-order { text-align: right; }
+/* On a phone the show picker goes under the title, so a long title has the
+   row's width instead of a third of it, and a song with only its one show
+   has no picker at all (nothing to choose; "No show yet" still says so). */
+@media (max-width: 639.98px) {
+  .list .row.party-pick { grid-template-columns: auto minmax(0, 1fr) 2em; row-gap: var(--sp-2); }
+  .party-pick input[type="checkbox"] { grid-column: 1; grid-row: 1; }
+  .party-pick .row-main { grid-column: 2; grid-row: 1; }
+  .party-pick .party-version { grid-column: 2; grid-row: 2; width: auto; max-width: 100%; justify-self: start; }
+  .party-pick .party-version[data-fixed] { display: none; }
+  .party-pick .party-order { grid-column: 3; grid-row: 1; }
+  .party-head { grid-template-columns: 22px minmax(0, 1fr) 2em; }
+  .party-head .party-head-show { display: none; }
+}
 /* -- The Manual tab: the room is the instrument, the grid is the clock -- */
 /* One screen. The pane's height is measured at runtime (`mnFit`) rather
    than guessed at in vh, because the top bar's own height depends on how
@@ -1401,11 +1414,15 @@ details[open] > summary .fold-label[data-hide]::after { content: attr(data-hide)
 .fx-keep { align-items: center; }
 .fx-keep input { flex: 1 1 160px; min-width: 0; }
 
-/* The speaker pickers take the row on a phone, so the name and "best
-   calibrated" are not cut off at the select's default width. */
+/* The speaker pickers take the row on a phone and hold the speaker's name
+   only; why it is the default is the small line under it (`speakerWhy`). */
 #showPlayer, #partyPlayer { width: 100%; text-overflow: ellipsis; }
+.player-pick { display: flex; flex-direction: column; gap: var(--sp-1); min-width: 0; }
+.player-why { display: block; }
+.player-why[hidden] { display: none; }
+#pane-shows .card-head > span:has(.player-pick) { align-items: flex-start; }
 @media (max-width: 639.98px) {
   .card-head:has(#showPlayer) { flex-wrap: wrap; }
   .card-head:has(#showPlayer) > span { flex: 1 1 100%; display: flex; gap: var(--sp-2); }
-  .card-head:has(#showPlayer) > span > select { flex: 1 1 auto; }
+  .card-head:has(#showPlayer) > span > .player-pick { flex: 1 1 auto; }
 }

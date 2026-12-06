@@ -1,5 +1,17 @@
 # Changelog
 
+## 0.2.8
+
+### Changed
+
+- Recent picks on the Lovelace card: Delete is a quiet bin icon that asks for a second tap, instead of a bold Delete button on every row (1622).
+- Your stock shows each amount with at most one decimal and in one unit per row, in the house's US units: fluid ounces or gallons for liquids, ounces or pounds for dry products (1623).
+
+### Fixed
+
+- Today's hero no longer says "All clear" when a freeze is forecast within 24 hours: it shows "Freeze tonight" with the low and what to do. A freeze is named by its night ("tonight", "tomorrow night"), worked out from the hourly forecast, not by the weekday of the dawn low (1621).
+- Tank's crop tiles use the same status word as Crops for every crop (1624).
+
 ## 0.2.7
 
 ### Changed

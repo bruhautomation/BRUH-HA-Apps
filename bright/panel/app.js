@@ -187,15 +187,33 @@
     return bare ? bare.charAt(0).toUpperCase() + bare.slice(1) : id;
   }
 
-  function fillPlayerSelect(select, profiles, previous, withOffset, emptyLabel) {
+  // The speakers the last picker was filled from, so anywhere else that
+  // names a speaker (a saved set's line) says the same name the picker does.
+  let knownSpeakers = [];
+  function speakerNameOf(entityId) {
+    const profile = knownSpeakers.find((p) => p.entity_id === entityId);
+    return speakerName(profile || { entity_id: entityId });
+  }
+
+  // `bestDefault` (Shows and Party): the empty choice is the speaker the
+  // server falls back to, and it is labelled with that speaker's name
+  // alone, so a phone-width select is not cut off mid-reason. The reason
+  // goes on a small line under the select, and the speaker is not listed a
+  // second time under its own name: picking it by id plays the same
+  // speaker, so an id equal to the best one selects the empty choice.
+  function fillPlayerSelect(select, profiles, previous, withOffset, bestDefault) {
     const have = (profiles || []).length > 0;
+    if (have) knownSpeakers = profiles.slice();
+    const best = bestDefault ? bestSpeaker(profiles) : null;
     select.innerHTML = "";
     const blank = document.createElement("option");
     blank.value = "";
-    blank.textContent = have ? (emptyLabel || "Choose a speaker")
-      : "No speaker calibrated yet";
+    blank.textContent = !have ? "No speaker calibrated yet"
+      : best ? speakerName(best)
+        : bestDefault ? "Best calibrated speaker" : "Choose a speaker";
     select.appendChild(blank);
     for (const profile of profiles || []) {
+      if (best && profile.entity_id === best.entity_id) continue;
       const option = document.createElement("option");
       option.value = profile.entity_id;
       option.textContent = speakerName(profile) +
@@ -204,6 +222,14 @@
       select.appendChild(option);
     }
     select.disabled = !have;
+    if (bestDefault) {
+      select.dataset.best = best ? best.entity_id : "";
+      speakerWhy(select);
+      if (!select.dataset.why) {
+        select.dataset.why = "1";
+        select.addEventListener("change", () => speakerWhy(select));
+      }
+    }
     const host = select.closest("label") || select;
     let note = host.parentNode.querySelector(
       ':scope > .player-note[data-for="' + select.id + '"]');
@@ -224,9 +250,38 @@
     return have;
   }
 
-  // The empty choice on Shows and Party: the speaker the server falls back
-  // to (`calibration.best_entity`, the one measured most recently), named.
-  function bestSpeakerLabel(profiles) {
+  // Choose a speaker by id on a picker filled with `bestDefault`: the best
+  // one is the empty choice, and an id the list does not hold falls back to
+  // it rather than leaving the select showing nothing.
+  function pickSpeaker(select, entityId) {
+    const id = entityId && entityId !== select.dataset.best ? entityId : "";
+    select.value = id;
+    if (select.value !== id) select.value = "";
+    speakerWhy(select);
+  }
+
+  // The small line under a Shows or Party speaker picker: why the empty
+  // choice is that speaker. Nothing is said for a speaker somebody chose.
+  function speakerWhy(select) {
+    // Right under the select, inside whatever holds it (Party's label,
+    // Shows' `.player-pick`), so it stays with the select at any width.
+    let why = select.parentNode.querySelector(
+      ':scope > .player-why[data-for="' + select.id + '"]');
+    if (!why) {
+      why = document.createElement("span");
+      why.className = "muted small player-why";
+      why.dataset.for = select.id;
+      select.after(why);
+    }
+    why.textContent = !select.disabled && !select.value && select.dataset.best
+      ? "Best calibrated: the speaker measured most recently."
+      : "";
+    why.hidden = !why.textContent;
+  }
+
+  // The speaker the server falls back to on Shows and Party
+  // (`calibration.best_entity`, the one measured most recently).
+  function bestSpeaker(profiles) {
     let best = null;
     let at = 0;
     for (const profile of profiles || []) {
@@ -234,10 +289,7 @@
         if ((run.measured_at || 0) > at) { best = profile; at = run.measured_at; }
       }
     }
-    // The name leads, so a narrow select that cuts the end still says
-    // which speaker it is; the tail says why it is the one.
-    return best ? speakerName(best) + " \u00b7 best calibrated"
-      : "Best calibrated speaker";
+    return best;
   }
 
   // ------------------------------------------------------------------
@@ -1291,18 +1343,17 @@
       const playerSelect = $("showPlayer");
       const haveSpeaker = fillPlayerSelect(
         playerSelect, profiles.profiles,
-        playerSelect.value || showPlayerLastUsed(), false,
-        bestSpeakerLabel(profiles.profiles));
+        playerSelect.value || showPlayerLastUsed(), false, true);
       const tracks = (lib.tracks || []).filter((t) => t.analyzed);
       if (!tracks.length) {
         list.innerHTML = '<p class="muted">No analyzed tracks — Library first.</p>';
         return;
       }
       list.innerHTML = "";
-      $("showSummary").textContent = summarizeShows(
-        tracks, (lib.tracks || []).length);
       const copies = findCopies(tracks);
       const clips = findClips(tracks);
+      $("showSummary").textContent = summarizeShows(
+        tracks, (lib.tracks || []).length, clips);
       for (const track of songsThenClips(tracks, clips)) {
         if (clips.has(track.hash) && !list.querySelector(".list-group-head")) {
           list.appendChild(clipHeading(clips.size, clips.size < tracks.length));
@@ -1373,16 +1424,25 @@
   // whether any has been played. The total is the Library's, analyzed or
   // not, so this tab and the Library never give two different song counts;
   // a song not analyzed yet is listed only there and is said so here.
-  function summarizeShows(tracks, total) {
-    const all = Math.max(total || 0, tracks.length);
-    const built = tracks.filter((t) => t.show).length;
+  // Short clips (`findClips`) are counted apart, as Library lists them, so
+  // "songs" means the full songs and the line says how many clips it left
+  // out; a library of nothing but clips counts them as its songs.
+  function summarizeShows(tracks, total, clips) {
+    const apart = clips && clips.size < tracks.length ? clips : new Set();
+    const songs = tracks.filter((t) => !apart.has(t.hash));
+    const all = Math.max(total || 0, tracks.length) - apart.size;
+    const built = songs.filter((t) => t.show).length;
     const played = tracks.filter((t) => t.show && t.show.last_played).length;
     const bits = [built === all
       ? (built === 1 ? "1 song, its show ready"
         : "All " + built + " songs have a show ready")
       : built + " of " + all + " songs have a show ready"];
-    if (all > tracks.length) {
-      bits.push((all - tracks.length) + " not analyzed yet (Library)");
+    if (all > songs.length) {
+      bits.push((all - songs.length) + " not analyzed yet (Library)");
+    }
+    if (apart.size) {
+      bits.push("not counting " + apart.size +
+        (apart.size === 1 ? " short clip" : " short clips"));
     }
     if (built) bits.push(played ? played + " played so far" : "none played yet");
     return bits.join(" · ");
@@ -1597,8 +1657,7 @@
       // visit to the tab, and losing the pick meant the party quietly
       // fell back to whichever player calibrated best, in another room.
       const have = fillPlayerSelect(select, profiles.profiles,
-                                    select.value, false,
-                                    bestSpeakerLabel(profiles.profiles));
+                                    select.value, false, true);
       $("btnPartyStart").disabled = !have;
     } catch (error) {
       $("partyStatus").textContent = "failed: " + error.message;
@@ -1617,8 +1676,8 @@
         media_player: $("partyPlayer").value || undefined,
         end_scene: $("partyScene").value || undefined,
         shuffle: $("partyShuffle").checked,
-        tracks: partySet.slice(),
-        versions: partyPinsFor(partySet),
+        tracks: partySet.length ? partySet.slice() : partyEverything(),
+        versions: partyPinsFor(partySet.length ? partySet : partySongs),
       });
       status.textContent = "Party on: " + result.queue +
         " tracks queued, anchored " + Math.round(result.offset_ms) +
@@ -5495,7 +5554,7 @@
           '<button class="btn small" data-act="drop">Delete</button></div>';
         row.querySelector("strong").textContent = party.name;
         const bits = [];
-        if (party.media_player) bits.push(party.media_player);
+        if (party.media_player) bits.push(speakerNameOf(party.media_player));
         if (party.folder) bits.push(party.folder);
         const songs = (party.tracks || []).length;
         if (songs) bits.push(songs + (songs === 1 ? " song" : " songs"));
@@ -5529,6 +5588,18 @@
   // slot whole on a phone, and the same word on rows with no choice.
   const PARTY_LATEST = "Latest";
 
+  // The set's songs and short clips (`findClips`, the Library's own rule),
+  // in list order. With nothing ticked a party plays the songs and leaves
+  // the clips out: a clip is usually a drop cut from a song that is also
+  // here in full, and "everything" would play that drop twice. A clip
+  // ticked by hand plays like any song.
+  let partySongs = [];
+  let partyClipCount = 0;
+  function partyEverything() {
+    // Only clips in the library: they are the music, so they all play.
+    return partyClipCount && partySongs.length ? partySongs.slice() : [];
+  }
+
   async function loadPartySet() {
     const box = $("partySet");
     try {
@@ -5549,11 +5620,13 @@
       }
       const copies = findCopies(tracks);
       const clips = findClips(tracks);
+      partySongs = tracks.filter((t) => !clips.has(t.hash)).map((t) => t.hash);
+      partyClipCount = clips.size;
       // The columns, named once over the rows.
       const head = document.createElement("div");
       head.className = "party-head muted small";
       head.innerHTML = "<span></span><span>Song</span>" +
-        "<span>Which show</span><span></span>";
+        '<span class="party-head-show">Which show</span><span></span>';
       box.appendChild(head);
       for (const track of songsThenClips(tracks, clips)) {
         if (clips.has(track.hash) && !box.querySelector(".list-group-head")) {
@@ -5614,6 +5687,8 @@
           pick.disabled = true;
           pick.firstChild.textContent = shows ? PARTY_LATEST : "No show yet";
           pick.title = shows ? "This song has one show" : "A show is written for it while the party runs";
+          // Nothing to choose and nothing to say: a phone leaves it out.
+          if (shows) pick.dataset.fixed = "1";
         }
         pick.setAttribute("aria-label", "Which show of " + displayName(track));
         row.appendChild(pick);
@@ -5675,13 +5750,20 @@
     }
     pagePartySet();
     const count = partySet.length;
+    const songs = partyEverything().length;
+    const clipWords = partyClipCount === 1 ? "the 1 short clip"
+      : "the " + partyClipCount + " short clips";
     $("partySetCount").textContent = count
       ? count + (count === 1 ? " song ticked" : " songs ticked") + " of " +
         $("partySet").querySelectorAll(".party-pick").length
-      : "None ticked: everything plays";
+      : songs
+        ? "None ticked: all " + songs + (songs === 1 ? " song" : " songs") +
+          " play, not " + clipWords
+        : "None ticked: everything plays";
     $("btnPartyStart").textContent = count
       ? "🎉 Play " + count + (count === 1 ? " show" : " shows")
-      : "🎉 Play everything";
+      : songs ? "🎉 Play all " + songs + (songs === 1 ? " song" : " songs")
+        : "🎉 Play everything";
   }
 
   // Populate a song's version list the first time somebody opens it.
@@ -5826,7 +5908,7 @@
     if (!party) return;
     $("partySetName").value = party.name || "";
     $("partyShuffle").checked = party.shuffle === true;
-    if (party.media_player) $("partyPlayer").value = party.media_player;
+    if (party.media_player) pickSpeaker($("partyPlayer"), party.media_player);
     partyScene(party.end_scene || "");
     partySet = (party.tracks || []).slice();
     partyPins = { ...(party.versions || {}) };
@@ -7018,8 +7100,9 @@
       loadFxShowTracks();
     }
     if (button.dataset.tab === "party") {
-      loadParties();
-      loadPartyPlayers();
+      // The players first: a saved set's line names its speaker the way
+      // the picker does.
+      loadPartyPlayers().then(loadParties);
       loadPartySet();
     }
     // The live socket is open only while the Manual tab is in front — it

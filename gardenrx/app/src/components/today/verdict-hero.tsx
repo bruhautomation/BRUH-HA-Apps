@@ -8,11 +8,13 @@ import {
   TriangleAlert,
   ChevronRight,
   CloudOff,
+  Snowflake,
 } from 'lucide-react';
+import { FREEZE_ACTION } from '@/lib/weather';
 import type { SprayRating } from '@/lib/weather';
 import { RatingPill } from '@/components/status';
 
-type State = 'spray-now' | 'hold-weather' | 'bloom-only' | 'upcoming' | 'clear';
+type State = 'spray-now' | 'hold-weather' | 'freeze' | 'bloom-only' | 'upcoming' | 'clear';
 
 type Props = {
   rating: SprayRating | null;
@@ -32,6 +34,8 @@ type Props = {
   unprotectedCount: number;
   totalCrops: number;
   phiCount: number;
+  /** A freezing night within 24 hours (`freezeNights`), or null. */
+  freeze?: { word: string; low: number } | null;
 };
 
 function names(arr: string[]): string {
@@ -50,6 +54,7 @@ function dueDate(daysLeft: number): string {
 const PALETTE: Record<State, { color: string; eyebrow: string; pulse: boolean }> = {
   'spray-now': { color: 'var(--terra)', eyebrow: 'Spray today', pulse: true },
   'hold-weather': { color: 'var(--warn)', eyebrow: 'Hold off', pulse: false },
+  freeze: { color: 'var(--warn)', eyebrow: 'Frost warning', pulse: false },
   'bloom-only': { color: 'var(--bloom)', eyebrow: 'Bloom in progress', pulse: false },
   upcoming: { color: 'var(--leaf)', eyebrow: 'On track', pulse: false },
   clear: { color: 'var(--leaf)', eyebrow: 'All clear', pulse: false },
@@ -70,6 +75,7 @@ export function VerdictHero(props: Props) {
     weatherUnavailable,
     upcoming,
     phiCount,
+    freeze = null,
   } = props;
   const planHref = dueCropIds.length ? `/tank?crops=${dueCropIds.join(',')}` : '/tank';
   const sprayOk = (rating === 'EXCELLENT' || rating === 'GOOD') && !dark;
@@ -78,6 +84,9 @@ export function VerdictHero(props: Props) {
   let state: State;
   if (actionable && sprayOk) state = 'spray-now';
   else if (actionable && !sprayOk) state = 'hold-weather';
+  // A freeze tonight outranks every calm state: "All crops protected" over
+  // a list that says to cover tender plants would contradict it.
+  else if (freeze) state = 'freeze';
   else if (bloomCrops.length > 0) state = 'bloom-only';
   else if (upcoming && upcoming.daysLeft <= 7) state = 'upcoming';
   else state = 'clear';
@@ -136,6 +145,13 @@ export function VerdictHero(props: Props) {
         {nextOpening ? `Next opening: ${nextOpening}.` : 'No good window in the next 3 days.'}
       </>
     );
+  } else if (state === 'freeze' && freeze) {
+    head = `Freeze ${freeze.word}`;
+    sub = (
+      <>
+        A low of <strong>{Math.round(freeze.low)}°</strong> is forecast. {FREEZE_ACTION}
+      </>
+    );
   } else if (state === 'bloom-only') {
     head = `${names(bloomCrops)} in bloom`;
     sub = (
@@ -187,6 +203,11 @@ export function VerdictHero(props: Props) {
         {weatherUnavailable && (
           <span className="v-metaitem" style={{ color: 'var(--warn)' }}>
             <CloudOff className="size-4" /> Weather unavailable
+          </span>
+        )}
+        {freeze && state !== 'freeze' && (
+          <span className="v-metaitem" style={{ color: 'var(--warn)', fontWeight: 600 }}>
+            <Snowflake className="size-4" /> Freeze {freeze.word} · {Math.round(freeze.low)}°
           </span>
         )}
         {rating && actionable && (
