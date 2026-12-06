@@ -2,6 +2,12 @@
 
 All notable changes to **brAIn**, newest first. This project adheres to [Semantic Versioning](https://semver.org).
 
+## 5.5.59
+
+### Removed
+
+- 5.5.58's change (#846) is taken back out: after the house installed it, brAIn restarted repeatedly or did not finish starting, so the house's canary marked the release as regressed. Knowledge, Timeline › Locks & safety, ⚙ › Notifications and ⚙ › Model & usage go back to how they were in 5.5.57 until the change is made again (1565, 1566, 1598, 1599).
+
 ## 5.5.58
 
 ### Added
