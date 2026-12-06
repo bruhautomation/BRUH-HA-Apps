@@ -282,8 +282,12 @@ def _presets_like(
     return exact, timed
 
 
+# What next_cook says first while the appliance cannot be reached.
+OFFLINE_CANNOT_START = "It cannot start until it is back online."
+
+
 def next_cook_summary(
-    hass: HomeAssistant, appliance: Appliance, presets: Iterable[Preset] = ()
+    hass: HomeAssistant, appliance: Appliance, presets: Iterable[Preset] = (), *, online: bool = True
 ) -> tuple[str, str | None, str | None]:
     """What a start with the next cook's settings would do, the preset it matches, and a tip.
 
@@ -293,7 +297,21 @@ def next_cook_summary(
     does. A sous vide cook with no timer gets every preset at its temperature,
     with its time, as a separate tip (None otherwise): one preset's time
     folded into the summary read as this cook's.
+
+    Out of contact (`online` false) nothing can start: the summary says so
+    first, the settings follow as what is set for later, and there is no tip,
+    which would offer presets to start.
     """
+    text, exact, tip = _next_cook(hass, appliance, presets)
+    if not online:
+        return f"{OFFLINE_CANNOT_START} Set for the next cook: {text}", exact, None
+    return text, exact, tip
+
+
+def _next_cook(
+    hass: HomeAssistant, appliance: Appliance, presets: Iterable[Preset]
+) -> tuple[str, str | None, str | None]:
+    """next_cook_summary's text, matching preset and tip for an appliance that can start."""
     settings = appliance.settings
     exact, timed = _presets_like(hass, appliance, presets)
     tip = None
@@ -362,12 +380,14 @@ def describe(
     presets: Iterable[Preset] = (),
 ) -> dict[str, Any]:
     """One appliance as brAIn reads it: what it is doing, and what the next cook would be."""
+    from .coordinator import house_time
+
     status = appliance.status
-    summary, matching, tip = next_cook_summary(hass, appliance, presets)
+    online = coordinator.in_contact(appliance)
+    summary, matching, tip = next_cook_summary(hass, appliance, presets, online=online)
     info = MODELS[appliance.model]
     settings = appliance.settings
     device = _device(hass, appliance)
-    online = status.online and coordinator.connected
     # An offline appliance keeps its last readings on the status object; they are
     # not a measurement of anything now, so they are not reported as one.
     live = online
@@ -397,13 +417,12 @@ def describe(
             # What pressing Cook would do, in words, and the preset these settings are.
             "summary": summary,
             "matching_preset": matching,
-            # Every preset at this temperature, for a cook with no timer; None otherwise.
+            # Every preset at this temperature, for a cook with no timer that can
+            # start now; None otherwise.
             "tip": tip,
         },
     }
-    out["last_contact"] = (
-        appliance.last_contact.isoformat(timespec="seconds") if appliance.last_contact else None
-    )
+    out["last_contact"] = house_time(appliance.last_contact)
     out["last_cook"] = coordinator.cook_summary(appliance)
     if (note := coordinator.cook_note(appliance)) is not None:
         out["last_cook_note"] = note

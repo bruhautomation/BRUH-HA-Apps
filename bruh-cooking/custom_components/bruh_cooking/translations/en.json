@@ -121,6 +121,7 @@
         "name": "Error",
         "state": {
           "none": "None",
+          "offline": "Offline",
           "other": "Other",
           "button_pressed": "Stopped with the button",
           "low_water_level": "Low water level",
@@ -389,7 +390,14 @@
     },
     "restart_required": {
       "title": "Restart Home Assistant to finish updating BRUH Cooking",
-      "description": "BRUH Cooking {version} is installed, but Home Assistant is still running {loaded}, the version it loaded when it last started, so the fixes in the update are not working yet. Restart Home Assistant (Settings > System > Restart) to load it. This goes away after the restart."
+      "fix_flow": {
+        "step": {
+          "confirm": {
+            "title": "Restart Home Assistant?",
+            "description": "BRUH Cooking {version} is installed, but Home Assistant is still running {loaded}, the version it loaded when it last started, so the fixes in the update are not working yet. Restart Home Assistant (Settings > System > Restart) to load it. This goes away after the restart.\n\nSubmit to restart it now: automations and connections pause for a moment."
+          }
+        }
+      }
     }
   },
   "exceptions": {

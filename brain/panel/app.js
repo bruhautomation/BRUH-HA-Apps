@@ -4253,6 +4253,8 @@ function renderDiagnostics(d) {
   } else if (healthMore) {
     rows.push(faultLine("brAIn", "", healthMore));
   }
+  // Checks waiting for the next usage window (#1674): calm, not a fault.
+  if (h.deferred) rows.push(faultLine("Checks waiting", h.deferred, "", true));
   const upTop = rows.length;
   rows.push(diagRow("Add-on version",
     esc((d.versions || {}).addon || "unknown")));

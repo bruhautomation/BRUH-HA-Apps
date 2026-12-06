@@ -121,6 +121,7 @@
         "name": "Erreur",
         "state": {
           "none": "Aucune",
+          "offline": "Hors ligne",
           "other": "Autre",
           "button_pressed": "Arrêté avec le bouton",
           "low_water_level": "Niveau d'eau bas",
@@ -389,7 +390,14 @@
     },
     "restart_required": {
       "title": "Redémarrez Home Assistant pour terminer la mise à jour de BRUH Cooking",
-      "description": "BRUH Cooking {version} est installé, mais Home Assistant exécute toujours {loaded}, la version chargée lors de son dernier démarrage : les corrections de la mise à jour ne sont donc pas encore actives. Redémarrez Home Assistant (Paramètres > Système > Redémarrer) pour la charger. Ce message disparaît après le redémarrage."
+      "fix_flow": {
+        "step": {
+          "confirm": {
+            "title": "Redémarrer Home Assistant ?",
+            "description": "BRUH Cooking {version} est installé, mais Home Assistant exécute toujours {loaded}, la version chargée lors de son dernier démarrage : les corrections de la mise à jour ne sont donc pas encore actives. Redémarrez Home Assistant (Paramètres > Système > Redémarrer) pour la charger. Ce message disparaît après le redémarrage.\n\nValidez pour le redémarrer maintenant : les automatisations et les connexions s'interrompent un instant."
+          }
+        }
+      }
     }
   },
   "exceptions": {
