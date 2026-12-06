@@ -1363,7 +1363,7 @@ async function pollSetup() {
     // because `authenticated` was already true and so nothing else here
     // would ever take it down.
     state.showSignIn = false;
-    await refreshStatus();
+    await refreshStatus(true);
     return;
   }
   if (st.phase === "error") {
@@ -2274,7 +2274,11 @@ function render() {
     if (list && list.hidden !== !$("#todaySetup").hidden) renderFindings();
   }
   syncSegNav();
-  if (!s.authenticated) return;
+  if (!s.authenticated) {
+    paintCardsEmpty($("#grid"), "", "Insight cards appear here once brAIn is "
+      + "signed in to Claude.");
+    return;
+  }
 
   // A search field once there are more reports than a screen or two holds.
   // It matches the headline, the summary, the eyebrow and the tags, so the
@@ -2346,7 +2350,32 @@ function render() {
       || ["worth a look", "needs action"].includes(String(e.ins.verdict || ""))));
   if (quiet.length) grid.appendChild(quietLine(quiet, !open));
   if (twinned.length) grid.appendChild(twinLine(twinned));
+  if (!grid.children.length) paintCardsEmpty(grid, q);
   renderSchedule();
+}
+
+// The Cards tab never opens on nothing (#1641): with no card to draw, one
+// sentence says what will appear here and when, and points at Needs you
+// when something is waiting there. Also what shows before the first poll
+// and while signed out, so the line about how cards differ from the
+// dashboard is never the whole page.
+function paintCardsEmpty(grid, query, why) {
+  if (!grid) return;
+  grid.textContent = "";
+  const box = el("div", "cardsempty");
+  box.appendChild(el("p", null, why || (query
+    ? "No insight card matches that search."
+    : "No insight cards yet. brAIn writes one when something in the house is "
+      + "worth a closer look, and each card refreshes on its own schedule.")));
+  const n = state.needsCount || 0;
+  if (!why && !query && n > 0) {
+    const go = el("button", "btn small",
+      n === 1 ? "See the one thing on Needs you" : `See the ${n} things on Needs you`);
+    go.type = "button";
+    go.addEventListener("click", () => switchView("findings"));
+    box.appendChild(go);
+  }
+  grid.appendChild(box);
 }
 
 // Every card that is all fine about nothing changing, as one short list:
@@ -2759,8 +2788,11 @@ function noteChatHandoffs() {
   handoffPrimed = true;
 }
 
-async function refreshStatus() {
-  state.status = await api("api/status");
+// `fresh`: the answer must be read now rather than from the server's copy
+// (`server._status_read`), for a change made outside this page, such as a
+// sign-in finishing.
+async function refreshStatus(fresh) {
+  state.status = await api(fresh ? "api/status?fresh=1" : "api/status");
   noteChatHandoffs();
   renderIfChanged();
   // The dot reads the status line's own state, which the render key above
@@ -3494,24 +3526,14 @@ function renderModelField(data) {
 }
 
 // "How hard brAIn thinks" shifts the tiers each job runs on, and a model
-// chosen above replaces the tiers for every run — so with one chosen the
-// select changes nothing. It used to look exactly as live as when it
-// mattered; now it is disabled and its line says why. The saved value is
-// kept, so choosing the automatic model again brings it back as it was.
-const THINKING_NOTE = "Every run is tiered by its job (Haiku looks, Sonnet thinks, "
-  + "Opus acts); this shifts the tiers.";
-
+// chosen above replaces the tiers for every run, so with one chosen the
+// group changes nothing and is hidden rather than shown greyed out
+// (#1599). The saved value is kept, so choosing Automatic again brings it
+// back as it was.
 function syncThinking(model) {
-  const sel = $("#setThinking");
-  const note = $("#setThinkingNote");
-  const fixed = Boolean(model) && model !== CUSTOM_MODEL;
-  if (sel) { sel.disabled = fixed; paintChoices("setThinking"); }
-  if (note) {
-    note.textContent = fixed
-      ? "Not used while a model is chosen above: every run uses that model. "
-        + "Pick CLI default to use the tiers."
-      : THINKING_NOTE;
-  }
+  const group = $("#setThinkingGroup");
+  if (group) group.hidden = Boolean(model) && model !== CUSTOM_MODEL;
+  paintChoices("setThinking");
 }
 
 function renderSettingsForm(data) {
@@ -3826,7 +3848,9 @@ function renderSetSummaries(data) {
         ? "Acts without asking" : "Asks before it acts",
       st.yolo_mode === true || st.dangerously_skip_permissions === true);
     const policy = String(st.notify_policy || "").trim();
-    setSummary("setSumNotify", (policy ? `“${policy}”` : "Urgent alerts only")
+    const floor = notifyFloorWords(st.notify_level || st.notify_min_severity);
+    setSummary("setSumNotify", floor.charAt(0).toUpperCase() + floor.slice(1)
+      + (policy ? " · your note" : "")
       + (st.speak_first === true ? " · said aloud" : ""));
     if (typeof d.personality_summary === "string") {
       setSummary("setSumPersonality", d.personality_summary);
@@ -9901,10 +9925,29 @@ function factSubjectText(f) {
 const FACT_KIND_WORDS = {
   "": "All", house: "House", area: "Rooms", entity: "Devices",
   person: "People", rule: "Rules you set", unwatched: "Not watched",
+  records: "Kept by brAIn",
 };
 // What a person narrows by. "All" is the chip that clears the others, and a
-// kind this house holds nothing of is left out.
-const FACT_CHIPS = ["", "area", "entity", "house", "rule", "unwatched"];
+// kind this house holds nothing of is left out. "Kept by brAIn" are the
+// rows brAIn writes by itself (a card's discoveries, a fix, a season's
+// totals, a suggestion accepted: `facts_store.is_record`): left out of every other list, All
+// included, so the list opens on what people taught (#1565).
+const FACT_CHIPS = ["", "area", "entity", "house", "rule", "unwatched", "records"];
+
+// The words a fact is listed in. One shape is rewritten, and only from the
+// writer that makes it: the "confirm" ending files "Confirmed by the
+// homeowner: <the fact>" (`server` ending specs), and the list shows the
+// fact itself, since who confirmed it is the row's detail ("you confirmed").
+// Every other row is listed as it was written (#1565).
+const FACT_CONFIRMED_LEAD = "Confirmed by the homeowner: ";
+function factShownText(f) {
+  const text = String((f && f.text) || "");
+  if (f && f.source === "homeowner" && text.startsWith(FACT_CONFIRMED_LEAD)) {
+    const rest = text.slice(FACT_CONFIRMED_LEAD.length).trim();
+    if (rest) return rest;
+  }
+  return text;
+}
 
 function makeFactRow(f) {
   // The fact, and what it is about. Who taught it, when, and the run it
@@ -9916,7 +9959,7 @@ function makeFactRow(f) {
   const open = el("button", "kfactopen");
   open.type = "button";
   open.setAttribute("aria-expanded", "false");
-  open.appendChild(el("span", "kfacttext", f.text));
+  open.appendChild(el("span", "kfacttext", factShownText(f)));
   txt.appendChild(open);
   // What it is about, as plain links that narrow the list to it — the
   // quickest way from one fact to everything else brAIn knows about that
@@ -10028,7 +10071,7 @@ function makeFactRow(f) {
 // The browser's state. One request per change of search, filter or sort,
 // and "Show more" appends the next page rather than refetching the ones
 // already on screen.
-const FACTS_PAGE = 50;
+const FACTS_PAGE = 20;
 const factsView = {
   q: "", kind: "", source: "", sort: "newest", subject: "",
   rows: [], total: 0, all: 0, facets: null, seq: 0, error: "",
@@ -10080,14 +10123,19 @@ function paintFactChips() {
   // A chip is a filter and the list under it says how many there are; the
   // count on each is how many a press would show.
   const kinds = (factsView.facets || {}).kinds || {};
-  const total = Object.values(kinds).reduce((a, b) => a + (Number(b) || 0), 0);
+  const total = Object.entries(kinds).reduce(
+    (a, [k, b]) => a + (k === "records" ? 0 : Number(b) || 0), 0);
   FACT_CHIPS.forEach((k) => {
     const n = k ? (Number(kinds[k]) || 0) : total;
     if (k && !n && factsView.kind !== k) return;
     const on = factsView.kind === k;
     const chip = el("button", "pill" + (on ? " active" : ""));
     chip.type = "button";
+    chip.dataset.kind = k;
     chip.appendChild(el("span", null, FACT_KIND_WORDS[k]));
+    if (k === "records") {
+      tip(chip, "What brAIn wrote down by itself: what its insight cards found, what its fixes changed, a season's totals, a suggestion you accepted. Kept out of the other lists.");
+    }
     chip.appendChild(el("span", "pillcount", String(n)));
     chip.setAttribute("aria-pressed", on ? "true" : "false");
     chip.addEventListener("click", () => {
@@ -10098,7 +10146,8 @@ function paintFactChips() {
   });
 }
 
-const FACT_SOURCE_NONE = "Anyone";
+// "All", not "Anyone": "Taught by: Anyone" was cut at half a phone's row.
+const FACT_SOURCE_NONE = "All";
 function paintFactSources() {
   const sel = $("#kKnownSource");
   if (!sel) return;
@@ -13153,7 +13202,16 @@ function epStates(ep) {
     return n ? `${n} device${n === 1 ? "" : "s"} went unavailable`
       + (off ? ` · ${off} still offline` : " and came back") : "";
   }
-  if (ep.kind === "repeat") return `${ep.first} ${ep.times} times`;
+  // A lock's routine cycles and a safety sensor that kept going back to
+  // normal fold into one row (`episodes._mark_safety`, #1566): "locked and
+  // unlocked N times", "reported a problem N times · all cleared".
+  if (ep.kind === "repeat" && String(ep.entity_id || "").startsWith("lock.")) {
+    return `locked and unlocked ${ep.times} times`;
+  }
+  if (ep.kind === "repeat") {
+    return `${ep.said_first || ep.first} ${ep.times} times`
+      + (ep.cleared ? " · all cleared" : "");
+  }
   const off = ep.kind === "mass" && ep.first && ep.offline
     ? ` · ${ep.offline} still offline` : "";
   // A classed sensor's on/off in its class's words (`episodes.said_words`):
@@ -13446,9 +13504,14 @@ function actSection(sec) {
     row.dataset.key = key;
     row.dataset.entity = ep.entity_id || "";
     if (ep.kind) row.dataset.kind = ep.kind;
+    if (ep.problem) row.dataset.problem = "1";
+    if (ep.cleared) row.dataset.cleared = "1";
     const cause = epCause(ep);
     const note = epNote(ep);
+    // A safety problem is said in words on its row, apart from the routine
+    // ones, never by colour alone (#1566).
     row.innerHTML = `<span class="what"><b>${esc(ep.called || ep.name)}</b>`
+      + (ep.problem ? '<span class="actflag">Safety problem</span>' : "")
       + `<span class="st">${esc(epStates(ep))}</span></span>`
       + `<span class="when">${esc(epWhen(ep, sec.reads))}</span>`
       + (cause ? `<span class="cause">${esc(cause)}</span>` : "")
@@ -14462,16 +14525,24 @@ const chatState = {
   answerNode: null,  // the reply's last answer, which carries that button
 };
 
-function chatLog() { return $("#chatLog"); }
+// While older events are drawn behind the last screen (`chatBackfill`),
+// they go into a detached box rather than the page.
+function chatLog() { return chatState.logOverride || $("#chatLog"); }
 
 // Sticky-bottom, but only if you were already there — nothing is ruder than
 // yanking someone back down while they are reading what scrolled past.
 function chatAtBottom() {
+  // While a snapshot is replayed nothing is measured: each measure forced a
+  // layout of the whole log, once per event, so a long conversation was
+  // laid out hundreds of times before its first paint (#1684). The replay
+  // scrolls once, to the bottom, when it is done.
+  if (chatState.replaying) return false;
   const log = chatLog();
   return log.scrollHeight - log.scrollTop - log.clientHeight < 90;
 }
 
 function chatScroll(force) {
+  if (chatState.replaying) return;
   const log = chatLog();
   if (force || chatAtBottom()) log.scrollTop = log.scrollHeight;
 }
@@ -14506,7 +14577,8 @@ function chatMarkdown(text) {
 // the first two.
 function chatStepsFold() {
   const have = chatState.steps;
-  if (have && have.isConnected) return have;
+  if (have && (have.isConnected
+      || (chatState.logOverride && chatState.logOverride.contains(have)))) return have;
   const box = el("details", "steps");
   const sum = el("summary");
   sum.appendChild(el("span", "tdot"));
@@ -14770,6 +14842,7 @@ function chatToolResult(ev) {
 function chatStatus(verb) {
   // Replayed transcripts render the same events a live turn does; a status
   // line for last Tuesday's tool call is a spinner that never stops.
+  if (chatState.logOverride) return;
   if (chatState.runState !== "busy" && !chatState.pendingSend) return;
   chatState.statusVerb = verb || chatState.statusVerb || "Working…";
   let node = chatState.working;
@@ -15294,6 +15367,7 @@ function chatBilledPerToken() {
 }
 
 function chatReset() {
+  chatState.backfillGen = (chatState.backfillGen || 0) + 1;
   chatStatusClear();
   chatLog().innerHTML = "";
   chatState.live = null;
@@ -15407,7 +15481,18 @@ function chatConnect() {
       chatMeta();
       chatState.cli = ev.cli || chatState.cli;
       restoreChatFinding(ev.finding_ts || 0);
-      (ev.events || []).forEach(chatRender);
+      // The last turns first, with no layout read between them
+      // (`chatAtBottom`), then one scroll to the end: the last screen is
+      // what paints first. Everything before them is drawn in the frames
+      // after, above it, without moving the view (`chatBackfill`, #1684).
+      const { head, tail } = chatSplitReplay(ev.events || []);
+      chatState.replaying = true;
+      try {
+        tail.forEach(chatRender);
+      } finally {
+        chatState.replaying = false;
+      }
+      chatBackfill(head);
       chatSetState(ev.state, ev.error);
       if (ev.permission) {
         // A reload mid-question: the turn is still blocked on this card,
@@ -15436,6 +15521,86 @@ function chatConnect() {
       }
     }
   };
+}
+
+// A snapshot, split for drawing: `tail` is the last turns (from a message
+// somebody sent, so a tool and its result are never apart), at least
+// `CHAT_TAIL_EVENTS` of them; `head` is what came before, kept to what
+// draws the transcript. Only what follows the last `cleared` is drawn at
+// all, which is what replaying it in order showed. A conversation too
+// short to split, or one long turn, is all tail.
+const CHAT_TAIL_EVENTS = 80;
+const CHAT_HEAD_TYPES = new Set(["user", "text", "thinking", "tool",
+  "tool_result", "background", "resolutions", "notice", "result",
+  "permission", "permission_done", "text_delta", "thinking_delta"]);
+function chatSplitReplay(events) {
+  let from = 0;
+  events.forEach((e, i) => { if (e && e.type === "cleared") from = i + 1; });
+  const all = events.slice(from);
+  let cut = 0;
+  for (let i = all.length - CHAT_TAIL_EVENTS; i > 0; i -= 1) {
+    if (all[i] && all[i].type === "user") { cut = i; break; }
+  }
+  return { head: all.slice(0, cut).filter((e) => e && CHAT_HEAD_TYPES.has(e.type)),
+           tail: all.slice(cut) };
+}
+
+// The drawing state `chatRender` keeps between events. The older events are
+// drawn under a state of their own, so the conversation on screen, and
+// anything that arrives on the stream meanwhile, keeps its own.
+const CHAT_DRAW_KEYS = ["live", "liveText", "liveThink", "thinkBoxes",
+  "permCard", "tools", "steps", "question", "answerNode"];
+function chatDrawState(from) {
+  const out = {};
+  CHAT_DRAW_KEYS.forEach((k) => { out[k] = from[k]; });
+  return out;
+}
+
+// Draw `events` above what is on screen, a slice per frame, into a
+// detached box, then put the box in at the top in one go, keeping the
+// distance from the bottom so the view does not move. A new snapshot (or
+// a reset) while it works abandons it. A failure keeps what is on screen.
+const CHAT_BACKFILL_SLICE = 120;
+function chatBackfill(events) {
+  chatState.backfillGen = (chatState.backfillGen || 0) + 1;
+  if (!events.length) return;
+  const gen = chatState.backfillGen;
+  const box = document.createElement("div");
+  let own = { live: null, liveText: "", liveThink: null, thinkBoxes: [],
+              permCard: null, tools: new Map(), steps: null, question: "",
+              answerNode: null };
+  let at = 0;
+  let failed = false;
+  const step = () => {
+    if (gen !== chatState.backfillGen) return;
+    const mine = chatDrawState(chatState);
+    Object.assign(chatState, own);
+    chatState.logOverride = box;
+    chatState.replaying = true;
+    try {
+      events.slice(at, at + CHAT_BACKFILL_SLICE).forEach(chatRender);
+      at += CHAT_BACKFILL_SLICE;
+    } catch (e) {
+      failed = true;   // stop; what is on screen stays
+    } finally {
+      own = chatDrawState(chatState);
+      chatState.logOverride = null;
+      chatState.replaying = false;
+      Object.assign(chatState, mine);
+    }
+    if (failed) return;
+    if (at < events.length) { requestAnimationFrame(step); return; }
+    if (!box.firstChild) return;
+    const log = $("#chatLog");
+    if (!log) return;
+    const fromBottom = log.scrollHeight - log.scrollTop;
+    const frag = document.createDocumentFragment();
+    while (box.firstChild) frag.appendChild(box.firstChild);
+    log.insertBefore(frag, log.firstChild);
+    log.scrollTop = log.scrollHeight - fromBottom;
+    $("#chatEmpty").classList.toggle("hidden", log.childElementCount > 0);
+  };
+  requestAnimationFrame(step);
 }
 
 function chatDisconnect() {
@@ -18433,13 +18598,32 @@ const HOUSE_MODE_WORDS = {
 // is not overwritten while it has focus: `refreshOpenSettings` already
 // skips a dialog with focus inside it, and a save re-renders only after
 // the change that triggered it has landed.
-// The severity floor the house set, in words: what reaches a phone.
-const NOTIFY_FLOOR_WORDS = {
-  critical: "urgent alerts only",
-  serious: "serious problems and urgent alerts",
-  warning: "warnings, serious problems and urgent alerts",
-  info: "every finding",
-};
+// The severity floor the house set, in words: what reaches a phone. A
+// function with its own table, so ⚙'s summary row can say it whenever it
+// is drawn.
+function notifyFloorWords(level) {
+  const words = {
+    critical: "urgent alerts only",
+    serious: "serious problems and urgent alerts",
+    warning: "smaller problems, serious problems and urgent alerts",
+    info: "everything brAIn finds",
+  };
+  return words[level] || words.critical;
+}
+
+// The rule as it stands, in plain words: the level, then what is added to
+// it (#1598).
+function notifyRuleWords(settings) {
+  const policy = String(settings.notify_policy || "").trim();
+  const extra = Array.isArray(settings.notify_policy_learned)
+    ? settings.notify_policy_learned.length : 0;
+  let said = "Right now: brAIn notifies you about "
+    + `${notifyFloorWords(settings.notify_level || settings.notify_min_severity)}.`;
+  if (policy) said += ` It also follows your note, \u201c${policy}\u201d.`;
+  if (extra) said += ` ${extra === 1 ? "1 line" : `${extra} lines`} added from your answers also apply.`;
+  if (settings.speak_first === true) said += " Urgent problems are also said aloud.";
+  return said;
+}
 
 function renderNotifyPolicy(settings) {
   // Speaking first is strictly opt-in, so only an explicit true ticks it:
@@ -18449,19 +18633,20 @@ function renderNotifyPolicy(settings) {
   const box = $("#setNotifyPolicy");
   if (!box) return;
   if (document.activeElement !== box) box.value = settings.notify_policy || "";
-  // The rule as it stands, in words, before the box that changes it.
-  const now = $("#setNotifyNow");
-  if (now) {
-    const policy = String(settings.notify_policy || "").trim();
-    const extra = Array.isArray(settings.notify_policy_learned)
-      ? settings.notify_policy_learned.length : 0;
-    let said = policy
-      ? `Right now: brAIn follows your sentence, \u201c${policy}\u201d.`
-      : `Right now: ${NOTIFY_FLOOR_WORDS[settings.notify_min_severity] || NOTIFY_FLOOR_WORDS.critical}.`;
-    if (extra) said += ` ${extra === 1 ? "1 line" : `${extra} lines`} added from your answers also apply.`;
-    if (settings.speak_first === true) said += " Urgent problems are also said aloud.";
-    now.textContent = said;
+  // The level: the one pressed here, else the add-on option's, which is
+  // what decides until somebody presses one (#1598).
+  const level = $("#setNotifyLevel");
+  if (level) {
+    const chosen = String(settings.notify_level || "");
+    level.value = chosen || String(settings.notify_min_severity || "critical");
+    if (!level.value) level.value = "critical";
+    paintChoices("setNotifyLevel");
   }
+  const reset = $("#setNotifyLevelReset");
+  if (reset) reset.classList.toggle("hidden", !settings.notify_level);
+  // The rule as it stands, in words, before the box that refines it.
+  const now = $("#setNotifyNow");
+  if (now) now.textContent = notifyRuleWords(settings);
   const list = $("#setNotifyLearned");
   const learned = Array.isArray(settings.notify_policy_learned)
     ? settings.notify_policy_learned : [];
@@ -18488,6 +18673,14 @@ function renderNotifyPolicy(settings) {
     list.appendChild(row);
   });
 }
+
+$("#setNotifyLevel").addEventListener("change", () => {
+  const id = $("#setNotifyLevel").value;
+  saveSettings({ notify_level: id }, `Saved — brAIn will notify you about ${notifyFloorWords(id)}`);
+});
+$("#setNotifyLevelReset").addEventListener("click", () => {
+  saveSettings({ notify_level: "" }, "Back to the add-on's setting");
+});
 
 $("#setNotifyPolicy").addEventListener("change", async () => {
   const saved = $("#setNotifySaved");

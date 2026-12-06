@@ -702,7 +702,7 @@ def add(text: str, *, subject: str = "", source: str = "panel",
         brain_fact: bool | None = None,
         keyed: bool = False, unverified: bool = False,
         person_said: bool = False,
-        explained=None) -> tuple[dict | None, bool]:
+        explained=None, record: bool = False) -> tuple[dict | None, bool]:
     """Record one fact. Returns ``(fact, created)``.
 
     A re-add is not a second fact: the id is the subject plus the
@@ -735,6 +735,10 @@ def add(text: str, *, subject: str = "", source: str = "panel",
     ``keyed`` marks a fact a producer keeps one of per ``predicate``
     (`replace_keyed`): its totals change, so its text — and its id — moves
     with every run, and the predicate is what names the row it replaces.
+
+    ``record`` marks the record of something done (a suggestion accepted,
+    a chore marked done) rather than a fact about the house: Knowledge
+    keeps it in a group of its own (`is_record`, #1565).
 
     ``unverified`` files text from outside brAIn's own judgement (another
     add-on, an automation, a web page, a file, a tool's output — plan 2.3,
@@ -810,6 +814,8 @@ def add(text: str, *, subject: str = "", source: str = "panel",
                 row["about_brain"] = True
             if keyed:
                 row["keyed"] = True
+            if record:
+                row["record"] = True
             if person_said and row.get("unverified"):
                 row.pop("unverified", None)
                 row["corroborated"] = str(source or "person")[:32]
@@ -849,6 +855,8 @@ def add(text: str, *, subject: str = "", source: str = "panel",
             entry["about_brain"] = True
         if keyed:
             entry["keyed"] = True
+        if record:
+            entry["record"] = True
         if unverified and not person_said:
             entry["unverified"] = True
         if about:
@@ -1360,8 +1368,57 @@ def recall(query: str = "", subject: str = "", subjects=(), limit: int = 20,
 # hundred rows of a store holding two thousand, in an order nobody could
 # name. A person wants every row, searchable, in an order they chose.
 BROWSE_SORTS = ("newest", "oldest", "subject", "certain")
-BROWSE_KINDS = ("house", "area", "entity", "person", "rule", "unwatched")
+BROWSE_KINDS = ("house", "area", "entity", "person", "rule", "unwatched",
+                "records")
 BROWSE_MAX = 200
+
+# What the browser keeps out of every list but its own (#1565): rows brAIn
+# keeps by itself, which nobody would say it "knows" about the house. A
+# producer's figures (`keyed`: a season's totals, rewritten as they move),
+# the Resident's own scorecard sentence (`CALIBRATION_PREDICATE`, the same
+# string as `outcomes.CALIBRATION_PREDICATE`, copied so this module imports
+# nothing more), and the record of something done (`record`, set by the writer: a suggestion accepted, a
+# chore marked done). Rows filed before `record` existed are known by the
+# opening brAIn's own templates gave them, from those writers alone
+# (`proposals.memory_line`, the "done" ending in `server`): nothing a person
+# typed is read for words.
+CALIBRATION_PREDICATE = "judgement:calibration"
+# Writers whose every row is brAIn's own: an insight card's or a
+# milestone's discoveries and feedback on a card (`_submit_memory`'s
+# default `insights`), and what a fix changed (`fix`). Their rows are
+# records whatever they say, read by who wrote them (#1565).
+MACHINE_SOURCES = frozenset({"insights", "fix"})
+RECORD_SOURCES = frozenset({"homeowner"})
+RECORD_LEADS = ("Asked brAIn for an automation and accepted it: ",
+                "Accepted brAIn's suggestion: ",
+                "Fixed by the homeowner on ")
+# Who a person is when a fact came from them: they typed it, answered,
+# confirmed or corrected (`memory_history.PERSON_SOURCES`), or pressed a
+# feedback button. Their rows open the default list (#1565).
+TAUGHT_SOURCES = (memory_history.PERSON_SOURCES - {"terminal-forget"}) | {"feedback"}
+
+
+def is_record(row: dict) -> bool:
+    """Whether a row is one brAIn keeps by itself rather than something it
+    was taught or found about the house (see `RECORD_LEADS`). Never
+    raises: a row this cannot read is an ordinary fact."""
+    try:
+        if row.get("keyed") is True or row.get("record") is True:
+            return True
+        if str(row.get("predicate") or "") == CALIBRATION_PREDICATE:
+            return True
+        if str(row.get("source") or "") in MACHINE_SOURCES:
+            return True
+        return (str(row.get("source") or "") in RECORD_SOURCES
+                and str(row.get("text") or "").startswith(RECORD_LEADS))
+    except Exception:  # noqa: BLE001 — a bad row is listed, never fatal
+        return False
+
+
+def _group_of(row: dict) -> str:
+    """The browser's group for a row: ``records`` for one brAIn keeps by
+    itself, else what the row is about (`_kind_of`)."""
+    return "records" if is_record(row) else _kind_of(row)
 
 
 def app_subject(subject: str) -> str:
@@ -1481,20 +1538,30 @@ def browse(*, query: str = "", kind: str = "", source: str = "",
         return not wanted or bool(wanted & set(_subjects_of(row)))
 
     base = [r for r in live if matches_query(r) and matches_subject(r)]
+    # Each row's group, read once. Records are their own group and are
+    # left out of every other view, All included (#1565).
+    group_of = {id(r): _group_of(r) for r in live}
+
+    def in_view(row: dict) -> bool:
+        group = group_of.get(id(row)) or _group_of(row)
+        if kind == "records":
+            return group == "records"
+        return group != "records" and (not kind or group == kind)
+
     kinds: dict[str, int] = {k: 0 for k in BROWSE_KINDS}
     sources: dict[str, int] = {}
     for row in base:
         if not source or str(row.get("source") or "") == source:
-            k = _kind_of(row)
+            k = group_of.get(id(row)) or _group_of(row)
             kinds[k] = kinds.get(k, 0) + 1
-        if not kind or _kind_of(row) == kind:
+        if in_view(row):
             src = str(row.get("source") or "")
             sources[src] = sources.get(src, 0) + 1
     subject_counts: dict[str, int] = {}
     for row in live:
         if not matches_query(row):
             continue
-        if kind and _kind_of(row) != kind:
+        if not in_view(row):
             continue
         if source and str(row.get("source") or "") != source:
             continue
@@ -1508,7 +1575,7 @@ def browse(*, query: str = "", kind: str = "", source: str = "",
                      for subj, n in subject_counts.items()]),
         key=lambda r: (-r["count"], (r["name"] or r["id"]).lower()))[:SUBJECT_FACET_MAX]
     rows = [r for r in base
-            if (not kind or _kind_of(r) == kind)
+            if in_view(r)
             and (not source or str(r.get("source") or "") == source)]
 
     def subject_key(row: dict):
@@ -1527,7 +1594,10 @@ def browse(*, query: str = "", kind: str = "", source: str = "",
     else:
         # Newest first, the house before an app's world: a game's choice pad
         # filed a moment ago is not what opening Knowledge is for (#1301).
+        # What people taught, answered or corrected opens the list, before
+        # what brAIn found by itself (#1565).
         rows.sort(key=lambda r: (bool(app_subject(str(r.get("subject") or ""))),
+                                 str(r.get("source") or "") not in TAUGHT_SOURCES,
                                  -int(r.get("ts") or 0), str(r.get("id") or "")))
 
     offset = max(0, int(offset or 0))
@@ -1536,6 +1606,8 @@ def browse(*, query: str = "", kind: str = "", source: str = "",
     for row in rows[offset:offset + limit]:
         out = dict(row)
         out["kind"] = _kind_of(row)
+        if group_of.get(id(row)) == "records":
+            out["record"] = True
         subj = str(row.get("subject") or "house")
         out["subject_name"] = label(subj)
         # Every subject as a person would name it, so the row can show a
@@ -1549,7 +1621,12 @@ def browse(*, query: str = "", kind: str = "", source: str = "",
                                    if subject_kind(s) == "entity"
                                    and "." in s and s not in known_entities]
         page.append(out)
-    return {"facts": page, "total": len(rows), "all": len(live),
+    # "Of how many": the records are counted only in their own view, so a
+    # list that leaves them out does not read as filtered (#1565).
+    in_records = kind == "records"
+    held = sum(1 for r in live
+               if (group_of.get(id(r)) == "records") == in_records)
+    return {"facts": page, "total": len(rows), "all": held,
             "offset": offset, "limit": limit, "sort": sort,
             "facets": {"kinds": kinds,
                        "sources": dict(sorted(sources.items(),
@@ -2153,7 +2230,8 @@ def _ingest_line(obj, ctx) -> bool:
         ts=stamp, near_dedupe=True,
         said=raw_text if raw_text != text else "",
         brain_fact=about_brain(text, tagged, ctx["self_entities"]),
-        unverified=trust == "untrusted", person_said=trust == "person")
+        unverified=trust == "untrusted", person_said=trust == "person",
+        record=obj.get("record") is True)
     return created
 
 
