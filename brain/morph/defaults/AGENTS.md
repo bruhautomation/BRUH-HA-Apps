@@ -469,17 +469,19 @@ Then use it in `dashboard.yaml` as `type: custom:morph-pets`. The contract:
   more than one line names each line in its own colour in a legend beside
   or under the plot, and its axis labels never print over one another at
   390px (fewer ticks, or the labels in a row under the plot).
-- **A door is open or closed by its contact sensor, and locked or
-  unlocked by its lock: a closed door that is unlocked is "unlocked", never
-  "open".** A door with a smart lock often has two door sensors, the lock's
+- **A door is open only when its contact sensor says so, and locked or
+  unlocked by its lock: a door whose contact reads closed is never "open".** A door with a smart lock often has two door sensors, the lock's
   own and a contact sensor on the door. `brain.feed.door_pairs` (from
   `morph/load`) names them, keyed by the lock's own sensor:
-  `{lock, contact}`. While the contact reads closed the door is closed,
-  whatever the lock's own sensor says; it is open only while the contact
-  reads open. Every line on the card that names the door (its headline, a
-  chip, its row) uses one word for the pair, read the same way: "Open",
-  "Closed · unlocked" or "Locked". That is the word Morph's story and
-  brAIn's summary use, so the top of the page and the card never disagree.
+  `{lock, contact}`. The door is open only while the contact reads open.
+  With the lock locked and the contact closed, the door is closed whatever
+  the lock's own sensor says. With the lock unlocked, the contact closed and
+  the lock's sensor open, the two sensors disagree: say "Unlocked" and, if
+  the card shows the sensors, that they disagree ("lock's sensor reads
+  open, door sensor closed"), never "Open". Every line on the card that
+  names the door (its headline, a chip, its row) uses one word for the
+  pair: "Open", "Unlocked" or "Locked", as Morph's story and brAIn's
+  summary do, so the top of the page and the card never disagree.
 - **A script or scene a Morph tile already runs is not a second control in a
   card.** A Bedtime pill saying "tap to run" in a card above a Bedtime tile
   saying "Ran last night 12:35 AM" reads as two different things. Leave it to

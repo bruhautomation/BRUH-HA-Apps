@@ -572,12 +572,14 @@ class MorphPanel extends HTMLElement {
 
   brain() { return (this.data && this.data.brain) || {}; }
   // The house as Morph says it about doors: a lock's own door sensor that
-  // its door's contact outvotes reads closed (salience's `trustDoors`), so
-  // the story, a case's claim and the salience list give a closed, unlocked
-  // door one word, "unlocked", as the door's own card does.
+  // its door's contact outvotes while the lock is locked reads closed
+  // (`trustDoors`, #1130), and one the contact contradicts while the lock is
+  // unlocked is marked disputed (`disputeDoors`), so the story, a case's
+  // claim and the list never say that door is open; its lock says unlocked.
   doorHass() {
     const H = this.hass; const fh = this.feedState(); const feed = fh.usable ? this.brain().feed : null;
-    const states = sal.trustDoors(H.states, feed && feed.door_pairs);
+    const pairs = feed && feed.door_pairs;
+    const states = sal.disputeDoors(sal.trustDoors(H.states, pairs), pairs);
     return states === H.states ? H : { ...H, states };
   }
 
@@ -616,7 +618,7 @@ class MorphPanel extends HTMLElement {
     const narrow = (this.rootEl && this.rootEl.clientWidth) < 480;
     const feed = fh.usable ? this.brain().feed : null;
     return {
-      now, states: sal.trustDoors(states, feed && feed.door_pairs), feed, casesByEntity, pins, suppressed, touched: this.touched, asked: this.asked,
+      now, states: sal.disputeDoors(sal.trustDoors(states, feed && feed.door_pairs), feed && feed.door_pairs), feed, casesByEntity, pins, suppressed, touched: this.touched, asked: this.asked,
       occupied, asleepRooms, anyAsleep, allAsleep: sleepers >= 2 && awake === 0, alarms, nowMax: narrow ? sal.NOW_MAX_PHONE : sal.NOW_MAX,
       name: (e) => friendly(this.hass, e),
     };
@@ -825,7 +827,7 @@ class MorphPanel extends HTMLElement {
     const d = domainOf(x.eid); const dc = st.attributes.device_class; const i = x.inp || {};
     if (d === 'lock') return st.state === 'unlocked' ? `${name} ${is} unlocked` : st.state === 'jammed' ? `${name} ${is} jammed` : '';
     if (d === 'binary_sensor' && ['smoke', 'gas', 'carbon_monoxide', 'moisture'].includes(dc) && st.state === 'on') return `${name} detects ${dc === 'moisture' ? 'water' : dc === 'carbon_monoxide' ? 'carbon monoxide' : dc}`;
-    if ((d === 'binary_sensor' || d === 'cover') && ['on', 'open', 'opening'].includes(st.state)) {
+    if ((d === 'binary_sensor' || d === 'cover') && ['on', 'open', 'opening'].includes(st.state) && !st.disputed) {
       const recent = st.last_changed && Date.now() - Date.parse(st.last_changed) < 120000;
       return recent ? `${name} just opened` : `${name} ${is} open`;
     }
@@ -867,7 +869,7 @@ class MorphPanel extends HTMLElement {
       const d = domainOf(st.entity_id); const dc = (st.attributes || {}).device_class;
       const door = d === 'binary_sensor' ? ['door', 'window', 'garage_door', 'opening'].includes(dc) && st.state === 'on'
         : d === 'cover' ? ['garage', 'door', 'window'].includes(dc) && ['open', 'opening'].includes(st.state) : false;
-      if (door) out.push(`${friendly(H, st.entity_id)} is open`);
+      if (door && !st.disputed) out.push(`${friendly(H, st.entity_id)} is open`);
     });
     return out;
   }

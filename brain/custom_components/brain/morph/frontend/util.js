@@ -397,7 +397,9 @@ const SPLIT = /(\s*[,;]\s*(?:and|but|while|whereas|yet)?\s*|\s+(?:and|but|while|
 function claimEntities(states) {
   const out = [];
   Object.values(states || {}).forEach((st) => {
-    if (!st || !st.entity_id) return;
+    // A lock's sensor the door's contact contradicts (`disputeDoors`) is no
+    // witness either way: the contact answers for the door.
+    if (!st || !st.entity_id || st.disputed) return;
     const d = domainOf(st.entity_id); const a = st.attributes || {}; const dc = a.device_class || '';
     const name = String(a.friendly_name || st.entity_id.split('.')[1].replace(/_/g, ' '));
     const tokens = name.toLowerCase().split(/[^a-z0-9]+/).filter((w) => w && !CLAIM_GENERIC.has(w));

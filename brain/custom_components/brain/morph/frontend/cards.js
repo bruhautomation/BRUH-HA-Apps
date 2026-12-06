@@ -1040,7 +1040,9 @@ const USUAL_OPEN = 0.5;
 const CLOSURES = ['door', 'window', 'garage_door', 'opening'];
 const listRow = (ctx, e) => {
   const st = ctx.hass.states[e]; const mc = st ? minecraftStatus(ctx.hass, e) : null;
-  const [w, on] = mc ? [mc, false] : listWord(st);
+  // A lock's sensor the door's contact contradicts (`disputeDoors`) says
+  // so, and is not counted as open: the lock's own row says unlocked.
+  const [w, on] = mc ? [mc, false] : st && st.disputed ? ['Disagrees', false] : listWord(st);
   const act = isActivity(st);
   const share = on && !act && !mc && st && CLOSURES.includes(st.attributes.device_class) && typeof ctx.usualOpen === 'function' ? ctx.usualOpen(e) : null;
   const usual = share != null && share >= USUAL_OPEN;
@@ -1078,6 +1080,7 @@ const list = {
     const summary = mc ? rows[0].w : openRows.length
       ? (openRows.length === 1 ? (attention.length ? '1 needs you' : '1 active') : `${openRows.length} of ${rows.length} ${attention.length ? 'need you' : 'active'}`)
       : usualRows.length ? `${usualRows.length} open as usual`
+        : rows.some((r) => r.st && r.st.disputed) ? 'Sensors disagree'
         : kinds.size === 1 && rows[0] ? `All ${listWord({ ...rows[0].st, state: 'off' })[0].toLowerCase()}` : 'All quiet';
     // Closed, a list is one 56px row (household, Oct 2026: door cards took a
     // row per sensor to say one thing): an icon, the summary, and each sensor

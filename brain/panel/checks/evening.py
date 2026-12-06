@@ -101,11 +101,14 @@ def left_open(snap: dict, now: float) -> list[dict]:
     bucket = baselines.hour_of_week(now, tz)
     house = House(snap)
     # A lock's own door sensor that says open while the door's dedicated
-    # contact says shut is the sensor, not the door (#1130), locked or not:
-    # the lock says locked or unlocked, the contact says open or shut, so a
-    # closed, unlocked door is reported as unlocked. `dev.door_disagree`
-    # reports the sensor, once.
-    shut_by_contact = closures.outvoted(house.states, _pairs(house))
+    # contact says shut and the lock is locked is the sensor, not the door
+    # (#1130): `dev.door_disagree` reports the sensor, once. With the lock
+    # unlocked the two disagree (`closures.disputed`): that is
+    # `dev.door_disagree`'s to say, and the lock itself is reported here as
+    # unlocked when that is unusual, never the door as open.
+    pairs = _pairs(house)
+    shut_by_contact = closures.outvoted(house.states, pairs)
+    in_dispute = closures.disputed(house.states, pairs)
 
     hits = []
     for eid, entry in entities.items():
@@ -119,7 +122,16 @@ def left_open(snap: dict, now: float) -> list[dict]:
             contact = shut_by_contact[eid]["contact"]
             house.gave_up("evening.left_open", [{"entity_id": eid}],
                           f"{house.label(contact)} on the same door reads "
-                          "closed, so the door is shut", kind="explained")
+                          "closed and the lock is locked, so the door is "
+                          "shut", kind="explained")
+            continue
+        if eid in in_dispute:
+            contact = in_dispute[eid]["contact"]
+            house.gave_up("evening.left_open", [{"entity_id": eid}],
+                          f"{house.label(contact)} on the same door reads "
+                          "closed, so the two sensors disagree about whether "
+                          "it is open; the lock is reported as unlocked",
+                          kind="explained")
             continue
         usual = closures.usual_open(entry, bucket)
         # None is "not watched at this hour", which is not "never open".
@@ -208,8 +220,10 @@ def door_disagree(snap: dict, now: float) -> list[dict]:
     One row per door, about the lock's sensor, for as long as the two
     disagree: the text names the two sensors and nothing that changes
     while they do, so each pass finds the same row rather than filing a
-    new one. What brAIn believes in the meantime is the contact's reading,
-    locked or not (`closures.outvoted`).
+    new one. What brAIn believes in the meantime is the contact's reading
+    while the lock is locked (`closures.outvoted`); while it is unlocked,
+    brAIn says the door is unlocked and never that it is open
+    (`closures.disputed`).
     """
     house = House(snap)
     out = []
@@ -233,8 +247,9 @@ def door_disagree(snap: dict, now: float) -> list[dict]:
                                 if a == "on" else
                                 (house.label(contact), house.label(sensor)))
         believed = (
-            "While the contact sensor reads closed, brAIn takes the door as "
-            "shut (locked or unlocked as the lock says); whenever the "
+            "While the lock is locked and the contact sensor reads closed, "
+            "brAIn takes the door as shut; while the lock is unlocked, brAIn "
+            "says it is unlocked and never that it is open; whenever the "
             "contact sensor reads open, brAIn takes the door as open."
             if a == "on" else
             "brAIn takes the door as open while the contact sensor says so.")

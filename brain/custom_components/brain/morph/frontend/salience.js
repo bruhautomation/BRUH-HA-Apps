@@ -53,14 +53,14 @@ const isClosure = (st) => {
   const d = domainOf(st.entity_id); const dc = (st.attributes || {}).device_class;
   return d === 'lock' || (d === 'binary_sensor' && CLOSURE_DC.includes(dc)) || (d === 'cover' && ['garage', 'gate', 'door'].includes(dc));
 };
-const isOpenState = (st) => !!st && ['on', 'open', 'opening', 'unlocked', 'unlocking'].includes(st.state);
+// A sensor in dispute (`disputeDoors`) is not lifted as open: its lock is
+// lifted as unlocked instead, which is true either way.
+const isOpenState = (st) => !!st && !st.disputed && ['on', 'open', 'opening', 'unlocked', 'unlocking'].includes(st.state);
 
 // A lock's own door sensor that reads open while its door's dedicated
-// contact sensor reads closed is the sensor, not the door (#1130), locked
-// or not: the contact says open or closed and the lock says locked or
-// unlocked, so a closed, unlocked door is "unlocked" everywhere Morph says
-// it (the story, a case's claim, a chip), never "open". Which sensor and
-// contact are one door is brAIn's to say, from the registries (`feed.door_pairs`, `closures.door_pairs`); this is
+// contact sensor reads closed and the lock is locked is the sensor, not the
+// door (#1130). Which sensor and contact are one door is brAIn's to say,
+// from the registries (`feed.door_pairs`, `closures.door_pairs`); this is
 // the same rule as `closures.outvoted`, read against the live states. The
 // states handed back carry that sensor as closed and nothing else changed;
 // a contact that reads open is never outvoted.
@@ -69,13 +69,33 @@ export function trustDoors(states, pairs) {
   let out = null;
   Object.keys(pairs).forEach((sensor) => {
     const p = pairs[sensor] || {};
-    const s = states[sensor]; const c = states[p.contact];
+    const s = states[sensor]; const c = states[p.contact]; const l = states[p.lock];
     // The partner must say it is a door (`closures.PARTNER_CLASSES`): a
     // window or an opening is another opening, never this door's answer.
     const door = c && (c.attributes || {}).device_class === 'door';
-    if (s && s.state === 'on' && door && c.state === 'off') {
+    if (s && s.state === 'on' && door && c.state === 'off' && l && l.state === 'locked') {
       out = out || { ...states };
       out[sensor] = { ...s, state: 'off', outvoted_by: p.contact };
+    }
+  });
+  return out || states;
+}
+
+// The same pair with the lock NOT locked: the lock's sensor says open and
+// the contact says closed, and #1130 settles nothing (`closures.disputed`).
+// The sensor keeps its state and is marked `disputed` (the contact's id),
+// so nothing Morph draws states the door as open: the story, a case's
+// claim and the list read the mark, and the lock says "unlocked".
+export function disputeDoors(states, pairs) {
+  if (!states || !pairs) return states;
+  let out = null;
+  Object.keys(pairs).forEach((sensor) => {
+    const p = pairs[sensor] || {};
+    const s = states[sensor]; const c = states[p.contact]; const l = states[p.lock];
+    const door = c && (c.attributes || {}).device_class === 'door';
+    if (s && s.state === 'on' && door && c.state === 'off' && !(l && l.state === 'locked')) {
+      out = out || { ...states };
+      out[sensor] = { ...s, disputed: p.contact };
     }
   });
   return out || states;

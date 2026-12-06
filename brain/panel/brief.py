@@ -332,7 +332,9 @@ def morning_facts(states: list[dict], night_actions: list[dict], now: float,
     `labels` is `{entity_id: [label]}` off the last checks pass; a light
     labelled "always on" is meant to be on and is not left on.
     `door_pairs` is `closures.door_pairs`: a lock's door sensor its door's
-    contact sensor outvotes is shut, locked or not (#1130).
+    contact sensor outvotes while the lock is locked is shut (#1130); one
+    that disagrees with the contact while the lock is unlocked is not
+    called open (`closures.disputed`): the lock is said as unlocked.
     """
     import datetime  # noqa: PLC0415
 
@@ -356,9 +358,10 @@ def morning_facts(states: list[dict], night_actions: list[dict], now: float,
     if door_pairs:
         import closures  # noqa: PLC0415 — only when there is a pair
 
-        shut_by_contact = closures.outvoted(
-            {str(st.get("entity_id") or ""): st for st in states or []
-             if isinstance(st, dict)}, door_pairs)
+        smap = {str(st.get("entity_id") or ""): st for st in states or []
+                if isinstance(st, dict)}
+        shut_by_contact = {**closures.outvoted(smap, door_pairs),
+                           **closures.disputed(smap, door_pairs)}
     for st in states or []:
         if not isinstance(st, dict):
             continue
