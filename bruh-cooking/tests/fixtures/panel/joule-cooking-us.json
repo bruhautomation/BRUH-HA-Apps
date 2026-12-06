@@ -26,21 +26,6 @@
       "problem": {
         "binary_sensor": "binary_sensor.countertop_problem"
       },
-      "continue": {
-        "button": "button.countertop_continue"
-      },
-      "cook": {
-        "switch": "switch.countertop_cook"
-      },
-      "auto_start_timer": {
-        "switch": "switch.countertop_start_timer_automatically"
-      },
-      "target_temperature": {
-        "number": "number.countertop_target_temperature"
-      },
-      "cook_time": {
-        "number": "number.countertop_cook_time"
-      },
       "status": {
         "sensor": "sensor.countertop_status"
       },
@@ -58,6 +43,21 @@
       },
       "error": {
         "sensor": "sensor.countertop_error"
+      },
+      "continue": {
+        "button": "button.countertop_continue"
+      },
+      "target_temperature": {
+        "number": "number.countertop_target_temperature"
+      },
+      "cook_time": {
+        "number": "number.countertop_cook_time"
+      },
+      "cook": {
+        "switch": "switch.countertop_cook"
+      },
+      "auto_start_timer": {
+        "switch": "switch.countertop_start_timer_automatically"
       }
     }
   },
@@ -165,8 +165,7 @@
           "power_loss",
           "stuck_motor",
           "tipped_over",
-          "water_leakage",
-          "offline"
+          "water_leakage"
         ],
         "device_class": "enum",
         "friendly_name": "Countertop Error"
@@ -200,16 +199,16 @@
           "error",
           "updating"
         ],
-        "last_contact": "2026-10-25T11:00:00-07:00",
+        "device_class": "enum",
+        "friendly_name": "Countertop Status",
+        "last_contact": "2026-10-25T18:00:00+00:00",
         "last_cook": {
           "started_at": "2026-10-25T18:00:00+00:00",
           "target_temperature": 132.8,
           "temperature_unit": "°F",
           "duration_minutes": 90,
           "settings_from": "started on the appliance or in the app"
-        },
-        "device_class": "enum",
-        "friendly_name": "Countertop Status"
+        }
       },
       "last_changed": "2026-10-25T18:00:00+00:00",
       "last_updated": "2026-10-25T18:00:00+00:00"

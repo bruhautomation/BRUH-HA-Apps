@@ -121,7 +121,6 @@
         "name": "Błąd",
         "state": {
           "none": "Brak",
-          "offline": "Offline",
           "other": "Inny",
           "button_pressed": "Zatrzymano przyciskiem",
           "low_water_level": "Niski poziom wody",
@@ -390,14 +389,7 @@
     },
     "restart_required": {
       "title": "Uruchom ponownie Home Assistant, aby dokończyć aktualizację BRUH Cooking",
-      "fix_flow": {
-        "step": {
-          "confirm": {
-            "title": "Uruchomić ponownie Home Assistant?",
-            "description": "BRUH Cooking {version} jest zainstalowany, ale Home Assistant nadal działa na wersji {loaded}, wczytanej przy ostatnim uruchomieniu, więc poprawki z aktualizacji jeszcze nie działają. Uruchom ponownie Home Assistant (Ustawienia > System > Uruchom ponownie), aby ją wczytać. Ten komunikat zniknie po ponownym uruchomieniu.\n\nZatwierdź, aby uruchomić go ponownie teraz: automatyzacje i połączenia na chwilę się zatrzymają."
-          }
-        }
-      }
+      "description": "BRUH Cooking {version} jest zainstalowany, ale Home Assistant nadal działa na wersji {loaded}, wczytanej przy ostatnim uruchomieniu, więc poprawki z aktualizacji jeszcze nie działają. Uruchom ponownie Home Assistant (Ustawienia > System > Uruchom ponownie), aby ją wczytać. Ten komunikat zniknie po ponownym uruchomieniu."
     }
   },
   "exceptions": {
