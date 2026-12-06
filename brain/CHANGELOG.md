@@ -6,7 +6,7 @@ All notable changes to **brAIn**, newest first. This project adheres to [Semanti
 
 ### Changed
 
-- Memory › Knowledge opens on what people taught or corrected. what brAIn keeps on its own (figures it measured, its scorecard, what insight cards found, the record of a request answered, a chore done or a fix made) has its own "Kept by brAIn" filter and is left out of All, and the filters take about half the height on a phone (1565, 1642).
+- Memory › Knowledge opens on what people taught or corrected. What brAIn keeps on its own (figures it measured, its scorecard, what insight cards found, the record of a request answered, a chore done or a fix made) has its own "Kept by brAIn" filter and is left out of All, and the filters take about half the height on a phone (1565, 1642).
 - Memory › Timeline folds a lock's repeated locking and unlocking, and a sensor that tripped and cleared, into one row in a calm colour, with the time in the same place on every row; a safety problem that is still happening is marked apart and listed first (1566, 1639).
 - ⚙ › Notifications offers four levels to press, from urgent only to everything, and says the rule in plain words; the free text stays as an optional refinement, and an install that never presses a level keeps the add-on option's floor (1598).
 - ⚙ › Model & usage describes the models in plain words, hides the thinking control when a model is chosen that does not use it, and puts the tuning numbers under one closed Advanced group (1599).
