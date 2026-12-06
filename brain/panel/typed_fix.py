@@ -45,6 +45,7 @@ WebSocket).
 from __future__ import annotations
 
 import difflib
+import hashlib
 import json
 import os
 import time
@@ -142,7 +143,26 @@ def edit_preview(op: dict, config_dir: str | None = None) -> dict:
         return {"error": f"the new config for {entry_id} is identical to the "
                          "one already there, so there is nothing to change"}
     return {"diff": diff[:plan_ops.MAX_DIFF], "before_config": before,
+            "before_hash": hashlib.sha256(old_block.encode()).hexdigest(),
             "path": str(path)}
+
+
+def stale_edit(ops: list[dict], config_dir: str | None = None) -> str:
+    """Why an `edit_automation` op may not be written now, or "": the entry
+    is no longer the bytes the plan was made from (somebody edited the
+    automation between the plan and Apply), so writing the plan's whole
+    config would undo their change. Only for an op carrying the
+    `before_hash` the plan recorded."""
+    for op in ops:
+        if op.get("op") != "edit_automation" or not op.get("before_hash"):
+            continue
+        now = edit_preview(op, config_dir)
+        if now.get("error"):
+            return now["error"]
+        if now.get("before_hash") != op["before_hash"]:
+            return ("the automation was changed after this plan was made, "
+                    "so brAIn did not write over it; ask for a new plan")
+    return ""
 
 
 # ---------------------------------------------------------------------------
@@ -355,6 +375,11 @@ async def execute(ops: list[dict], hooks: Hooks, *, intervention: str = "",
     refusal = plan_ops.protected_refusal(ops, protected, honeytokens)
     if refusal:
         out["error"] = refusal
+        return out
+    # And the automation each edit replaces, still the one it was made from.
+    stale = stale_edit(ops)
+    if stale:
+        out["error"] = stale
         return out
     for op in ops:
         if op.get("op") not in plan_ops.DETERMINISTIC:

@@ -10,11 +10,12 @@ entities is still one row and not forty.
 """
 from __future__ import annotations
 
+import difflib
 import re
 
 from ._registry_facts import FEATURE_PLATFORMS
-from ._util import (House, _kind_of, entity_list, evidence_for, join_names,
-                    walk)
+from ._util import (_DOMAIN_NOUN, House, _kind_of, entity_list, evidence_for,
+                    join_names, walk)
 
 # What a person carries: a phone or tablet through the companion app. The
 # same platforms whose entities are features of the device
@@ -226,15 +227,212 @@ def missing_line(house: House, dead: list[str], budget: int = 160) -> str:
     return f"Missing: {listed}."
 
 
+# What makes one name the closest: a ratio of the ids' own words, and a
+# lead over the next closest, so two near-equal candidates name neither.
+NAME_RATIO = 0.85
+DEVICE_NAME_RATIO = 0.6
+NAME_MARGIN = 0.05
+_DIGITS_RE = re.compile(r"\d+")
+_NUMBER_SUFFIX_RE = re.compile(r"^(.+)_(\d{1,2})$")
+
+
+def _noun(domain: str) -> str:
+    return _DOMAIN_NOUN.get(domain, domain.replace("_", " "))
+
+
+def _closest(obj: str, candidates: list[str], floor: float) -> str:
+    """The one candidate whose id is closest to ``obj``'s, or "" when none
+    reaches ``floor`` or two are near-equal."""
+    # A name that differs only in its numbers is a sibling, not a
+    # successor: zone 1 and zone 2 are two things (the number Home
+    # Assistant adds to a re-added device is `replacement`'s first rule).
+    shape = _DIGITS_RE.sub("#", obj)
+    candidates = [c for c in candidates
+                  if _DIGITS_RE.sub("#", c.partition(".")[2]) != shape]
+    scored = sorted(((difflib.SequenceMatcher(None, obj, c.partition(".")[2])
+                      .ratio(), c) for c in candidates), reverse=True)
+    if not scored or scored[0][0] < floor:
+        return ""
+    if len(scored) > 1 and scored[0][0] - scored[1][0] < NAME_MARGIN:
+        return ""
+    return scored[0][1]
+
+
+def replacement(house: House, dead: str, taken=()) -> tuple[str, str]:
+    """(the entity that most likely replaced a missing one, how it was
+    chosen), or ("", "") when nothing did. Only an entity of the same
+    domain that exists now and is not ``taken`` (already shown beside it),
+    read off structure, in this order: the same id with a number Home
+    Assistant adds when a device is set up again (or the number taken
+    off); the only one of its kind on the device it belonged to, or the
+    closest id there; the one clearly closest id in the house."""
+    domain, _, obj = dead.partition(".")
+    live = [e for e in house.states if e.partition(".")[0] == domain
+            and e != dead and e not in taken]
+    if not live:
+        return "", ""
+    renumbered = [e for e in live
+                  if _NUMBER_SUFFIX_RE.match(e.partition(".")[2])
+                  and _NUMBER_SUFFIX_RE.match(e.partition(".")[2]).group(1)
+                  == obj]
+    m = _NUMBER_SUFFIX_RE.match(obj)
+    if m and f"{domain}.{m.group(1)}" in live:
+        renumbered.append(f"{domain}.{m.group(1)}")
+    if len(renumbered) == 1:
+        return renumbered[0], ("the same name with the number Home "
+                               "Assistant gives a device set up again")
+    group = by_device(house, [dead])[0]
+    device = group.get("device") if group["present"] else None
+    if isinstance(device, dict) and device.get("id"):
+        mine = [e for e in live
+                if (house.registry.get(e) or {}).get("device_id")
+                == device["id"]]
+        name = house.device_name(device)
+        if len(mine) == 1:
+            return mine[0], f"the only {_noun(domain)} left on {name}"
+        best = _closest(obj, mine, DEVICE_NAME_RATIO)
+        if best:
+            return best, f"the closest name on the same device, {name}"
+    best = _closest(obj, live, NAME_RATIO)
+    if best:
+        return best, f"the closest name of any {_noun(domain)} in the house"
+    return "", ""
+
+
+_ORDINALS = ("first", "second", "third", "fourth", "fifth", "sixth",
+             "seventh", "eighth", "ninth", "tenth")
+
+
+def _tab_name(view: dict, index: int) -> str:
+    title = " ".join(str(view.get("title") or "").split())
+    if title:
+        return f"the {title} tab"
+    return (f"the {_ORDINALS[index]} tab" if index < len(_ORDINALS)
+            else f"tab {index + 1}")
+
+
+def _card_name(card: dict) -> str:
+    """A card as the dashboard shows it: its own title or name in quotes,
+    else what kind of card it is ("a tile card")."""
+    for node in walk(card):
+        if isinstance(node, dict):
+            for key in ("title", "name"):
+                val = node.get(key)
+                if isinstance(val, str) and val.strip() and "{" not in val:
+                    return f"the “{' '.join(val.split())[:40]}” card"
+    kind = str(card.get("type") or "").removeprefix("custom:")
+    kind = re.sub(r"[-_]+", " ", kind).strip()
+    kind = re.sub(r"\s*card$", "", kind)
+    return f"a {kind} card" if kind else "a card"
+
+
+def card_places(house: House, config: dict) -> dict[str, list[str]]:
+    """Where each entity a dashboard names is shown, as a person finds it:
+    ``{entity_id: ["the “Power” card on the Energy tab", …]}``."""
+    out: dict[str, list[str]] = {}
+    views = config.get("views") if isinstance(config, dict) else None
+    for i, view in enumerate(views if isinstance(views, list) else ()):
+        if not isinstance(view, dict):
+            continue
+        tab = _tab_name(view, i)
+        cards = [c for c in view.get("cards") or () if isinstance(c, dict)]
+        for section in view.get("sections") or ():
+            if isinstance(section, dict):
+                cards += [c for c in section.get("cards") or ()
+                          if isinstance(c, dict)]
+        holders = [(c, f"{_card_name(c)} on {tab}") for c in cards]
+        holders += [(b, f"a badge on {tab}") for b in view.get("badges") or ()
+                    if isinstance(b, (dict, str))]
+        for holder, where in holders:
+            refs = ({holder} if isinstance(holder, str)
+                    else _dashboard_refs(house, holder))
+            for ref in refs:
+                places = out.setdefault(ref, [])
+                if where not in places:
+                    places.append(where)
+    return out
+
+
+def _board(title: str) -> str:
+    return (f"the {title}" if title.casefold().endswith("dashboard")
+            else f"the {title} dashboard")
+
+
+def _where_shown(dead: list[str], places: dict[str, list[str]],
+                 titles) -> str:
+    """"the “Power” card on the Energy tab of the Kitchen dashboard" for
+    every place the missing entities are shown, as many as fit."""
+    spots = []
+    for title in titles:
+        for ref in dead:
+            for where in places.get((title, ref)) or ():
+                spot = f"{where} of {_board(title)}"
+                if spot not in spots:
+                    spots.append(spot)
+    listed = join_names(spots, limit=4, budget=220)
+    if ", " in listed and " more" not in listed:
+        head, _, last = listed.rpartition(", ")
+        listed = f"{head} and {last}"
+    return listed
+
+
+def _repair(house: House, dead: list[str], places, titles,
+            shown: set[str]) -> tuple[str, str, list[dict]]:
+    """(the one change the card proposes, the sentence of what replaced
+    each missing entity, the evidence naming each replacement by id for
+    whoever plans the edit). A replacement is named only when one is found
+    (`replacement`), with how it was chosen; otherwise the card says
+    nothing replaced it and the change is taking the card off."""
+    found = {ref: replacement(house, ref, shown) for ref in dead}
+    swap = [(ref, *found[ref]) for ref in dead if found[ref][0]]
+    gone = [ref for ref in dead if not found[ref][0]]
+    found_words = []
+    for ref, new, how in swap[:4]:
+        found_words.append(f"{house.label(new)} looks like what replaced "
+                           f"{house.label(ref)}: {how}.")
+    if gone:
+        found_words.append(
+            f"Nothing in the house replaced "
+            f"{join_names([house.label(r) for r in gone], limit=3)}.")
+    steps = []
+    if swap:
+        pairs = join_names([f"{house.label(new)} instead of "
+                            f"{house.label(ref)}" for ref, new, _ in swap],
+                           limit=4, budget=220)
+        where = _where_shown([r for r, _, _ in swap], places, titles)
+        steps.append(f"Point {where} at {pairs}" if len(swap) == 1 else
+                     f"Point the cards at {pairs} ({where})")
+    if gone:
+        where = _where_shown(gone, places, titles)
+        verb = "and remove" if steps else "Remove"
+        steps.append(f"{verb} {where}" if where else
+                     f"{verb} the cards showing "
+                     + join_names([house.label(r) for r in gone], limit=3))
+    fix = ", ".join(steps) + ". Every other card stays as it is."
+    evidence = [row for ref, new, _ in swap
+                for row in evidence_for([new], f"replaces {ref}")]
+    return fix[:1].upper() + fix[1:], " ".join(found_words), evidence
+
+
 def dead_ref(snap: dict, now: float) -> list[dict]:
     house = House(snap)
     # Which dashboards show each missing entity, in the order they are listed.
     shown_on: dict[str, list[str]] = {}
+    # Where on each dashboard, by (title, entity): the card and the tab.
+    places: dict[tuple[str, str], list[str]] = {}
+    # Everything each dashboard shows, so a replacement already on it is
+    # not offered as the card's new entity.
+    on_board: dict[str, set[str]] = {}
     for dash in snap.get("dashboards") or []:
         if not isinstance(dash, dict) or not isinstance(dash.get("config"), dict):
             continue
         title = str(dash.get("title") or dash.get("url_path") or "Overview")
-        for ref in sorted(_dashboard_refs(house, dash["config"])):
+        refs = _dashboard_refs(house, dash["config"])
+        on_board.setdefault(title, set()).update(refs)
+        for ref, where in card_places(house, dash["config"]).items():
+            places.setdefault((title, ref), []).extend(
+                w for w in where if w not in places.get((title, ref), []))
+        for ref in sorted(refs):
             if house.exists(ref) or ref.split(".", 1)[0] not in house.known_domains:
                 continue
             on = shown_on.setdefault(ref, [])
@@ -259,6 +457,10 @@ def dead_ref(snap: dict, now: float) -> list[dict]:
         # nothing in the house is touched, so it is a tidy-up, not a
         # warning, and the proposal is the removal of exactly those cards.
         owner = _personal_owner(house, dead)
+        shown = set().union(*(on_board.get(t, set()) for t in titles))
+        fix, found, replaced = (("", "", []) if owner else
+                                _repair(house, dead, places, titles, shown))
+        where = _where_shown(dead, places, titles)
         out.append({
             "text": text[:1].upper() + text[1:],
             # One label a device, numbered copies merged, every one said
@@ -269,7 +471,7 @@ def dead_ref(snap: dict, now: float) -> list[dict]:
                        + join_names(quoted, 8, budget=150) + ", where "
                        + ("it renders" if len(dead) == 1 else "each one renders")
                        + " as a red 'entity not available' tile."),
-            "fix": _removal_fix(dead, titles, owner),
+            "fix": fix or _removal_fix(dead, titles, owner),
             # What the card shows (#1326): the dashboard and the device in
             # household words, over `text` and `detail`, which stay what
             # the row is keyed and compared by.
@@ -278,15 +480,17 @@ def dead_ref(snap: dict, now: float) -> list[dict]:
                               if len(dead) > 1 else "It shows")
                              + " as a red "
                              "'entity not available' tile"
-                             + ("." if len(titles) == 1 else
+                             + (f" on {where}." if where else
+                                "." if len(titles) == 1 else
                                 ", on " + join_names(quoted, 8, budget=150)
                                 + ".")
                              + (f" They are {owner}'s own readings; nothing "
-                                "in the house uses them." if owner else "")),
+                                "in the house uses them." if owner else "")
+                             + (f" {found}" if found else "")),
             "severity": "info" if owner else "warning",
             "fixable": True,
             "entity_id": dead[0],
-            "evidence": evidence_for(dead, "no longer exists"),
+            "evidence": evidence_for(dead, "no longer exists") + replaced,
             # Every missing entity, for the card's Show all and so a Wrong
             # answers each (the sentence names only what fits).
             "items": dead,

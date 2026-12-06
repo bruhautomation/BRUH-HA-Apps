@@ -215,7 +215,13 @@ def clean_op(raw) -> dict:
         except (TypeError, ValueError):
             raise Refused(f"the new config for {entry_id} is not plain "
                           "data") from None
-        return {"op": kind, "id": entry_id, "new_config": config}
+        out = {"op": kind, "id": entry_id, "new_config": config}
+        # The entry's bytes as the plan saw them (`typed_fix.edit_preview`),
+        # so Apply refuses an automation somebody changed since.
+        before = str(raw.get("before_hash") or "")
+        if re.fullmatch(r"[0-9a-f]{64}", before):
+            out["before_hash"] = before
+        return out
 
     if kind == "reload":
         domain = str(raw.get("domain") or "").strip().lower()

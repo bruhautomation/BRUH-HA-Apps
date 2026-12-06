@@ -20,6 +20,7 @@ import re
 
 import finding_words
 import house_words
+import step_edit
 
 from ._util import (DAY, House, age_days, domain_of, entity_list,
                     evidence_for, join_names, listify, merged_names,
@@ -171,6 +172,29 @@ def _created_scenes(config) -> set[str]:
     return made
 
 
+def _dead_ref_fix(house: House, dead: list[str], refs) -> str:
+    """The change for an automation naming missing entities: the entity
+    that replaced each one, named, with how it was chosen
+    (`dashboards.replacement`), or that nothing did and the reference
+    goes — never "point it at the entity that replaced it" left for the
+    owner to work out (#1668)."""
+    from .dashboards import replacement  # noqa: PLC0415 — a sibling check
+
+    found = {ref: replacement(house, ref, refs) for ref in dead}
+    swap = [f"{house.label(found[r][0])} instead of {house.label(r)} "
+            f"({found[r][1]})" for r in dead if found[r][0]]
+    gone = [house.label(r) for r in dead if not found[r][0]]
+    steps = []
+    if swap:
+        steps.append("Point it at " + join_names(swap, limit=3, budget=300))
+    if gone:
+        steps.append(("and take out " if steps else "Take out ")
+                     + join_names(gone, limit=4)
+                     + (": nothing in the house replaced "
+                        + ("them" if len(gone) > 1 else "it")))
+    return ", ".join(steps) + "."
+
+
 def dead_ref(snap: dict, now: float) -> list[dict]:
     house = House(snap)
     out = []
@@ -198,9 +222,7 @@ def dead_ref(snap: dict, now: float) -> list[dict]:
                 "detail": "Missing: " + entity_list(house, dead) + ". "
                           + ("It cannot work as written." if kind != "Scene"
                              else "Those parts of the scene do nothing."),
-                "fix": "Point it at the entity that replaced "
-                       + ("them" if len(dead) > 1 else "it")
-                       + ", or remove the reference.",
+                "fix": _dead_ref_fix(house, dead, refs),
                 "severity": "serious" if kind != "Scene" else "warning",
                 "fixable": True,
                 "entity_id": subject,
@@ -849,25 +871,23 @@ def _platform(house: House, eid: str) -> str:
     return str((house.registry.get(eid) or {}).get("platform") or "")
 
 
+def _registry_maps(house: House) -> dict:
+    """The registries as `step_edit.strangers` reads them, once a House."""
+    maps = getattr(house, "_step_maps", None)
+    if maps is None:
+        maps = step_edit.registry_maps(house.entities, house.devices.values())
+        house._step_maps = maps
+    return maps
+
+
 def _not_its_devices(house: House, node) -> list[str]:
     """The targets of a step calling an integration's own action that are
     not that integration's devices ("refresh value" of Z-Wave sent to a
-    button another hub provides): read off the registry's platform, and
-    only for an integration that has devices here. [] otherwise."""
-    if not isinstance(node, dict):
-        return []
-    service = str(node.get("action") or node.get("service") or "")
-    domain = service.partition(".")[0]
-    if not domain or domain not in {_platform(house, e)
-                                    for e in house.registry}:
-        return []
-    ids, templates = _target_ids(node)
-    if templates:
-        return []
-    # An entity's own action ("light.turn_on" on a light) is never this:
-    # its platform is a hub's, and the action is the entity domain's.
-    return [e for e in ids if _platform(house, e)
-            and domain_of(e) != domain and _platform(house, e) != domain]
+    button another hub provides): read off the registries
+    (`step_edit.strangers`, the one rule a drafted automation is held to
+    as well). [] otherwise."""
+    return list(step_edit.strangers(node, _registry_maps(house))
+                .get("entities") or [])
 
 
 def _step_change(house: House, item: dict, path: str, stopped: dict,
@@ -2955,7 +2975,378 @@ def second_responder(snap: dict, now: float) -> list[dict]:
     return out
 
 
+# ---------------------------------------------------------------------------
+# auto.wrong_integration — an integration's action sent to what it does not
+# control (a Z-Wave command to a lock another integration provides)
+# ---------------------------------------------------------------------------
+
+def _connected_through(house: House, eid: str) -> str:
+    """"connected through SwitchBot" for an entity, or "" when the
+    registry does not say."""
+    plat = _platform(house, eid)
+    return f"connected through {spell_integration(plat)}" if plat else ""
+
+
+def _wrong_change(house: House, item: dict, found: dict) -> dict:
+    """The one edit a wrong-integration step's card offers: take the
+    strangers out of the step while something else is left for it or the
+    automation has other steps (`drop`), else switch the step off and keep
+    it in the file (`disable`) — the automation is retired, not deleted,
+    and says why."""
+    cfg = item["config"]
+    node = _walk_step(cfg, found["path"])
+    doing = _doing(house, node) or "do its job"
+    names = join_names([house.label(e) for e in found["entities"]]
+                       + [house.device_name(house.devices[d])
+                          for d in found["devices"] if d in house.devices],
+                       limit=3)
+    plural = len(found["entities"]) + len(found["devices"]) > 1
+    base = {"id": item["id"], "path": found["path"],
+            "service": found["service"], "targets": found["targets"]}
+    nested = found["path"].count("/") > 1
+    if found["entities"] and not found["devices"] and (
+            not found["all"] or (not nested
+                                 and step_edit.top_level_steps(cfg) > 1)):
+        short = house.label(found["entities"][0]) if not plural else ""
+        return {"edit": {**base, "do": "drop", "drop": found["entities"]},
+                "label": (f"Take out {short}" if short and len(short) <= 24
+                          else "Fix the step"),
+                "said": (f"Take {names} out of the step that would {doing}"
+                         + ("; the rest of the automation runs as before."
+                            if found["all"] else
+                            "; the step still does the rest."))}
+    return {"edit": {**base, "do": "disable"},
+            "label": "Switch the step off",
+            "said": (f"Switch off the step that would {doing}. It stays in "
+                     "the automation, switched off, so you can still see "
+                     "what it was for.")}
+
+
+def wrong_integration(snap: dict, now: float) -> list[dict]:
+    """An automation that sends an integration's own action to something
+    that integration does not control — a Z-Wave command to a lock that
+    another integration provides. It can never work, and nothing says so
+    until it runs: an automation for a rare moment may never have run.
+
+    Read off the registries (`step_edit.wrong_integration`, the rule a
+    drafted or accepted proposal is held to as well), for automations in
+    `automations.yaml` (the ones brAIn can edit). One that already failed
+    at that step is `auto.trace_error`'s row, which offers the same edit."""
+    house = House(snap)
+    maps = _registry_maps(house)
+    if not maps["platform"]:
+        return []
+    out = []
+    for item in _automations(house):
+        if not item["id"] or not item["entity_id"]:
+            continue
+        found_all = step_edit.wrong_integration(item["config"], maps)
+        if not found_all:
+            continue
+        if not house.should_report(item["entity_id"],
+                                   "auto.wrong_integration"):
+            continue
+        key = f"automation.{item['id']}"
+        runs = _traces_for(snap, key)
+        last = runs[-1] if runs else {}
+        said_item = {"kind": "Automation", "alias": item["alias"],
+                     "key": key, "entity_id": item["entity_id"]}
+        found = next((f for f in found_all
+                      if not (last and _errored(last)
+                              and last.get("last_step") == f["path"])), None)
+        if found is None:
+            continue
+        hub = spell_integration(found["integration"])
+        verb = ("are" if len(found["entities"]) + len(found["devices"]) > 1
+                else "is")
+        through = [f"{house.label(e)} is {_connected_through(house, e)}"
+                   for e in found["entities"] if _connected_through(house, e)]
+        change = _wrong_change(house, {**item, **said_item}, found)
+        what = purpose(house, said_item)
+        node = _walk_step(item["config"], found["path"])
+        doing = _doing(house, node) or "do its job"
+        who = join_names([house.label(e) for e in found["entities"]]
+                         + [house.device_name(house.devices[d])
+                            for d in found["devices"] if d in house.devices],
+                         limit=3)
+        out.append({
+            "text": f"{_label('Automation', item)} sends a {hub} command "
+                    "to something that is not a "
+                    f"{hub} device",
+            "headline": (f"{what[:1].upper() + what[1:]} sends a {hub} "
+                         f"command to {who}"),
+            "detail": (f"The step that would {doing} calls "
+                       f"{found['service']}, a {hub} action, on {who}. "
+                       + (join_names(through, limit=3) + ", not " + hub
+                          + ". " if through else "")
+                       + "Home Assistant refuses that step every time it "
+                       "runs."),
+            "shown_detail": (f"The step that would {doing} uses a {hub} "
+                             "action, and "
+                             + (f"{join_names(through, limit=3)}, not {hub}"
+                                if through else f"{who} {verb} not on {hub}")
+                             + ", so that step can never work."),
+            "fix": change["said"],
+            "fix_label": change["label"],
+            "step_edit": change["edit"],
+            "severity": "serious",
+            "fixable": True,
+            "entity_id": item["entity_id"],
+            "evidence": evidence_for(found["entities"],
+                                     f"not a {hub} device"),
+            "touches": touches(house, said_item, node),
+        })
+    return out
+
+
+# ---------------------------------------------------------------------------
+# auto.flicker — a presence sensor flickering, and an automation answering
+# every flicker (a light on and off with nobody there)
+# ---------------------------------------------------------------------------
+
+# The sensors whose flicker reads as somebody arriving or leaving.
+FLICKER_CLASSES = frozenset({"motion", "occupancy", "presence"})
+# A stay in the trigger's state shorter than this is a flicker.
+FLICKER_S = 30
+# Flickers in the logbook window before a card, and how many of them the
+# automation answered: fewer is a sensor that blinked, not a light that
+# keeps following it.
+FLICKER_MIN = 5
+FLICKER_ANSWERED_MIN = 3
+# How soon after a flicker began the automation's move counts as its answer.
+FLICKER_ANSWER_S = 15
+# The wait is the longest flicker rounded up to this, plus one step.
+FLICKER_STEP_S = 5
+
+
+def _moves_by_entity(snap: dict) -> dict[str, list[dict]]:
+    mined = snap.get("actions") or {}
+    out: dict[str, list[dict]] = {}
+    if not mined.get("available", True):
+        return out
+    for move in mined.get("actions") or ():
+        if isinstance(move, dict) and move.get("entity_id") \
+                and isinstance(move.get("ts"), (int, float)):
+            out.setdefault(str(move["entity_id"]), []).append(move)
+    for moves in out.values():
+        moves.sort(key=lambda m: m["ts"])
+    return out
+
+
+def _short_stays(moves: list[dict], state: str) -> list[tuple[float, float]]:
+    """(start, seconds) of every stay in ``state`` that ended, back in
+    another state, within `FLICKER_S`."""
+    out = []
+    for here, after in zip(moves, moves[1:]):
+        if str(here.get("state")) != state or str(after.get("state")) == state:
+            continue
+        held = after["ts"] - here["ts"]
+        if 0 <= held < FLICKER_S:
+            out.append((here["ts"], held))
+    return out
+
+
+def _was_on(moves: list[dict], at: float, now_state: str) -> bool | None:
+    """Whether a binary sensor was on at ``at``, from its logbook moves; its
+    present state when it did not move since; None when it cannot say."""
+    before = [m for m in moves if m["ts"] <= at]
+    if before:
+        return str(before[-1].get("state")) == "on"
+    if moves:
+        return str(moves[0].get("state")) != "on"   # it moved TO its first
+    return now_state == "on" if now_state in ("on", "off") else None
+
+
+# A switch or sensor whose class makes it a safety or security thing: a
+# wait on what drives it, or on what it triggers, is not offered.
+_UNSAFE_CLASSES = frozenset({"siren", "valve", "lock", "safety", "smoke",
+                             "gas", "carbon_monoxide", "moisture", "tamper",
+                             "problem", "door", "garage_door", "gate",
+                             "window", "opening", "garage", "vibration",
+                             "heat", "cold"})
+_SECURITY_DOMAINS = frozenset({"alarm_control_panel", "lock", "siren",
+                               "valve"})
+
+
+def _hold_allowed(house: House, config: dict, sensor: str) -> bool:
+    """Whether `auto.flicker` may offer a wait: every step acts only on a
+    light, fan, toggle helper or player (`step_edit.hold_safe`,
+    which `_apply_hold` asks again), none of what it moves is a safety or
+    security thing or protected, and the trigger sensor is not one either
+    (its own class, or a device that is also an alarm panel, lock, siren
+    or valve)."""
+    if not step_edit.hold_safe(config):
+        return False
+    import automation_writer  # noqa: PLC0415 — the one protected list
+
+    patterns = automation_writer.protected_patterns()
+    key = "actions" if "actions" in config else "action"
+    moved: list[str] = []
+    for _path, step in step_edit._walk_steps(config.get(key), key):
+        moved += _target_ids(step)[0]
+    for eid in [*moved, sensor]:
+        attrs = (house.states.get(eid) or {}).get("attributes") or {}
+        reg = house.registry.get(eid) or {}
+        klass = str(attrs.get("device_class") or reg.get("device_class")
+                    or reg.get("original_device_class") or "")
+        if klass in _UNSAFE_CLASSES or house._never_whole(eid, "") \
+                or automation_writer.is_protected(eid, patterns):
+            return False
+        if any(domain_of(s) in _SECURITY_DOMAINS for s in house.siblings(eid)):
+            return False
+    return True
+
+
+def _flicker_class(house: House, eid: str) -> str:
+    attrs = (house.states.get(eid) or {}).get("attributes") or {}
+    cls = str(attrs.get("device_class") or (house.registry.get(eid) or {})
+              .get("original_device_class") or "")
+    return cls if cls in FLICKER_CLASSES else ""
+
+
+def flicker(snap: dict, now: float) -> list[dict]:
+    """An automation answering a motion, occupancy or presence sensor that
+    flickers — on and straight back off inside `FLICKER_S`, again and again
+    — so the light it drives goes on and off with nobody there.
+
+    Read off the logbook window the snapshot already mines (`actions`):
+    how often the trigger flickered, how many of those the automation
+    answered by moving something, and whether another sensor of the same
+    kind in the same room saw anybody at those moments. The card's change
+    is the one edit that stops it, as a typed edit (`step_edit` ``hold``):
+    the trigger waits for the sensor to stay that way a little longer than
+    the longest flicker. Only a state trigger on one such sensor with a
+    `to:` and no wait of its own, in `automations.yaml`; nothing is filed
+    when no wait under `step_edit.MAX_HOLD_S` would cover the flickers."""
+    house = House(snap)
+    moves = _moves_by_entity(snap)
+    if not moves:
+        return []
+    out = []
+    for item in _automations(house):
+        if not item["id"] or not item["entity_id"]:
+            continue
+        cfg = item["config"]
+        key = "triggers" if "triggers" in cfg else "trigger"
+        answered_by_rule = [m for m in moves_all(moves)
+                            if m.get("cause") == "automation"
+                            and m.get("by") == item["entity_id"]]
+        if not answered_by_rule:
+            continue
+        for i, trig in enumerate(_triggers(cfg)):
+            row = _flicker_row(house, item, trig, f"{key}/{i}", moves,
+                               answered_by_rule)
+            if row:
+                out.append(row)
+                break
+    return out
+
+
+def moves_all(moves: dict[str, list[dict]]) -> list[dict]:
+    return [m for rows in moves.values() for m in rows]
+
+
+def _flicker_row(house: House, item: dict, trig: dict, path: str,
+                 moves: dict, answers: list[dict]) -> dict | None:
+    if _trigger_kind(trig) != "state" or "for" in trig or _disabled(trig):
+        return None
+    sensor = trig.get("entity_id")
+    to = trig.get("to")
+    if not isinstance(sensor, str) or not sensor.startswith("binary_sensor.") \
+            or to not in ("on", "off") or not _flicker_class(house, sensor):
+        return None
+    if not _hold_allowed(house, item["config"], sensor):
+        return None
+    stays = _short_stays(moves.get(sensor) or [], to)
+    if len(stays) < FLICKER_MIN:
+        return None
+    answered = [(start, held) for start, held in stays
+                if any(start <= m["ts"] <= start + FLICKER_ANSWER_S
+                       for m in answers)]
+    if len(answered) < FLICKER_ANSWERED_MIN:
+        return None
+    longest = max(held for _, held in stays)
+    seconds = (int(longest // FLICKER_STEP_S) + 1) * FLICKER_STEP_S
+    seconds = max(seconds, 2 * FLICKER_STEP_S)
+    if seconds > step_edit.MAX_HOLD_S:
+        return None
+    # And about the sensor: what the owner said of it (retired, broken)
+    # reaches this check too (#1656, #1666).
+    if not house.should_report(item["entity_id"], "auto.flicker") \
+            or not house.should_report(sensor, "auto.flicker"):
+        return None
+    moved = list(dict.fromkeys(
+        m["entity_id"] for m in answers
+        if any(start <= m["ts"] <= start + FLICKER_ANSWER_S
+               for start, _ in answered)))
+    # Another sensor of the same kind in the same room: did it see anybody
+    # while this one flickered?
+    room = house.area_of(sensor)
+    others = sorted(e for e in house.states
+                    if e != sensor and e.startswith("binary_sensor.")
+                    and _flicker_class(house, e) and room
+                    and house.area_of(e) == room)
+    quiet = 0
+    if others:
+        for start, held in answered:
+            seen = [_was_on(moves.get(o) or [], start + held / 2,
+                            str((house.states.get(o) or {}).get("state")))
+                    for o in others]
+            if all(s is False for s in seen):
+                quiet += 1
+    if others and quiet * 2 < len(answered):
+        # The room's other sensor saw somebody at most of those moments:
+        # the short stays may be real, and a wait would only make the
+        # light late. Nothing is offered.
+        return None
+    name = house.label(sensor)
+    lights = join_names([house.label(e) for e in moved], limit=3)
+    said_item = {"kind": "Automation", "alias": item["alias"],
+                 "key": f"automation.{item['id']}",
+                 "entity_id": item["entity_id"]}
+    state = "on" if to == "on" else "off"
+    edit = {"id": item["id"], "path": path, "do": "hold", "entity": sensor,
+            "to": to, "seconds": seconds}
+    compare = (f" {join_names([house.label(o) for o in others], limit=2)}, "
+               f"in the same room, saw nobody during {quiet} of them."
+               if others else
+               " No other sensor in that room to check it against.")
+    return {
+        "text": f"Automation '{item['alias']}' answers {name} flickering",
+        "headline": f"{name} flickers, and {lights} follows it",
+        "detail": (f"In the logbook window {name} went {state} and back "
+                   f"within {FLICKER_S} seconds {len(stays)} times (the "
+                   f"longest {round(longest)} seconds), and the automation "
+                   f"moved {lights} after {len(answered)} of them."
+                   + compare),
+        "shown_detail": (f"{name} went {state} and straight back "
+                         f"{len(stays)} times in the last day, never for "
+                         f"more than {round(longest)} seconds, and "
+                         f"{purpose(house, said_item)} moved {lights} "
+                         f"after {len(answered)} of them." + compare),
+        "fix": (f"Make it wait until {name} has been {state} for "
+                f"{seconds} seconds before it acts. Every flicker was "
+                "shorter than that, so it stops answering them; a longer "
+                f"stay still works, {seconds} seconds later."),
+        "fix_label": f"Wait {seconds} seconds",
+        "step_edit": edit,
+        "severity": "warning",
+        "fixable": True,
+        "entity_id": item["entity_id"],
+        "evidence": (evidence_for([sensor], f"flickered {len(stays)} times")
+                     + evidence_for(moved, "moved by the automation")),
+        "touches": [sensor, *moved][:12],
+    }
+
+
 CHECKS = [
+    {"id": "auto.flicker", "area": "automations",
+     "title": "Automations answering a flickering sensor",
+     "needs": ("states", "registry", "automations", "actions"),
+     "run": flicker},
+    {"id": "auto.wrong_integration", "area": "automations",
+     "title": "Automations sending an integration's action to another's device",
+     "needs": ("registry", "automations"), "run": wrong_integration},
     {"id": "auto.dead_ref", "area": "automations", "title": "Automations naming missing entities",
      "needs": ("states", "registry", "automations"), "run": dead_ref},
     {"id": "auto.trigger_unavailable", "area": "automations",
