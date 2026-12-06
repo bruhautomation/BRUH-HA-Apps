@@ -1,5 +1,18 @@
 # Changelog
 
+## 0.2.9
+
+### Changed
+
+- The update notice in Repairs restarts Home Assistant when you press it, and comes back for each new update even after an earlier one was ignored (1637).
+
+### Fixed
+
+- While an appliance is offline, the next-cook text says it cannot start until it is back online instead of offering presets to start (1635).
+- An offline appliance shows why on its own entities: the Error sensor reads offline, and it and the Problem sensor carry the cause and what to check (plugged in, on Wi-Fi). Problem itself still turns on only for contact lost during a cook (1636).
+- The offline explanation says the appliance is not answering, with no clock time and without blaming a restart; the offline-since, last-contact and as-of times are in the house's time zone, and how long it has been offline is worked out when it is asked (1638).
+- A cook left open when contact goes makes the target temperature and cook time unavailable, and an error report no longer counts as the cook having ended.
+
 ## 0.2.8
 
 ### Fixed
