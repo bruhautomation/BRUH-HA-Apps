@@ -9,6 +9,8 @@ import type {
 } from '@/lib/database.types';
 import { computeCoverage, getSprayRecordsForCrop } from '@/lib/protection';
 import { needsCoverageNow, sprayMissing } from '@/lib/coverage-season';
+import { stageIndex, stageLabel } from '@/lib/stage-color';
+import { isAnnualCrop } from '@/lib/crop-catalog';
 
 /** Where a crop is in its season, as every spray screen words it. */
 export type SeasonState = 'needs' | 'covered' | 'growing' | 'dormant' | 'finished';
@@ -20,6 +22,30 @@ export const SEASON_LABEL: Record<SeasonState, string> = {
   dormant: 'Dormant',
   finished: 'Finished',
 };
+
+/** The furthest-along stage of a crop's varieties, or null with none. */
+export function topStage(stages: PhenologicalStage[]): PhenologicalStage | null {
+  return stages.length ? stages.reduce((a, b) => (stageIndex(b) > stageIndex(a) ? b : a)) : null;
+}
+
+/**
+ * The word a crop's status is shown with: its furthest-along stage
+ * ("Dormant", "Fruit Set"), or "Finished for the year" for an annual at rest
+ * (nothing comes back). The Crops list and the Tank crop picker both call
+ * this, so one crop cannot be "Finished for the year" on one and "Dormant" on
+ * the other. `stages` are the crop's variety stages (`cropStages`).
+ */
+export function cropStatusWord(input: {
+  name: string;
+  groupName: string | null;
+  stages: PhenologicalStage[];
+}): string | null {
+  const top = topStage(input.stages);
+  if (top == null) return null;
+  const resting = !needsCoverageNow(input.stages.map((stage) => ({ stage })));
+  if (resting && isAnnualCrop(input.name, input.groupName)) return 'Finished for the year';
+  return stageLabel(top);
+}
 
 /**
  * The season state of one crop, by the rule Today uses to ask for a spray
