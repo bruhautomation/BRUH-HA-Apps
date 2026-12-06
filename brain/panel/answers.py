@@ -94,8 +94,6 @@ SITUATIONS = (
     # A question whose step is something a person goes and does or looks at
     # (`asks_for_hands`): answered with Done, never Yes or No (#1421).
     "person_check",
-    # An add-on stopped or crashed (#1688): Start now, or Leave stopped.
-    "addon",
 )
 
 # How a question the Resident filed is answered (`resident.CASE_SCHEMA`'s
@@ -132,8 +130,6 @@ CHECK_SITUATIONS = {
     # would rename forty entities one tool call at a time.
     "reg.hardware_name": "tidy",
     "reg.no_area": "tidy",
-    "sys.addon_down": "addon",
-    "addon.needed_stopped": "addon",
 }
 # The house book files its gap questions under this source; their answer is
 # typed, never a bare Yes.
@@ -602,21 +598,6 @@ def answers(case: dict) -> list[dict]:
             "brAIn wanted you to know, not something to fix.",
             route=f"/api/case/{cid}/do", request="ack", primary=True,
             done="Got it")]
-
-    if sit == "addon":
-        # One add-on per row (#1688). Leave stopped is the Ignore: the row's
-        # text is the add-on's, shared by the row about what needs it, so
-        # one answer settles both.
-        return [
-            _answer("start", "Start now", "Start the add-on now through the "
-                    "Supervisor. Nothing else changes.",
-                    route=f"/api/finding/{key}/start_addon", primary=True,
-                    done="Starting it"),
-            _wrong(cid, label="Leave stopped",
-                   prefill="I stopped it on purpose.",
-                   hint="It stays stopped, and brAIn stops raising it and "
-                        "the integration that needs it."),
-            _snooze(cid)]
 
     if sit == "change":
         out = [_answer(

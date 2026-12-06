@@ -28,7 +28,6 @@ BRUH-HA-Apps/
 │   │   ├── actions.py           # The action miner: who or what changed something
 │   │   ├── baselines.py         # What is normal here, per entity per hour of the week
 │   │   ├── weekly.py            # The week's report: gathered and capped before a model runs
-│   │   ├── usage_pressure.py    # What the usage limit cost per day, and which check rows wait while the window is nearly spent
 │   │   ├── synthesis.py         # The week's one thing, chosen across the week, the rank kept beside it
 │   │   ├── deep_review.py       # A press that reads the whole house and files nothing
 │   │   ├── energy.py            # What the house used, from HA's own energy sources

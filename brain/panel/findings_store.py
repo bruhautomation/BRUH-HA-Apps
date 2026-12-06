@@ -3264,17 +3264,6 @@ _INTERVAL_RES = (
     re.compile(_NUMBER + r"[\s-]*" + _UNIT + r"[\s-]+(?:service\s+)?interval\b",
                re.I),
 )
-# An interval said as a word ("an annual service", "serviced yearly"), in
-# days, and the time units in days, so an overdue figure in days is
-# measured against an interval in months (#1655).
-_INTERVAL_WORD_RE = re.compile(
-    r"\b(annual(?:ly)?|yearly|every year|once a year|quarterly|monthly|"
-    r"every month|weekly|every week)\b", re.I)
-_INTERVAL_WORD_DAYS = {"annual": 365, "annually": 365, "yearly": 365,
-                       "every year": 365, "once a year": 365,
-                       "quarterly": 91, "monthly": 30, "every month": 30,
-                       "weekly": 7, "every week": 7}
-_DAYS_IN = {"d": 1, "w": 7, "mo": 30}
 _UNIT_KEY = {"mile": "mi", "miles": "mi", "mi": "mi", "km": "km",
              "kilometer": "km", "kilometers": "km", "kilometre": "km",
              "kilometres": "km", "day": "d", "days": "d", "week": "w",
@@ -3285,8 +3274,7 @@ _UNIT_KEY = {"mile": "mi", "miles": "mi", "mi": "mi", "km": "km",
 REMINDER_ASK = "Is the reminder's setting right?"
 REMINDER_FIX = ("If the reminder's interval or its last-done date is wrong, "
                 "correct it where the reminder is set up, and brAIn will "
-                "read the new figure. To have brAIn ignore this reminder, "
-                "answer Doesn't apply; it is not reported again.")
+                "read the new figure.")
 
 
 def _figure(text: str) -> float:
@@ -3442,37 +3430,14 @@ def misread_reminder(row: dict) -> dict | None:
                             interval, whose)
     unit = _UNIT_KEY.get(late.group(2).lower(), "")
     figure = _figure(late.group(1))
-    stated = False
     for pattern in _INTERVAL_RES:
         for m in pattern.finditer(words):
-            said_unit = _UNIT_KEY.get(m.group(2).lower(), "")
-            if not unit or not said_unit:
+            if _UNIT_KEY.get(m.group(2).lower(), "") != unit or not unit:
                 continue
-            interval = _figure(m.group(1))
-            stated = True
-            if said_unit != unit:
-                # Days overdue on an interval in months: one clock, in the
-                # overdue figure's unit. Distances never meet times.
-                if unit not in _DAYS_IN or said_unit not in _DAYS_IN:
-                    continue
-                interval = interval * _DAYS_IN[said_unit] / _DAYS_IN[unit]
-            asked = _never_reset(row, head, figure, unit, interval,
+            asked = _never_reset(row, head, figure, unit, _figure(m.group(1)),
                                  "as stated")
             if asked:
                 return asked
-    if unit in _DAYS_IN:
-        for m in _INTERVAL_WORD_RE.finditer(words):
-            days = _INTERVAL_WORD_DAYS.get(m.group(1).lower())
-            if days:
-                stated = True
-                asked = _never_reset(row, head, figure, unit,
-                                     days / _DAYS_IN[unit], "as stated")
-                if asked:
-                    return asked
-    if stated:
-        # An interval was said, and the figure is within twice it: a real
-        # overdue reminder, not a setting to ask about.
-        return None
     return _never_reset(row, head, figure, unit, None, "") if unit else None
 
 
@@ -3556,11 +3521,7 @@ def _reminders_answered_wrong(items: list[dict] | None = None) -> set[str]:
     on, or a "don't remind me" holding, a row about a reminder's counter
     that stated it overdue (`_answered_reminder`, 1583). Never a safety
     device."""
-    # "Doesn't apply" on the reminder question is the household saying to
-    # ignore that reminder (`REMINDER_FIX`), so it holds like a Wrong.
-    answered = [e for e in _load_settled() if e.get("kind") == "ignored"
-                or (e.get("kind") == "not_applicable" and str(
-                    e.get("text") or "").rstrip().endswith(REMINDER_ASK))]
+    answered = [e for e in _load_settled() if e.get("kind") == "ignored"]
     held = [f for f in items or () if _held_by_answer(f)]
     out = set()
     for e in answered + held:

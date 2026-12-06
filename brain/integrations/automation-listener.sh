@@ -571,39 +571,15 @@ AUTH_REMEDY="Open brAIn from the sidebar and press ⚙ → Claude account → Si
 # `task_tool_flags`' reason. A panel that cannot be read lets the run go:
 # the gate is a budget, not a safety scope, and "I could not read the
 # settings" must not silently stop every scheduled report a house has.
-#
-# The account's usage-limit pause comes first and holds every task nobody
-# is waiting on (#1309): an automation's brain.run_task / brain.ask or an
-# AI Task (`unattended` on the task), as well as a scheduled one. With
-# `pause` as its argument only that is asked — the switch and the budget
-# are for the add-on's own timers, and an automation the owner wrote runs
-# whatever they are set to; the account refusing it is another matter.
 task_gate() {
     local panel_dir="${BRAIN_PANEL_DIR:-/opt/panel}"
-    BRAIN_PANEL_DIR="$panel_dir" BRAIN_GATE_ONLY="${1:-}" python3 -P - <<'PYGATE' 2>/dev/null || true
+    BRAIN_PANEL_DIR="$panel_dir" python3 -P - <<'PYGATE' 2>/dev/null || true
 import os
 import sys
 sys.path.insert(0, os.environ.get("BRAIN_PANEL_DIR", "/opt/panel"))
 try:
-    import usage_store
-except Exception:
-    raise SystemExit(0)
-try:
-    held = usage_store.pause_state()
-except Exception:
-    held = None
-if held:
-    when = held.get("resume_at") or ""
-    print("rate_limited")
-    print("Claude's usage limit was reached, so brAIn is paused until "
-          + (when or "the account's limit resets")
-          + " and this task was not started. Asking from brAIn's panel or "
-          "by voice still tries.")
-    raise SystemExit(0)
-if os.environ.get("BRAIN_GATE_ONLY") == "pause":
-    raise SystemExit(0)
-try:
     import settings_store
+    import usage_store
     settings = settings_store.load()
 except Exception:
     raise SystemExit(0)
@@ -917,7 +893,7 @@ process_task() {
     mv "$task_file" "$work_file" 2>/dev/null || return 0
 
     local task_id prompt notify notify_entity task_ts task_timeout task_model
-    local task_tools task_schema task_memory task_scheduled task_effort task_unattended
+    local task_tools task_schema task_memory task_scheduled task_effort
 
     task_id=$(jq -r '.id // empty' "$work_file" 2>/dev/null)
     prompt=$(jq -r '.prompt // empty' "$work_file" 2>/dev/null)
@@ -943,9 +919,6 @@ process_task() {
     # carry them — BRight's, every older one — runs exactly as before.
     task_memory=$(jq -r 'if .memory == true then "true" else "" end' "$work_file" 2>/dev/null)
     task_scheduled=$(jq -r 'if .scheduled == true then "true" else "" end' "$work_file" 2>/dev/null)
-    # Nobody is waiting on this answer (an automation's call, an AI Task):
-    # held to the usage-limit pause like a scheduled one (see task_gate).
-    task_unattended=$(jq -r 'if .unattended == true then "true" else "" end' "$work_file" 2>/dev/null)
     task_cameras=$(jq -r 'if .cameras == true then "true" else "" end' "$work_file" 2>/dev/null)
     local task_images task_input_file=""
     task_images=$(jq -c 'if (.images | type) == "array" and (.images | length) > 0 then .images else empty end' "$work_file" 2>/dev/null)
@@ -1160,16 +1133,12 @@ process_task() {
     # spends anything. A skip is a failure to the caller — the insight
     # sensor shows the sentence rather than a report — and is NOT a fault:
     # nothing ran, so nothing is journaled, which is a refusal doing its job.
-    if [ "$task_scheduled" = "true" ] || [ "$task_unattended" = "true" ]; then
+    if [ "$task_scheduled" = "true" ]; then
         local gate_out gate_code
-        if [ "$task_scheduled" = "true" ]; then
-            gate_out=$(task_gate)
-        else
-            gate_out=$(task_gate pause)
-        fi
+        gate_out=$(task_gate)
         if [ -n "$gate_out" ]; then
             gate_code=$(printf '%s\n' "$gate_out" | sed -n '1p')
-            bashio::log.info "Unattended task [$task_id] skipped: ${gate_code}"
+            bashio::log.info "Scheduled task [$task_id] skipped: ${gate_code}"
             write_task_result "$task_id" "$(printf '%s\n' "$gate_out" | sed -n '2,$p')" "" "$gate_code"
             return
         fi
