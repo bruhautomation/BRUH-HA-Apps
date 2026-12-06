@@ -6012,6 +6012,27 @@ def _voice_choice_pass() -> int:
         return 0
 
 
+def _disagreement_pass() -> int:
+    """A line of brAIn's instruction overrides or its persona that disagrees
+    with what the household chose (its name, its voice, a house rule's cap):
+    ONE finding naming each file and line (`self_care.disagreement_row`),
+    with the typed edit where there is one. Held while a question about
+    brAIn's own files is already open, so the same line is never asked
+    twice. Never raises; how many were filed."""
+    try:
+        if any(r.get("source") == self_care.SOURCE and r.get("status") in (
+                "open", "held", "triaging", "needs_you")
+               for r in findings_store.list_all()):
+            return 0
+        row = self_care.disagreement_row(self_care.disagreements(
+            house_rules.load().get("rules") or []))
+        return 1 if row and findings_store.add_case(row) else 0
+    except Exception as exc:  # noqa: BLE001
+        log.debug("could not compare brAIn's files with the house's "
+                  "choices: %s", exc)
+        return 0
+
+
 def _voice_mismatch_closed() -> int:
     """Close the rows about brAIn's voice once nothing disagrees with the
     stored one: the voice is stored and no line of brAIn's own files names
@@ -18887,6 +18908,9 @@ async def _checks_loop() -> None:
                 # brAIn's stored voice is another (1534): free, the same
                 # stamp.
                 await asyncio.to_thread(_voice_choice_pass)
+                # And what the household chose against brAIn's own files
+                # (#1679): one finding, never a write of its own.
+                await asyncio.to_thread(_disagreement_pass)
             # The development loop, when somebody switched it on: it decides
             # for itself whether an hour has passed (`_devloop_tick`).
             await _devloop_tick()
