@@ -168,8 +168,9 @@ SYSTEM = prompt_kit.assemble(
   reason "The garage is not heated".
 - "Ignore it, that probe is broken" → entity, permanent, device_state
   broken, state_quote "that probe is broken", reason "".
-- "Knob 1 is not in use any more" → entity, permanent, device_state
-  retired, state_quote "Knob 1 is not in use", reason "".""",
+- "The spare remote is not in use any more" → entity, permanent,
+  device_state retired, state_quote "The spare remote is not in use",
+  reason "".""",
     rules="""\
 - Scope, widest last: entity_check (this rule, this device — the
   default), entity (every rule about this device), check_area (this rule,

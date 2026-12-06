@@ -738,7 +738,10 @@ def answers(case: dict) -> list[dict]:
         return _problem_row(case, _done(key, primary=True))
     if (sit not in HANDS and sit != "fix_failed" and case.get("fixable")
             and not plan_refused(plan)):
-        lead = _plan(key, primary=True, fix=case.get("fix"))
+        # The button names the change where the check worked one out
+        # ("Remove the step", #1640); otherwise Go ahead.
+        lead = _plan(key, primary=True, fix=case.get("fix"),
+                     label=str(case.get("fix_label") or "") or GO_AHEAD)
     else:
         lead = _todo(cid, primary=True)
     return _problem_row(case, lead, prefill=PREFILL.get(sit, ""))
@@ -1023,8 +1026,13 @@ def group(case: dict, urgent: bool = False) -> str:
     return "problems"
 
 
+# `importance.RANK`, spelled here because this module imports no other.
+IMPORTANCE_RANK = {"security": 0, "safety": 1, "feature": 2, "cosmetic": 3}
+
+
 def feed_key(case: dict) -> tuple:
-    """The feed's sort key: group, then urgent, then how soon to act
+    """The feed's sort key: group, then urgent, then what it costs the
+    household (`importance`), then how soon to act
     (`act_tier`, #1327), then safety and security, then a change after the
     faults it ended, then severity worst first. `sorted` is stable, so
     cases equal on all of them keep the order they were handed in (newest
@@ -1035,6 +1043,8 @@ def feed_key(case: dict) -> tuple:
     act = case.get("act") or act_tier(case)
     return (GROUPS.index(g) if g in GROUPS else len(GROUPS),
             0 if case.get("urgent") else 1,
+            # What it costs the household (`importance`, #1691).
+            IMPORTANCE_RANK.get(str(case.get("importance") or ""), 2),
             ACT_TIERS.index(act) if act in ACT_TIERS else 1,
             0 if is_security(case) else 1,
             1 if is_change else 0,

@@ -77,9 +77,12 @@ from pathlib import Path
 
 import answers
 import atomic_write
+import finding_words
 import house_words
+import importance
 import numfmt
 import personality
+import step_edit
 import textclip
 import triage
 
@@ -198,6 +201,10 @@ MAX_TECHNICAL_CHARS = 200
 # on a row that carries none, `_case_fields`' rule, so a row filed before it
 # existed is the dict it always was.
 MAX_TODO_TEXT = 200
+# A check's button for the edit it offers ("Remove the step"), and the
+# entities an automation's row says it touches (`importance`).
+MAX_FIX_LABEL = 32
+MAX_TOUCHES = 12
 # A case's conversation (Morph's reply line): the person's words and brAIn's
 # answers, newest last. Capped in turns and in each turn's length, because
 # the row is rewritten on every store write and a thread is a few lines on
@@ -1130,6 +1137,23 @@ def shown_words(entry: dict) -> dict:
                 for token in house_words.lint(said):
                     if token not in technical:
                         technical.append(token)
+    # The lint (`finding_words.log_words`): the writers' own log phrases
+    # and a whole quoted alias said in household words, on every row a
+    # check or a model wrote (#1640, #1670); the stored key is untouched.
+    if checked or model:
+        for key in ("text", "claim", "detail"):
+            said = out.get(key, entry.get(key))
+            plain = finding_words.household(said)
+            if plain != said and plain:
+                out[key] = plain
+    # An app's menu path only a model wrote is a guess at a screen nothing
+    # here has read (#1661): said generically.
+    if model:
+        for key in ("detail", "fix"):
+            said = out.get(key, entry.get(key))
+            plain = finding_words.without_menu_paths(said)
+            if plain != said and plain:
+                out[key] = plain
     # One date and clock style on every row whoever wrote it (#1332,
     # #1589): an ISO date in a sentence is said "22 Nov", a clock time in
     # the house's clock. The stored words, the key, are untouched.
@@ -1153,6 +1177,25 @@ def shown(entry: dict) -> dict:
     entry = entry if isinstance(entry, dict) else {}
     out = {**entry, **shown_words(entry)}
     out["fix"] = shown_fix(out)
+    # A card that says brAIn can fix it carries the change it would make
+    # (#1686): with no step left to show, it is not offered as fixable.
+    if not str(out["fix"] or "").strip():
+        if out.get("fixable", True) is not False:
+            out["fixable"] = False
+        # And an open problem never leaves "what to do" blank (#1683): when
+        # nothing is to be done, it says so and which choices there are.
+        if (out.get("status") in ("open", "needs_you", "triaging")
+                and str(out.get("kind") or "problem") == "problem"
+                and out.get("source") not in PLAIN_EXEMPT):
+            cls = importance.class_of(out)
+            if str(out.get("severity") or "") == "critical" \
+                    or cls in ("security", "safety"):
+                out["fix"] = NO_STEP_AT_STAKE.format(
+                    what="the house's safety" if cls == "safety" else
+                    "who can get in" if cls == "security" else
+                    "something urgent")
+            else:
+                out["fix"] = NO_STEP
     return out
 
 
@@ -1214,6 +1257,15 @@ def shown_look(record: dict, entry: dict) -> dict:
     # says nothing the card does not (#448).
     if _names_itself(record["reason"], entry):
         return {**record, "reason": ""}
+    # A conclusion that only says the card again in other words — most of
+    # its words the card's own, and no figure, time or state the card does
+    # not carry — concluded nothing (#1671): decided by overlap, never by
+    # which words it used.
+    if finding_words.paraphrases(
+            record["reason"], entry.get("headline"), entry.get("text"),
+            entry.get("claim"), entry.get("shown_detail"),
+            entry.get("detail")):
+        return {**record, "reason": ""}
     if quotes_other_counts(record["reason"], entry.get("detail")):
         # The check refreshed the row's numbers after the look wrote its
         # reason (`refresh_details`): "49 drops" beside a detail saying 36
@@ -1240,6 +1292,20 @@ def shown_look(record: dict, entry: dict) -> dict:
 _HOUSE_BOOK_OLD_FIX = "Answer it here and the house book will say so."
 _HOUSE_BOOK_FIX = ("Your answer goes into the house book: the plain-language "
                    "guide brAIn writes for anyone looking after this house.")
+
+
+# What an open problem says under "what to do" when no step is left to show:
+# that nothing needs doing, why, and the choices the card offers.
+NO_STEP = ("Nothing needs doing now: brAIn found no step that would change "
+           "it, and it keeps watching. Dismiss it, or ask brAIn to change or "
+           "turn off what causes it.")
+# …and on a critical row, or one about security or safety (`importance`),
+# never "nothing needs doing": what brAIn could not work out, and the two
+# ways forward.
+NO_STEP_AT_STAKE = ("brAIn could not work out a step from what it read, and "
+                    "this is about {what}, so it is not left as nothing to "
+                    "do: ask brAIn in the chat to look into it, or add it to "
+                    "To Do to check it yourself.")
 
 
 # A step that was only a developer's (a path, a tool, an id) and has no To
@@ -1295,6 +1361,10 @@ def shown_fix(entry: dict) -> str:
     if entry.get("source") == "house_book" and fix == _HOUSE_BOOK_OLD_FIX:
         return _HOUSE_BOOK_FIX
     if not check:
+        return fix
+    # A change brAIn can make is not an errand the look answered: it is the
+    # card's one step, and its Fix press says it (#1683, #1686).
+    if entry.get("fixable", True) is not False and entry.get("step_edit"):
         return fix
     look = shown_look(_clean_triage(entry.get("triage")), entry)
     if isinstance(look, dict) and str(look.get("reason") or "").strip():
@@ -1940,6 +2010,20 @@ def _case_fields(entry: dict) -> dict:
     line = clean_todo_line(entry.get("todo_line"))
     if line:
         out["todo_line"] = line
+    # A check's own edit for the step its row is about (`step_edit`), the
+    # words its button says, and what an automation's row touches (read
+    # for its consequence class, `importance`). A check's only: a model's
+    # row offers a change through a plan run, never one it wrote itself.
+    if str(entry.get("source") or "").startswith("check:"):
+        edit = step_edit.clean(entry.get("step_edit"))
+        if edit:
+            out["step_edit"] = edit
+            label = " ".join(str(entry.get("fix_label") or "").split())
+            if label:
+                out["fix_label"] = textclip.clip(label, MAX_FIX_LABEL)
+        touched = clean_items(entry.get("touches"))
+        if touched:
+            out["touches"] = touched[:MAX_TOUCHES]
     return out
 
 
@@ -5800,9 +5884,25 @@ def refresh_details(objs: list[dict]) -> int:
         # (`checks.network.todo_words`): a chore filed from this row names
         # what is still quiet, not what was quiet when it was first filed.
         if not cur.get("fix_by") and str(cur.get("source") or "").startswith("check:"):
-            for key in ("todo_text", "todo_line", "headline", "shown_detail"):
+            for key in ("todo_text", "todo_line", "headline", "shown_detail",
+                        "touches"):
                 if entry.get(key) and cur.get(key) != entry[key]:
                     cur[key] = entry[key]
+                    changed += 1
+            # And whether brAIn can make the change, with the edit and its
+            # button: a rule that now knows the edit (or no longer does)
+            # says so on the rows it already filed (#1686). Never under a
+            # plan somebody is looking at.
+            if not cur.get("plan"):
+                for key in ("step_edit", "fix_label"):
+                    if entry.get(key) and cur.get(key) != entry[key]:
+                        cur[key] = entry[key]
+                        changed += 1
+                    elif not entry.get(key) and cur.get(key):
+                        cur.pop(key, None)
+                        changed += 1
+                if bool(cur.get("fixable", True)) != bool(entry["fixable"]):
+                    cur["fixable"] = entry["fixable"]
                     changed += 1
     if changed:
         _write(items)

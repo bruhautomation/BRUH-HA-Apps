@@ -204,7 +204,7 @@ CITE_CHARS = 160
 
 def _cite_owner(house: House, found: list) -> list:
     """The rows of one check, each about a thing the owner already
-    explained (#1675: "it's inside the pump box", said with a Wrong on
+    explained (#1675: "it sits inside a cabinet", said with a Wrong on
     another report about it) saying so in their detail: what they told
     brAIn, quoted, so the card is read beside it rather than as if nothing
     had been said. Read off structure (`House.owner_explained`: a rule or a

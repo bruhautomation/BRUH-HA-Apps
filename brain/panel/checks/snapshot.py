@@ -1105,6 +1105,15 @@ async def collect(now: float | None = None) -> dict:
     except Exception as exc:  # noqa: BLE001
         log.debug("could not read the explained automation errors: %s", exc)
 
+    # When the account's usage limit refused brAIn's runs (`journal.
+    # refusals`): a brAIn automation failing then is the limit, already a
+    # fault, and `auto.trace_error` does not file it again (#1669).
+    try:
+        import journal  # noqa: PLC0415
+        snap["limit_refusals"] = journal.refusals(now=now)
+    except Exception as exc:  # noqa: BLE001
+        log.debug("could not read the usage-limit refusals: %s", exc)
+
     # What each entity IS (`world_model`): the readings whose fingerprint
     # still matches the registry this pass fetched. Read, never built —
     # the nightly pass reads the house and a checks pass picks up what it
