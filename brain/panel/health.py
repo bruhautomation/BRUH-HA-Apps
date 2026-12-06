@@ -427,6 +427,21 @@ def resting(diag: dict, now: float | None = None) -> str:
               "themselves")
 
 
+def deferred(diag: dict) -> str:
+    """The checks waiting for the next usage window, in a sentence, or ""
+    (`usage_pressure.order`): not a fault, said so nobody wonders why a
+    check went quiet while the account's usage was nearly spent."""
+    usage = diag.get("usage") if isinstance(diag.get("usage"), dict) else {}
+    names = [str(n) for n in usage.get("deferred_checks") or [] if n]
+    if not names:
+        return ""
+    return ("Waiting for the next usage window: " + ", ".join(names[:6])
+            + (f" and {len(names) - 6} more" if len(names) > 6 else "")
+            + ". These checks have no confirmed finding yet, so they wait "
+              "while Claude's usage is nearly spent; safety checks never "
+              "wait.")
+
+
 def _quiet_reason(diag: dict, options: dict) -> str:
     """The sentence for a verdict with nothing wrong, and it has to be true.
 
@@ -653,6 +668,7 @@ def verdict(diag: dict, options: dict | None = None,
         "fix": found[0]["fix"] if found else "",
         "problems": found,
         "resting": rest,
+        "deferred": deferred(diag),
         "checked_at": int(time.time() if now is None else now),
         # How long this answer is good for, published rather than agreed:
         # the integration reads it out of a file and has to know when to

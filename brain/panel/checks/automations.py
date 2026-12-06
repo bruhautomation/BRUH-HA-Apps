@@ -3194,6 +3194,10 @@ def _hold_allowed(house: House, config: dict, sensor: str) -> bool:
             return False
         if any(domain_of(s) in _SECURITY_DOMAINS for s in house.siblings(eid)):
             return False
+        # A light or fan that wraps a switch is judged as the switch: what
+        # the switch drives (a siren's relay, a pump) is not readable.
+        if str(reg.get("platform") or "") in step_edit.WRAPPER_PLATFORMS:
+            return False
     return True
 
 

@@ -197,7 +197,7 @@ def sight_command(server_dir: Optional[Path], cmd: str, *, wait: float = SIGHT_W
                 why = None
             raise CommandFailed("The server hit an error running the command"
                                 + (f": {str(why)[:200]}" if why else ".")) from exc
-        return None            # not run: an older plugin, a refused question
+        return None            # not run: an older plugin, a refused question, too many at once (503)
     except urllib.error.URLError:
         return None            # no connection, so nothing was sent
     except (OSError, ValueError) as exc:
