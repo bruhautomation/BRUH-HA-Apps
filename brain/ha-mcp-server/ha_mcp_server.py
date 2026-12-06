@@ -3960,7 +3960,17 @@ def minecraft_command(command):
     command = str(command or "").strip().lstrip("/")
     if not command:
         return {"error": "No command given."}
-    result = _addon_call("bruh_minecraft", "rcon_command", {"command": command})
+    # Waited for as long as a skin is: BRUH Minecraft waits up to 30 s for a
+    # plugin's late answer, longer than the WebSocket's default.
+    result = _addon_call("bruh_minecraft", "rcon_command", {"command": command},
+                         timeout=MC_SKIN_TIMEOUT)
+    if result.get("timed_out"):
+        # The command went out and no answer came back: it may well have
+        # run, so the outcome is unknown, never "it did not go".
+        return {"command": command, "done": None,
+                "error": ("The server did not say whether the command worked (no answer "
+                          f"within {MC_SKIN_TIMEOUT} s). It was sent: do not send it "
+                          "again; look in the game or ask the player.")}
     if result.get("error"):
         return result
     out = {"command": command, "server_reply": _reply(result)}
