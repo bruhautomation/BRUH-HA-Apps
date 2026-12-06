@@ -538,19 +538,34 @@ class Stock:
         return (max(1, round(self.across_in * dpi)),
                 max(1, round(self.feed_in * dpi)))
 
+    def size_text(self) -> str:
+        """The roll's two figures, the one way a size is written anywhere.
+
+        Every size the panel, the card and the roll sensor show comes from
+        here or from `size_words`, which uses it: `"` for inches, `×`
+        between, no trailing zeros. Writing it in three places gave
+        `1.0" × 2.0"` on one line and `2"` on the next, and a `″` on the
+        stock table. A continuous roll has no length, so it says so rather
+        than `× 0"`.
+        """
+        if self.continuous:
+            return f'{_inches(self.across_in)} wide, continuous'
+        return f'{_inches(self.across_in)} × {_inches(self.feed_in)}'
+
     def size_words(self) -> str:
         """The size as shown beside the name, and why, when the name gives
         another.
 
-        A roll somebody named `Removable 3/4" x 2"` and set to 1.0" × 2.0"
+        A roll somebody named `Removable 3/4" x 2"` and set to 1" × 2"
         showed both on one line with nothing to say which was right. They
-        are often both right: what is set is what the head prints across,
-        and a narrow label sits on a wider backing — so when the name's
-        label is narrower across and the same length, the line says that.
+        are often both right: what is set is the printable area, what the
+        head prints across, and a narrow label sits on a wider backing — so
+        when the name's label is narrower across and the same length, the
+        line names the label size and the size the roll is set to print.
         Any other disagreement is named as one. Words only: what prints is
         decided by `across_in` and `feed_in`, exactly as before.
         """
-        size = f'{self.across_in}" × {self.feed_in}"'
+        size = self.size_text()
         named = name_size(self.name)
         if named is None or self.continuous:
             return size
@@ -558,9 +573,10 @@ class Stock:
             return size
         small, big = sorted(named)
         if _same(big, self.feed_in) and small < self.across_in - TOLERANCE_IN:
-            return (f'{_inches(small)} × {_inches(big)} label '
-                    f'on a {self.across_in}" backing')
-        return f'{size}, not the {_inches(named[0])} × {_inches(named[1])} in its name'
+            return (f'{_inches(small)} × {_inches(big)} label on a '
+                    f'{_inches(self.across_in)} backing; set to print {size}')
+        return (f'Set to {size}, not the {_inches(named[0])} × '
+                f'{_inches(named[1])} in its name')
 
     def swapped(self) -> "Stock":
         """The same stock with its two dimensions exchanged.
@@ -615,7 +631,11 @@ class Stock:
         width, height = self.drawable_mm
         data["drawable_mm"] = [round(width, 2), round(height, 2)]
         data["label"] = self.size_words()
-        data["size"] = f'{self.across_in}" × {self.feed_in}"'
+        data["size"] = self.size_text()
+        # The two figures on their own, in the same notation, for the stock
+        # table's "across · along the roll" line.
+        data["across_text"] = _inches(self.across_in)
+        data["feed_text"] = _inches(self.feed_in) if not self.continuous else ""
         data["turn"] = self.natural_turn
         data["turn_set"] = self.turn is not None
         # What the wizard and the designer read: the dead band the printer
@@ -643,9 +663,11 @@ class Stock:
 
 # A size written into a roll's name: `3/4" x 2"`, `2.25" × 1.25"`,
 # `1-1/8 x 3-1/2 in`. Inch marks or "in" are required, so a part number or
-# a millimetre size is never read as inches.
+# a millimetre size is never read as inches. The marks are every way a
+# keyboard writes one: a phone's smart punctuation turns `"` into `”`, and a
+# name typed there was not read at all, so its size went unexplained.
 _AMOUNT = r"(\d+(?:\.\d+)?(?:[ -]\d+/\d+)?|\d+/\d+)"
-_MARK = r'(?:"|″|\'\'|\s?in(?:ch(?:es)?)?\b)'
+_MARK = r'(?:["″“”‟]|[\'’′]{2}|\s?in(?:ch(?:es)?)?\b)'
 NAME_SIZE = re.compile(_AMOUNT + r"\s*(" + _MARK + r")?\s*[x×X]\s*"
                        + _AMOUNT + r"\s*(" + _MARK + r")?")
 # Two sizes this close are one size: a catalog's 2.125 is a box's 2 1/8.

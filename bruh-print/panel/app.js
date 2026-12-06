@@ -2090,10 +2090,13 @@ function renderPrinter() {
      * nowhere on this screen — a roll somebody had given a 5mm border to
      * printed small labels floating in white with nothing on the panel
      * saying why. */
+    /* The figures come from the add-on's one size formatter, so this line
+     * writes an inch the way the bay and the card do. */
+    const across = stock.across_text || `${stock.across_in}"`;
+    const along = stock.feed_in ? `${stock.feed_text || `${stock.feed_in}"`} along the roll`
+      : 'continuous';
     head.append(el('span', 'dim',
-      `${stock.across_in}\u2033 across \u00b7 ${stock.feed_in || '\u2014'}`
-      + `${stock.feed_in ? '\u2033 along the roll' : ' (continuous)'}`
-      + ` \u00b7 ${stock.margin_mm}mm border`));
+      `${across} across \u00b7 ${along} \u00b7 ${stock.margin_mm}mm border`));
     /* A name that gives another size is answered here too (the bay's
      * picker already says it): what the two figures are. */
     if (stock.size && stock.label !== stock.size)
@@ -3468,21 +3471,7 @@ function historyThumb(entry) {
   });
   return image;
 }
-/* The part of the label's words the title does not already show. The title
- * is the label's first words cut at 80 characters, so two prints that begin
- * the same read as one row twice; repeating those same first words on a
- * second line, cut again, kept the one place they differ out of sight. What
- * is shown is what follows the title (a cut word's tail, the next text box),
- * and it wraps rather than being cut short. */
-function historyRest(words, ...shown) {
-  if (!words || shown.includes(words)) return '';
-  const head = shown.find((h) => h && words.startsWith(h));
-  if (!head) return words.length > 160 ? `${words.slice(0, 159)}\u2026` : words;
-  const rest = words.slice(head.length).replace(/^[\s\u00b7]+/, '');
-  if (!rest) return '';
-  return `\u2026 ${rest.length > 160 ? `${rest.slice(0, 159)}\u2026` : rest}`;
-}
-/* Every text box's words, for the picture's alt text. */
+/* Every text box's words, for the picture's alt text and the row's text. */
 const labelWords = (label) => ((label && label.elements) || [])
   .filter((e) => e.type === 'text')
   .map((e) => String((e.props || {}).text || '').split(/\s+/).join(' ').trim())
@@ -3502,15 +3491,23 @@ function renderHistory() {
     const count = group.reduce((n, e) => n + e.copies, 0);
     const row = el('div', 'hrow');
     const text = el('div', 'htext');
+    /* A row is told from its near-twin by its words, so they are shown
+     * whole. The stored title is the label's first words cut at a fixed
+     * length, and anything chosen by it (the title, or the rest after it
+     * cut again) made two prints that begin alike into identical rows; a
+     * template's name in place of the rest did the same to every print of
+     * one template. When the title came from the words, the row's heading
+     * IS the words, every text box, wrapping; a label named something else
+     * keeps its name and has its words under it. */
     const title = historyTitle(group);
-    text.append(el('span', 'what', title));
-    /* What the label was made from, when the title does not already say
-     * it (#1281): the template's name, or the words on it. */
     const words = labelWords(entry.label);
-    const from = entry.template && entry.template !== title
-      ? `${entry.template} template`
-      : historyRest(words, entry.title, title);
-    if (from) text.append(el('span', 'from', from));
+    const head = words && words.startsWith(title) ? words : title;
+    text.append(el('span', 'what', head));
+    if (words && head !== words && words !== entry.title)
+      text.append(el('span', 'from', words));
+    /* What the label was made from (#1281). */
+    if (entry.template && entry.template !== head)
+      text.append(el('span', 'from', `${entry.template} template`));
     const stock = stockById(entry.stock);
     const stockName = stock ? stock.name : entry.stock;
     const when = (e) => new Date(e.at * 1000).toLocaleString([],
