@@ -23,23 +23,11 @@
       "continue": {
         "button": "button.kitchen_oven_continue"
       },
-      "oven_mode": {
-        "select": "select.kitchen_oven_mode"
+      "target_temperature": {
+        "number": "number.kitchen_oven_target_temperature"
       },
-      "convection": {
-        "select": "select.kitchen_oven_convection"
-      },
-      "level": {
-        "select": "select.kitchen_oven_level"
-      },
-      "cooking": {
-        "binary_sensor": "binary_sensor.kitchen_oven_cooking"
-      },
-      "door": {
-        "binary_sensor": "binary_sensor.kitchen_oven_door"
-      },
-      "problem": {
-        "binary_sensor": "binary_sensor.kitchen_oven_problem"
+      "cook_time": {
+        "number": "number.kitchen_oven_cook_time"
       },
       "status": {
         "sensor": "sensor.kitchen_oven_status"
@@ -62,6 +50,24 @@
       "error": {
         "sensor": "sensor.kitchen_oven_error"
       },
+      "oven_mode": {
+        "select": "select.kitchen_oven_mode"
+      },
+      "convection": {
+        "select": "select.kitchen_oven_convection"
+      },
+      "level": {
+        "select": "select.kitchen_oven_level"
+      },
+      "cooking": {
+        "binary_sensor": "binary_sensor.kitchen_oven_cooking"
+      },
+      "door": {
+        "binary_sensor": "binary_sensor.kitchen_oven_door"
+      },
+      "problem": {
+        "binary_sensor": "binary_sensor.kitchen_oven_problem"
+      },
       "cook": {
         "switch": "switch.kitchen_oven_cook"
       },
@@ -73,12 +79,6 @@
       },
       "frozen": {
         "switch": "switch.kitchen_oven_frozen_food"
-      },
-      "target_temperature": {
-        "number": "number.kitchen_oven_target_temperature"
-      },
-      "cook_time": {
-        "number": "number.kitchen_oven_cook_time"
       }
     }
   },
@@ -285,7 +285,8 @@
           "power_loss",
           "stuck_motor",
           "tipped_over",
-          "water_leakage"
+          "water_leakage",
+          "offline"
         ],
         "device_class": "enum",
         "friendly_name": "Kitchen Oven Error"
@@ -319,15 +320,15 @@
           "error",
           "updating"
         ],
-        "device_class": "enum",
-        "friendly_name": "Kitchen Oven Status",
-        "last_contact": "2026-10-25T18:00:00+00:00",
+        "last_contact": "2026-10-25T11:00:00-07:00",
         "last_cook": {
           "started_at": "2026-10-25T18:00:00+00:00",
           "target_temperature": 350.0,
           "temperature_unit": "°F",
           "settings_from": "started on the appliance or in the app"
-        }
+        },
+        "device_class": "enum",
+        "friendly_name": "Kitchen Oven Status"
       },
       "last_changed": "2026-10-25T18:00:00+00:00",
       "last_updated": "2026-10-25T18:00:00+00:00"

@@ -121,6 +121,7 @@
         "name": "Errore",
         "state": {
           "none": "Nessuno",
+          "offline": "Offline",
           "other": "Altro",
           "button_pressed": "Interrotto con il pulsante",
           "low_water_level": "Livello dell'acqua basso",
@@ -389,7 +390,14 @@
     },
     "restart_required": {
       "title": "Riavvia Home Assistant per completare l'aggiornamento di BRUH Cooking",
-      "description": "BRUH Cooking {version} è installato, ma Home Assistant esegue ancora {loaded}, la versione caricata all'ultimo avvio, quindi le correzioni dell'aggiornamento non sono ancora attive. Riavvia Home Assistant (Impostazioni > Sistema > Riavvia) per caricarla. Questo avviso scompare dopo il riavvio."
+      "fix_flow": {
+        "step": {
+          "confirm": {
+            "title": "Riavviare Home Assistant?",
+            "description": "BRUH Cooking {version} è installato, ma Home Assistant esegue ancora {loaded}, la versione caricata all'ultimo avvio, quindi le correzioni dell'aggiornamento non sono ancora attive. Riavvia Home Assistant (Impostazioni > Sistema > Riavvia) per caricarla. Questo avviso scompare dopo il riavvio.\n\nInvia per riavviarlo ora: automazioni e connessioni si fermano per un momento."
+          }
+        }
+      }
     }
   },
   "exceptions": {

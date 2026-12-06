@@ -121,6 +121,7 @@
         "name": "Error",
         "state": {
           "none": "Ninguno",
+          "offline": "Sin conexión",
           "other": "Otro",
           "button_pressed": "Detenido con el botón",
           "low_water_level": "Nivel de agua bajo",
@@ -389,7 +390,14 @@
     },
     "restart_required": {
       "title": "Reinicia Home Assistant para terminar de actualizar BRUH Cooking",
-      "description": "BRUH Cooking {version} está instalado, pero Home Assistant sigue ejecutando {loaded}, la versión que cargó al iniciarse por última vez, así que las correcciones de la actualización aún no funcionan. Reinicia Home Assistant (Ajustes > Sistema > Reiniciar) para cargarla. Este aviso desaparece tras el reinicio."
+      "fix_flow": {
+        "step": {
+          "confirm": {
+            "title": "¿Reiniciar Home Assistant?",
+            "description": "BRUH Cooking {version} está instalado, pero Home Assistant sigue ejecutando {loaded}, la versión que cargó al iniciarse por última vez, así que las correcciones de la actualización aún no funcionan. Reinicia Home Assistant (Ajustes > Sistema > Reiniciar) para cargarla. Este aviso desaparece tras el reinicio.\n\nEnvía para reiniciarlo ahora: las automatizaciones y las conexiones se detienen un momento."
+          }
+        }
+      }
     }
   },
   "exceptions": {
