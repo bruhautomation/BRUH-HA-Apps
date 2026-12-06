@@ -3960,12 +3960,7 @@ def minecraft_command(command):
     command = str(command or "").strip().lstrip("/")
     if not command:
         return {"error": "No command given."}
-    # A plugin's answer can come seconds after the command (the add-on waits
-    # up to 30 s for SkinsRestorer's, its integration 45 s), and the
-    # integration bounds every other command itself: the WebSocket's 15 s
-    # cut such an answer off as a timeout.
-    result = _addon_call("bruh_minecraft", "rcon_command", {"command": command},
-                         timeout=MC_SKIN_TIMEOUT)
+    result = _addon_call("bruh_minecraft", "rcon_command", {"command": command})
     if result.get("error"):
         return result
     out = {"command": command, "server_reply": _reply(result)}
