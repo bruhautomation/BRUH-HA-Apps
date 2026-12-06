@@ -26,6 +26,21 @@
       "cook_time": {
         "number": "number.countertop_cook_time"
       },
+      "cook": {
+        "switch": "switch.countertop_cook"
+      },
+      "auto_start_timer": {
+        "switch": "switch.countertop_start_timer_automatically"
+      },
+      "cooking": {
+        "binary_sensor": "binary_sensor.countertop_cooking"
+      },
+      "problem": {
+        "binary_sensor": "binary_sensor.countertop_problem"
+      },
+      "continue": {
+        "button": "button.countertop_continue"
+      },
       "status": {
         "sensor": "sensor.countertop_status"
       },
@@ -43,21 +58,6 @@
       },
       "error": {
         "sensor": "sensor.countertop_error"
-      },
-      "continue": {
-        "button": "button.countertop_continue"
-      },
-      "cooking": {
-        "binary_sensor": "binary_sensor.countertop_cooking"
-      },
-      "problem": {
-        "binary_sensor": "binary_sensor.countertop_problem"
-      },
-      "cook": {
-        "switch": "switch.countertop_cook"
-      },
-      "auto_start_timer": {
-        "switch": "switch.countertop_start_timer_automatically"
       }
     }
   },
@@ -165,8 +165,7 @@
           "power_loss",
           "stuck_motor",
           "tipped_over",
-          "water_leakage",
-          "offline"
+          "water_leakage"
         ],
         "device_class": "enum",
         "friendly_name": "Countertop Error"
@@ -200,10 +199,10 @@
           "error",
           "updating"
         ],
-        "last_contact": "2026-10-25T11:00:00-07:00",
-        "last_cook": "no cook yet",
         "device_class": "enum",
-        "friendly_name": "Countertop Status"
+        "friendly_name": "Countertop Status",
+        "last_contact": "2026-10-25T18:00:00+00:00",
+        "last_cook": "no cook yet"
       },
       "last_changed": "2026-10-25T18:00:00+00:00",
       "last_updated": "2026-10-25T18:00:00+00:00"

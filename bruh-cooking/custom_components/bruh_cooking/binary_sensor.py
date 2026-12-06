@@ -85,14 +85,18 @@ class BrevilleBinarySensor(BrevilleEntity, BinarySensorEntity):
         key = self.entity_description.key
         if key == "cooking" and not self.coordinator.in_contact(self.appliance):
             return self.coordinator.last_known(self.appliance)
-        if key == "problem" and self.appliance.status.error == "none":
-            # Out of contact with no error behind it: why, since when and what
-            # to try, on this entity, so a read of it alone says the appliance
-            # cannot be heard (cause: offline). It turns on for that only when
-            # a cook was open as contact went (offline_problem): an appliance
-            # unplugged between cooks is not a fault, and on would read as one.
-            if offline := self.coordinator.offline_attributes(self.appliance):
-                return {"cause": "offline", **offline}
+        if key == "problem" and self.appliance.status.error == "none" and self.is_on:
+            # On with no error reported: contact was lost during a cook. Why,
+            # since when and what to try, on the entity that is on: the controls
+            # are unavailable, and an unavailable state carries no attributes.
+            # The status sensor's report, written as a state attribute is (the
+            # time with its date, not how long ago).
+            attrs: dict[str, Any] = {"cause": "offline"}
+            if (report := self.coordinator.offline_report(self.appliance, live=False)) is not None:
+                attrs["offline_since"] = report["since"]
+                attrs["offline_reason"] = report["text"]
+                attrs["offline_to_try"] = report["to_try"]
+            return attrs
         return None
 
     @property
@@ -102,7 +106,8 @@ class BrevilleBinarySensor(BrevilleEntity, BinarySensorEntity):
             # The last known value, marked as old: on when a cook was open as
             # contact went (the status sensor's offline_reason says it may have
             # ended since), otherwise off.
-            return self.coordinator.cook_open(appliance)
+            cook = appliance.last_cook
+            return cook is not None and not cook.get("ended_at")
         if self.entity_description.key == "problem" and self.coordinator.offline_problem(appliance):
             # Contact lost during a cook, past OFFLINE_PROBLEM_AFTER, is a problem
             # too; its offline_since, offline_reason and offline_to_try say since
