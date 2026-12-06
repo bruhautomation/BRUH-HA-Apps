@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.2.12
+
+### Removed
+
+- 0.2.11's change (#872) is taken back out to be made again: the development loop's run monitor flagged the redo's checking, so it is redone once more. Until then the offline wording, the next-cook text, the restart notice and the cook tracking go back to how they were in 0.2.8 (1635, 1636, 1637, 1638).
+
 ## 0.2.11
 
 ### Changed
