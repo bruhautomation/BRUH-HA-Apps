@@ -2,6 +2,27 @@
 
 All notable changes to **brAIn**, newest first. This project adheres to [Semantic Versioning](https://semver.org).
 
+## 5.5.65
+
+### Added
+
+- The weekly report says what Claude's usage limit cost: runs refused that week and per day, what did not run while it refused, and a lighter model or thinking setting only when more than one run in ten was refused (1672).
+- A stopped add-on is its own finding that says whether it crashed or was stopped, names the integrations that need it, and offers Start now or Leave stopped; Leave stopped also quiets the integrations' own finding (1688).
+- brAIn checks its own instruction and personality files against what the household chose (its name, its voice, the house rules) and raises one finding naming each line that disagrees, with Yes to make the change when it can (1679).
+
+### Changed
+
+- While the usage limit is reached, the rest of the window is spent on the checks the household has confirmed: a check with no confirmed finding waits for the next window, safety checks never wait, and the health card lists what is waiting (1674).
+- The rhythm model finds a morning window when wake times are too spread for one time, and the brief and quiet hours use it, instead of saying it is unavailable (1690).
+- The weekly report is never sent or kept empty, and on a house without an energy configuration it names what the measured appliances used instead of an empty energy section (1689).
+- A service reminder far past its interval, stated in any unit, asks whether the counter was never reset, and "doesn't apply" silences that counter (1655).
+- The heat-loss and damp-air checks leave out spaces nothing heats (a garage, shed, attic or porch, one the owner named, or one that never warmed in a month); freeze and frost warnings still read them (1657).
+- The flicker check never offers a wait on a switch shown as a light, or on an automation that announces while the alarm is set or nobody is home (1702).
+
+### Fixed
+
+- While the usage limit is reached, tasks Home Assistant starts on its own (automations, AI Tasks) are not run and answer that brAIn is paused until the window resets; a task a person asks for still tries. The pause also survives a restart (1309).
+
 ## 5.5.64
 
 ### Added
