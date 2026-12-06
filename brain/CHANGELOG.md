@@ -2,6 +2,20 @@
 
 All notable changes to **brAIn**, newest first. This project adheres to [Semantic Versioning](https://semver.org).
 
+## 5.5.63
+
+### Changed
+
+- When you tell brAIn a device is broken or no longer in use (a Wrong with that reason, "Sensor is broken" on a card, or Yes to the clean-up question), it keeps one record for that device that every check reads: no freeze, frost, unusual-reading or implausible-value finding comes from a broken sensor, the device, battery, network and unavailable checks skip a retired one, and recall returns the record. Locks, protected devices and safety sensors are never set aside this way (1656, 1666).
+- brAIn then asks whether to take a retired device out of the automations that mention it, or says none do (1666).
+- The frozen-sensor check skips a sensor whose own history shows it normally holds one value for long stretches (a stepped setpoint), and one Wrong on any of the reading checks holds that entity back across them, with the reason shown in why brAIn decided (1658, 1667).
+- A Wrong with "this is intentional" on a failing or conflicting automation is kept with its cause: the same failure at the same device stays quiet, a different failure is still reported, and recall returns the reason (1664).
+- A reason given with a Wrong is remembered as a correction about that device; later findings and proposals about it quote it, and a proposal about a broken or retired device is dropped (1675, 1665).
+
+### Fixed
+
+- The hold that waits for a measurement no longer holds a food, water, heat or security reading because of Wrongs on unrelated reports; it reads the device's own history first, and a held finding says what measurement would release it (1680).
+
 ## 5.5.62
 
 ### Changed

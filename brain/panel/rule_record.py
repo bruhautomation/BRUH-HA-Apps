@@ -174,9 +174,11 @@ def unconfirmed_reason(row: dict) -> str:
     wrong = int((row or {}).get("wrong") or 0)
     return (f"You marked every one of this rule's {wrong} reports you "
             "answered wrong, so brAIn shows one only when a "
-            "measurement backs it or it gets worse. This one had neither, so "
-            "brAIn set it aside. Restore in History puts it back; Let it "
-            "report in Settings › Diagnostics lifts the hold.")
+            "measurement backs it (its own readings outside what is usual "
+            "for it, a room's physics or an automation's trace) or it gets "
+            "worse. This one had neither, so brAIn set it aside. Restore in "
+            "History puts it back; Let it report in Settings › Diagnostics "
+            "lifts the hold.")
 
 
 def held_rules(scorecard) -> dict[str, dict]:
@@ -197,9 +199,10 @@ def held_reason(row: dict) -> str:
         said = (f"You marked {int(row.get('wrong') or 0)} of this rule's "
                 f"{int(row.get('total') or 0)} reports wrong, the latest "
                 "among them")
-    return (said + ", so brAIn set this one aside. It comes back if it "
-            "gets worse or names something new, or once you agree with one "
-            "of this rule's reports.")
+    return (said + ", so brAIn set this one aside. It comes back when a "
+            "measurement backs it (its own readings outside what is usual "
+            "for it), if it gets worse or names something new, or once you "
+            "agree with one of this rule's reports.")
 
 
 def held_words(row: dict) -> str:

@@ -797,9 +797,10 @@ def freezing_rooms(snap: dict, now: float,
         # they called broken, a thermometer inside a box) is not, and
         # a room they said nothing heats (#1200) is marked for `freeze` to
         # leave out (still claimed here, so `window` does not take it up).
-        # One the owner called broken (#1202) is set aside, never a hit;
+        # One the owner called broken (#1202), said is not in use or asked
+        # brAIn to stop watching (#1656) is set aside, never a hit;
         # `window` leaves it out too (`_room_air`).
-        verdict = house.room_air_verdict(eid)[0]
+        verdict, said = house.room_air_verdict(eid)
         if verdict == "marked":
             continue
         rows = recent.get(eid) or []
@@ -818,7 +819,7 @@ def freezing_rooms(snap: dict, now: float,
             continue
         hit = {"entity_id": eid, "entry": entry, "indoor": indoor,
                "outside": outside, "hours": hours, "unit": unit,
-               "floor": floor,
+               "floor": floor, "said": said,
                "said_unheated": house.area_id_of(eid) in unheated}
         if verdict == "broken":
             if set_aside is not None:
@@ -868,9 +869,9 @@ def freeze(snap: dict, now: float) -> list[dict]:
         room = f"the {area}" if area else "this room"
         others = _other_thermometers(house, rooms, eid)
         house.gave_up("climate.freeze", [{"entity_id": eid}], (
-            f"it reads {numfmt.temperature(hit['indoor'], unit)} and is falling, but you "
-            "said this sensor is broken, so brAIn did not warn about "
-            "freezing from it — "
+            f"it reads {numfmt.temperature(hit['indoor'], unit)} and is falling, but "
+            f"{hit.get('said') or 'you said this sensor is broken'}, so "
+            "brAIn did not warn about freezing from it — "
             + (f"the other thermometers in {room} are still read"
                if others else
                f"nothing else measures {room}, so whether it is cold "

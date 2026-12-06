@@ -702,7 +702,8 @@ def add(text: str, *, subject: str = "", source: str = "panel",
         brain_fact: bool | None = None,
         keyed: bool = False, unverified: bool = False,
         person_said: bool = False,
-        explained=None, record: bool = False) -> tuple[dict | None, bool]:
+        explained=None, record: bool = False,
+        cause: str = "") -> tuple[dict | None, bool]:
     """Record one fact. Returns ``(fact, created)``.
 
     A re-add is not a second fact: the id is the subject plus the
@@ -731,6 +732,11 @@ def add(text: str, *, subject: str = "", source: str = "panel",
     its text (`said_key`); ``brain_fact`` is the caller's judgement of
     `about_brain` (computed from the text alone when not given). Every row
     is stamped with the `version` it was filed under.
+
+    ``cause`` rides only on an exception too: the one cause a Wrong was
+    given about (a check's `cause` on its row, #1664), so the rule holds for
+    that cause alone. It is part of the id, so two causes answered on one
+    thing in the same words are two rules.
 
     ``keyed`` marks a fact a producer keeps one of per ``predicate``
     (`replace_keyed`): its totals change, so its text — and its id — moves
@@ -761,8 +767,10 @@ def add(text: str, *, subject: str = "", source: str = "panel",
         extra = str(extra or "").strip()[:MAX_SUBJECT]
         if extra and extra not in subjects and len(subjects) < MAX_SUBJECTS:
             subjects.append(extra)
-    key = fact_id(subject, text, predicate if _is_exception_predicate(predicate)
-                  else "")
+    cause = str(cause or "").strip()[:MAX_TEXT] \
+        if _is_exception_predicate(predicate) else ""
+    key = fact_id(subject, text, (predicate + (f"\x00{cause}" if cause else ""))
+                  if _is_exception_predicate(predicate) else "")
     said_keys = [said_key(text)]
     if said and said_key(said) not in said_keys:
         said_keys.append(said_key(said))
@@ -865,6 +873,8 @@ def add(text: str, *, subject: str = "", source: str = "panel",
             entry["finding_key"] = str(finding_key)[:MAX_TEXT]
         if explained and predicate:
             entry["explained"] = list(explained)
+        if cause:
+            entry["cause"] = cause
         if folds:
             _absorb(entry, folds)
             gone = {id(r) for r in folds}
@@ -1466,7 +1476,10 @@ def _kind_of(row: dict) -> str:
     # A rule about every check on a thing ("Stop watching", or a reason
     # read as "anything about it") is the list of what brAIn does not
     # watch, kept apart so it is one place to find and undo.
-    if predicate == EXCEPTION_PREFIX + "*":
+    if predicate in (EXCEPTION_PREFIX + "*", EXCEPTION_PREFIX + "retired",
+                     EXCEPTION_PREFIX + "broken"):
+        # And the owner's typed answer that it is not in use or broken
+        # (`checks._util.SET_ASIDE_RULES`), which reaches every check too.
         return "unwatched"
     if predicate.startswith(EXCEPTION_PREFIX):
         return "rule"

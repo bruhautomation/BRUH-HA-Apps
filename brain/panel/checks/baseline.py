@@ -729,10 +729,21 @@ def unusual(snap: dict, now: float) -> list[dict]:
         # (#1082: inside a box, on a manifold they called broken) has no
         # "usual" worth comparing against — what it reads moves with the
         # thing it sits in. Their mark, so it holds past the freezing limit.
-        if house.room_air_verdict(eid)[0] == "marked":
+        verdict, said = house.room_air_verdict(eid)
+        if verdict == "marked":
             house.gave_up("base.unusual", [{"entity_id": eid}],
                           "you said it does not measure the room's air, so "
                           "brAIn does not judge its readings",
+                          kind="explained")
+            continue
+        if (verdict == "broken" and not crosses_safety_limit(st, baseline)
+                and not house._food_floor(eid)):  # noqa: SLF001
+            # The owner said this sensor is broken or not in use (#1656):
+            # its readings are evidence of nothing — except a reading at or
+            # under freezing on a sensor whose usual is clearly above it,
+            # which is raised whatever was said (below).
+            house.gave_up("base.unusual", [{"entity_id": eid}],
+                          f"{said}, so brAIn does not judge its readings",
                           kind="explained")
             continue
         # The household's Wrongs about this sensor (`House.answered_off`)
@@ -740,7 +751,11 @@ def unusual(snap: dict, now: float) -> list[dict]:
         # room about to freeze is raised whatever was said about the band.
         # A correction the household wrote still holds either way.
         if crosses_safety_limit(st, baseline):
-            if house.withheld_by(eid, "base.unusual") is not None:
+            # A correction the household wrote about the band holds; their
+            # answer that the sensor is broken or not in use does not (#1656
+            # review): a pipe at freezing is raised, and says what was said.
+            if house.withheld_by(eid, "base.unusual",
+                                 set_aside=False) is not None:
                 house.should_report(eid, "base.unusual")  # its trail line
                 continue
         elif not house.should_report(eid, "base.unusual"):
@@ -909,6 +924,10 @@ def unusual(snap: dict, now: float) -> list[dict]:
             # reading, so the rule it writes holds until the reading leaves.
             "explained": explained_range(found["value"], found["median"],
                                          min_move(unit)),
+            # Past the freezing line: raised whatever was typed about the
+            # sensor (`checks._watched_only`); transient, never stored.
+            **({"_safety_limit": True} if crosses_safety_limit(
+                house.states.get(eid) or {}, baseline) else {}),
         })
     return out
 

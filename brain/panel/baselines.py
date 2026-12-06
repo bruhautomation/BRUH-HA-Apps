@@ -124,6 +124,46 @@ CUT_SAMPLE = 20
 
 HOURS_PER_WEEK = 168
 
+# A reading that rests on one value for days and then moves to another (a
+# tariff, a setpoint, a figure somebody changes now and then) holds one
+# value for long stretches by nature (#1658). `holds` counts the stretches
+# of at least this many hours on one value that ENDED inside the window:
+# the stretch running now is the one `dev.frozen` is asking about, so it is
+# never counted, and a sensor that has only ever held one value is `flat`.
+HOLD_MIN_HOURS = 72
+# Two hourly rows further apart than this are not one stretch.
+HOLD_GAP_S = 2 * 3600.0
+
+
+def completed_holds(rows: list[dict]) -> int:
+    """How many times the reading held one value for `HOLD_MIN_HOURS` or
+    longer and then changed (above). Hourly statistics rows; never raises."""
+    points = []
+    for row in rows or []:
+        if not isinstance(row, dict):
+            continue
+        start, value = row.get("start"), row.get("mean")
+        if (isinstance(start, (int, float)) and not isinstance(start, bool)
+                and isinstance(value, (int, float))
+                and not isinstance(value, bool)):
+            points.append((float(start), float(value)))
+    points.sort()
+    held = 0
+    first = last = None
+    current = None
+    for start, value in points:
+        same = (current is not None and abs(value - current) < 1e-9
+                and last is not None and start - last <= HOLD_GAP_S)
+        if same:
+            last = start
+            continue
+        if (current is not None and first is not None
+                and last - first >= HOLD_MIN_HOURS * 3600.0
+                and abs(value - current) >= 1e-9):
+            held += 1
+        current, first, last = value, start, start
+    return held
+
 # --- the trend, which is a different question from the band -------------
 # A drift needs whole daily cycles under it: a fridge's hourly means rise
 # and fall every day, and a line fitted across three days is fitting that
@@ -332,6 +372,9 @@ def build_buckets(rows: list[dict], tz: dt.tzinfo) -> dict:
     built = {"buckets": buckets, "overall": overall, "samples": len(every)}
     if step:
         built["step"] = step
+    holds = completed_holds(rows)
+    if holds:
+        built["holds"] = holds
     return built
 
 
