@@ -1,5 +1,16 @@
 # Changelog
 
+## 0.15.7
+
+### Changed
+
+- The card's two roll tiles are the same height on a phone: instead of a badge squeezed into one, the roll that prints typed text says "Typed text goes here" and the other "Tap to print text here" (1627).
+- History shows a label's whole text, wrapped, instead of a title cut at a fixed length, and a template's name on its own line, so two labels that start the same way can be told apart (1628).
+
+### Fixed
+
+- A roll whose name gives a size typed with curly quotes (as a phone keyboard writes them) is now read, so What is loaded says it is that label on a wider backing and what the roll is set to print, instead of a size that contradicts the name. Every size the add-on writes uses the same inch mark and ×, and continuous tape reads "wide, continuous" (1629).
+
 ## 0.15.6
 
 ### Changed
