@@ -121,6 +121,7 @@
         "name": "Fehler",
         "state": {
           "none": "Keiner",
+          "offline": "Offline",
           "other": "Anderer Fehler",
           "button_pressed": "Mit der Taste gestoppt",
           "low_water_level": "Niedriger Wasserstand",
@@ -389,7 +390,14 @@
     },
     "restart_required": {
       "title": "Starte Home Assistant neu, um das Update von BRUH Cooking abzuschließen",
-      "description": "BRUH Cooking {version} ist installiert, aber Home Assistant führt noch {loaded} aus, die Version, die beim letzten Start geladen wurde, daher wirken die Korrekturen des Updates noch nicht. Starte Home Assistant neu (Einstellungen > System > Neu starten), um sie zu laden. Dieser Hinweis verschwindet nach dem Neustart."
+      "fix_flow": {
+        "step": {
+          "confirm": {
+            "title": "Home Assistant neu starten?",
+            "description": "BRUH Cooking {version} ist installiert, aber Home Assistant führt noch {loaded} aus, die Version, die beim letzten Start geladen wurde, daher wirken die Korrekturen des Updates noch nicht. Starte Home Assistant neu (Einstellungen > System > Neu starten), um sie zu laden. Dieser Hinweis verschwindet nach dem Neustart.\n\nBestätige, um jetzt neu zu starten: Automationen und Verbindungen pausieren kurz."
+          }
+        }
+      }
     }
   },
   "exceptions": {
