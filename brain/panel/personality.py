@@ -239,13 +239,6 @@ def normalise(data) -> dict:
     replaced = [v for v in dict.fromkeys(replaced) if v][-REPLACED_MAX:]
     if replaced:
         out["replaced"] = replaced
-    # The names a later save replaced, likewise: what a line of brAIn's own
-    # files may still call it (`self_care.disagreements`, #1679).
-    names = [_one_line(v, NAME_MAX) for v in data.get("replaced_names") or []
-             if isinstance(v, str)]
-    names = [v for v in dict.fromkeys(names) if v][-REPLACED_MAX:]
-    if names:
-        out["replaced_names"] = names
     # A stored voice that no longer reads as one (an older parser stored
     # "says so" off "…the persona now says so.") is re-read from the
     # household's own notes, newest first, or dropped — every prompt and
@@ -412,14 +405,7 @@ def save(name, persona, path: str | None = None, voice=None) -> dict:
         raise ValueError("brAIn's config folder is not there to save into")
     with atomic_write.locked(target):
         data = load(target)
-        before = str(data.get("name") or "")
-        new_name = _one_line(name, NAME_MAX)
-        if before and before.lower() != new_name.lower():
-            data["replaced_names"] = (
-                [v for v in data.get("replaced_names") or []
-                 if v.lower() not in (before.lower(), new_name.lower())]
-                + [before])[-REPLACED_MAX:]
-        data["name"] = new_name
+        data["name"] = _one_line(name, NAME_MAX)
         data["persona"] = _block(persona, PERSONA_MAX)
         if isinstance(voice, str):
             _set_voice(data, _one_line(voice, VOICE_MAX))

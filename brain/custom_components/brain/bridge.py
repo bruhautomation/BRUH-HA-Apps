@@ -522,14 +522,8 @@ class ClaudeBridge:
         player: str | None = None,
         images: list[str] | None = None,
         image_cameras: list[str] | None = None,
-        unattended: bool = False,
     ) -> dict:
         """Send a task and wait for the whole result: ``{"text", "data"}``.
-
-        `unattended` says nobody is waiting on this answer (an automation's
-        call, an AI Task): the listener holds it to the account's usage-limit
-        pause and answers "paused until …" without starting a run, where a
-        task a person asked for still tries.
 
         `images` are pictures already written into the task image folder
         (`task_image_dir`); the listener hands them to the run as pictures
@@ -602,8 +596,6 @@ class ClaudeBridge:
             task["memory"] = True
         if scheduled:
             task["scheduled"] = True
-        if unattended:
-            task["unattended"] = True
         # The snapshot tool on a narrow scope, which the listener otherwise
         # denies. Every frame is still asked of the panel's opt-in list and
         # daily count at the MCP server; this only lets the run ask.
