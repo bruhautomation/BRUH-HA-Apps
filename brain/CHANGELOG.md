@@ -2,6 +2,18 @@
 
 All notable changes to **brAIn**, newest first. This project adheres to [Semantic Versioning](https://semver.org).
 
+## 5.5.61
+
+### Changed
+
+- Morph never proposes removing a card that holds a control (a light, lock, cover or thermostat) because nobody pressed it, now also for controls inside hosted and built cards (1654).
+- The card rules brAIn builds Morph's cards by ask for one outdoor figure (or each with its source and age) and a chart legend, a Doors headline of at most two lines that names the one thing needing action and says door or window on each row, 44px controls with no hidden text on a phone, and an opened room that leads with one plain sentence and bars that say their day and length on tap; brAIn applies them when it next rechecks the house's cards (1643, 1644, 1645, 1647).
+
+### Fixed
+
+- An unlocked lock is never called an open door: the summary, the bedtime check, the brief and Morph's story and Doors list give a lock "unlocked" and a door "open", and when a lock's own door sensor says open while the door's contact says closed, they say the two disagree instead of claiming it is open (1646).
+- brAIn's panel screenshots can find a scene row or a floor page's section by its id, so a change to a floor's scene buttons can be checked (1678).
+
 ## 5.5.60
 
 ### Changed
