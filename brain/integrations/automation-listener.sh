@@ -13,11 +13,18 @@
 #                   memory, scheduled, person_words, and kind
 #                   "conversation" with an optional session_id; a game
 #                   task — tools minecraft or minecraft_trusted — may name
-#                   a session_id too)
+#                   a session_id too, and so may a Morph task with
+#                   "thread": true)
 # Response format: {"id": "<uuid>", "result": "claude output",
 #                   "status": "completed" | "failed", "error": "<code>"}
-#                   (+ "session_id" and "resumed" on a conversation and a
-#                   game task)
+#                   (+ "session_id" and "resumed" on a conversation, a
+#                   game task and a Morph thread)
+#
+# A Morph thread (`source` morph, `"thread": true`: a card's variants round)
+# resumes its own session and answers with the session it ended in, so the
+# next round on the same card carries on the same thread. Nothing else
+# about the task changes: its tools are the ones it asked for, it is not a
+# conversation, and it is claimed under Morph like any Morph task.
 #
 # A `conversation` task (Morph's Ask, brAIn 3.0) runs as brAIn's chat
 # would: channel `chat`, so the action gate asks (which a headless run
@@ -959,8 +966,12 @@ process_task() {
     # Who sent it, for the Chats list: Morph's tasks say so. Read as the
     # literal word and nothing else, so an unknown source changes nothing.
     task_origin=$(jq -r 'if .source == "morph" then "morph" else "" end' "$work_file" 2>/dev/null)
+    local task_thread=""
+    if [ -n "$task_origin" ]; then
+        task_thread=$(jq -r 'if .thread == true then "true" else "" end' "$work_file" 2>/dev/null)
+    fi
     task_session=""
-    if [ "$task_conversation" = "true" ] || [ "$task_game" = "true" ]; then
+    if [ "$task_conversation" = "true" ] || [ "$task_game" = "true" ] || [ "$task_thread" = "true" ]; then
         task_session=$(jq -r 'if (.session_id | type) == "string" then .session_id else empty end' "$work_file" 2>/dev/null)
         case "$task_session" in
             *[!A-Za-z0-9-]*) task_session="" ;;
@@ -1336,8 +1347,9 @@ ${prompt}"
     else
         claim_task_session "$output_file" "${task_origin:-automation}"
     fi
-    # A game line's session is the player's next line's to resume.
-    if [ "$task_game" = "true" ]; then
+    # A game line's session is the player's next line's to resume, and a
+    # Morph thread's the next round's.
+    if [ "$task_game" = "true" ] || [ "$task_thread" = "true" ]; then
         task_sid=$(jq -r 'if type == "object" then (.session_id // empty) else empty end' "$output_file" 2>/dev/null || true)
     fi
     stderr_output=$(cat "$stderr_file" 2>/dev/null || echo "")
@@ -1404,7 +1416,7 @@ ${prompt}"
             else
                 claim_task_session "$output_file" "${task_origin:-automation}"
             fi
-            if [ "$task_game" = "true" ]; then
+            if [ "$task_game" = "true" ] || [ "$task_thread" = "true" ]; then
                 task_sid=$(jq -r 'if type == "object" then (.session_id // empty) else empty end' "$output_file" 2>/dev/null || true)
             fi
             stderr_output=$(cat "$stderr_file" 2>/dev/null || echo "")
@@ -1546,7 +1558,7 @@ ${prompt}"
     # and whether it is the one that was asked for; a game line's too, with
     # no sentence about it in what the player reads.
     local task_extra=""
-    if [ "$task_conversation" = "true" ] || [ "$task_game" = "true" ]; then
+    if [ "$task_conversation" = "true" ] || [ "$task_game" = "true" ] || [ "$task_thread" = "true" ]; then
         if [ "$task_conversation" = "true" ] && [ -n "$resume_lost" ] && [ -z "$fail_code" ]; then
             result="(brAIn could not pick up the earlier conversation, so this is a new one.) ${result}"
         fi

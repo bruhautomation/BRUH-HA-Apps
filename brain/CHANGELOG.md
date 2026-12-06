@@ -2,6 +2,16 @@
 
 All notable changes to **brAIn**, newest first. This project adheres to [Semantic Versioning](https://semver.org).
 
+## 5.5.66
+
+### Changed
+
+- Morph's card versions are a variants workbench: Show variants on a card asks brAIn for several takes, which may differ in code (a card type of their own) as well as settings; you flip between them in place, edit any one or talk to it to keep going, and promote one in a single step that Undo takes back. A round keeps running if you close the box, reload the page, or brAIn's Morph service restarts, and each card keeps its conversation with brAIn from one round to the next (1685).
+
+### Fixed
+
+- A variants round never acts on the house, even with "Let brAIn act without asking" switched on: it no longer carries your words in a way that widened what the round was allowed to do.
+
 ## 5.5.65
 
 ### Added
