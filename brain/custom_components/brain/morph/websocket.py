@@ -61,8 +61,13 @@ from .const import (
 WRITE_KINDS = ("save", "save_yaml", "undo_commit", "restore", "history", "tell", "tell_undo",
                "tell_answer", "tell_issue", "settings", "suggestion", "learn_now", "regenerate", "lessons",
                "code_reset", "code_redo", "code_merge_all", "report", "report_withdraw",
-               "converse", "habit", "lesson_add", "convert", "versions", "versions_history", "versions_use",
-               "versions_remove")
+               "converse", "habit", "lesson_add", "convert", "versions", "versions_use",
+               "versions_remove", "versions_bench", "versions_open", "versions_source", "versions_edit",
+               "versions_undo")
+# A card's variants bench (opened, flipped, a variant read or edited) is
+# Morph's own state and moves nothing another panel draws: no need to tell
+# every open panel to load again on each flip.
+QUIET_KINDS = ("versions_bench", "versions_open", "versions_source", "versions_edit")
 BRAIN_FILES = ("findings_state.json", "situation.json", "status.json", "morph/cases.json", "morph/feed.json",
                "features.json")
 BRAIN_MORPH = BRAIN_SHARED / "morph"
@@ -303,7 +308,8 @@ async def ws_yaml(hass: HomeAssistant, connection, msg) -> None:
 async def ws_request(hass: HomeAssistant, connection, msg) -> None:
     out = await send_request(msg["kind"], msg["payload"])
     connection.send_result(msg["id"], out)
-    _notify(hass, ("mirror", "state"))
+    if msg["kind"] not in QUIET_KINDS:
+        _notify(hass, ("mirror", "state"))
 
 
 @websocket_api.websocket_command({vol.Required("type"): "morph/tell_status",

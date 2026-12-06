@@ -36,6 +36,7 @@ import { floorFields } from './floor.js';
 import { TYPES, typeOf, hueColor, listWord, climatePending, tileAria, sceneWords, stateWord, fanHasSpeed, hollowList, echoedList } from './cards.js';
 import * as history from './history.js';
 import * as snap from './snap.js';
+import { benchType } from './morph-types.js';
 import * as upc from './upcoming.js';
 import * as sal from './salience.js';
 import { morph } from './morph-dom.js';
@@ -522,6 +523,8 @@ class MorphPanel extends HTMLElement {
     // A face without the mind behind it would be a dashboard pretending to
     // be this one (vision §4.7): the page is one sentence.
     if (!this.brainInstalled()) { ['upcoming', 'scenes', 'rooms', 'notes'].forEach((r) => this.region(r, '')); this.$('[data-region="board"]').hidden = true; this.region('top', `<p class="story needbrain">${esc(NEEDS_BRAIN)}</p>`); return; }
+    // A card's variants that were open before a reload come back as they were.
+    if (this.dash && !this._benchAsked) setTimeout(() => this.restoreBench(), 0);
     if (!this.dash) { this.region('top', `<div class="banner">brAIn has not written the dashboard yet. It builds the first one from your floors and rooms within a minute of the Morph dashboard being switched on.</div>`); return; }
     const dash = this.dash;
     upc.setLanes(dash.coming_up_lanes);
@@ -2503,15 +2506,18 @@ ${done ? `<p class="rise" style="font-size:14px;line-height:1.5${st.unchanged ||
 ${st.payload ? `<details class="payload"><summary>What ${esc(this.who())} receives</summary><pre>${esc(st.payload)}</pre></details>` : ''}</div>`;
   }
 
-  // ------------------------------------------------------------ versions
-  // A card's versions (service/versions.py): every version brAIn made of
-  // the card is kept per card, the one in use among them, and each is drawn
-  // live in the card's place (a per-card override, like `s.previews` is for
-  // a slider). Use this makes the shown one the card (one commit, Undo);
-  // the others stay, so switching back is the same press. Words, More like
-  // this and a marked part each ADD versions; nothing is written until Use.
+  // ------------------------------------------------------------ variants
+  // A card's variants (service/versions.py): a workbench kept by Morph's
+  // service, never by this page. Which card has its variants open, the one
+  // on screen, the round brAIn is working on and its thread all come back
+  // with every read (`bench`), so a reload, another device or a restart of
+  // Morph finds the bench as it was. Each variant is drawn live in the
+  // card's place (a per-card override, like `s.previews` for a slider); a
+  // variant may carry a card type's code, drawn from the variant itself.
+  // Promote makes the shown one the card (one commit, Undo); the others
+  // stay, so switching back is the same press.
 
-  // The kept version on screen (its key), or null before the set has come.
+  // The variant on screen (its key), or null before the set has come.
   shownKey(t) {
     const k = t && t.kept; if (!k) return null;
     return t.show && k.versions.some((v) => v.key === t.show) ? t.show : k.current;
@@ -2522,37 +2528,56 @@ ${st.payload ? `<details class="payload"><summary>What ${esc(this.who())} receiv
     return key ? (t.kept.versions.find((v) => v.key === key) || null) : null;
   }
 
+  // A variant as the card renderer draws it: one that carries a card
+  // type's code is drawn by that code, under a bench tag of its own.
+  benchCard(v) {
+    if (!v.code) return v.card;
+    let slug = '';
+    try { slug = benchType(v.code); } catch (e) { return v.card; }
+    const inner = v.card.type === 'lovelace' ? v.card.card : v.card;
+    const card = { ...inner, type: `custom:morph-type-${slug}` };
+    return v.card.type === 'lovelace' ? { ...v.card, card } : card;
+  }
+
   // The card config to draw instead of the committed one, or null.
   versionShown(id) {
     const t = this.s.tell;
     if (!t || t.kind !== 'card' || t.id !== id || t.single || !t.kept) return null;
     const v = this.shownVersion(t);
-    return v && v.key !== t.kept.current ? v.card : null;
+    return v && v.key !== t.kept.current ? this.benchCard(v) : null;
   }
 
-  // Step through the kept versions (it wraps). False when there is nothing
-  // to step through.
+  // Put a variant on screen, at once here and kept by the service (a
+  // reload shows the same one). False when there is nothing to show.
+  showVariant(t, key) {
+    if (!t || !t.kept || !t.kept.versions.some((v) => v.key === key)) return false;
+    if (t.show !== key) { this.clearMark(t); t.editing = null; }
+    t.show = key;
+    haptic('selection');
+    this.schedule();
+    this.hass.callWS({ type: 'morph/request', kind: 'versions_bench', payload: { card: t.id, show: key } }).catch(() => { /* on screen already; the next read says where the bench is */ });
+    return true;
+  }
+
+  // Step through the variants (it wraps). False when there is nothing to
+  // step through.
   versionStep(d) {
     const t = this.s.tell;
     if (!t || t.kind !== 'card' || t.single || !t.kept || t.kept.versions.length < 2) return false;
     const vs = t.kept.versions; const n = vs.length;
     const i = vs.findIndex((v) => v.key === this.shownKey(t));
-    t.show = vs[((i + d) % n + n) % n].key;
-    this.clearMark(t);
-    haptic('selection');
-    this.schedule();
-    return true;
+    return this.showVariant(t, vs[((i + d) % n + n) % n].key);
   }
 
   versionChips(t) {
     const k = t.kept; const cur = this.shownKey(t);
-    return `<div class="vchips">${k.versions.map((x) => { const now = x.key === k.current; return `<button type="button" class="vchip${now ? ' now' : ''}" data-act="ver-show" data-v="${esc(x.key)}" aria-pressed="${x.key === cur}" aria-label="${esc(`${x.letter}: ${x.label}${now ? ', the card now' : ''}`)}"><b>${esc(x.letter)}${now ? '<i class="vnow">in use</i>' : ''}</b><span>${esc(x.label)}</span></button>`; }).join('')}</div>`;
+    return `<div class="vchips">${k.versions.map((x) => { const now = x.key === k.current; return `<button type="button" class="vchip${now ? ' now' : ''}" data-act="ver-show" data-v="${esc(x.key)}" aria-pressed="${x.key === cur}" aria-label="${esc(`${x.letter}: ${x.label}${x.code ? ', with code' : ''}${now ? ', the card now' : ''}`)}"><b>${esc(x.letter)}${now ? '<i class="vnow">in use</i>' : x.code ? '<i class="vcode">code</i>' : ''}</b><span>${esc(x.label)}</span></button>`; }).join('')}</div>`;
   }
 
-  // The card's Tell box: its kept versions as chips, the shown one's idea
-  // and what it may be done with, a round's progress, marking a part, and
-  // the words box (Send adds versions of the shown one; Just do it is the
-  // single change).
+  // The card's variants box: the variants as chips, the shown one's idea
+  // and what it may be done with, a round's progress and the thread it
+  // belongs to, marking a part, editing by hand, and the words box (Send
+  // adds variants of the shown one; Just do it is the single change).
   versionsBox(t, head) {
     const st = t.state || {};
     const k = t.kept;
@@ -2561,75 +2586,116 @@ ${st.payload ? `<details class="payload"><summary>What ${esc(this.who())} receiv
     const many = !!(k && k.versions.length > 1);
     const running = !!(t.tellId && st.mode === 'versions' && !['done', 'failed'].includes(st.phase));
     const tone = (amber) => `font-size:14px;line-height:1.5${amber ? ';color:var(--amber)' : ''}`;
+    // The round is on screen while it is news: working, failed, or one of
+    // its variants shown (then its words are said there, not twice).
+    const roundOn = !!(t.tellId && st.mode === 'versions' && (running || st.phase === 'failed' || st.empty || (!t.used && (st.added || []).includes(this.shownKey(t)))));
     const parts = [];
     if (k && v) {
       const idea = `<p class="videa"><b>${esc(v.letter)} · ${esc(v.label)}</b>${v.idea ? ` — ${esc(v.idea)}` : ''}${isNow ? ' <span class="vtag">The card now.</span>' : ''}</p>`;
-      const ask = v.ask ? `<p class="small">Asked: “${esc(v.ask)}”</p>` : '';
-      const needs = (v.needs || []).length ? `<p class="vneeds">Needs in Home Assistant, made only if you use it: ${esc(v.needs.join('; '))}</p>` : '';
-      const steps = many ? `<button type="button" class="wd vstep" data-act="ver-step" data-v="-1" aria-label="Previous version">←</button><button type="button" class="wd vstep" data-act="ver-step" data-v="1" aria-label="Next version">→</button>` : '';
-      // One version is the card itself: nothing to name or switch yet. A
-      // full set says, in place of the count, that the oldest move to Removed.
-      if (many) parts.push(`<div class="vbar" data-vswipe="1"><div class="row" style="gap:8px;align-items:flex-start;min-width:0"><span class="small" style="flex:1;min-width:0;align-self:center">${k.keep && k.versions.length >= k.keep ? `${k.keep} kept; the oldest move to Removed as new ones arrive` : `${k.versions.length} versions, kept`}</span>${steps}</div>${this.versionChips(t)}${idea}${ask}${needs}</div>`);
-    } else if (!k) parts.push('<span class="small">Reading this card’s versions…</span>');
-    // What just happened, said once, with the way back.
+      const ask = v.ask && !(roundOn && (st.added || []).includes(v.key)) ? `<p class="small">Asked: “${esc(v.ask)}”</p>` : '';
+      const code = v.code ? `<p class="small">Its own code: the card type “${esc(v.code.name)}”${isNow ? '' : ', written only when you promote it, and then every copy of that type changes with it'}.</p>` : '';
+      const needs = (v.needs || []).length ? `<p class="vneeds">Needs in Home Assistant, made only if you promote it: ${esc(v.needs.join('; '))}</p>` : '';
+      const steps = many ? `<button type="button" class="wd vstep" data-act="ver-step" data-v="-1" aria-label="Previous variant">←</button><button type="button" class="wd vstep" data-act="ver-step" data-v="1" aria-label="Next variant">→</button>` : '';
+      // One variant is the card itself: nothing to name or flip yet. A full
+      // set says, in place of the count, that the oldest move to Removed.
+      if (many) parts.push(`<div class="vbar" data-vswipe="1"><div class="row" style="gap:8px;align-items:flex-start;min-width:0"><span class="small" style="flex:1;min-width:0;align-self:center">${k.keep && k.versions.length >= k.keep ? `${k.keep} kept; the oldest move to Removed as new ones arrive` : `${k.versions.length} variants, kept`}</span>${steps}</div>${this.versionChips(t)}${idea}${ask}${code}${needs}</div>`);
+    } else if (!k) parts.push('<span class="small">Reading this card’s variants…</span>');
+    // What was promoted, said once, with the way back (kept by the service).
     if (t.used) parts.push(`<p class="rise" style="${tone(false)}">${esc(t.used.say)}${t.used.undone ? '' : ' <button type="button" class="wd strong" data-act="ver-undo">Undo</button>'}</p>`);
     // Removed keeps what the person or the cap took out, each with Put back.
     const out = ((k && k.removed) || []).filter((x) => !t.gone || x.key !== t.gone.key);
     if (out.length) parts.push(`<details class="vremoved"><summary class="small">Removed (${out.length})</summary>${out.map((x) => `<div class="row" style="gap:8px;min-width:0"><span class="small" style="flex:1;min-width:0">${esc(x.letter)} “${esc(x.label)}”</span><button type="button" class="wd go" data-act="ver-unremove" data-v="${esc(x.key)}">Put back</button></div>`).join('')}</details>`);
     if (t.gone) parts.push(`<p class="rise" style="${tone(false)}">Removed ${esc(t.gone.letter)} “${esc(t.gone.label)}”. <button type="button" class="wd go" data-act="ver-unremove">Put it back</button></p>`);
     if (t.stale) parts.push(`<p class="rise" style="${tone(true)}">${esc(t.stale)}</p>`);
+    // The thread: the rounds on this card so far, which brAIn remembers.
+    const thread = ((k && k.bench && k.bench.thread) || []).filter((x) => !(roundOn && x.id === t.tellId));
+    if (thread.length && !running) parts.push(`<details class="vthread"><summary class="small">This card’s thread with ${esc(this.who())} (${thread.length})</summary>${thread.map((x) => `<p class="small">On ${esc(x.base || 'the card')}: “${esc(x.ask)}” — ${esc(x.say || '')}${(x.added || []).length ? ` (${esc(x.added.join(', '))})` : ''}</p>`).join('')}</details>`);
     // A round: its words, brAIn's steps while it works, and how it ended.
-    // It stays while it is news: working, failed, or one of its versions on screen.
-    if (t.tellId && st.mode === 'versions' && (running || st.phase === 'failed' || st.empty || (!t.used && (st.added || []).includes(this.shownKey(t))))) {
+    if (roundOn) {
       const all = st.steps || [];
-      const lines = running ? `<div class="steps" role="log" aria-live="polite" aria-label="brAIn's steps">${all.slice(-3).map((x, i, arr) => stepLine(x, i === arr.length - 1 ? ' rise' : '')).join('') || '<div class="step"><i style="background:var(--violet)"></i><span>Handing it to brAIn…</span></div>'}</div><div class="working"><span class="pulse"></span><span>${esc(this.phaseWords(st))}</span><span class="small" data-since="${Number(st.started) || ''}"></span></div>` : '';
+      const lines = running ? `<div class="steps" role="log" aria-live="polite" aria-label="brAIn's steps">${all.slice(-3).map((x, i, arr) => stepLine(x, i === arr.length - 1 ? ' rise' : '')).join('') || '<div class="step"><i style="background:var(--violet)"></i><span>Handing it to brAIn…</span></div>'}</div><div class="working"><span class="pulse"></span><span>${esc(this.phaseWords(st))}</span><span class="small" data-since="${Number(st.started) || ''}"></span></div><span class="small">It carries on if you close this or reload the page.</span>` : '';
       const said = running ? '' : `<p class="rise" style="${tone(st.phase === 'failed' || st.empty)}">${esc(st.say || '')}</p>${st.empty ? '<div class="row" style="flex-wrap:wrap;gap:0 18px"><button type="button" class="wd go" data-act="tell-now-again">Just do it</button></div>' : ''}`;
-      parts.push(`<div class="vround"><span style="font-size:14px">“${esc(t.text)}”${st.mark ? ` <span class="small">about ${esc(this.markWords(st.mark))}</span>` : ''}</span>${lines}${said}${st.payload ? `<details class="payload"><summary>What ${esc(this.who())} receives</summary><pre>${esc(st.payload)}</pre></details>` : ''}</div>`);
+      parts.push(`<div class="vround"><span style="font-size:14px">“${esc(st.text || t.text || '')}”${st.mark ? ` <span class="small">about ${esc(this.markWords(st.mark))}</span>` : ''}</span>${lines}${said}${st.payload ? `<details class="payload"><summary>What ${esc(this.who())} receives</summary><pre>${esc(st.payload)}</pre></details>` : ''}</div>`);
     }
-    // Marking: point at the part of the drawn version that is wrong.
+    // Marking: point at the part of the drawn variant that is wrong.
     if (t.marking && !running) {
       parts.push(t.mark
-        ? `<div class="vmark rise"><span class="small">Marked: ${esc(this.markWords(t.mark))}</span><div class="vchange"><input class="fld" data-keep="vermark" data-act-enter="ver-mark-send" aria-label="What is wrong with the marked part" placeholder="What is wrong with it?"><button type="button" class="wd go" data-act="ver-mark-send">Send</button></div><span class="small">${esc(this.who())} answers with two or three versions that change that part; they are added to the ones you have.</span></div>`
+        ? `<div class="vmark rise"><span class="small">Marked: ${esc(this.markWords(t.mark))}</span><div class="vchange"><input class="fld" data-keep="vermark" data-act-enter="ver-mark-send" aria-label="What is wrong with the marked part" placeholder="What is wrong with it?"><button type="button" class="wd go" data-act="ver-mark-send">Send</button></div><span class="small">${esc(this.who())} answers with two or three variants that change that part; they are added to the ones you have.</span></div>`
         : `<p class="vmark small rise">Tap the part of the card above that is wrong: a row, the chart, a button, the title.</p>`);
     }
-    // What the shown version may be done with.
+    // Editing the shown variant by hand: its YAML, and its code when it has some.
+    if (t.editing && v && t.editing.key === v.key) {
+      const e = t.editing;
+      parts.push(e.yaml == null ? '<span class="small">Reading the variant…</span>' : `<div class="vedit rise"><label class="small">${esc(v.letter)} as YAML<textarea class="code-ed" data-keep="vyaml" spellcheck="false" style="font-size:16px;min-height:160px" aria-label="${esc(`${v.letter} as YAML`)}">${esc(e.yaml)}</textarea></label>${e.code != null ? `<label class="small">Its card type’s ${e.kind === 'element' ? 'code' : 'card'}<textarea class="code-ed" data-keep="vcode" spellcheck="false" style="font-size:16px;min-height:220px" aria-label="Its card type">${esc(e.code)}</textarea></label>` : ''}${e.error ? `<p style="${tone(true)}">${esc(e.error)}</p>` : ''}<span class="small">${isNow ? 'This is the card now, so your edit is kept as a new variant beside it.' : 'Saved over this variant; nothing on the dashboard changes until you promote it.'}</span><div class="row" style="flex-wrap:wrap;gap:0 18px"><button type="button" class="wd go" data-act="ver-edit-save">Save</button><button type="button" class="wd" data-act="ver-edit">Stop editing</button></div></div>`);
+    }
+    // What the shown variant may be done with.
     const acts = [];
-    if (v && !isNow) acts.push(t.stale ? '<button type="button" class="wd go" data-act="ver-use" data-v="over">Use it anyway</button>' : `<button type="button" class="wd go" data-act="ver-use"${t.using ? ' disabled' : ''}>Use this</button>`);
+    if (v && !isNow) acts.push(t.stale ? '<button type="button" class="wd go" data-act="ver-use" data-v="over">Promote it anyway</button>' : `<button type="button" class="wd go" data-act="ver-use"${t.using ? ' disabled' : ''}>Promote</button>`);
     if (v && !running) acts.push('<button type="button" class="wd" data-act="ver-more">More like this</button>', `<button type="button" class="wd" data-act="ver-mark" aria-pressed="${!!t.marking}">${t.marking ? 'Stop marking' : 'Mark what’s wrong'}</button>`);
+    if (v && !running && !t.editing) acts.push('<button type="button" class="wd" data-act="ver-edit">Edit</button>');
     if (v && !isNow) acts.push('<button type="button" class="wd" data-act="ver-remove">Remove</button>');
     if (acts.length) parts.push(`<div class="row" style="flex-wrap:wrap;gap:0 18px">${acts.join('')}</div>`);
-    // The words box: versions of the shown one, or the single change.
+    // The words box: variants of the shown one, or the single change. With
+    // no words, Show variants asks for brAIn's own takes on the card.
     const first = !many && !t.tellId;
-    const scope = first ? `<span class="small">Send asks ${esc(this.who())} for versions, drawn in the card’s place and kept so you can switch between them; nothing changes until you use one. Just do it makes one change straight away. Home Assistant is changed only if you ask (“make a sensor for…”), and nothing goes to GitHub unless you say yes.</span>` : '';
-    const box = running || t.marking ? '' : `<textarea class="tellin" rows="2" data-keep="tell" data-tellkey="${esc('card:' + t.id)}" aria-label="What should change" placeholder="${esc(v && !isNow ? `What should change in ${v.letter}?` : 'Say what should change…')}"></textarea>${scope}`;
-    const row = `<div class="row" style="flex-wrap:wrap;gap:0 16px"><span class="flex1"></span><button type="button" class="wd" data-act="tell-cancel" style="font-size:14px">Close</button>${box ? `<button type="button" class="wd" data-act="tell-now" style="font-size:14px;font-weight:600">Just do it</button><button type="button" class="wd" data-act="tell-send" style="font-size:14px;font-weight:700;color:var(--violet)">Send for versions</button>` : ''}</div>`;
+    const scope = first ? `<span class="small">${esc(this.who())} makes a few variants, drawn in the card’s place so you can flip between them, keep talking to any one or edit it; nothing changes until you promote one. Just do it makes one change straight away. Home Assistant is changed only if you ask (“make a sensor for…”), and nothing goes to GitHub unless you say yes.</span>` : '';
+    const box = running || t.marking || t.editing ? '' : `<textarea class="tellin" rows="2" data-keep="tell" data-tellkey="${esc('card:' + t.id)}" aria-label="What should change" placeholder="${esc(v && !isNow ? `Tell ${v.letter} what to change, or leave it empty` : 'What to try, or leave it empty for a few ideas')}"></textarea>${scope}`;
+    const row = `<div class="row" style="flex-wrap:wrap;gap:0 16px"><span class="flex1"></span><button type="button" class="wd" data-act="tell-cancel" style="font-size:14px">Close</button>${box ? `<button type="button" class="wd" data-act="tell-now" style="font-size:14px;font-weight:600">Just do it</button><button type="button" class="wd" data-act="tell-send" style="font-size:14px;font-weight:700;color:var(--violet)">Show variants</button>` : ''}</div>`;
     return `<div data-ctl="1" data-tell="1" class="tell" style="margin-top:6px">${head}${parts.join('')}${box}${row}</div>`;
   }
 
-  loadVersions(t, show) {
+  // Take what the service says about the card's variants and its bench: the
+  // set, the one on screen, the round and the last promotion.
+  takeBench(t, r) {
+    t.kept = r;
+    const b = r.bench || {};
+    if (b.show && r.versions.some((x) => x.key === b.show)) t.show = b.show;
+    t.used = b.used || null;
+    const round = b.round;
+    if (round && round.id) {
+      const was = t.tellId === round.id ? (t.state || {}).phase : null;
+      t.tellId = round.id; t.text = round.text || t.text;
+      if (!was || !['done', 'failed'].includes(was)) t.state = round;
+      if (!['done', 'failed'].includes(round.phase)) this.pollTell(true);
+    }
+  }
+
+  // Read the card's variants (and open its bench, unless `quiet`).
+  loadVersions(t, open) {
     if (!t || t.kind !== 'card' || !t.id) return Promise.resolve();
-    return this.hass.callWS({ type: 'morph/request', kind: 'versions_history', payload: { card: t.id } })
+    const payload = { card: t.id, ...(open ? { open: true } : {}) };
+    return this.hass.callWS({ type: 'morph/request', kind: 'versions_bench', payload })
       .then((r) => {
         if (!r || this.s.tell !== t) return;
-        if (!r.ok) { t.kept = { versions: [], current: null }; t.stale = r.error || 'Morph could not read this card’s versions.'; this.schedule(); return; }
-        t.kept = r;
-        if (show && r.versions.some((x) => x.key === show)) t.show = show;
+        if (!r.ok) { t.kept = { versions: [], current: null }; t.stale = r.error || 'Morph could not read this card’s variants.'; this.schedule(); return; }
+        this.takeBench(t, r);
         this.schedule();
       })
       .catch(() => { if (this.s.tell === t && !t.kept) { t.kept = { versions: [], current: null }; this.schedule(); } });
   }
 
-  // Ask for versions of the shown one: from words, More like this, or a
-  // marked part. The service reads the version by its key; what comes back
-  // is added to the card's kept set.
+  // After a reload: the bench that was open comes back as it was, with its
+  // round still running or landed meanwhile.
+  async restoreBench() {
+    if (this._benchAsked || !this.admin()) return;
+    this._benchAsked = true;
+    let r = null;
+    try { r = await this.hass.callWS({ type: 'morph/request', kind: 'versions_open', payload: {} }); } catch (e) { return; }
+    if (!r || !r.ok || !r.card || this.s.tell || !this.findCard(r.card)) return;
+    this.openTell({ kind: 'card', id: r.card }, { restore: r });
+  }
+
+  // Ask for variants of the shown one: from words (none: brAIn's own
+  // takes), More like this, or a marked part. The service reads the
+  // variant by its key, keeps the round on the card's bench and adds what
+  // comes back to the set, whether or not this page is still open.
   async sendVersions(text, how, mark) {
     const t = this.s.tell; if (!t) return;
     const ae = this.shadowRoot.activeElement; if (ae && ae.blur) ae.blur();
     text = String(text || '').trim();
-    if (!text) return;
     const key = this.shownKey(t);
-    t.text = text; t.draft = ''; t.tellId = null; t.used = null; t.gone = null; t.stale = null; t.marking = false; t.mark = null;
-    t.state = { phase: 'sending', mode: 'versions', steps: [] };
+    t.text = text; t.draft = ''; t.tellId = null; t.used = null; t.gone = null; t.stale = null; t.marking = false; t.mark = null; t.editing = null;
+    t.state = { phase: 'sending', mode: 'versions', text, steps: [] };
     this.track('tell', t.id, null);
     this.schedule();
     const shot = t.shot;
@@ -2637,17 +2703,20 @@ ${st.payload ? `<details class="payload"><summary>What ${esc(this.who())} receiv
     if (onCard && shot && shot.ready && !shot.view) await Promise.race([shot.ready, new Promise((r) => setTimeout(r, 3000))]);
     // The picture's text is of the card as it is: it goes only with a round on that.
     const view = onCard && shot && shot.view ? { ...shot.view } : {};
-    const refused = (say) => { t.tellId = 'refused'; t.state = { phase: 'failed', mode: 'versions', say: `${say} The versions you had are still here.`, steps: [] }; this.schedule(); };
+    const refused = (say) => { t.tellId = 'refused'; t.state = { phase: 'failed', mode: 'versions', text, say: `${say} The variants you had are still here.`, steps: [] }; this.schedule(); };
     try {
       const r = await this.hass.callWS({ type: 'morph/request', kind: 'versions', payload: { target: { kind: 'card', id: t.id }, text, view, base: { key, how: how || 'new' }, ...(mark ? { mark: { role: mark.role, entity: mark.entity, shows: mark.shows, nth: mark.nth } } : {}) } });
+      // A round already running on this card is the one to follow.
+      if (r && r.busy) { this.loadVersions(t); return; }
       if (!r || !r.ok) { refused((r && r.error) || `Morph could not hand this to ${this.who()}.`); return; }
       t.tellId = r.id; t.state = r;
       this.pollTell(true);
     } catch (e) { refused(String(e.message || e)); }
   }
 
-  // Use this: the service writes the card and commits it (one Undo), or,
-  // for a version that needs Home Assistant changes, starts a Tell.
+  // Promote: the service writes the card (and the card type a code variant
+  // carries) and commits it (one Undo), or, for a variant that needs Home
+  // Assistant changes, starts a Tell.
   async useVersion(over) {
     const t = this.s.tell; if (!t || t.using || !t.kept) return;
     const v = this.shownVersion(t); if (!v) return;
@@ -2655,22 +2724,49 @@ ${st.payload ? `<details class="payload"><summary>What ${esc(this.who())} receiv
     let r;
     try { r = await this.hass.callWS({ type: 'morph/request', kind: 'versions_use', payload: { card: t.id, key: v.key, seen: t.kept.current, ...(over ? { over: true } : {}) } }); } catch (e) { r = { ok: false, error: String(e.message || e) }; }
     t.using = false;
-    // The card changed since its versions were read: said in the box, with
-    // Use it anyway in place of Use this, before anything is replaced.
-    if (r && r.stale) { t.stale = r.error; this.loadVersions(t, v.key); this.schedule(); return; }
-    if (!r || !r.ok || !r.id) { this.toast((r && r.error) || 'Morph could not use that version.'); this.schedule(); return; }
+    // The card changed since its variants were read: said in the box, with
+    // Promote it anyway in place of Promote, before anything is replaced.
+    if (r && r.stale) { t.stale = r.error; this.loadVersions(t); this.schedule(); return; }
+    if (!r || !r.ok || !r.id) { this.toast((r && r.error) || 'Morph could not promote that variant.'); this.schedule(); return; }
     haptic('success');
     const label = `${v.letter} · ${v.label}`;
     if (r.tell) {
-      // No picture: the version was drawn from its config, and the Tell is
-      // started from the stored version.
-      this.s.tell = { kind: 'card', id: t.id, label: t.label, entity: t.entity, path: t.path, sent: true, single: true, tellId: r.id, state: r, turns: [], text: `Use this version: ${label}, and make what it needs in Home Assistant` };
+      // No picture: the variant was drawn from its config, and the Tell is
+      // started from the stored variant.
+      this.s.tell = { kind: 'card', id: t.id, label: t.label, entity: t.entity, path: t.path, sent: true, single: true, tellId: r.id, state: r, turns: [], text: `Promote this variant: ${label}, and make what it needs in Home Assistant` };
       this.pollTell(true); return;
     }
-    t.used = { id: r.id, say: r.say || `“${label}” is the card now.`, undone: false };
-    t.stale = null; t.gone = null; t.marking = false; t.mark = null;
+    t.stale = null; t.gone = null; t.marking = false; t.mark = null; t.editing = null;
     this.dash = null; this.load();
-    this.loadVersions(t, v.key);
+    this.loadVersions(t);
+    this.schedule();
+  }
+
+  // Edit the shown variant by hand: its text is read from the service, and
+  // Save sends it back through the same checks as brAIn's.
+  async editVariant() {
+    const t = this.s.tell; const v = this.shownVersion(t); if (!t || !v) return;
+    if (t.editing) { t.editing = null; this.schedule(); return; }
+    t.editing = { key: v.key, yaml: null }; this.schedule();
+    let r;
+    try { r = await this.hass.callWS({ type: 'morph/request', kind: 'versions_source', payload: { card: t.id, key: v.key } }); } catch (e) { r = { ok: false, error: String(e.message || e) }; }
+    if (!t.editing || t.editing.key !== v.key) return;
+    if (!r || !r.ok) { t.editing = null; this.toast((r && r.error) || 'Morph could not read that variant.'); this.schedule(); return; }
+    t.editing = { key: v.key, yaml: r.yaml, code: r.code != null ? r.code : null, kind: r.code_kind || '' };
+    this.schedule();
+  }
+
+  async saveVariant() {
+    const t = this.s.tell; const e = t && t.editing; if (!e || e.yaml == null) return;
+    const ta = (n) => this.shadowRoot.querySelector(`textarea[data-keep="${n}"]`);
+    const yaml = ta('vyaml') ? ta('vyaml').value : e.yaml;
+    const code = e.code != null ? (ta('vcode') ? ta('vcode').value : e.code) : null;
+    let r;
+    try { r = await this.hass.callWS({ type: 'morph/request', kind: 'versions_edit', payload: { card: t.id, key: e.key, yaml, ...(code != null ? { code } : {}) } }); } catch (x) { r = { ok: false, error: String(x.message || x) }; }
+    if (!r || !r.ok) { t.editing = { ...e, yaml, code, error: (r && r.error) || 'Morph could not save that.' }; this.schedule(); return; }
+    t.editing = null;
+    this.takeBench(t, r);
+    haptic('light');
     this.schedule();
   }
 
@@ -2925,12 +3021,14 @@ ${st.payload ? `<details class="payload"><summary>What ${esc(this.who())} receiv
     this.openTell(scope);
   }
 
-  openTell(scope) {
+  openTell(scope, opts) {
     if (!this.admin()) return;
     const path = this.pathOf(scope);
     this.s.tell = { ...scope, path, text: '', sent: false, draft: '', turns: [] };
     if (scope.kind === 'card') {
-      this.loadVersions(this.s.tell);
+      // A card's Tell is its variants bench, opened on the service so a
+      // reload brings it back (or brought back by one: `restore`).
+      if (opts && opts.restore) { this.takeBench(this.s.tell, opts.restore); } else this.loadVersions(this.s.tell, true);
       // Open the card first and photograph it once its opened part and
       // detail have drawn: a collapsed face is not what is being changed.
       this.openView(scope.id, 'tell');
@@ -2942,6 +3040,7 @@ ${st.payload ? `<details class="payload"><summary>What ${esc(this.who())} receiv
     }
     this.s.hold = null;
     this.schedule();
+    if (opts && opts.restore) return;
     setTimeout(() => { const ta = this.shadowRoot.querySelector('textarea[data-tellkey]'); if (ta) { try { ta.focus({ preventScroll: true }); } catch (e) { ta.focus(); } } }, 360);
   }
 
@@ -3016,11 +3115,10 @@ ${st.payload ? `<details class="payload"><summary>What ${esc(this.who())} receiv
           const was = t.state && t.state.phase;
           t.state = st;
           if (['done', 'failed'].includes(st.phase) && was !== st.phase && st.mode === 'versions') {
-            // Nothing was written: the card's kept set is read again and the
-            // first version this round added is shown.
-            // Only when the person is still on the version it was built on:
-            // one they stepped to meanwhile stays on screen.
-            this.loadVersions(t, this.shownKey(t) === st.from ? (st.added || [])[0] : null); haptic('light');
+            // Nothing was written: the card's variants are read again.
+            // The service shows the first new one only when the person is
+            // still on the one it was built on: it says which with the set.
+            this.loadVersions(t); haptic('light');
           } else if (st.phase === 'done' && was !== 'done') {
             // The same thing, photographed again once the change has drawn:
             // before and after side by side, and the next turn starts here.
@@ -3048,6 +3146,9 @@ ${st.payload ? `<details class="payload"><summary>What ${esc(this.who())} receiv
   closeTell() {
     const t = this.s.tell; if (!t) return;
     this.s.tell = null;
+    // Closing a card's variants closes its bench; a round still running
+    // carries on and lands in the set.
+    if (t.kind === 'card' && !t.single && t.kept) this.hass.callWS({ type: 'morph/request', kind: 'versions_bench', payload: { card: t.id, open: false } }).catch(() => { /* the bench stays open; the next reload shows it again */ });
     // A Tell opened from Morph's mark in an opened card goes back to that
     // card; one opened by holding it in Edit closes it.
     if (t.kind === 'card' && this.s.view && this.s.view.id === t.id) {
@@ -4056,9 +4157,10 @@ ${st.payload ? `<details class="payload"><summary>What ${esc(this.who())} receiv
       }
       case 'ver-show': {
         const t = this.s.tell; if (!t || performance.now() - (this._vswAt || 0) < 400) return;
-        if (t.show !== v) this.clearMark(t);
-        t.show = v; haptic('selection'); this.schedule(); return;
+        this.showVariant(t, v); return;
       }
+      case 'ver-edit': this.editVariant(); return;
+      case 'ver-edit-save': this.saveVariant(); return;
       case 'ver-step': this.versionStep(Number(v)); return;
       case 'ver-use': this.useVersion(v === 'over'); return;
       case 'ver-more': {
@@ -4079,11 +4181,10 @@ ${st.payload ? `<details class="payload"><summary>What ${esc(this.who())} receiv
         let r;
         try { r = await H.callWS({ type: 'morph/request', kind: 'versions_remove', payload: { card: t.id, key: ver.key } }); } catch (e) { r = { ok: false, error: String(e.message || e) }; }
         if (!r || !r.ok) { this.toast((r && r.error) || 'Morph could not remove that version.'); return; }
-        // The neighbour is shown next; the removed one can be put back.
-        const i = t.kept.versions.findIndex((x) => x.key === ver.key);
-        t.kept = r; t.gone = { key: ver.key, letter: ver.letter, label: ver.label }; t.used = null;
-        const next = r.versions[Math.min(i, r.versions.length - 1)];
-        t.show = next ? next.key : r.current; this.clearMark(t);
+        // The neighbour is shown next (the service says which); the removed
+        // one can be put back.
+        this.takeBench(t, r); t.gone = { key: ver.key, letter: ver.letter, label: ver.label }; t.used = null; t.editing = null;
+        this.clearMark(t);
         haptic('light'); this.schedule(); return;
       }
       case 'ver-unremove': {
@@ -4091,16 +4192,16 @@ ${st.payload ? `<details class="payload"><summary>What ${esc(this.who())} receiv
         let r;
         try { r = await H.callWS({ type: 'morph/request', kind: 'versions_remove', payload: { card: t.id, key, back: true } }); } catch (e) { r = { ok: false, error: String(e.message || e) }; }
         if (!r || !r.ok) { this.toast((r && r.error) || 'Morph could not put that version back.'); return; }
-        t.kept = r; t.show = key; t.gone = null; this.schedule(); return;
+        this.takeBench(t, r); t.gone = null; this.schedule(); return;
       }
       case 'ver-undo': {
         const t = this.s.tell; if (!t || !t.used || t.used.undone) return;
-        const r = await H.callWS({ type: 'morph/request', kind: 'tell_undo', payload: { id: t.used.id } });
+        let r;
+        try { r = await H.callWS({ type: 'morph/request', kind: 'versions_undo', payload: { card: t.id, id: t.used.id } }); } catch (e) { r = { ok: false, error: String(e.message || e) }; }
         if (!r || !r.ok) { this.toast((r && r.error) || 'Morph could not put that back.'); return; }
-        t.used = { ...t.used, undone: true, say: 'Put back. The versions are all still here.' };
+        if (r.versions) this.takeBench(t, r);
         this.dash = null; this.load();
-        await this.loadVersions(t);
-        t.show = t.kept && t.kept.current; this.schedule(); return;
+        this.schedule(); return;
       }
       case 'tell-cancel': this.closeTell(); return;
       case 'tell-refresh': this.dash = null; this.load(); return;

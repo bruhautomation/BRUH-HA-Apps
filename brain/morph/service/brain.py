@@ -85,7 +85,7 @@ def new_id(prefix: str = "morph") -> str:
 def submit(task_id: str, prompt: str, *, schema: dict | None = None, tools: str = "full",
            timeout: int = 900, model: str = "", scheduled: bool = False,
            memory: bool = False, person_words: str | None = None,
-           kind: str = "", session_id: str = "") -> None:
+           kind: str = "", session_id: str = "", thread: bool = False) -> None:
     """Hand brAIn one task. Written to a scratch name and renamed, because
     the listener globs ``*.json`` and must never read half a file.
 
@@ -99,7 +99,12 @@ def submit(task_id: str, prompt: str, *, schema: dict | None = None, tools: str 
     pass, which changes nothing, carries none.
 
     ``origin`` is on every task: it is how brAIn tells a conversation Morph
-    started from the person's own without reading the prompt's wording."""
+    started from the person's own without reading the prompt's wording.
+
+    ``thread=True`` is a card's variants round (versions.py): not a
+    conversation and no wider reach, but it resumes ``session_id`` and
+    answers with the session it ended in, so every round on one card is
+    one thread brAIn remembers."""
     task = {"id": task_id, "prompt": prompt, "ts": int(time.time()), "timeout": int(timeout),
             "source": "morph", "origin": ORIGIN, "tools": tools}
     if person_words is not None:
@@ -116,8 +121,10 @@ def submit(task_id: str, prompt: str, *, schema: dict | None = None, tools: str 
     # listener resumes `session_id` and answers with the session it used.
     if kind == "conversation":
         task["kind"] = "conversation"
-        if session_id:
-            task["session_id"] = str(session_id)[:80]
+    elif thread:
+        task["thread"] = True
+    if session_id and (kind == "conversation" or thread):
+        task["session_id"] = str(session_id)[:80]
     tdir = tasks_dir()
     scratch = tdir / f".{task_id}.tmp"
     scratch.write_text(json.dumps(task), encoding="utf-8")
