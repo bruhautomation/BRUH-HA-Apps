@@ -2,6 +2,12 @@
 
 All notable changes to **brAIn**, newest first. This project adheres to [Semantic Versioning](https://semver.org).
 
+## 5.5.68
+
+### Removed
+
+- 5.5.65's change (#863) is taken back out to be made again: the development loop's run monitor flagged how it was checked, so the change is redone from scratch. Until then the usage pause, the weekly report's usage section, the morning window and those five checks go back to how they were in 5.5.64 (1309, 1655, 1657, 1672, 1674, 1679, 1688, 1689, 1690, 1702).
+
 ## 5.5.67
 
 ### Added

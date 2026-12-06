@@ -29,6 +29,12 @@
       "problem": {
         "binary_sensor": "binary_sensor.kitchen_oven_problem"
       },
+      "target_temperature": {
+        "number": "number.kitchen_oven_target_temperature"
+      },
+      "cook_time": {
+        "number": "number.kitchen_oven_cook_time"
+      },
       "status": {
         "sensor": "sensor.kitchen_oven_status"
       },
@@ -50,18 +56,6 @@
       "error": {
         "sensor": "sensor.kitchen_oven_error"
       },
-      "cook": {
-        "switch": "switch.kitchen_oven_cook"
-      },
-      "auto_start_timer": {
-        "switch": "switch.kitchen_oven_start_timer_automatically"
-      },
-      "keep_warm": {
-        "switch": "switch.kitchen_oven_keep_warm"
-      },
-      "frozen": {
-        "switch": "switch.kitchen_oven_frozen_food"
-      },
       "oven_mode": {
         "select": "select.kitchen_oven_mode"
       },
@@ -74,11 +68,17 @@
       "continue": {
         "button": "button.kitchen_oven_continue"
       },
-      "target_temperature": {
-        "number": "number.kitchen_oven_target_temperature"
+      "cook": {
+        "switch": "switch.kitchen_oven_cook"
       },
-      "cook_time": {
-        "number": "number.kitchen_oven_cook_time"
+      "auto_start_timer": {
+        "switch": "switch.kitchen_oven_start_timer_automatically"
+      },
+      "keep_warm": {
+        "switch": "switch.kitchen_oven_keep_warm"
+      },
+      "frozen": {
+        "switch": "switch.kitchen_oven_frozen_food"
       }
     }
   },
@@ -285,8 +285,7 @@
           "power_loss",
           "stuck_motor",
           "tipped_over",
-          "water_leakage",
-          "offline"
+          "water_leakage"
         ],
         "device_class": "enum",
         "friendly_name": "Kitchen Oven Error"
@@ -320,15 +319,15 @@
           "error",
           "updating"
         ],
-        "last_contact": "2026-10-25T11:00:00-07:00",
+        "device_class": "enum",
+        "friendly_name": "Kitchen Oven Status",
+        "last_contact": "2026-10-25T18:00:00+00:00",
         "last_cook": {
           "started_at": "2026-10-25T18:00:00+00:00",
           "target_temperature": 350.0,
           "temperature_unit": "°F",
           "settings_from": "started on the appliance or in the app"
-        },
-        "device_class": "enum",
-        "friendly_name": "Kitchen Oven Status"
+        }
       },
       "last_changed": "2026-10-25T18:00:00+00:00",
       "last_updated": "2026-10-25T18:00:00+00:00"

@@ -54,9 +54,7 @@ class BrevilleSettingNumber(BrevilleEntity, RestoreNumber):
         # when a cook starts, so they stay editable while the appliance is
         # offline. Once a cook is open they edit that cook, which is a command
         # to the appliance: out of contact that cannot be sent, so not then.
-        # A cook left open as contact went counts (cook_open), not status.active,
-        # which reads false whenever the appliance is offline.
-        if self.coordinator.cook_open(self.appliance):
+        if self.appliance.status.active:
             return super().available
         return self.appliance.on_account
 
