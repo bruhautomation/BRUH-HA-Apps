@@ -5,6 +5,7 @@ import com.google.gson.GsonBuilder;
 import com.google.gson.JsonObject;
 import com.google.gson.JsonParser;
 import com.sun.net.httpserver.HttpExchange;
+import com.sun.net.httpserver.HttpHandler;
 import com.sun.net.httpserver.HttpServer;
 import org.bukkit.Bukkit;
 import org.bukkit.ChunkSnapshot;
@@ -55,6 +56,8 @@ import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.Future;
+import java.util.concurrent.RejectedExecutionException;
+import java.util.concurrent.Semaphore;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicLong;
 import java.util.regex.Pattern;
@@ -109,11 +112,17 @@ public final class BruhSight extends JavaPlugin implements Listener {
     static final long COMMAND_SETTLE_MS = 300;
     static final int COMMAND_LINES_MAX = 200;
     static final int COMMAND_LENGTH_MAX = 32_000;
+    /** Commands running at once. One can wait {@link #COMMAND_WAIT_MAX_MS}
+     *  for a late answer, so they run on threads of their own and never on
+     *  the pool that answers the panel's every-second reads. */
+    static final int COMMANDS_MAX = 2;
 
     private final Gson gson = new GsonBuilder().disableHtmlEscaping().create();
     private final Map<UUID, Deque<Map<String, Object>>> recent = new ConcurrentHashMap<>();
     private HttpServer http;
     private ExecutorService pool;
+    private ExecutorService commandPool;
+    private final Semaphore commands = new Semaphore(COMMANDS_MAX);
     private byte[] token;
     private Path endpoint;
     private Thoughts thoughts;
@@ -153,6 +162,9 @@ public final class BruhSight extends JavaPlugin implements Listener {
         }
         if (pool != null) {
             pool.shutdownNow();
+        }
+        if (commandPool != null) {
+            commandPool.shutdownNow();
         }
         if (endpoint != null) {
             try {
@@ -205,10 +217,19 @@ public final class BruhSight extends JavaPlugin implements Listener {
             return t;
         });
         http.setExecutor(pool);
+        commandPool = Executors.newFixedThreadPool(COMMANDS_MAX, r -> {
+            Thread t = new Thread(r, "BruhSight-command");
+            t.setDaemon(true);
+            return t;
+        });
         http.createContext("/v1/health", ex -> serve(ex, "GET", () -> health()));
         http.createContext("/v1/state", ex -> serve(ex, "GET", () -> onMain(this::state)));
         http.createContext("/v1/blocks", ex -> serve(ex, "POST", () -> blocks(readBody(ex))));
-        http.createContext("/v1/command", ex -> serve(ex, "POST", () -> command(readBody(ex))));
+        http.createContext("/v1/command", capped(commands, commandPool,
+                ex -> serve(ex, "POST", () -> {
+                    throw new Busy();
+                }),
+                ex -> serve(ex, "POST", () -> command(readBody(ex)))));
         http.createContext("/v1/thought", ex -> serve(ex, "POST", () -> {
             JsonObject req = readBody(ex);
             return onMain(() -> thoughts.thought(req));
@@ -239,6 +260,37 @@ public final class BruhSight extends JavaPlugin implements Listener {
 
     // -- http ----------------------------------------------------------------
 
+    /**
+     * A handler that runs {@code work} on {@code runner} while one of {@code
+     * permits} is free, and answers with {@code busy} at once when none is.
+     * The exchange is finished on the runner's thread, so the server's own
+     * pool is handed back as soon as the request has been passed on.
+     */
+    static HttpHandler capped(Semaphore permits, ExecutorService runner,
+                              HttpHandler busy, HttpHandler work) {
+        return ex -> {
+            if (!permits.tryAcquire()) {
+                busy.handle(ex);
+                return;
+            }
+            try {
+                runner.execute(() -> {
+                    try {
+                        work.handle(ex);
+                    } catch (IOException | RuntimeException ignored) {
+                        // The caller went away, or the answer could not be written.
+                    } finally {
+                        permits.release();
+                        ex.close();
+                    }
+                });
+            } catch (RejectedExecutionException e) {
+                permits.release();
+                busy.handle(ex);
+            }
+        };
+    }
+
     interface Answer {
         Object get() throws Exception;
     }
@@ -264,6 +316,9 @@ public final class BruhSight extends JavaPlugin implements Listener {
         } catch (NotHere e) {
             code = 501;
             body = Map.of("error", "not supported on this server");
+        } catch (Busy e) {
+            code = 503;
+            body = Map.of("error", "busy");
         } catch (Exception e) {
             Throwable cause = e instanceof java.util.concurrent.ExecutionException && e.getCause() != null
                     ? e.getCause() : e;
@@ -299,6 +354,10 @@ public final class BruhSight extends JavaPlugin implements Listener {
     static final class NotHere extends Exception {
     }
 
+    /** Too many commands are running already: this one was not run (503). */
+    static final class Busy extends Exception {
+    }
+
     static final class BadRequest extends Exception {
         BadRequest(String why) {
             super(why);
@@ -329,7 +388,8 @@ public final class BruhSight extends JavaPlugin implements Listener {
      * something has been said, {@code settle_ms} of quiet ends it, unless the
      * last line matches {@code pending} ("please wait"). Answers {@code
      * {ok, known, lines, heard}}; {@code known} is false when no such command
-     * exists. A 4xx or a 501 means the command was not run; a 500 means it
+     * exists. A 4xx, a 501 or a 503 (over {@link #COMMANDS_MAX} running)
+     * means the command was not run; a 500 means it
      * was sent and failed, and is never sent again by the caller.
      */
     private Map<String, Object> command(JsonObject req) throws Exception {

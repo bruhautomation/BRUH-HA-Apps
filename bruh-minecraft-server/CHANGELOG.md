@@ -5,6 +5,12 @@ All notable changes to the **BRUH Minecraft Server** add-on are documented here.
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and this
 project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## 1.20.7
+
+### Fixed
+
+- BRUH Sight runs at most two console commands at once, on threads of their own, so a plugin's slow answer never stalls the live view the panel reads every second; a third command at the same moment goes over RCON instead, sent once (1701).
+
 ## 1.20.6
 
 ### Changed
