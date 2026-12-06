@@ -5,6 +5,14 @@ All notable changes to the **BRight** add-on are documented here.
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and this
 project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## 0.24.8
+
+### Changed
+
+- Party › The set: on a phone, the show picker sits under the song's title, so a long title takes two or three lines instead of one word per line; a song with only one show has no picker there (1630).
+- Party and Shows count short clips apart, as Library does: with nothing ticked, a party plays the full songs and leaves the short clips out, and the totals and the button say which they count (1631).
+- The speaker picker on Shows and Party shows the speaker's name only, so it fits on a phone, with why it was chosen on a small line under it; a saved set names its speaker the same way (1632).
+
 ## 0.24.7
 
 ### Removed
