@@ -2,6 +2,12 @@
 
 All notable changes to **brAIn**, newest first. This project adheres to [Semantic Versioning](https://semver.org).
 
+## 5.5.67
+
+### Added
+
+- With GardenRX, once no pick has been logged for a month brAIn writes one end-of-season garden card on Knowledge: the season's total, the crops worth the most, pounds per pick for each crop, and the crops sprayed most for each pound picked (a crop whose spray count GardenRX did not record says so). It is written once a season, from GardenRX's own figures, without a Claude run (1676).
+
 ## 5.5.66
 
 ### Changed
