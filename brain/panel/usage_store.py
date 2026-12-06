@@ -321,6 +321,44 @@ def nudged_at() -> float:
         return 0.0
 
 
+# The usage-limit pause, as the panel last set it (`server.RATE_LIMIT_STATE`).
+# The pause is decided in the panel process, but runs start in others too:
+# the automation listener starts every task Home Assistant hands brAIn, and
+# a pause it could not read let those tasks walk into the refusal all day
+# (#1309 came back as "task" rows). One small file, written by the panel
+# whenever the pause changes and read by whoever is about to start a run
+# nobody is waiting on. `{"until": epoch, "resume_at": "11:20 PM"}`; an
+# absent, unreadable or past file is no pause.
+PAUSE_FILE = os.environ.get("BRAIN_USAGE_PAUSE", "/data/usage-pause.json")
+
+
+def write_pause(until: float, resume_at: str = "") -> None:
+    """Publish the pause (0 clears it). Never raises: a pause that could not
+    be written costs the other processes the hold, not the panel's run."""
+    try:
+        if until and until > time.time():
+            atomic_write.write_json(PAUSE_FILE, {
+                "until": float(until), "resume_at": str(resume_at or "")})
+        elif os.path.exists(PAUSE_FILE):
+            os.remove(PAUSE_FILE)
+    except OSError:
+        pass
+
+
+def pause_state(now: float | None = None) -> dict | None:
+    """The pause in force now (`{"until", "resume_at"}`), or None."""
+    now = time.time() if now is None else now
+    try:
+        with open(PAUSE_FILE, "r", encoding="utf-8") as f:
+            data = json.load(f)
+        until = float(data.get("until") or 0)
+    except (OSError, ValueError, TypeError, AttributeError):
+        return None
+    if until <= now:
+        return None
+    return {"until": until, "resume_at": str(data.get("resume_at") or "")}
+
+
 def _fresh_payload() -> dict | None:
     """The whole tracker file, only when the data is fresh.
 

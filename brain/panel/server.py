@@ -274,6 +274,7 @@ import triage
 import trials
 import undo_store
 import unfix
+import usage_pressure
 import usage_store
 import user_categories
 import voice_mic
@@ -2473,9 +2474,16 @@ async def _weekly_state(now: float) -> dict:
     # could spend a run saying so. The brief has always read "live".
     rows = await asyncio.to_thread(findings_store.list_all, "live")
     settled = await asyncio.to_thread(findings_store.settled_listing)
-    return weekly.gather(rows, settled, power, since, now=now,
-                         humidity=list(_HUMIDITY_WEEK),
-                         where=_energy_where(power.get("devices") or {}))
+    tz, _name = baselines.house_timezone()
+    tally = await asyncio.to_thread(usage_pressure.week, since, now, tz=tz)
+    state = weekly.gather(
+        rows, settled, power, since, now=now,
+        humidity=list(_HUMIDITY_WEEK),
+        where=_energy_where(power.get("devices") or {}),
+        limit=usage_pressure.report_lines(
+            tally, await asyncio.to_thread(settings_store.load)))
+    state["limit_tally"] = tally
+    return state
 
 
 def _energy_where(devices: dict) -> dict:
@@ -2575,6 +2583,8 @@ async def _send_weekly(now: float, *, pressed: bool = False) -> str:
         "findings": state.get("findings") or {},
         "learned": lore,
         "since": state.get("since"),
+        "limit": {k: (state.get("limit_tally") or {}).get(k)
+                  for k in ("runs", "refused", "days")},
     }
     # Same two blocks the brief gets, and for the same reason: the
     # numbers above are what happened this week, and these are what this
@@ -2609,7 +2619,7 @@ async def _send_weekly(now: float, *, pressed: bool = False) -> str:
         return ""
 
     body = weekly.tidy(result.get("text") or result.get("raw") or "")
-    if not body:
+    if not body or not notify_router.compose_weekly(body)[1].strip():
         WEEKLY_STATE["last_error"] = "the reply was too short to send"
         log.warning("weekly report: %s", WEEKLY_STATE["last_error"])
         return ""
@@ -9489,11 +9499,65 @@ def _journal_rate_listener(row: dict) -> None:
         RATE_LIMIT_STATE.update(
             streak=streak, until=until, tier=tier,
             detail=str(row.get("error") or "")[:160])
+        _publish_rate_pause()
     elif row.get("ok"):
         refused = str(RATE_LIMIT_STATE.get("tier") or "")
         if refused and tier and tier != refused:
             return
+        was = float(RATE_LIMIT_STATE.get("until") or 0)
         RATE_LIMIT_STATE.update(streak=0, until=0.0, detail="", tier="")
+        if was:
+            _publish_rate_pause()
+
+
+def _publish_rate_pause() -> None:
+    """The pause, where a run started outside this process can read it
+    (`usage_store.PAUSE_FILE`): the automation listener holds every task
+    nobody is waiting on to it. Never raises."""
+    until = float(RATE_LIMIT_STATE.get("until") or 0)
+    try:
+        said = _house_clock(until) if until else ""
+    except Exception:  # noqa: BLE001 — the time unformatted, not no pause
+        said = ""
+    usage_store.write_pause(until, said)
+
+
+def _journal_limit_listener(row: dict) -> None:
+    """Every Claude run onto its house day, and a refused one with what did
+    not run, for the weekly report's line about the usage limit
+    (`usage_pressure`). Never raises."""
+    if not isinstance(row, dict) or not journal.is_claude_run(row):
+        return
+    try:
+        refused = journal.outcome_of(row) == "rate_limited"
+        missed = _run_words(str(row.get("source") or "")) if refused else ""
+        tz, _name = baselines.house_timezone()
+        usage_pressure.note_run(float(row.get("ts") or time.time()),
+                                refused, missed, tz=tz)
+    except Exception as exc:  # noqa: BLE001 — a tally never fails a run
+        log.debug("could not count the run: %s", exc)
+
+
+def _run_words(source: str) -> str:
+    """A run's source as a person knows it: a card by its title, anything
+    else by the name the usage breakdown spends it under."""
+    try:
+        cat = resolve_category(source)
+    except Exception:  # noqa: BLE001
+        cat = None
+    if isinstance(cat, dict) and cat.get("title"):
+        return f"the {cat['title']} card"
+    label = usage_store.SPEND_GROUPS.get(usage_store.spend_group(source), "")
+    return label.lower() if label else ""
+
+
+def _restore_rate_pause() -> None:
+    """A pause the previous process published, back after a restart. It was
+    in memory only, so a restart inside a refused window opened the gate
+    and the next unattended run met the refusal again."""
+    held = usage_store.pause_state()
+    if held and not float(RATE_LIMIT_STATE.get("until") or 0):
+        RATE_LIMIT_STATE.update(until=held["until"], streak=1)
 
 
 def _rate_limited_now(now: float | None = None) -> float:
@@ -9530,7 +9594,7 @@ def _book_shell_usage(row: dict) -> None:
 # What an in-process row meets on `journal.record`, less the nudge the
 # command line already sent from the process that ran the model.
 _SHELL_HANDLERS = (_book_shell_usage, _journal_report_listener,
-                   _journal_rate_listener)
+                   _journal_rate_listener, _journal_limit_listener)
 
 
 # Why the scheduler last held a card back, per category id. In memory
@@ -15786,6 +15850,39 @@ async def _resident_pass(now: float) -> dict:
                                 charge=charge if tier == wanted else "")
 
 
+# Checks waiting for the next usage window (`_pressure_order`), by name,
+# for the health card; empty while the window is not nearly spent.
+DEFERRED_CHECKS: dict = {"names": [], "why": "", "at": 0.0}
+
+
+def _pressure_order(rows: list[dict], now: float):
+    """``(rows to run in order, deferred)`` while the usage window is
+    nearly spent, else ``(None, [])`` and the batch is chosen as always
+    (`usage_pressure`). Never raises: unread is not nearly spent."""
+    try:
+        why = usage_pressure.tight(
+            usage_store.budget_state(settings_store.load(), now=now),
+            journal.refusals(hours=usage_pressure.RECENT_REFUSAL_S / 3600,
+                             now=now), now)
+    except Exception as exc:  # noqa: BLE001
+        log.debug("could not read the usage window: %s", exc)
+        why = ""
+    if not why:
+        DEFERRED_CHECKS.update(names=[], why="", at=0.0)
+        return None, []
+    ordered, deferred = usage_pressure.order(
+        rows, findings_store.scorecard())
+    names = sorted({checks.title_for(usage_pressure.check_id(r))
+                    for r in deferred})
+    if names and names != DEFERRED_CHECKS["names"]:
+        log.info("%s; %d row(s) from checks never confirmed wait for the "
+                 "next window: %s", why, len(deferred), ", ".join(names))
+        tz, _name = baselines.house_timezone()
+        usage_pressure.note_deferred(now, names, tz=tz)
+    DEFERRED_CHECKS.update(names=names, why=why, at=now)
+    return ordered, deferred
+
+
 def _resident_held(now: float) -> None:
     """The looks are being held by an allowance: keep when that began."""
     if not RESIDENT_STATE.get("held_since"):
@@ -15840,9 +15937,17 @@ async def _resident_look(now: float, settings: dict, thinking: str,
     # whose recency weight favours the newest row, a row that lost one
     # lottery lost every later one to whatever was filed after it.
     limit = resident.next_batch_limit(RESIDENT_STATE.get("batch_limit"))
-    picked = signals.batch(ready, limit,
-                           filed_reserve=limit // 2,
-                           overdue_before=now - triage.SHOW_AFTER_S)
+    # The usage window nearly spent (#1674): rows a check filed go in the
+    # order their check has been confirmed right, and a check never
+    # confirmed waits for the next window. Safety rows never wait.
+    ordered, deferred = await asyncio.to_thread(_pressure_order, ready, now)
+    if ordered is not None:
+        picked = {"batch": ordered[:limit],
+                  "waiting": max(0, len(ordered) - limit) + len(deferred)}
+    else:
+        picked = signals.batch(ready, limit,
+                               filed_reserve=limit // 2,
+                               overdue_before=now - triage.SHOW_AFTER_S)
     batch = picked["batch"]
     taken = {id(row) for row in batch}
     RESIDENT_PENDING.clear()
@@ -21651,6 +21756,9 @@ def _diagnostics_payload() -> dict:
             # refused its runs, which the fault row names as affected
             # rather than each being a problem of its own (#1669).
             "limit_affected": list(LIMIT_AFFECTED),
+            # Checks waiting for the next usage window (#1674), for the
+            # health card's line.
+            "deferred_checks": list(DEFERRED_CHECKS["names"]),
         },
     }
     # Derived last, from everything above it. The verdict is part of the
@@ -33209,6 +33317,9 @@ def make_app() -> web.Application:
         journal.on_record(_journal_usage_listener)
         # And a usage limit met by any run holds the scheduled cards.
         journal.on_record(_journal_rate_listener)
+        # And onto its house day, for what the limit cost in the week.
+        journal.on_record(_journal_limit_listener)
+        _restore_rate_pause()
         # The canary's heartbeat: a start per release, so one that keeps
         # restarting is a regression the cloud reverts (`devloop/canary.py`).
         await asyncio.to_thread(devloop.canary.note_start, ADDON_VERSION)
