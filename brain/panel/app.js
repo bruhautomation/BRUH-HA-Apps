@@ -10856,8 +10856,8 @@ async function remakeMilestone(id, btn) {
       toast(body.error || `Could not make it again (HTTP ${resp.status})`);
       return;
     }
-    toast(body.queued
-      ? "Writing it again — it'll appear here when it lands"
+    toast(body.made ? "Written again from the numbers as they are now"
+      : body.queued ? "Writing it again — it'll appear here when it lands"
       : "Already being written");
     await refreshMilestones();
     renderHouse();
@@ -10904,6 +10904,12 @@ function renderHouse() {
       }
       host.appendChild(makeDrill(id));
     }
+  });
+  // A card with no measurement row behind it (the garden's season, from
+  // GardenRX) is drawn after the rows, open: there is no row to press.
+  const rowIds = new Set(HOUSE_STORES.map(([id]) => id));
+  Object.keys(houseState.cards || {}).forEach((store) => {
+    if (!rowIds.has(store)) host.appendChild(makeMilestoneCard(houseState.cards[store]));
   });
 }
 
