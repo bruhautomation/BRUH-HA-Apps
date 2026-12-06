@@ -256,6 +256,14 @@ def _limit_explains(rec: dict, callers: set[str], refusals: list,
     m = _CALLER_LOGGER.match(str(rec.get("logger") or ""))
     if not m or f"{m.group(1)}:{m.group(2)}" not in callers or not refusals:
         return False
+    # Only the limit's own refusal, read by the one classifier brAIn's
+    # journal uses (`journal.outcome_of`): another failure in the same
+    # automation is that failure, and it is handed over.
+    import journal  # noqa: PLC0415
+    if journal.outcome_of({"outcome": "error",
+                           "error": str(rec.get("message") or "")}) \
+            != "rate_limited":
+        return False
     from checks.automations import LIMIT_SLACK_S  # noqa: PLC0415
     # Its LAST occurrence beside a refusal (brAIn's action was refused as
     # it ran): one logged after the window reset has none near it, and is

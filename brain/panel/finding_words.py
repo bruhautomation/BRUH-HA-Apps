@@ -116,25 +116,55 @@ def household(text) -> str:
 # ---------------------------------------------------------------------------
 
 # Three or more short parts joined by a menu arrow ("A > B > C", "A → B →
-# C", "A › B › C"), optionally quoted. A path of two ("Settings → Devices")
-# is a screen and a press, which brAIn's own steps write and Home Assistant
-# documents; three or more deep inside an app is a model's guess at a
-# screen nobody here has read (#1661).
-_PART = r"[A-Z0-9][\w&()/-]*(?: [\w&()/-]+){0,2}"
+# C", "A › B › C"), optionally quoted: a model's guess at a screen inside
+# somebody else's app that nothing here has read (#1661). Only the path is
+# matched: each part is one or two Title-case words, so a verb before it
+# and the words after it are never part of it.
+_WORD = r"[A-Z][A-Za-z0-9-]*"
+_PART = _WORD + r"(?: " + _WORD + r")?"
 _ARROW = r"\s*(?:>|›|→|»)\s*"
 _MENU_PATH_RE = re.compile(
-    r"(?P<q>[“\"'‘]?)" + _PART + r"(?:" + _ARROW + _PART + r"){2,}"
-    r"(?P=q)")
+    r"(?P<q>[“\"'‘]?)(?P<path>" + _PART + r"(?:" + _ARROW + _PART
+    + r"){2,})(?P=q)(?![\w&])")
+_SPLIT_ARROW_RE = re.compile(_ARROW)
+_SENTENCE_START_RE = re.compile(r"(?:^|[.!?:;]\s+)$")
+# Home Assistant's own top-level screens: a path that starts at one is a
+# screen brAIn's steps name and Home Assistant documents, never rewritten.
+HA_SCREENS = frozenset({
+    "settings", "developer tools", "devices & services", "devices",
+    "automations & scenes", "automations", "overview", "energy", "map",
+    "logbook", "history", "media", "to-do lists", "calendar", "areas",
+    "add-ons", "apps", "system", "dashboards", "people", "profile",
+    "home assistant", "notifications", "integrations"})
+# A number with a unit or a percentage: a reading ("Battery > 20% low"),
+# never a menu.
+_MEASURE_RE = re.compile(r"\d\s*(?:%|[A-Za-z°]+\b)")
 MENU_SAID = "the setting for it"
 
 
+def _menu_path(m: re.Match, text: str) -> str:
+    whole = m.group(0)
+    parts = _SPLIT_ARROW_RE.split(m.group("path"))
+    lead = ""
+    first = parts[0].split(" ")
+    # "Open Lock > …" at a sentence's start: the first word is the verb.
+    if len(first) == 2 and not m.group("q") \
+            and _SENTENCE_START_RE.search(text[:m.start()]):
+        lead, parts[0] = first[0] + " ", first[1]
+    if parts[0].lower() in HA_SCREENS or parts[0].split(" ")[0].lower() \
+            in HA_SCREENS:
+        return whole
+    return lead + MENU_SAID
+
+
 def without_menu_paths(text) -> str:
-    """``text`` with every app menu path three parts deep said as "the
-    setting for it". The rest of the sentence (the app it is in, what to
-    change) is left as written."""
-    if not isinstance(text, str) or not text:
+    """``text`` with every third-party app menu path three parts deep said
+    as "the setting for it". A path from Home Assistant's own screens, a
+    sentence with a reading in it, and every word around a path are left as
+    written."""
+    if not isinstance(text, str) or not text or _MEASURE_RE.search(text):
         return text
-    return _MENU_PATH_RE.sub(MENU_SAID, text)
+    return _MENU_PATH_RE.sub(lambda m: _menu_path(m, text), text)
 
 
 # ---------------------------------------------------------------------------

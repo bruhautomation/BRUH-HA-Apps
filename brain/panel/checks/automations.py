@@ -296,8 +296,12 @@ def dead_service(snap: dict, now: float) -> list[dict]:
             if path:
                 node = _walk_step(item["config"], path)
                 doing = _doing(house, node) or "do its job"
-                row["step_edit"] = {"id": str(item["config"]["id"]),
-                                    "path": path, "do": "remove"}
+                row["step_edit"] = {
+                    "id": str(item["config"]["id"]), "path": path,
+                    "do": "remove",
+                    "service": str(node.get("action") or node.get("service")
+                                   or "").strip().lower(),
+                    "targets": _target_ids(node)[0]}
                 row["fix_label"] = "Remove the step"
                 row["fix"] = (f"Remove the step that would {doing}: Home "
                               "Assistant no longer has that action, so the "
@@ -871,7 +875,8 @@ def _step_change(house: House, item: dict, path: str, stopped: dict,
     doing = _doing(house, node) or "do its job"
     if services and "." in service and "{" not in service \
             and service not in services:
-        edit = {"id": ident, "path": path, "do": "remove"}
+        edit = {"id": ident, "path": path, "do": "remove",
+                "service": service, "targets": _target_ids(node)[0]}
         return {"edit": edit, "label": "Remove the step",
                 "said": (f"Remove the step that would {doing}: Home "
                          "Assistant no longer has that action, so the step "
@@ -882,7 +887,8 @@ def _step_change(house: House, item: dict, path: str, stopped: dict,
         hub = spell_integration(service.partition(".")[0])
         ids = _target_ids(node)[0]
         kept = [house.label(e) for e in ids if e not in strangers]
-        edit = {"id": ident, "path": path, "do": "drop", "drop": strangers}
+        edit = {"id": ident, "path": path, "do": "drop", "drop": strangers,
+                "service": service, "targets": ids}
         short = house.label(strangers[0]) if len(strangers) == 1 else ""
         return {"edit": edit, "who": names,
                 "label": (f"Take out {short}" if short and len(short) <= 24
@@ -894,7 +900,8 @@ def _step_change(house: House, item: dict, path: str, stopped: dict,
                          + (f" {join_names(kept, limit=3)} still "
                             "gets it." if kept else ""))}
     if stopped and later:
-        edit = {"id": ident, "path": path, "do": "carry_on"}
+        edit = {"id": ident, "path": path, "do": "carry_on",
+                "service": service, "targets": _target_ids(node)[0]}
         return {"edit": edit, "label": "Let the rest run",
                 "said": (f"Let the steps after it run even when "
                          f"{stopped['who']} does not answer, so the rest of "
@@ -960,11 +967,18 @@ def calls_brain(config) -> bool:
 
 
 def _failed_on_limit(house: House, item: dict, last: dict) -> bool:
-    """True, with its trail line, when ``last`` is a brAIn automation's run
-    that failed while the usage limit refused brAIn's runs."""
+    """True, with its trail line, when ``last`` is a run that failed at one
+    of brAIn's own actions while the usage limit refused brAIn's runs."""
     refusals = [float(t) for t in house.snap.get("limit_refusals") or ()
                 if isinstance(t, (int, float))]
-    if not refusals or not calls_brain(_config_for(house, item) or {}):
+    if not refusals:
+        return False
+    # Only a failure AT a brAIn action: a brAIn automation whose other step
+    # failed (a light, a lock) is that failure, and it is filed.
+    node = _walk_step(_config_for(house, item), last.get("last_step"))
+    service = (str(node.get("action") or node.get("service") or "")
+               if isinstance(node, dict) else "")
+    if service.strip().lower().partition(".")[0] != "brain":
         return False
     # The run failed beside a refusal (brAIn's action was refused as it
     # ran); one that failed after the window reset has none near it.

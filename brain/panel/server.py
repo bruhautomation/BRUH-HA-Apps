@@ -7237,6 +7237,10 @@ async def _run_plan(job_id: str) -> None:
         _set_job(job_id, state="error", error=str(exc)[:500])
 
 
+# The house's services as the last checks pass read them (`step_edit`).
+LAST_SERVICES: list[str] = []
+
+
 def _step_edit_plan(finding: dict, change: str) -> dict | None:
     """The plan for a check's own edit (`step_edit.plan`), or None: when
     the row carries none, the person wrote a different change, or the
@@ -7255,7 +7259,9 @@ def _step_edit_plan(finding: dict, change: str) -> dict | None:
     cfg = next((c for c in configs.get("automations") or []
                 if isinstance(c, dict)
                 and str(c.get("id")) == str(edit.get("id"))), None)
-    return step_edit.plan(edit, cfg, said) if cfg else None
+    # The services Home Assistant has now (the last checks pass): a step
+    # removed for calling a missing action is removed only while it is.
+    return step_edit.plan(edit, cfg, said, LAST_SERVICES) if cfg else None
 
 
 async def _store_plan(job_id: str, ts: int, plan: dict) -> None:
@@ -14496,6 +14502,7 @@ def _note_registry(snapshot: dict) -> None:
     # is known by its domain whatever that is called (`house_words.ids`).
     if snapshot.get("services"):
         house_words.note_services(snapshot.get("services"))
+        LAST_SERVICES[:] = sorted(str(x) for x in snapshot.get("services") or ())
     try:
         states = snapshot.get("states") or {}
         if isinstance(states, dict) and states:

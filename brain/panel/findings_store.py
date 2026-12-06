@@ -79,6 +79,7 @@ import answers
 import atomic_write
 import finding_words
 import house_words
+import importance
 import numfmt
 import personality
 import step_edit
@@ -1186,7 +1187,15 @@ def shown(entry: dict) -> dict:
         if (out.get("status") in ("open", "needs_you", "triaging")
                 and str(out.get("kind") or "problem") == "problem"
                 and out.get("source") not in PLAIN_EXEMPT):
-            out["fix"] = NO_STEP
+            cls = importance.class_of(out)
+            if str(out.get("severity") or "") == "critical" \
+                    or cls in ("security", "safety"):
+                out["fix"] = NO_STEP_AT_STAKE.format(
+                    what="the house's safety" if cls == "safety" else
+                    "who can get in" if cls == "security" else
+                    "something urgent")
+            else:
+                out["fix"] = NO_STEP
     return out
 
 
@@ -1287,9 +1296,16 @@ _HOUSE_BOOK_FIX = ("Your answer goes into the house book: the plain-language "
 
 # What an open problem says under "what to do" when no step is left to show:
 # that nothing needs doing, why, and the choices the card offers.
-NO_STEP = ("Nothing needs doing unless this matters to you: brAIn keeps "
-           "watching it. Dismiss it, or ask brAIn to change or turn off what "
-           "causes it.")
+NO_STEP = ("Nothing needs doing now: brAIn found no step that would change "
+           "it, and it keeps watching. Dismiss it, or ask brAIn to change or "
+           "turn off what causes it.")
+# …and on a critical row, or one about security or safety (`importance`),
+# never "nothing needs doing": what brAIn could not work out, and the two
+# ways forward.
+NO_STEP_AT_STAKE = ("brAIn could not work out a step from what it read, and "
+                    "this is about {what}, so it is not left as nothing to "
+                    "do: ask brAIn in the chat to look into it, or add it to "
+                    "To Do to check it yourself.")
 
 
 # A step that was only a developer's (a path, a tool, an id) and has no To

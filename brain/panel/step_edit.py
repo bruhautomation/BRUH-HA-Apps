@@ -30,6 +30,7 @@ DOS = ("remove", "drop", "carry_on")
 _CONFIG_ID_RE = re.compile(r"^[A-Za-z0-9_.-]{1,128}$")
 _PATH_RE = re.compile(r"^[a-z_]+(?:/[a-z_0-9]+)*$")
 _ENTITY_RE = re.compile(r"^[a-z_][a-z0-9_]*\.[a-z0-9_]+$")
+_SERVICE_RE = re.compile(r"^[a-z_][a-z0-9_]*\.[a-z0-9_]+$")
 _PLURAL_KEY = {"action": "actions", "actions": "action",
                "trigger": "triggers", "triggers": "trigger",
                "condition": "conditions", "conditions": "condition"}
@@ -46,7 +47,16 @@ def clean(value) -> dict:
     if (not _CONFIG_ID_RE.match(entry_id) or not _PATH_RE.match(path)
             or do not in DOS or not path.split("/")[-1].isdigit()):
         return {}
-    out = {"id": entry_id, "path": path, "do": do}
+    # The step as the check saw it: the action it called and what it
+    # targeted, re-checked before a plan is built from the edit.
+    service = str(value.get("service") or "").strip().lower()
+    if not _SERVICE_RE.match(service):
+        return {}
+    out = {"id": entry_id, "path": path, "do": do, "service": service}
+    targets = [str(e) for e in value.get("targets") or []
+               if isinstance(e, str) and _ENTITY_RE.match(e)][:MAX_DROP * 2]
+    if targets:
+        out["targets"] = targets
     if do == "drop":
         drop = [str(e) for e in value.get("drop") or []
                 if isinstance(e, str) and _ENTITY_RE.match(e)][:MAX_DROP]
@@ -102,10 +112,21 @@ def _drop_from(step: dict, drop: set[str]) -> bool:
     return left
 
 
-def apply(config: dict, edit: dict) -> dict | None:
-    """``config`` with the edit made, or None when the step is not where
-    the edit says (the automation changed since), or the result would be
-    an automation with no action left."""
+def _targets(step: dict) -> set[str]:
+    out: set[str] = set()
+    for holder in (step.get("target"), step.get("data"), step):
+        if isinstance(holder, dict):
+            ids = holder.get("entity_id")
+            out |= {ids} if isinstance(ids, str) else {
+                e for e in ids or [] if isinstance(e, str)}
+    return out
+
+
+def apply(config: dict, edit: dict, services=None) -> dict | None:
+    """``config`` with the edit made, or None when the step at the path is
+    no longer the one the edit was written for (another action, other
+    targets, or — for ``remove`` — an action Home Assistant has again, or
+    ``services`` unknown), or the result would leave no action."""
     edit = clean(edit)
     if not edit or not isinstance(config, dict):
         return None
@@ -114,7 +135,17 @@ def apply(config: dict, edit: dict) -> dict | None:
     if parent is None or not isinstance(parent[i], dict):
         return None
     step = parent[i]
-    service = str(step.get("action") or step.get("service") or "")
+    service = str(step.get("action") or step.get("service") or "").strip().lower()
+    if service != edit["service"]:
+        return None
+    if edit.get("targets") and _targets(step) != set(edit["targets"]):
+        return None
+    if edit["do"] == "drop" and not set(edit["drop"]) <= _targets(step):
+        return None
+    if edit["do"] == "remove":
+        known = {str(x).lower() for x in services or ()}
+        if not known or service in known:
+            return None
     if edit["do"] == "carry_on":
         if step.get("continue_on_error") is True:
             return None
@@ -131,13 +162,22 @@ def apply(config: dict, edit: dict) -> dict | None:
     return new
 
 
-def plan(edit: dict, config: dict, said: str) -> dict | None:
+def plan(edit: dict, config: dict, said: str, services=None) -> dict | None:
     """The plan a press on the card's button stores: one `edit_automation`
-    op with the new config, the household's sentence as its one step.
-    None when the edit no longer applies (then a model plans as before)."""
+    op with the new config, the household's sentence as its one step,
+    validated by the same `plan_ops.clean_ops` a model's plan is. None when
+    the edit no longer applies or the op is refused (then a model plans as
+    before)."""
+    import plan_ops  # noqa: PLC0415 — the one validator of an op
+
     edit = clean(edit)
-    new = apply(config, edit)
+    new = apply(config, edit, services)
     if new is None:
+        return None
+    try:
+        ops = plan_ops.clean_ops([{"op": "edit_automation", "id": edit["id"],
+                                   "new_config": new}])
+    except plan_ops.Refused:
         return None
     return {
         "can_fix": True, "needs_you": False,
@@ -148,6 +188,5 @@ def plan(edit: dict, config: dict, said: str) -> dict | None:
                  if edit["do"] != "carry_on" else
                  "A failure at that step is no longer reported as the "
                  "automation failing. Undo puts the old version back."),
-        "ops": [{"op": "edit_automation", "id": edit["id"],
-                 "new_config": new}],
+        "ops": ops,
     }
