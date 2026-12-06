@@ -9925,12 +9925,12 @@ function factSubjectText(f) {
 const FACT_KIND_WORDS = {
   "": "All", house: "House", area: "Rooms", entity: "Devices",
   person: "People", rule: "Rules you set", unwatched: "Not watched",
-  records: "Records",
+  records: "Kept by brAIn",
 };
 // What a person narrows by. "All" is the chip that clears the others, and a
-// kind this house holds nothing of is left out. "Records" are the rows brAIn
-// keeps by itself (a season's totals, a suggestion accepted, a chore marked
-// done: `facts_store.is_record`): left out of every other list, All
+// kind this house holds nothing of is left out. "Kept by brAIn" are the
+// rows brAIn writes by itself (a card's discoveries, a fix, a season's
+// totals, a suggestion accepted: `facts_store.is_record`): left out of every other list, All
 // included, so the list opens on what people taught (#1565).
 const FACT_CHIPS = ["", "area", "entity", "house", "rule", "unwatched", "records"];
 
@@ -9944,7 +9944,7 @@ function factShownText(f) {
   const text = String((f && f.text) || "");
   if (f && f.source === "homeowner" && text.startsWith(FACT_CONFIRMED_LEAD)) {
     const rest = text.slice(FACT_CONFIRMED_LEAD.length).trim();
-    if (rest) return rest.charAt(0).toUpperCase() + rest.slice(1);
+    if (rest) return rest;
   }
   return text;
 }
@@ -10134,7 +10134,7 @@ function paintFactChips() {
     chip.dataset.kind = k;
     chip.appendChild(el("span", null, FACT_KIND_WORDS[k]));
     if (k === "records") {
-      tip(chip, "What brAIn keeps by itself, such as a season's totals or a suggestion you accepted. Kept out of the other lists.");
+      tip(chip, "What brAIn wrote down by itself: what its insight cards found, what its fixes changed, a season's totals, a suggestion you accepted. Kept out of the other lists.");
     }
     chip.appendChild(el("span", "pillcount", String(n)));
     chip.setAttribute("aria-pressed", on ? "true" : "false");
@@ -14525,7 +14525,9 @@ const chatState = {
   answerNode: null,  // the reply's last answer, which carries that button
 };
 
-function chatLog() { return $("#chatLog"); }
+// While older events are drawn behind the last screen (`chatBackfill`),
+// they go into a detached box rather than the page.
+function chatLog() { return chatState.logOverride || $("#chatLog"); }
 
 // Sticky-bottom, but only if you were already there — nothing is ruder than
 // yanking someone back down while they are reading what scrolled past.
@@ -14575,7 +14577,8 @@ function chatMarkdown(text) {
 // the first two.
 function chatStepsFold() {
   const have = chatState.steps;
-  if (have && have.isConnected) return have;
+  if (have && (have.isConnected
+      || (chatState.logOverride && chatState.logOverride.contains(have)))) return have;
   const box = el("details", "steps");
   const sum = el("summary");
   sum.appendChild(el("span", "tdot"));
@@ -14839,6 +14842,7 @@ function chatToolResult(ev) {
 function chatStatus(verb) {
   // Replayed transcripts render the same events a live turn does; a status
   // line for last Tuesday's tool call is a spinner that never stops.
+  if (chatState.logOverride) return;
   if (chatState.runState !== "busy" && !chatState.pendingSend) return;
   chatState.statusVerb = verb || chatState.statusVerb || "Working…";
   let node = chatState.working;
@@ -15363,6 +15367,7 @@ function chatBilledPerToken() {
 }
 
 function chatReset() {
+  chatState.backfillGen = (chatState.backfillGen || 0) + 1;
   chatStatusClear();
   chatLog().innerHTML = "";
   chatState.live = null;
@@ -15476,14 +15481,18 @@ function chatConnect() {
       chatMeta();
       chatState.cli = ev.cli || chatState.cli;
       restoreChatFinding(ev.finding_ts || 0);
-      // Every event, with no layout read between them (`chatAtBottom`),
-      // then one scroll to the end: the last screen is what paints first.
+      // The last turns first, with no layout read between them
+      // (`chatAtBottom`), then one scroll to the end: the last screen is
+      // what paints first. Everything before them is drawn in the frames
+      // after, above it, without moving the view (`chatBackfill`, #1684).
+      const { head, tail } = chatSplitReplay(ev.events || []);
       chatState.replaying = true;
       try {
-        (ev.events || []).forEach(chatRender);
+        tail.forEach(chatRender);
       } finally {
         chatState.replaying = false;
       }
+      chatBackfill(head);
       chatSetState(ev.state, ev.error);
       if (ev.permission) {
         // A reload mid-question: the turn is still blocked on this card,
@@ -15512,6 +15521,86 @@ function chatConnect() {
       }
     }
   };
+}
+
+// A snapshot, split for drawing: `tail` is the last turns (from a message
+// somebody sent, so a tool and its result are never apart), at least
+// `CHAT_TAIL_EVENTS` of them; `head` is what came before, kept to what
+// draws the transcript. Only what follows the last `cleared` is drawn at
+// all, which is what replaying it in order showed. A conversation too
+// short to split, or one long turn, is all tail.
+const CHAT_TAIL_EVENTS = 80;
+const CHAT_HEAD_TYPES = new Set(["user", "text", "thinking", "tool",
+  "tool_result", "background", "resolutions", "notice", "result",
+  "permission", "permission_done", "text_delta", "thinking_delta"]);
+function chatSplitReplay(events) {
+  let from = 0;
+  events.forEach((e, i) => { if (e && e.type === "cleared") from = i + 1; });
+  const all = events.slice(from);
+  let cut = 0;
+  for (let i = all.length - CHAT_TAIL_EVENTS; i > 0; i -= 1) {
+    if (all[i] && all[i].type === "user") { cut = i; break; }
+  }
+  return { head: all.slice(0, cut).filter((e) => e && CHAT_HEAD_TYPES.has(e.type)),
+           tail: all.slice(cut) };
+}
+
+// The drawing state `chatRender` keeps between events. The older events are
+// drawn under a state of their own, so the conversation on screen, and
+// anything that arrives on the stream meanwhile, keeps its own.
+const CHAT_DRAW_KEYS = ["live", "liveText", "liveThink", "thinkBoxes",
+  "permCard", "tools", "steps", "question", "answerNode"];
+function chatDrawState(from) {
+  const out = {};
+  CHAT_DRAW_KEYS.forEach((k) => { out[k] = from[k]; });
+  return out;
+}
+
+// Draw `events` above what is on screen, a slice per frame, into a
+// detached box, then put the box in at the top in one go, keeping the
+// distance from the bottom so the view does not move. A new snapshot (or
+// a reset) while it works abandons it. A failure keeps what is on screen.
+const CHAT_BACKFILL_SLICE = 120;
+function chatBackfill(events) {
+  chatState.backfillGen = (chatState.backfillGen || 0) + 1;
+  if (!events.length) return;
+  const gen = chatState.backfillGen;
+  const box = document.createElement("div");
+  let own = { live: null, liveText: "", liveThink: null, thinkBoxes: [],
+              permCard: null, tools: new Map(), steps: null, question: "",
+              answerNode: null };
+  let at = 0;
+  let failed = false;
+  const step = () => {
+    if (gen !== chatState.backfillGen) return;
+    const mine = chatDrawState(chatState);
+    Object.assign(chatState, own);
+    chatState.logOverride = box;
+    chatState.replaying = true;
+    try {
+      events.slice(at, at + CHAT_BACKFILL_SLICE).forEach(chatRender);
+      at += CHAT_BACKFILL_SLICE;
+    } catch (e) {
+      failed = true;   // stop; what is on screen stays
+    } finally {
+      own = chatDrawState(chatState);
+      chatState.logOverride = null;
+      chatState.replaying = false;
+      Object.assign(chatState, mine);
+    }
+    if (failed) return;
+    if (at < events.length) { requestAnimationFrame(step); return; }
+    if (!box.firstChild) return;
+    const log = $("#chatLog");
+    if (!log) return;
+    const fromBottom = log.scrollHeight - log.scrollTop;
+    const frag = document.createDocumentFragment();
+    while (box.firstChild) frag.appendChild(box.firstChild);
+    log.insertBefore(frag, log.firstChild);
+    log.scrollTop = log.scrollHeight - fromBottom;
+    $("#chatEmpty").classList.toggle("hidden", log.childElementCount > 0);
+  };
+  requestAnimationFrame(step);
 }
 
 function chatDisconnect() {
@@ -18587,7 +18676,7 @@ function renderNotifyPolicy(settings) {
 
 $("#setNotifyLevel").addEventListener("change", () => {
   const id = $("#setNotifyLevel").value;
-  saveSettings({ notify_level: id }, `Saved — ${notifyFloorWords(id)} will notify you`);
+  saveSettings({ notify_level: id }, `Saved — brAIn will notify you about ${notifyFloorWords(id)}`);
 });
 $("#setNotifyLevelReset").addEventListener("click", () => {
   saveSettings({ notify_level: "" }, "Back to the add-on's setting");

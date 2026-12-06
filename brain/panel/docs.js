@@ -1822,8 +1822,8 @@ answer ends them — "I've fixed it", "Ignore", "Snooze", "Add to To Do", or the
 simply stopping reporting it — and so does a restart, which picks the ladder up
 where it left off rather than starting it over.
 
-A finding at or above \`findings_notify_min_severity\` (default \`critical\`) that
-is **not** in that class is pushed **once**, held through quiet hours unless its
+A finding at or above \`findings_notify_min_severity\` (default \`critical\`, or the
+level chosen in ⚙ › Notifications) that is **not** in that class is pushed **once**, held through quiet hours unless its
 check says it cannot wait.
 
 Everything below the floor is **quiet**: no message, and nothing lost — it is
@@ -5157,7 +5157,7 @@ the Ask tab itself), because it changes nothing about how the add-on runs.
 | \`memory_max_kb\` | 1–64 | \`32\` | Size cap for the memory document. A pass that cannot fit under it files nothing, so this is the setting to raise when the log says the document is full. |
 | \`study_timeout_minutes\` | 2–120 | \`30\` | Wall-clock limit for a study session. |
 | \`findings_notify_service\` | string | **(empty)** | A \`notify.*\` service (with or without the prefix) that gets a push when brAIn files a new finding. Empty means no notifications — Needs you, the sensor and the \`brain_finding\` event work either way. |
-| \`findings_notify_min_severity\` | \`info\` \\| \`warning\` \\| \`serious\` \\| \`critical\` | \`critical\` | Only findings at or above this severity are pushed. The default keeps your phone for what cannot wait — a leak, a freeze, a hub that has stopped answering, which are also the only ones brAIn reminds you about a second time. Everything else waits on Needs you, in your to-do list and in Repairs. Set it to \`serious\` for the old behaviour, where a dying battery is pushed once as well. |
+| \`findings_notify_min_severity\` | \`info\` \\| \`warning\` \\| \`serious\` \\| \`critical\` | \`critical\` | Only findings at or above this severity are pushed, unless a level is chosen in ⚙ › Notifications, which then takes its place. The default keeps your phone for what cannot wait — a leak, a freeze, a hub that has stopped answering, which are also the only ones brAIn reminds you about a second time. Everything else waits on Needs you, in your to-do list and in Repairs. Set it to \`serious\` for the old behaviour, where a dying battery is pushed once as well. |
 | \`notify_quiet_start\` | string | \`22\` | The hour (0–23, your home's timezone) from which only urgent findings ring your phone. Everything else is held and delivered as one message when the quiet ends. |
 | \`notify_quiet_end\` | string | \`7\` | The hour held findings are delivered. A window that crosses midnight (22 to 7) is the normal case. Set both the same, or both empty, for no quiet hours. |
 | \`morning_brief\` | bool | \`false\` | One short message a day, at the hour your home actually starts moving, and only when there is something to say. Each one sent costs a Claude turn; a quiet morning costs nothing. Needs \`findings_notify_service\` set. |

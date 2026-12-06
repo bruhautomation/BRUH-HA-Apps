@@ -6950,7 +6950,9 @@ async def _generate(insight_id: str) -> None:
             if created:
                 # With the run that learned it, so "See the run" on the
                 # Knowledge tab opens the card's own conversation.
-                await _submit_memory(fact, run_id=run_id or "")
+                # A card run's own discovery: Knowledge keeps it with what
+                # brAIn keeps by itself, not with what it was taught (#1565).
+                await _submit_memory(fact, run_id=run_id or "", record=True)
                 learned_now += 1
         # What the next run will be compared against. Taken AFTER the run
         # rather than before it: the question the gate asks is "has
@@ -7345,7 +7347,7 @@ async def _run_fix(job_id: str) -> None:
                 f"brAIn fixed this on {time.strftime('%Y-%m-%d')}: "
                 f"{finding['text']} — {'; '.join(parsed['changed'])}",
                 source="fix", subject=subjects[0] if subjects else "",
-                subjects=subjects[1:],
+                subjects=subjects[1:], record=True,
                 run_id=capture.run_id_from(result.get("meta") or {}))
         # Anything it noticed on the way in becomes its own finding rather
         # than an edit it was not asked to make — and goes through triage
@@ -7726,7 +7728,7 @@ async def _run_typed_fix(job_id: str, finding: dict) -> None:
                     f"brAIn fixed this on {time.strftime('%Y-%m-%d')}: "
                     f"{finding.get('text')} — {'; '.join(changed)}",
                     source="fix", subject=subjects[0] if subjects else "",
-                    subjects=subjects[1:],
+                    subjects=subjects[1:], record=True,
                     run_id=capture.run_id_from(run_meta))
         if also:
             findings_store.add_many(triage.gate(
@@ -8844,7 +8846,7 @@ async def _run_milestone(job_id: str) -> None:
                 knowledge_store.add_fact, fact, "insights",
                 f"milestone:{mile_id}")
             if created:
-                await _submit_memory(fact, run_id=run_id or "")
+                await _submit_memory(fact, run_id=run_id or "", record=True)
         _set_job(job_id, state="done", error="")
         log.info("milestone card written: %s (%s)", mile_id, card["title"])
     except Exception as exc:  # noqa: BLE001 — job errors surface in the UI
@@ -10637,7 +10639,20 @@ def _status_invalidate() -> None:
 
 
 async def _status_compute(gen: int):
-    value = await asyncio.to_thread(_status_payload)
+    try:
+        value = await asyncio.to_thread(_status_payload)
+    except Exception as exc:
+        # A read that failed ends the copy: the next request waits for a
+        # fresh read and meets the error itself, as before the cache,
+        # rather than being handed a picture that may be ten minutes old.
+        # Said once per run of failures, not once per poll.
+        _STATUS_CACHE.update(value=None, held_gen=-1)
+        if not _STATUS_CACHE.get("failing"):
+            _STATUS_CACHE["failing"] = True
+            log.warning("the status read failed: %s", textclip.said(exc))
+        raise
+    if _STATUS_CACHE.pop("failing", False):
+        log.info("the status read works again")
     if gen == _STATUS_CACHE["gen"]:
         _STATUS_CACHE.update(at=time.monotonic(), value=value, held_gen=gen)
     return value
@@ -10651,9 +10666,8 @@ def _status_task() -> asyncio.Future:
         task = asyncio.ensure_future(_status_compute(gen))
         # A read behind the answer that fails is logged, never left as an
         # unretrieved exception; the next poll reads again.
-        task.add_done_callback(
-            lambda t: t.cancelled() or (t.exception() and log.debug(
-                "status read failed: %s", t.exception())))
+        # (`_status_compute` has already said it.)
+        task.add_done_callback(lambda t: t.cancelled() or t.exception())
         _STATUS_CACHE.update(task=task, task_gen=gen)
     return task
 
@@ -10683,11 +10697,7 @@ async def status_fresh_middleware(request: web.Request, handler):
 
 
 async def h_status(request: web.Request) -> web.Response:
-    try:
-        auth, read = await _status_read("fresh" in request.query)
-    except Exception as exc:  # noqa: BLE001 — answered the way it always was
-        log.debug("status cache unread, reading directly: %s", exc)
-        auth, read = await asyncio.to_thread(_status_payload)
+    auth, read = await _status_read("fresh" in request.query)
     # Re-earn a verdict that has gone stale. Lazy on purpose — see
     # AUTH_RECHECK_S: this is the one path a person looking at the panel
     # already drives, so the cost lands where somebody is asking and
@@ -11369,7 +11379,8 @@ async def h_insight_refine(request: web.Request) -> web.Response:
         fact = (f'Homeowner feedback on the "{card["title"]}" insight card: '
                 f'{entry["text"]}')
         knowledge_store.add_fact(fact, source="feedback", category=card_id)
-        await _submit_memory(fact)
+        # The record of a press on a card, not a fact about the house.
+        await _submit_memory(fact, record=True)
     _enqueue(card_id, question=question, refine=note)
     return web.json_response({
         "queued": [card_id], "remembered": remember,
@@ -11946,7 +11957,8 @@ async def h_feedback_add(request: web.Request) -> web.Response:
     # feedback is durable knowledge about this home's preferences — remember it
     fact = f'Homeowner feedback on the "{cat["title"]}" insight card: {entry["text"]}'
     knowledge_store.add_fact(fact, source="feedback", category=cat_id)
-    await _submit_memory(fact)
+    # The record of a press on a card, not a fact about the house.
+    await _submit_memory(fact, record=True)
     return web.json_response(
         {"added": entry, "feedback": feedback_store.list_feedback(cat_id)})
 
@@ -27904,7 +27916,7 @@ async def h_finding_unfix(request: web.Request) -> web.Response:
         await _submit_memory(
             f"brAIn undid its own fix on {time.strftime('%Y-%m-%d')}: "
             f"{finding['text']} — the change was put back, so the house is "
-            "as it was before it.", source="fix")
+            "as it was before it.", source="fix", record=True)
     log.info("finding %s undone: %d file(s) back, %d service call(s) listed",
              finding["ts"],
              len(outcome["restored"]) + len(outcome["removed"]), len(calls))

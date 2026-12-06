@@ -1383,6 +1383,11 @@ BROWSE_MAX = 200
 # (`proposals.memory_line`, the "done" ending in `server`): nothing a person
 # typed is read for words.
 CALIBRATION_PREDICATE = "judgement:calibration"
+# Writers whose every row is brAIn's own: an insight card's or a
+# milestone's discoveries and feedback on a card (`_submit_memory`'s
+# default `insights`), and what a fix changed (`fix`). Their rows are
+# records whatever they say, read by who wrote them (#1565).
+MACHINE_SOURCES = frozenset({"insights", "fix"})
 RECORD_SOURCES = frozenset({"homeowner"})
 RECORD_LEADS = ("Asked brAIn for an automation and accepted it: ",
                 "Accepted brAIn's suggestion: ",
@@ -1401,6 +1406,8 @@ def is_record(row: dict) -> bool:
         if row.get("keyed") is True or row.get("record") is True:
             return True
         if str(row.get("predicate") or "") == CALIBRATION_PREDICATE:
+            return True
+        if str(row.get("source") or "") in MACHINE_SOURCES:
             return True
         return (str(row.get("source") or "") in RECORD_SOURCES
                 and str(row.get("text") or "").startswith(RECORD_LEADS))
