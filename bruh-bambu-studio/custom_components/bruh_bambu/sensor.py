@@ -168,7 +168,7 @@ class FailureDetectionSensor(_PrinterSensor):
     """Print failure detection in a word, with what it last saw.
 
     off, idle, watching, looking, basic (no brAIn: the free checks only),
-    warning, failure, covered, dark, frozen, no_camera. Never unavailable,
+    unsure (the last look could not tell; it looks again a few layers on), warning, failure, covered, dark, frozen, no_camera. Never unavailable,
     for StatusSensor's reason: why it is not watching is the attribute.
     """
     key = "failure_detection"

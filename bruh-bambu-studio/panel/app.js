@@ -6,7 +6,7 @@
 "use strict";
 
 const $ = (sel, root = document) => root.querySelector(sel);
-const state = { data: null, files: [], fileQuery: "", fileSort: "new", view: "studio", busy: new Set(), armed: null };
+const state = { data: null, files: [], fileQuery: "", fileSort: "new", fileShow: "all", view: "studio", busy: new Set(), armed: null };
 
 function api(path, opts = {}) {
   const init = { ...opts, headers: { ...(opts.headers || {}) } };
@@ -481,11 +481,6 @@ function ring(pct, done = false) {
   return el("div", { class: "ring", style: `--p:${value}`, role: "img", "aria-label": `${value}% done` }, el("span", {}));
 }
 
-function plateWatching(p) {
-  const w = p.failure_detection;
-  return Boolean(w && w.plate_watch);
-}
-
 // The job: what is printing (or what just finished, until the plate is
 // cleared), its progress and its two buttons. Nothing once the plate is
 // clear: a finished print that is no longer on the plate is not news.
@@ -502,7 +497,11 @@ function jobBlock(p) {
   const finished = p.state === "finish";
   let stage;
   if (p.printing) stage = p.stage || "Printing";
-  else if (finished) stage = plateWatching(p) ? "Finished — it clears itself once the part is off the plate." : "Finished — on the plate.";
+  // One instruction, and the same plate the Failure detection block reads
+  // (`failure_detection.plate`): this is drawn only while it is not clear, so
+  // it never says the plate will clear itself beside a look that saw the
+  // part still on it.
+  else if (finished) stage = `Take the part off, then ${matchMedia("(pointer: coarse)").matches ? "tap" : "click"} Plate is clear.`;
   else stage = "The print failed.";
   const buttons = el("div", { class: "jobbtns" });
   if (p.state === "pause") {
@@ -521,10 +520,10 @@ function jobBlock(p) {
         setTimeout(() => { if (state.armed === p.id) { state.armed = null; renderPrinters(true); } }, 4000);
       } }, icon("stop"), armed ? "Stop?" : null));
   } else {
-    buttons.append(el("button", { type: "button", title: "The part is off the plate",
+    buttons.append(el("button", { type: "button", class: finished ? "primary" : "", title: "The part is off the plate",
       onclick: () => watchAct(p, "plate_clear") }, "Plate is clear"));
   }
-  return el("div", { class: "job" },
+  return el("div", { class: `job${p.printing ? "" : " over"}` },
     ring(p.progress, finished && !p.printing),
     // The print's name and progress are the header's line (jobLine).
     el("div", { class: "jobtext" },
@@ -752,7 +751,7 @@ function manualBlock(p) {
 // summary (`failure_detection`); the history is fetched when opened.
 const WATCH_STATUS = {
   off: ["Off", ""], idle: ["Ready", "done"], watching: ["Watching", "live"], looking: ["Looking", "live"],
-  basic: ["Watching (basic)", "live"], warning: ["Warning", "warn"], failure: ["Failure", "bad"],
+  basic: ["Watching (basic)", "live"], unsure: ["Could not check", ""], warning: ["Warning", "warn"], failure: ["Failure", "bad"],
   covered: ["Camera covered", "warn"], dark: ["Too dark", "warn"], frozen: ["Camera frozen", "warn"],
   no_camera: ["No camera", "warn"],
 };
@@ -760,12 +759,12 @@ const PROBLEM_WORDS = { none: "Nothing wrong", spaghetti: "Spaghetti", detached:
   not_sticking: "First layer not sticking", blob: "Blob on the nozzle", no_extrusion: "Nothing extruding",
   layer_shift: "Layer shift", warping: "Warping", knocked_over: "Part knocked over", stringing: "Stringing",
   other: "Problem" };
-const DECISION_TONE = { ok: "live", watch: "warn", warning: "warn", failure: "bad", ignored: "", blind: "" };
-const DECISION_WORDS = { ok: "Looks fine", watch: "Unsure — looking again soon", warning: "Warning",
+const DECISION_TONE = { ok: "live", unsure: "", watch: "warn", warning: "warn", failure: "bad", ignored: "", blind: "" };
+const DECISION_WORDS = { ok: "Looks fine", unsure: "Could not check", watch: "Unsure — looking again soon", warning: "Warning",
   failure: "Failure", ignored: "Ignored", blind: "Could not see" };
 const KIND_WORDS = { first_layer: "First layer", early: "Early adhesion", narrowing: "Narrows",
   bridge: "Bridges", overhang: "Overhangs", support: "Supports", colour: "Colour change", tall: "Tall and thin",
-  taller: "Taller", last: "Last layers", fill: "Routine", spread: "Routine" };
+  taller: "Taller", last: "Last layers", fill: "Routine", spread: "Routine", retry: "Looking again" };
 // What a look was, from its stored fields: a look whose verdict was
 // "cannot_see" was blind whatever decision it was filed under.
 const lookDecision = (c) => (c.verdict === "cannot_see" ? "blind" : c.decision);
@@ -833,9 +832,9 @@ function watchTimeline(p, w) {
   const track = el("div", { class: "wtrack", role: "group",
     "aria-label": `${points.length} planned looks over ${total} layers` }, line);
   for (const c of points) {
-    // A look that could not see is its own state: "" in the tone table once
-    // fell through to the green "fine" dot.
-    const tone = c.state === "done" ? (c.decision === "blind" ? "blind" : DECISION_TONE[c.decision] || "live") : c.state;
+    // A look that could not see, or could not tell, is its own state: "" in
+    // the tone table once fell through to the green "fine" dot.
+    const tone = c.state === "done" ? (["blind", "unsure"].includes(c.decision) ? "blind" : DECISION_TONE[c.decision] || "live") : c.state;
     const tick = el("button", { type: "button", class: `wtick ${tone}`, style: `left:${at(c.layer)}%`, "data-at": String(at(c.layer)),
       "aria-label": `Layer ${c.layer}: ${KIND_WORDS[c.kind] || c.kind}`,
       onclick: () => { track.querySelectorAll(".wtick.on").forEach((t) => t.classList.remove("on")); tick.classList.add("on"); say(c); } });
@@ -888,7 +887,7 @@ function watchTimeline(p, w) {
     el("ul", { class: "wkey", "aria-label": "Key" },
       el("li", {}, el("i", {}), "Planned"), el("li", {}, el("i", { class: "k-live" }), "Looked: fine"),
       el("li", {}, el("i", { class: "k-warn" }), "Doubt"), el("li", {}, el("i", { class: "k-bad" }), "Failure"),
-      el("li", {}, el("i", { class: "k-blind" }), "Could not see"),
+      el("li", {}, el("i", { class: "k-blind" }), "Could not see or check"),
       el("li", {}, el("i", { class: "k-missed" }), "Missed")),
     reason,
     w.plan.source === "gcode" ? null : el("p", { class: "hint" }, `The print's file could not be read, so looks are spread evenly over all ${total} layers.`));
@@ -1003,7 +1002,10 @@ function watchSettings(p) {
 function watchBlock(p) {
   const w = p.failure_detection;
   if (!w) return null;
-  const [word, tone] = WATCH_STATUS[w.status] || [w.status, ""];
+  // "Ready" beside a finished part still on the plate read as a second,
+  // contradicting state: until the plate is clear it is waiting for that.
+  const onPlate = w.status === "idle" && (p.state === "finish" || p.state === "failed") && !plateClear(p);
+  const [word, tone] = onPlate ? ["Waiting", ""] : WATCH_STATUS[w.status] || [w.status, ""];
   const head = el("div", { class: "whead" },
     el("span", { class: "wicon" }, icon(w.status === "warning" || w.status === "failure" ? "shieldAlert" : "shield")),
     el("div", { class: "grow" }, el("b", {}, "Failure detection"),
@@ -1508,26 +1510,35 @@ function filamentChips(f) {
 
 function visibleFiles() {
   const q = state.fileQuery.trim().toLowerCase();
-  const list = state.files.filter((f) => !q || `${f.name} ${f.path}`.toLowerCase().includes(q));
+  const show = state.fileShow;
+  const list = state.files.filter((f) => (!q || `${f.name} ${f.path}`.toLowerCase().includes(q))
+    && (show === "all" || isSliced(f) === (show === "sliced")));
   const byName = (f) => (f.design ? f.name : f.path).toLowerCase();
   return state.fileSort === "name"
     ? list.sort((a, b) => byName(a).localeCompare(byName(b), undefined, { numeric: true }))
     : list.sort((a, b) => b.modified - a.modified);
 }
 
+// Sliced: a 3MF with a plate's G-code inside (`sliced`, threemf.inspect), or
+// a source with a slice made from it (`sliced_path`, library.link_slices),
+// which Print sends as it is. The list's filter and every row read this.
+const isSliced = (f) => Boolean(f.sliced || f.sliced_path);
+
 // What Print will do with the file, on the same line of every row: its
 // slice's time and weight, or that it is not sliced yet (Print slices it
 // first). One line in one place, so no row is shaped differently and Print
 // never moves.
 function sliceFacts(f) {
-  if (!(f.sliced || f.sliced_path)) return ["Not sliced yet", "none"];
+  if (!isSliced(f)) return ["Not sliced yet", "none"];
   const own = [f.seconds ? duration(Math.round(f.seconds / 60)) : null, f.grams ? `${f.grams} g` : null].filter(Boolean);
   return own.length ? [own.join(" · "), ""] : ["Time and weight not known", "none"];
 }
 
 // A row's title is the file's name as a person reads it (printName); its
-// folder is said under it.
+// folder is said under it. A designed part's title is its design name, which
+// is not its file's name.
 const fileTitle = (f) => printName(f.design ? f.name : f.path, f.design ? "Designed part" : `${fileKind(f)} file`);
+const fileBase = (f) => String(f.path || f.name || "").split("/").pop();
 
 // Two titles that differ only in case, spaces, underscores or dashes ("NUC
 // rack", "nuc-rack") are the same part in the list.
@@ -1536,14 +1547,11 @@ const sameKey = (title) => title.toLowerCase().replace(/[^\p{L}\p{N}]+/gu, "");
 function renderFiles() {
   const shown = visibleFiles();
   // Files that read the same once their extensions are gone (a part's STL
-  // beside its 3MF and STEP, a download's " (1)") each say what kind of file
-  // they are.
-  const kinds = {};
+  // beside its 3MF and STEP, a download's " (1)") sit together, at the place
+  // of the first of them in the order chosen.
   const groups = new Map();
   for (const f of shown) {
     const key = sameKey(fileTitle(f));
-    (kinds[key] = kinds[key] || new Set()).add(fileKind(f));
-    // ...and sit together, at the place of the first of them in the order chosen.
     if (!groups.has(key)) groups.set(key, []);
     groups.get(key).push(f);
   }
@@ -1551,9 +1559,17 @@ function renderFiles() {
     const designed = Boolean(f.design);
     const title = fileTitle(f);
     const badges = [el("span", { class: `pill ${f.sliced ? "done" : ""}` }, f.sliced ? "Sliced" : f.project ? "Project" : "Model")];
-    // Same-named files of different kinds say which they are beside the
-    // name itself, where the eye tells the rows apart.
-    const kindTag = kinds[sameKey(title)].size > 1 && !designed ? el("span", { class: "fkind" }, fileKind(f)) : null;
+    // The file's own name under the title wherever the title alone does not
+    // name it: a row that shares its title with another (a part's STL beside
+    // its 3MF), a title that reads differently from the file's name (a slice's
+    // time stamp, a download's " (1)"), and a designed part, whose title is
+    // its design name. A chip with the format beside the same title was too
+    // small to tell rows apart.
+    const shared = groups.get(sameKey(title)).length > 1;
+    // Only the characters this device can draw, as the title (printName).
+    const base = drawableText(fileBase(f));
+    const named = sameKey(base.replace(/\.(gcode\.3mf|gcode|3mf|stl|step|stp|obj|amf)$/i, "")) === sameKey(title);
+    const sub = !base ? null : designed ? `Design name · file ${base}` : shared || !named ? base : null;
     if (f.plates && f.plates.length > 1) badges.push(el("span", { class: "pill" }, `${f.plates.length} plates`));
     if (designed) badges.push(el("span", { class: "pill ghost" }, `Designed with brAIn · v${f.version}`));
     const folder = !designed && f.path.includes("/") ? f.path.slice(0, f.path.lastIndexOf("/")) : null;
@@ -1561,7 +1577,7 @@ function renderFiles() {
     // Not named `slice`: that is the function the menu's Slice calls.
     const [sliceLine, sliceTone] = sliceFacts(f);
     // An unsliced file is sliced first: the button says so.
-    const printWord = f.sliced || f.sliced_path ? "Print" : "Slice & print";
+    const printWord = isSliced(f) ? "Print" : "Slice & print";
     const sibling = i > 0 && !designed && sameKey(fileTitle(all[i - 1])) === sameKey(title);
     const menu = el("details", { class: "pmenu" }, el("summary", { "aria-label": `More for ${f.name}` }, "⋯"),
       el("div", { class: "pmenupop" },
@@ -1574,7 +1590,8 @@ function renderFiles() {
           loadFiles();
         } }, icon("close"), "Delete")));
     return el("div", { class: `frow${sibling ? " fsame" : ""}` }, filePicture(f),
-      el("div", { class: "grow" }, el("b", { class: "fname", title: f.path }, title, kindTag ? " " : null, kindTag),
+      el("div", { class: "grow" }, el("b", { class: "fname", title: f.path }, title),
+        sub ? el("p", { class: "fsub" }, sub) : null,
         el("div", { class: "badges" }, badges),
         el("p", { class: `fslice ${sliceTone}` }, sliceLine),
         el("p", { class: "hint" }, facts), filamentChips(f)),
@@ -1796,6 +1813,7 @@ $("#upload").addEventListener("change", upload);
 $("#importForm").addEventListener("submit", importLink);
 $("#fileSearch").addEventListener("input", (e) => { state.fileQuery = e.target.value; renderFiles(); });
 $("#fileSort").addEventListener("change", (e) => { state.fileSort = e.target.value; renderFiles(); });
+$("#fileShow").addEventListener("change", (e) => { state.fileShow = e.target.value; renderFiles(); });
 $("#brainSettings").addEventListener("submit", saveBrainSettings);
 api("api/printers").then((r) => {
   $("#modelSelect").replaceChildren(el("option", { value: "" }, "Not sure"), ...r.models.map((m) => el("option", { value: m }, m)));

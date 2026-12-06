@@ -96,6 +96,7 @@ STATUS_WORDS = {
     "watching": "Watching the print.",
     "basic": "Watching without brAIn: covered lens, sudden changes and the printer's own alerts only.",
     "looking": "brAIn is looking at the print.",
+    "unsure": "The last look could not check the print.",
     "warning": "Something may be wrong with the print.",
     "failure": "The print failed and was paused.",
     "covered": "The camera lens is covered, so nothing is being checked.",
@@ -297,6 +298,12 @@ class PrinterWatch:
                 point["state"], point["decision"] = was["state"], was.get("decision")
             else:
                 point["state"] = "planned"
+        # A look again after an inconclusive look is not the plan's own: it
+        # survives the plan being made again.
+        mine = {p["layer"] for p in built["checkpoints"]}
+        built["checkpoints"] += [c for c in old.values() if c.get("kind") == "retry"
+                                 and c["layer"] not in mine]
+        built["checkpoints"].sort(key=lambda c: c["layer"])
         self.record["plan"] = built
         self.record["plan_note"] = note
         self.record["sensitivity"] = sensitivity
@@ -568,7 +575,8 @@ class PrinterWatch:
                 trigger = urgent[0]
             elif due_follow and now - last >= URGENT_LOOK_GAP_S and used < budget + plan.TRIGGER_EXTRA:
                 trigger = due_follow[0]
-            elif point and now - last >= MIN_LOOK_GAP_S and used < budget + 1:
+            elif point and now - last >= MIN_LOOK_GAP_S \
+                    and used < budget + (plan.TRIGGER_EXTRA if point["kind"] == "retry" else 1):
                 why = point["reason"] + "".join(f" Also: {a}" for a in point.get("also") or [])
                 trigger = {"kind": "checkpoint", "why": why, "at": now,
                            "layer": point["layer"], "checkpoint": point["kind"]}
@@ -810,7 +818,9 @@ class PrinterWatch:
                 rec["light_on"] = True
                 check["note"] = "The chamber light was off, so it was turned on."
                 self.owner.command(self.pid, protocol.light(True))
-        if decision == "ok":
+        if decision == "unsure":
+            self._look_again(rec, summary)
+        elif decision == "ok":
             if alert and alert.get("open") and alert["level"] == "warning" \
                     and answer["confidence"] >= 0.6:
                 self._close_alert("brAIn looked again and the print looks fine.", answer="cleared")
@@ -830,6 +840,28 @@ class PrinterWatch:
             return rec["alert"]["id"]
         self._save()
         return None
+
+    def _look_again(self, rec: dict, summary: dict) -> None:
+        """An inconclusive look is taken again a few layers on (the plan's own
+        spacing), not left until the plan's next look, which can be hours away.
+        Counted with the other follow-ups, and only while the print runs."""
+        layer = summary.get("layer")
+        points = (rec.get("plan") or {}).get("checkpoints")
+        if summary.get("state") not in ACTIVE or not layer or points is None \
+                or rec["follow_ups"] >= MAX_FOLLOW_UPS:
+            return
+        at = layer + plan.MIN_GAP_LAYERS
+        total = (rec.get("plan") or {}).get("total_layers") or summary.get("total_layers")
+        if total and at > total:
+            return
+        if any(p.get("state") == "planned" and p["layer"] <= at for p in points):
+            return  # the plan looks by then anyway
+        while any(p["layer"] == at for p in points):
+            at += 1
+        rec["follow_ups"] += 1
+        points.append({"layer": at, "kind": "retry", "state": "planned",
+                       "reason": f"After the look at layer {layer}, which could not tell."})
+        points.sort(key=lambda p: p["layer"])
 
     # -- alerts ------------------------------------------------------------
     def _open_alert(self, level: str, problem: str, summary: str, now: float, *, image=None,
@@ -944,6 +976,9 @@ class PrinterWatch:
             return "looking"
         if self.owner.brain_status()["state"] != "ok":
             return "basic"
+        checks = (rec or {}).get("checks") or []
+        if checks and checks[-1].get("decision") == "unsure":
+            return "unsure"
         return "watching"
 
     def summary(self, printer_state=None) -> dict:
@@ -957,12 +992,23 @@ class PrinterWatch:
                 sentence = f"{STATUS_WORDS['basic']} {brain.get('sentence') or ''}".strip()
             if status == "no_camera" and self.camera_error:
                 sentence = f"{STATUS_WORDS['no_camera']} {self.camera_error}"
+            if status == "idle" and printer_state in ("finish", "failed") \
+                    and self.plate.get("state") != "clear":
+                # The panel's job banner reads the same plate: both say the
+                # part is still on it until it is seen or said clear.
+                sentence = "Waiting for the part to be taken off the plate."
             plan_ = rec.get("plan") or {}
             points = plan_.get("checkpoints") or []
             nxt = next((p for p in points if p.get("state") == "planned"), None)
+            last = rec.get("checks", [])[-1] if rec.get("checks") else None
             if status in ("watching", "looking") and nxt:
                 sentence = f"Watching. Next look at layer {nxt['layer']}: {nxt['reason']}"
-            last = rec.get("checks", [])[-1] if rec.get("checks") else None
+            elif status == "unsure":
+                # Which look, and when the next one is: the plan's own reason
+                # for it would only repeat this.
+                where = f" at layer {last['layer']}" if last.get("layer") else ""
+                sentence = (f"The look{where} could not check the print"
+                            + (f"; brAIn looks again at layer {nxt['layer']}." if nxt else "."))
             alert = rec.get("alert")
             base = f"api/watch/image?printer={urllib.parse.quote(self.pid)}&name="
             return {
