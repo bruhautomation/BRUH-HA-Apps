@@ -44,6 +44,7 @@ from .appliance import (
     MODELS,
     ApplianceStatus,
     CookSettings,
+    CookState,
     StateTracker,
     build_edit,
     build_finish_wait,
@@ -386,6 +387,15 @@ class BrevilleCoordinator(DataUpdateCoordinator[dict[str, Appliance]]):
             "as_of": house_time(appliance.last_contact),
         }
 
+    def cook_open(self, appliance: Appliance) -> bool:
+        """A cook is open: the appliance says so in contact; out of contact, the
+        kept last cook has no end (the status object reads inactive offline, so
+        it cannot answer this then)."""
+        if self.in_contact(appliance):
+            return appliance.status.active
+        cook = appliance.last_cook
+        return cook is not None and not cook.get("ended_at")
+
     def out_of_contact_since(self, appliance: Appliance) -> datetime | None:
         """Since when nothing has been heard from it; None while it is in contact.
 
@@ -656,8 +666,14 @@ class BrevilleCoordinator(DataUpdateCoordinator[dict[str, Appliance]]):
                 self._hold_finish(appliance, before)
         cook = appliance.last_cook
         open_cook = cook is not None and not cook.get("ended_at")
+        # An error is not the end of a cook: the appliance stops in it with the
+        # cook still loaded (a tipped or dry sous vide reports itself active), and
+        # either carries on or is seen stopped. Until then the cook stays open,
+        # so a cook interrupted by an error and then by lost contact still counts
+        # as open (cook_open), and its settings are not offered as the next cook's.
+        interrupted = not before.online or before.state is CookState.ERROR
         if status.active and not before.active:
-            if not (open_cook and not before.online and status.cook_id == appliance.last_cook_id):
+            if not (open_cook and interrupted and status.cook_id == appliance.last_cook_id):
                 # Not the cook that was running when contact went: a new one. (The
                 # same one carries on, with its preset.)
                 # Only a start sent moments ago: one the appliance never began
@@ -672,7 +688,13 @@ class BrevilleCoordinator(DataUpdateCoordinator[dict[str, Appliance]]):
                 }
                 appliance.last_cook_id = status.cook_id
                 _LOGGER.info("A cook started on the %s", product)
-        elif status.online and not status.active and open_cook and (before.active or not before.online):
+        elif (
+            status.online
+            and not status.active
+            and status.state is not CookState.ERROR
+            and open_cook
+            and (before.active or interrupted)
+        ):
             # Seen stopped, or back in contact with the cook over (losing contact is
             # not the cook ending, so the last cook kept its finish time till now).
             cook["ended_at"] = now.isoformat(timespec="seconds")

@@ -102,8 +102,7 @@ class BrevilleBinarySensor(BrevilleEntity, BinarySensorEntity):
             # The last known value, marked as old: on when a cook was open as
             # contact went (the status sensor's offline_reason says it may have
             # ended since), otherwise off.
-            cook = appliance.last_cook
-            return cook is not None and not cook.get("ended_at")
+            return self.coordinator.cook_open(appliance)
         if self.entity_description.key == "problem" and self.coordinator.offline_problem(appliance):
             # Contact lost during a cook, past OFFLINE_PROBLEM_AFTER, is a problem
             # too; its offline_since, offline_reason and offline_to_try say since
