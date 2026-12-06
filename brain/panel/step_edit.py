@@ -11,13 +11,24 @@ one op the action gate already knows: ``edit_automation`` with the whole
 new config (`plan_ops`). The diff and the replay are added by the server
 exactly as for any other plan, and nothing changes until Apply.
 
-Three changes, and nothing else:
+Five changes, and nothing else:
 
 * ``remove`` — take the step out;
 * ``drop`` — take the named entities out of the step's targets (the step
   goes if none are left);
 * ``carry_on`` — mark the step ``continue_on_error: true`` so the steps
-  after it still run.
+  after it still run;
+* ``disable`` — mark the step ``enabled: false``: it stays in the file,
+  where the owner can still read what it was for, and never runs (the
+  retirement for a step that can never work and is the only one left);
+* ``hold`` — on a TRIGGER, not a step: add ``for: {seconds: N}`` to a
+  state trigger, so a sensor that flickers into that state and straight
+  back out no longer fires the automation.
+
+Also here: which steps send an integration's own action to things that
+integration does not control (`wrong_integration`), read off the entity
+and device registries — asked of a check's automation and of a drafted or
+accepted proposal alike, so the two cannot disagree.
 
 Pure over a config dict; the caller reads the file.
 """
@@ -26,7 +37,11 @@ from __future__ import annotations
 import copy
 import re
 
-DOS = ("remove", "drop", "carry_on")
+DOS = ("remove", "drop", "carry_on", "disable", "hold")
+# The longest wait ``hold`` adds to a trigger: past this a light that
+# should come on for a person in the room is late enough to be a fault of
+# its own, and the edit is not offered.
+MAX_HOLD_S = 60
 _CONFIG_ID_RE = re.compile(r"^[A-Za-z0-9_.-]{1,128}$")
 _PATH_RE = re.compile(r"^[a-z_]+(?:/[a-z_0-9]+)*$")
 _ENTITY_RE = re.compile(r"^[a-z_][a-z0-9_]*\.[a-z0-9_]+$")
@@ -47,6 +62,10 @@ def clean(value) -> dict:
     if (not _CONFIG_ID_RE.match(entry_id) or not _PATH_RE.match(path)
             or do not in DOS or not path.split("/")[-1].isdigit()):
         return {}
+    if do == "hold":
+        return _clean_hold(entry_id, path, value)
+    if path.split("/")[0] in ("trigger", "triggers"):
+        return {}
     # The step as the check saw it: the action it called and what it
     # targeted, re-checked before a plan is built from the edit.
     service = str(value.get("service") or "").strip().lower()
@@ -64,6 +83,48 @@ def clean(value) -> dict:
             return {}
         out["drop"] = drop
     return out
+
+
+def _clean_hold(entry_id: str, path: str, value: dict) -> dict:
+    """A ``hold`` edit: a state trigger on one entity, the state it waits
+    for, and the seconds to add — or {}."""
+    if path.split("/")[0] not in ("trigger", "triggers") \
+            or path.count("/") != 1:
+        return {}
+    entity = str(value.get("entity") or "")
+    to = str(value.get("to") or "")
+    try:
+        seconds = int(value.get("seconds"))
+    except (TypeError, ValueError):
+        return {}
+    if not _ENTITY_RE.match(entity) or not re.fullmatch(r"[a-z_]{1,32}", to) \
+            or not 1 <= seconds <= MAX_HOLD_S:
+        return {}
+    return {"id": entry_id, "path": path, "do": "hold", "entity": entity,
+            "to": to, "seconds": seconds}
+
+
+def _trigger_entities(trig: dict) -> list[str]:
+    ids = trig.get("entity_id")
+    ids = [ids] if isinstance(ids, str) else list(ids or [])
+    return [str(e) for e in ids]
+
+
+def _apply_hold(new: dict, edit: dict) -> dict | None:
+    """``new`` with the trigger's ``for:`` added, or None when the trigger
+    at the path is no longer a state trigger on that one entity going to
+    that state with no wait of its own."""
+    parent, i = _parent(new, edit["path"])
+    if parent is None or not isinstance(parent[i], dict):
+        return None
+    trig = parent[i]
+    kind = str(trig.get("trigger") or trig.get("platform") or "").lower()
+    if kind != "state" or _trigger_entities(trig) != [edit["entity"]]:
+        return None
+    if str(trig.get("to") or "").lower() != edit["to"] or "for" in trig:
+        return None
+    trig["for"] = {"seconds": edit["seconds"]}
+    return new
 
 
 def _parent(cfg, path: str):
@@ -131,6 +192,8 @@ def apply(config: dict, edit: dict, services=None) -> dict | None:
     if not edit or not isinstance(config, dict):
         return None
     new = copy.deepcopy(config)
+    if edit["do"] == "hold":
+        return _apply_hold(new, edit)
     parent, i = _parent(new, edit["path"])
     if parent is None or not isinstance(parent[i], dict):
         return None
@@ -150,6 +213,10 @@ def apply(config: dict, edit: dict, services=None) -> dict | None:
         if step.get("continue_on_error") is True:
             return None
         step["continue_on_error"] = True
+    elif edit["do"] == "disable":
+        if step.get("enabled") is False:
+            return None
+        step["enabled"] = False
     elif edit["do"] == "drop":
         if "." not in service:
             return None
@@ -183,10 +250,207 @@ def plan(edit: dict, config: dict, said: str, services=None) -> dict | None:
         "can_fix": True, "needs_you": False,
         "steps": [said],
         "summary": said,
-        "risk": ("The automation stops doing that step; everything else in "
-                 "it runs as before. Undo puts the old version back."
-                 if edit["do"] != "carry_on" else
-                 "A failure at that step is no longer reported as the "
-                 "automation failing. Undo puts the old version back."),
+        "risk": RISKS.get(edit["do"], RISKS["remove"]),
         "ops": ops,
     }
+
+
+RISKS = {
+    "remove": ("The automation stops doing that step; everything else in "
+               "it runs as before. Undo puts the old version back."),
+    "carry_on": ("A failure at that step is no longer reported as the "
+                 "automation failing. Undo puts the old version back."),
+    "disable": ("That step stays in the automation, switched off, so it "
+                "never runs; everything else runs as before. Undo puts the "
+                "old version back."),
+    "hold": ("The automation now reacts only once the sensor has stayed "
+             "that way for the wait, so it also answers a real change that "
+             "much later. Undo puts the old version back."),
+}
+
+
+# ---------------------------------------------------------------------------
+# An integration's own action sent to something it does not control
+# ---------------------------------------------------------------------------
+
+# Integrations whose actions act only on their own devices, named even on
+# a house where nothing of theirs is registered: a drafted automation can
+# name one all the same.
+HUB_DOMAINS = frozenset({"zwave_js", "zha", "matter"})
+# Actions any entity takes, whichever integration provides it.
+ANY_ENTITY_DOMAINS = frozenset({"homeassistant"})
+_STEP_KEYS = ("then", "else", "sequence", "default", "parallel")
+
+
+def registry_maps(entities, devices) -> dict:
+    """The registries as this module reads them: each entity's integration
+    (``platform``) and device, and each device's integrations (the domains
+    of its ``identifiers`` and of the entities on it)."""
+    platform: dict[str, str] = {}
+    device_of: dict[str, str] = {}
+    by_device: dict[str, set[str]] = {}
+    names: dict[str, str] = {}
+    for row in entities or ():
+        if not isinstance(row, dict) or not row.get("entity_id"):
+            continue
+        eid = str(row["entity_id"])
+        names[eid] = str(row.get("name") or row.get("original_name") or "")
+        plat = str(row.get("platform") or "")
+        if plat:
+            platform[eid] = plat
+        if row.get("device_id"):
+            device_of[eid] = str(row["device_id"])
+            if plat:
+                by_device.setdefault(str(row["device_id"]), set()).add(plat)
+    for dev in devices or ():
+        if not isinstance(dev, dict) or not dev.get("id"):
+            continue
+        for ident in dev.get("identifiers") or ():
+            if isinstance(ident, (list, tuple)) and ident and ident[0]:
+                by_device.setdefault(str(dev["id"]), set()).add(str(ident[0]))
+    return {"platform": platform, "device_of": device_of,
+            "device_integrations": by_device, "names": names}
+
+
+def _ids(value) -> list[str]:
+    value = [value] if isinstance(value, str) else value
+    return [str(v) for v in value or () if isinstance(v, str)]
+
+
+def strangers(step, maps: dict) -> dict:
+    """What one step sends its integration's own action to that the
+    integration does not control: ``{"service", "integration",
+    "entities", "devices", "targets"}``, or {} when the step is fine or
+    cannot be told (a template, an action every entity takes, an entity
+    or device the registry does not know).
+
+    An entity is the integration's when its ``platform`` is, its own domain
+    is the action's (``light.turn_on`` on a light, whatever provides it),
+    or its device is one of the integration's; a device when one of its
+    identifiers or entities is the integration's."""
+    if not isinstance(step, dict):
+        return {}
+    service = str(step.get("action") or step.get("service") or "").strip().lower()
+    domain = service.partition(".")[0]
+    if "." not in service or "{" in service or domain in ANY_ENTITY_DOMAINS:
+        return {}
+    platform = maps.get("platform") or {}
+    by_device = maps.get("device_integrations") or {}
+    integrations = set(platform.values()) | {
+        d for doms in by_device.values() for d in doms}
+    if domain not in integrations and domain not in HUB_DOMAINS:
+        return {}
+    entities: list[str] = []
+    devices: list[str] = []
+    for holder in (step.get("target"), step.get("data"), step):
+        if not isinstance(holder, dict):
+            continue
+        entities += _ids(holder.get("entity_id"))
+        devices += _ids(holder.get("device_id"))
+    if any("{" in x for x in entities + devices):
+        return {}
+    entities = list(dict.fromkeys(e for e in entities if "." in e))
+    devices = list(dict.fromkeys(devices))
+    device_of = maps.get("device_of") or {}
+
+    def foreign_entity(eid: str) -> bool:
+        plat = platform.get(eid)
+        if not plat or eid.partition(".")[0] == domain or plat == domain:
+            return False
+        return domain not in by_device.get(device_of.get(eid, ""), set())
+
+    def foreign_device(did: str) -> bool:
+        known = by_device.get(did)
+        return bool(known) and domain not in known
+
+    bad_e = [e for e in entities if foreign_entity(e)]
+    bad_d = [d for d in devices if foreign_device(d)]
+    if not bad_e and not bad_d:
+        return {}
+    return {"service": service, "integration": domain, "entities": bad_e,
+            "devices": bad_d, "targets": entities,
+            "all": len(bad_e) == len(entities) and len(bad_d) == len(devices)}
+
+
+def _walk_steps(steps, path: str):
+    """(path, step) for every action step under ``steps``, nested ones
+    (choose, if/then/else, sequence, parallel, repeat) included, in the
+    path shape a trace and `_parent` use."""
+    if isinstance(steps, dict):
+        steps = [steps]
+    if not isinstance(steps, list):
+        return
+    for i, step in enumerate(steps):
+        here = f"{path}/{i}"
+        if not isinstance(step, dict) or step.get("enabled") is False:
+            continue   # a step switched off never runs, nor what it holds
+        yield here, step
+        for key in _STEP_KEYS:
+            if key in step:
+                yield from _walk_steps(step[key], f"{here}/{key}")
+        for j, option in enumerate(step.get("choose") or ()
+                                   if isinstance(step.get("choose"), list)
+                                   else ()):
+            if isinstance(option, dict):
+                yield from _walk_steps(option.get("sequence"),
+                                       f"{here}/choose/{j}/sequence")
+        repeat = step.get("repeat")
+        if isinstance(repeat, dict):
+            yield from _walk_steps(repeat.get("sequence"),
+                                   f"{here}/repeat/sequence")
+
+
+def wrong_integration(config, maps: dict) -> list[dict]:
+    """Every step of an automation that sends an integration's own action
+    to something that integration does not control, each as `strangers`
+    gives it plus its ``path``. A step switched off is not asked: it never
+    runs."""
+    if not isinstance(config, dict):
+        return []
+    key = "actions" if "actions" in config else "action"
+    out = []
+    for path, step in _walk_steps(config.get(key), key):
+        found = strangers(step, maps)
+        if found:
+            out.append({**found, "path": path})
+    return out
+
+
+def _spelled(domain: str) -> str:
+    known = {"zwave_js": "Z-Wave", "zha": "Zigbee (ZHA)", "matter": "Matter"}
+    return known.get(domain) or " ".join(
+        w[:1].upper() + w[1:] for w in domain.split("_") if w)
+
+
+def refusal(config, maps: dict) -> str:
+    """Why brAIn will not offer or write an automation, in one sentence,
+    when one of its steps sends an integration's action to something that
+    integration does not control; "" when none does. The registry's name
+    for each thing, else its id's words, never the id itself."""
+    found = wrong_integration(config, maps)
+    if not found:
+        return ""
+    first = found[0]
+    names = maps.get("names") or {}
+    platform = maps.get("platform") or {}
+    who = [names.get(e) or e.partition(".")[2].replace("_", " ")
+           for e in first["entities"]] or ["a device"]
+    hub = _spelled(first["integration"])
+    through = sorted({_spelled(platform[e]) for e in first["entities"]
+                      if platform.get(e)})
+    plural = len(who) > 1
+    return (f"it would send a {hub} command to {', '.join(who[:3])}, "
+            f"which {'are' if plural else 'is'} not "
+            f"{'' if plural else 'a '}{hub} device{'s' if plural else ''}"
+            + (f" ({'they are' if plural else 'it is'} connected through "
+               f"{' and '.join(through)})" if through else "")
+            + ", so that step could never work. Ask for it again naming "
+            "an action that device's own integration provides")
+
+
+def top_level_steps(config) -> int:
+    """How many steps an automation's action list holds at its top level."""
+    steps = (config or {}).get("actions", (config or {}).get("action"))
+    if isinstance(steps, dict):
+        return 1
+    return len(steps) if isinstance(steps, list) else 0
