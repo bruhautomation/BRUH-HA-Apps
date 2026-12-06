@@ -8884,26 +8884,41 @@ def _milestone_job_id(mile_id: str) -> str:
     return f"milestone-{mile_id}"
 
 
-async def _offer_milestones(now: float) -> int:
+async def _offer_milestones(now: float, states: dict | None = None) -> int:
     """Queue a card for every milestone that has just become true.
 
     Runs in the checks pass, after the nightly build has had its chance
     to write the stores — the same place every other producer is called,
     because "what has become knowable" is a question about the same
-    snapshot the checks just read.
+    snapshot the checks just read. `states` are that pass's, which is
+    where the garden's season is read (`garden_facts.season_end`).
     """
-    # A milestone card is a Claude run, so it answers to the same three
-    # gates scheduled generation does. Checked BEFORE the table is
-    # evaluated, and nothing is settled by a pass that could not run: a
-    # milestone is armed until a card exists, so a paused house simply
-    # gets the card on the pass after it is unpaused.
-    if _resident_gate(settings_store.load()):
-        return 0
     snapshot = await _house_snapshot(now)
     payloads = await asyncio.to_thread(_milestone_payloads)
+    payloads["garden"] = garden_facts.season_end(states or {}, now) or {}
     due = await asyncio.to_thread(milestones.due, snapshot, payloads, now)
     queued = 0
-    for entry in due:
+    # A card built from its own figures (the garden's season) is no run,
+    # so it answers to none of a run's gates: written and settled here.
+    for entry in [e for e in due if e.get("card")]:
+        try:
+            await asyncio.to_thread(
+                milestones.save_card, entry["id"], entry["card"],
+                entry["mark"], entry["made_because"], now)
+            queued += 1
+            log.info("milestone: wrote the %s card (%s)",
+                     entry["id"], entry["made_because"])
+        except Exception as exc:  # noqa: BLE001 — one card, not the pass
+            log.warning("milestone %s could not be written: %s",
+                        entry["id"], exc)
+    # Every other milestone card is a Claude run, so it answers to the
+    # same three gates scheduled generation does, and nothing is settled
+    # by a pass that could not run: a milestone is armed until a card
+    # exists, so a paused house simply gets the card on the pass after it
+    # is unpaused.
+    if _resident_gate(settings_store.load()):
+        return queued
+    for entry in [e for e in due if not e.get("card")]:
         if _enqueue(_milestone_job_id(entry["id"]), kind="milestone",
                     milestone=entry["id"], prompt=entry["prompt"],
                     mark=entry["mark"], because=entry["made_because"],
@@ -18734,7 +18749,8 @@ async def run_checks(reason: str = "schedule") -> dict:
         # that could fail must not cost a house its list of what is
         # broken.
         try:
-            made = await _offer_milestones(started)
+            made = await _offer_milestones(
+                started, snapshot.get("states") or {})
         except Exception as exc:  # noqa: BLE001
             log.warning("could not evaluate the milestones: %s", exc)
             made = 0
@@ -28614,8 +28630,11 @@ async def h_knowledge_cards(request: web.Request) -> web.Response:
     settled = await asyncio.to_thread(milestones.settled)
     return web.json_response({
         "cards": cards,
+        # A card built without a run (the garden's season) is not a
+        # measurement anybody is waiting on, so it is never listed here.
         "pending": [{"id": m["id"], "store": m["store"], "title": m["title"]}
-                    for m in milestones.MILESTONES if m["id"] not in settled],
+                    for m in milestones.MILESTONES
+                    if m["id"] not in settled and not m.get("card")],
         "running": [j for j in (JOBS.get(_milestone_job_id(m["id"])) or {}
                                 for m in milestones.MILESTONES)
                     if j.get("state") in ("queued", "generating")],
@@ -28643,9 +28662,22 @@ async def h_knowledge_card_refresh(request: web.Request) -> web.Response:
     entry = milestones.get(card_id)
     if entry is None:
         raise web.HTTPNotFound(text="no such knowledge card")
+    now = time.time()
+    if entry.get("card"):
+        # Built from the garden's figures now, with no run and so no
+        # credential: the states read again, the season taken from them.
+        season = garden_facts.season_end(await _timed_states() or {}, now)
+        if not season or not entry["ready"]({}, season):
+            return web.json_response(
+                {"error": "GardenRX does not show a finished season right now"},
+                status=409)
+        await asyncio.to_thread(
+            milestones.save_card, card_id, entry["card"](season),
+            entry["mark"]({}, season), "you asked for it again", now)
+        return web.json_response({"id": card_id, "queued": False,
+                                  "made": True})
     if not engine.get_auth():
         raise web.HTTPBadRequest(text="connect your Claude account first")
-    now = time.time()
     snapshot = await _house_snapshot(now)
     payloads = await asyncio.to_thread(_milestone_payloads)
     prog = (snapshot.get("stores") or {}).get(entry["store"]) or {}

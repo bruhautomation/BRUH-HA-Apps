@@ -45,6 +45,14 @@ module that owns the constant. What lives here is only the extra bar a
 *card* needs on top of "there is an answer": one baseline is a
 measurement and twenty-five is a picture of a house.
 
+One entry is not brAIn's measurement: ``garden``, the end of GardenRX's
+season (`garden_facts.season_end`). It is the same "once" on the same
+settled key, with the season's year as its mark, but its card is built
+from the garden's own figures by `garden_facts.season_card` (the entry's
+``card``) rather than written by a run, so its figures are exact and it
+costs nothing; and it is never listed as waiting, because a house with no
+garden has no such card coming.
+
 Stdlib plus the panel's own stores, so the test suite can drive the whole
 table without the add-on runtime.
 """
@@ -58,6 +66,7 @@ from pathlib import Path
 
 import atomic_write
 import categories
+import garden_facts
 
 log = logging.getLogger("brain.milestones")
 
@@ -393,6 +402,26 @@ def _habits_prompt(prog, payload):
     ])
 
 
+def _garden_ready(prog, payload):
+    """A season `garden_facts.season_end` found over: picks, and none for
+    a month. The payload is that season, read off the pass's states."""
+    return bool((payload or {}).get("crops")) and \
+        bool((payload or {}).get("year"))
+
+
+def _garden_mark(prog, payload):
+    return {"year": int(payload.get("year") or 0)}
+
+
+def _garden_moved(old, new):
+    """A later season is a new summary; the same season never is."""
+    return int(new.get("year") or 0) > int(old.get("year") or 0)
+
+
+def _garden_card(payload):
+    return garden_facts.season_card(payload)
+
+
 # The table. `store` names the measurement in `house.STORES`, which is
 # also the key its loaded payload arrives under, and the id is that name
 # — the vocabulary `/api/knowledge/house/{name}` and `get_house_model`
@@ -434,6 +463,17 @@ MILESTONES: list[dict] = [
      "title": "Something you do by hand",
      "ready": _habits_ready, "mark": _habits_mark, "moved": _habits_moved,
      "prompt": _habits_prompt},
+    # Not a measurement of brAIn's: the end of GardenRX's season, once a
+    # year. Its numbers are the garden's own and its words are fixed, so
+    # `card` writes it here with no run (`due` hands the card, not a
+    # prompt), and it is never listed as waiting: a house with no garden
+    # has nothing coming. The mark is the season's year, so a restart or
+    # the next pass finds it settled and only a later season writes again.
+    {"id": "garden", "store": "garden",
+     "title": "How the garden season went",
+     "ready": _garden_ready, "mark": _garden_mark, "moved": _garden_moved,
+     "card": _garden_card,
+     "because": "no pick logged in GardenRX for a month"},
 ]
 
 MILESTONE_IDS = [m["id"] for m in MILESTONES]
@@ -460,6 +500,9 @@ Write the card about THAT. Say what is now known, in the homeowner's terms, with
 
 def prompt_for(entry: dict, prog: dict, payload: dict | None) -> str:
     """The one prompt for one milestone, from the store's own numbers."""
+    if "prompt" not in entry:
+        raise ValueError(f"milestone {entry.get('id')!r} is written "
+                         "without a run")
     return FRAME.format(body=entry["prompt"](prog, payload or {}))
 
 
@@ -575,7 +618,9 @@ def list_cards() -> list[dict]:
 
 def due(snapshot: dict, payloads: dict | None = None,
         now: float | None = None) -> list[dict]:
-    """The milestones that should be written now, in table order.
+    """The milestones that should be written now, in table order. One
+    whose entry has a `card` builder carries the finished `card`; every
+    other carries the `prompt` its run is given.
 
     Pure over what it is handed — a `house.snapshot()` and the loaded
     store payloads — so the checks pass, a test and a manual refresh all
@@ -602,14 +647,21 @@ def due(snapshot: dict, payloads: dict | None = None,
                 because = f"milestone: {entry['id']} changed materially"
             else:
                 continue
+            # The foot of the card reads this, so an entry that says it
+            # in words says it in words.
+            because = entry.get("because") or because
         except Exception as exc:  # noqa: BLE001 — one milestone, not the pass
             log.warning("milestone %s could not be evaluated: %s",
                         entry["id"], exc)
             continue
-        out.append({"id": entry["id"], "store": entry["store"],
-                    "title": entry["title"], "mark": mark,
-                    "made_because": because,
-                    "prompt": prompt_for(entry, prog, payload)})
+        row = {"id": entry["id"], "store": entry["store"],
+               "title": entry["title"], "mark": mark,
+               "made_because": because}
+        if entry.get("card"):
+            row["card"] = entry["card"](payload)
+        else:
+            row["prompt"] = prompt_for(entry, prog, payload)
+        out.append(row)
     return out
 
 
