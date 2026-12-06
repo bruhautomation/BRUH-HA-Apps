@@ -12,7 +12,6 @@ import { avatarTypeFor } from '@/lib/product-visual';
 import { CATEGORY_ORDER, type CropCategory } from '@/lib/crop-category';
 import { AREA_STYLE } from '@/lib/area-meta';
 import { formForUnit, containerNoun, parseSize, UNIT_GROUPS } from '@/lib/container';
-import { stockAmount } from '@/lib/stock-amount';
 
 /** A numeric input that only saves on blur or Enter — no per-keystroke writes */
 function DebouncedNumber({
@@ -412,8 +411,8 @@ export function InventoryList({
         />
         <p className="text-xs text-muted-foreground mt-1 tabular-nums">
           {inv.capacity != null
-            ? `${stockAmount(inv.quantity, inv.unit, inv.capacity)} · ${bottleCount} ${containerNoun(form, bottleCount)}`
-            : `${stockAmount(inv.quantity, inv.unit, null)} on hand`}
+            ? `${+inv.quantity.toFixed(2)} of ${+inv.capacity.toFixed(2)} ${inv.unit} · ${bottleCount} ${containerNoun(form, bottleCount)}`
+            : `${+inv.quantity.toFixed(2)} ${inv.unit} on hand`}
         </p>
 
         {open && (

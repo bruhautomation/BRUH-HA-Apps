@@ -1,5 +1,5 @@
 import type { PhenologicalStage } from '@/lib/database.types';
-import { FREEZE_ACTION, type FreezeNight } from '@/lib/weather';
+import type { DailyForecast } from '@/lib/weather';
 import { nextWake } from '@/lib/phenology';
 import { STAGES_BY_GROUP, DEFAULT_STAGES } from '@/lib/growth-stages';
 import { pickAmount } from '@/lib/pick-amount';
@@ -7,6 +7,9 @@ import { LOCATION } from '@/config/thresholds';
 
 /** One line of Today's off-season section: a headline, why, and where it leads. */
 export type SeasonLine = { key: string; title: string; detail: string; href: string };
+
+/** A night at or below this (°F) is called out as a freeze. */
+export const FREEZE_F = 32;
 
 const MONTH_DAY = new Intl.DateTimeFormat('en-US', { month: 'short', day: 'numeric' });
 
@@ -45,23 +48,26 @@ function list(names: string[]): string {
 export function offSeasonLines(input: {
   now: Date;
   crops: Array<{ name: string; groupName: string | null; stage: PhenologicalStage }>;
-  /** `freezeNights`' answer, less any night Today's headline already names. */
-  freezes: FreezeNight[];
+  daily: DailyForecast[];
   /** `lastSprayDay`'s answer: the same sentence the Home Assistant card shows. */
   lastSpray: { date: string; summary: string; thisYear: number; thisYearText: string } | null;
   lastPick: { at: string; crop: string; weight: number; unit: string } | null;
 }): SeasonLine[] {
-  const { now, crops, freezes, lastSpray, lastPick } = input;
+  const { now, crops, daily, lastSpray, lastPick } = input;
   const out: SeasonLine[] = [];
 
-  // The coldest freezing night ahead, worded by the one rule Today's
-  // headline uses ("tonight", "tomorrow night", "Thursday night").
-  const cold = [...freezes].sort((a, b) => a.low - b.low)[0];
+  const cold = daily
+    .slice(0, 7)
+    .filter((d) => typeof d.tempLow === 'number' && d.tempLow <= FREEZE_F)
+    .sort((a, b) => a.tempLow - b.tempLow)[0];
   if (cold) {
+    const day = new Intl.DateTimeFormat('en-US', { weekday: 'long', timeZone: 'UTC' }).format(
+      new Date(`${cold.date}T12:00:00Z`)
+    );
     out.push({
       key: 'freeze',
-      title: `Freeze ${cold.word}`,
-      detail: `A low of ${Math.round(cold.low)}° is forecast. ${FREEZE_ACTION}`,
+      title: `Freeze ${day} night`,
+      detail: `A low of ${Math.round(cold.tempLow)}° is forecast. Cover anything tender and drain hoses.`,
       href: '/weather',
     });
   }
