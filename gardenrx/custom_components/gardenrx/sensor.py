@@ -51,8 +51,6 @@ def _harvest_attrs(d: dict) -> dict[str, Any]:
         "year": h.get("year"),
         "total_value": h.get("total_value"),
         "picks": h.get("picks"),
-        # One row per crop picked this season: lb, value, picks, last pick and
-        # the season's sprays on it, as the app summed them.
         "by_crop": h.get("by_crop", []),
         "recent": h.get("recent", []),
         "units": h.get("units", []),
