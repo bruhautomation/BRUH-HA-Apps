@@ -200,20 +200,18 @@ p { margin: 0; }
 
 /* Tabs: the bar is full bleed, the row inside it takes the same column as the
    header and the page, inset by the tab's own padding so the first tab's label
-   lines up with the brand and the content. The row is one line: where the tabs
-   do not fit (a phone) it scrolls sideways inside itself, the chosen tab is
-   scrolled into sight (app.js), and the page itself never scrolls sideways.
-   Two wrapped rows took a quarter of a phone's screen on every tab (#1457). */
+   lines up with the brand and the content. Every tab is always in sight:
+   where they do not fit one row (a phone) they wrap, and each row's tabs
+   share its width. A strip that scrolled sideways showed about four of
+   seven on a phone and cut the open one in half (1633); its ‹ › took the
+   room of another tab. */
 .tabs {
   background: var(--bg-card);
   border-bottom: 1px solid var(--border);
 }
 .tabs-in {
   display: flex;
-  flex-wrap: nowrap;
-  overflow-x: auto;
-  scrollbar-width: none;
-  -webkit-overflow-scrolling: touch;
+  flex-wrap: wrap;
   gap: 0 var(--sp-1);
   max-width: var(--page-wide);
   margin: 0 auto;
@@ -231,24 +229,9 @@ p { margin: 0; }
   /* The control height: 40px, 44px on a touch screen (HIG / Material target). */
   min-height: var(--btn-h);
 }
-.tabs-in::-webkit-scrollbar { display: none; }
-/* The ‹ › buttons at the strip's ends, only on a phone and only while the
-   tabs do not fit (app.js measureTabs). They sit in the row beside the strip,
-   never over a tab (1559); one at its own end fades out and keeps its place. */
-.tabs-more { display: none; }
 @media (max-width: 639.98px) {
-  .tabs:has(.tabs-more:not([hidden])) { display: flex; align-items: stretch; }
-  .tabs:has(.tabs-more:not([hidden])) .tabs-in { flex: 1 1 auto; min-width: 0; margin: 0; padding: 0; }
-  .tabs-more:not([hidden]) {
-    display: flex; align-items: center; justify-content: center;
-    flex: none; width: var(--btn-h);
-    border: 0; padding: 0; cursor: pointer;
-    background: var(--bg-card); color: var(--fg);
-    font: inherit; font-size: var(--fs-title); line-height: 1; font-weight: 700;
-  }
-  .tabs-more.start { box-shadow: 6px 0 8px -4px rgba(0, 0, 0, .18); }
-  .tabs-more.end { box-shadow: -6px 0 8px -4px rgba(0, 0, 0, .18); }
-  .tabs-more.at-end { visibility: hidden; }
+  .tabs-in { padding: 0 calc(var(--gutter) - var(--sp-2)); gap: 0; }
+  .tab { flex: 1 1 auto; padding: 0 var(--sp-2); }
 }
 .tab:hover { color: var(--fg); }
 .tab.active { color: var(--fg); border-bottom-color: var(--accent-ink); }
@@ -604,14 +587,19 @@ footer {
   main > footer { margin: var(--section-gap) calc(-1 * var(--gutter)) calc(-1 * var(--sp-4)); flex-direction: column; align-items: flex-start; gap: 0; }
   footer .sep { display: none; }
 
+  /* The name and what it is take the whole width; the status and the small
+     Remove share the line under them (1634). */
   .addon-row { grid-template-columns: 32px minmax(0, 1fr) auto; }
-  .addon-row .addon-icon { grid-row: span 2; }
-  .addon-row .addon-status { grid-column: 2; grid-row: 2; justify-self: start; }
-  .addon-row .addon-row-actions { grid-column: 3; grid-row: 1 / span 2; }
-  /* Two actions (a resource pack's Use in this world and Remove) take a row
-     of their own under the name: beside it they left the name one letter
-     wide (1558). */
-  .addon-row .addon-row-actions:has(> .btn + .btn) { grid-column: 2 / -1; grid-row: auto; justify-content: flex-start; }
+  .addon-row .addon-icon { grid-row: span 2; align-self: start; }
+  .addon-row .addon-row-main { grid-column: 2 / -1; grid-row: 1; }
+  .addon-row .addon-status {
+    grid-column: 2; grid-row: 2; justify-self: start;
+    padding: 0; border: 0; background: none; font-size: var(--fs-body); line-height: var(--lh-body);
+  }
+  .addon-row .addon-row-actions { grid-column: 3; grid-row: 2; }
+  /* A button (a resource pack's Use in this world) takes a row of its own
+     under the name: beside it it left the name one letter wide (1558). */
+  .addon-row .addon-row-actions:has(> .btn) { grid-column: 2 / -1; grid-row: 3; justify-content: flex-start; align-items: center; }
   .software-row { grid-template-columns: minmax(0, 1fr); }
   .software-row .addon-status, .software-when { justify-self: start; }
   .setup-card { padding: var(--card-pad); }
@@ -1009,6 +997,18 @@ footer {
 .addon-icon { width: 40px; height: 40px; border-radius: var(--control-radius); flex: none; object-fit: cover; }
 .addon-icon-kind { background: var(--bg-raise); color: var(--muted); display: flex; align-items: center; justify-content: center; }
 .addon-remove { color: var(--danger-ink); }
+/* An ordinary row's Remove: a small text action, quiet beside the one red
+   Remove a conflict recommends (1634). Its hit area is 44px tall without
+   making the row taller. */
+.addon-quiet {
+  position: relative; background: none; border: 0; padding: 0 var(--sp-1); margin: 0;
+  font: inherit; font-size: var(--fs-body); line-height: var(--lh-body); color: var(--muted);
+  text-decoration: underline; text-underline-offset: 2px; cursor: pointer; white-space: nowrap;
+}
+.addon-quiet::before { content: ""; position: absolute; inset: -12px -8px; }
+.addon-quiet:hover { color: var(--danger-ink); }
+.addon-quiet:focus-visible { outline: 2px solid var(--primary); outline-offset: 2px; border-radius: var(--control-radius); }
+.addon-quiet:disabled { opacity: .5; cursor: default; }
 .addon-title { display: flex; flex-direction: column; min-width: 0; }
 .addon-title strong, .addon-title .muted { overflow-wrap: anywhere; }
 .addon-title .muted { font-size: var(--fs-meta); line-height: var(--lh-meta); }
@@ -1025,6 +1025,13 @@ footer {
 .addon-world:empty { display: none; }
 .addon-group { display: flex; flex-direction: column; gap: var(--sp-2); }
 .addon-group h3 .muted { font-weight: 400; }
+/* A kind's add-ons are one card, a hairline between rows (1634). */
+.addon-group-rows {
+  display: flex; flex-direction: column;
+  background: var(--bg-card); border: 1px solid var(--border); border-radius: var(--card-radius);
+}
+.addon-group-rows > .addon-row { border: 0; border-radius: 0; background: transparent; }
+.addon-group-rows > .addon-row + .addon-row { border-top: 1px solid var(--border); }
 /* One compact line per add-on (#1456): its mark, its name over what it is,
    its status and its one action side by side. */
 .addon-row {

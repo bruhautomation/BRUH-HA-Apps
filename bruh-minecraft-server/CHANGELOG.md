@@ -5,6 +5,17 @@ All notable changes to the **BRUH Minecraft Server** add-on are documented here.
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and this
 project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## 1.20.6
+
+### Changed
+
+- On a phone the tabs wrap onto two rows, so every tab shows at once and the open one is never cut off; the ‹ › arrows are gone (1633).
+- Add-ons: each plugin, data pack and resource pack row has a small Remove text action, and only a conflict keeps the red Remove button, so it stands out; the list is shorter (1634).
+
+### Fixed
+
+- A console command answers with what was said to it, not whatever the console printed in the same seconds: on Paper and Purpur, BRUH Sight runs the command and hands back only its own replies, including a plugin's late answer (a skin set or a player's skin info), and a command that was sent is never sent twice. Without BRUH Sight, the console fallback leaves out chat, server announcements, joins, leaves and advancements (1677).
+
 ## 1.20.5
 
 ### Fixed
