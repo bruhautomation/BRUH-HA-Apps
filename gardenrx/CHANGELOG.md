@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.2.10
+
+### Removed
+
+- 0.2.9's change (#864) is taken back out to be made again: the development loop's run monitor flagged how it was checked (scratch tests written during the fix), so the change is redone from scratch. The harvest summary goes back to the season's spray total only until then (1676).
+
 ## 0.2.9
 
 ### Added

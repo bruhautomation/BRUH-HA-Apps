@@ -220,18 +220,6 @@ export function buildSummary(rows: GardenRows, now: Date, timeZone: string) {
   const past = rows.sprayEvents
     .filter((e) => !isNaN(dayMs(e.date)) && dayMs(e.date) <= todayMs)
     .sort((a, b) => b.date.localeCompare(a.date) || b.id - a.id);
-  // This season's sprays, the ones `this_year` counts, per crop: an event
-  // that covered a crop counts once for it, however many products it held.
-  const seasonSprays = past.filter((e) => e.date.startsWith(year));
-  const seasonSprayIds = new Set(seasonSprays.map((e) => e.id));
-  const sprayedEvents = new Map<number, Set<number>>();
-  for (const c of rows.sprayEventCrops) {
-    if (!seasonSprayIds.has(c.spray_event_id)) continue;
-    const ids = sprayedEvents.get(c.crop_id) ?? new Set<number>();
-    ids.add(c.spray_event_id);
-    sprayedEvents.set(c.crop_id, ids);
-  }
-  const spraysOf = (cropId: number) => sprayedEvents.get(cropId)?.size ?? 0;
   const describeEvent = (e: SprayEvent) => ({
     id: e.id,
     date: e.date.slice(0, 10),
@@ -301,13 +289,7 @@ export function buildSummary(rows: GardenRows, now: Date, timeZone: string) {
       total_value: round(totalValue),
       picks: season.length,
       by_crop: [...byCrop.values()]
-        .map((e) => ({
-          ...e,
-          lb: round(e.lb),
-          value: round(e.value),
-          // Sprays on this crop this season, beside what it gave.
-          sprays: spraysOf(e.crop_id),
-        }))
+        .map((e) => ({ ...e, lb: round(e.lb), value: round(e.value) }))
         .sort((a, b) => b.lb - a.lb || b.value - a.value),
       recent,
       units: [...HARVEST_UNITS],
@@ -332,7 +314,7 @@ export function buildSummary(rows: GardenRows, now: Date, timeZone: string) {
             }
           : null;
       })(),
-      this_year: seasonSprays.length,
+      this_year: past.filter((e) => e.date.startsWith(year)).length,
       recent: past.slice(0, 5).map(describeEvent),
       queued,
     },
