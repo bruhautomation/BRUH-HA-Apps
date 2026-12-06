@@ -6951,9 +6951,11 @@ function triageLine(f) {
   const untriaged = t.verdict === "untriaged";
   const reason = stripSignalRefs(t.reason || "");
   if (untriaged && !reason) return null;
-  // A look whose reason said nothing about the house (an echo, or where the
-  // row is listed — blanked by the server) and left no record to open.
-  if (!reason && !t.run_id && !t.elevated_by_person) return null;
+  // A look whose reason said nothing about the house (an echo, a
+  // paraphrase of the card, or where the row is listed — blanked by the
+  // server) is no conclusion: no "brAIn checked" heading over nothing
+  // (#1671). The record stays one press away under Ask.
+  if (!reason && !t.elevated_by_person) return null;
   const box = el("p", "findtriage");
   if (untriaged) {
     box.classList.add("unchecked");
@@ -7288,8 +7290,19 @@ function sourceName(row) {
   return /^(check:|custom-|user-\d)/.test(t) ? "" : t;
 }
 
+// What a finding costs the household, as one word (`importance.class_of`,
+// #1691): Security, Safety, Feature or Cosmetic, first on the meta line.
+const IMPORTANCE_WORDS = { security: "Security", safety: "Safety",
+  feature: "Feature", cosmetic: "Cosmetic" };
+const IMPORTANCE_RANK = { security: 0, safety: 1, feature: 2, cosmetic: 3 };
+function importanceWord(row) {
+  return IMPORTANCE_WORDS[(row || {}).importance] || "";
+}
+
 function caseMeta(row) {
   const out = [];
+  const weight = importanceWord(row);
+  if (weight) out.push(weight);
   const act = actWords(row);
   if (act) out.push(act);
   const src = sourceName(row);
@@ -8011,7 +8024,7 @@ function makeLooseFinding(f) {
     id: `f:${f.ts}`, chip: f.source === "house_book" ? "question" : asked ? "question"
       : f.severity === "critical" ? "urgent"
       : f.severity === "info" && !looseAtStake(f) ? "tidy" : "problem",
-    meta: [f.severity === "critical" ? "" : actWords(f), sourceName(f), f.waiting_look || !(f.triage || {}).verdict
+    meta: [importanceWord(f), f.severity === "critical" ? "" : actWords(f), sourceName(f), f.waiting_look || !(f.triage || {}).verdict
       || (f.triage || {}).verdict === "untriaged" ? "Unchecked" : ""],
     title: bookQuestionWords(f, f.text, f.detail).title,
     body: bookQuestionWords(f, f.text, f.detail).body, who: f.who,
@@ -8594,8 +8607,11 @@ function caseGroup(c) {
   return "problems";
 }
 
+// Urgent first, then what it costs the household (#1691: a door lock
+// before a dead dashboard card), then how soon to act, then severity.
 function todayRank(c) {
-  return [c.urgent ? 0 : 1, ACT_RANK[c.act] ?? 1, c.security ? 0 : 1, c.change ? 1 : 0,
+  return [c.urgent ? 0 : 1, IMPORTANCE_RANK[c.importance] ?? 2,
+    ACT_RANK[c.act] ?? 1, c.security ? 0 : 1, c.change ? 1 : 0,
     SEVERITY_RANK[c.severity] ?? 2];
 }
 
@@ -8631,7 +8647,7 @@ function todayCards() {
   const extras = todayState.extras || {};
   const out = [];
   feed.forEach((c) => out.push({ id: c.id, group: caseGroup(c), urgent: !!c.urgent,
-    act: c.act, security: isSecuritySource(c.source),
+    act: c.act, importance: c.importance, security: isSecuritySource(c.source),
     change: c.kind === "change" || c.finding_status === "fixed", severity: c.severity,
     unchecked: !!(c.unchecked || c.waiting_look),
     // A house-book question is asked, not a fault: shown, never counted (1586).
@@ -8646,7 +8662,8 @@ function todayCards() {
         : f.asked === true && f.kind === "question" ? "questions"
         : f.severity === "info" && !security && !looseAtStake(f) ? "tidy" : "problems",
       counted: isBookRow(f) ? false : undefined,
-      urgent: f.severity === "critical", act: f.act, severity: f.severity, security,
+      urgent: f.severity === "critical", act: f.act, importance: f.importance,
+      severity: f.severity, security,
       unchecked: !!(f.waiting_look || !t.verdict || t.verdict === "untriaged"),
       make: () => makeLooseFinding(f) });
   });

@@ -577,6 +577,13 @@ def _from_finding(row: dict, snoozes: dict[str, int]) -> dict:
         # `findings_store` would give it. `_base` defaults the other way
         # because no other store makes that promise.
         "fixable": row.get("fixable", True) is not False,
+        # The change a check worked out (`step_edit`) and the words its
+        # button says, so the press names what it does (#1640, #1686).
+        "fix_label": (str(row.get("fix_label") or "")
+                      if row.get("step_edit") else ""),
+        "step_edit": dict(row.get("step_edit") or {}),
+        # What an automation's row watches and acts on (`importance`).
+        "touches": list(row.get("touches") or []),
         # A note brAIn filed about itself (`triage.is_note`): one press.
         "informational": row.get("informational") is True,
         "evidence": list(row.get("evidence") or []),

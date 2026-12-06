@@ -219,7 +219,49 @@ async def collect(session) -> dict:
     # integration's to answer for, not a template of theirs to edit.
     out["user_text"] = read_user_text()
     out["available"]["configs"] = out["user_text"] is not None
+    # When the usage limit refused brAIn's runs (`journal.refusals`), so a
+    # brAIn automation failing then is not handed to the run (#1669).
+    try:
+        import journal  # noqa: PLC0415
+        out["limit_refusals"] = journal.refusals()
+    except Exception as exc:  # noqa: BLE001 — none read holds nothing back
+        out["errors"]["limit_refusals"] = str(exc)[:200]
     return out
+
+
+def _brain_callers(collected: dict) -> set[str]:
+    """``{"automation:<object id>", "script:<key>"}`` for every automation
+    and script that calls one of brAIn's own actions."""
+    from checks.automations import calls_brain  # noqa: PLC0415 — one reading
+    by_uid = {str(e.get("unique_id") or ""): str(e.get("entity_id") or "")
+              for e in collected.get("entities") or [] if isinstance(e, dict)
+              and e.get("platform") == "automation"}
+    out = set()
+    for cfg in collected.get("automations") or []:
+        if isinstance(cfg, dict) and calls_brain(cfg):
+            eid = by_uid.get(str(cfg.get("id") or ""), "")
+            if eid.startswith("automation."):
+                out.add("automation:" + eid.split(".", 1)[1])
+    for key, cfg in (collected.get("scripts") or {}).items():
+        if isinstance(cfg, dict) and calls_brain(cfg):
+            out.add(f"script:{key}")
+    return out
+
+
+def _limit_explains(rec: dict, callers: set[str], refusals: list,
+                    now: float) -> bool:
+    """Whether a log record is a brAIn automation failing while the usage
+    limit refused brAIn's runs: its logger is that automation's, and a
+    refusal was journaled within the window it was logged in."""
+    m = _CALLER_LOGGER.match(str(rec.get("logger") or ""))
+    if not m or f"{m.group(1)}:{m.group(2)}" not in callers or not refusals:
+        return False
+    from checks.automations import LIMIT_SLACK_S  # noqa: PLC0415
+    # Its LAST occurrence beside a refusal (brAIn's action was refused as
+    # it ran): one logged after the window reset has none near it, and is
+    # news.
+    last = now - float(rec.get("last_hours_ago") or 0) * 3600
+    return any(abs(last - float(t)) <= LIMIT_SLACK_S for t in refusals)
 
 
 # A call to an entity that is not there. Core's own sentence, from the
@@ -1139,7 +1181,15 @@ def digest(collected: dict, now: float, set_aside=frozenset(),
     aside_devices = {str(e.get("device_id")) for e in reg
                      if str(e["entity_id"]) in aside and e.get("device_id")}
     kept = []
+    callers = _brain_callers(collected)
+    refusals = [t for t in collected.get("limit_refusals") or ()
+                if isinstance(t, (int, float))]
     for rec in logs:
+        # A brAIn automation failing while the usage limit refused brAIn's
+        # runs is the limit, already a fault that names it (#1669); a
+        # failure after the window resets is handed over as any other.
+        if _limit_explains(rec, callers, refusals, now):
+            continue
         # A line about calls to an entity the house no longer has at all —
         # in neither the states nor the registry — names it as GONE: the
         # automations, scripts and scenes still aimed at it are what is

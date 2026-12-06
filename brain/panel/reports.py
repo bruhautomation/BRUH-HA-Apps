@@ -553,6 +553,24 @@ def _rate_limited_row(runs: dict, usage: dict) -> tuple[str, str, str] | None:
     detail += (": " + "; ".join(when) + ".") if when else "."
     if held:
         detail += f" Scheduled cards are paused until {held}."
+    # What it stops in the house: automations that ask brAIn for something
+    # (a summary, an announcement) fail while it lasts, and they are named
+    # here rather than raised as problems of their own (#1669).
+    affected = [str(n) for n in usage.get("limit_affected") or [] if n][:4]
+    if affected:
+        detail += (" It also stops " + (affected[0] if len(affected) == 1
+                   else ", ".join(affected[:-1]) + " and " + affected[-1])
+                   + (", which asks brAIn for something: it is raised as a "
+                      "problem only if it still fails after the window resets."
+                      if len(affected) == 1 else
+                      ", which ask brAIn for something: they are raised as "
+                      "problems only if they still fail after the window "
+                      "resets."))
+    else:
+        detail += (" Automations that ask brAIn for something, such as a "
+                   "summary, fail while it lasts; they are raised as "
+                   "problems only if they still fail after the window "
+                   "resets.")
     detail += (" A cheaper model, a lighter thinking dial or a lower usage "
                "budget in ⚙ spends less of the window.")
     return ("Claude usage limit",
