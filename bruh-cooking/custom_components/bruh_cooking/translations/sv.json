@@ -121,6 +121,7 @@
         "name": "Fel",
         "state": {
           "none": "Inget",
+          "offline": "Offline",
           "other": "Annat",
           "button_pressed": "Stoppad med knappen",
           "low_water_level": "Låg vattennivå",
@@ -389,7 +390,14 @@
     },
     "restart_required": {
       "title": "Starta om Home Assistant för att slutföra uppdateringen av BRUH Cooking",
-      "description": "BRUH Cooking {version} är installerat, men Home Assistant kör fortfarande {loaded}, versionen som lästes in vid senaste starten, så rättningarna i uppdateringen fungerar inte än. Starta om Home Assistant (Inställningar > System > Starta om) för att läsa in den. Meddelandet försvinner efter omstarten."
+      "fix_flow": {
+        "step": {
+          "confirm": {
+            "title": "Starta om Home Assistant?",
+            "description": "BRUH Cooking {version} är installerat, men Home Assistant kör fortfarande {loaded}, versionen som lästes in vid senaste starten, så rättningarna i uppdateringen fungerar inte än. Starta om Home Assistant (Inställningar > System > Starta om) för att läsa in den. Meddelandet försvinner efter omstarten.\n\nSkicka för att starta om nu: automationer och anslutningar pausas en kort stund."
+          }
+        }
+      }
     }
   },
   "exceptions": {
