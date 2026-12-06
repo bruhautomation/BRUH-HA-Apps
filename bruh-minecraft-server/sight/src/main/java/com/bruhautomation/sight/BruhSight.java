@@ -11,6 +11,7 @@ import org.bukkit.ChunkSnapshot;
 import org.bukkit.FluidCollisionMode;
 import org.bukkit.Location;
 import org.bukkit.Material;
+import org.bukkit.command.CommandSender;
 import org.bukkit.World;
 import org.bukkit.block.Block;
 import org.bukkit.entity.Entity;
@@ -55,6 +56,11 @@ import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.Future;
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicLong;
+import java.util.regex.Pattern;
+import java.util.regex.PatternSyntaxException;
+
+import net.kyori.adventure.text.serializer.plain.PlainTextComponentSerializer;
 
 /**
  * BRUH Sight: the live world, for the BRUH Minecraft panel.
@@ -74,6 +80,9 @@ import java.util.concurrent.TimeUnit;
  *   <li>{@code POST /v1/blocks} — every block state in a box, from the chunks
  *   in memory (a saved chunk is loaded to read it; one never generated is
  *   said, not guessed).</li>
+ *   <li>{@code POST /v1/command} — one console command, answered with what
+ *   was said to it and to nobody else, including what a plugin says a moment
+ *   later from another thread (see {@link #command}).</li>
  *   <li>{@code GET /v1/health} — that it is here, and its version.</li>
  * </ul>
  *
@@ -96,6 +105,10 @@ public final class BruhSight extends JavaPlugin implements Listener {
     static final int BOX_MAX = 262_144;        // cells in one blocks read
     static final int CHUNK_LOADS_MAX = 256;    // saved chunks loaded for one read
     static final long SYNC_TIMEOUT_S = 10;
+    static final long COMMAND_WAIT_MAX_MS = 40_000;
+    static final long COMMAND_SETTLE_MS = 300;
+    static final int COMMAND_LINES_MAX = 200;
+    static final int COMMAND_LENGTH_MAX = 32_000;
 
     private final Gson gson = new GsonBuilder().disableHtmlEscaping().create();
     private final Map<UUID, Deque<Map<String, Object>>> recent = new ConcurrentHashMap<>();
@@ -195,6 +208,7 @@ public final class BruhSight extends JavaPlugin implements Listener {
         http.createContext("/v1/health", ex -> serve(ex, "GET", () -> health()));
         http.createContext("/v1/state", ex -> serve(ex, "GET", () -> onMain(this::state)));
         http.createContext("/v1/blocks", ex -> serve(ex, "POST", () -> blocks(readBody(ex))));
+        http.createContext("/v1/command", ex -> serve(ex, "POST", () -> command(readBody(ex))));
         http.createContext("/v1/thought", ex -> serve(ex, "POST", () -> {
             JsonObject req = readBody(ex);
             return onMain(() -> thoughts.thought(req));
@@ -247,6 +261,9 @@ public final class BruhSight extends JavaPlugin implements Listener {
         } catch (BadRequest e) {
             code = 400;
             body = Map.of("error", e.getMessage());
+        } catch (NotHere e) {
+            code = 501;
+            body = Map.of("error", "not supported on this server");
         } catch (Exception e) {
             Throwable cause = e instanceof java.util.concurrent.ExecutionException && e.getCause() != null
                     ? e.getCause() : e;
@@ -278,6 +295,10 @@ public final class BruhSight extends JavaPlugin implements Listener {
         }
     }
 
+    /** The question cannot be answered here: nothing was run (501). */
+    static final class NotHere extends Exception {
+    }
+
     static final class BadRequest extends Exception {
         BadRequest(String why) {
             super(why);
@@ -290,6 +311,107 @@ public final class BruhSight extends JavaPlugin implements Listener {
         }
         Future<T> f = Bukkit.getScheduler().callSyncMethod(this, work);
         return f.get(SYNC_TIMEOUT_S, TimeUnit.SECONDS);
+    }
+
+    // -- a console command and its own answer ---------------------------------
+
+    /**
+     * Run one command as a sender of its own and answer with what was said to
+     * that sender. Over RCON the panel could not tell a command's answer from
+     * everything else the server printed: a plugin that answers a moment
+     * later, from its own thread (a skin plugin fetching a skin), answers an
+     * RCON connection that has already been closed, so the panel read the
+     * console instead and took whatever a data pack or a player said in those
+     * seconds. Paper's feedback sender has the console's rights and hands
+     * every message sent to it, however late, to this method alone.
+     *
+     * <p>{@code wait_ms} is how long a late answer is waited for; once
+     * something has been said, {@code settle_ms} of quiet ends it, unless the
+     * last line matches {@code pending} ("please wait"). Answers {@code
+     * {ok, known, lines, heard}}; {@code known} is false when no such command
+     * exists. A 4xx or a 501 means the command was not run; a 500 means it
+     * was sent and failed, and is never sent again by the caller.
+     */
+    private Map<String, Object> command(JsonObject req) throws Exception {
+        String cmd = req.has("command") && req.get("command").isJsonPrimitive()
+                ? req.get("command").getAsString().strip() : "";
+        if (cmd.startsWith("/")) {
+            cmd = cmd.substring(1);
+        }
+        if (cmd.isEmpty() || cmd.length() > COMMAND_LENGTH_MAX
+                || cmd.indexOf('\n') >= 0 || cmd.indexOf('\r') >= 0) {
+            throw new BadRequest("command is one line of text");
+        }
+        long wait = Math.max(0, Math.min(COMMAND_WAIT_MAX_MS, millis(req, "wait_ms", 0)));
+        long settle = Math.max(50, Math.min(10_000, millis(req, "settle_ms", COMMAND_SETTLE_MS)));
+        Pattern pending = null;
+        if (req.has("pending") && req.get("pending").isJsonPrimitive()) {
+            try {
+                pending = Pattern.compile(req.get("pending").getAsString(), Pattern.CASE_INSENSITIVE);
+            } catch (PatternSyntaxException e) {
+                throw new BadRequest("pending is a regular expression");
+            }
+        }
+        List<String> lines = new ArrayList<>();
+        AtomicLong last = new AtomicLong(0);
+        CommandSender sender;
+        try {
+            sender = feedbackSender(lines, last);
+        } catch (LinkageError e) {
+            // A server whose API has no feedback sender: the panel uses RCON.
+            throw new NotHere();
+        }
+        String typed = cmd;
+        boolean known = onMain(() -> Bukkit.dispatchCommand(sender, typed));
+        long deadline = System.nanoTime() + wait * 1_000_000L;
+        while (true) {
+            long now = System.nanoTime();
+            int n;
+            String tail;
+            synchronized (lines) {
+                n = lines.size();
+                tail = n > 0 ? lines.get(n - 1) : "";
+            }
+            boolean answered = n > 0 && now - last.get() >= settle * 1_000_000L
+                    && (pending == null || !pending.matcher(tail).find());
+            if (answered || now >= deadline) {
+                break;
+            }
+            Thread.sleep(50);
+        }
+        Map<String, Object> out = new LinkedHashMap<>();
+        synchronized (lines) {
+            out.put("ok", true);
+            out.put("known", known);
+            out.put("lines", new ArrayList<>(lines));
+            out.put("heard", !lines.isEmpty());
+        }
+        return out;
+    }
+
+    private static CommandSender feedbackSender(List<String> lines, AtomicLong last) {
+        return Bukkit.createCommandSender(message -> {
+            String text = PlainTextComponentSerializer.plainText().serialize(message);
+            synchronized (lines) {
+                for (String line : text.split("\\R", -1)) {
+                    if (lines.size() < COMMAND_LINES_MAX) {
+                        lines.add(line);
+                    }
+                }
+            }
+            last.set(System.nanoTime());
+        });
+    }
+
+    private static long millis(JsonObject req, String key, long fallback) throws BadRequest {
+        if (!req.has(key)) {
+            return fallback;
+        }
+        try {
+            return req.get(key).getAsLong();
+        } catch (RuntimeException e) {
+            throw new BadRequest(key + " is a number of milliseconds");
+        }
     }
 
     private Map<String, Object> health() {

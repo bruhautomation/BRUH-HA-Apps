@@ -149,51 +149,13 @@
   // ------------------------------------------------------------------
   // Tabs
   // ------------------------------------------------------------------
-  // On a phone the tab strip is one row that scrolls sideways inside itself.
-  // While it does not fit, a ‹ and a › sit beside it — in the row, never
-  // over a tab (1559) — and each fades out at its own end, keeping its
-  // place so the strip does not jump while it is swiped. The open tab is
-  // brought fully into sight: when a tab is pressed, when the page opens,
-  // and when the screen turns (as BRight's strip does).
-  const TAB_EDGE_PX = 8;
-  const tabStrip = $('.tabs-in');
-  const tabsBack = $('#tabsBack');
-  const tabsOn = $('#tabsOn');
-  function tabEdges() {
-    const end = tabStrip.scrollWidth - tabStrip.clientWidth;
-    tabsBack.classList.toggle('at-end', !(tabStrip.scrollLeft > 1));
-    tabsOn.classList.toggle('at-end', !(end > 1 && tabStrip.scrollLeft < end - 1));
-  }
-  // Whether the arrows are needed at all: measured without them, so the
-  // room they take does not decide it. Only on a resize, never on a scroll.
-  function measureTabs() {
-    tabsBack.hidden = true;
-    tabsOn.hidden = true;
-    const over = tabStrip.scrollWidth - tabStrip.clientWidth > 1;
-    tabsBack.hidden = !over;
-    tabsOn.hidden = !over;
-  }
-  function revealTab(button) {
-    if (button && tabStrip.scrollWidth > tabStrip.clientWidth) {
-      const left = button.offsetLeft - tabStrip.offsetLeft - TAB_EDGE_PX;
-      const right = left + button.offsetWidth + 2 * TAB_EDGE_PX;
-      if (left < tabStrip.scrollLeft) tabStrip.scrollLeft = Math.max(0, left);
-      else if (right > tabStrip.scrollLeft + tabStrip.clientWidth) tabStrip.scrollLeft = right - tabStrip.clientWidth;
-    }
-    tabEdges();
-  }
-  tabsBack.addEventListener('click', () => tabStrip.scrollBy({ left: -tabStrip.clientWidth * 0.7, behavior: 'smooth' }));
-  tabsOn.addEventListener('click', () => tabStrip.scrollBy({ left: tabStrip.clientWidth * 0.7, behavior: 'smooth' }));
-  tabStrip.addEventListener('scroll', tabEdges, { passive: true });
-  window.addEventListener('resize', () => { measureTabs(); revealTab($('.tab.active')); });
+  // Every tab is in sight at every width: on a phone the strip wraps into
+  // two rows (style.css, 1633), so nothing scrolls sideways to find one.
   $$('.tab').forEach((tab) => {
     tab.addEventListener('click', () => {
       $$('.tab').forEach((t) => t.classList.remove('active'));
       $$('.tab-panel').forEach((p) => p.classList.remove('active'));
       tab.classList.add('active');
-      // The tab row scrolls sideways on a phone; the chosen tab stays in
-      // sight, clear of the ‹ › buttons.
-      revealTab(tab);
       $(`#tab-${tab.dataset.tab}`).classList.add('active');
       if (tab.dataset.tab === 'players')    refreshPlayersTab();
       if (tab.dataset.tab === 'properties') loadProperties();
@@ -209,8 +171,6 @@
       if (m) m.scrollTop = 0;
     });
   });
-  measureTabs();
-  revealTab($('.tab.active'));
 
 
   // ------------------------------------------------------------------
@@ -1798,10 +1758,13 @@
       }
     }
     // The one of a conflicting pair to remove carries the pair's notice and
-    // the one emphasised Remove, inside it; its ordinary Remove goes.
+    // the one emphasised Remove, inside it; its ordinary Remove goes. Every
+    // other row's Remove is a small text action: the same red outlined
+    // button on every row hid the one Remove that was a recommendation
+    // (1634).
     const removeThis = !!(item.conflict && item.conflict.remove_this);
     if (item.removable && !removeThis) {
-      actions.push(`<button class="btn btn-ghost addon-remove" data-world-remove="${esc(item.file)}" data-kind="${esc(item.kind)}" data-title="${esc(item.title)}">Remove</button>`);
+      actions.push(`<button type="button" class="addon-quiet" data-world-remove="${esc(item.file)}" data-kind="${esc(item.kind)}" data-title="${esc(item.title)}" aria-label="Remove ${esc(item.title)}">Remove</button>`);
     }
     row.innerHTML = `
       ${iconHtml(item)}
@@ -1905,8 +1868,10 @@
       if (!rows) return;
       const group = document.createElement('div');
       group.className = 'addon-group';
-      group.innerHTML = `<h3>${KIND_HEADINGS[kind]} <span class="muted">${rows.length}</span></h3>`;
-      rows.forEach((it) => group.appendChild(worldRow(it)));
+      // One card per kind, its rows divided by hairlines (1634).
+      group.innerHTML = `<h3>${KIND_HEADINGS[kind]} <span class="muted">${rows.length}</span></h3><div class="addon-group-rows"></div>`;
+      const list = group.querySelector('.addon-group-rows');
+      rows.forEach((it) => list.appendChild(worldRow(it)));
       box.appendChild(group);
     });
     $('#addon-world-empty').hidden = items.length > 0;
