@@ -42,6 +42,8 @@ const num = (n, places = 1) => {
   if (!Number.isFinite(v)) return '–';
   return v.toLocaleString(undefined, { maximumFractionDigits: places, minimumFractionDigits: 0 });
 };
+/** A bin, drawn inline (no icon font to load); its name is the button's aria-label. */
+const TRASH = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="M3 6h18"/><path d="M8 6V4h8v2"/><path d="M19 6l-1 14H6L5 6"/><path d="M10 11v6M14 11v6"/></svg>';
 const money = (n) => (Number.isFinite(Number(n)) ? `$${Number(n).toFixed(2)}` : '–');
 
 function ago(days) {
@@ -118,6 +120,12 @@ const css = (morph) => `
     background: var(--g-surface); cursor: pointer; }
   button.primary { background: var(--g-fill); border-color: var(--g-fill); color: var(--g-on-accent); font-weight: 600; }
   button.armed { background: var(--g-bad); border-color: var(--g-bad); color: #fff; }
+  /* A quiet per-row control: an icon in a 44px target, no border or fill
+     until it is armed, so a list of rows does not read as a list of buttons. */
+  button.icon { width: 44px; padding: 0; flex-shrink: 0; display: inline-grid; place-items: center;
+    border-color: transparent; background: transparent; color: var(--g-muted); }
+  button.icon:hover, button.icon:focus-visible { background: var(--g-sunk); color: var(--g-bad-text); }
+  button.icon svg { width: 20px; height: 20px; }
   button:disabled { opacity: .55; cursor: default; }
   select, input { min-height: 44px; padding: 0 12px; border-radius: 8px; border: 1px solid var(--g-line);
     background: var(--g-surface); min-width: 0; }
@@ -197,14 +205,17 @@ class GardenCard extends HTMLElement {
 
   _paint() {
     const morph = this.constructor.morph;
-    // Keep whatever is being typed across a redraw.
+    // Keep whatever is being typed, or the two-tap button being pressed from
+    // the keyboard, focused across a redraw.
     const active = this.shadowRoot.activeElement;
-    const focusKey = active && active.dataset ? active.dataset.f : null;
+    const ds = active && active.dataset ? active.dataset : {};
+    const focusAttr = ['f', 'del', 'done', 'drop'].find((k) => ds[k] != null);
+    const focusVal = focusAttr ? ds[focusAttr] : null;
     const inner = this._render(this._sensor, morph);
     this.shadowRoot.innerHTML = `<style>${css(morph)}</style>${morph ? inner : `<ha-card>${inner}</ha-card>`}`;
     this._bind();
-    if (focusKey) {
-      const el = this.shadowRoot.querySelector(`[data-f="${focusKey}"]`);
+    if (focusAttr) {
+      const el = this.shadowRoot.querySelector(`[data-${focusAttr}="${CSS.escape(focusVal)}"]`);
       if (el) el.focus();
     }
   }
@@ -280,9 +291,14 @@ class GardenHarvestCard extends GardenCard {
     const picks = recent.length ? `<div class="section"><div class="label">Recent picks</div><div class="list">
       ${recent.map((h) => {
         const armed = this._armed === `h${h.id}`;
-        return `<div class="row"><div class="grow"><div class="name">${esc(h.crop || 'Unknown crop')}${h.variety ? ` · ${esc(h.variety)}` : ''}</div>
-          <div class="muted">${esc(h.amount || `${num(h.weight, 2)} ${h.unit}`)} · ${esc(shortDate(h.harvested_at))}${h.value ? ` · ${money(h.value)}` : ''}</div></div>
-          <button class="${armed ? 'armed' : ''}" data-del="${h.id}" aria-label="Delete this pick" ${this._busy ? 'disabled' : ''}>${armed ? 'Tap again' : 'Delete'}</button></div>`;
+        const what = `${h.crop || 'Unknown crop'}${h.variety ? ` · ${h.variety}` : ''}`;
+        const when = shortDate(h.harvested_at);
+        const named = `${what}${when ? `, ${when}` : ''}`;
+        return `<div class="row"><div class="grow"><div class="name">${esc(what)}</div>
+          <div class="muted">${esc(h.amount || `${num(h.weight, 2)} ${h.unit}`)} · ${esc(when)}${h.value ? ` · ${money(h.value)}` : ''}</div></div>
+          ${armed
+            ? `<button class="armed" data-del="${h.id}" aria-label="Tap again to delete the pick ${esc(named)}" ${this._busy ? 'disabled' : ''}>Tap again</button>`
+            : `<button class="icon" data-del="${h.id}" aria-label="Delete the pick ${esc(named)}" ${this._busy ? 'disabled' : ''}>${TRASH}</button>`}</div>`;
       }).join('')}</div></div>` : '';
 
     return `<div class="wrap">${this._heading(morph, a.year ? `Harvest ${a.year}` : 'Harvest')}
@@ -431,7 +447,7 @@ class GardenInventoryCard extends GardenCard {
     const rows = items.map((i) => {
       const cls = i.low ? 'low' : '';
       return `<div><div class="row"><span class="name grow">${esc(i.product)}</span>
-          <span class="muted amt">${num(i.quantity, 2)} ${esc(i.unit)}${i.pct != null ? ` · ${i.pct}%` : ''}</span></div>
+          <span class="muted amt">${esc(i.amount || `${num(i.quantity)} ${i.unit}`)}${i.pct != null ? ` · ${i.pct}%` : ''}</span></div>
         ${i.pct != null ? `<div class="bar ${cls}"><i style="width:${Math.max(2, i.pct)}%"></i></div>` : ''}</div>`;
     }).join('');
     const list = items.length
