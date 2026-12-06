@@ -49,7 +49,7 @@ from __future__ import annotations
 from . import (audit, automations, baseline, chores,  # noqa: F401
                coverage, dashboards, devices, evening, forecasts, integrations, network, registry,
                safety, security, snapshot, system, thermal)
-from ._util import CouldNotLook, House, history_cut
+from ._util import CouldNotLook, House, history_cut, num
 
 # The catalog. Order is the order results are filed in, which is also the
 # order the Findings tab shows a fresh batch: what breaks an automation
@@ -198,6 +198,114 @@ def _watched_only(house: House, cid: str, found: list) -> list:
     return kept
 
 
+# How much of the owner's own words a row quotes (`_cite_owner`).
+CITE_CHARS = 160
+
+
+def _cite_owner(house: House, found: list) -> list:
+    """The rows of one check, each about a thing the owner already
+    explained (#1675: "it's inside the pump box", said with a Wrong on
+    another report about it) saying so in their detail: what they told
+    brAIn, quoted, so the card is read beside it rather than as if nothing
+    had been said. Read off structure (`House.owner_explained`: a rule or a
+    Wrong's reason stored against the entity or its device; else the
+    newest correction about the entity, `snap["owner_said"]`), never over a
+    report's own words echoed back, and never twice."""
+    try:
+        import corrections  # noqa: PLC0415 — lazy: it imports the stores
+        echo = corrections.is_report_echo
+    except Exception:  # noqa: BLE001
+        return found
+    said_map = house.snap.get("owner_said")
+    said_map = said_map if isinstance(said_map, dict) else {}
+    out = []
+    for row in found:
+        eid = str((row or {}).get("entity_id") or "")
+        said = house.owner_explained(eid) if "." in eid else None
+        text = " ".join(str((said or {}).get("text") or "").split())
+        if not text or text.startswith("you said this is not"):
+            # Or the newest correction they gave about it on any card (a
+            # reason kept with no rule: an insight card's, a fix's).
+            text = " ".join(str(said_map.get(eid) or "").split())
+        detail = str((row or {}).get("detail") or "")
+        if (not text or echo(text) or text.startswith("you said this is not")
+                or text in detail):
+            out.append(row)
+            continue
+        if len(text) > CITE_CHARS:
+            text = text[:CITE_CHARS].rsplit(" ", 1)[0] + "…"
+        out.append({**row, "detail": (detail.rstrip() + " " if detail else "")
+                    + f"You told brAIn: “{text}”"})
+    return out
+
+
+# How far outside its own usual band (in its own spreads) a row's entity
+# must read for that reading to be the measurement that backs the row
+# (`_own_evidence`): `resident.USUAL_SPREADS`, the bar a case is held to.
+EVIDENCE_SPREADS = 3.0
+
+
+def _own_evidence(house: House, cid: str, found: list, now: float) -> list:
+    """The rows of one check, each carrying what the rule-record hold
+    (`triage._record_held`) must read before it holds a row on Wrongs given
+    about OTHER reports of the rule (#1680):
+
+    * ``_evidence`` — the entity's own statistics back the row: it reads
+      further than `EVIDENCE_SPREADS` of its own spreads from what is usual
+      for it at this hour (`baselines.deviation`, what `what_is_normal`
+      gives a run), on a baseline that is fresh;
+    * ``_floor`` — it is about food, water, heat or security
+      (`corrections.record_floor`: a freezer or fridge temperature, a leak,
+      smoke or gas sensor, a lock) and none of the household's Wrongs under
+      this rule was about it or its device.
+
+    Transient: the store keeps neither key (`findings_store.coerce`)."""
+    try:
+        import baselines  # noqa: PLC0415 — panel-local
+        import corrections  # noqa: PLC0415 — lazy: it imports the stores
+    except Exception:  # noqa: BLE001
+        return found
+    store = house.snap.get("baselines") or {}
+    entities = store.get("entities") or {}
+    fresh = bool(entities) and not baselines.is_stale(store, now)
+    bucket = None
+    answers = house.snap.get("answers")
+    answers = answers if isinstance(answers, dict) else {}
+    out = []
+    for row in found:
+        eid = str((row or {}).get("entity_id") or "")
+        if "." not in eid:
+            out.append(row)
+            continue
+        extra = {}
+        entry = entities.get(eid) if fresh else None
+        value = num((house.states.get(eid) or {}).get("state"))
+        if isinstance(entry, dict) and not entry.get("flat") \
+                and value is not None:
+            if bucket is None:
+                tz, _name = baselines.house_timezone()
+                bucket = baselines.hour_of_week(now, tz)
+            found_ = baselines.deviation(value, entry, bucket)
+            if found_ and abs(found_["sigmas"]) >= EVIDENCE_SPREADS:
+                extra["_evidence"] = (
+                    "its own readings back it: it reads further from what "
+                    "is usual for it than it normally strays")
+        family = [eid, *house.siblings(eid)]
+        attrs = (house.states.get(eid) or {}).get("attributes") or {}
+        reg = house.registry.get(eid) or {}
+        klass = str(attrs.get("device_class") or reg.get("device_class")
+                    or reg.get("original_device_class") or "")
+        if corrections.record_floor(eid, device_class=klass,
+                                    name=house.name(eid)) and not any(
+                int(((answers.get(e) or {}).get(cid) or {}).get("wrong") or 0)
+                for e in family):
+            extra["_floor"] = ("it is about food, water, heat or security, "
+                               "and the reports marked wrong were about "
+                               "other things")
+        out.append({**row, **extra} if extra else row)
+    return out
+
+
 def run_all(snap: dict, now: float | None = None,
             only: list[str] | None = None) -> dict:
     """Run every check the snapshot can feed.
@@ -277,7 +385,8 @@ def run_all(snap: dict, now: float | None = None,
         except Exception as exc:  # noqa: BLE001 — one rule must not sink the batch
             errors[cid] = f"{type(exc).__name__}: {exc}"[:200]
             continue
-        found = _watched_only(house, cid, found)
+        found = _own_evidence(house, cid, _cite_owner(
+            house, _watched_only(house, cid, found)), now)
         ran.append(cid)
         per_check[cid] = len(found)
         into = hidden if is_shadow(cid) else out

@@ -369,6 +369,12 @@ DEVICE_QUIET = frozenset({"dev.battery_low", "dev.frozen", "dev.unavailable"})
 # person's "I don't use it any more" or "that sensor is broken" settles for
 # good (`House.answered_off`).
 DEVICE_FINISHED = DEVICE_QUIET | {"dev.implausible"}
+# And every other check about the device itself — its battery running down,
+# its link to the network, the controller giving up on it — which the same
+# answer settles (#1666): a device nobody uses is not news on any of them.
+# A network check (`net.*`) is read by prefix (`_device_settled_check`).
+DEVICE_SETTLED = DEVICE_FINISHED | {"forecast.battery", "dev.zwave_dead",
+                                    "dev.zha_unseen"}
 # How many times a row may be marked Wrong before the check stops filing
 # it for that entity.
 WRONG_LIMIT = 2
@@ -387,12 +393,18 @@ ANSWERED_ONCE = frozenset({"auto.never_fired", "auto.forgotten_off",
 # answer's status; a rule's explained range used to let the next, further-out
 # reading file it again. Kept apart from `ANSWERED_ONCE`, whose checks also
 # refuse "Don't remind me" (`server._for_now`): a snooze stays a snooze here.
-ONE_WRONG = ANSWERED_ONCE | {"dev.implausible"}
+# "That sensor reads one value on purpose" is the same fact next week too
+# (#1658: a tariff, a set figure): one Wrong closes `dev.frozen` for the
+# entity, whichever stretch it is in.
+ONE_WRONG = ANSWERED_ONCE | {"dev.implausible", "dev.frozen"}
 # The checks that report one sensor's READINGS: out of its usual range,
 # impossible, drifting. A Wrong under one of them is the household saying
 # the sensor's readings are not news, so the Wrongs about one entity are
-# counted across the three: `WRONG_LIMIT` of them closes all three for that
-# entity, whichever check each was given under.
+# counted across the three, and ONE closes all three for that entity,
+# whichever check it was given under (#1667): the report's text is its
+# key, so the ledger already kept the same report from coming back, and
+# what the rule's explained range let through was never shown — said here,
+# the hold is on the decision trail, where `explain_decision` reads it.
 READING_CHECKS = frozenset({"base.unusual", "dev.implausible",
                             "forecast.decline"})
 # The checks that stand down by their own record (`House.stand_down`): the
@@ -472,6 +484,44 @@ UNHEATED_RULE = "unheated"
 # the frost warning and `base.unusual` read the probe as before, since a
 # probe "in a box" may be a pipe's or a freezer's.
 ROOM_AIR_SAID_RULE = "room_air_said"
+# The owner's typed answers about a device itself (#1656, #1666, #1675),
+# written as `exception:<rule>` facts on the entity the answer was about —
+# by the correction's second look out of a Wrong's reason (its
+# `device_state` field, with the owner's own words found in what they
+# wrote), by the fixed "Sensor is broken" reason, and by Yes on the
+# clean-up question. Like `ROOM_AIR_RULE`, no check has these ids: every
+# check reads them through `House.owner_set_aside`, and the other readers
+# (the Resident, the overnight check, the mesh records) through
+# `corrections.known_faulty`. Never over a safety-class, protected or lock
+# entity (`House._never_whole`).
+BROKEN_RULE = "broken"
+RETIRED_RULE = "retired"
+SET_ASIDE_RULES = (RETIRED_RULE, BROKEN_RULE)
+# A rule written about one CAUSE (`cause` on the row: the automation and the
+# entities its failed step called, the two rules and what they fought over)
+# holds for that cause alone, so a different failure is news (#1664). Only
+# the checks that put one on their rows pass it.
+CAUSED_CHECKS = frozenset({"auto.trace_error", "auto.conflict"})
+
+
+def _device_settled_check(check_id: str) -> bool:
+    """Whether a device said to be finished with or broken is settled for
+    this check (`DEVICE_SETTLED`, and every network check)."""
+    return check_id in DEVICE_SETTLED or str(check_id).startswith("net.")
+
+
+def _answers_for_cause(answers: dict, entity_id: str, check_id: str,
+                       cause: str) -> dict:
+    """``answers`` with the Wrongs about this entity under this check
+    given about ANOTHER cause left out (`causes` on the row, #1664). A row
+    with no causes recorded is an answer about every cause, as before."""
+    row = (answers.get(entity_id) or {}).get(check_id)
+    if not isinstance(row, dict) or House._for_cause(row, cause):
+        return answers
+    out = dict(answers)
+    out[entity_id] = {**(answers.get(entity_id) or {}),
+                      check_id: {**row, "wrong": 0, "notes": []}}
+    return out
 
 
 class House:
@@ -585,6 +635,11 @@ class House:
             return "marked", "you said it does not measure the room's air"
         if self.said_broken(entity_id):
             return "broken", "you said this sensor is broken"
+        aside = self.owner_set_aside(entity_id, "", own_only=True)
+        if aside is not None:
+            # Not in use, or Stop watching, about this sensor itself: its
+            # reading is evidence of nothing either (#1656).
+            return "broken", str(aside["said"])
         if isinstance(table, dict) and ROOM_AIR_SAID_RULE in (
                 table.get(entity_id) or ()):
             return "placed", ("you said where it sits, so it does not "
@@ -611,17 +666,20 @@ class House:
         freeze check, so in doubt it is not broken. No trail entry here;
         each reader says in its own sentence what it did not rely on.
         """
+        typed = self._typed_rule(entity_id, BROKEN_RULE)
         said_map = self.snap.get("said_broken")
-        if not isinstance(said_map, dict):
-            return ""
-        said = str(said_map.get(entity_id) or "")
-        if not said:
+        said = (str(said_map.get(entity_id) or "")
+                if isinstance(said_map, dict) else "")
+        if typed is None and not said:
             return ""
         try:
             import corrections  # noqa: PLC0415 — lazy: it imports the stores
         except Exception:  # noqa: BLE001 — unread settles nothing
             return ""
-        if not corrections.says_sensor_broken(said):
+        if typed is not None:
+            # The owner's typed answer (`BROKEN_RULE`): no words to read.
+            said = str(typed.get("text") or "") or "you said it is broken"
+        elif not corrections.says_sensor_broken(said):
             return ""
         never = (self.snap.get("corrections") or {}).get("never")
         protected = (never or {}).get("protected") if isinstance(
@@ -632,6 +690,78 @@ class House:
                 protected=corrections.never_table(protected)["protected"]):
             return ""
         return said
+
+    def _rules_of(self, entity_id: str) -> dict:
+        """``{rule id: rule}`` written about one entity, off the snapshot's
+        corrections table, else off the exception map (no words then)."""
+        table = self.snap.get("corrections")
+        if isinstance(table, dict):
+            got = (table.get("entity") or {}).get(entity_id) or {}
+            return got if isinstance(got, dict) else {}
+        facts = self.snap.get("facts")
+        held = (facts or {}).get(entity_id) if isinstance(facts, dict) \
+            else None
+        return {c: {"text": ""} for c in held or ()}
+
+    def _typed_rule(self, entity_id: str, rule_id: str) -> dict | None:
+        """The owner's typed answer ``rule_id`` on this entity itself, or
+        None. No floor here: the callers apply theirs."""
+        rule = self._rules_of(entity_id).get(rule_id)
+        if rule is None:
+            return None
+        return rule if isinstance(rule, dict) else {"text": ""}
+
+    def owner_set_aside(self, entity_id: str, check_id: str = "*", *,
+                        own_only: bool = False) -> dict | None:
+        """The owner's answer that sets this thing aside for every check,
+        or None (#1656, #1666): ``{"kind", "text", "scope", "via"}``.
+
+        Read from structure, never from the words: a typed answer
+        (`RETIRED_RULE`, `BROKEN_RULE`) on this entity or, unless
+        ``own_only``, another entity of its device; Stop watching (`*`) on
+        this entity when ``own_only`` (`unwatched` answers it for the rest);
+        and the owner's own words calling THIS sensor broken
+        (`said_broken`, strict). Never a pair the whole-entity rule may not
+        cover (`_never_whole`: a lock, an alarm, a leak, smoke or gas
+        sensor, the protected list, a check in `NEVER_CHECKS`) — a freeze
+        warning asks `room_air_verdict`, which says the room was not
+        measured rather than fine.
+        """
+        if not entity_id or "." not in entity_id:
+            return None
+        # A security check is reasoned about whatever was said about the
+        # device (`corrections.broken_answer`'s floor).
+        if str(check_id).startswith("sec."):
+            return None
+        if self._never_whole(entity_id, check_id if check_id != "*" else ""):
+            return None
+        names = [entity_id] if own_only else [entity_id,
+                                              *self.siblings(entity_id)]
+        for eid in names:
+            for kind in SET_ASIDE_RULES:
+                rule = self._typed_rule(eid, kind)
+                if rule is None:
+                    continue
+                said = ("you said it is no longer in use"
+                        if kind == RETIRED_RULE
+                        else "you said this sensor is broken")
+                return {**rule, "kind": kind,
+                        "text": str(rule.get("text") or "") or said,
+                        "said": said,
+                        "scope": "entity" if eid == entity_id else "device",
+                        "via": eid}
+        if own_only and self._typed_rule(entity_id, "*") is not None:
+            rule = self._typed_rule(entity_id, "*") or {}
+            said = "you asked brAIn to stop watching it"
+            return {**rule, "kind": "unwatched", "scope": "entity",
+                    "via": entity_id, "said": said,
+                    "text": str(rule.get("text") or "") or said}
+        words = self.said_broken(entity_id)
+        if words:
+            return {"kind": BROKEN_RULE, "text": words, "scope": "entity",
+                    "said": "you said this sensor is broken",
+                    "via": entity_id}
+        return None
 
     def exists(self, entity_id: str) -> bool:
         return entity_id in self.states or entity_id in self.registry
@@ -787,7 +917,19 @@ class House:
             return True
         return low <= value <= high
 
-    def _applies_now(self, entity_id: str, rule: dict) -> bool:
+    @staticmethod
+    def _for_cause(rule: dict, cause: str) -> bool:
+        """Whether a rule written about one cause (`causes`, #1664) covers
+        ``cause``. A rule with no cause, or a caller that names none,
+        covers everything, as every rule always did."""
+        causes = (rule or {}).get("causes") if isinstance(rule, dict) \
+            else None
+        if not cause or not isinstance(causes, (list, tuple)):
+            return True
+        return str(cause) in {str(c) for c in causes}
+
+    def _applies_now(self, entity_id: str, rule: dict,
+                     cause: str = "") -> bool:
         """Whether a rule whose reason names a machine state stands down now.
 
         "Normal while the printer is printing — only unusual if hot while it
@@ -798,6 +940,8 @@ class House:
         one they asked to hear about. A reason that names no state this
         device reports stands down as it always did.
         """
+        if not self._for_cause(rule, cause):
+            return False
         text = str((rule or {}).get("text") or "")
         # `chores` registers the reader (`CONDITION_HOLDS`): it imports this
         # module, so asking for it here would be an import cycle. The package
@@ -811,7 +955,8 @@ class House:
         # shown, and holds while the reading stays there.
         return self._explains_now(entity_id, rule)
 
-    def withheld_by(self, entity_id: str, check_id: str) -> dict | None:
+    def withheld_by(self, entity_id: str, check_id: str,
+                    cause: str = "") -> dict | None:
         """The correction that stands this check down for this entity, or None.
 
         Four scopes, narrowest first (`corrections.SCOPES`): this check on
@@ -822,7 +967,15 @@ class House:
         older collector, a store that could not be read — falls back to the
         exception map `excepted` reads, so nothing that was standing down
         starts filing again because of how the snapshot was built.
+
+        Then the owner's answer setting the thing aside for every check
+        (`owner_set_aside`: not in use, broken). ``cause`` is the row's own
+        (`CAUSED_CHECKS`): a rule written about another cause does not
+        stand it down.
         """
+        aside = self.owner_set_aside(entity_id, check_id)
+        if aside is not None:
+            return aside
         table = self.snap.get("corrections")
         if not isinstance(table, dict):
             if self.excepted(entity_id, check_id):
@@ -838,7 +991,8 @@ class House:
                              ((facts or {}).get(eid) or ())}
                 if isinstance(facts, dict) else None)
         rules = (table.get("entity") or {}).get(entity_id) or {}
-        if check_id in rules and self._applies_now(entity_id, rules[check_id]):
+        if check_id in rules and self._applies_now(entity_id, rules[check_id],
+                                                   cause):
             return {**rules[check_id], "scope": "entity_check"}
         if self._never_covered(entity_id, check_id):
             return None
@@ -846,7 +1000,7 @@ class House:
             return {**rules["*"], "scope": "entity"}
         hit = self._device_rule(entity_id, check_id,
                                 lambda eid: (table.get("entity") or {}).get(eid))
-        if hit and self._applies_now(entity_id, hit):
+        if hit and self._applies_now(entity_id, hit, cause):
             return hit
         area = self.area_id_of(entity_id)
         if area:
@@ -889,7 +1043,17 @@ class House:
         for eid in [entity_id, *self.siblings(entity_id)]:
             rule = rules_of(eid).get("*")
             if rule is None:
-                continue
+                # Or the owner's typed answer that it is not in use or
+                # broken (`owner_set_aside`), which reaches every check too.
+                rule = next((rules_of(eid)[k] for k in SET_ASIDE_RULES
+                             if k in rules_of(eid)), None)
+                if rule is None:
+                    continue
+                rule = rule if isinstance(rule, dict) else {}
+                return {**rule, "text": str(rule.get("text") or "")
+                        or "you said it is not in use or broken",
+                        "scope": "entity" if eid == entity_id else "device",
+                        "via": eid}
             rule = rule if isinstance(rule, dict) else {}
             if not self._applies_now(entity_id, {**rule, "via": eid}):
                 continue
@@ -899,7 +1063,8 @@ class House:
                     "via": eid}
         return None
 
-    def answered_off(self, entity_id: str, check_id: str) -> dict | None:
+    def answered_off(self, entity_id: str, check_id: str,
+                     cause: str = "") -> dict | None:
         """The household's own earlier answers that close this check for
         this entity, read off the settled ledger (`snap["answers"]`), or None.
 
@@ -913,15 +1078,20 @@ class House:
         another of its device. A different check is a different kind of
         fault and is not closed by either. Never a pair `_never_covered`
         names: a smoke or leak sensor is asked about whatever was said.
+
+        ``cause`` is the row's own (`CAUSED_CHECKS`): Wrongs given about
+        another cause of this check (`causes` on the answers) do not count.
         """
         answers = self.snap.get("answers")
         if not isinstance(answers, dict):
             answers = {}
+        if cause:
+            answers = _answers_for_cause(answers, entity_id, check_id, cause)
         if not answers and not self.snap.get("faulty"):
             return None
         if self._never_covered(entity_id, check_id):
             return None
-        finished = check_id in DEVICE_FINISHED
+        finished = _device_settled_check(check_id)
         gone = broken = None
         try:
             import corrections  # noqa: PLC0415 — lazy: it imports the stores
@@ -946,7 +1116,7 @@ class House:
             times = sum(int(((answers.get(entity_id) or {}).get(cid) or {})
                             .get("wrong") or 0) for cid in READING_CHECKS)
             stood = self.stand_down(check_id)
-            if times >= (1 if stood else WRONG_LIMIT):
+            if times >= 1:
                 said = ("you marked this sensor's readings wrong"
                         + ("" if times == 1 else f" {times} times"))
                 if stood:
@@ -1067,13 +1237,18 @@ class House:
                 said = reason
                 break
             rule = (rules_of.get(eid) or {}).get("*")
+            if rule is None:
+                # The owner's typed answer: not in use, or broken.
+                rule = next(((rules_of.get(eid) or {})[k]
+                             for k in SET_ASIDE_RULES
+                             if k in (rules_of.get(eid) or {})), None)
             if rule is not None:
                 said = str((rule or {}).get("text") or "") \
                     if isinstance(rule, dict) else ""
                 said = said or "you asked brAIn to stop watching it"
                 break
             if not rules_of and isinstance(facts, dict) \
-                    and "*" in (facts.get(eid) or ()):
+                    and {"*", *SET_ASIDE_RULES} & set(facts.get(eid) or ()):
                 said = "you asked brAIn to stop watching it"
                 break
         if said:
@@ -1174,7 +1349,8 @@ class House:
             return None
         return row
 
-    def should_report(self, entity_id: str, check_id: str) -> bool:
+    def should_report(self, entity_id: str, check_id: str,
+                      cause: str = "") -> bool:
         """May this check file a row about this entity? The one question.
 
         Every check that files a row about an entity asks it, and
@@ -1186,8 +1362,8 @@ class House:
         said so is the one silence a person can ask about and deserves the
         sentence they gave.
         """
-        rule = self.withheld_by(entity_id, check_id) \
-            or self.answered_off(entity_id, check_id)
+        rule = self.withheld_by(entity_id, check_id, cause) \
+            or self.answered_off(entity_id, check_id, cause)
         if rule is None:
             return True
         if rule.get("noted"):
@@ -1214,7 +1390,8 @@ class House:
         return record_stand_down(check_id, row, now)
 
     def owner_explained(self, entity_id: str, checks=None,
-                        now: float | None = None) -> dict | None:
+                        now: float | None = None,
+                        cause: str = "") -> dict | None:
         """The household's own explanation stored against this entity or
         another entity of its device, or None.
 
@@ -1254,6 +1431,8 @@ class House:
                 rules = {c: {} for c in (facts.get(eid) or ())}
             for cid, rule in sorted(rules.items()):
                 if want is None or cid in want:
+                    if not self._for_cause(rule, cause):
+                        continue
                     text = str((rule or {}).get("text") or "") \
                         if isinstance(rule, dict) else ""
                     if text and temporary(text):
@@ -1264,6 +1443,8 @@ class House:
                 if want is not None and cid not in want:
                     continue
                 if not isinstance(row, dict) or int(row.get("wrong") or 0) < 1:
+                    continue
+                if not self._for_cause(row, cause):
                     continue
                 notes = [str(n) for n in row.get("notes") or () if str(n)]
                 if not notes or temporary(notes[-1]):

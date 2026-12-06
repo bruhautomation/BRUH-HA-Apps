@@ -1085,6 +1085,14 @@ async def collect(now: float | None = None) -> dict:
         snap["said_broken"] = corrections.sensor_said_broken(now)
     except Exception as exc:  # noqa: BLE001
         log.debug("could not read the sensors said to be broken: %s", exc)
+    # The household's own words about each entity, from every correction
+    # they gave (`corrections.owner_said_map`): a check's row about one
+    # quotes them (`checks._cite_owner`, #1675). Left out on failure.
+    try:
+        import corrections  # noqa: PLC0415
+        snap["owner_said"] = corrections.owner_said_map(now)
+    except Exception as exc:  # noqa: BLE001
+        log.debug("could not read what the household said: %s", exc)
     # The automation errors the household explained on an overnight card
     # ("it only switches the light, the lamp stays powered"), by the
     # identity the overnight check remembers them under (`sre.explained`):

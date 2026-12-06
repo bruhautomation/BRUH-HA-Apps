@@ -165,6 +165,12 @@ def _record_held(row, held):
     import rule_record  # noqa: PLC0415 — a leaf; lazily, as settings are
     if record is None or rule_record.never_held(filed):
         return filed
+    # A row its own entity's statistics back, or one about food, water,
+    # heat or security that none of the rule's Wrongs was about, is not
+    # held on the rule's record (#1680): the producer read both
+    # (`checks._own_evidence`), and the look still sees the row.
+    if filed.get("_evidence") or filed.get("_floor"):
+        return filed
     return {**filed, "record_hold": rule_record.held_reason(record)}
 
 

@@ -729,10 +729,19 @@ def unusual(snap: dict, now: float) -> list[dict]:
         # (#1082: inside a box, on a manifold they called broken) has no
         # "usual" worth comparing against — what it reads moves with the
         # thing it sits in. Their mark, so it holds past the freezing limit.
-        if house.room_air_verdict(eid)[0] == "marked":
+        verdict, said = house.room_air_verdict(eid)
+        if verdict == "marked":
             house.gave_up("base.unusual", [{"entity_id": eid}],
                           "you said it does not measure the room's air, so "
                           "brAIn does not judge its readings",
+                          kind="explained")
+            continue
+        if verdict == "broken":
+            # The owner said this sensor is broken, not in use, or to stop
+            # watching it (#1656): its readings are evidence of nothing,
+            # past the freezing limit too.
+            house.gave_up("base.unusual", [{"entity_id": eid}],
+                          f"{said}, so brAIn does not judge its readings",
                           kind="explained")
             continue
         # The household's Wrongs about this sensor (`House.answered_off`)
