@@ -101,8 +101,10 @@ def left_open(snap: dict, now: float) -> list[dict]:
     bucket = baselines.hour_of_week(now, tz)
     house = House(snap)
     # A lock's own door sensor that says open while the door's dedicated
-    # contact says shut and the lock is locked is the sensor, not the door
-    # (#1130): `dev.door_disagree` reports the sensor, once.
+    # contact says shut is the sensor, not the door (#1130), locked or not:
+    # the lock says locked or unlocked, the contact says open or shut, so a
+    # closed, unlocked door is reported as unlocked. `dev.door_disagree`
+    # reports the sensor, once.
     shut_by_contact = closures.outvoted(house.states, _pairs(house))
 
     hits = []
@@ -117,8 +119,7 @@ def left_open(snap: dict, now: float) -> list[dict]:
             contact = shut_by_contact[eid]["contact"]
             house.gave_up("evening.left_open", [{"entity_id": eid}],
                           f"{house.label(contact)} on the same door reads "
-                          "closed and the lock is locked, so the door is "
-                          "shut", kind="explained")
+                          "closed, so the door is shut", kind="explained")
             continue
         usual = closures.usual_open(entry, bucket)
         # None is "not watched at this hour", which is not "never open".
@@ -145,27 +146,42 @@ def left_open(snap: dict, now: float) -> list[dict]:
             f"after {FALLBACK_HOUR}:00")
     # A lock is unlocked and a car is a car: "open" is a door's word, and a
     # car left unlocked read as a door left open told nobody which it was.
-    locks = all(eid.startswith("lock.") for _u, eid, _e in hits)
+    # Each thing keeps its own word: an unlocked lock beside an open window
+    # is "unlocked", never "open" because the other one is.
+    is_lock = {eid: eid.startswith("lock.") for _u, eid, _e in hits}
+    locks = all(is_lock.values())
+    mixed = not locks and any(is_lock.values())
     cars = locks and all(_car(house, eid) for _u, eid, _e in hits)
     if cars:
         text = "A car is unlocked when it is usually locked at this hour"
     elif locks:
         text = "Something is unlocked that is usually locked at this hour"
+    elif mixed:
+        text = "Something is open or unlocked that is usually shut at this hour"
     else:
         text = "Something is open that is usually shut at this hour"
     now_word, usual_word = (("unlocked", "locked") if locks
                             else ("open", "shut"))
+    if mixed:
+        said = sorted(f"{house.name(eid)} {'unlocked' if is_lock[eid] else 'open'}"
+                      for _u, eid, _e in hits)
+        detail = (join_names(said) + " now, and each is normally shut and "
+                  f"locked at this hour of the week. Checked {when}.")
+        fix = "Close or lock each one if it should be."
+    else:
+        detail = (join_names(names) + f" — {now_word} now, and "
+                  + (f"normally {usual_word} at this hour of the week"
+                     if len(hits) > 1 else
+                     f"{now_word} for under {int(RARE_OPEN * 60)} minutes "
+                     "of this hour in an ordinary week")
+                  + f". Checked {when}.")
+        fix = f"{'Lock' if locks else 'Close'} it if it should be {usual_word}."
     return [{
         # One row, not one per door: this is a single thing to do before
         # bed, and four rows to dismiss one at a time is a chore.
         "text": text,
-        "detail": (join_names(names) + f" — {now_word} now, and "
-                   + (f"normally {usual_word} at this hour of the week"
-                      if len(hits) > 1 else
-                      f"{now_word} for under {int(RARE_OPEN * 60)} minutes "
-                      "of this hour in an ordinary week")
-                   + f". Checked {when}."),
-        "fix": f"{usual_word.capitalize()} it if it should be {usual_word}.",
+        "detail": detail,
+        "fix": fix,
         "severity": "warning",
         "fixable": False,
         "entity_id": hits[0][1],
@@ -192,8 +208,8 @@ def door_disagree(snap: dict, now: float) -> list[dict]:
     One row per door, about the lock's sensor, for as long as the two
     disagree: the text names the two sensors and nothing that changes
     while they do, so each pass finds the same row rather than filing a
-    new one. What brAIn believes in the meantime is the contact's reading
-    while the lock is locked (`closures.outvoted`).
+    new one. What brAIn believes in the meantime is the contact's reading,
+    locked or not (`closures.outvoted`).
     """
     house = House(snap)
     out = []
@@ -217,9 +233,9 @@ def door_disagree(snap: dict, now: float) -> list[dict]:
                                 if a == "on" else
                                 (house.label(contact), house.label(sensor)))
         believed = (
-            "While the lock is locked and the contact sensor reads closed, "
-            "brAIn takes the door as shut; whenever the contact sensor reads "
-            "open, brAIn takes the door as open."
+            "While the contact sensor reads closed, brAIn takes the door as "
+            "shut (locked or unlocked as the lock says); whenever the "
+            "contact sensor reads open, brAIn takes the door as open."
             if a == "on" else
             "brAIn takes the door as open while the contact sensor says so.")
         out.append({

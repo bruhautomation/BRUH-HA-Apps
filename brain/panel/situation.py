@@ -243,8 +243,8 @@ def build_frame(states, *, now: float, tz, tz_name: str = "",
     """One deterministic picture of the house now. Never raises on data.
 
     `door_pairs` is `closures.door_pairs` off the last checks pass: a
-    lock's own door sensor outvoted by its door's contact sensor while the
-    lock is locked is a shut door here (`closures.outvoted`, #1130)."""
+    lock's own door sensor outvoted by its door's contact sensor is a shut
+    door here, locked or not (`closures.outvoted`, #1130)."""
     import baselines  # noqa: PLC0415 — the hour-of-week bucket, one answer
     import closures  # noqa: PLC0415
 
@@ -304,8 +304,12 @@ def build_frame(states, *, now: float, tz, tz_name: str = "",
         if eid in shut_by_contact:
             continue
         usual = closures.usual_open(shut.get(eid) or {}, bucket)
+        # A lock is unlocked, never "open": the frame said every closure
+        # "is open", and a closed door left unlocked came out of the model
+        # as "the back door is open" over a door card that says Closed.
+        word = "unlocked" if eid.startswith("lock.") else "open"
         open_rows.append({
-            "entity_id": eid, "name": _name(eid, st, names),
+            "entity_id": eid, "name": _name(eid, st, names), "word": word,
             "usual_open": None if usual is None else round(float(usual), 2),
             "unusual": usual is not None and usual < UNUSUAL_SHARE})
     open_rows.sort(key=lambda r: (not r["unusual"], r["entity_id"]))
@@ -531,10 +535,11 @@ def render(frame: dict) -> str:
             bits.append(f"{row['lights_on']} light(s) on")
         lines.append(f"[room:{name}] " + "; ".join(bits))
     for r in frame.get("closures") or []:
+        word = "unlocked" if r.get("word") == "unlocked" else "open"
         usual = ("never watched at this hour" if r.get("usual_open") is None
-                 else f"usually open {round(r['usual_open'] * 100)}% of "
+                 else f"usually {word} {round(r['usual_open'] * 100)}% of "
                       "this hour")
-        lines.append(f"[closure:{r['entity_id']}] {r['name']} is open — "
+        lines.append(f"[closure:{r['entity_id']}] {r['name']} is {word} — "
                      f"{usual}" + (" (unusual)" if r.get("unusual") else ""))
     for r in frame.get("appliances") or []:
         lines.append(f"[appliance:{r['entity_id']}] {r['name']} is running "

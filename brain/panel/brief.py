@@ -256,6 +256,11 @@ def worth_saying(state: dict) -> list[str]:
         reasons.append(
             _names(opened) + (" are" if len(opened) > 1 else " is")
             + " open right now, which is unusual for this hour here")
+    unlocked = morning.get("unlocked_unusual") or []
+    if unlocked:
+        reasons.append(
+            _names(unlocked) + (" are" if len(unlocked) > 1 else " is")
+            + " unlocked right now, which is unusual for this hour here")
     left = morning.get("left_on") or []
     if left:
         parts = [f"{row['name']} (on since {row['since']})"
@@ -327,7 +332,7 @@ def morning_facts(states: list[dict], night_actions: list[dict], now: float,
     `labels` is `{entity_id: [label]}` off the last checks pass; a light
     labelled "always on" is meant to be on and is not left on.
     `door_pairs` is `closures.door_pairs`: a lock's door sensor its door's
-    contact sensor outvotes while the lock is locked is shut (#1130).
+    contact sensor outvotes is shut, locked or not (#1130).
     """
     import datetime  # noqa: PLC0415
 
@@ -345,6 +350,7 @@ def morning_facts(states: list[dict], night_actions: list[dict], now: float,
 
     left_on: list[dict] = []
     open_unusual: list[str] = []
+    unlocked_unusual: list[str] = []
     entities = ((closures_store or {}).get("entities") or {})
     shut_by_contact: dict = {}
     if door_pairs:
@@ -384,9 +390,12 @@ def morning_facts(states: list[dict], night_actions: list[dict], now: float,
             usual = closures.usual_open(entities[eid], bucket)
             # None is "not watched at this hour", which is not "never open".
             if usual is not None and usual <= RARE_OPEN:
-                open_unusual.append(name)
+                # A lock is unlocked, never "open" (a closed door left
+                # unlocked is not an open door).
+                (unlocked_unusual if eid.startswith("lock.") else open_unusual).append(name)
     left_on.sort(key=lambda r: r["ts"])
-    return {"left_on": left_on, "open_unusual": sorted(open_unusual)}
+    return {"left_on": left_on, "open_unusual": sorted(open_unusual),
+            "unlocked_unusual": sorted(unlocked_unusual)}
 
 
 # Where a clock reads 10:20 PM rather than 22:20. Home Assistant's

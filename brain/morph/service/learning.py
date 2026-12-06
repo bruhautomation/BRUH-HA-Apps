@@ -212,11 +212,39 @@ CONTROL_DOMAINS = frozenset(("light", "switch", "input_boolean", "lock", "cover"
                              "input_select", "select", "input_number", "number"))
 
 
+def _shown_entities(node, depth: int = 0) -> list[str]:
+    """Every entity id a card config names, the cards it hosts included: a
+    hosted Lovelace card (`type: lovelace`, its `card`), a stack's `cards`,
+    an opened card's `options.detail`, and `entities` rows written as
+    `{entity: …}`. A built card holding the house's lights is a control as
+    surely as Morph's own lights group is."""
+    if depth > 6:
+        return []
+    out: list[str] = []
+    if isinstance(node, str):
+        return [node] if "." in node else []
+    if isinstance(node, list):
+        for item in node[:200]:
+            out += _shown_entities(item, depth + 1)
+        return out
+    if not isinstance(node, dict):
+        return []
+    for key in ("entity", "entity_id"):
+        v = node.get(key)
+        if isinstance(v, str):
+            out.append(v)
+        elif isinstance(v, list):
+            out += [e for e in v if isinstance(e, str)]
+    for key in ("entities", "card", "cards", "options", "detail"):
+        if key in node:
+            out += _shown_entities(node[key], depth + 1)
+    return out
+
+
 def holds_control(card: dict) -> bool:
     if str(card.get("type") or "") in CONTROL_TYPES:
         return True
-    ents = [card.get("entity")] + list(card.get("entities") or [])
-    return any(isinstance(e, str) and e.partition(".")[0] in CONTROL_DOMAINS for e in ents)
+    return any(e.partition(".")[0] in CONTROL_DOMAINS for e in _shown_entities(card))
 
 
 def removes_control(row: dict, dash: dict, d: dict) -> bool:

@@ -419,9 +419,14 @@ function claimEntities(states) {
 
 // The claims one clause makes about now: [{kind, unsafe, all, at}].
 function claimsOf(g) {
-  if (NOT_STATE.test(g) || NOT_ASSERTED.test(g)) return [];
+  if (NOT_STATE.test(g) || /\?/.test(g)) return [];
+  // "If", "check", "make sure"… make what FOLLOWS them no claim ("check
+  // whether the door is locked"); after a claim they are its advice ("the
+  // back door is open, so check it before bed" still says it is open).
+  const asked = (at) => NOT_ASSERTED.test(g.slice(0, at));
   const out = [];
   const add = (word, neg, at) => {
+    if (asked(at)) return;
     const w = word.toLowerCase();
     if (/^secured?$/.test(w)) { if (!neg) out.push({ kind: 'lock', unsafe: false, at }, { kind: 'open', unsafe: false, at }); return; }
     const kind = /lock/.test(w) ? 'lock' : 'open';
@@ -437,7 +442,7 @@ function claimsOf(g) {
     add(m[2] || m[4], neg, m.index);
   }
   IMPERATIVE.lastIndex = 0;
-  while ((m = IMPERATIVE.exec(g))) out.push({ kind: m[1].toLowerCase() === 'lock' ? 'lock' : 'open', unsafe: true, at: m.index });
+  while ((m = IMPERATIVE.exec(g))) { if (!asked(m.index)) out.push({ kind: m[1].toLowerCase() === 'lock' ? 'lock' : 'open', unsafe: true, at: m.index }); }
   const all = UNIVERSAL.test(g);
   const none = NONE_OF.test(g);
   out.forEach((c) => {

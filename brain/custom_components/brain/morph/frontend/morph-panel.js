@@ -571,6 +571,15 @@ class MorphPanel extends HTMLElement {
   }
 
   brain() { return (this.data && this.data.brain) || {}; }
+  // The house as Morph says it about doors: a lock's own door sensor that
+  // its door's contact outvotes reads closed (salience's `trustDoors`), so
+  // the story, a case's claim and the salience list give a closed, unlocked
+  // door one word, "unlocked", as the door's own card does.
+  doorHass() {
+    const H = this.hass; const fh = this.feedState(); const feed = fh.usable ? this.brain().feed : null;
+    const states = sal.trustDoors(H.states, feed && feed.door_pairs);
+    return states === H.states ? H : { ...H, states };
+  }
 
   // The share of this hour a door or window is usually open (brAIn's door
   // habits in feed.json), or null when brAIn has not measured it.
@@ -807,7 +816,7 @@ class MorphPanel extends HTMLElement {
     const H = this.hass;
     if (x.isCase || String(x.id).startsWith('k:')) {
       const c = this.caseById(String(x.id).slice(2));
-      return c ? checkDoorClaims(c.claim || c.text || '', H) : '';
+      return c ? checkDoorClaims(c.claim || c.text || '', this.doorHass()) : '';
     }
     const st = states[x.eid];
     if (!st) return '';
@@ -853,7 +862,7 @@ class MorphPanel extends HTMLElement {
   // one of these is open (#676): locks being locked said nothing about a
   // contact that was open.
   openClauses() {
-    const H = this.hass; const out = [];
+    const H = this.doorHass(); const out = [];
     Object.values(H.states).forEach((st) => {
       const d = domainOf(st.entity_id); const dc = (st.attributes || {}).device_class;
       const door = d === 'binary_sensor' ? ['door', 'window', 'garage_door', 'opening'].includes(dc) && st.state === 'on'
@@ -879,7 +888,7 @@ class MorphPanel extends HTMLElement {
       const rest = parts.slice(1);
       return `<button type="button" class="vjump" data-act="jump" data-v="${esc(first.id)}" style="--vc:${first.color}">${esc(first.text.replace(/\.+$/, ''))}.</button>${rest.map((r) => ` <button type="button" class="vjump plain" data-act="jump" data-v="${esc(r.id)}" style="--vc:${r.color}">${esc(r.text.replace(/\.+$/, ''))}.</button>`).join('')}`;
     };
-    const parts = this.verdict(this.hass.states);
+    const parts = this.verdict(this.doorHass().states);
     const open = this.cases().filter((c) => c.kind !== 'chore' && (c.urgent || c.severity === 'critical')).length;
     const tail = open ? ` <button type="button" class="vjump plain" data-act="jump" data-v="k:${esc((this.cases().find((c) => c.urgent || c.severity === 'critical') || {}).id || '')}">…and ${open} thing${open === 1 ? '' : 's'} need${open === 1 ? 's' : ''} you.</button>` : '';
     const opens = parts.length ? [] : this.form_ === 'away' ? [...this.openClauses(), ...this.unlockedClauses()] : this.openClauses();
@@ -892,7 +901,7 @@ class MorphPanel extends HTMLElement {
     const sit = this.brain().situation;
     // A model's sentence was written before the doors moved: each claim about
     // one is checked against its state now, and one that no longer holds goes.
-    const sentence_ = sit && sit.sentence ? checkDoorClaims(sit.sentence, this.hass) : '';
+    const sentence_ = sit && sit.sentence ? checkDoorClaims(sit.sentence, this.doorHass()) : '';
     // A model's sentence that claims everything is shut is not shown over an open door.
     const claimsAllShut = sit && /\b(every|all|everything)\b[^.]*\b(locked|closed|shut|secure)/i.test(sentence_);
     if (sit && sentence_ && !(claimsAllShut && opens.length) && (!sit.at || Date.now() / 1000 - sit.at < 3600) && this.form_ !== 'night') return `<p class="story"><span class="hi">${esc(sentence_)}</span>${tail}${offline}</p>`;
@@ -1725,9 +1734,9 @@ ${asks.map((a) => this.answerHtml(a)).join('')}</div>`;
       if (headless) this.engine.floorHead[String(rank)] = 0;
       el.style.background = this.s.hold === 'top:floor:' + fl.id ? mix('var(--violet)', 9) : 'transparent';
       const fs = headless ? null : this.floorScenesSec(fl); const fsc = fs && this.sectionCards(fs).find((c) => c.type === 'scenes');
-      const fscenes = fsc ? this.secScenesHtml({ ...fs, title: fl.title }, fsc.entities || []).replace('class="secscenes"', 'class="secscenes flsc"') : '';
+      const fscenes = fsc ? this.secScenesHtml({ ...fs, title: fl.title }, fsc.entities || [], fsc.id).replace('class="secscenes"', 'class="secscenes flsc"') : '';
       const rooms = ''; // no room words under a floor: the scrub rail moves the page (house change, Oct 2026)
-      const html = headless ? '<div data-flin="1"></div>' : `<div data-flin="1"><div class="flrow"><h2>${esc(fl.title)}</h2>${fscenes}<span class="flr"></span></div>${rooms ? `<div class="flrooms">${rooms}</div>` : ''}${this.tellBox('floor', fl.id)}</div>`;
+      const html = headless ? '<div data-flin="1"></div>' : `<div data-flin="1"><div class="flrow"${fs ? ` data-card="${esc(fs.id)}"` : ''}><h2>${esc(fl.title)}</h2>${fscenes}<span class="flr"></span></div>${rooms ? `<div class="flrooms">${rooms}</div>` : ''}${this.tellBox('floor', fl.id)}</div>`;
       this.setHtml(el, html);
     });
     // sections
@@ -2011,8 +2020,8 @@ ${asks.map((a) => this.answerHtml(a)).join('')}</div>`;
     // A switch card marked options.header rides in the title row as a pill button (house change, Oct 2026: "Disable yard automations" in the header).
     const tg = !edit && this.headCards(sec).find((c) => c.type === 'switch' && c.entity);
     const tgs = tg && H.states[tg.entity];
-    const toggle = tgs ? `<button type="button" class="shtog" data-snap-skip="1" data-act="rmk-svc" data-v="homeassistant.toggle|${esc(tg.entity)}" data-on="${tgs.state === 'on' ? 1 : 0}" aria-pressed="${tgs.state === 'on'}" aria-label="${esc(this.cardName(tg, sec))}">${esc(this.cardName(tg, sec))}</button>` : '';
-    const scenes = !edit && ((sec.scenes || []).length || sc) ? this.secScenesHtml(sec, sc ? sc.entities || [] : sec.scenes) : '';
+    const toggle = tgs ? `<button type="button" class="shtog" data-card="${esc(tg.id)}" data-snap-skip="1" data-act="rmk-svc" data-v="homeassistant.toggle|${esc(tg.entity)}" data-on="${tgs.state === 'on' ? 1 : 0}" aria-pressed="${tgs.state === 'on'}" aria-label="${esc(this.cardName(tg, sec))}">${esc(this.cardName(tg, sec))}</button>` : '';
+    const scenes = !edit && ((sec.scenes || []).length || sc) ? this.secScenesHtml(sec, sc ? sc.entities || [] : sec.scenes, sc && sc.id) : '';
     // Each room's own faint icon before its name, so rooms tell apart at a glance (house change, Oct 2026).
     // <ha-icon> is Home Assistant's, defined only once its card helpers have
     // loaded: a page with no hosted Lovelace card never asks for them, and
@@ -2054,7 +2063,10 @@ ${asks.map((a) => this.answerHtml(a)).join('')}</div>`;
     });
   }
 
-  secScenesHtml(sec, list) {
+  // `cardId` is the scenes card drawn here, named in `data-card` so a
+  // picture of that card (the screenshot tool's element) finds it: a scenes
+  // card is never a tile, it rides in its room's or its floor's title row.
+  secScenesHtml(sec, list, cardId) {
     const H = this.hass; const ids = list || sec.scenes || [];
     const cur = currentScene(H, ids);
     // One rule with the scenes card: the prefix they all share goes; scenes
@@ -2064,7 +2076,7 @@ ${asks.map((a) => this.answerHtml(a)).join('')}</div>`;
     const full = (e) => { const st = H.states[e]; const n = String((st && st.attributes.friendly_name) || e.split('.').pop().replace(/_/g, ' ')); return sec.title ? n.replace(own, '') : n; };
     const words = sceneWords(ids.map(full)).map((w, i) => (w === full(ids[i]) && ids.length === 1 ? sceneWord(H, ids[i]) : w));
     const sp = (this._segPos || {})[sec.title] || null;
-    return `<span class="secscenes" role="group" aria-label="${esc(sec.title)} scenes" style="--n:${ids.length}${sp ? `;--tx:${sp[0]}px;--tw:${sp[1]}px` : ''}"><i class="segthumb${sp ? ' on' : ''}" aria-hidden="true"></i>${ids.map((e, i) => `<button type="button" class="wd" data-act="scene" data-v="${esc(e)}" aria-pressed="${cur === e}">${esc(words[i])}</button>`).join('')}</span>`;
+    return `<span class="secscenes"${cardId ? ` data-card="${esc(cardId)}"` : ''} role="group" aria-label="${esc(sec.title)} scenes" style="--n:${ids.length}${sp ? `;--tx:${sp[0]}px;--tw:${sp[1]}px` : ''}"><i class="segthumb${sp ? ' on' : ''}" aria-hidden="true"></i>${ids.map((e, i) => `<button type="button" class="wd" data-act="scene" data-v="${esc(e)}" aria-pressed="${cur === e}">${esc(words[i])}</button>`).join('')}</span>`;
   }
 
   renderTile(secEl, it, sec, ms) {
@@ -2138,7 +2150,8 @@ ${asks.map((a) => this.answerHtml(a)).join('')}</div>`;
     // A version being looked at is drawn in the card's own place, by the
     // card's own renderer with the house's real states (versions.py).
     const card = this.versionShown(id) || hit.card; const T = typeOf(card);
-    const hv = this.hass;
+    // A list of doors reads a door the way the story does (`doorHass`).
+    const hv = card.type === 'list' ? this.doorHass() : this.hass;
     const st = card.entity ? hv.states[card.entity] : null;
     const open = this.s.view && this.s.view.id === id;
     const mode = open ? this.s.view.mode : '';

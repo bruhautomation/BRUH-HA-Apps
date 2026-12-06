@@ -500,16 +500,18 @@ def _state_of(states, eid: str) -> str:
 
 
 def outvoted(states: dict, pairs: dict | None) -> dict[str, dict]:
-    """The lock door sensors to read as SHUT now: the sensor says open,
-    its door's dedicated contact says shut, and the lock is locked. A
+    """The lock door sensors to read as SHUT now: the sensor says open and
+    its door's dedicated contact says shut. Whether the door is open is the
+    contact's to say and whether it is locked is the lock's, so a closed
+    door with the lock unlocked is "unlocked", never "open", wherever it is
+    said (the house summary, the bedtime check, the brief, Morph). A
     contact that says open is never outvoted — that door is open."""
     out: dict[str, dict] = {}
     for sensor, pair in (pairs or {}).items():
         if not isinstance(pair, dict):
             continue
         if (_state_of(states, sensor) == "on"
-                and _state_of(states, pair.get("contact")) == "off"
-                and _state_of(states, pair.get("lock")) == "locked"):
+                and _state_of(states, pair.get("contact")) == "off"):
             out[sensor] = pair
     return out
 
