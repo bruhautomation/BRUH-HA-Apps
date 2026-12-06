@@ -1152,17 +1152,6 @@ def _failed(exc: Exception, what: str) -> HomeAssistantError:
     return HomeAssistantError(f"{what} failed: {exc}")
 
 
-def _unattended(call: ServiceCall, tools: str | None = None) -> bool:
-    """True when no person made this call: an automation, a script or a
-    schedule fired it (its context carries no user). Such a task is held
-    to the account's usage-limit pause; a call a person made still tries.
-    A game scope is a player typing in the game's chat and waiting on the
-    answer, whoever's integration relayed it."""
-    if str(tools or "").startswith("minecraft"):
-        return False
-    return getattr(getattr(call, "context", None), "user_id", None) is None
-
-
 def _register_services(hass: HomeAssistant) -> None:
     """Register brain services."""
 
@@ -1200,7 +1189,6 @@ def _register_services(hass: HomeAssistant) -> None:
                 timeout=timeout,
                 model=call.data.get("model"),
                 tools=tools,
-                unattended=_unattended(call, tools),
             )
         except (BrainRunError, TimeoutError) as exc:
             raise _failed(exc, "The task") from exc
@@ -1227,7 +1215,6 @@ def _register_services(hass: HomeAssistant) -> None:
                 # The game companion is the house's assistant: a request from
                 # its chat is answered knowing what brAIn knows here.
                 memory=tools == "minecraft",
-                unattended=_unattended(call, tools),
             )
         except (BrainRunError, TimeoutError) as exc:
             raise _failed(exc, "The question") from exc
