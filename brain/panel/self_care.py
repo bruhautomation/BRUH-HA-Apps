@@ -269,6 +269,130 @@ def correct(row: dict) -> bool:
     return done or voiced
 
 
+# ---------------------------------------------------------------------------
+# What the household chose against what brAIn's own files say (#1679)
+# ---------------------------------------------------------------------------
+#
+# Three stored choices, each read off its own store: the voice and the name
+# (`personality`, with the ones they replaced) and the house rules
+# (`house_rules`, compiled). Each is compared with brAIn's instruction
+# overrides and its persona, line by line. A line naming a replaced voice
+# or name is a typed edit (the old word for the new one) the owner applies
+# with Yes; a line naming an entity a house rule caps, with a figure past
+# the cap, has no typed edit and is named, file and line, for the owner to
+# change on the instructions screen. brAIn never rewrites its own files on
+# its own: ONE finding either way.
+
+# A figure on its own: never part of a word, a clock time ("22:30") or a
+# date.
+_NUMBER = re.compile(r"(?<![\w.:/-])(\d{1,3}(?:\.\d+)?)(?![\w.:/])")
+
+
+def _files() -> list[tuple[str, list[str]]]:
+    out = [(key, instructions.override_lines(key))
+           for key in instructions.CATALOG]
+    out.append((PERSONA_KEY, str(personality.load().get("persona")
+                                 or "").split("\n")))
+    return [(k, lines) for k, lines in out if lines]
+
+
+def _named(word: str, line: str) -> bool:
+    return bool(re.search(r"(?<![\w])" + re.escape(word) + r"(?![\w])",
+                          line, re.I))
+
+
+def disagreements(rules: list[dict] | None = None) -> list[dict]:
+    """Every line of brAIn's own files that disagrees with a stored choice:
+    ``{"key", "line_no", "line", "why", "new"}`` (``new`` None when there
+    is no typed edit). [] while Personality is off for the name and voice
+    halves (nothing reads them then)."""
+    out: list[dict] = []
+    who = personality.identity()
+    data = personality.load() if personality.enabled() else {}
+    name = str(who.get("name") or "")
+    voice = str(who.get("voice") or "")
+    old_names = [n for n in data.get("replaced_names") or []
+                 if n and n.lower() != name.lower()
+                 and n.lower() != personality.DEFAULT_NAME.lower()]
+    old_voices = _replaced(voice) if voice else []
+    caps = []
+    for rule in rules or ():
+        c = (rule or {}).get("compiled") if isinstance(rule, dict) else None
+        if isinstance(c, dict) and c.get("ceiling_key") and c.get("entities"):
+            caps.append((c, str(rule.get("text") or "")))
+    for key, lines in _files():
+        for i, line in enumerate(lines, start=1):
+            if not line.strip():
+                continue
+            new = line
+            why = []
+            for old in old_names if name else ():
+                if _named(old, new):
+                    new = re.sub(r"(?<![\w])" + re.escape(old) + r"(?![\w])",
+                                 name, new, flags=re.I)
+                    why.append(f"it calls brAIn {old}, and its name is now "
+                               f"{name}")
+            for old in _voices_named(new, old_voices):
+                new = re.sub(r"(?<![\w])" + re.escape(old) + r"(?![\w])",
+                             voice, new, flags=re.I)
+                why.append(f"it names the {old} voice, and brAIn speaks with "
+                           f"{voice} now")
+            if why:
+                out.append({"key": key, "line_no": i, "line": line.strip(),
+                            "why": "; ".join(why), "new": new.strip()})
+                continue
+            for c, text in caps:
+                if not any(_named(e, line) for e in c["entities"]):
+                    continue
+                over = [float(n) for n in _NUMBER.findall(line)
+                        if float(n) > float(c["ceiling"])]
+                if over:
+                    out.append({
+                        "key": key, "line_no": i, "line": line.strip(),
+                        "why": (f"it gives {over[0]:g}, past the house rule "
+                                f"“{textclip.clip(text, QUOTE_MAX)}”"),
+                        "new": None})
+                    break
+    return out
+
+
+def disagreement_row(found: list[dict]) -> dict | None:
+    """ONE finding for every disagreeing line: a question whose Yes makes
+    the typed edits when every line has one, else a finding naming each
+    file and line for the owner to change on the instructions screen."""
+    if not found:
+        return None
+    where = "; ".join(
+        f"line {f['line_no']} of “{_what(f['key'])}”: “"
+        f"{textclip.clip(f['line'], QUOTE_MAX)}” ({f['why']})"
+        for f in found[:6])
+    base = {"detail": f"brAIn's own files disagree with what the household "
+                      f"chose: {where}.",
+            "severity": "info", "fixable": False, "source": SOURCE,
+            "source_title": SOURCE_TITLE, "entity_id": ""}
+    if all(f["new"] is not None for f in found):
+        return {**base,
+                "text": "Bring brAIn's own instructions in line with what "
+                        "the household chose?",
+                "claim": ("Yes changes "
+                          + ("that line" if len(found) == 1 else
+                             "those lines") + " as quoted; No leaves them."),
+                "fix": "", "kind": "question",
+                "self_edit": {"edits": [{"key": f["key"], "line": f["line"],
+                                         "new": f["new"]} for f in found]}}
+    first = next(f for f in found if f["new"] is None)
+    return {**base,
+            "text": "A line of brAIn's instructions disagrees with a house "
+                    "choice",
+            "claim": base["detail"],
+            "fix": ((f"Open Settings, Personality and change line "
+                     f"{first['line_no']} of the personality."
+                     if first["key"] == PERSONA_KEY else
+                     f"Open Settings, Instructions, “{_what(first['key'])}” "
+                     f"and change line {first['line_no']}.")
+                    + " The house rule is enforced either way.")}
+
+
 __all__ = ["PERSONA_KEY", "SOURCE", "SOURCE_TITLE", "as_question", "choice_question",
-           "correct",
+           "correct", "disagreement_row", "disagreements",
            "stale_line", "voice_conflicts", "voice_questions"]

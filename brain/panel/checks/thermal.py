@@ -529,6 +529,42 @@ def follows_outside(house: House, eid: str) -> str:
             "outside and a drift over weeks is the season")
 
 
+# Spaces nothing conditions by what they ARE (#1657): a closed list of
+# words for an area's own name, matched as the name's last word (its head:
+# "Back porch", "Garage 2"), so a lived-in room named after one ("Attic
+# bedroom", "Garage office") is still a heated room. Read only by the
+# checks that judge a room's air against the house's heating or comfort
+# (`heat_loss`, the dehumidifier's damp air), never by `freeze` or the
+# frost warning, which warn about exactly these spaces.
+UNCONDITIONED_AREA_WORDS = frozenset({
+    "garage", "carport", "shed", "attic", "crawlspace", "crawl space",
+    "porch", "outdoor", "outdoors", "outside", "patio", "deck", "barn",
+    "greenhouse", "veranda", "balcony"})
+_UNCONDITIONED_AREA_RE = re.compile(
+    r"\b(" + "|".join(sorted((re.escape(w) for w in
+                               UNCONDITIONED_AREA_WORDS), key=len,
+                              reverse=True)) + r")(?:\s+\d+)?\s*$", re.I)
+
+
+def unconditioned_space(house: House, eid: str,
+                        entry: dict | None = None) -> str:
+    """Why the space ``eid`` reads is one nothing conditions, or "": the
+    household said so (`said_unconditioned`, with the second look's
+    reading), the area's own name is one of `UNCONDITIONED_AREA_WORDS`, or
+    the heat model measured it losing heat with nothing ever warming it (a
+    fitted loss and no measured gain: it follows outside)."""
+    area = house.area_id_of(eid)
+    if area and area in said_unconditioned(house, placed=True):
+        return "you said nothing heats this space"
+    name = house.areas.get(area, "") if area else ""
+    if name and _UNCONDITIONED_AREA_RE.search(name):
+        return f"the {name} is a space nothing heats or cools"
+    if isinstance(entry, dict) and entry.get("k") and not entry.get("gain"):
+        return ("in four weeks of readings nothing was measured warming it, "
+                "so it follows the outside temperature")
+    return ""
+
+
 def _left_unheated(house: House, eid: str, unheated: set[str],
                    check_id: str) -> bool:
     """True, with its trail line, when ``eid`` is in a room the household
@@ -557,6 +593,16 @@ def heat_loss(snap: dict, now: float) -> list[dict]:
     heated = heated_areas(house)
     measured = {eid: e for eid, e in rooms.items()
                 if e.get("k") and house.area_id_of(eid) in heated}
+    # A space nothing conditions, by the household's word, its own name or
+    # its measured loss (#1657), is not one of the house's heated rooms,
+    # whatever heater sits in it.
+    for eid in sorted(measured):
+        why = unconditioned_space(house, eid, measured[eid])
+        if why:
+            house.gave_up("climate.heat_loss", [{"entity_id": eid}],
+                          f"{why}, so it is not compared with the heated "
+                          "rooms", kind="explained")
+            measured.pop(eid)
     unheated = sorted(eid for eid, e in rooms.items()
                       if e.get("k") and eid not in measured)
     if unheated:

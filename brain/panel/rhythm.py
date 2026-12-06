@@ -120,6 +120,16 @@ SPLIT_SPREAD_MAX = 15.0
 SPLIT_GAP_MIN = 120.0
 SPLIT_COVER = 0.8
 
+# A window when no one time fits (`_window`, #1690): mornings that are
+# neither one usual time nor two or three tight kinds, but still keep to a
+# stretch of the clock. The shortest arc holding WINDOW_SHARE of the days,
+# answered only when it is at most WINDOW_MAX_MIN wide; its START is the
+# wake minute ("when the first person may be up": the brief and every "at
+# wake" schedule are never late on an early day). Mornings spread evenly
+# from 05:00 to 11:00 need an arc near five hours and stay unanswered.
+WINDOW_SHARE = 0.8
+WINDOW_MAX_MIN = 180.0
+
 WEEKDAY = "weekday"
 WEEKEND = "weekend"
 # One day of the week measured on its own (`_dow_shape`): a consistent
@@ -406,13 +416,45 @@ def _split_wakes(rows: list[dict]) -> dict | None:
             "clusters": clusters}
 
 
+def _window(minutes: list[int], floor: int) -> dict | None:
+    """The shortest arc of the clock holding `WINDOW_SHARE` of the days,
+    when it is at most `WINDOW_MAX_MIN` wide, or None. Its start is the
+    answer's minute; `until` is its end."""
+    if len(minutes) < floor:
+        return None
+    need = max(floor, -(-len(minutes) * WINDOW_SHARE // 1))
+    need = int(min(need, len(minutes)))
+    best = None
+    for start in sorted(set(minutes)):
+        ahead = sorted((m - start) % MINUTES_PER_DAY for m in minutes)
+        width = ahead[need - 1]
+        if best is None or width < best[1]:
+            best = (start, width)
+    if best is None or best[1] > WINDOW_MAX_MIN:
+        return None
+    start, width = best
+    inside = [m for m in minutes
+              if (m - start) % MINUTES_PER_DAY <= width]
+    middle = (start + width / 2.0) % MINUTES_PER_DAY
+    return {"minute": float(start), "at": clock(start),
+            "until": clock((start + width) % MINUTES_PER_DAY),
+            "window_min": round(float(width), 1),
+            "spread_min": round(circular_spread(inside, middle), 1),
+            "days": len(minutes), "usual_days": len(inside),
+            "confidence": "low", "window": True}
+
+
 def _wakes(rows: list[dict]) -> dict | None:
     """One half's wake time: `_shape`'s, unless the mornings are two or
-    three kinds and it is not already the earliest of them."""
+    three kinds and it is not already the earliest of them; and when
+    neither fits, the window most mornings fall in (`_window`)."""
     one = _shape(rows, "first")
     split = _split_wakes(rows)
     if split is None or (one is not None and circular_distance(
             one["minute"], split["minute"]) <= CORE_HALF_MIN):
+        if one is None and split is None:
+            return _window([int(r["first"]) for r in rows
+                            if isinstance(r.get("first"), int)], MIN_DAYS)
         return one
     return split
 
@@ -498,11 +540,16 @@ def _minute_for(payload: dict, day: dt.date, key: str) -> float | None:
     one far from it (a Tuesday that is not like the other weekdays), else
     the half's."""
     part = payload.get(WEEKEND if day.weekday() >= 5 else WEEKDAY) or {}
-    half = (part.get(key) or {}).get("minute")
-    own = (((payload.get(BY_DOW) or {}).get(str(day.weekday())) or {})
-           .get(key) or {}).get("minute")
+    half_row = part.get(key) or {}
+    half = half_row.get("minute")
+    own_row = ((payload.get(BY_DOW) or {}).get(str(day.weekday())) or {}
+               ).get(key) or {}
+    own = own_row.get("minute")
     if own is not None and (half is None
-                            or circular_distance(own, half) > CORE_HALF_MIN):
+                            or circular_distance(own, half) > CORE_HALF_MIN
+                            # A day of the week measured to one time says
+                            # more than the half's window does.
+                            or half_row.get("window")):
         return own
     return half
 
@@ -572,7 +619,14 @@ def progress(payload: dict | None = None, path: str | None = None,
             said = (f"Weekdays wake from about {wake['at']} (spread "
                     f"{round(wake['spread_min'])} min), on other days about "
                     + " or ".join(later))
-        if end.get("wakes"):
+        elif wake.get("window"):
+            # No one time, but a stretch most mornings keep to (#1690).
+            said = (f"Weekdays wake at no one time, but most mornings "
+                    f"between {wake['at']} and {wake['until']}")
+        if (end.get("wakes") or {}).get("window"):
+            said += (f" · weekends between {end['wakes']['at']} and "
+                     f"{end['wakes']['until']}")
+        elif end.get("wakes"):
             said += f" · weekends about {end['wakes']['at']}"
         else:
             said += (" · weekends need "
