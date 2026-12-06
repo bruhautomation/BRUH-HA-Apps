@@ -4190,6 +4190,13 @@ async def _one_intent(req: dict, now: float) -> dict | None:
         builder, sentence, answer, int(now * 1000), protected)
     if obj.get("refused"):
         return await asyncio.to_thread(intents.note, obj, now)
+    # A draft that sends an integration's own action to something that
+    # integration does not control could never work (#1681): refused here,
+    # with the reason, before it is a card anybody can accept.
+    wrong = await _wrong_integration(obj.get("config"))
+    if wrong:
+        return await asyncio.to_thread(intents.note, {
+            **obj, "refused": f"brAIn will not offer this: {wrong}."}, now)
     # Who said it rides with what was said, so the automation's own
     # description can quote a person as a person and a card as a card
     # (`automation_writer.description_for`). Never part of the config, so
@@ -7199,7 +7206,8 @@ async def _run_plan(job_id: str) -> None:
         # A check that worked out the one edit (`step_edit`, #1686): the
         # plan is that edit, built without a model, unless the person
         # rewrote what the box said.
-        plan = await asyncio.to_thread(_step_edit_plan, finding, change)
+        maps = (await _step_maps() or {}) if finding.get("step_edit") else None
+        plan = await asyncio.to_thread(_step_edit_plan, finding, change, maps)
         if plan is not None:
             await _store_plan(job_id, ts, plan)
             return
@@ -7241,7 +7249,8 @@ async def _run_plan(job_id: str) -> None:
 LAST_SERVICES: list[str] = []
 
 
-def _step_edit_plan(finding: dict, change: str) -> dict | None:
+def _step_edit_plan(finding: dict, change: str,
+                    maps: dict | None = None) -> dict | None:
     """The plan for a check's own edit (`step_edit.plan`), or None: when
     the row carries none, the person wrote a different change, or the
     automation no longer holds the step (then a model plans as before)."""
@@ -7261,7 +7270,8 @@ def _step_edit_plan(finding: dict, change: str) -> dict | None:
                 and str(c.get("id")) == str(edit.get("id"))), None)
     # The services Home Assistant has now (the last checks pass): a step
     # removed for calling a missing action is removed only while it is.
-    return step_edit.plan(edit, cfg, said, LAST_SERVICES) if cfg else None
+    return step_edit.plan(edit, cfg, said, LAST_SERVICES,
+                          maps) if cfg else None
 
 
 async def _store_plan(job_id: str, ts: int, plan: dict) -> None:
@@ -7608,6 +7618,8 @@ async def _typed_plan_extras(plan: dict) -> dict:
         shown = await asyncio.to_thread(typed_fix.edit_preview, op)
         if shown.get("error"):
             return _refuse_plan(plan, shown["error"])
+        # What Apply checks the entry against (`typed_fix.stale_edit`).
+        op["before_hash"] = shown["before_hash"]
         entry: dict = {"diff": shown["diff"]}
         try:
             import aiohttp  # noqa: PLC0415
@@ -25892,6 +25904,47 @@ async def _drop_registry_entry(unique_id: str) -> str:
     return ""
 
 
+STEP_MAPS_TTL_S = 60
+_STEP_MAPS: dict = {"at": 0.0, "maps": None}
+
+
+async def _step_maps() -> dict | None:
+    """The entity and device registries as `step_edit` reads them, cached a
+    minute; None when Home Assistant did not answer."""
+    import aiohttp  # noqa: PLC0415
+    import ha_data  # noqa: PLC0415
+
+    now = time.time()
+    if _STEP_MAPS["maps"] is not None and \
+            now - _STEP_MAPS["at"] < STEP_MAPS_TTL_S:
+        return _STEP_MAPS["maps"]
+    try:
+        async with aiohttp.ClientSession() as session:
+            devices, ents = await asyncio.wait_for(ha_data._ws_commands(
+                session, [{"type": "config/device_registry/list"},
+                          {"type": "config/entity_registry/list"}]),
+                REGISTRY_LOOKUP_S)
+    except Exception as exc:  # noqa: BLE001 — "I could not look"
+        log.debug("registries unreadable for a proposal: %s", exc)
+        return None
+    if ents is None:
+        return None
+    maps = step_edit.registry_maps(ents, devices or [])
+    _STEP_MAPS.update(at=now, maps=maps)
+    return maps
+
+
+async def _wrong_integration(config) -> str:
+    """Why an automation could never work because a step sends an
+    integration's action to something it does not control
+    (`step_edit.refusal`), or "". A registry that did not answer refuses
+    nothing: the accept path still reloads and verifies."""
+    if not isinstance(config, dict):
+        return ""
+    maps = await _step_maps()
+    return step_edit.refusal(config, maps) if maps else ""
+
+
 async def _apply_accepted(row: dict) -> tuple[dict | None, str]:
     """Write it, reload, and check it is really there. Or put it back.
 
@@ -25921,6 +25974,15 @@ async def _apply_accepted(row: dict) -> tuple[dict | None, str]:
     # automation. The five steps below are the same five either way,
     # which is why `apply` takes a target rather than having a twin.
     target = "scenes" if row.get("kind") == "scene" else "automations"
+    if target == "automations" and not row.get("edits"):
+        # The same question the draft was asked, at the yes: a card offered
+        # before it was asked, or by a producer that does not ask, is not
+        # written when a step could never work (#1681, #1687). An edit of
+        # somebody's own automation is not refused for a step it already
+        # had: the check offers that step's repair on its own card.
+        wrong = await _wrong_integration(row.get("config"))
+        if wrong:
+            return None, f"brAIn did not add it: {wrong}"
     if row.get("edits"):
         written = await asyncio.to_thread(automation_writer.apply_edit, row)
     else:

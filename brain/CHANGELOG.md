@@ -2,6 +2,20 @@
 
 All notable changes to **brAIn**, newest first. This project adheres to [Semantic Versioning](https://semver.org).
 
+## 5.5.64
+
+### Added
+
+- A new check finds an automation step that sends one integration's command (Z-Wave, Zigbee, Matter…) to a device that integration does not control, so it can never work, and offers to take that device out of the step or switch the step off (1681, 1687).
+- A new check finds a motion or presence sensor that flickers and switches a light on and straight back off, counts the flickers, checks the room's other sensors, and offers one change it can make: a short wait on the trigger, only when the automation drives lights, fans, helpers or media and never a siren, alarm, lock, valve, switch or script (1668, 1682).
+
+### Changed
+
+- brAIn refuses to draft, or to accept, an automation whose step could never reach its target, and says why (1681, 1687).
+- A dashboard card that points at a missing entity names the card, its tab and its dashboard, and either the entity that replaced it and how brAIn chose it, or that nothing replaced it; the fix points the card at the replacement or removes it (1662).
+- A fix brAIn planned is not applied over an automation that was changed after the plan was made: brAIn says so and asks for a new plan.
+- brAIn's Minecraft console command waits as long as the add-on does for a plugin's late answer, and a command that got no answer in time is said as "did not say", never as failed, and is not sent again.
+
 ## 5.5.63
 
 ### Changed
