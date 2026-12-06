@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.2.9
+
+### Added
+
+- The harvest summary Home Assistant reads gives each crop this season's spray count beside its weight, value and picks, so brAIn can say which crops took the most sprays for what they gave (1676).
+
 ## 0.2.8
 
 ### Changed
