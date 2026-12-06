@@ -1166,6 +1166,13 @@ def use(p: dict) -> dict:
         return {"ok": False, "error": "That variant is the card already."}
     label = f"{version['letter']} · {version['label']}"
     target = tell.target_for("card", card_id)
+    if version.get("needs") and version.get("code"):
+        # The Tell that makes the Home Assistant changes carries the card's
+        # YAML only; promoting this one that way would point the card at a
+        # type nobody wrote.
+        return {"ok": False, "error": "This variant needs Home Assistant changes and carries its own card code, "
+                                      "and Morph cannot promote both in one step. Ask for it without the Home "
+                                      "Assistant change, or use Just do it."}
     if version.get("needs"):
         # Home Assistant changes are a Tell's, made only for the variant the
         # person picked.

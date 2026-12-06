@@ -223,7 +223,8 @@ export function apply(list) {
     define(def);
     if (!before || JSON.stringify(before) !== JSON.stringify(def)) (LIVE.get(def.slug) || new Set()).forEach((c) => c.build());
   });
-  [...REG.keys()].filter((k) => !seen.has(k)).forEach((k) => { REG.delete(k); (LIVE.get(k) || new Set()).forEach((c) => c.build()); });
+  // A variant's bench type is not in /config/morph/types and never goes with it.
+  [...REG.keys()].filter((k) => !seen.has(k) && !k.startsWith(BENCH_PREFIX)).forEach((k) => { REG.delete(k); (LIVE.get(k) || new Set()).forEach((c) => c.build()); });
   (list.modules || []).forEach((url) => {
     if (LOADED_MODULES.has(url)) return;
     LOADED_MODULES.add(url);
@@ -239,21 +240,31 @@ export function registry() { return REG; }
 // /config/morph/types: a tag of its own per definition, never listed in
 // Home Assistant's card picker. The type's name the variant will be
 // promoted under is the variant's; this one is only the bench's.
-const BENCH = new Map(); // definition -> slug
+const BENCH = new Map(); // definition -> {slug, def}
+const BENCH_PREFIX = 'bench-';
 export function benchType(code) {
   const sig = JSON.stringify(code || {});
-  if (BENCH.has(sig)) return BENCH.get(sig);
-  let h = 0;
-  for (let i = 0; i < sig.length; i++) h = (h * 31 + sig.charCodeAt(i)) | 0;
-  const slug = `bench-${(h >>> 0).toString(36)}-${BENCH.size + 1}`;
-  const def = { slug, name: code.name || code.slug, description: code.description || '', kind: code.kind, variables: code.variables || [] };
-  if (code.kind === 'element') def.module = URL.createObjectURL(new Blob([String(code.js || '')], { type: 'text/javascript' }));
-  else def.card = code.card;
-  REG.set(slug, def);
-  const tag = PREFIX + slug;
-  if (!customElements.get(tag)) customElements.define(tag, class extends MorphTypeCard { static get slug() { return slug; } });
-  BENCH.set(sig, slug);
-  return slug;
+  let hit = BENCH.get(sig);
+  if (!hit) {
+    let h = 0;
+    for (let i = 0; i < sig.length; i++) h = (h * 31 + sig.charCodeAt(i)) | 0;
+    const slug = `${BENCH_PREFIX}${(h >>> 0).toString(36)}-${BENCH.size + 1}`;
+    const def = { slug, name: code.name || code.slug, description: code.description || '', kind: code.kind, variables: code.variables || [] };
+    if (code.kind === 'element') def.module = URL.createObjectURL(new Blob([String(code.js || '')], { type: 'text/javascript' }));
+    else def.card = code.card;
+    hit = { slug, def };
+    BENCH.set(sig, hit);
+  }
+  // Registered again whenever it is missing (a types list from before this
+  // release's apply() could still drop it), and every copy drawn meanwhile
+  // with "no card type" is drawn again.
+  if (REG.get(hit.slug) !== hit.def) {
+    REG.set(hit.slug, hit.def);
+    (LIVE.get(hit.slug) || new Set()).forEach((c) => c.build());
+  }
+  const tag = PREFIX + hit.slug;
+  if (!customElements.get(tag)) customElements.define(tag, class extends MorphTypeCard { static get slug() { return hit.slug; } });
+  return hit.slug;
 }
 
 // The connection is the page's own: Home Assistant's root element holds hass.
