@@ -129,16 +129,98 @@ _HOLD_FLOW_KEYS = frozenset({"delay", "wait_template", "wait_for_trigger",
 _SCOPE_KEYS = ("area_id", "device_id", "label_id", "floor_id")
 
 
-def hold_safe(config) -> bool:
-    """Whether every step of an automation acts only on what a `hold` may
-    delay (`HOLD_DOMAINS`, or a notification). Unknown is unsafe: a step
-    this cannot read, a template, a scope target, a script, a scene."""
+# An entity of a hold domain that is really a switch underneath: Home
+# Assistant's "Change device type of a switch" wraps a switch (a siren's
+# relay as well as a lamp's) as a light or a fan, and what the switch is
+# cannot be read from the config, so it is judged as the switch it wraps.
+WRAPPER_PLATFORMS = frozenset({"switch_as_x"})
+# Steps that tell somebody: a notification, or a speaker announcing.
+_TELLING_DOMAINS = frozenset({"notify", "tts", "assist_satellite"})
+# What makes an automation a guard rather than a convenience: its trigger
+# or a condition reads an alarm panel, where somebody is (a person, a
+# tracker, a zone), or an alarm panel's or a presence entity's own state
+# words (Home Assistant's closed vocabularies for those).
+_GUARD_DOMAINS = frozenset({"alarm_control_panel", "person",
+                            "device_tracker", "zone"})
+_GUARD_STATES = frozenset({"armed_away", "armed_home", "armed_night",
+                           "armed_vacation", "armed_custom_bypass",
+                           "arming", "triggered", "pending", "away",
+                           "not_home"})
+
+
+def _tells(steps) -> bool:
+    for _path, step in steps:
+        service = str(step.get("action") or step.get("service") or "")
+        domain = service.strip().lower().partition(".")[0]
+        data = step.get("data") if isinstance(step.get("data"), dict) else {}
+        if domain in _TELLING_DOMAINS or data.get("announce") is True:
+            return True
+    return False
+
+
+def _guard_words(node) -> bool:
+    """Whether a trigger or condition (any depth) reads an alarm panel or
+    somebody's whereabouts."""
+    if isinstance(node, list):
+        return any(_guard_words(n) for n in node)
+    if not isinstance(node, dict):
+        return False
+    kind = str(node.get("condition") or node.get("trigger")
+               or node.get("platform") or "").lower()
+    if kind == "zone":
+        return True
+    for key in ("entity_id", "zone"):
+        if any(e.partition(".")[0] in _GUARD_DOMAINS
+               for e in _ids(node.get(key))):
+            return True
+    for key in ("state", "to", "from"):
+        vals = node.get(key)
+        vals = [vals] if isinstance(vals, str) else list(vals or []) \
+            if isinstance(vals, list) else []
+        if any(str(v).lower() in _GUARD_STATES for v in vals):
+            return True
+    return any(_guard_words(v) for k, v in node.items()
+               if k in ("conditions", "condition", "triggers", "trigger",
+                        "if", "options", "choose")
+               and isinstance(v, (list, dict)))
+
+
+def guards(config) -> bool:
+    """An automation that tells somebody (a notification, an announcement)
+    when an alarm mode or somebody's whereabouts is part of its trigger or
+    conditions: a security response, which a wait must never delay."""
     if not isinstance(config, dict):
         return False
     key = "actions" if "actions" in config else "action"
     steps = list(_walk_steps(config.get(key), key))
-    if not steps:
+    if not _tells(steps):
         return False
+    heads = [config.get(k) for k in ("triggers", "trigger", "conditions",
+                                     "condition")]
+    heads += [step.get(k) for _p, step in steps
+              for k in ("if", "conditions", "condition")
+              if k in step and isinstance(step.get(k), (list, dict))]
+    heads += [opt.get("conditions") for _p, step in steps
+              for opt in (step.get("choose") or [])
+              if isinstance(step.get("choose"), list) and isinstance(opt, dict)]
+    return any(_guard_words(h) for h in heads)
+
+
+def hold_safe(config, maps: dict | None = None) -> bool:
+    """Whether every step of an automation acts only on what a `hold` may
+    delay (`HOLD_DOMAINS`, or a notification). Unknown is unsafe: a step
+    this cannot read, a template, a scope target, a script, a scene. With
+    the registries (`registry_maps`), an entity that wraps a switch
+    (`WRAPPER_PLATFORMS`) is refused as the switch would be. An automation
+    that tells somebody about an alarm mode or an absence (`guards`) is
+    never given a wait."""
+    if not isinstance(config, dict):
+        return False
+    key = "actions" if "actions" in config else "action"
+    steps = list(_walk_steps(config.get(key), key))
+    if not steps or guards(config):
+        return False
+    platform = (maps or {}).get("platform") or {}
     for _path, step in steps:
         service = str(step.get("action") or step.get("service") or "")
         if not service:
@@ -163,12 +245,14 @@ def hold_safe(config) -> bool:
                 return False
             ids += _ids(holder.get("entity_id"))
         if not ids or any("{" in e or e.partition(".")[0] not in HOLD_DOMAINS
+                          or platform.get(e) in WRAPPER_PLATFORMS
                           for e in ids):
             return False
     return True
 
 
-def _apply_hold(new: dict, edit: dict) -> dict | None:
+def _apply_hold(new: dict, edit: dict, maps: dict | None = None
+                ) -> dict | None:
     """``new`` with the trigger's ``for:`` added, or None when the trigger
     at the path is no longer a state trigger on that one entity going to
     that state with no wait of its own."""
@@ -178,7 +262,11 @@ def _apply_hold(new: dict, edit: dict) -> dict | None:
     trig = parent[i]
     # Never a wait on an automation that may act on a lock, an alarm, a
     # siren, a valve, a cover, or anything this cannot read.
-    if not hold_safe(new):
+    if not hold_safe(new, maps):
+        return None
+    # Registries asked for and unread: whether a light wraps a switch
+    # cannot be known, and unknown is unsafe.
+    if maps is not None and not maps.get("platform"):
         return None
     kind = str(trig.get("trigger") or trig.get("platform") or "").lower()
     if kind != "state" or _trigger_entities(trig) != [edit["entity"]]:
@@ -245,7 +333,8 @@ def _targets(step: dict) -> set[str]:
     return out
 
 
-def apply(config: dict, edit: dict, services=None) -> dict | None:
+def apply(config: dict, edit: dict, services=None,
+          maps: dict | None = None) -> dict | None:
     """``config`` with the edit made, or None when the step at the path is
     no longer the one the edit was written for (another action, other
     targets, or — for ``remove`` — an action Home Assistant has again, or
@@ -255,7 +344,7 @@ def apply(config: dict, edit: dict, services=None) -> dict | None:
         return None
     new = copy.deepcopy(config)
     if edit["do"] == "hold":
-        return _apply_hold(new, edit)
+        return _apply_hold(new, edit, maps)
     parent, i = _parent(new, edit["path"])
     if parent is None or not isinstance(parent[i], dict):
         return None
@@ -326,7 +415,7 @@ def plan(edit: dict, config: dict, said: str, services=None,
     # caller passes them (`None`: not asked, as before).
     if maps is not None and not still_foreign(edit, config, maps):
         return None
-    new = apply(config, edit, services)
+    new = apply(config, edit, services, maps)
     if new is None:
         return None
     try:

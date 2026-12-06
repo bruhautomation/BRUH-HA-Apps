@@ -44,6 +44,44 @@ DEFAULT_PURGE_DAYS = 10
 ADDON_ERROR_TEXT = "An add-on is in an error state"
 ADDON_STOPPED_TEXT = "An add-on set to start on boot is not running"
 
+
+# One row per add-on since #1688, so an answer about one ("Leave stopped")
+# is an answer about that one: the store keys an answer by the text, and a
+# row naming every stopped add-on was answered for all of them at once.
+# The same text whichever check files it (`addon.needed_stopped` too), so
+# one answer silences the add-on and the integration that needs it.
+def addon_stopped_text(name: str) -> str:
+    return f"The {name} add-on is stopped"
+
+
+def addon_crashed_text(name: str) -> str:
+    return f"The {name} add-on crashed"
+
+
+def addon_texts(addon: dict) -> tuple[str, str]:
+    """Both of an add-on's row texts, for a reader matching a row to the
+    add-on it is about (identity, never a pattern)."""
+    name = str(addon.get("name") or addon.get("slug") or "an add-on")
+    return addon_stopped_text(name), addon_crashed_text(name)
+
+
+def addon_stop_said(addon: dict) -> str:
+    """Who stopped it, from the Supervisor's own fields: an `error` state is
+    an exit the Supervisor did not ask for (a crash); a clean `stopped`
+    with boot automatic is somebody (or something) stopping it, since a
+    crash would read `error`; boot manual is a person's setting."""
+    state = str(addon.get("state") or "")
+    boot = str(addon.get("boot") or "")
+    if state == "error":
+        return ("It crashed: the Supervisor reports it exited with an error "
+                "rather than being stopped.")
+    if boot == "manual":
+        return ("It was stopped on purpose: it is set to start only by hand, "
+                "and nothing has started it.")
+    return ("It was stopped, not crashed: the Supervisor reports a clean stop "
+            "with no error, so a person or an update stopped it, and it is "
+            "set to start with Home Assistant.")
+
 # A config entry in one of these never finished loading, so everything it
 # provides is missing from the house. `setup_retry` is included on
 # purpose: Home Assistant is retrying it on a backoff, and a retry that
@@ -161,49 +199,47 @@ def backup_stale(snap: dict, now: float) -> list[dict]:
 # ---------------------------------------------------------------------------
 
 def addon_down(snap: dict, now: float) -> list[dict]:
+    """One row per add-on set to start that is not running: crashed (the
+    Supervisor's `error`) or stopped cleanly, said which (#1688), with what
+    it leaves with nothing to talk to. An add-on the household said to
+    leave stopped answers through its row's own text (`addon_stopped_text`),
+    which the integration's row shares."""
+    from .audit import addon_dependents  # noqa: PLC0415
+
     addons = _sup(snap).get("addons") or []
-    stopped: list[str] = []
-    errored: list[str] = []
-    for a in addons:
-        if not isinstance(a, dict) or not a.get("installed", True):
+    out = []
+    for a in sorted((a for a in addons if isinstance(a, dict)),
+                    key=lambda a: str(a.get("name") or a.get("slug") or "")):
+        if not a.get("installed", True):
             continue
         name = str(a.get("name") or a.get("slug") or "an add-on")
         state = str(a.get("state") or "")
+        needs = addon_dependents(snap, a)
+        tail = (f" {needs} needs it and has nothing to talk to while it is "
+                "down." if needs else "")
         if state == "error":
-            errored.append(name)
+            out.append({
+                "text": addon_crashed_text(name),
+                "detail": addon_stop_said(a) + tail,
+                "fix": f"Start {name} again; if it keeps crashing, its log "
+                       "under Settings > Add-ons says why.",
+                "severity": "serious",
+                "fixable": False,
+                "entity_id": "",
+            })
         elif state != "started" and str(a.get("boot") or "") == "auto":
             # `boot: manual` is somebody's decision, not a fault. An add-on
             # with no boot recorded is one whose info we could not read,
             # and "I could not look" is not "it is down".
-            stopped.append(name)
-    out = []
-    if errored:
-        errored.sort()
-        out.append({
-            "text": ADDON_ERROR_TEXT,
-            "detail": join_names(errored)
-                      + ". The Supervisor could not start it, or it exited "
-                        "and kept exiting.",
-            "fix": "Restart it from Settings > Add-ons; if it keeps "
-                   "exiting, an update or a change to its configuration is "
-                   "the usual cure.",
-            "severity": "serious",
-            "fixable": False,
-            "entity_id": "",
-        })
-    if stopped:
-        stopped.sort()
-        out.append({
-            "text": ADDON_STOPPED_TEXT,
-            "detail": ("These have boot set to automatic and are "
-                       "stopped: " + join_names(stopped)
-                       + f" ({len(stopped)})."),
-            "fix": "Start it from Settings > Add-ons, or set its boot to "
-                   "manual if you stopped it on purpose.",
-            "severity": "warning",
-            "fixable": False,
-            "entity_id": "",
-        })
+            out.append({
+                "text": addon_stopped_text(name),
+                "detail": addon_stop_said(a) + tail,
+                "fix": f"Start {name}, or leave it stopped if that was "
+                       "meant.",
+                "severity": "warning",
+                "fixable": False,
+                "entity_id": "",
+            })
     return out
 
 
@@ -459,9 +495,11 @@ def entry_failed(snap: dict, now: float) -> list[dict]:
     rows = [e for e in failed_entries(snap) if stuck(e, now)]
     # An entry whose add-on is stopped is `addon.needed_stopped`'s, with the
     # fix that works (start the add-on); reloading it here would not.
+    # Any boot: a stopped add-on's own row says what needs it (#1688), so
+    # one answer on it ("Leave stopped") covers the integration too.
     from .audit import needed_stopped  # noqa: PLC0415
-    claimed = {str(e.get("entry_id")) for _, needs in needed_stopped(snap)
-               for e in needs}
+    claimed = {str(e.get("entry_id")) for _, needs in
+               needed_stopped(snap, any_boot=True) for e in needs}
     rows = [e for e in rows if str(e.get("entry_id")) not in claimed]
     # An entry the household answered ("expected, those are unplugged") stays
     # quiet until it changes: loads and fails again after the answer, and it
