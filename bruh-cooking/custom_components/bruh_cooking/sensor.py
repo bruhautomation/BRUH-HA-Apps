@@ -28,10 +28,15 @@ from .coordinator import (
     Appliance,
     BrevilleCoordinator,
     account_identifier,
+    house_time,
 )
 from .entity import BrevilleEntity, async_add_appliance_entities
 
 PARALLEL_UPDATES = 0
+
+# The Error sensor's state out of contact when no error was reported: not an
+# appliance error code, so it is not in ERROR_OPTIONS (what the appliance sends).
+ERROR_OFFLINE = "offline"
 
 
 @dataclass(frozen=True, kw_only=True)
@@ -104,11 +109,13 @@ SENSORS: tuple[BrevilleSensorDescription, ...] = (
     BrevilleSensorDescription(
         key="error",
         device_class=SensorDeviceClass.ENUM,
-        options=ERROR_OPTIONS,
+        options=[*ERROR_OPTIONS, ERROR_OFFLINE],
         entity_category=EntityCategory.DIAGNOSTIC,
         value_fn=lambda a: a.status.error,
-        # The last error seen, as the Problem sensor keeps it.
-        last_known_fn=lambda a: a.status.error,
+        # The last error seen, as the Problem sensor keeps it; with none, that
+        # it is offline, so the entity read on its own does not say "none"
+        # about an appliance nobody can hear (its offline_* attributes say why).
+        last_known_fn=lambda a: a.status.error if a.status.error != "none" else ERROR_OFFLINE,
     ),
 )
 
@@ -190,27 +197,25 @@ class BrevilleSensor(BrevilleEntity, SensorEntity):
 
     @property
     def extra_state_attributes(self) -> dict[str, Any] | None:
-        if self.entity_description.key != "status":
-            if self.entity_description.last_known_fn is not None and not self.coordinator.in_contact(
+        key = self.entity_description.key
+        if key != "status":
+            if self.entity_description.last_known_fn is None or self.coordinator.in_contact(
                 self.appliance
             ):
-                return self.coordinator.last_known(self.appliance)
-            return None
+                return None
+            attrs = self.coordinator.last_known(self.appliance)
+            if key == "error":
+                # Why it is offline and what to try, on the entity that says so.
+                attrs.update(self.coordinator.offline_attributes(self.appliance))
+            return attrs
         appliance = self.appliance
-        attrs: dict[str, Any] = {
-            "last_contact": appliance.last_contact.isoformat(timespec="seconds")
-            if appliance.last_contact
-            else None,
+        attrs = {
+            "last_contact": house_time(appliance.last_contact),
             "last_cook": self.coordinator.cook_summary(appliance),
         }
         if (note := self.coordinator.cook_note(appliance)) is not None:
             attrs["last_cook_note"] = note
-        # Written once and read later: the time, not how long ago it was.
-        if (report := self.coordinator.offline_report(appliance, live=False)) is not None:
-            attrs["offline_cause"] = report["cause"]
-            attrs["offline_since"] = report["since"]
-            attrs["offline_reason"] = report["text"]
-            attrs["offline_to_try"] = report["to_try"]
+        attrs.update(self.coordinator.offline_attributes(appliance))
         return attrs
 
     @property

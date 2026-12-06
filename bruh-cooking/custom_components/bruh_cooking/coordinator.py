@@ -44,6 +44,7 @@ from .appliance import (
     MODELS,
     ApplianceStatus,
     CookSettings,
+    CookState,
     StateTracker,
     build_edit,
     build_finish_wait,
@@ -185,16 +186,16 @@ def _ago(seconds: float) -> str:
     return f"{hours // 24} days"
 
 
-def _clock(moment: datetime, *, dated: bool = False) -> str:
-    """A time a person reads: "14:05", or "14:05 on 20 Nov" when it is not today.
+def house_time(moment: datetime | None) -> str | None:
+    """A moment as a state attribute or an answer carries it: an ISO timestamp in the house's zone.
 
-    `dated` always names the day: text kept in a state attribute is read on
-    later days too, when a bare time would point at the wrong one.
+    With its offset, so Home Assistant shows it in the house's zone and a
+    reader of the raw value sees the house's clock, not UTC. Never put into a
+    sentence: a time in text is frozen in one zone and one day.
     """
-    local = dt_util.as_local(moment)
-    if not dated and local.date() == dt_util.now().date():
-        return f"{local:%H:%M}"
-    return f"{local:%H:%M} on {local.day} {local:%b}"
+    if moment is None:
+        return None
+    return dt_util.as_local(moment).isoformat(timespec="seconds")
 
 
 class BrevilleCoordinator(DataUpdateCoordinator[dict[str, Appliance]]):
@@ -383,10 +384,17 @@ class BrevilleCoordinator(DataUpdateCoordinator[dict[str, Appliance]]):
         """What marks a reading kept from before contact was lost: it is old, and from when."""
         return {
             "stale": True,
-            "as_of": appliance.last_contact.isoformat(timespec="seconds")
-            if appliance.last_contact
-            else None,
+            "as_of": house_time(appliance.last_contact),
         }
+
+    def cook_open(self, appliance: Appliance) -> bool:
+        """A cook is open: the appliance says so in contact; out of contact, the
+        kept last cook has no end (the status object reads inactive offline, so
+        it cannot answer this then)."""
+        if self.in_contact(appliance):
+            return appliance.status.active
+        cook = appliance.last_cook
+        return cook is not None and not cook.get("ended_at")
 
     def out_of_contact_since(self, appliance: Appliance) -> datetime | None:
         """Since when nothing has been heard from it; None while it is in contact.
@@ -444,13 +452,13 @@ class BrevilleCoordinator(DataUpdateCoordinator[dict[str, Appliance]]):
         Decided from what is observed: Breville turning the sign-in down (an
         authentication error), the cloud connection being down (the websocket
         will not connect), or the connection being fine while the appliance
-        reports itself offline. `since` and the time the text names are one
-        value, `out_of_contact_since`: the last contact, which a restart of
-        Home Assistant keeps, or for an appliance not heard from in this run,
-        when this run began watching, said as that. `live` text (an answer
-        read now) also says how long; a state attribute is written once and
-        read later, so it says the time with its date, which does not go out
-        of date on the next day.
+        reports itself offline. `since` is `out_of_contact_since` (the last
+        contact, which a restart of Home Assistant keeps, or for an appliance
+        not heard from in this run, when this run began watching), as a
+        timestamp in the house's zone: the text names no clock time, which
+        would be frozen in one zone and one day. `live` text (an answer read
+        now) also says how long, worked out as it is read; a state attribute
+        is written once and read later, so its text carries no duration.
         `to_try` is its own field, so an entity shows it on its own line.
         """
         since = self.out_of_contact_since(appliance)
@@ -458,35 +466,54 @@ class BrevilleCoordinator(DataUpdateCoordinator[dict[str, Appliance]]):
             return None
         if self.auth_failed:
             cause = "sign_in"
+            lead = "The appliance cannot be reached"
             why = "Breville is not accepting the saved sign-in"
             fix = "Sign in again: open Settings > Devices & services > BRUH Cooking and choose Reconfigure or the sign-in notice."
         elif not self.connected:
             cause = "cloud"
+            lead = "The appliance cannot be reached"
             why = "Home Assistant cannot reach Breville's cloud"
             fix = "Check that Home Assistant has internet access; it reconnects by itself."
         else:
             cause = "device"
-            why = "Breville's cloud is reachable and the sign-in works, but the appliance is not answering"
+            lead = "The appliance is not answering"
+            why = "Breville's cloud is reachable and the sign-in works, so it is the appliance that is not connected"
             fix = f"Check that the appliance is plugged in and on Wi-Fi, and that the {self.brand} app shows it online."
-        age = _ago(max(0.0, (dt_util.utcnow() - since).total_seconds()))
-        clock = _clock(since, dated=not live)
-        if appliance.last_contact is None:
-            heard = f"Never heard from since BRUH Cooking started at {clock}"
-            if live:
-                heard += f", {age} ago"
-        elif live:
-            heard = f"Offline for {age}, counted from when it was last heard from ({clock})"
-        else:
-            heard = f"Offline since {clock}, when it was last heard from"
-        text = f"{heard}. {why}."
+        if live:
+            seconds = max(0.0, (dt_util.utcnow() - since).total_seconds())
+            if appliance.last_contact is not None:
+                lead += f" and has not been heard from for {_ago(seconds)}"
+            else:
+                # No contact on record: all that is known is how long it has
+                # been watched without an answer, so at least that long.
+                lead += " and has not been heard from at all yet"
+                if seconds >= 60:
+                    lead += f", for at least {_ago(seconds)}"
+        text = f"{lead}. {why}."
         cook = appliance.last_cook
         if cook is not None and not cook.get("ended_at"):
             text += " It was cooking when contact was lost, so whether it still is will be known when it answers."
         return {
             "cause": cause,
-            "since": since.isoformat(timespec="seconds"),
+            "since": house_time(since),
             "text": text,
             "to_try": fix,
+        }
+
+    def offline_attributes(self, appliance: Appliance) -> dict[str, Any]:
+        """The offline report as state attributes (none while in contact).
+
+        Written once and read later, so the text carries no duration and the
+        time is `offline_since`, a timestamp.
+        """
+        report = self.offline_report(appliance, live=False)
+        if report is None:
+            return {}
+        return {
+            "offline_cause": report["cause"],
+            "offline_since": report["since"],
+            "offline_reason": report["text"],
+            "offline_to_try": report["to_try"],
         }
 
     async def _async_update_data(self) -> dict[str, Appliance]:
@@ -639,8 +666,14 @@ class BrevilleCoordinator(DataUpdateCoordinator[dict[str, Appliance]]):
                 self._hold_finish(appliance, before)
         cook = appliance.last_cook
         open_cook = cook is not None and not cook.get("ended_at")
+        # An error is not the end of a cook: the appliance stops in it with the
+        # cook still loaded (a tipped or dry sous vide reports itself active), and
+        # either carries on or is seen stopped. Until then the cook stays open,
+        # so a cook interrupted by an error and then by lost contact still counts
+        # as open (cook_open), and its settings are not offered as the next cook's.
+        interrupted = not before.online or before.state is CookState.ERROR
         if status.active and not before.active:
-            if not (open_cook and not before.online and status.cook_id == appliance.last_cook_id):
+            if not (open_cook and interrupted and status.cook_id == appliance.last_cook_id):
                 # Not the cook that was running when contact went: a new one. (The
                 # same one carries on, with its preset.)
                 # Only a start sent moments ago: one the appliance never began
@@ -655,7 +688,13 @@ class BrevilleCoordinator(DataUpdateCoordinator[dict[str, Appliance]]):
                 }
                 appliance.last_cook_id = status.cook_id
                 _LOGGER.info("A cook started on the %s", product)
-        elif status.online and not status.active and open_cook and (before.active or not before.online):
+        elif (
+            status.online
+            and not status.active
+            and status.state is not CookState.ERROR
+            and open_cook
+            and (before.active or interrupted)
+        ):
             # Seen stopped, or back in contact with the cook over (losing contact is
             # not the cook ending, so the last cook kept its finish time till now).
             cook["ended_at"] = now.isoformat(timespec="seconds")
