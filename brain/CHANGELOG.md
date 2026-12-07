@@ -2,6 +2,13 @@
 
 All notable changes to **brAIn**, newest first. This project adheres to [Semantic Versioning](https://semver.org).
 
+## 5.5.75
+
+### Fixed
+
+- brAIn knows BRUH Twinkly as one of its add-ons everywhere it names them: a bug can be filed against it, its Looks, Create and My lights screens can be photographed (once BRUH Twinkly's next update lets brAIn read its page), and the chat's instructions and the house context stop listing an older set by hand. Every such list now reads the one catalog of add-ons (1777).
+- Checking on the other BRUH add-ons says when an add-on's Home Assistant integration is not set up (waiting to be confirmed under Discovered, ignored, disabled, failed to load or missing) and how to finish it, instead of reporting the add-on healthy while the house has none of its devices or services (1776).
+
 ## 5.5.74
 
 ### Added
