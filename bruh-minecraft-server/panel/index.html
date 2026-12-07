@@ -891,6 +891,20 @@
     <div id="changelog-body" class="changelog-body">Loading…</div>
   </dialog>
 
+  <!-- The one confirmation for a press that loses something (Remove on
+       Add-ons, Restore on Backups): it names the thing, says what is lost,
+       and its red button repeats the press. -->
+  <dialog id="confirm-dialog" class="changelog-dialog confirm-dialog" aria-labelledby="confirm-title" aria-describedby="confirm-body">
+    <form method="dialog" class="confirm-form">
+      <h2 id="confirm-title"></h2>
+      <div id="confirm-body" class="confirm-body"></div>
+      <div class="confirm-actions">
+        <button class="btn btn-ghost" value="cancel" type="submit" autofocus>Cancel</button>
+        <button id="confirm-ok" class="btn btn-danger" value="ok" type="submit"></button>
+      </div>
+    </form>
+  </dialog>
+
   <footer>
     <span id="last-refresh">—</span>
     <span class="sep">·</span>
