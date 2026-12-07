@@ -22691,20 +22691,31 @@ async def _devloop_morph(payload: dict, names: dict) -> dict:
     return out
 
 
-async def _bruh_addons() -> dict:
+async def _bruh_addons(setup: bool = False) -> dict:
     """Every installed BRUH add-on as `devloop.siblings` sees it: the
     Supervisor's state and log for each, and Home Assistant's own error
-    log, which is a WebSocket read and so is fetched here."""
-    entries = None
+    log, which is a WebSocket read and so is fetched here. With ``setup``,
+    also Core's config entries and the flows waiting for a person
+    (`siblings.integration_setup`), on the same socket."""
+    entries = config_entries = flows = None
+    commands = [{"type": "system_log/list"}]
+    if setup:
+        commands += [{"type": "config_entries/get"}, {"type": "config_entries/flow/progress"}]
     try:
         import aiohttp  # noqa: PLC0415 — the client half, deferred like ha_data
         import ha_data  # noqa: PLC0415
         async with aiohttp.ClientSession() as session:
-            answer = await ha_data._ws_commands(session, [{"type": "system_log/list"}])
-        entries = answer[0] if answer and isinstance(answer[0], list) else None
+            answer = await ha_data._ws_commands(session, commands)
+        answer = list(answer or []) + [None] * len(commands)
+        entries = answer[0] if isinstance(answer[0], list) else None
+        config_entries = answer[1] if setup and isinstance(answer[1], list) else None
+        flows = answer[2] if setup and isinstance(answer[2], list) else None
     except Exception as exc:  # noqa: BLE001 — the log is one source of four
         log.info("devloop: could not read Home Assistant's log: %s", exc)
-    return await asyncio.to_thread(devloop.siblings.collect, entries)
+    collected = await asyncio.to_thread(devloop.siblings.collect, entries)
+    if setup:
+        collected.update(config_entries=config_entries, flows=flows)
+    return collected
 
 
 async def _devloop_siblings(payload: dict, names: dict) -> dict:
@@ -23413,7 +23424,7 @@ async def h_bruh_addons(request: web.Request) -> web.Response:
     """Every installed BRUH add-on: its state, version, the distinct errors
     in its log and what Home Assistant logged about its integration. The
     chat's `bruh_addon_status` tool reads this; it changes nothing."""
-    collected = await _bruh_addons()
+    collected = await _bruh_addons(setup=True)
     if collected.get("error"):
         return web.json_response({"error": collected["error"]}, status=503)
     want = str(request.query.get("addon") or "").strip().lower()
@@ -30485,7 +30496,7 @@ Ask brAIn's own measurements before you guess: what_is_normal (is a reading unus
 
 For a NEW standing automation you can also offer brAIn's replay: describe it in one sentence to the brain.intent service (call_service, domain "brain", service "intent", data {"sentence": "..."}) and brAIn drafts it, replays it over the last month, grades it against what this household actually did and offers it as a card to accept or trial. Offer that when seeing how it would have behaved helps; when they ask you to just make it, make it.
 
-When something in another BRUH add-on is broken (GardenRX, BRUH Bambu Studio, BRUH Print, BRight, BRUH Minecraft, BRUH Cooking, BRUH Task Manager, BRUH Browser), look first with bruh_addon_status and its log. Do what can be done here (restart it, fix its options or the house's own config) and say so. Its code is in its own image and is never patched in place: when the cause is in that code, file it with report_bug — your diagnosis, the log lines and the owner's words — and it is fixed upstream and arrives as an update, which brAIn then checks held. Do the same for a bug in brAIn itself. When the problem is how a screen looks or reads — brAIn's own, another add-on's panel, Morph's dashboard or a Lovelace card — take a picture of it with screenshot_panel and look before you answer, at a phone's width (390) and a laptop's (1200), and file what you saw with report_bug and ui: true. For brAIn's own header or scrolling on a phone, take it with shell (framed the way the sidebar shows it, in full screen and with fullscreen false) and again with after scroll or focus, and read its layout.
+When something in another BRUH add-on is broken (any one bruh_addon_status lists), look first with bruh_addon_status and its log. Do what can be done here (restart it, fix its options or the house's own config) and say so. Its code is in its own image and is never patched in place: when the cause is in that code, file it with report_bug — your diagnosis, the log lines and the owner's words — and it is fixed upstream and arrives as an update, which brAIn then checks held. Do the same for a bug in brAIn itself. When the problem is how a screen looks or reads — brAIn's own, another add-on's panel, Morph's dashboard or a Lovelace card — take a picture of it with screenshot_panel and look before you answer, at a phone's width (390) and a laptop's (1200), and file what you saw with report_bug and ui: true. For brAIn's own header or scrolling on a phone, take it with shell (framed the way the sidebar shows it, in full screen and with fullscreen false) and again with after scroll or focus, and read its layout.
 
 brAIn's own surfaces are brAIn's to change without waiting for a press, whatever the other settings say (the owner's decision): the house layer over its page (/config/.brain/ui/house.css and house.js), Morph's code copies and /config/morph/LEARNED.md, removing lines from its memory, and its own personality notes. Each change is snapshotted or versioned, and a house.css or house.js that breaks the page is undone automatically the next time the page loads it, so reload and look after changing one.
 

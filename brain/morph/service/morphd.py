@@ -240,7 +240,11 @@ async def handle(kind: str, p: dict) -> dict:
         dash, problems, _ = await asyncio.to_thread(store.read)
         if not (dash.get("floors") or []):
             return {"ok": False, "error": "There is no Morph dashboard to bring over."}
-        config, report = convert.to_lovelace(dash, house=tuple(morphcode.card_types()))
+        # The choices the bring-over sheet offers: a tab per floor or per
+        # room, the room rail, and whether it stays a mirror of dashboard.yaml.
+        config, report = convert.to_lovelace(dash, house=tuple(morphcode.card_types()),
+                                             tabs=str(p.get("tabs") or "floor"), rail=p.get("rail") is not False,
+                                             mirror=p.get("mirror") is True)
         return {"ok": True, "config": config, "report": report, "url_path": convert.URL_PATH,
                 "title": dash.get("title") or "Home"}
     if kind in ("restore", "history") and p.get("dashboard"):
@@ -436,7 +440,7 @@ async def handle(kind: str, p: dict) -> dict:
         except Exception:  # noqa: BLE001 — a check that fails leaves the question as it was
             log.warning("could not check the card's readings", exc_info=True)
             doubts = ""
-        st = converse.start(str(p.get("text") or ""), str(p.get("session") or ""), context, doubts)
+        st = converse.start(str(p.get("text") or ""), str(p.get("session") or ""), context, doubts, ents)
         return {"ok": "error" not in st, **st}
     if kind == "habit":
         eid = str(p.get("entity") or "")
@@ -549,7 +553,8 @@ async def watch_loop() -> None:
 SYNC_COMMITS = {"new": ("Started keeping {title}", "morph"),
                 "outside": ("Edited in Home Assistant: {title}", "outside"),
                 "both": ("Edited in Home Assistant: {title}", "outside"),
-                "sections": ("Morph's views are Home Assistant's sections views now: {title}", "morph")}
+                "sections": ("Morph's views are Home Assistant's sections views now: {title}", "morph"),
+                "mirror": ("Kept in step with the Morph dashboard: {title}", "morph")}
 
 
 async def sync_dashboards() -> list[dict]:

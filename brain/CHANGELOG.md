@@ -2,6 +2,29 @@
 
 All notable changes to **brAIn**, newest first. This project adheres to [Semantic Versioning](https://semver.org).
 
+## 5.5.75
+
+### Fixed
+
+- brAIn knows BRUH Twinkly as one of its add-ons everywhere it names them: a bug can be filed against it, its Looks, Create and My lights screens can be photographed (once BRUH Twinkly's next update lets brAIn read its page), and the chat's instructions and the house context stop listing an older set by hand. Every such list now reads the one catalog of add-ons (1777).
+- Checking on the other BRUH add-ons says when an add-on's Home Assistant integration is not set up (waiting to be confirmed under Discovered, ignored, disabled, failed to load or missing) and how to finish it, instead of reporting the add-on healthy while the house has none of its devices or services (1776).
+
+## 5.5.74
+
+### Added
+
+- Morph: bringing the Morph dashboard over to Home Assistant asks first whether each floor or each room is a tab and whether the side rail shows, carries every section's icon over, and can keep the copy in step: a dashboard kept in step is written again by itself whenever the Morph dashboard changes, and its menu can stop that (1764).
+
+### Changed
+
+- Morph: a suggestion to change a card that holds a control (fold it, shrink it, trim it) is only made on one of Morph's layout rules, the household's own request, or the card being dead, and says which; how often it was pressed is no longer reason enough, and a No to one is remembered for that card (1753).
+- Morph's card rules: a level strip sets the level where it is tapped (far left is off) while the card's face toggles, and a folded card is about two tile rows tall; after updating, brAIn is asked to check the house's own cards against them (1763).
+
+### Fixed
+
+- Morph's story line reads brAIn's own marks on its sentence (when it was written, and whether the house has moved on since), so a sentence an hour old or one the house has overtaken is no longer shown as current (1743).
+- Home Assistant owing a restart to load brAIn's update is no longer part of the morning brief, a card's answer or the daily briefing: Repairs, the panel and Morph's bar already say it (1743).
+
 ## 5.5.73
 
 ### Fixed

@@ -145,6 +145,13 @@ def _usage_waits(state: dict) -> bool:
     return bool(limits) and bool(limits.get("needs_nothing"))
 
 
+# Health problems that are brAIn's own upkeep, not news for the household:
+# Home Assistant owing a restart to load brAIn's update is said by Repairs,
+# brAIn's panel and Morph's bar, and a household summary that carries it is
+# housekeeping read aloud (#1743). By the problem's id, never its words.
+HOUSEKEEPING = frozenset({"restart"})
+
+
 def _health_reason(state: dict) -> tuple[str, str]:
     """The worst health problem worth a morning message, or ("", "").
 
@@ -163,6 +170,8 @@ def _health_reason(state: dict) -> tuple[str, str]:
         return health["state"], health.get("reason") or "no reason recorded"
     for p in problems:
         if p.get("id") == "usage" and _usage_waits(state):
+            continue
+        if p.get("id") in HOUSEKEEPING:
             continue
         if p.get("state") not in ("degraded", "failed"):
             continue

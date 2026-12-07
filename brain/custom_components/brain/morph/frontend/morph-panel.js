@@ -41,7 +41,7 @@ import * as upc from './upcoming.js';
 import * as sal from './salience.js';
 import { morph } from './morph-dom.js';
 import { caseFace, caseColor, placeCase } from './cases.js';
-import { icon as mIcon, speakHtml, esc, mix, hue, HUES, clock, ago, friendly, shortName, lightColor, SPARK, MARK, domainOf, UNAVAILABLE, fmt, climateDoing, importWithRetry, cardPage, guardDefine, loadCard, cardUrl, cardFailure, isDashChange, ASK_CONTEXT, own, checkDoorClaims, unlockedLocks } from './util.js';
+import { icon as mIcon, speakHtml, esc, mix, hue, HUES, clock, ago, friendly, shortName, lightColor, SPARK, MARK, domainOf, UNAVAILABLE, fmt, climateDoing, importWithRetry, cardPage, guardDefine, loadCard, cardUrl, cardFailure, isDashChange, ASK_CONTEXT, own, checkDoorClaims, situationCurrent, unlockedLocks } from './util.js';
 import { Scrub, SCRUB_CSS, SCRUB_PAGE_CSS } from './scrub.js';
 import { haptic } from './haptics.js';
 import { attachPull, PULL_CSS } from './pull.js';
@@ -904,12 +904,15 @@ class MorphPanel extends HTMLElement {
     }
     if (parts.length) return `<p class="story">${sentence(parts)}${tail}${offline}</p>`;
     const sit = this.brain().situation;
-    // A model's sentence was written before the doors moved: each claim about
-    // one is checked against its state now, and one that no longer holds goes.
-    const sentence_ = sit && sit.sentence ? checkDoorClaims(sit.sentence, this.doorHass()) : '';
+    // brAIn's sentence is shown only while brAIn stands behind it: it marks
+    // it stale itself once the house has moved on from what it described
+    // (`sentence_stale`), and a reading whose file stopped being written, or
+    // one written over an hour ago, is past too (#1743). Typed fields, never
+    // the sentence's words.
+    const sentence_ = sit && sit.sentence && situationCurrent(sit, Date.now() / 1000) ? checkDoorClaims(sit.sentence, this.doorHass()) : '';
     // A model's sentence that claims everything is shut is not shown over an open door.
     const claimsAllShut = sit && /\b(every|all|everything)\b[^.]*\b(locked|closed|shut|secure)/i.test(sentence_);
-    if (sit && sentence_ && !(claimsAllShut && opens.length) && (!sit.at || Date.now() / 1000 - sit.at < 3600) && this.form_ !== 'night') return `<p class="story"><span class="hi">${esc(sentence_)}</span>${tail}${offline}</p>`;
+    if (sit && sentence_ && !(claimsAllShut && opens.length) && this.form_ !== 'night') return `<p class="story"><span class="hi">${esc(sentence_)}</span>${tail}${offline}</p>`;
     return `<p class="story">${openHtml || '<span style="color:var(--indigo)">Everything is at rest.</span>'}${tail}${offline}</p>`;
   }
 

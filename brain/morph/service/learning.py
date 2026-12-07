@@ -196,8 +196,10 @@ def _is_change(item: dict) -> bool:
     """Takes something away or moves it: the proposals a No is kept against."""
     act = _action(item)
     # A change in place argued from how often it was pressed is a demotion
-    # (shrunk, folded, trimmed) and is kept against like a removal (1584).
-    return act in ("move", "remove") or (act == "change" and item.get("ground") == "use")
+    # (shrunk, folded, trimmed) and is kept against like a removal (1584),
+    # and so is a change to a control (`founded`, #1753): a No to it is the
+    # household keeping that control as it is.
+    return act in ("move", "remove") or (act == "change" and (item.get("ground") == "use" or bool(item.get("founded"))))
 
 
 # A card that holds a control is wanted for standby whether or not anybody
@@ -446,7 +448,9 @@ def proposals(rows: list, d: dict, dash: dict) -> list[dict]:
     `add_suggestions` then drops what the household already refused or kept.
     A reorder is made only on a design rule or the household's own request,
     and says which (`move_why`); a change in place that trims a control on
-    use alone is not made (`trims_control`)."""
+    use alone is not made (`trims_control`), and any other change in place
+    to a control rests on the same two things, or on the card being dead,
+    and says which (`control_change_why`, #1753)."""
     out = []
     rules = design_rule_texts()
     for r in rows or []:
@@ -455,6 +459,11 @@ def proposals(rows: list, d: dict, dash: dict) -> list[dict]:
             continue
         if _action(r) in ("remove", "move"):
             why = removal_why(r, d) if _action(r) == "remove" else move_why(r, d, rules)
+            if not why:
+                continue
+            r = {**r, "why": why, "founded": True}
+        elif _action(r) == "change" and changes_control(r, dash):
+            why = control_change_why(r, d, rules)
             if not why:
                 continue
             r = {**r, "why": why, "founded": True}
@@ -569,6 +578,37 @@ def trims_control(row: dict, dash: dict) -> bool:
         return card is not None and holds_control(card)
     sec = _find(dash, sec_id=str(row.get("section") or "")) if row.get("section") else None
     return any(holds_control(c) for g in (sec or {}).get("groups") or [] for c in g.get("cards") or [])
+
+
+def changes_control(row: dict, dash: dict) -> bool:
+    """A change in place to a card that holds a control, or to a section
+    with one in it (a row that names neither is about no control)."""
+    if _action(row) != "change":
+        return False
+    cid = str(row.get("card") or "")
+    if cid:
+        card = _find(dash, card_id=cid)
+        return card is not None and holds_control(card)
+    sec = _find(dash, sec_id=str(row.get("section") or "")) if row.get("section") else None
+    return any(holds_control(c) for g in (sec or {}).get("groups") or [] for c in g.get("cards") or [])
+
+
+def control_change_why(row: dict, d: dict, rules: dict[int, str] | None = None) -> str:
+    """Why a change in place to a control may be proposed, in Morph's words,
+    or "" when it may not (#1753). A control is kept for the time it is
+    needed and glanced at as the page scrolls by, so how often it was
+    pressed says nothing about how it should look: the change rests on a
+    design rule it follows or the household's own request (`move_why`'s
+    two checks), or on what the card shows being dead (`removal_why`'s)."""
+    ground = row.get("ground")
+    if ground in ("layout", "asked"):
+        why = move_why(row, d, rules)
+        return why.replace("Nothing moves unless", "Nothing changes unless") if why else ""
+    if ground in ("gone", "unavailable"):
+        why = removal_why(row, d)
+        return why.replace("Nothing is removed unless you say yes, and Undo puts it back.",
+                           "Nothing changes unless you say yes, and Undo puts it back.") if why else ""
+    return ""
 
 
 def rests_on_disuse(row: dict, d: dict) -> bool:
@@ -1660,8 +1700,11 @@ def build_prompt(d: dict, dash_text: str, lessons, declined: dict,
         "Morph checks either and writes the reason the household sees from it; a move with neither",
         "is not shown. Never change a card that holds a control, or a section with one, because of",
         "how it was used (trimming a lights group to the lights that were pressed takes the others",
-        "away). Say what each suggestion does in `action`, what it rests on in `ground`, and for a",
-        "move list every section it reorders in `moves`.",
+        "away): a change in place to a control rests on the same two things as a move (its rule",
+        "number or the household's quote), or on its card being gone or long unavailable, and Morph",
+        "writes the reason the household sees from what it checked. Say what each suggestion does in",
+        "`action`, what it rests on in `ground`, and for a move list every section it reorders in",
+        "`moves`.",
         "",
         "Sections in dashboard order, with how often each was used and when:",
         fit(d["sections"], 6000, "sections"),

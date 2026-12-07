@@ -135,8 +135,13 @@ def _brain_feed() -> dict:
         "cases_at": cases.get("at"),
         "feed": feed if feed.get("v") else None,
         "feed_mtime": _mtime(BRAIN_MORPH / "feed.json"),
-        "situation": {k: situation.get(k) for k in ("sentence", "mode", "at", "reading", "rooms")
-                      if k in situation},
+        # brAIn's own marks on its sentence (`situation.reading`): when it
+        # was written, and whether the house has moved on since; plus when
+        # the file was last written, for a reading that stopped (#1743).
+        "situation": {**{k: situation.get(k) for k in ("sentence", "sentence_stale", "generated_at",
+                                                        "house_mode", "stale_after_s")
+                         if k in situation},
+                      "file_at": _mtime(BRAIN_SHARED / "situation.json")},
         "status": {k: status.get(k) for k in ("state", "label", "sentence", "queue_count")
                    if k in status},
     }

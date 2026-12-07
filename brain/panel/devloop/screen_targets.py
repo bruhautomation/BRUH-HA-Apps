@@ -119,6 +119,15 @@ PANELS: dict[str, dict] = {
             ("worlds", "Worlds", ("click", '.tab[data-tab="worlds"]')),
         ],
     },
+    # Its page answers a GET from the hassio network; every write only the
+    # ingress proxy (bruh-twinkly/panel/server.py's `guard`).
+    "bruh-twinkly": {
+        "screens": [
+            ("looks", "Looks", ("click", '.tab[data-tab="looks"]')),
+            ("create", "Create", ("click", '.tab[data-tab="create"]')),
+            ("lights", "My lights", ("click", '.tab[data-tab="lights"]')),
+        ],
+    },
 }
 
 # What is drawn in brAIn's harness page: (product key, slug, label, the
