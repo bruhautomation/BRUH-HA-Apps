@@ -43,6 +43,7 @@ import ha  # noqa: E402
 import learning  # noqa: E402
 import lovelace  # noqa: E402
 import morphcode  # noqa: E402
+import option_lists  # noqa: E402
 import paths  # noqa: E402
 import readings  # noqa: E402
 import settings  # noqa: E402
@@ -57,6 +58,9 @@ REDO_PATH = "Morph's own code"
 REQUEST_POLL_S = 0.25
 WATCH_S = 2.0
 TICK_S = 60.0
+# How often the tick reads every state to see whether a device gained
+# effects or options a card lists (option_lists.py).
+OPTIONS_EVERY_S = 600.0
 MAX_REQUEST_AGE_S = 600
 # How often a switched-off service looks at the switch again.
 OFF_POLL_S = 5.0
@@ -605,6 +609,22 @@ def _start_suggestion(item: dict) -> str:
         return ""
 
 
+async def _look_at_options() -> None:
+    """A device that gained choices, and the cards that list its old ones
+    (option_lists.py). Every `OPTIONS_EVERY_S`; a house that cannot be read
+    is no look, never a list that emptied."""
+    if time.time() - float(STATE.get("options_at") or 0) < OPTIONS_EVERY_S:
+        return
+    STATE["options_at"] = time.time()
+    res = await ha.ws_calls([{"type": "get_states"}])
+    if not res or not isinstance(res[0], list):
+        return
+    out = await asyncio.to_thread(option_lists.look, res[0])
+    if out.get("grown"):
+        log.info("A device gained choices: %d list(s) grew, %d card(s) list them%s",
+                 out["grown"], out["cards"], " — suggested" if out["raised"] else "")
+
+
 async def tick_loop() -> None:
     while True:
         if not settings.morph_on():
@@ -618,6 +638,7 @@ async def tick_loop() -> None:
             # their endings read back (an accepted one starts its Tell).
             await asyncio.to_thread(learning.sync_brain, _start_suggestion)
             await asyncio.to_thread(learning.prune_due)
+            await _look_at_options()
             if learning.due() and not learning.state().get("running"):
                 await _learn()
             await asyncio.to_thread(devloop.ingest_errors)

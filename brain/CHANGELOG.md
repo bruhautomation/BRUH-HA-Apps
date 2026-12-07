@@ -2,6 +2,17 @@
 
 All notable changes to **brAIn**, newest first. This project adheres to [Semantic Versioning](https://semver.org).
 
+## 5.5.76
+
+### Added
+
+- brAIn notices when someone in the house turns a device on by hand shortly after one of the house's routines runs, on 3 or more days, and offers to add that step to the routine; nothing changes until the offer is accepted (1762).
+- Morph notices when a device gains new choices (a light's effects, a select's options) and a card or card type lists the old ones, and offers one suggestion to add the new ones to that card, instead of waiting to be asked (1762).
+
+### Fixed
+
+- Accepting a suggested change to an automation (an added condition or step) no longer writes over edits made to that automation after brAIn offered it: brAIn says so, keeps the edit, and offers the change again from the automation as it is now (1762).
+
 ## 5.5.75
 
 ### Fixed

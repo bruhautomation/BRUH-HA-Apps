@@ -1002,6 +1002,85 @@ def card_rules_changed(rules: list[str], files: list[str], now: float | None = N
     return True
 
 
+def _choice_word(entity_id: str) -> str:
+    return "options" if entity_id.split(".", 1)[0] in ("select", "input_select") else "effects"
+
+
+def _said_list(names: list[str], most: int = 6) -> str:
+    shown = [str(n) for n in names[:most]]
+    more = len(names) - len(shown)
+    return ", ".join(shown) + (f" and {more} more" if more > 0 else "")
+
+
+def options_grew(growth: dict, cards: list[dict], names: dict | None = None,
+                 now: float | None = None) -> bool:
+    """A device gained choices that cards listing its old ones do not offer
+    (`option_lists.look`). ONE suggestion carries every such list: while
+    one is open (not yet being done), a later growth is folded into it
+    rather than raised again, so the household hears about it once. Its Do
+    it is a Tell that updates the cards; a No is kept against its words, as
+    every suggestion's is. Answers whether a suggestion was opened or
+    grew."""
+    now = now or time.time()
+    names = names or {}
+    data = _load()
+    item = next((it for it in data["items"] if it.get("options_grew")
+                 and it.get("status") == "open"), None)
+    grew = {str(k): {"before": list(v.get("before") or []), "added": list(v.get("added") or [])}
+            for k, v in (growth or {}).items() if isinstance(v, dict)}
+    listed = [dict(c) for c in cards or [] if isinstance(c, dict) and c.get("entity_id") in grew]
+    if item:
+        for eid, g in (item.get("options_grew") or {}).items():
+            if eid in grew:
+                grew[eid]["added"] = list(dict.fromkeys(g.get("added", []) + grew[eid]["added"]))
+                grew[eid]["before"] = g.get("before") or grew[eid]["before"]
+            else:
+                grew[eid] = g
+        seen = {(c.get("entity_id"), c.get("file"), c.get("card"), c.get("label")) for c in listed}
+        listed += [c for c in item.get("option_cards") or []
+                   if (c.get("entity_id"), c.get("file"), c.get("card"), c.get("label")) not in seen]
+    grew = {k: v for k, v in grew.items() if any(c.get("entity_id") == k for c in listed)}
+    if not grew:
+        return False
+    ents = sorted(grew)
+    if len(ents) == 1:
+        eid = ents[0]
+        name = names.get(eid) or eid
+        title = (f"Add {name}'s new {_choice_word(eid)} to "
+                 + ("its card" if len(listed) == 1 else "the cards that list them"))
+    else:
+        title = "Add the new effects and options to the cards that list them"
+    if not item and _key(title) in data["declined"]:
+        return False
+    why = " ".join(
+        f"{names.get(e) or e} now has {len(grew[e]['added'])} new {_choice_word(e)} "
+        f"({_said_list(grew[e]['added'])}) that "
+        + ("its card does not" if sum(1 for c in listed if c.get("entity_id") == e) == 1
+           else "the cards listing its old ones do not")
+        + " offer." for e in ents)
+    lines = []
+    for e in ents:
+        lines.append(f"{names.get(e) or e} ({e}) has new {_choice_word(e)} in Home Assistant: "
+                     f"{', '.join(grew[e]['added'])}. It had: {', '.join(grew[e]['before'])}.")
+    places = [f"- {c.get('file')}: {c.get('where')} › {c.get('label')}"
+              + (f" (card id {c['card']})" if c.get("card") else "") + f", listing {c.get('entity_id')}"
+              for c in listed]
+    change = (" ".join(lines) + " Update each of these so it offers the new ones the same way it offers the "
+              "old ones, keeping everything else about it as it is:\n" + "\n".join(places)
+              + "\nA card that shows only a chosen few on purpose stays as it is; say which you left and why.")
+    one_card = [c.get("card") for c in listed if c.get("card")]
+    fields = {"why": why, "change": change, "options_grew": grew, "option_cards": listed[:40],
+              "entity_id": ents[0] if len(ents) == 1 else "",
+              "card": one_card[0] if len(listed) == 1 and one_card else ""}
+    if item:
+        item.update(fields)
+    else:
+        data["items"].append({"id": _mint_id(_taken(data), now), "key": _key(title), "title": title,
+                              "kind": "dashboard", "status": "open", "created": now, **fields})
+    _save(data)
+    return True
+
+
 def decide(sid: str, verb: str, note: str = "") -> dict:
     """Not now / No / Send. Do it is `tell.start` with the suggestion's
     change, and calls `mark_doing` once it has an id; on a ``code``

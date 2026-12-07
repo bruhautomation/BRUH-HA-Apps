@@ -6,7 +6,10 @@ Who may ask what is decided by who is asking:
 * The page (every `/api/` route except `/api/ha/`) answers only Home
   Assistant's ingress proxy (172.30.32.2) and loopback. The port is on the
   add-ons' internal network, where every other add-on can reach it, and the
-  page's routes can clear a tree's memory.
+  page's routes can clear a tree's memory. A GET or HEAD from the hassio
+  network (172.30.32.0/23, where the ingress proxy is) is a read and is
+  answered too, so brAIn can photograph the page the way the proxy opens
+  it, as it does every other BRUH panel; every write stays the proxy's.
 * `/api/ha/` answers anyone holding the token in
   `/config/.bruh_twinkly/api_token`: the `bruh_twinkly` integration, which
   is how automations and brAIn drive the lights.
@@ -46,6 +49,9 @@ DATA = os.environ.get("TWINKLY_DATA", "/data")
 TOKEN_FILE = os.environ.get("TWINKLY_TOKEN_FILE", "/config/.bruh_twinkly/api_token")
 INGRESS_PEERS = {ipaddress.ip_address("172.30.32.2"), ipaddress.ip_address("127.0.0.1"),
                  ipaddress.ip_address("::1")}
+# The hassio bridge: brAIn and the Supervisor. Reads only (see `guard`).
+HASSIO_NETWORK = ipaddress.ip_network("172.30.32.0/23")
+READ_METHODS = frozenset({"GET", "HEAD"})
 STATIC = {
     "/": ("index.html", "text/html"),
     "/app.js": ("app.js", "application/javascript"),
@@ -100,7 +106,9 @@ async def guard(request: web.Request, handler):
         peer = ipaddress.ip_address((request.remote or "").split("%")[0])
     except ValueError:
         peer = None
-    if peer not in INGRESS_PEERS:
+    reader = (peer is not None and peer.version == 4 and peer in HASSIO_NETWORK
+              and request.method in READ_METHODS)
+    if peer not in INGRESS_PEERS and not reader:
         return web.json_response({"error": "Open BRUH Twinkly from Home Assistant's sidebar."},
                                  status=403)
     return await handler(request)
