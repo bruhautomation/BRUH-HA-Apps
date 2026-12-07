@@ -117,6 +117,14 @@ MIN_GAIN_POINTS = 12
 # Degrees per hour. Below this nothing was heating the room; the number is
 # the noise floor of an hourly mean rather than a rate anybody would name.
 MIN_GAIN = 0.15
+# How far above outside a room sits on cold nights (`outside_gap`, #1755):
+# the median of room minus outdoor over the deep-night hours (`is_night`,
+# so no sun) whose outdoor reading is at or under `COLD_HOUR_C`, once there
+# are `MIN_POINTS` of them. A heated room sits well above outside on a cold
+# night; a garage, a shed or a thermometer in a box outdoors sits within a
+# degree or two of it, whatever the sun or a heater did to it by day.
+# Celsius.
+COLD_HOUR_C = 10.0
 # Rooms, capped so a house of ninety thermometers does not turn the
 # nightly pass into a statistics job. Sorted before capping, so the cap
 # takes the same rooms every night.
@@ -1413,7 +1421,25 @@ def build_room_why(room_rows: list, outdoor_rows: list, tz: dt.tzinfo,
     if gain:
         entry["gain"] = gain["gain"]
         entry["gain_points"] = gain["points"]
+    gap = outside_gap(room, out, unit, tz)
+    if gap is not None:
+        entry["outside_gap"] = gap
     return entry, ""
+
+
+def outside_gap(room: dict[int, float], out: dict[int, float],
+                unit: str, tz: dt.tzinfo) -> float | None:
+    """How far above outside the room sat on cold nights, in the house's
+    degrees (a difference), or None with too few such hours to say
+    (`COLD_HOUR_C`, `MIN_POINTS`). Read by the checks as a measurement that
+    a space follows outside (`checks.thermal.unconditioned_space`)."""
+    cold = COLD_HOUR_C * 1.8 + 32.0 if unit == "°F" else COLD_HOUR_C
+    gaps = sorted(room[h] - out[h] for h in room
+                  if h in out and out[h] <= cold and is_night(h, tz))
+    if len(gaps) < MIN_POINTS:
+        return None
+    middle = percentile(gaps, 50.0)
+    return None if middle is None else round(middle, 2)
 
 
 async def fetch_hourly(session, ids: list[str], now: float,

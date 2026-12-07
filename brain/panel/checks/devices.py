@@ -1548,6 +1548,64 @@ def _frozen_fix(attrs: dict) -> str:
             "still reads one value after that, power-cycle it.")
 
 
+# A reading is not stuck while the stretch it is in is no longer than this
+# many times the longest it has held one value and then moved in the
+# baseline's four weeks (`baselines.hold_lengths`, the store's
+# `longest_hold_h`): a level that sat for three days between refills is
+# not frozen on its fifth (#1756).
+FROZEN_HOLD_SLACK = 3.0
+
+
+def _held_hours(st: dict, value: float, days: int, now: float) -> float:
+    """How long the reading has been on `value`, in hours: the days of
+    statistics that held it, or the live state's `last_changed` when that
+    is older. A restart re-stamps `last_changed` to the restart, which can
+    only make it look younger, so the larger of the two is the stretch."""
+    held = days * 24.0
+    changed = parse_ts(st.get("last_changed"))
+    live = num(st.get("state"))
+    if (changed is not None and live is not None
+            and abs(live - value) <= 1e-9):
+        held = max(held, (now - changed) / 3600.0)
+    return held
+
+
+def _days_said(hours: float) -> str:
+    days = hours / 24.0
+    if days < 1.5:
+        return f"{round(hours)} hours"
+    return f"{numfmt.number(round(days, 1))} days"
+
+
+def _holds_this_long(baseline: dict, held_h: float) -> str:
+    """Why the entity's own record of change intervals says a stretch of
+    `held_h` hours on one value is how it reads, or "" when it does not.
+
+    Two answers, both off the nightly baseline: it held one value for
+    `HOLD_MIN_HOURS` or longer and then moved (`holds`, #1658), or the
+    stretch now is within `FROZEN_HOLD_SLACK` times the longest it held
+    one value before moving (`longest_hold_h`). An entity the baseline
+    did not measure, or that has only ever read one value (`flat`), has
+    no record, and is judged as before."""
+    if not isinstance(baseline, dict) or baseline.get("flat"):
+        return ""
+    longest = num(baseline.get("longest_hold_h"))
+    held = int(num(baseline.get("holds")) or 0)
+    if longest is not None and longest > 0 and (
+            held or held_h <= FROZEN_HOLD_SLACK * longest):
+        return ("its own readings over the last four weeks held one value "
+                f"for up to {_days_said(longest)} before changing, and it "
+                f"has been on this one for {_days_said(held_h)}, so that is "
+                "how it normally reads")
+    if held:
+        # A store written before `longest_hold_h` was measured.
+        return ("its own readings over the last four weeks held one value "
+                f"for days at a time and then changed ({held} time"
+                f"{'' if held == 1 else 's'}), so a week on one value is "
+                "how it normally reads")
+    return ""
+
+
 def frozen(snap: dict, now: float) -> list[dict]:
     house = House(snap)
     stats = snap.get("stats") or {}
@@ -1610,19 +1668,21 @@ def frozen(snap: dict, now: float) -> list[dict]:
                          "text": ""})
             continue
         # A reading whose own last four weeks show it resting on one value
-        # for days and then moving (`baselines.completed_holds`: a tariff,
-        # a figure somebody changes now and then) holds one value by
-        # nature, and a week of it is how it normally reads (#1658).
-        held = int(((((snap.get("baselines") or {}).get("entities") or {})
-                     .get(eid) or {}).get("holds") or 0))
-        if (held and not house._never_whole(eid, "dev.frozen")  # noqa: SLF001
+        # for days and then moving (a tariff, a figure somebody changes now
+        # and then, a level that holds between refills) holds one value by
+        # nature, and a week of it is how it normally reads (#1658, #1756).
+        # The stretch running now is compared with the entity's own record
+        # of how long it has held one value before (`_holds_this_long`).
+        if (not house._never_whole(eid, "dev.frozen")  # noqa: SLF001
                 and not house._food_floor(eid)):  # noqa: SLF001
-            house.gave_up("dev.frozen", [{"entity_id": eid}], (
-                "its own readings over the last four weeks held one value "
-                f"for days at a time and then changed ({held} time"
-                f"{'' if held == 1 else 's'}), so a week on one value is "
-                "how it normally reads"), kind="explained")
-            continue
+            why = _holds_this_long(
+                (((snap.get("baselines") or {}).get("entities") or {})
+                 .get(eid) or {}),
+                _held_hours(st, lo, len(days), now))
+            if why:
+                house.gave_up("dev.frozen", [{"entity_id": eid}], why,
+                              kind="explained")
+                continue
         if not house.should_report(eid, "dev.frozen"):
             # "It is a contact on a cupboard nobody opens" — said once,
             # on the Wrong button, and read here ever after.

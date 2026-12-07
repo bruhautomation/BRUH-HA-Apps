@@ -2,6 +2,15 @@
 
 All notable changes to **brAIn**, newest first. This project adheres to [Semantic Versioning](https://semver.org).
 
+## 5.5.71
+
+### Changed
+
+- The frozen-sensor check compares how long a reading has held its value with the longest that sensor has held one value before, and stays quiet for sensors that normally hold steady that long; a few hours offline with the same value on both sides no longer counts as a change (1756).
+- When an automation fails only because the device a step controls was not answering, the finding says the device was not answering and asks whether it is meant to be off at times, instead of calling the automation broken; an explanation the household already gave about that device files nothing (1754).
+- A space whose temperature follows the outside on cold nights is treated as one nothing heats, and what the household said about a space's heating holds even when a heater is in it, so the heat-loss and damp-air checks leave it out and the comfort checks word their fix for it (1755).
+- A finding about a missing or mismatched action names the action exactly as written and the step it is in, and offers the closest action that exists, or says plainly that none is close, instead of sending anyone to Developer tools (1757).
+
 ## 5.5.70
 
 ### Added
