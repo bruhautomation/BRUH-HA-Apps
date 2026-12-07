@@ -29,14 +29,14 @@
       "problem": {
         "binary_sensor": "binary_sensor.kitchen_oven_problem"
       },
+      "preset": {
+        "select": "select.kitchen_oven_preset"
+      },
       "oven_mode": {
         "select": "select.kitchen_oven_mode"
       },
       "level": {
         "select": "select.kitchen_oven_level"
-      },
-      "continue": {
-        "button": "button.kitchen_oven_continue"
       },
       "status": {
         "sensor": "sensor.kitchen_oven_status"
@@ -58,6 +58,9 @@
       },
       "error": {
         "sensor": "sensor.kitchen_oven_error"
+      },
+      "continue": {
+        "button": "button.kitchen_oven_continue"
       },
       "cook": {
         "switch": "switch.kitchen_oven_cook"
@@ -218,6 +221,30 @@
       "last_changed": "2026-10-25T18:00:00+00:00",
       "last_updated": "2026-10-25T18:00:00+00:00"
     },
+    "select.kitchen_oven_preset": {
+      "entity_id": "select.kitchen_oven_preset",
+      "state": "unavailable",
+      "attributes": {
+        "options": [
+          "frozen_fries",
+          "chicken_wings",
+          "frozen_pizza",
+          "fresh_pizza",
+          "roast_vegetables",
+          "roast_chicken",
+          "cookies",
+          "cake",
+          "leftovers",
+          "salmon_fillets",
+          "dried_fruit",
+          "bread_dough",
+          "pot_roast"
+        ],
+        "friendly_name": "Kitchen Oven Preset"
+      },
+      "last_changed": "2026-10-25T18:00:00+00:00",
+      "last_updated": "2026-10-25T18:00:00+00:00"
+    },
     "sensor.kitchen_oven_active_mode": {
       "entity_id": "sensor.kitchen_oven_active_mode",
       "state": "air_fry",
@@ -283,8 +310,7 @@
           "power_loss",
           "stuck_motor",
           "tipped_over",
-          "water_leakage",
-          "offline"
+          "water_leakage"
         ],
         "device_class": "enum",
         "friendly_name": "Kitchen Oven Error"

@@ -121,7 +121,6 @@
         "name": "Fout",
         "state": {
           "none": "Geen",
-          "offline": "Offline",
           "other": "Overig",
           "button_pressed": "Gestopt met de knop",
           "low_water_level": "Laag waterniveau",
@@ -160,6 +159,39 @@
       }
     },
     "select": {
+      "preset": {
+        "name": "Voorinstelling",
+        "state": {
+          "steak_rare": "Biefstuk, rood",
+          "steak_medium_rare": "Biefstuk, rosé",
+          "steak_medium": "Biefstuk, medium",
+          "steak_well_done": "Biefstuk, doorbakken",
+          "beef_roast": "Rosbief",
+          "short_ribs": "Klapstuk",
+          "pork_chop": "Karbonade",
+          "pulled_pork": "Getrokken varkensschouder",
+          "chicken_breast": "Kipfilet",
+          "chicken_thighs": "Kippendijen",
+          "salmon": "Zalm",
+          "white_fish": "Witvis",
+          "shrimp": "Garnalen",
+          "soft_eggs": "Zachte eieren",
+          "vegetables": "Groenten",
+          "frozen_fries": "Diepvriesfriet",
+          "chicken_wings": "Kippenvleugels",
+          "frozen_pizza": "Diepvriespizza",
+          "fresh_pizza": "Verse pizza",
+          "roast_vegetables": "Geroosterde groenten",
+          "roast_chicken": "Gebraden kip",
+          "cookies": "Koekjes",
+          "cake": "Cake",
+          "leftovers": "Restjes",
+          "salmon_fillets": "Zalmfilets",
+          "dried_fruit": "Gedroogd fruit",
+          "bread_dough": "Brooddeeg",
+          "pot_roast": "Stoofvlees"
+        }
+      },
       "oven_mode": {
         "name": "Modus",
         "state": {

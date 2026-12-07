@@ -30,7 +30,9 @@
   // over a tab); each is dimmed when nothing is past that edge. The open
   // tab is brought fully into view when it is pressed, when the page opens
   // and when the screen turns.
-  const TAB_EDGE_PX = 8;
+  // The open tab is kept this far inside the strip: clear of the fade
+  // drawn over an edge that has more tabs past it.
+  const TAB_EDGE_PX = 24;
   const tabsWrap = document.getElementById("tabsWrap");
   const tabsBack = document.getElementById("tabsBack");
   const tabsOn = document.getElementById("tabsOn");
@@ -42,6 +44,10 @@
     const end = tabs.scrollWidth - tabs.clientWidth;
     tabsBack.disabled = !(tabs.scrollLeft > 1);
     tabsOn.disabled = !(end > 1 && tabs.scrollLeft < end - 1);
+    // A tab cut by the strip's edge read as a bar running off the screen;
+    // the edge with more tabs past it fades instead (style.css).
+    tabsWrap.classList.toggle("past-start", !fits && !tabsBack.disabled);
+    tabsWrap.classList.toggle("past-end", !fits && !tabsOn.disabled);
   }
   function revealTab(button) {
     tabEdges();
@@ -62,10 +68,20 @@
     tabs.scrollBy({ left: tabs.clientWidth * 0.7, behavior: "smooth" });
   });
   tabs.addEventListener("scroll", tabEdges, { passive: true });
-  window.addEventListener("resize", () => {
-    const open = tabs.querySelector(".tab.active");
-    if (open) revealTab(open); else tabEdges();
-  });
+  // Whenever the strip changes size, not only when the window does: a
+  // frame resized by its host, a scroll bar arriving with a taller tab, or
+  // the arrows themselves appearing all narrow the strip without a window
+  // resize, and the open tab measured before that can end up past the edge.
+  let tabsFrame = 0;
+  const reopenTab = () => {
+    cancelAnimationFrame(tabsFrame);
+    tabsFrame = requestAnimationFrame(() => {
+      const open = tabs.querySelector(".tab.active");
+      if (open) revealTab(open); else tabEdges();
+    });
+  };
+  window.addEventListener("resize", reopenTab);
+  if (window.ResizeObserver) new ResizeObserver(reopenTab).observe(tabs);
   revealTab(tabs.querySelector(".tab.active") || tabs.querySelector(".tab"));
   window.addEventListener("load", () => {
     revealTab(tabs.querySelector(".tab.active") || tabs.querySelector(".tab"));
@@ -613,12 +629,16 @@
         "pick one to move it:";
       const pick = document.createElement("div");
       pick.className = "cluster-pick";
-      for (const id of openCluster) {
-        const member = fixtureById(id);
-        if (!member) continue;
+      const members = openCluster.map(fixtureById).filter(Boolean);
+      // A role mark only where the roles differ: the same mark on every
+      // button tells no two of them apart.
+      const mixed = new Set(members.map((m) => m.role)).size > 1;
+      for (const member of members) {
+        const id = member.id;
         const choose = document.createElement("button");
         choose.className = "btn";
-        choose.textContent = (ROLE_GLYPH[member.role] || "") + " " + member.label;
+        choose.textContent = (mixed ? (ROLE_GLYPH[member.role] || "") + " " : "") +
+          member.label;
         choose.addEventListener("click", () => {
           openCluster = null;
           selectedFixture = id;
@@ -633,9 +653,14 @@
     if (!fixture) {
       const hint = document.createElement("span");
       hint.className = "muted small";
+      // A numbered dot is several lights on one spot, and nothing about a
+      // number says it opens, so the line says so while there is one.
+      const piled = $("mapFloor").querySelector(".map-dot.cluster");
       hint.textContent = mapData.fixtures.length
         ? "Tap a light to select it, then drag it where it is in the " +
-          "room — left ↔ right matters most."
+          "room — left ↔ right matters most." + (piled
+          ? " A numbered dot is several lights on one spot: tap it to " +
+            "list them." : "")
         : "No lights yet — add discovered bulbs or a switch light.";
       bar.appendChild(hint);
       return;
@@ -760,10 +785,21 @@
   // What a pile says under its count: the zone its lights share, or the
   // first light's name and how many more. "2 lights" said nothing about
   // which two, on a map that is all piles.
-  function pileName(group) {
+  // The "+N" is its own piece, so a long first name is what gets cut
+  // short and the count of the others never is.
+  function pileName(group, into) {
     const zone = group[0].zone;
-    if (zone && group.every((f) => f.zone === zone)) return zone;
-    return group[0].label + " +" + (group.length - 1);
+    if (zone && group.every((f) => f.zone === zone)) {
+      into.textContent = zone;
+      return;
+    }
+    const first = document.createElement("span");
+    first.className = "pile-first";
+    first.textContent = group[0].label;
+    const more = document.createElement("span");
+    more.className = "pile-more";
+    more.textContent = "\u00a0+" + (group.length - 1);
+    into.append(first, more);
   }
 
   function renderMap() {
@@ -794,7 +830,7 @@
         count.textContent = String(group.length);
         const label = document.createElement("span");
         label.className = "dot-name";
-        label.textContent = pileName(group);
+        pileName(group, label);
         pile.appendChild(count);
         pile.appendChild(label);
         floor.appendChild(pile);
@@ -859,9 +895,9 @@
 
   // Every light, grouped by zone, with the lights nobody has placed yet
   // first in each group and a search once the list is long. A row is the
-  // light's name, what is unusual about it, and its role; Remove lives on
-  // the selection above the map (tap a row to get there), so sixty rows do
-  // not carry sixty red buttons one slip from the role picker.
+  // light's name and what is unusual about it (its role among them); the
+  // role picker and Remove live on the selection above the map (tap a row
+  // to get there), so sixty rows do not carry sixty controls.
   const MAP_SEARCH_FROM = 9;
   function renderMapList() {
     const list = $("mapList");
@@ -878,6 +914,10 @@
         verdict.push((fixtures.length - zoned) + " with no zone");
       }
     }
+    // One role for the whole map is said once, here, and on no heading.
+    const roles = new Set(fixtures.map((f) => f.role));
+    const oneRole = fixtures.length > 1 && roles.size === 1 ? fixtures[0].role : null;
+    if (oneRole) verdict.push("role of every light: " + oneRole);
     $("mapListSummary").textContent = verdict.join(" · ");
     renderMapMissing();
     renderZoneSuggestion();
@@ -904,34 +944,35 @@
     for (const key of order) {
       const members = groups.get(key).slice().sort((x, y) =>
         isPlaced(x) - isPlaced(y));
+      // A role is said once for the group when most of it shares one, and
+      // on a row only where that row differs: the same role picker on
+      // every row said nothing, forty times. The role is changed on the
+      // selection bar, a tap on the row away.
+      const tally = new Map();
+      for (const f of members) tally.set(f.role, (tally.get(f.role) || 0) + 1);
+      const [common, most] = Array.from(tally.entries())
+        .sort((x, y) => y[1] - x[1])[0] || ["", 0];
+      const shared = oneRole || (most * 2 > members.length ? common : null);
       const head = document.createElement("h4");
       head.className = "map-zone-head";
-      head.textContent = (key || "No zone") + " · " + members.length;
+      head.textContent = (key || "No zone") + " · " + members.length +
+        (shared && !oneRole ? (most === members.length ? " · role: " : " · mostly ") +
+          shared : "");
       list.appendChild(head);
       for (const fixture of members) {
         const row = document.createElement("div");
         row.className = "row slim" + (fixture.id === selectedFixture ? " selected" : "");
         row.dataset.id = fixture.id;
         row.innerHTML = '<div class="row-main"><strong></strong>' +
-          '<span class="muted small"></span></div>' +
-          '<div class="row-actions"><select class="role-pick"></select></div>';
+          '<span class="muted small"></span></div>';
         row.querySelector("strong").textContent = fixture.label;
         // The zone is the heading above; the row says only what is unusual.
         const odd = [];
+        if (fixture.role !== shared) odd.push("Role: " + fixture.role);
         if (!isPlaced(fixture)) odd.push("Not placed yet");
         if (fixture.reachable === false) odd.push("not answering");
         const note = row.querySelector(".muted");
         if (odd.length) note.textContent = odd.join(" · "); else note.remove();
-        row.querySelector(".role-pick").setAttribute("aria-label",
-          "Role of " + fixture.label);
-        const pick = row.querySelector(".role-pick");
-        for (const role of mapData.roles) {
-          const option = document.createElement("option");
-          option.value = role;
-          option.textContent = role;
-          option.selected = role === fixture.role;
-          pick.appendChild(option);
-        }
         list.appendChild(row);
       }
     }
@@ -1262,16 +1303,6 @@
     }
   });
 
-  $("mapList").addEventListener("change", (event) => {
-    const pick = event.target.closest(".role-pick");
-    if (!pick) return;
-    const fixture = mapData.fixtures.find(
-      (f) => f.id === pick.closest(".row").dataset.id);
-    if (fixture) {
-      fixture.role = pick.value;
-      saveFixture(fixture);
-    }
-  });
 
   $("btnImportLifx").addEventListener("click", async () => {
     try {
@@ -1351,9 +1382,9 @@
       }
       list.innerHTML = "";
       const copies = findCopies(tracks);
-      const clips = findClips(tracks);
-      $("showSummary").textContent = summarizeShows(
-        tracks, (lib.tracks || []).length, clips);
+      showsCount = countSongs(lib.tracks || []);
+      const clips = showsCount.clips;
+      $("showSummary").textContent = summarizeShows(tracks, showsCount);
       for (const track of songsThenClips(tracks, clips)) {
         if (clips.has(track.hash) && !list.querySelector(".list-group-head")) {
           list.appendChild(clipHeading(clips.size, clips.size < tracks.length));
@@ -1421,28 +1452,22 @@
   }
 
   // The list's verdict, once, above it: how many songs have a show and
-  // whether any has been played. The total is the Library's, analyzed or
-  // not, so this tab and the Library never give two different song counts;
-  // a song not analyzed yet is listed only there and is said so here.
-  // Short clips (`findClips`) are counted apart, as Library lists them, so
-  // "songs" means the full songs and the line says how many clips it left
-  // out; a library of nothing but clips counts them as its songs.
-  function summarizeShows(tracks, total, clips) {
-    const apart = clips && clips.size < tracks.length ? clips : new Set();
-    const songs = tracks.filter((t) => !apart.has(t.hash));
-    const all = Math.max(total || 0, tracks.length) - apart.size;
-    const built = songs.filter((t) => t.show).length;
+  // whether any has been played. Songs and short clips are `countSongs`,
+  // the Library's own count, so this tab and the Library never give two
+  // different song counts; a song not analyzed yet is listed only there
+  // and is said so here, and the clips listed last are said not counted.
+  function summarizeShows(tracks, count) {
+    const all = count.songs;
+    const built = tracks.filter((t) => !count.clips.has(t.hash) && t.show).length;
     const played = tracks.filter((t) => t.show && t.show.last_played).length;
     const bits = [built === all
       ? (built === 1 ? "1 song, its show ready"
         : "All " + built + " songs have a show ready")
-      : built + " of " + all + " songs have a show ready"];
-    if (all > songs.length) {
-      bits.push((all - songs.length) + " not analyzed yet (Library)");
-    }
-    if (apart.size) {
-      bits.push("not counting " + apart.size +
-        (apart.size === 1 ? " short clip" : " short clips"));
+      : built + " of " + plural(all, "song has", "songs have") + " a show ready"];
+    if (count.waiting) bits.push(waitingWords(count));
+    if (count.clips.size) {
+      bits.push("not counting the " +
+        plural(count.clips.size, "short clip", "short clips") + " listed last");
     }
     if (built) bits.push(played ? played + " played so far" : "none played yet");
     return bits.join(" · ");
@@ -1453,6 +1478,7 @@
   // always shown.
   const SHOWS_PAGE = 8;
   let showsAll = false;
+  let showsCount = null;   // countSongs of the list as last loaded
   function foldShows() {
     const rows = Array.from($("showList").querySelectorAll(".row"));
     let hidden = 0;
@@ -1466,7 +1492,10 @@
     syncGroupHeads($("showList"), (row) => !row.hidden);
     more.hidden = hidden === 0 && !(showsAll && rows.length > SHOWS_PAGE);
     more.textContent = showsAll ? "Show fewer"
-      : "Show all " + rows.length + " songs";
+      : "Show all " + (showsCount && showsCount.clips.size
+        ? plural(rows.length - showsCount.clips.size, "song", "songs") +
+          " and " + plural(showsCount.clips.size, "clip", "clips")
+        : plural(rows.length, "song", "songs"));
   }
   $("showMore").addEventListener("click", () => {
     showsAll = !showsAll;
@@ -2170,6 +2199,37 @@
       ((t.summary || {}).duration && clipDirs.has(dirOf(t)))).map((t) => t.hash));
   }
 
+  // What "songs" and "short clips" mean on Library, Shows and Party: one
+  // count, from the Library's whole list, so the three tabs add up. A
+  // short clip is `findClips`; every other track is a song, analyzed or
+  // not (a track not analyzed yet has no measured length, so it is a song
+  // until it has one). A library of nothing but clips has no songs to set
+  // them apart from, so its clips are its songs.
+  function countSongs(allTracks) {
+    const analyzed = allTracks.filter((t) => t.analyzed);
+    let clips = findClips(analyzed);
+    if (clips.size >= analyzed.length) clips = new Set();
+    const songs = allTracks.filter((t) => !clips.has(t.hash));
+    return {
+      clips,
+      songs: songs.length,
+      waiting: songs.filter((t) => !t.analyzed).length,
+      playable: songs.filter((t) => t.analyzed).map((t) => t.hash),
+    };
+  }
+  const plural = (n, one, many) => n + " " + (n === 1 ? one : many);
+  // "8 songs and 3 short clips", or just the songs when there are none.
+  function songWords(count) {
+    return plural(count.songs, "song", "songs") + (count.clips.size
+      ? " and " + plural(count.clips.size, "short clip", "short clips") : "");
+  }
+  // The songs the Library lists that a tab built from analyzed tracks
+  // cannot, said where that tab counts.
+  function waitingWords(count) {
+    return count.waiting ? plural(count.waiting, "song", "songs") +
+      " not analyzed yet (Library)" : "";
+  }
+
   // The songs first, then the clips under one heading; the order inside
   // each part is the library's.
   function songsThenClips(tracks, clips) {
@@ -2232,7 +2292,6 @@
     const holding = folders.filter((f) => f.exists && counts.get(f) > 0);
     const missing = folders.filter((f) => !f.exists);
     const unused = folders.filter((f) => f.exists && !counts.get(f));
-    const plural = (n, one, many) => n + " " + (n === 1 ? one : many);
     const details = document.createElement("details");
     details.className = "info-toggle folder-summary";
     const line = document.createElement("summary");
@@ -2261,8 +2320,11 @@
       const todo = [];
       if (waiting) todo.push(waiting + " not analyzed");
       if (older) todo.push(older + " to analyze again");
+      // What the tracks are, in the words Shows and Party count them in.
+      const count = countSongs(tracks);
       words.textContent = plural(tracks.length, "track", "tracks") + " in " +
         plural(places.size, "folder", "folders") +
+        (count.clips.size ? ": " + songWords(count) : "") +
         (todo.length ? " · " + ready + " ready, " + todo.join(", ") +
           " — press Analyze new tracks"
           : " — nothing to do");
@@ -2383,7 +2445,7 @@
         return;
       }
       const copies = findCopies(tracks);
-      const clips = findClips(tracks);
+      const clips = countSongs(tracks).clips;
       list.innerHTML = "";
       for (const track of songsThenClips(tracks, clips)) {
         if (clips.has(track.hash) && !list.querySelector(".list-group-head")) {
@@ -5587,6 +5649,8 @@
   // What the show slot says for "whatever is live": short enough to fit the
   // slot whole on a phone, and the same word on rows with no choice.
   const PARTY_LATEST = "Latest";
+  // And for a song with one show, where "Latest" says there are others.
+  const PARTY_ONLY = "One show";
 
   // The set's songs and short clips (`findClips`, the Library's own rule),
   // in list order. With nothing ticked a party plays the songs and leaves
@@ -5594,10 +5658,11 @@
   // here in full, and "everything" would play that drop twice. A clip
   // ticked by hand plays like any song.
   let partySongs = [];
-  let partyClipCount = 0;
+  let partyCount = null;   // countSongs of the library as last loaded
   function partyEverything() {
-    // Only clips in the library: they are the music, so they all play.
-    return partyClipCount && partySongs.length ? partySongs.slice() : [];
+    // No clips set apart: everything plays, which is what an empty list
+    // already means to the server.
+    return partyCount && partyCount.clips.size ? partySongs.slice() : [];
   }
 
   async function loadPartySet() {
@@ -5619,9 +5684,9 @@
         if (!known.has(hash)) delete partyPins[hash];
       }
       const copies = findCopies(tracks);
-      const clips = findClips(tracks);
-      partySongs = tracks.filter((t) => !clips.has(t.hash)).map((t) => t.hash);
-      partyClipCount = clips.size;
+      partyCount = countSongs(lib.tracks || []);
+      const clips = partyCount.clips;
+      partySongs = partyCount.playable;
       // The columns, named once over the rows.
       const head = document.createElement("div");
       head.className = "party-head muted small";
@@ -5682,13 +5747,19 @@
         // one show (or none yet) gets it too, switched off and saying what
         // it would play: plain words on some rows beside pickers on others
         // read as two kinds of row, and as rows that were broken.
+        // On a phone a switched-off picker is left out and the row says
+        // the same thing in words under the title (`.party-show-note`),
+        // so a row with nothing to choose is still a row that says
+        // whether it has a show.
         const shows = track.show ? Number(track.show.versions || 1) : 0;
         if (!(shows > 1 || partyPins[track.hash])) {
+          const words = shows ? PARTY_ONLY : "No show yet";
           pick.disabled = true;
-          pick.firstChild.textContent = shows ? PARTY_LATEST : "No show yet";
-          pick.title = shows ? "This song has one show" : "A show is written for it while the party runs";
-          // Nothing to choose and nothing to say: a phone leaves it out.
-          if (shows) pick.dataset.fixed = "1";
+          pick.firstChild.textContent = words;
+          const said = document.createElement("span");
+          said.className = "muted small party-show-note";
+          said.textContent = words;
+          main.appendChild(said);
         }
         pick.setAttribute("aria-label", "Which show of " + displayName(track));
         row.appendChild(pick);
@@ -5738,7 +5809,7 @@
       !row.classList.contains("party-later"));
     more.hidden = hidden === 0;
     more.textContent = "Show " + Math.min(hidden, 24) + " more (" +
-      rows.length + " total)";
+      rows.length + " listed)";
   }
 
   function renderSetOrder() {
@@ -5749,20 +5820,27 @@
         place < 0 ? "" : "#" + (place + 1);
     }
     pagePartySet();
+    // Counted in the Library's words (`countSongs`): the rows here are
+    // the analyzed songs and the short clips, and a song not analyzed yet
+    // is not a row, so the line says so rather than counting it silently.
     const count = partySet.length;
+    const c = partyCount || countSongs([]);
+    const listed = { clips: c.clips, songs: c.songs - c.waiting };
     const songs = partyEverything().length;
-    const clipWords = partyClipCount === 1 ? "the 1 short clip"
-      : "the " + partyClipCount + " short clips";
-    $("partySetCount").textContent = count
-      ? count + (count === 1 ? " song ticked" : " songs ticked") + " of " +
-        $("partySet").querySelectorAll(".party-pick").length
+    const words = [count
+      ? count + " ticked of " + songWords(listed)
       : songs
-        ? "None ticked: all " + songs + (songs === 1 ? " song" : " songs") +
-          " play, not " + clipWords
-        : "None ticked: everything plays";
+        ? "None ticked: all " + plural(songs, "song", "songs") + " play, not the " +
+          plural(c.clips.size, "short clip", "short clips")
+        : "None ticked: everything plays"];
+    if (c.waiting) {
+      words.push(waitingWords(c) + (c.waiting === 1 ? ", so it does not play"
+        : ", so they do not play"));
+    }
+    $("partySetCount").textContent = words.join(" · ");
     $("btnPartyStart").textContent = count
-      ? "🎉 Play " + count + (count === 1 ? " show" : " shows")
-      : songs ? "🎉 Play all " + songs + (songs === 1 ? " song" : " songs")
+      ? "🎉 Play " + plural(count, "show", "shows")
+      : songs ? "🎉 Play all " + plural(songs, "song", "songs")
         : "🎉 Play everything";
   }
 

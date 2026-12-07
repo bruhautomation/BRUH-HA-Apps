@@ -160,16 +160,17 @@ Every appliance has:
 
 | Entity | Type | What it does |
 |---|---|---|
-| Status | Sensor | What the appliance is doing: Idle, Preheating, Ready for food, Cooking, Done, Keeping warm, Press the button on the appliance, Error, Updating or Offline. Its attributes say when the appliance was last heard from and what the last cook was (start, end, temperature, time, where its settings came from, and the finish time when known), "no cook yet", or "unknown" with a note saying why when it has never been heard from; while it's offline, why and since when (the date and time, and `offline_since`). |
+| Status | Sensor | What the appliance is doing: Idle, Preheating, Ready for food, Cooking, Done, Keeping warm, Press the button on the appliance, Error, Updating or Offline. Its attributes say when the appliance was last heard from and what the last cook was (start, end, temperature, time, where its settings came from, and the finish time when known), "no cook yet", or "unknown" with a note saying why when it has never been heard from; while it's offline, why and since when (the date and time, and `offline_since`), and which controls are unavailable until it is back online (`unavailable_controls`, `unavailable_controls_reason`). |
 | Temperature | Sensor | The water or oven temperature. Unknown while the oven is idle, since it stops updating it. |
 | Time remaining | Sensor | Time left on the timer. |
 | Cook end | Sensor | When the timer will finish. |
 | Cooking | Binary sensor | On from the start of a cook to its end, including preheating and waiting for the food. While the appliance is offline it's off, or unknown if it was cooking when contact was lost. |
-| Problem | Binary sensor | On while the appliance reports an error, or when contact was lost during a cook and has not come back for 10 minutes (with `offline_since` and the reason). An appliance that is only offline, such as one unplugged between cooks, does not turn it on: its Status says Offline. While the appliance is offline it keeps the last error it reported. |
-| Error | Sensor (diagnostic) | The error, such as Low water level or Tipped over. |
+| Problem | Binary sensor | On while the appliance reports an error, or once the appliance has been offline for 10 minutes (with `offline_since`, the reason and what to try). A shorter drop does not turn it on: its Status says Offline. While the appliance is offline it keeps the last error it reported. |
+| Error | Sensor (diagnostic) | The error the appliance reported, such as Low water level or Tipped over, or None. Being offline is not an error: Status says it. |
 | Preheat | Sensor | How far preheating has got, in percent, from the temperature, as the Breville+ app works it out. An oven also ends preheating after 5 minutes, so once Home Assistant has seen it start, its Preheat counts that time too. It never goes back during a preheat. Unknown when the appliance isn't preheating. |
 | Target temperature | Number | The temperature for the next cook, or of the running one. |
-| Cook time | Number | The timer in minutes, for the next cook or the running one. For sous vide, 0 holds the temperature until you stop it. While an oven preheats it's unknown, because the oven only reports its timer once preheating is done. |
+| Cook time | Number | The timer in minutes, for the next cook or the running one. For sous vide, 0 holds the temperature until you stop it (its `zero_minutes` attribute says so). While an oven preheats it's unknown, because the oven only reports its timer once preheating is done. |
+| Preset | Select | Fills in the next cook from a built-in or saved preset that fits the appliance (Target temperature and Cook time, and for the oven its mode and settings). It never starts a cook: Cook does. Shows the preset the settings match, and nothing once one is changed by hand. Not while a cook is running. |
 | Cook | Switch | Turn on to start a cook with these settings, and off to stop it. |
 | Continue | Button | Tells the appliance the food is in, which starts the timer, or that it's out. Available only while the appliance is waiting for this. |
 | Start timer automatically | Switch (configuration) | Starts the timer as soon as the temperature is reached, instead of waiting for **Continue**. On at first for the oven, as in the app. |

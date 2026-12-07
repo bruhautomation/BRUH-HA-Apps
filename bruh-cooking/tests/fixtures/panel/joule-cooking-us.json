@@ -20,11 +20,20 @@
       "max_cook_s": 345600
     },
     "entities": {
+      "preset": {
+        "select": "select.countertop_preset"
+      },
       "cooking": {
         "binary_sensor": "binary_sensor.countertop_cooking"
       },
       "problem": {
         "binary_sensor": "binary_sensor.countertop_problem"
+      },
+      "target_temperature": {
+        "number": "number.countertop_target_temperature"
+      },
+      "cook_time": {
+        "number": "number.countertop_cook_time"
       },
       "continue": {
         "button": "button.countertop_continue"
@@ -34,12 +43,6 @@
       },
       "auto_start_timer": {
         "switch": "switch.countertop_start_timer_automatically"
-      },
-      "target_temperature": {
-        "number": "number.countertop_target_temperature"
-      },
-      "cook_time": {
-        "number": "number.countertop_cook_time"
       },
       "status": {
         "sensor": "sensor.countertop_status"
@@ -113,6 +116,7 @@
         "max": 5760,
         "step": 1,
         "mode": "box",
+        "zero_minutes": "No timer: holds the temperature until the cook is stopped.",
         "unit_of_measurement": "min",
         "device_class": "duration",
         "friendly_name": "Countertop Cook time"
@@ -131,6 +135,32 @@
         "unit_of_measurement": "°F",
         "device_class": "temperature",
         "friendly_name": "Countertop Target temperature"
+      },
+      "last_changed": "2026-10-25T18:00:00+00:00",
+      "last_updated": "2026-10-25T18:00:00+00:00"
+    },
+    "select.countertop_preset": {
+      "entity_id": "select.countertop_preset",
+      "state": "unavailable",
+      "attributes": {
+        "options": [
+          "steak_rare",
+          "steak_medium_rare",
+          "steak_medium",
+          "steak_well_done",
+          "beef_roast",
+          "short_ribs",
+          "pork_chop",
+          "pulled_pork",
+          "chicken_breast",
+          "chicken_thighs",
+          "salmon",
+          "white_fish",
+          "shrimp",
+          "soft_eggs",
+          "vegetables"
+        ],
+        "friendly_name": "Countertop Preset"
       },
       "last_changed": "2026-10-25T18:00:00+00:00",
       "last_updated": "2026-10-25T18:00:00+00:00"
@@ -165,8 +195,7 @@
           "power_loss",
           "stuck_motor",
           "tipped_over",
-          "water_leakage",
-          "offline"
+          "water_leakage"
         ],
         "device_class": "enum",
         "friendly_name": "Countertop Error"

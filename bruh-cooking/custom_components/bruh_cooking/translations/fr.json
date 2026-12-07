@@ -121,7 +121,6 @@
         "name": "Erreur",
         "state": {
           "none": "Aucune",
-          "offline": "Hors ligne",
           "other": "Autre",
           "button_pressed": "Arrêté avec le bouton",
           "low_water_level": "Niveau d'eau bas",
@@ -160,6 +159,39 @@
       }
     },
     "select": {
+      "preset": {
+        "name": "Préréglage",
+        "state": {
+          "steak_rare": "Steak, saignant",
+          "steak_medium_rare": "Steak, mi-saignant",
+          "steak_medium": "Steak, à point",
+          "steak_well_done": "Steak, bien cuit",
+          "beef_roast": "Rôti de bœuf",
+          "short_ribs": "Plat de côtes",
+          "pork_chop": "Côte de porc",
+          "pulled_pork": "Épaule de porc effilochée",
+          "chicken_breast": "Blanc de poulet",
+          "chicken_thighs": "Hauts de cuisse de poulet",
+          "salmon": "Saumon",
+          "white_fish": "Poisson blanc",
+          "shrimp": "Crevettes",
+          "soft_eggs": "Œufs mollets",
+          "vegetables": "Légumes",
+          "frozen_fries": "Frites surgelées",
+          "chicken_wings": "Ailes de poulet",
+          "frozen_pizza": "Pizza surgelée",
+          "fresh_pizza": "Pizza fraîche",
+          "roast_vegetables": "Légumes rôtis",
+          "roast_chicken": "Poulet rôti",
+          "cookies": "Biscuits",
+          "cake": "Gâteau",
+          "leftovers": "Restes",
+          "salmon_fillets": "Filets de saumon",
+          "dried_fruit": "Fruits séchés",
+          "bread_dough": "Pâte à pain",
+          "pot_roast": "Bœuf braisé"
+        }
+      },
       "oven_mode": {
         "name": "Mode",
         "state": {
