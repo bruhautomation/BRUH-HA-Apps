@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.2.14
+
+### Security
+
+- The app's build tooling takes shadcn 4.23.1, which brings cross-spawn 7.1.2 (Dependabot's security update, #849).
+
 ## 0.2.13
 
 ### Changed
