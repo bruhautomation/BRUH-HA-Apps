@@ -18,7 +18,9 @@ What SkinsRestorer stored is the stronger yes, so it is read and said
 (`wearing`): the record's skin, not only that the file moved. A server
 without SkinsRestorer is told so before anything is sent, and any other
 SkinsRestorer command (`sr …`, `skin url …`) is listened for the same way
-(`console`), so its late answer comes back instead of an empty reply (1591).
+(`console`), so its late answer comes back instead of an empty reply (1591),
+through BRUH Sight when it is there, so it is SkinsRestorer's answer and not
+whatever else the console printed in those seconds.
 """
 from __future__ import annotations
 
@@ -240,27 +242,38 @@ def unsure(server_dir: Optional[Path], player: str, wait: float) -> str:
 
 def console(run: Callable[[str], str], cmd: str, log_path: Optional[Path], *,
             wait: float = SKIN_WAIT_S, settle: float = 1.0,
+            server_dir: Optional[Path] = None,
             sleep: Callable[[float], None] = time.sleep,
-            clock: Callable[[], float] = time.monotonic) -> tuple[str, bool]:
-    """Any other SkinsRestorer command's answer: RCON's reply when it has
-    one, otherwise the console lines it wrote, listened for until a line
+            clock: Callable[[], float] = time.monotonic,
+            opener: Optional[Callable[..., Any]] = None) -> tuple[str, bool]:
+    """Any other SkinsRestorer command's answer, listened for until a line
     that is not "please wait" has stood `settle` seconds, or `wait` runs
-    out. (reply, heard): heard False means nothing came in time."""
+    out. (reply, heard): heard False means nothing came in time.
+
+    Through BRUH Sight (Paper with the plugin running) the answer is what
+    SkinsRestorer said to the command's own sender, however late; without
+    it, RCON's reply when it has one, otherwise the console lines written
+    after it, other people's words left out."""
+    extra = {"opener": opener} if opener is not None else {}
+    got = console_reply.sight_command(server_dir, cmd, wait=wait, settle=settle,
+                                      pending=_PENDING, **extra)
+    if got is not None:
+        return "\n".join(got["lines"]), bool(got["lines"])
     start = console_reply.log_end(log_path)
     reply = console_reply.plain(run(cmd) or "").strip()
     if reply or start is None:
         return reply, bool(reply)
     deadline = clock() + wait
-    got: list[str] = []
+    got_lines: list[str] = []
     changed = clock()
     while True:
         lines = console_reply.readable(console_reply.lines_since(Path(log_path), start))
         now = clock()
-        if lines != got:
-            got, changed = lines, now
-        final = got and not _PENDING.search(got[-1])
+        if lines != got_lines:
+            got_lines, changed = lines, now
+        final = got_lines and not _PENDING.search(got_lines[-1])
         if (final and now - changed >= settle) or now >= deadline:
-            return "\n".join(got), bool(got)
+            return "\n".join(got_lines), bool(got_lines)
         sleep(console_reply.STEP_S)
 
 

@@ -452,24 +452,33 @@ def group(actions: list[dict], classes: dict[str, str] | None = None,
     out = _fold_dropouts(out, restarts, live or {})
     for ep in out:
         ep.pop("_last", None)
-    # Problems are marked before folding, so a marked row is never folded.
-    for ep in out:
-        if ep.get("entity_id") and _is_problem(ep, classes.get(ep["entity_id"], "")):
-            ep["problem"] = True
+    # Locks & safety: which rows are a problem, and the routine ones that
+    # fold (#1566). Read off fields every row already has; a row this
+    # cannot read keeps the shape it had before.
+    try:
+        _mark_safety(out, classes)
+    except Exception:  # noqa: BLE001 — the Timeline never fails on this
+        for ep in out:
+            ep.pop("problem", None)
+            ep.pop("_routine", None)
     out = _fold_repeats(out)
     _mark_restarts(out, restarts)
     out.extend(restarts)
-    # In each section, what happened once reads before what a device kept
-    # doing (`_fold_repeats`): a lock opening is read before a sensor that
-    # flipped all afternoon.
-    # A safety problem reads before the routine rows of its section.
+    # In each section, a safety problem reads first, then what happened
+    # once, then what a device kept doing (`_fold_repeats`): a lock opening
+    # is read before a sensor that flipped all afternoon.
     out.sort(key=lambda e: (_ORDER[e["subject"]], not e.get("problem"),
                             e.get("kind") == "repeat",
                             -e["ended"], -e["started"]))
     kinds: dict[str, int] = {}
     for ep in out:
+        ep.pop("_routine", None)
         kinds[ep["subject"]] = kinds.get(ep["subject"], 0) + 1
-        if ep.get("entity_id") and not ep.get("kind"):
+        # A folded Locks & safety row is said in its class's words too
+        # ("reported a problem N times", #1566).
+        if ep.get("entity_id") and (
+                not ep.get("kind")
+                or (ep.get("kind") == "repeat" and ep.get("subject") == "security")):
             ep.update(said_words(ep["entity_id"],
                                  classes.get(ep["entity_id"], ""),
                                  ep.get("name", ""), ep.get("first", ""),
@@ -877,50 +886,64 @@ REPEAT_JOIN_S = 1800.0
 # safety classes are `security`; doors and windows are `openings`), people
 # (each arrival is its own moment) and Home Assistant's own rows.
 REPEAT_NEVER = frozenset({"security", "openings", "people", "system"})
-# ... except a lock's own lock-and-unlock cycles: the same lock going
-# unlocked -> locked six times in an afternoon was six rows (#1566). Only the
-# `lock` domain, only a finished cycle that starts and ends in the same two
-# states, so an alarm, a safety sensor, a jam or a lock still open stays a
-# row of its own.
-REPEAT_LOCKS = "lock"
+
+# ... except the routine rows of Locks & safety (#1566): one lock going
+# unlocked -> locked, or one safety sensor reporting and going back to
+# normal, again and again, was a row each time. Such a row is `_routine`
+# (`_mark_safety`): it went through nothing but its device's two plain
+# states and ended on the normal one. Its repeats fold over the whole
+# window, not only a burst, because "the side door was locked and unlocked
+# several times today" is the sentence a person would say. A row still in the
+# problem state, a jam, an alarm that went off or any other state never
+# folds, and is marked `problem` so it reads apart from the routine.
+LOCK_CYCLE = {"first": frozenset({"unlocked", "unlocking", "open", "opening"}),
+              "last": frozenset({"locked"}),
+              "any": frozenset({"locked", "unlocked", "locking", "unlocking",
+                                "open", "opening"})}
+SENSOR_CYCLE = {"first": frozenset({"on"}), "last": frozenset({"off"}),
+                "any": frozenset({"on", "off"})}
+# The states that make a Locks & safety row a problem: a lock that jammed,
+# an alarm that went off, a siren sounding, a safety sensor still reporting.
+PROBLEM_ANY = {"lock": frozenset({"jammed"}),
+               "alarm_control_panel": frozenset({"triggered"})}
+PROBLEM_LAST = {"siren": frozenset({"on"}), "binary_sensor": frozenset({"on"})}
 
 
-LOCK_PLAIN = {"locked": "locked", "locking": "locked",
-              "unlocked": "unlocked", "unlocking": "unlocked"}
-
-
-def _repeatable(ep: dict) -> bool:
-    if ep.get("subject") not in REPEAT_NEVER:
-        return True
-    if (ep.get("subject") != "security" or ep.get("problem")
-            or domain_of(str(ep.get("entity_id") or "")) != REPEAT_LOCKS):
-        return False
-    # Every state the row went through must be a plain lock state, the first
-    # and last of them the two sides of one cycle: a jam, an unknown or any
-    # other state inside it keeps the row on its own (#1566).
+def _states_seen(ep: dict) -> list[str]:
     seen = [_norm(ep.get("first")), _norm(ep.get("last"))]
-    seen += [_norm(st.get("state")) for st in ep.get("states") or []]
-    if any(x not in LOCK_PLAIN for x in seen):
-        return False
-    return LOCK_PLAIN[seen[0]] != LOCK_PLAIN[seen[1]]
+    for st in ep.get("states") or []:
+        if isinstance(st, dict):
+            seen.append(_norm(st.get("state")))
+    return seen
 
 
-# What a safety row is, read from the entity's domain, its device class and
-# the states it went through (#1566): a smoke, gas, water, tamper or other
-# safety sensor reporting, an alarm that went off, a lock that jammed.
-PROBLEM_STATES = {"alarm_control_panel": {"triggered"}, "lock": {"jammed"},
-                  "siren": {"on"}, "binary_sensor": {"on"}}
-
-
-def _is_problem(ep: dict, device_class: str) -> bool:
-    if ep.get("subject") != "security" or ep.get("kind"):
-        return False
-    domain = domain_of(str(ep.get("entity_id") or ""))
-    if domain == "binary_sensor" and str(device_class or "").lower() not in SAFETY_CLASSES:
-        return False
-    seen = {_norm(st.get("state")) for st in ep.get("states") or []}
-    seen.update({_norm(ep.get("first")), _norm(ep.get("last"))})
-    return bool(seen & PROBLEM_STATES.get(domain, set()))
+def _mark_safety(episodes: list[dict], classes: dict | None) -> None:
+    """Stamp the Locks & safety rows: ``problem`` on one that is a safety
+    problem, ``_routine`` on one whose repeats may fold. Only rows of the
+    `security` section with an entity, never a burst or a restart."""
+    classes = classes if isinstance(classes, dict) else {}
+    for ep in episodes:
+        if ep.get("subject") != "security" or ep.get("kind"):
+            continue
+        entity_id = str(ep.get("entity_id") or "")
+        if not entity_id:
+            continue
+        domain = domain_of(entity_id)
+        seen = _states_seen(ep)
+        if (set(seen) & PROBLEM_ANY.get(domain, frozenset())
+                or _norm(ep.get("last")) in PROBLEM_LAST.get(domain, frozenset())):
+            ep["problem"] = True
+            continue
+        if domain == "lock":
+            cycle = LOCK_CYCLE
+        elif (domain == "binary_sensor"
+              and str(classes.get(entity_id) or "").strip().lower() in SAFETY_CLASSES):
+            cycle = SENSOR_CYCLE
+        else:
+            continue
+        if (seen[0] in cycle["first"] and seen[1] in cycle["last"]
+                and all(x in cycle["any"] for x in seen)):
+            ep["_routine"] = True
 
 
 def _fold_repeats(episodes: list[dict]) -> list[dict]:
@@ -941,11 +964,13 @@ def _fold_repeats(episodes: list[dict]) -> list[dict]:
     groups: dict[tuple, list[dict]] = {}
     for ep in episodes:
         spec = _BY_ID.get(ep.get("subject"), {})
+        routine = ep.get("_routine") is True
         if (ep.get("kind") or ep.get("from_live") or ep.get("open")
-                or not ep.get("entity_id")
-                or not _repeatable(ep)
+                or not ep.get("entity_id") or ep.get("problem")
+                or (ep.get("subject") in REPEAT_NEVER and not routine)
                 or spec.get("reads") == "count"
-                or float(ep.get("duration_s") or 0) >= spec.get("gap_s", 0)):
+                or (not routine
+                    and float(ep.get("duration_s") or 0) >= spec.get("gap_s", 0))):
             continue
         key = (ep["entity_id"], ep.get("first"), ep.get("last"))
         groups.setdefault(key, []).append(ep)
@@ -954,9 +979,11 @@ def _fold_repeats(episodes: list[dict]) -> list[dict]:
     bursts: list[list[dict]] = []
     for rows in groups.values():
         rows.sort(key=lambda e: e["started"])
+        # A routine safety row folds over the whole window (`LOCK_CYCLE`).
+        join = float("inf") if rows[0].get("_routine") else REPEAT_JOIN_S
         run = [rows[0]]
         for ep in rows[1:]:
-            if ep["started"] - run[-1]["ended"] <= REPEAT_JOIN_S:
+            if ep["started"] - run[-1]["ended"] <= join:
                 run.append(ep)
             else:
                 bursts.append(run)
@@ -977,6 +1004,9 @@ def _fold_repeats(episodes: list[dict]) -> list[dict]:
                         if r.get("cause") == cause and r.get("by_name")), "")
         states = sorted((st for r in rows for st in r.get("states") or []),
                         key=lambda st: -float(st.get("ts") or 0))
+        if head.get("_routine"):
+            # Every one of them ended back on the normal state.
+            head["cleared"] = True
         head.update(kind="repeat", times=len(rows),
                     started=rows[0]["started"], ended=rows[-1]["ended"],
                     count=sum(int(r.get("count") or 0) for r in rows),

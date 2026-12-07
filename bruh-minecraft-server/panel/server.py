@@ -374,11 +374,13 @@ async def _rcon_command(command: str) -> str:
 
 
 async def _rcon_answer(command: str, **listen) -> str:
-    """A command typed by a person or a service: RCON's reply, or — when a
+    """A command typed by a person or a service: what was said to it through
+    BRUH Sight (late answers included), else RCON's reply, or — when a
     plugin answered the console instead of the sender — the console lines it
     wrote (scripts/console_reply.py)."""
     return await asyncio.to_thread(
-        console_reply.command, _rcon_sync, command, MC_CONSOLE_LOG, **listen)
+        console_reply.command, _rcon_sync, command, MC_CONSOLE_LOG,
+        server_dir=MC_SERVER_DIR, **listen)
 
 
 def _unescape_java_property(value: str) -> str:

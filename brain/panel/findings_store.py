@@ -77,9 +77,12 @@ from pathlib import Path
 
 import answers
 import atomic_write
+import finding_words
 import house_words
+import importance
 import numfmt
 import personality
+import step_edit
 import textclip
 import triage
 
@@ -198,6 +201,10 @@ MAX_TECHNICAL_CHARS = 200
 # on a row that carries none, `_case_fields`' rule, so a row filed before it
 # existed is the dict it always was.
 MAX_TODO_TEXT = 200
+# A check's button for the edit it offers ("Remove the step"), and the
+# entities an automation's row says it touches (`importance`).
+MAX_FIX_LABEL = 32
+MAX_TOUCHES = 12
 # A case's conversation (Morph's reply line): the person's words and brAIn's
 # answers, newest last. Capped in turns and in each turn's length, because
 # the row is rewritten on every store write and a thread is a few lines on
@@ -1130,6 +1137,23 @@ def shown_words(entry: dict) -> dict:
                 for token in house_words.lint(said):
                     if token not in technical:
                         technical.append(token)
+    # The lint (`finding_words.log_words`): the writers' own log phrases
+    # and a whole quoted alias said in household words, on every row a
+    # check or a model wrote (#1640, #1670); the stored key is untouched.
+    if checked or model:
+        for key in ("text", "claim", "detail"):
+            said = out.get(key, entry.get(key))
+            plain = finding_words.household(said)
+            if plain != said and plain:
+                out[key] = plain
+    # An app's menu path only a model wrote is a guess at a screen nothing
+    # here has read (#1661): said generically.
+    if model:
+        for key in ("detail", "fix"):
+            said = out.get(key, entry.get(key))
+            plain = finding_words.without_menu_paths(said)
+            if plain != said and plain:
+                out[key] = plain
     # One date and clock style on every row whoever wrote it (#1332,
     # #1589): an ISO date in a sentence is said "22 Nov", a clock time in
     # the house's clock. The stored words, the key, are untouched.
@@ -1153,6 +1177,25 @@ def shown(entry: dict) -> dict:
     entry = entry if isinstance(entry, dict) else {}
     out = {**entry, **shown_words(entry)}
     out["fix"] = shown_fix(out)
+    # A card that says brAIn can fix it carries the change it would make
+    # (#1686): with no step left to show, it is not offered as fixable.
+    if not str(out["fix"] or "").strip():
+        if out.get("fixable", True) is not False:
+            out["fixable"] = False
+        # And an open problem never leaves "what to do" blank (#1683): when
+        # nothing is to be done, it says so and which choices there are.
+        if (out.get("status") in ("open", "needs_you", "triaging")
+                and str(out.get("kind") or "problem") == "problem"
+                and out.get("source") not in PLAIN_EXEMPT):
+            cls = importance.class_of(out)
+            if str(out.get("severity") or "") == "critical" \
+                    or cls in ("security", "safety"):
+                out["fix"] = NO_STEP_AT_STAKE.format(
+                    what="the house's safety" if cls == "safety" else
+                    "who can get in" if cls == "security" else
+                    "something urgent")
+            else:
+                out["fix"] = NO_STEP
     return out
 
 
@@ -1214,6 +1257,15 @@ def shown_look(record: dict, entry: dict) -> dict:
     # says nothing the card does not (#448).
     if _names_itself(record["reason"], entry):
         return {**record, "reason": ""}
+    # A conclusion that only says the card again in other words — most of
+    # its words the card's own, and no figure, time or state the card does
+    # not carry — concluded nothing (#1671): decided by overlap, never by
+    # which words it used.
+    if finding_words.paraphrases(
+            record["reason"], entry.get("headline"), entry.get("text"),
+            entry.get("claim"), entry.get("shown_detail"),
+            entry.get("detail")):
+        return {**record, "reason": ""}
     if quotes_other_counts(record["reason"], entry.get("detail")):
         # The check refreshed the row's numbers after the look wrote its
         # reason (`refresh_details`): "49 drops" beside a detail saying 36
@@ -1240,6 +1292,20 @@ def shown_look(record: dict, entry: dict) -> dict:
 _HOUSE_BOOK_OLD_FIX = "Answer it here and the house book will say so."
 _HOUSE_BOOK_FIX = ("Your answer goes into the house book: the plain-language "
                    "guide brAIn writes for anyone looking after this house.")
+
+
+# What an open problem says under "what to do" when no step is left to show:
+# that nothing needs doing, why, and the choices the card offers.
+NO_STEP = ("Nothing needs doing now: brAIn found no step that would change "
+           "it, and it keeps watching. Dismiss it, or ask brAIn to change or "
+           "turn off what causes it.")
+# …and on a critical row, or one about security or safety (`importance`),
+# never "nothing needs doing": what brAIn could not work out, and the two
+# ways forward.
+NO_STEP_AT_STAKE = ("brAIn could not work out a step from what it read, and "
+                    "this is about {what}, so it is not left as nothing to "
+                    "do: ask brAIn in the chat to look into it, or add it to "
+                    "To Do to check it yourself.")
 
 
 # A step that was only a developer's (a path, a tool, an id) and has no To
@@ -1295,6 +1361,10 @@ def shown_fix(entry: dict) -> str:
     if entry.get("source") == "house_book" and fix == _HOUSE_BOOK_OLD_FIX:
         return _HOUSE_BOOK_FIX
     if not check:
+        return fix
+    # A change brAIn can make is not an errand the look answered: it is the
+    # card's one step, and its Fix press says it (#1683, #1686).
+    if entry.get("fixable", True) is not False and entry.get("step_edit"):
         return fix
     look = shown_look(_clean_triage(entry.get("triage")), entry)
     if isinstance(look, dict) and str(look.get("reason") or "").strip():
@@ -1940,6 +2010,20 @@ def _case_fields(entry: dict) -> dict:
     line = clean_todo_line(entry.get("todo_line"))
     if line:
         out["todo_line"] = line
+    # A check's own edit for the step its row is about (`step_edit`), the
+    # words its button says, and what an automation's row touches (read
+    # for its consequence class, `importance`). A check's only: a model's
+    # row offers a change through a plan run, never one it wrote itself.
+    if str(entry.get("source") or "").startswith("check:"):
+        edit = step_edit.clean(entry.get("step_edit"))
+        if edit:
+            out["step_edit"] = edit
+            label = " ".join(str(entry.get("fix_label") or "").split())
+            if label:
+                out["fix_label"] = textclip.clip(label, MAX_FIX_LABEL)
+        touched = clean_items(entry.get("touches"))
+        if touched:
+            out["touches"] = touched[:MAX_TOUCHES]
     return out
 
 
@@ -2042,6 +2126,10 @@ def _shape(entry: dict) -> dict:
     if explained:
         # What a Wrong on this row explains (`server._record_exception`).
         out["explained"] = explained
+    cause = clean_cause(entry.get("cause"))
+    if cause:
+        # Which cause a Wrong on this row is about (`server._record_exception`).
+        out["cause"] = cause
     until = clean_valid_until(entry.get("valid_until"))
     if until:
         out["valid_until"] = until
@@ -2412,6 +2500,17 @@ def clean_explained(value) -> list[float] | None:
     return [low, high]
 
 
+MAX_CAUSE = 255
+
+
+def clean_cause(value) -> str:
+    """A check's ``cause`` (#1664): which cause of its report this row is
+    about (`checks._util.CAUSED_CHECKS`), a key code built, or ""."""
+    if not isinstance(value, str):
+        return ""
+    return " ".join(value.split())[:MAX_CAUSE]
+
+
 def clean_valid_until(value) -> int:
     """A row's ``valid_until`` (epoch seconds), or 0 when it has none."""
     if isinstance(value, bool) or not isinstance(value, (int, float)):
@@ -2493,6 +2592,10 @@ def coerce(obj: dict) -> dict | None:
     explained = clean_explained(obj.get("explained"))
     if explained:
         entry["explained"] = explained
+    cause = (clean_cause(obj.get("cause"))
+             if entry["source"].startswith("check:") else "")
+    if cause:
+        entry["cause"] = cause
     until = (clean_valid_until(obj.get("valid_until"))
              if entry["source"].startswith("check:") else 0)
     if until:
@@ -3161,6 +3264,17 @@ _INTERVAL_RES = (
     re.compile(_NUMBER + r"[\s-]*" + _UNIT + r"[\s-]+(?:service\s+)?interval\b",
                re.I),
 )
+# An interval said as a word ("an annual service", "serviced yearly"), in
+# days, and the time units in days, so an overdue figure in days is
+# measured against an interval in months (#1655).
+_INTERVAL_WORD_RE = re.compile(
+    r"\b(annual(?:ly)?|yearly|every year|once a year|quarterly|monthly|"
+    r"every month|weekly|every week)\b", re.I)
+_INTERVAL_WORD_DAYS = {"annual": 365, "annually": 365, "yearly": 365,
+                       "every year": 365, "once a year": 365,
+                       "quarterly": 91, "monthly": 30, "every month": 30,
+                       "weekly": 7, "every week": 7}
+_DAYS_IN = {"d": 1, "w": 7, "mo": 30}
 _UNIT_KEY = {"mile": "mi", "miles": "mi", "mi": "mi", "km": "km",
              "kilometer": "km", "kilometers": "km", "kilometre": "km",
              "kilometres": "km", "day": "d", "days": "d", "week": "w",
@@ -3171,7 +3285,8 @@ _UNIT_KEY = {"mile": "mi", "miles": "mi", "mi": "mi", "km": "km",
 REMINDER_ASK = "Is the reminder's setting right?"
 REMINDER_FIX = ("If the reminder's interval or its last-done date is wrong, "
                 "correct it where the reminder is set up, and brAIn will "
-                "read the new figure.")
+                "read the new figure. To have brAIn ignore this reminder, "
+                "answer Doesn't apply; it is not reported again.")
 
 
 def _figure(text: str) -> float:
@@ -3327,14 +3442,37 @@ def misread_reminder(row: dict) -> dict | None:
                             interval, whose)
     unit = _UNIT_KEY.get(late.group(2).lower(), "")
     figure = _figure(late.group(1))
+    stated = False
     for pattern in _INTERVAL_RES:
         for m in pattern.finditer(words):
-            if _UNIT_KEY.get(m.group(2).lower(), "") != unit or not unit:
+            said_unit = _UNIT_KEY.get(m.group(2).lower(), "")
+            if not unit or not said_unit:
                 continue
-            asked = _never_reset(row, head, figure, unit, _figure(m.group(1)),
+            interval = _figure(m.group(1))
+            stated = True
+            if said_unit != unit:
+                # Days overdue on an interval in months: one clock, in the
+                # overdue figure's unit. Distances never meet times.
+                if unit not in _DAYS_IN or said_unit not in _DAYS_IN:
+                    continue
+                interval = interval * _DAYS_IN[said_unit] / _DAYS_IN[unit]
+            asked = _never_reset(row, head, figure, unit, interval,
                                  "as stated")
             if asked:
                 return asked
+    if unit in _DAYS_IN:
+        for m in _INTERVAL_WORD_RE.finditer(words):
+            days = _INTERVAL_WORD_DAYS.get(m.group(1).lower())
+            if days:
+                stated = True
+                asked = _never_reset(row, head, figure, unit,
+                                     days / _DAYS_IN[unit], "as stated")
+                if asked:
+                    return asked
+    if stated:
+        # An interval was said, and the figure is within twice it: a real
+        # overdue reminder, not a setting to ask about.
+        return None
     return _never_reset(row, head, figure, unit, None, "") if unit else None
 
 
@@ -3418,7 +3556,11 @@ def _reminders_answered_wrong(items: list[dict] | None = None) -> set[str]:
     on, or a "don't remind me" holding, a row about a reminder's counter
     that stated it overdue (`_answered_reminder`, 1583). Never a safety
     device."""
-    answered = [e for e in _load_settled() if e.get("kind") == "ignored"]
+    # "Doesn't apply" on the reminder question is the household saying to
+    # ignore that reminder (`REMINDER_FIX`), so it holds like a Wrong.
+    answered = [e for e in _load_settled() if e.get("kind") == "ignored"
+                or (e.get("kind") == "not_applicable" and str(
+                    e.get("text") or "").rstrip().endswith(REMINDER_ASK))]
     held = [f for f in items or () if _held_by_answer(f)]
     out = set()
     for e in answered + held:
@@ -3484,6 +3626,7 @@ def add_many(objs: list[dict]) -> list[dict]:
     suppressing = suppressing_keys()
     seen |= suppressing
     answered = answered_items()
+    wrong_causes = _wrong_causes()
     subjects = {k for k in (_folds_by_subject(f) for f in items) if k}
     subjects |= _subjects_answered_wrong()
     # entity -> the live model-written row about it (`CROSS_FOLD_STATUSES`),
@@ -3577,7 +3720,8 @@ def add_many(objs: list[dict]) -> list[dict]:
             # if it were still happening is not filed (#441).
             continue
         if normalize(entry["text"]) in seen and not _names_unanswered(
-                entry, live, answered):
+                entry, live, answered) and not _new_cause(
+                    entry, live, wrong_causes):
             continue
         # A check that reworded its sentence names the words it used to
         # file under (`was`): an answer a person gave to the old wording is
@@ -4833,6 +4977,15 @@ def _remember_settled(shaped: dict, kind: str, when: int = 0,
         recurrence = {"recurred": int(prior.get("recurred") or 0) + 1,
                       "previous_at": int(prior.get("ts") or 0)}
     stamp = when or int(time.time())
+    # Which causes a Wrong under this key was about (#1664): the row's own,
+    # with the earlier answers' — and none at all once any Wrong under it
+    # named no cause, which is an answer about every cause.
+    causes = None
+    cause = clean_cause(shaped.get("cause"))
+    if kind == "ignored" and cause:
+        earlier = prior.get("causes") if _wrong_at(prior) else []
+        if isinstance(earlier, list):
+            causes = sorted({*(clean_cause(c) for c in earlier), cause} - {""})
     # The level a battery was acknowledged at, read off the check's own
     # sentence ("8% as of …"): going further down than that is news
     # (`checks/devices.battery_low`).
@@ -4896,6 +5049,7 @@ def _remember_settled(shaped: dict, kind: str, when: int = 0,
         # (`answered_items`).
         **({"items": clean_items(shaped.get("items"))}
            if clean_items(shaped.get("items")) else {}),
+        **({"causes": causes} if causes else {}),
     })
     # A row that names config entries (`entry:<id>`) keeps one text however
     # many entries it is about, and each answer replaces the entry above:
@@ -4935,9 +5089,19 @@ def answered_checks() -> dict[str, dict[str, dict]]:
         if e.get("kind") == "ignored":
             wrong = max(1, int(e.get("wrong_count") or 1))
         note = str(e.get("note") or "").strip()
+        causes = e.get("causes") if isinstance(e.get("causes"), list) else None
         for subject in dict.fromkeys(s for s in subjects if s):
             row = out.setdefault(subject, {}).setdefault(
                 check, {"wrong": 0, "notes": []})
+            if wrong:
+                # The causes its Wrongs were about (`House._for_cause`):
+                # dropped for good once one named none.
+                if causes and not row.get("uncaused"):
+                    row["causes"] = sorted({*(row.get("causes") or ()),
+                                            *map(str, causes)})
+                elif not causes:
+                    row["uncaused"] = True
+                    row.pop("causes", None)
             row["wrong"] += wrong
             # When it was last answered, for an answer that holds only
             # until the thing changes (`House.answered_since`).
@@ -5069,6 +5233,29 @@ def _names_unanswered(entry: dict, live: set, answered: dict) -> bool:
     if key in live or key not in answered:
         return False
     return bool(set(clean_items(entry.get("items"))) - answered[key])
+
+
+def _wrong_causes() -> dict[str, set[str]]:
+    """``{key: {causes}}`` for the Wrongs that were about named causes only
+    (#1664). Never raises."""
+    try:
+        return {str(e.get("key") or ""): {str(c) for c in e["causes"]}
+                for e in _load_settled()
+                if e.get("kind") == "ignored"
+                and isinstance(e.get("causes"), list) and e["causes"]}
+    except Exception:  # noqa: BLE001
+        return {}
+
+
+def _new_cause(entry: dict, live: set, wrong_causes: dict) -> bool:
+    """A check's row whose text a Wrong settled, about a cause that Wrong
+    was not about (`cause`, #1664): the same automation failing at another
+    device, two rules fighting over another light. News, not the answered
+    report — while no live row holds the text."""
+    key = normalize(entry.get("text") or "")
+    cause = clean_cause(entry.get("cause"))
+    return bool(cause and key not in live and key in wrong_causes
+                and cause not in wrong_causes[key])
 
 
 def suppressing_keys(now: float | None = None) -> set[str]:
@@ -5690,6 +5877,10 @@ def refresh_details(objs: list[dict]) -> int:
         if entry.get("explained") and cur.get("explained") != entry["explained"]:
             cur["explained"] = entry["explained"]
             changed += 1
+        # And so is the cause a Wrong would be about.
+        if entry.get("cause") and cur.get("cause") != entry["cause"]:
+            cur["cause"] = entry["cause"]
+            changed += 1
         # And a forecast's warning lasts as long as its forecast says now.
         if entry.get("valid_until") and \
                 cur.get("valid_until") != entry["valid_until"]:
@@ -5732,9 +5923,25 @@ def refresh_details(objs: list[dict]) -> int:
         # (`checks.network.todo_words`): a chore filed from this row names
         # what is still quiet, not what was quiet when it was first filed.
         if not cur.get("fix_by") and str(cur.get("source") or "").startswith("check:"):
-            for key in ("todo_text", "todo_line", "headline", "shown_detail"):
+            for key in ("todo_text", "todo_line", "headline", "shown_detail",
+                        "touches"):
                 if entry.get(key) and cur.get(key) != entry[key]:
                     cur[key] = entry[key]
+                    changed += 1
+            # And whether brAIn can make the change, with the edit and its
+            # button: a rule that now knows the edit (or no longer does)
+            # says so on the rows it already filed (#1686). Never under a
+            # plan somebody is looking at.
+            if not cur.get("plan"):
+                for key in ("step_edit", "fix_label"):
+                    if entry.get(key) and cur.get(key) != entry[key]:
+                        cur[key] = entry[key]
+                        changed += 1
+                    elif not entry.get(key) and cur.get(key):
+                        cur.pop(key, None)
+                        changed += 1
+                if bool(cur.get("fixable", True)) != bool(entry["fixable"]):
+                    cur["fixable"] = entry["fixable"]
                     changed += 1
     if changed:
         _write(items)
@@ -5760,6 +5967,14 @@ def _named_words(detail) -> set[str]:
     return {w[:-1] if len(w) > 3 and w.endswith("s") else w for w in words}
 
 
+# The owner's own words a check's row quotes at the end of its detail
+# (`checks._cite_owner`, #1675): brAIn's citation, not something the check
+# found, so it never makes a re-report "name something new".
+_OWNER_CITE_RE = re.compile(
+    r"\s*(?:You told brAIn|You said this sensor may be broken|"
+    r"You said this is no longer in use)(?:: “[^”]*”|\.)\s*$")
+
+
 def names_moved(old, new) -> bool:
     """Whether a check's re-report names different things, not merely a
     different count or time.
@@ -5769,7 +5984,8 @@ def names_moved(old, new) -> bool:
     becoming "since 4 Sep" is the same report. A check's detail is written
     by code, so its words are stable and only what it names moves them.
     """
-    return _named_words(old) != _named_words(new)
+    return (_named_words(_OWNER_CITE_RE.sub("", str(old or "")))
+            != _named_words(_OWNER_CITE_RE.sub("", str(new or ""))))
 
 
 def _verdict_outdated(entry: dict, now: float | None = None) -> None:

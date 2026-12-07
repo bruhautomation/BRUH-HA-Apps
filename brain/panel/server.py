@@ -122,6 +122,7 @@ import contextlib
 import contextvars
 import fcntl
 import functools
+import gzip
 import hashlib
 import base64
 import json
@@ -231,6 +232,7 @@ import music_assistant
 import mute_offer
 import self_care
 import house_words
+import importance
 import plain_words
 import notify_learn
 import notify_router
@@ -263,6 +265,7 @@ import shadow_findings
 import signals
 import synthesis
 import terminal_proxy
+import step_edit
 import textclip
 import thermal
 import timed_actions
@@ -271,6 +274,7 @@ import triage
 import trials
 import undo_store
 import unfix
+import usage_pressure
 import usage_store
 import user_categories
 import voice_mic
@@ -1789,10 +1793,15 @@ def _findings_notify_target() -> tuple[str, str]:
                                      "")).strip().lower()
     if severity not in findings_store.SEVERITIES:
         severity = notify_router.DEFAULT_MIN_SEVERITY
-    # What somebody pressed on ⚙ › Notifications is the newest word on how
-    # much should ring a phone, so it is read before the option (#1598).
-    chosen = str(settings_store.load().get("notify_level") or "")
-    if chosen in findings_store.SEVERITIES:
+    # A level pressed on ⚙ › Notifications (#1598) is the newest word on
+    # what may ring a phone, so it is read over the option. Unset — every
+    # install that never pressed one — the option decides, as before; a
+    # settings file that cannot be read changes nothing.
+    try:
+        chosen = settings_store.load().get("notify_level")
+    except Exception:  # noqa: BLE001 — the floor never fails on this
+        chosen = ""
+    if isinstance(chosen, str) and chosen in findings_store.SEVERITIES:
         severity = chosen
     return service, severity
 
@@ -2465,9 +2474,16 @@ async def _weekly_state(now: float) -> dict:
     # could spend a run saying so. The brief has always read "live".
     rows = await asyncio.to_thread(findings_store.list_all, "live")
     settled = await asyncio.to_thread(findings_store.settled_listing)
-    return weekly.gather(rows, settled, power, since, now=now,
-                         humidity=list(_HUMIDITY_WEEK),
-                         where=_energy_where(power.get("devices") or {}))
+    tz, _name = baselines.house_timezone()
+    tally = await asyncio.to_thread(usage_pressure.week, since, now, tz=tz)
+    state = weekly.gather(
+        rows, settled, power, since, now=now,
+        humidity=list(_HUMIDITY_WEEK),
+        where=_energy_where(power.get("devices") or {}),
+        limit=usage_pressure.report_lines(
+            tally, await asyncio.to_thread(settings_store.load)))
+    state["limit_tally"] = tally
+    return state
 
 
 def _energy_where(devices: dict) -> dict:
@@ -2567,6 +2583,8 @@ async def _send_weekly(now: float, *, pressed: bool = False) -> str:
         "findings": state.get("findings") or {},
         "learned": lore,
         "since": state.get("since"),
+        "limit": {k: (state.get("limit_tally") or {}).get(k)
+                  for k in ("runs", "refused", "days")},
     }
     # Same two blocks the brief gets, and for the same reason: the
     # numbers above are what happened this week, and these are what this
@@ -2601,7 +2619,7 @@ async def _send_weekly(now: float, *, pressed: bool = False) -> str:
         return ""
 
     body = weekly.tidy(result.get("text") or result.get("raw") or "")
-    if not body:
+    if not body or not notify_router.compose_weekly(body)[1].strip():
         WEEKLY_STATE["last_error"] = "the reply was too short to send"
         log.warning("weekly report: %s", WEEKLY_STATE["last_error"])
         return ""
@@ -4182,6 +4200,13 @@ async def _one_intent(req: dict, now: float) -> dict | None:
         builder, sentence, answer, int(now * 1000), protected)
     if obj.get("refused"):
         return await asyncio.to_thread(intents.note, obj, now)
+    # A draft that sends an integration's own action to something that
+    # integration does not control could never work (#1681): refused here,
+    # with the reason, before it is a card anybody can accept.
+    wrong = await _wrong_integration(obj.get("config"))
+    if wrong:
+        return await asyncio.to_thread(intents.note, {
+            **obj, "refused": f"brAIn will not offer this: {wrong}."}, now)
     # Who said it rides with what was said, so the automation's own
     # description can quote a person as a person and a card as a card
     # (`automation_writer.description_for`). Never part of the config, so
@@ -5987,6 +6012,27 @@ def _voice_choice_pass() -> int:
         return 0
 
 
+def _disagreement_pass() -> int:
+    """A line of brAIn's instruction overrides or its persona that disagrees
+    with what the household chose (its name, its voice, a house rule's cap):
+    ONE finding naming each file and line (`self_care.disagreement_row`),
+    with the typed edit where there is one. Held while a question about
+    brAIn's own files is already open, so the same line is never asked
+    twice. Never raises; how many were filed."""
+    try:
+        if any(r.get("source") == self_care.SOURCE and r.get("status") in (
+                "open", "held", "triaging", "needs_you")
+               for r in findings_store.list_all()):
+            return 0
+        row = self_care.disagreement_row(self_care.disagreements(
+            house_rules.load().get("rules") or []))
+        return 1 if row and findings_store.add_case(row) else 0
+    except Exception as exc:  # noqa: BLE001
+        log.debug("could not compare brAIn's files with the house's "
+                  "choices: %s", exc)
+        return 0
+
+
 def _voice_mismatch_closed() -> int:
     """Close the rows about brAIn's voice once nothing disagrees with the
     stored one: the voice is stored and no line of brAIn's own files names
@@ -6944,7 +6990,9 @@ async def _generate(insight_id: str) -> None:
             if created:
                 # With the run that learned it, so "See the run" on the
                 # Knowledge tab opens the card's own conversation.
-                await _submit_memory(fact, run_id=run_id or "")
+                # A card run's own discovery: Knowledge keeps it with what
+                # brAIn keeps by itself, not with what it was taught (#1565).
+                await _submit_memory(fact, run_id=run_id or "", record=True)
                 learned_now += 1
         # What the next run will be compared against. Taken AFTER the run
         # rather than before it: the question the gate asks is "has
@@ -7185,8 +7233,16 @@ async def _run_plan(job_id: str) -> None:
     try:
         # the route already claimed it on disk — this is the in-memory half
         _set_job(job_id, state="planning", error="")
-        memory = await asyncio.to_thread(_read_shared_memory)
         change = str(job.get("change") or "").strip()
+        # A check that worked out the one edit (`step_edit`, #1686): the
+        # plan is that edit, built without a model, unless the person
+        # rewrote what the box said.
+        maps = (await _step_maps() or {}) if finding.get("step_edit") else None
+        plan = await asyncio.to_thread(_step_edit_plan, finding, change, maps)
+        if plan is not None:
+            await _store_plan(job_id, ts, plan)
+            return
+        memory = await asyncio.to_thread(_read_shared_memory)
         prompt = fixer.build_plan_prompt(
             finding, memory=memory,
             protected=automation_writer.protected_patterns(),
@@ -7200,27 +7256,7 @@ async def _run_plan(job_id: str) -> None:
             raise RuntimeError(result["error"] or "the plan run failed")
 
         plan = fixer.parse_plan(result["text"], result.get("data"))
-        # The floors asked at the plan, and an edit's diff and replay.
-        plan = await _typed_plan_extras(plan)
-        row = await asyncio.to_thread(findings_store.set_plan, ts, plan)
-        if row is None:
-            # The finding was settled, or somebody pressed Cancel, while
-            # the run was out. `record_triage`'s rule: a verdict arriving
-            # late about a row that has moved on must not drag it back.
-            _set_job(job_id, state="done", error="")
-            log.info("plan for finding %s arrived after the row moved on", ts)
-            return
-        _set_job(job_id, state="done", error="")
-        log.info("finding %s planned: %s", ts,
-                 f"{len(plan['steps'])} step(s)" if plan["can_fix"]
-                 else "brAIn would not make this change itself")
-        # YOLO mode: nobody presses Apply, the plan is carried out at once.
-        if yolo_mode() and plan.get("can_fix"):
-            why = await _start_apply(row)
-            if why:
-                log.info("YOLO mode could not apply finding %s: %s", ts, why)
-            else:
-                log.info("YOLO mode is applying finding %s's plan", ts)
+        await _store_plan(job_id, ts, plan)
     except Exception as exc:  # noqa: BLE001 — job errors surface in the UI
         # No journal line here: `engine._run_cli` already records every `-p`
         # run whatever happened to it, and a second one would count this
@@ -7238,6 +7274,61 @@ async def _run_plan(job_id: str) -> None:
             log.warning("could not put finding %s back to open: %s",
                         ts, store_exc)
         _set_job(job_id, state="error", error=str(exc)[:500])
+
+
+# The house's services as the last checks pass read them (`step_edit`).
+LAST_SERVICES: list[str] = []
+
+
+def _step_edit_plan(finding: dict, change: str,
+                    maps: dict | None = None) -> dict | None:
+    """The plan for a check's own edit (`step_edit.plan`), or None: when
+    the row carries none, the person wrote a different change, or the
+    automation no longer holds the step (then a model plans as before)."""
+    edit = finding.get("step_edit")
+    if not edit:
+        return None
+    said = str(finding.get("fix") or "")
+    if change and " ".join(change.split()) != " ".join(said.split()):
+        return None
+    try:
+        configs = checks.snapshot.load_configs()
+    except Exception as exc:  # noqa: BLE001 — a model plans instead
+        log.debug("could not read the automations for a step edit: %s", exc)
+        return None
+    cfg = next((c for c in configs.get("automations") or []
+                if isinstance(c, dict)
+                and str(c.get("id")) == str(edit.get("id"))), None)
+    # The services Home Assistant has now (the last checks pass): a step
+    # removed for calling a missing action is removed only while it is.
+    return step_edit.plan(edit, cfg, said, LAST_SERVICES,
+                          maps) if cfg else None
+
+
+async def _store_plan(job_id: str, ts: int, plan: dict) -> None:
+    """A parsed plan onto its row: the floors asked, an edit's diff and
+    replay added, the job finished, and YOLO's apply when that is on."""
+    # The floors asked at the plan, and an edit's diff and replay.
+    plan = await _typed_plan_extras(plan)
+    row = await asyncio.to_thread(findings_store.set_plan, ts, plan)
+    if row is None:
+        # The finding was settled, or somebody pressed Cancel, while
+        # the run was out. `record_triage`'s rule: a verdict arriving
+        # late about a row that has moved on must not drag it back.
+        _set_job(job_id, state="done", error="")
+        log.info("plan for finding %s arrived after the row moved on", ts)
+        return
+    _set_job(job_id, state="done", error="")
+    log.info("finding %s planned: %s", ts,
+             f"{len(plan['steps'])} step(s)" if plan["can_fix"]
+             else "brAIn would not make this change itself")
+    # YOLO mode: nobody presses Apply, the plan is carried out at once.
+    if yolo_mode() and plan.get("can_fix"):
+        why = await _start_apply(row)
+        if why:
+            log.info("YOLO mode could not apply finding %s: %s", ts, why)
+        else:
+            log.info("YOLO mode is applying finding %s's plan", ts)
 
 
 def _close_fix_window(ts: int, started: float, ended: float) -> None:
@@ -7339,7 +7430,7 @@ async def _run_fix(job_id: str) -> None:
                 f"brAIn fixed this on {time.strftime('%Y-%m-%d')}: "
                 f"{finding['text']} — {'; '.join(parsed['changed'])}",
                 source="fix", subject=subjects[0] if subjects else "",
-                subjects=subjects[1:],
+                subjects=subjects[1:], record=True,
                 run_id=capture.run_id_from(result.get("meta") or {}))
         # Anything it noticed on the way in becomes its own finding rather
         # than an edit it was not asked to make — and goes through triage
@@ -7558,6 +7649,8 @@ async def _typed_plan_extras(plan: dict) -> dict:
         shown = await asyncio.to_thread(typed_fix.edit_preview, op)
         if shown.get("error"):
             return _refuse_plan(plan, shown["error"])
+        # What Apply checks the entry against (`typed_fix.stale_edit`).
+        op["before_hash"] = shown["before_hash"]
         entry: dict = {"diff": shown["diff"]}
         try:
             import aiohttp  # noqa: PLC0415
@@ -7720,7 +7813,7 @@ async def _run_typed_fix(job_id: str, finding: dict) -> None:
                     f"brAIn fixed this on {time.strftime('%Y-%m-%d')}: "
                     f"{finding.get('text')} — {'; '.join(changed)}",
                     source="fix", subject=subjects[0] if subjects else "",
-                    subjects=subjects[1:],
+                    subjects=subjects[1:], record=True,
                     run_id=capture.run_id_from(run_meta))
         if also:
             findings_store.add_many(triage.gate(
@@ -7750,8 +7843,34 @@ def _also_found_rows(extras, finding: dict) -> list[dict]:
             < FACTS_REGISTRY_FRESH_S):
         known = _FACTS_CTX["entities"]
     title = f"Noticed while fixing “{textclip.clip(finding.get('text') or '', 60)}”"
-    return [{"text": extra, "source": "fix", "source_title": title}
+    rows = [{"text": extra, "source": "fix", "source_title": title}
             for extra in fixer.house_problems(extras, known)]
+    # What the household already settled or said about the thing a note is
+    # about (#1665): a device finished with, broken or not watched is not
+    # raised again by a fix's aside, and anything else they said about it
+    # is quoted on the row.
+    try:
+        settled, _names = _settled_devices()
+    except Exception as exc:  # noqa: BLE001 — unread settles nothing
+        log.debug("could not read the settled devices for a fix: %s", exc)
+        settled = {}
+    out = []
+    for row in rows:
+        # The entities the note names by id, as the registry knows them.
+        named = [e for e in dict.fromkeys(_ENTITY_ID_RE.findall(
+            str(row.get("text") or ""))) if e in _NAMES]
+        gone = next((e for e in named if e in settled), "")
+        if gone:
+            decision_trail.note(
+                "exception", gone, settled[gone], check="fix",
+                text=str(row.get("text") or ""))
+            continue
+        out.append(_cite_corrections(row, named))
+    return out
+
+
+# An entity id written out in a sentence.
+_ENTITY_ID_RE = re.compile(r"(?<![\w.])[a-z_]+\.[a-z0-9_]+(?![\w.])")
 
 
 # -- restoring what a fix's service calls changed (a press, never a timer) --
@@ -8765,26 +8884,41 @@ def _milestone_job_id(mile_id: str) -> str:
     return f"milestone-{mile_id}"
 
 
-async def _offer_milestones(now: float) -> int:
+async def _offer_milestones(now: float, states: dict | None = None) -> int:
     """Queue a card for every milestone that has just become true.
 
     Runs in the checks pass, after the nightly build has had its chance
     to write the stores — the same place every other producer is called,
     because "what has become knowable" is a question about the same
-    snapshot the checks just read.
+    snapshot the checks just read. `states` are that pass's, which is
+    where the garden's season is read (`garden_facts.season_end`).
     """
-    # A milestone card is a Claude run, so it answers to the same three
-    # gates scheduled generation does. Checked BEFORE the table is
-    # evaluated, and nothing is settled by a pass that could not run: a
-    # milestone is armed until a card exists, so a paused house simply
-    # gets the card on the pass after it is unpaused.
-    if _resident_gate(settings_store.load()):
-        return 0
     snapshot = await _house_snapshot(now)
     payloads = await asyncio.to_thread(_milestone_payloads)
+    payloads["garden"] = garden_facts.season_end(states or {}, now) or {}
     due = await asyncio.to_thread(milestones.due, snapshot, payloads, now)
     queued = 0
-    for entry in due:
+    # A card built from its own figures (the garden's season) is no run,
+    # so it answers to none of a run's gates: written and settled here.
+    for entry in [e for e in due if e.get("card")]:
+        try:
+            await asyncio.to_thread(
+                milestones.save_card, entry["id"], entry["card"],
+                entry["mark"], entry["made_because"], now)
+            queued += 1
+            log.info("milestone: wrote the %s card (%s)",
+                     entry["id"], entry["made_because"])
+        except Exception as exc:  # noqa: BLE001 — one card, not the pass
+            log.warning("milestone %s could not be written: %s",
+                        entry["id"], exc)
+    # Every other milestone card is a Claude run, so it answers to the
+    # same three gates scheduled generation does, and nothing is settled
+    # by a pass that could not run: a milestone is armed until a card
+    # exists, so a paused house simply gets the card on the pass after it
+    # is unpaused.
+    if _resident_gate(settings_store.load()):
+        return queued
+    for entry in [e for e in due if not e.get("card")]:
         if _enqueue(_milestone_job_id(entry["id"]), kind="milestone",
                     milestone=entry["id"], prompt=entry["prompt"],
                     mark=entry["mark"], because=entry["made_because"],
@@ -8838,7 +8972,7 @@ async def _run_milestone(job_id: str) -> None:
                 knowledge_store.add_fact, fact, "insights",
                 f"milestone:{mile_id}")
             if created:
-                await _submit_memory(fact, run_id=run_id or "")
+                await _submit_memory(fact, run_id=run_id or "", record=True)
         _set_job(job_id, state="done", error="")
         log.info("milestone card written: %s (%s)", mile_id, card["title"])
     except Exception as exc:  # noqa: BLE001 — job errors surface in the UI
@@ -9413,11 +9547,65 @@ def _journal_rate_listener(row: dict) -> None:
         RATE_LIMIT_STATE.update(
             streak=streak, until=until, tier=tier,
             detail=str(row.get("error") or "")[:160])
+        _publish_rate_pause()
     elif row.get("ok"):
         refused = str(RATE_LIMIT_STATE.get("tier") or "")
         if refused and tier and tier != refused:
             return
+        was = float(RATE_LIMIT_STATE.get("until") or 0)
         RATE_LIMIT_STATE.update(streak=0, until=0.0, detail="", tier="")
+        if was:
+            _publish_rate_pause()
+
+
+def _publish_rate_pause() -> None:
+    """The pause, where a run started outside this process can read it
+    (`usage_store.PAUSE_FILE`): the automation listener holds every task
+    nobody is waiting on to it. Never raises."""
+    until = float(RATE_LIMIT_STATE.get("until") or 0)
+    try:
+        said = _house_clock(until) if until else ""
+    except Exception:  # noqa: BLE001 — the time unformatted, not no pause
+        said = ""
+    usage_store.write_pause(until, said)
+
+
+def _journal_limit_listener(row: dict) -> None:
+    """Every Claude run onto its house day, and a refused one with what did
+    not run, for the weekly report's line about the usage limit
+    (`usage_pressure`). Never raises."""
+    if not isinstance(row, dict) or not journal.is_claude_run(row):
+        return
+    try:
+        refused = journal.outcome_of(row) == "rate_limited"
+        missed = _run_words(str(row.get("source") or "")) if refused else ""
+        tz, _name = baselines.house_timezone()
+        usage_pressure.note_run(float(row.get("ts") or time.time()),
+                                refused, missed, tz=tz)
+    except Exception as exc:  # noqa: BLE001 — a tally never fails a run
+        log.debug("could not count the run: %s", exc)
+
+
+def _run_words(source: str) -> str:
+    """A run's source as a person knows it: a card by its title, anything
+    else by the name the usage breakdown spends it under."""
+    try:
+        cat = resolve_category(source)
+    except Exception:  # noqa: BLE001
+        cat = None
+    if isinstance(cat, dict) and cat.get("title"):
+        return f"the {cat['title']} card"
+    label = usage_store.SPEND_GROUPS.get(usage_store.spend_group(source), "")
+    return label.lower() if label else ""
+
+
+def _restore_rate_pause() -> None:
+    """A pause the previous process published, back after a restart. It was
+    in memory only, so a restart inside a refused window opened the gate
+    and the next unattended run met the refusal again."""
+    held = usage_store.pause_state()
+    if held and not float(RATE_LIMIT_STATE.get("until") or 0):
+        RATE_LIMIT_STATE.update(until=held["until"], streak=1)
 
 
 def _rate_limited_now(now: float | None = None) -> float:
@@ -9454,7 +9642,7 @@ def _book_shell_usage(row: dict) -> None:
 # What an in-process row meets on `journal.record`, less the nudge the
 # command line already sent from the process that ran the model.
 _SHELL_HANDLERS = (_book_shell_usage, _journal_report_listener,
-                   _journal_rate_listener)
+                   _journal_rate_listener, _journal_limit_listener)
 
 
 # Why the scheduler last held a card back, per category id. In memory
@@ -9980,7 +10168,7 @@ async def h_index(request: web.Request) -> web.Response:
     # after style.css. `?nohouse=1` is the safe mode and skips both.
     html = await asyncio.to_thread(house_ui.render, html,
                                    house_ui.wants_off(request.query))
-    return web.Response(text=html, content_type="text/html")
+    return await _text_response(request, "index.html", html, "text/html", {})
 
 
 async def h_house_file(request: web.Request) -> web.Response:
@@ -10022,12 +10210,73 @@ async def h_house_outcome(request: web.Request) -> web.Response:
     return web.json_response(out)
 
 
+# The panel's own files, gzipped for a client that accepts it (#1684): about
+# app.js, style.css and the page, whole, on every cold load, which a
+# phone over remote access pulled uncompressed. Compressed once per version of the
+# file (the cache below is keyed on the text itself, so an edit is a new
+# entry) and off the loop; stdlib only. A client that does not say gzip
+# gets the bytes as they are, and every answer says `Vary: Accept-Encoding`
+# so nothing in between hands one client's answer to the other.
+GZIP_MIN_BYTES = 1024
+GZIP_LEVEL = 6
+_GZIP_CACHE: dict[str, tuple[str, bytes]] = {}
+
+
+def _accepts_gzip(request: web.Request) -> bool:
+    """Whether the request's Accept-Encoding takes gzip (a ``q=0`` refuses
+    it). Never raises."""
+    try:
+        header = str(request.headers.get("Accept-Encoding") or "")
+        for part in header.split(","):
+            token, _sep, params = part.strip().partition(";")
+            if token.strip().lower() not in ("gzip", "*"):
+                continue
+            q = params.strip().lower()
+            if q.startswith("q="):
+                try:
+                    return float(q[2:]) > 0
+                except ValueError:
+                    return False
+            return True
+    except Exception:  # noqa: BLE001 — unreadable is "send it plain"
+        return False
+    return False
+
+
+def _gzipped(key: str, text: str) -> bytes:
+    """``text`` gzipped, from memory when this exact text was compressed
+    last time under ``key``."""
+    digest = hashlib.sha1(text.encode("utf-8", "surrogatepass")).hexdigest()
+    cached = _GZIP_CACHE.get(key)
+    if cached is not None and cached[0] == digest:
+        return cached[1]
+    body = gzip.compress(text.encode("utf-8"), compresslevel=GZIP_LEVEL, mtime=0)
+    _GZIP_CACHE[key] = (digest, body)
+    return body
+
+
+async def _text_response(request: web.Request, key: str, text: str,
+                         ctype: str, headers: dict) -> web.Response:
+    """A text answer, gzipped when the client takes it. A compression that
+    fails sends the text plain."""
+    headers = {**headers, "Vary": "Accept-Encoding"}
+    if len(text) >= GZIP_MIN_BYTES and _accepts_gzip(request):
+        try:
+            body = await asyncio.to_thread(_gzipped, key, text)
+        except Exception as exc:  # noqa: BLE001 — plain is still an answer
+            log.debug("could not gzip %s: %s", key, exc)
+        else:
+            return web.Response(body=body, content_type=ctype, charset="utf-8",
+                                headers={**headers, "Content-Encoding": "gzip"})
+    return web.Response(text=text, content_type=ctype, headers=headers)
+
+
 def _static(name: str, ctype: str):
     async def handler(request: web.Request) -> web.Response:
-        return web.Response(
-            text=await asyncio.to_thread(_read_static, name), content_type=ctype,
-            headers={"Cache-Control": "public, max-age=86400"},
-        )
+        text = await asyncio.to_thread(_read_static, name)
+        return await _text_response(
+            request, name, text, ctype,
+            {"Cache-Control": "public, max-age=86400"})
     return handler
 
 
@@ -10547,8 +10796,88 @@ async def h_changelog(request: web.Request) -> web.Response:
     })
 
 
+# What `/api/status` reads off disk (`_status_payload`), held in memory and
+# read again behind the answer (#1684). On a large house the read is slow,
+# and every viewer polls it: a first paint waited on it and so did every
+# poll. A copy younger than `STATUS_FRESH_S` is the answer; an
+# older one up to `STATUS_STALE_MAX_S` is the answer too while a fresh one
+# is read behind it, one read at a time; past that, or after anything
+# somebody did (`status_fresh_middleware` marks every request that is not a
+# read), the answer waits for a fresh read, so a press is never answered
+# with what was true before it. `?fresh=1` asks for that too. The parts of
+# the answer that live in memory (the sign-in check, the jobs, the queue)
+# are read per request as before.
+STATUS_FRESH_S = 3.0
+STATUS_STALE_MAX_S = 600.0
+_STATUS_CACHE: dict = {"at": 0.0, "value": None, "gen": 0, "held_gen": -1,
+                       "task": None, "task_gen": -1}
+
+
+def _status_invalidate() -> None:
+    """Something changed: the next status answer waits for a fresh read."""
+    _STATUS_CACHE["gen"] = int(_STATUS_CACHE.get("gen") or 0) + 1
+
+
+async def _status_compute(gen: int):
+    try:
+        value = await asyncio.to_thread(_status_payload)
+    except Exception as exc:
+        # A read that failed ends the copy: the next request waits for a
+        # fresh read and meets the error itself, as before the cache,
+        # rather than being handed a picture that may be ten minutes old.
+        # Said once per run of failures, not once per poll.
+        _STATUS_CACHE.update(value=None, held_gen=-1)
+        if not _STATUS_CACHE.get("failing"):
+            _STATUS_CACHE["failing"] = True
+            log.warning("the status read failed: %s", textclip.said(exc))
+        raise
+    if _STATUS_CACHE.pop("failing", False):
+        log.info("the status read works again")
+    if gen == _STATUS_CACHE["gen"]:
+        _STATUS_CACHE.update(at=time.monotonic(), value=value, held_gen=gen)
+    return value
+
+
+def _status_task() -> asyncio.Future:
+    """The read in flight for the current generation, started if none is."""
+    gen = int(_STATUS_CACHE.get("gen") or 0)
+    task = _STATUS_CACHE.get("task")
+    if task is None or task.done() or _STATUS_CACHE.get("task_gen") != gen:
+        task = asyncio.ensure_future(_status_compute(gen))
+        # A read behind the answer that fails is logged, never left as an
+        # unretrieved exception; the next poll reads again.
+        # (`_status_compute` has already said it.)
+        task.add_done_callback(lambda t: t.cancelled() or t.exception())
+        _STATUS_CACHE.update(task=task, task_gen=gen)
+    return task
+
+
+async def _status_read(fresh: bool = False):
+    """``(auth, read)`` for `/api/status`, from memory when it can be."""
+    value = _STATUS_CACHE.get("value")
+    held = value is not None and _STATUS_CACHE.get("held_gen") == _STATUS_CACHE["gen"]
+    age = time.monotonic() - float(_STATUS_CACHE.get("at") or 0)
+    if not fresh and held and age < STATUS_FRESH_S:
+        return value
+    if not fresh and held and age < STATUS_STALE_MAX_S:
+        _status_task()
+        return value
+    return await asyncio.shield(_status_task())
+
+
+@web.middleware
+async def status_fresh_middleware(request: web.Request, handler):
+    """Anything that is not a read may change what `/api/status` says, so
+    the next answer waits for a fresh read (`_status_read`)."""
+    try:
+        return await handler(request)
+    finally:
+        if request.method not in ("GET", "HEAD", "OPTIONS"):
+            _status_invalidate()
+
+
 async def h_status(request: web.Request) -> web.Response:
-    auth, read = await asyncio.to_thread(_status_payload)
+    auth, read = await _status_read("fresh" in request.query)
     # Re-earn a verdict that has gone stale. Lazy on purpose — see
     # AUTH_RECHECK_S: this is the one path a person looking at the panel
     # already drives, so the cost lands where somebody is asking and
@@ -11230,7 +11559,8 @@ async def h_insight_refine(request: web.Request) -> web.Response:
         fact = (f'Homeowner feedback on the "{card["title"]}" insight card: '
                 f'{entry["text"]}')
         knowledge_store.add_fact(fact, source="feedback", category=card_id)
-        await _submit_memory(fact)
+        # The record of a press on a card, not a fact about the house.
+        await _submit_memory(fact, record=True)
     _enqueue(card_id, question=question, refine=note)
     return web.json_response({
         "queued": [card_id], "remembered": remember,
@@ -11807,7 +12137,8 @@ async def h_feedback_add(request: web.Request) -> web.Response:
     # feedback is durable knowledge about this home's preferences — remember it
     fact = f'Homeowner feedback on the "{cat["title"]}" insight card: {entry["text"]}'
     knowledge_store.add_fact(fact, source="feedback", category=cat_id)
-    await _submit_memory(fact)
+    # The record of a press on a card, not a fact about the house.
+    await _submit_memory(fact, record=True)
     return web.json_response(
         {"added": entry, "feedback": feedback_store.list_feedback(cat_id)})
 
@@ -14309,6 +14640,7 @@ def _note_registry(snapshot: dict) -> None:
     # is known by its domain whatever that is called (`house_words.ids`).
     if snapshot.get("services"):
         house_words.note_services(snapshot.get("services"))
+        LAST_SERVICES[:] = sorted(str(x) for x in snapshot.get("services") or ())
     try:
         states = snapshot.get("states") or {}
         if isinstance(states, dict) and states:
@@ -14753,7 +15085,13 @@ def _settled_devices() -> tuple[dict[str, str], dict[str, list[str]]]:
     an alarm or a protected entity is named whatever was said. The names
     are the entity's and its device's, as the last checks pass read them,
     less any that is also a room's."""
-    said: dict[str, str] = dict(corrections.known_faulty())
+    said: dict[str, str] = {
+        eid: reason for eid, reason in corrections.known_faulty().items()
+        # A typed answer never sets aside a thing that keeps food, water or
+        # the home safe (`corrections.food_floor`, #1656 review).
+        if not (corrections.is_typed_reason(reason) and corrections.food_floor(
+            eid, device_class=_device_class(eid),
+            name=str((_NAMES.get(eid) or {}).get("name") or "")))}
     try:
         for eid, checks_off in facts_store.exception_map().items():
             if "*" in checks_off and eid not in said:
@@ -14815,6 +15153,22 @@ def _act_of(row: dict, urgent: bool = False) -> str:
     except Exception as exc:  # noqa: BLE001 — a word on a card, never the list
         log.debug("could not weigh a card's stakes: %s", exc)
         return answers_mod.act_tier(row, urgent)
+
+
+def _importance_of(row: dict) -> str:
+    """What a card costs the household (`importance.class_of`, #1691):
+    security, safety, a feature somebody uses, or cosmetic, from the
+    producer and what each entity it is about IS (the registry's class;
+    a food or water probe by `corrections.record_floor`). Never raises."""
+    try:
+        def food(eid: str) -> bool:
+            name = str((_NAMES.get(eid) or {}).get("name") or "")
+            return bool(eid.split(".", 1)[0] == "sensor"
+                        and corrections.record_floor(eid, name=name))
+        return importance.class_of(row, _device_class, food)
+    except Exception as exc:  # noqa: BLE001 — a word on a card, never the list
+        log.debug("could not weigh what a card costs: %s", exc)
+        return "feature"
 
 
 def _registry_answers(case: dict, subject: str = "") -> str:
@@ -15544,6 +15898,39 @@ async def _resident_pass(now: float) -> dict:
                                 charge=charge if tier == wanted else "")
 
 
+# Checks waiting for the next usage window (`_pressure_order`), by name,
+# for the health card; empty while the window is not nearly spent.
+DEFERRED_CHECKS: dict = {"names": [], "why": "", "at": 0.0}
+
+
+def _pressure_order(rows: list[dict], now: float):
+    """``(rows to run in order, deferred)`` while the usage window is
+    nearly spent, else ``(None, [])`` and the batch is chosen as always
+    (`usage_pressure`). Never raises: unread is not nearly spent."""
+    try:
+        why = usage_pressure.tight(
+            usage_store.budget_state(settings_store.load(), now=now),
+            journal.refusals(hours=usage_pressure.RECENT_REFUSAL_S / 3600,
+                             now=now), now)
+    except Exception as exc:  # noqa: BLE001
+        log.debug("could not read the usage window: %s", exc)
+        why = ""
+    if not why:
+        DEFERRED_CHECKS.update(names=[], why="", at=0.0)
+        return None, []
+    ordered, deferred = usage_pressure.order(
+        rows, findings_store.scorecard())
+    names = sorted({checks.title_for(usage_pressure.check_id(r))
+                    for r in deferred})
+    if names and names != DEFERRED_CHECKS["names"]:
+        log.info("%s; %d row(s) from checks never confirmed wait for the "
+                 "next window: %s", why, len(deferred), ", ".join(names))
+        tz, _name = baselines.house_timezone()
+        usage_pressure.note_deferred(now, names, tz=tz)
+    DEFERRED_CHECKS.update(names=names, why=why, at=now)
+    return ordered, deferred
+
+
 def _resident_held(now: float) -> None:
     """The looks are being held by an allowance: keep when that began."""
     if not RESIDENT_STATE.get("held_since"):
@@ -15598,9 +15985,17 @@ async def _resident_look(now: float, settings: dict, thinking: str,
     # whose recency weight favours the newest row, a row that lost one
     # lottery lost every later one to whatever was filed after it.
     limit = resident.next_batch_limit(RESIDENT_STATE.get("batch_limit"))
-    picked = signals.batch(ready, limit,
-                           filed_reserve=limit // 2,
-                           overdue_before=now - triage.SHOW_AFTER_S)
+    # The usage window nearly spent (#1674): rows a check filed go in the
+    # order their check has been confirmed right, and a check never
+    # confirmed waits for the next window. Safety rows never wait.
+    ordered, deferred = await asyncio.to_thread(_pressure_order, ready, now)
+    if ordered is not None:
+        picked = {"batch": ordered[:limit],
+                  "waiting": max(0, len(ordered) - limit) + len(deferred)}
+    else:
+        picked = signals.batch(ready, limit,
+                               filed_reserve=limit // 2,
+                               overdue_before=now - triage.SHOW_AFTER_S)
     batch = picked["batch"]
     taken = {id(row) for row in batch}
     RESIDENT_PENDING.clear()
@@ -16460,6 +16855,11 @@ async def _resident_investigate(signal: dict, now: float, thinking: str,
     subject = findings_store.case_subject(case, str(signal.get("subject") or ""))
     if subject:
         case["entity_id"] = subject
+    # What the household already told brAIn about the things it is about
+    # (#1665): said on the case, so a proposal is never read as if they had
+    # not answered — the look was handed the same words.
+    case = await asyncio.to_thread(_cite_corrections, case,
+                                   _case_subjects(signal, case))
 
     if refining is not None:
         # A row from a rule nobody here has ever agreed with is shown only on
@@ -16651,6 +17051,29 @@ def _resident_stand_down(signal: dict, case: dict, run_ids, now: float) -> str:
     except Exception as exc:  # noqa: BLE001 — never the filing's failure
         log.debug("could not read brAIn's own record for a case: %s", exc)
         return ""
+
+
+def _cite_corrections(case: dict, entities) -> dict:
+    """``case`` with the owner's corrections about its entities, their
+    devices and their rooms quoted at the end of its detail
+    (`corrections.owner_words`, #1665). The words are the household's;
+    never raises."""
+    try:
+        names = [str(e) for e in entities or () if e]
+        family = []
+        for eid in names:
+            family += [e for e in _device_family(eid)[0] if e not in family]
+        areas = [f"area:{a}" for a in _areas_of(family) if a]
+        said = corrections.owner_words([*family, *areas])
+    except Exception as exc:  # noqa: BLE001 — a citation never costs a case
+        log.debug("could not read the corrections for a case: %s", exc)
+        return case
+    detail = str(case.get("detail") or "")
+    quotes = [textclip.clip(t, 160) for _s, t in said if t not in detail]
+    if not quotes:
+        return case
+    return {**case, "detail": (detail.rstrip() + " " if detail else "")
+            + " ".join(f"You told brAIn: “{q}”" for q in quotes)}
 
 
 def _case_subjects(signal: dict, case: dict) -> list[str]:
@@ -18136,6 +18559,31 @@ async def _trial_result(session, row: dict, person_rows: list[dict],
         trials.evaluate, config, history, person_rows, started, end, tz, now)
 
 
+# The names of the brAIn automations the last checks pass set aside for
+# failing while the usage limit refused brAIn's runs (`checks.automations.
+# LIMIT_REASON`): the usage-limit fault names them as what it affects.
+LIMIT_AFFECTED: list[str] = []
+
+
+def _note_limit_affected(result: dict, snapshot: dict) -> None:
+    """``LIMIT_AFFECTED`` from this pass's withheld trail. Never raises."""
+    try:
+        from checks import automations as _autos  # noqa: PLC0415
+        states = snapshot.get("states") or {}
+        names = []
+        for row in result.get("withheld") or []:
+            if row.get("reason") != _autos.LIMIT_REASON:
+                continue
+            eid = str(row.get("subject") or "")
+            name = str(((states.get(eid) or {}).get("attributes") or {})
+                       .get("friendly_name") or "an automation")
+            if name not in names:
+                names.append(name)
+        LIMIT_AFFECTED[:] = names[:6]
+    except Exception as exc:  # noqa: BLE001 — a sentence on a fault row
+        log.debug("could not note what the usage limit affects: %s", exc)
+
+
 async def run_checks(reason: str = "schedule") -> dict:
     """One pass of every house check, applied to the findings store.
 
@@ -18179,6 +18627,7 @@ async def run_checks(reason: str = "schedule") -> dict:
         await asyncio.to_thread(_record_garden, snapshot, started)
         await asyncio.to_thread(_record_game, snapshot, started)
         result = checks.run_all(snapshot, started)
+        _note_limit_affected(result, snapshot)
 
         def apply() -> tuple[list[dict], int, list[dict], dict]:
             ran_sources = checks.sources_ran(result["ran"])
@@ -18300,7 +18749,8 @@ async def run_checks(reason: str = "schedule") -> dict:
         # that could fail must not cost a house its list of what is
         # broken.
         try:
-            made = await _offer_milestones(started)
+            made = await _offer_milestones(
+                started, snapshot.get("states") or {})
         except Exception as exc:  # noqa: BLE001
             log.warning("could not evaluate the milestones: %s", exc)
             made = 0
@@ -18474,6 +18924,9 @@ async def _checks_loop() -> None:
                 # brAIn's stored voice is another (1534): free, the same
                 # stamp.
                 await asyncio.to_thread(_voice_choice_pass)
+                # And what the household chose against brAIn's own files
+                # (#1679): one finding, never a write of its own.
+                await asyncio.to_thread(_disagreement_pass)
             # The development loop, when somebody switched it on: it decides
             # for itself whether an hour has passed (`_devloop_tick`).
             await _devloop_tick()
@@ -21351,6 +21804,13 @@ def _diagnostics_payload() -> dict:
                 "streak": int(RATE_LIMIT_STATE.get("streak") or 0),
                 "detail": journal.scrub(RATE_LIMIT_STATE.get("detail") or ""),
             },
+            # The automations that call brAIn and failed while the limit
+            # refused its runs, which the fault row names as affected
+            # rather than each being a problem of its own (#1669).
+            "limit_affected": list(LIMIT_AFFECTED),
+            # Checks waiting for the next usage window (#1674), for the
+            # health card's line.
+            "deferred_checks": list(DEFERRED_CHECKS["names"]),
         },
     }
     # Derived last, from everything above it. The verdict is part of the
@@ -23289,6 +23749,7 @@ def _cases_payload(now: float | None = None) -> dict:
         # chip, which never calls a row about food, water, heat or security
         # a tidy-up.
         case["act"] = _act_of(case, case["urgent"])
+        case["importance"] = _importance_of(case)
         case["chip"] = answers_mod.chip(case, case["urgent"])
         # Ignore's reason chips on the Resident's own reports
         # (`answers.reason_chips`): words for the box, never a press.
@@ -23630,6 +24091,7 @@ def _findings_payload() -> dict:
         row["reason_chips"] = answers_mod.reason_chips(row, urgent)
         # How soon to act (#1327), the same word a case carries.
         row["act"] = _act_of(row, urgent)
+        row["importance"] = _importance_of(row)
     for row in open_claims:
         row["who"] = _who_for("yes", name=name)
     # The badge's number, and it is THE queue count (`cases.queue_count`)
@@ -23749,6 +24211,9 @@ FINDING_VERBS = {
              "noted": "Fixed by the homeowner on {date}: {text}. They said: "
                       "{note}",
              "source": "homeowner",
+             # The template is the record of a chore, not a fact about the
+             # house: Knowledge keeps it with the records (#1565).
+             "record": True,
              "label": "done", "hint": True},
     # "I've read what brAIn changed" — the ending for an automated fix,
     # which already wrote its own memory line when it made the change.
@@ -24000,7 +24465,8 @@ async def _end_finding(finding: dict, spec: dict, note: str, *,
         await _submit_memory(
             fact, source=spec.get("source", "homeowner"),
             subject=subjects[0] if subjects else "", subjects=subjects[1:],
-            run_id=str(finding.get("run_id") or ""))
+            run_id=str(finding.get("run_id") or ""),
+            record=spec.get("record") is True)
     # And the rule it corrects. Wrong on a check's row is the homeowner
     # saying this rule has this entity wrong — the sensor is not stuck, it
     # is a contact on a cupboard nobody opens — and until 2.2 that landed
@@ -24023,8 +24489,10 @@ async def _end_finding(finding: dict, spec: dict, note: str, *,
             _record_condition if _is_resident_condition(finding, note)
             else _record_exception, finding, note)
         if written and not (_is_resident_condition(finding, note)
-                            or _unwatchable_condition(finding, note)):
-            # What the press wrote, said back in one line (#1479).
+                            or _unwatchable_condition(finding, note)
+                            or not _exception_rule(finding, note)[0]):
+            # What the press wrote, said back in one line (#1479) — a rule,
+            # never the reason kept alone (`_record_reason`).
             payload["said"] = _said_back(finding)
         if written:
             # Private to the press that made it: the route turns it into
@@ -24492,6 +24960,38 @@ def _device_family(eid: str) -> tuple[list[str], set[str], str]:
     return family, {c for c in classes if c}, device
 
 
+def _record_reason(finding: dict, note: str) -> list[str]:
+    """A Wrong whose reason writes no rule (an insight card's, a fix's
+    "also found", the overnight check's), about one entity: the owner's
+    words kept as a correction under that entity (#1675), so `recall` for
+    it returns them and the next look at it is handed them. A fact only —
+    nothing is stood down by it. Never a bare acknowledgement. Returns its
+    id for the undo token; never raises."""
+    words = " ".join(str(note or "").split())
+    source = str(finding.get("source") or "")
+    if (not _device_answer_source(source) or finding.get("asked") is True
+            or corrections.is_offer(finding)
+            or source in (corrections.SOURCE, corrections.CLEANUP_SOURCE,
+                          findings_store.MORPH_SOURCE)):
+        # A question brAIn asked, an offer, a clean-up card or one of
+        # Morph's suggestions: an answer to it, not a fact about a device.
+        return []
+    eid = _device_answered(finding)
+    if (not words or "." not in eid or " " in eid
+            or facts_store.bare_acknowledgement(words)):
+        return []
+    try:
+        row, _created = facts_store.add(
+            words, subject=eid, source="correction",
+            run_id=str(finding.get("run_id") or ""), confidence=0.95,
+            about=str(finding.get("claim") or finding.get("text") or ""),
+            finding_key=findings_store.normalize(finding.get("text") or ""))
+    except Exception as exc:  # noqa: BLE001 — `_record_exception`'s rule
+        log.debug("could not keep the reason for %s: %s", log_safe(eid), exc)
+        return []
+    return [row["id"]] if row else []
+
+
 def _record_exception(finding: dict, note: str) -> list[str]:
     """Best effort, `file_incident`'s rule: an ending must not fail on it.
 
@@ -24501,7 +25001,7 @@ def _record_exception(finding: dict, note: str) -> list[str]:
         return _ask_about_condition(finding, note)
     rule, subjects = _exception_rule(finding, note)
     if not rule or not subjects:
-        return []
+        return _record_reason(finding, note)
     report = str(finding.get("claim") or finding.get("text") or "")
     text = facts_store.exception_text(report, note)
     # One fact carries at most `MAX_SUBJECTS`, so a row naming more items is
@@ -24523,13 +25023,24 @@ def _record_exception(finding: dict, note: str) -> list[str]:
                 # (`checks._util.explained_range`): the rule holds while the
                 # reading stays in it, and the reading leaving it is news.
                 explained=findings_store.clean_explained(
-                    finding.get("explained")) if rule != "resident" else None)
+                    finding.get("explained")) if rule != "resident" else None,
+                # The one cause the row was about (#1664): the rule holds
+                # for it alone, and another failure is news.
+                cause=findings_store.clean_cause(finding.get("cause"))
+                if rule in checks._util.CAUSED_CHECKS else "")
         except Exception as exc:  # noqa: BLE001
             log.debug("could not record the exception for %s: %s",
                       log_safe(chunk[0]), exc)
             continue
         if row:
             ids.append(row["id"])
+    if (rule == "resident" and finding.get("entity_id")
+            and " ".join(str(note or "").split()) == answers_mod.BROKEN_CHIP):
+        # The fixed reason "Sensor is broken" (`answers.REASON_CHIPS`): a
+        # choice the card offered, so its answer is typed (#1656).
+        got = _record_device_state(finding, "broken", note)
+        if got.get("ok"):
+            ids.append(got["id"])
     return ids
 
 
@@ -24769,6 +25280,56 @@ def _mark_not_room_air(finding: dict, *, placed: bool = False) -> dict:
         if placed else "you said it does not measure the room's air: the "
         "heat model, the climate checks, the frost warning and the unusual-"
         "reading check leave it out", check=rule,
+        source=str(finding.get("source") or ""),
+        text=str(finding.get("text") or ""))
+    return {"ok": True, "id": row["id"], "name": name}
+
+
+def _record_device_state(finding: dict, kind: str, words: str,
+                         entity_id: str = "") -> dict:
+    """The owner's typed answer about the device a report was about (#1656,
+    #1666): `exception:retired` or `exception:broken` on that entity, which
+    every check reads (`House.owner_set_aside`) and every other reader
+    through `corrections.known_faulty`. ``{"ok", "id", "name"}`` or
+    ``{"error"}``. Written only by structure — the second look's
+    `device_state` with the owner's own words found in what they wrote, the
+    fixed "Sensor is broken" reason, Yes on the clean-up question — and
+    never about a safety-class, protected or lock device (the floor every
+    whole-thing rule has, `corrections.never_covered` over the device's
+    classes). It carries the report's key, so the Wrong's Undo and "Let
+    brAIn raise it again" take it back with the rest."""
+    eid = str(entity_id or finding.get("entity_id") or "")
+    if kind not in corrections.DEVICE_STATES or "." not in eid:
+        return {"error": "nothing to set aside"}
+    family, classes, _device = _device_family(eid)
+    if corrections.never_covered(
+            eid, "", device_class=_device_class(eid),
+            protected=automation_writer.protected_patterns(),
+            device_classes=classes):
+        return {"error": "brAIn always watches safety, security and "
+                         "protected devices"}
+    name = str((_NAMES.get(eid) or {}).get("name") or "") or eid
+    words = " ".join(str(words or "").split())
+    try:
+        row, _created = facts_store.add(
+            textclip.clip(words, corrections.MAX_REASON) or (
+                f"{name} is no longer in use" if kind == "retired"
+                else f"{name} is broken"),
+            subject=eid, source="correction",
+            predicate=facts_store.EXCEPTION_PREFIX + kind, confidence=0.95,
+            about=str(finding.get("claim") or finding.get("text") or ""),
+            finding_key=findings_store.normalize(finding.get("text") or ""))
+    except Exception as exc:  # noqa: BLE001 — never the ending's failure
+        log.debug("could not keep what %s is: %s", log_safe(eid), exc)
+        return {"error": "brAIn could not write that down"}
+    if not row:
+        return {"error": "brAIn could not write that down"}
+    decision_trail.note(
+        "exception", eid,
+        ("you said it is no longer in use" if kind == "retired"
+         else "you said it is broken")
+        + ": no check raises it or reads it as evidence, and the overnight "
+        "check and brAIn's own looks leave it out", check=kind,
         source=str(finding.get("source") or ""),
         text=str(finding.get("text") or ""))
     return {"ok": True, "id": row["id"], "name": name}
@@ -25182,6 +25743,51 @@ async def h_finding_elevate(request: web.Request) -> web.Response:
         "elevated": True, **(await asyncio.to_thread(_findings_payload))})
 
 
+ADDON_ROW_SOURCES = ("check:sys.addon_down", "check:addon.needed_stopped")
+
+
+async def h_finding_start_addon(request: web.Request) -> web.Response:
+    """Start now, on a stopped or crashed add-on's row (#1688): the add-on
+    the row names, found by its own row text (`system.addon_texts`, an
+    identity, never a pattern) in the Supervisor's list, started through
+    the same call the overnight healing makes (`healing.perform`, which
+    writes it to the action ledger first)."""
+    import aiohttp  # noqa: PLC0415
+    from checks import system as sys_checks  # noqa: PLC0415
+
+    finding = _finding_or_404(request)
+    if str(finding.get("source") or "") not in ADDON_ROW_SOURCES:
+        raise web.HTTPBadRequest(text="This row is not about an add-on.")
+    text = str(finding.get("text") or "")
+    try:
+        async with aiohttp.ClientSession() as session:
+            listed = await checks.snapshot._supervisor_get(session, "/addons")
+            addons = (listed or {}).get("addons") or []
+            target = next((a for a in addons if isinstance(a, dict)
+                           and text in sys_checks.addon_texts(a)), None)
+            if target is None or not target.get("slug"):
+                raise web.HTTPConflict(
+                    text="brAIn could not find that add-on in the "
+                         "Supervisor's list any more.")
+            name = str(target.get("name") or target["slug"])
+            ok, why = await healing.perform(session, {
+                "remedy": "addon.start", "verb": "start",
+                "kind": "supervisor",
+                "path": f"/addons/{target['slug']}/start",
+                "target": target["slug"], "label": name, "entities": [],
+                "sentence": f"started the {name} add-on"})
+    except web.HTTPException:
+        raise
+    except Exception as exc:  # noqa: BLE001 — said, never a 500
+        log.warning("could not start an add-on: %s", exc)
+        raise web.HTTPConflict(text="The Supervisor could not be reached.")
+    if not ok:
+        raise web.HTTPConflict(text=f"{name} did not start: {why}")
+    log.info("started the %s add-on on the household's press",
+             log_safe(name))
+    return web.json_response({"ok": True, "started": name})
+
+
 async def h_finding_recheck(request: web.Request) -> web.Response:
     finding = _finding_or_404(request)
     return web.json_response(await _recheck_finding(finding))
@@ -25491,6 +26097,47 @@ async def _drop_registry_entry(unique_id: str) -> str:
     return ""
 
 
+STEP_MAPS_TTL_S = 60
+_STEP_MAPS: dict = {"at": 0.0, "maps": None}
+
+
+async def _step_maps() -> dict | None:
+    """The entity and device registries as `step_edit` reads them, cached a
+    minute; None when Home Assistant did not answer."""
+    import aiohttp  # noqa: PLC0415
+    import ha_data  # noqa: PLC0415
+
+    now = time.time()
+    if _STEP_MAPS["maps"] is not None and \
+            now - _STEP_MAPS["at"] < STEP_MAPS_TTL_S:
+        return _STEP_MAPS["maps"]
+    try:
+        async with aiohttp.ClientSession() as session:
+            devices, ents = await asyncio.wait_for(ha_data._ws_commands(
+                session, [{"type": "config/device_registry/list"},
+                          {"type": "config/entity_registry/list"}]),
+                REGISTRY_LOOKUP_S)
+    except Exception as exc:  # noqa: BLE001 — "I could not look"
+        log.debug("registries unreadable for a proposal: %s", exc)
+        return None
+    if ents is None:
+        return None
+    maps = step_edit.registry_maps(ents, devices or [])
+    _STEP_MAPS.update(at=now, maps=maps)
+    return maps
+
+
+async def _wrong_integration(config) -> str:
+    """Why an automation could never work because a step sends an
+    integration's action to something it does not control
+    (`step_edit.refusal`), or "". A registry that did not answer refuses
+    nothing: the accept path still reloads and verifies."""
+    if not isinstance(config, dict):
+        return ""
+    maps = await _step_maps()
+    return step_edit.refusal(config, maps) if maps else ""
+
+
 async def _apply_accepted(row: dict) -> tuple[dict | None, str]:
     """Write it, reload, and check it is really there. Or put it back.
 
@@ -25520,6 +26167,15 @@ async def _apply_accepted(row: dict) -> tuple[dict | None, str]:
     # automation. The five steps below are the same five either way,
     # which is why `apply` takes a target rather than having a twin.
     target = "scenes" if row.get("kind") == "scene" else "automations"
+    if target == "automations" and not row.get("edits"):
+        # The same question the draft was asked, at the yes: a card offered
+        # before it was asked, or by a producer that does not ask, is not
+        # written when a step could never work (#1681, #1687). An edit of
+        # somebody's own automation is not refused for a step it already
+        # had: the check offers that step's repair on its own card.
+        wrong = await _wrong_integration(row.get("config"))
+        if wrong:
+            return None, f"brAIn did not add it: {wrong}"
     if row.get("edits"):
         written = await asyncio.to_thread(automation_writer.apply_edit, row)
     else:
@@ -25683,7 +26339,9 @@ async def _decide_proposal(ts: int, verb: str,
         return {"error": "that proposal has already been answered"}, 409
     fact = proposals.memory_line(row, status)
     if fact:
-        await _submit_memory(fact, source="homeowner")
+        # The record of a suggestion answered, kept apart from what brAIn
+        # knows about the house on Knowledge (#1565).
+        await _submit_memory(fact, source="homeowner", record=True)
 
     if applied and row.get("kind") == "intent":
         # A proposal is answered and gone; an armed intent is a state of
@@ -27213,6 +27871,7 @@ async def _scope_correction(finding: dict, note: str,
     """
     now = time.time()
     source = str(finding.get("source") or "")
+    cleanup_result = None
     # The overnight check's row: its rule is written only for a reason
     # that finishes the device (`_exception_rule`), and the clean-up
     # question is all there is to scope — never the `correct` job, whose
@@ -27229,41 +27888,21 @@ async def _scope_correction(finding: dict, note: str,
         # #1315): a question that lists what mentions the device, never an
         # edit or a rule. "Not in use" alone asks only where there is
         # something to take it out of; otherwise it is scoped as before.
-        eid = _device_answered(finding)
-        finding = {**finding, "entity_id": eid}
-        family, classes, device = _device_family(eid)
-        offer = None
-        try:
-            from checks import snapshot as _snapshot  # noqa: PLC0415
-            configs = (await asyncio.to_thread(
-                _snapshot.load_configs)).get("automations") or []
-            mentions = corrections.automations_referencing(
-                configs, [*_finding_subjects(finding), *family], [device])
-            row = await asyncio.to_thread(
-                corrections.cleanup_offer_row, finding, note,
-                entity_name=str((_NAMES.get(eid) or {}).get("name") or ""),
-                automations=mentions,
-                finding_key=findings_store.normalize(
-                    finding.get("text") or ""),
-                about=str(finding.get("claim") or finding.get("text") or ""),
-                device_classes=classes,
-                protected=automation_writer.protected_patterns(),
-                rule="" if source.startswith("check:") else source,
-            ) if (asked or mentions) else None
-            offer = (await asyncio.to_thread(findings_store.add_case, row)
-                     if row else None)
-        except Exception as exc:  # noqa: BLE001 — an ending must not fail
-            log.debug("could not ask about cleaning up: %s", exc)
+        offer, _mentions = await _cleanup_question(finding, note, asked)
         if offer:
             CORRECTION_STATE["offered"] += 1
-            return {"plan": None, "ids": [], "offer": offer,
-                    "sentence": "Got it — brAIn will stop flagging this "
-                                "one. It has put a question on your list "
-                                "with the automations that mention it, and "
-                                "will only treat it as unused if you say "
-                                "yes."}
+            # What the press answers with when no second look follows; one
+            # that does (below) may also read the device as retired, and
+            # then says so in its own sentence.
+            cleanup_result = {
+                "plan": None, "ids": [], "offer": offer,
+                "sentence": "Got it — brAIn will stop flagging this "
+                            "one. It has put a question on your list "
+                            "with the automations that mention it, and "
+                            "will only treat it as unused if you say "
+                            "yes."}
     if overnight:
-        return None
+        return cleanup_result
     if base_ids and (_is_resident_condition(finding, note)
                      or (str(finding.get("source") or "").startswith("check:")
                          and corrections.conditional(note))):
@@ -27288,10 +27927,10 @@ async def _scope_correction(finding: dict, note: str,
             sentence = corrections.conditional_confirmation(name, note=note)
         return {"plan": None, "ids": [], "offer": None, "sentence": sentence}
     if not base_ids or not note.strip() or not engine.get_auth():
-        return None
+        return cleanup_result
     if not _correction_day_ok(now):
         CORRECTION_STATE["last_error"] = "the day's cap is spent"
-        return None
+        return cleanup_result
     CORRECTION_STATE["runs"] += 1
     CORRECTION_STATE["last"] = now
     eid = str(finding.get("entity_id") or "")
@@ -27318,7 +27957,7 @@ async def _scope_correction(finding: dict, note: str,
         CORRECTION_STATE["failed"] += 1
         CORRECTION_STATE["last_error"] = str(
             result.get("error") or "an unreadable reply")[:200]
-        return None
+        return cleanup_result
     the_plan = corrections.plan(
         reply, finding, area_id=area_id, note=note,
         device_class=str(named.get("class") or ""),
@@ -27331,11 +27970,35 @@ async def _scope_correction(finding: dict, note: str,
         finding_key=key, about=report)
     if not applied["written"] and applied["why"]:
         log.info("a correction was taken back before it was scoped")
-        return None
+        return cleanup_result
     placed = await asyncio.to_thread(
         _record_placement, the_plan, finding, note, area_id=area_id,
         area_name=area_name, finding_key=key, about=report)
     applied["ids"] = list(applied["ids"]) + placed["ids"]
+    # What the device itself is, when the words said so for good (#1656,
+    # #1666): the typed answer every check reads. Not in use asks, too,
+    # whether to take it out of the automations that mention it — or says
+    # none do.
+    state = str(the_plan.get("device_state") or "")
+    state_said = ""
+    cleanup = None
+    if state:
+        got = await asyncio.to_thread(_record_device_state, finding, state,
+                                      note)
+        if got.get("ok"):
+            applied["ids"].append(got["id"])
+            state_said = (f"now treats {got['name']} as no longer in use, "
+                          "so no check raises it"
+                          if state == "retired" else
+                          f"now treats {got['name']} as broken, so no check "
+                          "reads it or raises it")
+            if state == "retired" and cleanup_result is None:
+                cleanup, mentions = await _cleanup_question(
+                    finding, note, False)
+                if cleanup is None and mentions == []:
+                    state_said += "; no automation mentions it"
+            elif state == "retired":
+                cleanup = cleanup_result["offer"]
     offer = None
     if the_plan["offer"]:
         row = await asyncio.to_thread(
@@ -27351,12 +28014,64 @@ async def _scope_correction(finding: dict, note: str,
         check_title=check_title)
     if placed["said"]:
         sentence = sentence.rstrip(".") + ", and " + placed["said"] + "."
+    if state_said:
+        sentence = sentence.rstrip(".") + ", and " + state_said + "."
+    if cleanup:
+        offer = offer or cleanup
+        sentence = (sentence.rstrip(".") + ". It has put a question on your "
+                    "list with the automations that mention it.")
+    elif cleanup_result is not None:
+        # The clean-up question was asked before the second look read the
+        # words; it is the answer's question either way, and Yes on it is
+        # what treats the device as unused.
+        offer = offer or cleanup_result["offer"]
+        sentence = (sentence.rstrip(".") + ". It has put a question on your "
+                    "list with the automations that mention it: Yes treats "
+                    "it as no longer in use.")
     log.info("correction on %s: %s%s%s", log_safe(eid or report[:40]),
              the_plan["scope"],
              f" {the_plan['until']}" if the_plan["until"] else "",
              " (offered wider)" if offer else "")
     return {"plan": the_plan, "ids": applied["ids"], "sentence": sentence,
             "offer": offer}
+
+
+async def _cleanup_question(finding: dict, note: str,
+                            asked: bool) -> tuple[dict | None, list | None]:
+    """The clean-up question for a device said to be out of use (#1264,
+    #1315, #1666): ``(the filed question or None, the automations that
+    mention the device, or None when they could not be read)``. Filed when
+    the reason asked for it (``asked``) or something mentions the device;
+    Yes alone writes, and a Yes that lists automations files the card that
+    takes the device out of them (`corrections.cleanup_edit_row`) — planned
+    and shown before anything is applied. Never raises."""
+    source = str(finding.get("source") or "")
+    eid = _device_answered(finding)
+    finding = {**finding, "entity_id": eid}
+    family, classes, device = _device_family(eid)
+    mentions = None
+    try:
+        from checks import snapshot as _snapshot  # noqa: PLC0415
+        configs = (await asyncio.to_thread(
+            _snapshot.load_configs)).get("automations") or []
+        mentions = corrections.automations_referencing(
+            configs, [*_finding_subjects(finding), *family], [device])
+        row = await asyncio.to_thread(
+            corrections.cleanup_offer_row, finding, note,
+            entity_name=str((_NAMES.get(eid) or {}).get("name") or ""),
+            automations=mentions,
+            finding_key=findings_store.normalize(finding.get("text") or ""),
+            about=str(finding.get("claim") or finding.get("text") or ""),
+            device_classes=classes,
+            protected=automation_writer.protected_patterns(),
+            rule="" if source.startswith("check:") else source,
+        ) if (asked or mentions) else None
+        offer = (await asyncio.to_thread(findings_store.add_case, row)
+                 if row else None)
+    except Exception as exc:  # noqa: BLE001 — an ending must not fail
+        log.debug("could not ask about cleaning up: %s", exc)
+        offer = None
+    return offer, mentions
 
 
 def _record_placement(the_plan: dict, finding: dict, note: str, *,
@@ -27759,7 +28474,7 @@ async def h_finding_unfix(request: web.Request) -> web.Response:
         await _submit_memory(
             f"brAIn undid its own fix on {time.strftime('%Y-%m-%d')}: "
             f"{finding['text']} — the change was put back, so the house is "
-            "as it was before it.", source="fix")
+            "as it was before it.", source="fix", record=True)
     log.info("finding %s undone: %d file(s) back, %d service call(s) listed",
              finding["ts"],
              len(outcome["restored"]) + len(outcome["removed"]), len(calls))
@@ -27846,7 +28561,7 @@ def _write_shared_memory(text: str) -> None:
 def _queue_memory_fact(fact: str, source: str = "panel",
                       confidence: str = "medium", *, subject: str = "",
                       subjects=(), run_id: str = "",
-                      expires: str = "") -> None:
+                      expires: str = "", record: bool = False) -> None:
     """Append a candidate fact to the memory inbox.
 
     The panel does NOT write memory.md. One writer owns that document —
@@ -27865,6 +28580,7 @@ def _queue_memory_fact(fact: str, source: str = "panel",
     Absent keys are not written, so a line from a writer that knows none
     of this is the line it always was.
     """
+    is_record = record is True
     try:
         MEMORY_INBOX_DIR.mkdir(parents=True, exist_ok=True)
         record = {"ts": int(time.time()), "source": source, "fact": fact,
@@ -27880,6 +28596,10 @@ def _queue_memory_fact(fact: str, source: str = "panel",
             record["run_id"] = str(run_id)[:64]
         if expires:
             record["expires"] = str(expires)[:10]
+        if is_record:
+            # The record of something done, not a fact about the house
+            # (`facts_store.is_record`).
+            record["record"] = True
         line = json.dumps(record, ensure_ascii=False)
         path = MEMORY_INBOX_DIR / f"{int(time.time())}-{source}.jsonl"
         with open(path, "a", encoding="utf-8") as f:
@@ -27910,8 +28630,11 @@ async def h_knowledge_cards(request: web.Request) -> web.Response:
     settled = await asyncio.to_thread(milestones.settled)
     return web.json_response({
         "cards": cards,
+        # A card built without a run (the garden's season) is not a
+        # measurement anybody is waiting on, so it is never listed here.
         "pending": [{"id": m["id"], "store": m["store"], "title": m["title"]}
-                    for m in milestones.MILESTONES if m["id"] not in settled],
+                    for m in milestones.MILESTONES
+                    if m["id"] not in settled and not m.get("card")],
         "running": [j for j in (JOBS.get(_milestone_job_id(m["id"])) or {}
                                 for m in milestones.MILESTONES)
                     if j.get("state") in ("queued", "generating")],
@@ -27939,9 +28662,22 @@ async def h_knowledge_card_refresh(request: web.Request) -> web.Response:
     entry = milestones.get(card_id)
     if entry is None:
         raise web.HTTPNotFound(text="no such knowledge card")
+    now = time.time()
+    if entry.get("card"):
+        # Built from the garden's figures now, with no run and so no
+        # credential: the states read again, the season taken from them.
+        season = garden_facts.season_end(await _timed_states() or {}, now)
+        if not season or not entry["ready"]({}, season):
+            return web.json_response(
+                {"error": "GardenRX does not show a finished season right now"},
+                status=409)
+        await asyncio.to_thread(
+            milestones.save_card, card_id, entry["card"](season),
+            entry["mark"]({}, season), "you asked for it again", now)
+        return web.json_response({"id": card_id, "queued": False,
+                                  "made": True})
     if not engine.get_auth():
         raise web.HTTPBadRequest(text="connect your Claude account first")
-    now = time.time()
     snapshot = await _house_snapshot(now)
     payloads = await asyncio.to_thread(_milestone_payloads)
     prog = (snapshot.get("stores") or {}).get(entry["store"]) or {}
@@ -32421,7 +33157,8 @@ def make_app() -> web.Application:
     # export — the document plus every ledger. Everything else is far
     # smaller.
     app = web.Application(client_max_size=1024 * 1024,
-                          middlewares=[crash_middleware, starting_middleware])
+                          middlewares=[crash_middleware, starting_middleware,
+                                       status_fresh_middleware])
     app.router.add_get("/", h_index)
     app.router.add_get("/api/ready", h_ready)
     app.router.add_get("/style.css", _static("style.css", "text/css"))
@@ -32591,6 +33328,8 @@ def make_app() -> web.Application:
     # and "recheck" is not an ending, so it must not fall into the table
     # of them.
     app.router.add_post("/api/finding/{ts}/recheck", h_finding_recheck)
+    app.router.add_post("/api/finding/{ts}/start_addon",
+                        h_finding_start_addon)
     app.router.add_post("/api/finding/{ts}/elevate", h_finding_elevate)
     # Before the generic {verb} route, like snooze and discuss: this ending
     # has to create the item before the row it reads is deleted, which the
@@ -32743,6 +33482,9 @@ def make_app() -> web.Application:
         journal.on_record(_journal_usage_listener)
         # And a usage limit met by any run holds the scheduled cards.
         journal.on_record(_journal_rate_listener)
+        # And onto its house day, for what the limit cost in the week.
+        journal.on_record(_journal_limit_listener)
+        _restore_rate_pause()
         # The canary's heartbeat: a start per release, so one that keeps
         # restarting is a regression the cloud reverts (`devloop/canary.py`).
         await asyncio.to_thread(devloop.canary.note_start, ADDON_VERSION)

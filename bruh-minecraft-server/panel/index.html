@@ -51,9 +51,8 @@
     </header>
 
     <nav class="tabs">
-     <!-- On a phone the strip scrolls sideways; an edge with more tabs past
-          it shows a ‹ or › that scrolls it (app.js tabEdges). -->
-     <button type="button" class="tabs-more start" id="tabsBack" aria-label="Earlier tabs" hidden>‹</button>
+     <!-- Every tab is always in sight: where they do not fit one row (a
+          phone) they wrap into two (1633). -->
      <div class="tabs-in" role="tablist">
       <button class="tab active" data-tab="dashboard" role="tab">Dashboard</button>
       <button class="tab" data-tab="console" role="tab">Console</button>
@@ -63,7 +62,6 @@
       <button class="tab" data-tab="backups" role="tab">Backups</button>
       <button class="tab" data-tab="worlds" role="tab">Worlds</button>
      </div>
-     <button type="button" class="tabs-more end" id="tabsOn" aria-label="More tabs" hidden>›</button>
     </nav>
   </div>
 
@@ -891,6 +889,20 @@
       <button id="changelog-close" class="btn btn-ghost" type="button">Close</button>
     </div>
     <div id="changelog-body" class="changelog-body">Loading…</div>
+  </dialog>
+
+  <!-- The one confirmation for a press that loses something (Remove on
+       Add-ons, Restore on Backups): it names the thing, says what is lost,
+       and its red button repeats the press. -->
+  <dialog id="confirm-dialog" class="changelog-dialog confirm-dialog" aria-labelledby="confirm-title" aria-describedby="confirm-body">
+    <form method="dialog" class="confirm-form">
+      <h2 id="confirm-title"></h2>
+      <div id="confirm-body" class="confirm-body"></div>
+      <div class="confirm-actions">
+        <button class="btn btn-ghost" value="cancel" type="submit" autofocus>Cancel</button>
+        <button id="confirm-ok" class="btn btn-danger" value="ok" type="submit"></button>
+      </div>
+    </form>
   </dialog>
 
   <footer>

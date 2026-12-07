@@ -119,6 +119,10 @@ def link_slices(rows: list[dict]) -> None:
 
 def safe_upload_name(name: str) -> str:
     base = os.path.basename(str(name or "").replace("\\", "/")).strip()
+    # A phone can save a MakerWorld/Printables download as "part.3mf.zip"
+    # (a 3MF is a zip): the model is the name without the ".zip".
+    if base.lower().endswith(".zip") and base[:-4].lower().endswith(SUFFIXES):
+        base = base[:-4]
     if not NAME.match(base) or base.startswith(".") or not base.lower().endswith(SUFFIXES):
         raise ValueError("Upload a .3mf, .stl, .step, .obj or .amf file.")
     return base

@@ -441,39 +441,20 @@ export class Engine {
       if (this.tcw[id] !== v || tc.style.width !== v + 'px') tc.style.width = v + 'px';
       this.tcw[id] = v;
     };
-    // A name that does not fit on one line first widens its tile to its
-    // natural size (remembered for this screen width, so it never flips);
-    // past that it ends in an ellipsis with the whole name in its title.
-    // Strips stay one 56px row (household rule): no two-line strips.
-    const fitNames = (rows) => {
-      let grew = false;
-      rows.forEach((ids) => ids.forEach((id) => {
-        const f = FE[id]; if (!f) return;
-        if (f.classList.contains('two')) f.classList.remove('two');
-        // A name that does not fit ends in an ellipsis: tiles keep one size.
-        if (id === openId) return;
-      }));
-      return grew;
-    };
     const measure = (wmap) => {
       // A tile stretched beside its neighbours is measured at its own size.
       Object.values(TC).forEach((tc) => { if (tc.hasAttribute('data-tall')) { tc.removeAttribute('data-tall'); tc.style.height = ''; } });
-      const rows = [];
       M.sections.forEach((s) => {
         const w = wmap[s.id];
         partsOf(s, w).forEach((pt) => {
           const g = pt.g, os = s === openSec ? openSpan(g, pt.bw) : null;
           rowsOf(g, pt.bw).forEach((row) => {
             row.forEach((p) => setW(p.it.id, tileW(p.it.id, p.cs, w) || widthOf(os && p.it.id === openId ? os.cs : p.cs, w)));
-            const ids = row.map((p) => p.it.id).filter((id) => id !== openId);
-            if (ids.length) rows.push(ids);
           });
         });
       });
       // A face stretched to its row's height last time is measured as it is on its own.
       Object.keys(FE).forEach((id) => { if (FE[id].style.getPropertyValue('--fh')) FE[id].style.removeProperty('--fh'); });
-      if (openId) rows.push([openId]); // an open or widened tile is its own row
-      if (fitNames(rows) && !wmap.__again) { wmap.__again = true; measure(wmap); delete wmap.__again; return; }
       this._flowMemo = new Map();
       M.sections.forEach((s) => {
         headH[s.id] = HE[s.id] ? hgt(HE[s.id]) : 62;

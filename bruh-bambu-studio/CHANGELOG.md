@@ -1,5 +1,31 @@
 # Changelog
 
+## 0.5.9
+
+### Changed
+
+- The spool holder shows no percentage (it has no reader to measure what is left), a filament type reads without "-AMS", and the spool holder's tile fills its row (1720).
+- A failure-detection look that could not see the print gives one instruction on the Printers screen and the card: when something blocks the view it says so, does not suggest cleaning the lens, and does not offer Check now until the view changes (1721).
+- Files: each row's line and button agree on its slice state, a file with only an estimate says so, a linked slice's own time and weight are shown, and the badge names the file type so two files with the same title can be told apart (1722).
+
+## 0.5.8
+
+### Fixed
+
+- Upload lets you pick a model on a phone, in the Home Assistant app and in the browser: the picker no longer filters by file type (the Home Assistant app's Android picker greyed out every file, STLs included, and iOS greyed out 3MFs), and the file's name is checked after it is picked instead. A download a phone saved as `part.3mf.zip` is taken as `part.3mf`.
+
+## 0.5.7
+
+### Added
+
+- Files has a Sliced / Not sliced filter (1625).
+
+### Changed
+
+- Files shows a file's name under its title when two rows share a title, when the title reads differently from the file, and for a designed part ("Design name · file …"), instead of a small 3MF/STL chip (1625).
+- The finished-print banner gives one instruction, "Take the part off, then tap Plate is clear", with the button across the card on a phone, and is shown only while the plate is not clear; failure detection says it is waiting for the part to be taken off, so the two never disagree (1626).
+- A failure-detection look that says the print is fine but is not sure (a bed seen edge-on) shows as "Could not check", names the layer, and looks again three layers on instead of at the plan's next look; a confident failure still pauses as before (1673).
+
 ## 0.5.6
 
 ### Fixed

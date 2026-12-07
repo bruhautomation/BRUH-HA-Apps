@@ -193,6 +193,27 @@ you — *"add my usual order plus oat milk"* builds your grocery cart.
 
 📖 [add-on README](bruh-browser/) · [full documentation](bruh-browser/DOCS.md)
 
+### [BRUH Twinkly](bruh-twinkly/)
+
+> ⚠️ **Experimental.**
+
+**Calm, beautiful looks for your Twinkly tree.** Twinkly's own effects are
+fast and loud; these are slow and easy on the eyes, and they are written
+into the lights' own memory, so they keep playing with Home Assistant off.
+
+- **Twenty looks ready to use**: warm and cool whites, white with gentle
+  sparkles, classic and vintage multicolor, candlelight, snowfall, starlight,
+  northern lights and more
+- **Make your own** with Style, Colors, Speed, Strength and How many bulbs,
+  previewed on a 3D tree and then on your real lights
+- **Every Twinkly**: trees, strings, curtains and icicles, found on your
+  network for you
+- **Home Assistant and brAIn**: a light and a look picker per set of lights,
+  services for automations, and *"make the tree a slow warm twinkle"* with
+  brAIn
+
+📖 [add-on README](bruh-twinkly/) · [full documentation](bruh-twinkly/DOCS.md)
+
 ## Installation
 
 Click the badge above, or add this repository URL to your Home Assistant add-on store (**Settings → Add-ons → Add-on Store → ⋮ → Repositories**):

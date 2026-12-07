@@ -39,6 +39,8 @@ async def async_setup_entry(
 
 
 class BrevilleSwitch(BrevilleEntity, SwitchEntity):
+    control = True
+
     async def async_start_cook_service(self, **kwargs: Any) -> None:
         raise ServiceValidationError(
             translation_domain=DOMAIN, translation_key="target_cook_switch"
@@ -120,6 +122,10 @@ class FrozenSwitch(BrevilleOptionSwitch):
     _field = "frozen"
 
     @property
-    def available(self) -> bool:
+    def applies(self) -> bool:
         mode = OVEN_MODES.get(self.appliance.settings.mode or "")
-        return super().available and mode is not None and mode.frozen_default is not None
+        return mode is not None and mode.frozen_default is not None
+
+    @property
+    def available(self) -> bool:
+        return super().available and self.applies

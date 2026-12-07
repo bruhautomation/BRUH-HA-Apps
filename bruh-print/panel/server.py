@@ -1815,7 +1815,8 @@ async def h_template_print(request: web.Request) -> web.Response:
                          copies=copies)
 
     state.consume(side, copies)
-    state.templates.used(template.id)
+    state.templates.used(template.id,
+                         str(_values(payload).get(template_store.NUMBER_FIELD, "") or ""))
     record = state.history.add(
         stock=entry.id, side=side, copies=copies,
         title=_title(document) or template.name, label=parsed.as_dict(),

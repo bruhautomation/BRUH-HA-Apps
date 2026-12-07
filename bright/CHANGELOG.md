@@ -5,6 +5,32 @@ All notable changes to the **BRight** add-on are documented here.
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and this
 project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## 0.24.9
+
+### Changed
+
+- Library, Shows and Party count songs and short clips the same way: the Library splits its tracks into songs and clips, Shows counts songs against that and names the clips and the songs not analyzed yet, and Party says which songs will not play (1730).
+- Light Map: a role is said only where it tells lights apart (once for the whole map, on a zone's heading, or on the one light that differs), the role picker lives on the selection bar beside Remove, and a numbered dot says it opens to show the lights stacked on it (1729).
+- Party › The set: a song with nothing to choose says "One show" or "No show yet" instead of showing no picker at all, so every row says which show plays (1728).
+
+### Fixed
+
+- The open tab stays fully in view when the tab strip narrows without the window resizing, and the Light Map's zone field placeholder is no longer cut off on a phone (1727).
+
+## 0.24.8
+
+### Changed
+
+- Party › The set: on a phone, the show picker sits under the song's title, so a long title takes two or three lines instead of one word per line; a song with only one show has no picker there (1630).
+- Party and Shows count short clips apart, as Library does: with nothing ticked, a party plays the full songs and leaves the short clips out, and the totals and the button say which they count (1631).
+- The speaker picker on Shows and Party shows the speaker's name only, so it fits on a phone, with why it was chosen on a small line under it; a saved set names its speaker the same way (1632).
+
+## 0.24.7
+
+### Removed
+
+- 0.24.6's change (#845) is taken back out: after the house installed it, the error it fixed was seen again, so the house's canary marked the release as regressed. Suggesting zones from rooms goes back to how it was in 0.24.5 (1606, 1607).
+
 ## 0.24.6
 
 ### Fixed

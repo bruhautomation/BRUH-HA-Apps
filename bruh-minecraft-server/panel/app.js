@@ -111,6 +111,25 @@
   });
   markUpdated();
 
+  // The confirmation for a press that loses something (Remove on Add-ons,
+  // Restore on Backups): a dialog in the page, so it names the thing in its
+  // title, says in full what is lost, and its red button repeats the press.
+  // Resolves true only for that button; Cancel, Escape and the backdrop are
+  // all no.
+  function askConfirm({ title, body, ok }) {
+    const dlg = $('#confirm-dialog');
+    if (!dlg || !dlg.showModal) return Promise.resolve(window.confirm([title, ...body].join('\n\n')));
+    $('#confirm-title').textContent = title;
+    $('#confirm-body').innerHTML = body.map((p) => `<p>${esc(p)}</p>`).join('');
+    $('#confirm-ok').textContent = ok;
+    dlg.returnValue = '';
+    return new Promise((resolve) => {
+      dlg.addEventListener('close', () => resolve(dlg.returnValue === 'ok'), { once: true });
+      dlg.showModal();
+    });
+  }
+  $('#confirm-dialog')?.addEventListener('click', (ev) => { if (ev.target === ev.currentTarget) ev.currentTarget.close(); });
+
   // ------------------------------------------------------------------
   // The header on a phone (#1457): the server actions fold behind one
   // "Server" button, and the status footer is the end of the page rather
@@ -149,51 +168,13 @@
   // ------------------------------------------------------------------
   // Tabs
   // ------------------------------------------------------------------
-  // On a phone the tab strip is one row that scrolls sideways inside itself.
-  // While it does not fit, a ‹ and a › sit beside it — in the row, never
-  // over a tab (1559) — and each fades out at its own end, keeping its
-  // place so the strip does not jump while it is swiped. The open tab is
-  // brought fully into sight: when a tab is pressed, when the page opens,
-  // and when the screen turns (as BRight's strip does).
-  const TAB_EDGE_PX = 8;
-  const tabStrip = $('.tabs-in');
-  const tabsBack = $('#tabsBack');
-  const tabsOn = $('#tabsOn');
-  function tabEdges() {
-    const end = tabStrip.scrollWidth - tabStrip.clientWidth;
-    tabsBack.classList.toggle('at-end', !(tabStrip.scrollLeft > 1));
-    tabsOn.classList.toggle('at-end', !(end > 1 && tabStrip.scrollLeft < end - 1));
-  }
-  // Whether the arrows are needed at all: measured without them, so the
-  // room they take does not decide it. Only on a resize, never on a scroll.
-  function measureTabs() {
-    tabsBack.hidden = true;
-    tabsOn.hidden = true;
-    const over = tabStrip.scrollWidth - tabStrip.clientWidth > 1;
-    tabsBack.hidden = !over;
-    tabsOn.hidden = !over;
-  }
-  function revealTab(button) {
-    if (button && tabStrip.scrollWidth > tabStrip.clientWidth) {
-      const left = button.offsetLeft - tabStrip.offsetLeft - TAB_EDGE_PX;
-      const right = left + button.offsetWidth + 2 * TAB_EDGE_PX;
-      if (left < tabStrip.scrollLeft) tabStrip.scrollLeft = Math.max(0, left);
-      else if (right > tabStrip.scrollLeft + tabStrip.clientWidth) tabStrip.scrollLeft = right - tabStrip.clientWidth;
-    }
-    tabEdges();
-  }
-  tabsBack.addEventListener('click', () => tabStrip.scrollBy({ left: -tabStrip.clientWidth * 0.7, behavior: 'smooth' }));
-  tabsOn.addEventListener('click', () => tabStrip.scrollBy({ left: tabStrip.clientWidth * 0.7, behavior: 'smooth' }));
-  tabStrip.addEventListener('scroll', tabEdges, { passive: true });
-  window.addEventListener('resize', () => { measureTabs(); revealTab($('.tab.active')); });
+  // Every tab is in sight at every width: on a phone the strip wraps into
+  // two rows (style.css, 1633), so nothing scrolls sideways to find one.
   $$('.tab').forEach((tab) => {
     tab.addEventListener('click', () => {
       $$('.tab').forEach((t) => t.classList.remove('active'));
       $$('.tab-panel').forEach((p) => p.classList.remove('active'));
       tab.classList.add('active');
-      // The tab row scrolls sideways on a phone; the chosen tab stays in
-      // sight, clear of the ‹ › buttons.
-      revealTab(tab);
       $(`#tab-${tab.dataset.tab}`).classList.add('active');
       if (tab.dataset.tab === 'players')    refreshPlayersTab();
       if (tab.dataset.tab === 'properties') loadProperties();
@@ -209,8 +190,6 @@
       if (m) m.scrollTop = 0;
     });
   });
-  measureTabs();
-  revealTab($('.tab.active'));
 
 
   // ------------------------------------------------------------------
@@ -1314,17 +1293,22 @@
     const dayOf = (ts) => new Date(ts * 1000).toLocaleDateString([], { weekday: 'long', month: 'short', day: 'numeric' });
     // Every row is the same two parts: the time over what it is, and on the
     // right the one thing to do with it (Restore, or open a folded run).
-    const snapText = (head, sub) => `<div class="snap-text"><strong>${esc(head)}</strong><span class="muted">${esc(sub)}</span></div>`;
+    // A backup someone asked for (and one taken before a world change) says
+    // so in a tag beside its time and a bar down its edge, from the kind the
+    // add-on writes into the commit; a scheduled one has neither (1732).
+    const TAGS = { manual: ['Manual', 'manual'], 'before a world change': ['Before a world change', 'change'] };
+    const tagOf = (kind) => TAGS[kind] || null;
+    const snapText = (head, sub, tag) => `<div class="snap-text"><span class="snap-head"><strong>${esc(head)}</strong>${tag ? `<span class="snap-tag snap-tag-${tag[1]}">${esc(tag[0])}</span>` : ''}</span><span class="muted">${esc(sub)}</span></div>`;
     const chevron = '<svg class="chev" viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M9 6l6 6-6 6"/></svg>';
     // Every Restore names the time it goes back to (#1459), so a button is
     // never read as belonging to the row above or below it.
-    const row = (ts, label, ref, short, extra) => `
-      <li class="snap">
-        ${snapText(short ? clock(ts) : when(ts), [label, extra].filter(Boolean).join(' · '))}
-        <button class="btn btn-ghost snap-restore" data-restore="${esc(ref)}" data-when="${esc(when(ts))}">Restore ${esc(clock(ts))}</button>
+    const row = (ts, label, ref, short, extra, tag) => `
+      <li class="snap${tag ? ` snap-${tag[1]}` : ''}">
+        ${snapText(short ? clock(ts) : when(ts), [label, extra].filter(Boolean).join(' · '), tag)}
+        <button class="btn btn-ghost snap-restore" data-restore="${esc(ref)}" data-when="${esc(when(ts))}" data-clock="${esc(clock(ts))}">Restore ${esc(clock(ts))}</button>
       </li>`;
-    const KINDS = { scheduled: 'Scheduled backup', manual: 'Manual backup', 'before a world change': 'Before a world change' };
-    const gitLabel = (c) => KINDS[c.kind] || 'Backup';
+    const KINDS = { scheduled: 'Scheduled backup' };
+    const gitLabel = (c) => (tagOf(c.kind) ? '' : (KINDS[c.kind] || 'Backup'));
     // A snapshot is only kept when the world changed since the one before it.
     const gitExtra = (c) => ['world changed', c.players == null ? '' : (c.players === 0 ? 'nobody online' : `${c.players} online`)].filter(Boolean).join(' · ');
     // Within a day, a run of snapshots that read the same (same kind, same
@@ -1342,11 +1326,12 @@
       return out;
     };
     const rows = (items) => clump(items).map((g) => {
-      if (g.length === 1) return row(g[0].ts, gitLabel(g[0]), g[0].sha, true, gitExtra(g[0]));
+      if (g.length === 1) return row(g[0].ts, gitLabel(g[0]), g[0].sha, true, gitExtra(g[0]), tagOf(g[0].kind));
       const head = `${g.length} similar snapshots, latest ${clock(g[0].ts)}`;
       const sub = [`earliest ${clock(g[g.length - 1].ts)}`, gitLabel(g[0]), gitExtra(g[0])].filter(Boolean).join(' · ');
       // The rows inside share the group's description, so each says only its time.
-      return `<li class="snap-clump"><details><summary class="snap">${snapText(head, sub)}
+      const tag = tagOf(g[0].kind);
+      return `<li class="snap-clump"><details><summary class="snap${tag ? ` snap-${tag[1]}` : ''}">${snapText(head, sub, tag)}
         <span class="btn btn-ghost snap-open">${chevron}<span class="snap-show">Show</span><span class="snap-hide">Hide</span></span></summary>
         <ul class="snap-list snap-inner">${g.map((c) => row(c.ts, '', c.sha, true, '')).join('')}</ul></details></li>`;
     }).join('');
@@ -1375,14 +1360,21 @@
     };
 
     host.innerHTML = `
-      <p class="muted snap-note">Restore puts the whole world (and its nether and end) back as it was at that time and restarts the server. Anything built or changed since is lost.</p>
       <section class="sec"><h2>Git snapshots</h2>${renderGit()}</section>
       <section class="sec"><h2>Archives</h2>${renderArchives()}</section>
     `;
     host.querySelectorAll('button[data-restore]').forEach((b) => {
       b.addEventListener('click', async () => {
         const ref = b.dataset.restore;
-        if (!confirm(`Roll the world back to ${b.dataset.when}?\n\nEverything that changed after that time will be lost. The server stops and starts again on that snapshot.`)) return;
+        const ok = await askConfirm({
+          title: `Restore the world to ${b.dataset.when}?`,
+          body: [
+            `Everything built or changed since ${b.dataset.when} is lost, in the nether and the end too.`,
+            'The server restarts to put the world back as it was then. Players are disconnected while it does.',
+          ],
+          ok: `Restore ${b.dataset.clock}`,
+        });
+        if (!ok) return;
         const data = await api(`api/restore/${encodeURIComponent(ref)}`, { method: 'POST' });
         alert(data.ok ? 'Restore staged; server restarting.' : `Restore failed:\n${data.output || data.error}`);
       });
@@ -1798,11 +1790,16 @@
       }
     }
     // The one of a conflicting pair to remove carries the pair's notice and
-    // the one emphasised Remove, inside it; its ordinary Remove goes.
+    // the one emphasised (red) Remove, inside it; its ordinary Remove goes.
+    // Every other row's Remove is a plain outlined button of full control
+    // height, at the row's end and apart from the status and Use in this
+    // world: a small text link beside them was a 20px-tall target for
+    // deleting the file (1731), and a red one on every row hid the one
+    // Remove that was a recommendation (1634).
     const removeThis = !!(item.conflict && item.conflict.remove_this);
-    if (item.removable && !removeThis) {
-      actions.push(`<button class="btn btn-ghost addon-remove" data-world-remove="${esc(item.file)}" data-kind="${esc(item.kind)}" data-title="${esc(item.title)}">Remove</button>`);
-    }
+    const remove = item.removable && !removeThis
+      ? `<div class="addon-row-end"><button type="button" class="btn btn-ghost addon-row-remove" data-world-remove="${esc(item.file)}" data-kind="${esc(item.kind)}" data-title="${esc(item.title)}" aria-label="Remove ${esc(item.title)}">Remove</button></div>`
+      : '';
     row.innerHTML = `
       ${iconHtml(item)}
       <div class="addon-row-main">
@@ -1812,6 +1809,7 @@
       </div>
       <span class="addon-status addon-status-${esc(item.status)}">${esc(item.status_text)}</span>
       <div class="addon-row-actions">${actions.join('')}</div>
+      ${remove}
       ${conflictHtml(item)}
       <div class="addon-note" aria-live="polite"></div>`;
     return row;
@@ -1905,8 +1903,10 @@
       if (!rows) return;
       const group = document.createElement('div');
       group.className = 'addon-group';
-      group.innerHTML = `<h3>${KIND_HEADINGS[kind]} <span class="muted">${rows.length}</span></h3>`;
-      rows.forEach((it) => group.appendChild(worldRow(it)));
+      // One card per kind, its rows divided by hairlines (1634).
+      group.innerHTML = `<h3>${KIND_HEADINGS[kind]} <span class="muted">${rows.length}</span></h3><div class="addon-group-rows"></div>`;
+      const list = group.querySelector('.addon-group-rows');
+      rows.forEach((it) => list.appendChild(worldRow(it)));
       box.appendChild(group);
     });
     $('#addon-world-empty').hidden = items.length > 0;
@@ -1923,12 +1923,19 @@
     root.querySelectorAll('button[data-world-remove]').forEach((b) => {
       b.addEventListener('click', async () => {
         const title = b.dataset.title;
-        if (!confirm(`Remove ${title} from this world?`)) return;
+        const ok = await askConfirm({
+          title: `Remove ${title}?`,
+          body: [`Its file is deleted from this world's ${(KIND_HEADINGS[b.dataset.kind] || 'add-ons').toLowerCase()}.`],
+          ok: `Remove ${title}`,
+        });
+        if (!ok) return;
         b.disabled = true;
         let resp = await api('api/addons/remove-file', {
           method: 'POST', body: JSON.stringify({ kind: b.dataset.kind, file: b.dataset.worldRemove }),
         });
-        if (resp.error && /needed by/.test(resp.error) && confirm(`${resp.error}\n\nRemove it anyway?`)) {
+        if (resp.error && /needed by/.test(resp.error) && await askConfirm({
+          title: `Remove ${title} anyway?`, body: [resp.error], ok: `Remove ${title} anyway`,
+        })) {
           resp = await api('api/addons/remove-file', {
             method: 'POST', body: JSON.stringify({ kind: b.dataset.kind, file: b.dataset.worldRemove, force: true }),
           });

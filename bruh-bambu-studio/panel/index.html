@@ -63,7 +63,7 @@
   <section id="viewFiles" class="view" data-view="files" hidden>
     <div class="pagehead">
       <div class="grow"><h2>Library</h2><p class="hint" id="libraryRoot"></p></div>
-      <label class="button primary">Upload<input type="file" id="upload" accept=".3mf,.stl,.step,.stp,.obj,.amf" hidden></label>
+      <label class="button primary">Upload<input type="file" id="upload" hidden></label>
     </div>
     <div class="card stack">
       <form id="importForm" class="importbar">
@@ -78,6 +78,7 @@
     <div class="section">
       <div class="filebar">
         <input id="fileSearch" type="search" autocomplete="off" placeholder="Search the library" aria-label="Search the library">
+        <select id="fileShow" aria-label="Show files"><option value="all">All files</option><option value="sliced">Sliced</option><option value="unsliced">Not sliced</option></select>
         <select id="fileSort" aria-label="Sort files"><option value="new">Newest first</option><option value="name">Name</option></select>
       </div>
       <div id="fileList" class="card list"></div>

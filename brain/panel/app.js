@@ -28,6 +28,10 @@ if (SHELL) {
 }
 // What the page calls brAIn (Personality: `applyName`).
 let pageName = "brAIn";
+// Whether the page is still deciding where it lands (`settleLanding`): true
+// until the first view switch, by a press or by code. Up here for the same
+// reason as SHELL: a view switch can run before the views' part of the file.
+let landingOpen = true;
 
 const $ = (sel) => document.querySelector(sel);
 const el = (tag, cls, text) => {
@@ -1363,7 +1367,7 @@ async function pollSetup() {
     // because `authenticated` was already true and so nothing else here
     // would ever take it down.
     state.showSignIn = false;
-    await refreshStatus();
+    await refreshStatus(true);
     return;
   }
   if (st.phase === "error") {
@@ -2274,7 +2278,11 @@ function render() {
     if (list && list.hidden !== !$("#todaySetup").hidden) renderFindings();
   }
   syncSegNav();
-  if (!s.authenticated) return;
+  if (!s.authenticated) {
+    paintCardsEmpty($("#grid"), "", "Insight cards appear here once brAIn is "
+      + "signed in to Claude.");
+    return;
+  }
 
   // A search field once there are more reports than a screen or two holds.
   // It matches the headline, the summary, the eyebrow and the tags, so the
@@ -2346,7 +2354,59 @@ function render() {
       || ["worth a look", "needs action"].includes(String(e.ins.verdict || ""))));
   if (quiet.length) grid.appendChild(quietLine(quiet, !open));
   if (twinned.length) grid.appendChild(twinLine(twinned));
+  if (!grid.children.length) paintCardsEmpty(grid, q);
   renderSchedule();
+  settleLanding();
+}
+
+// The Cards tab never opens on nothing (#1641): with no card to draw, one
+// sentence says what will appear here and when, and points at Needs you
+// when something is waiting there. Also what shows before the first poll
+// and while signed out, so the line about how cards differ from the
+// dashboard is never the whole page.
+function paintCardsEmpty(grid, query, why) {
+  if (!grid) return;
+  grid.textContent = "";
+  const box = el("div", "cardsempty");
+  // The plain "no cards yet" note follows the Needs you count, which can
+  // arrive after it is drawn (`syncNeedsCount` repaints it).
+  if (!why && !query) box.dataset.plain = "1";
+  box.appendChild(el("p", null, why || (query
+    ? "No insight card matches that search."
+    : "No insight cards yet. brAIn writes one when something in the house is "
+      + "worth a closer look, and each card refreshes on its own schedule.")));
+  const n = state.needsCount || 0;
+  if (!why && !query && n > 0) {
+    const go = el("button", "btn small",
+      n === 1 ? "See the one thing on Needs you" : `See the ${n} things on Needs you`);
+    go.type = "button";
+    go.addEventListener("click", () => switchView("findings"));
+    box.appendChild(go);
+  }
+  grid.appendChild(box);
+}
+
+// The panel lands on the insight cards, but never on "No insight cards yet"
+// while something waits on Needs you (#1742): the first thing on screen is
+// what needs the person. Decided once, when both answers are in (the cards
+// and the Needs you lists), and only while nobody has switched view: a
+// person who opens Cards themselves stays there, with the note's press to
+// Needs you under it.
+function settleLanding() {
+  if (!landingOpen || currentView !== "insights") return;
+  const s = state.status;
+  const grid = $("#grid");
+  if (!s || !s.authenticated || !grid || !state.insightsLoaded) return;
+  const only = grid.children.length === 1 ? grid.firstElementChild : null;
+  if (!only || only.dataset.plain !== "1") {
+    // A card on screen is a landing; "Loading insight cards…" is not yet.
+    if (grid.querySelector(":scope > :not(.cardsempty)")) landingOpen = false;
+    return;
+  }
+  const n = state.needsCount || 0;
+  if (!n && !todayListsLoaded()) return;
+  landingOpen = false;
+  if (n) switchView("findings");
 }
 
 // Every card that is all fine about nothing changing, as one short list:
@@ -2759,8 +2819,11 @@ function noteChatHandoffs() {
   handoffPrimed = true;
 }
 
-async function refreshStatus() {
-  state.status = await api("api/status");
+// `fresh`: the answer must be read now rather than from the server's copy
+// (`server._status_read`), for a change made outside this page, such as a
+// sign-in finishing.
+async function refreshStatus(fresh) {
+  state.status = await api(fresh ? "api/status?fresh=1" : "api/status");
   noteChatHandoffs();
   renderIfChanged();
   // The dot reads the status line's own state, which the render key above
@@ -2906,6 +2969,7 @@ async function refreshInsights() {
   const data = await api("api/insights");
   const prev = state.insights;
   state.insights = data.insights || [];
+  state.insightsLoaded = true;
   // a regenerated insight invalidates its cached history/diff data
   state.insights.forEach((i) => {
     const old = prev.find((p) => p.id === i.id);
@@ -3494,13 +3558,14 @@ function renderModelField(data) {
 }
 
 // "How hard brAIn thinks" shifts the tiers each job runs on, and a model
-// chosen above replaces the tiers for every run — so with one chosen the
-// group changes nothing, and it is hidden rather than shown greyed out
-// (#1599). The saved value is kept, so choosing the automatic model again
-// brings it back as it was.
+// chosen above replaces the tiers for every run, so with one chosen the
+// group changes nothing and is hidden rather than shown greyed out
+// (#1599). The saved value is kept, so choosing Automatic again brings it
+// back as it was.
 function syncThinking(model) {
   const group = $("#setThinkingGroup");
   if (group) group.hidden = Boolean(model) && model !== CUSTOM_MODEL;
+  paintChoices("setThinking");
 }
 
 function renderSettingsForm(data) {
@@ -3814,10 +3879,10 @@ function renderSetSummaries(data) {
       : st.dangerously_skip_permissions === true
         ? "Acts without asking" : "Asks before it acts",
       st.yolo_mode === true || st.dangerously_skip_permissions === true);
-    const floor = NOTIFY_FLOOR_WORDS[st.notify_level || st.notify_min_severity]
-      || NOTIFY_FLOOR_WORDS.critical;
+    const policy = String(st.notify_policy || "").trim();
+    const floor = notifyFloorWords(st.notify_level || st.notify_min_severity);
     setSummary("setSumNotify", floor.charAt(0).toUpperCase() + floor.slice(1)
-      + (String(st.notify_policy || "").trim() ? " · your note" : "")
+      + (policy ? " · your note" : "")
       + (st.speak_first === true ? " · said aloud" : ""));
     if (typeof d.personality_summary === "string") {
       setSummary("setSumPersonality", d.personality_summary);
@@ -4220,6 +4285,8 @@ function renderDiagnostics(d) {
   } else if (healthMore) {
     rows.push(faultLine("brAIn", "", healthMore));
   }
+  // Checks waiting for the next usage window (#1674): calm, not a fault.
+  if (h.deferred) rows.push(faultLine("Checks waiting", h.deferred, "", true));
   const upTop = rows.length;
   rows.push(diagRow("Add-on version",
     esc((d.versions || {}).addon || "unknown")));
@@ -5636,7 +5703,7 @@ $("#deepRun").addEventListener("click", async () => {
 let rehearsePoll = null;
 
 const REHEARSAL_WORDS = {
-  found: "Found, as it should be", missed: "Missed: the check did not report it",
+  found: "Found, as it should be", missed: "Missed: brAIn did not spot it",
   clean: "Nothing reported, as it should be",
   "false positive": "Reported, though nothing was wrong",
 };
@@ -5712,18 +5779,19 @@ function renderRehearsal(d) {
     // their job.
     const bad = missed > 0 || !!c.extra || leftBehind || !!last.error;
     const said = last.error ? "the rehearsal could not finish"
-      : missed > 0 ? `the checks missed ${missed} of ${planted} test problems`
-      : c.extra ? "the checks reported something that was not there"
-      : leftBehind ? "the checks caught every test problem, but one of them is still in the house"
-      : "the checks caught every test problem";
+      : missed > 0 ? `brAIn missed ${missed} of the ${planted} mistakes`
+      : c.extra ? "brAIn reported a mistake that was not there"
+      : leftBehind ? "brAIn spotted every mistake, but one of the automations it added is still in the house"
+      : "brAIn spotted every mistake";
     // A developer's tool every household sees: a quiet "Last rehearsed N
     // days ago", with what it found then said only while it is recent — an
     // old verdict is history, behind the fold (#1299), never a bold warning.
     // An old date alone left somebody asking whether it mattered (#1504):
-    // it says so — nothing is wrong, and another run is worth it.
+    // it says what to do about it, as advice, and that an old date is not
+    // itself a problem (#1740).
     sum.textContent = old
-      ? `Last rehearsed ${resultAge(last.finished_at)} — nothing is wrong, `
-        + "but it is worth another run to see the checks still catch problems."
+      ? `Last rehearsed ${resultAge(last.finished_at)}. Nothing is wrong; run it `
+        + "again now and then to make sure brAIn still spots mistakes."
       : `Last rehearsed ${resultAge(last.finished_at)}: ${said}.`;
     sum.classList.toggle("bad", bad && !old);
     sum.classList.remove("old");
@@ -5734,7 +5802,7 @@ function renderRehearsal(d) {
   // "Details", never a fold whose whole content is another fold (#1120).
   body.innerHTML = rows.length
     ? detailsFold(rows.join("") + detailsFold(tech.join(""), "Details"),
-      (c.rows || []).length ? `The ${c.rows.length} test problems it added, and what the checks said` : "What went wrong")
+      (c.rows || []).length ? `The ${c.rows.length} automations it added, and what brAIn said` : "What went wrong")
     : detailsFold(tech.join(""), "Details");
   body.hidden = !rows.length && !tech.length;
   const step = (d.progress || {}).step;
@@ -6529,6 +6597,10 @@ function syncNeedsCount() {
   // and a decision that only lived one press away would be one nobody saw.
   state.needsCount = n;
   renderNeedsStrip();
+  const grid = $("#grid");
+  const note = grid && grid.children.length === 1 ? grid.firstElementChild : null;
+  if (note && note.dataset.plain === "1") paintCardsEmpty(grid, "");
+  settleLanding();
 }
 
 // One signal per place: the count is the tab's badge and the Needs you
@@ -6918,9 +6990,11 @@ function triageLine(f) {
   const untriaged = t.verdict === "untriaged";
   const reason = stripSignalRefs(t.reason || "");
   if (untriaged && !reason) return null;
-  // A look whose reason said nothing about the house (an echo, or where the
-  // row is listed — blanked by the server) and left no record to open.
-  if (!reason && !t.run_id && !t.elevated_by_person) return null;
+  // A look whose reason said nothing about the house (an echo, a
+  // paraphrase of the card, or where the row is listed — blanked by the
+  // server) is no conclusion: no "brAIn checked" heading over nothing
+  // (#1671). The record stays one press away under Ask.
+  if (!reason && !t.elevated_by_person) return null;
   const box = el("p", "findtriage");
   if (untriaged) {
     box.classList.add("unchecked");
@@ -7157,9 +7231,9 @@ function qWho(who) {
   return p;
 }
 
-// "Fix", then what to do in two lines. Who would do it is said by the
-// primary button under it (Plan, Apply or Add to To Do), so the heading is
-// one word.
+// "Fix", then what to do, whole: the step is what a person agrees to, so it
+// is never cut behind More (#1739). Who would do it is said by the primary
+// button under it (Plan, Apply or Add to To Do), so the heading is one word.
 function qFix(text) {
   const box = el("div", "qfix");
   box.appendChild(el("span", "qfixhead", "Fix"));
@@ -7167,10 +7241,10 @@ function qFix(text) {
   return box;
 }
 
-// A card's body and Fix end in an ellipsis past a few lines, so the cause
-// and the step must have a way to be read whole that is not hidden in
-// Details (1563): a "More" under whatever is cut, found after layout (a
-// width decides what is cut), and kept across a repaint by the card's id.
+// A card's body ends in an ellipsis past a few lines, so the cause must
+// have a way to be read whole that is not hidden in Details (1563): a
+// "More" under it when it is cut, found after layout (a width decides what
+// is cut), and kept across a repaint by the card's id. The Fix is never cut.
 const cardsExpanded = new Set();
 function qMoreRefresh(root) {
   (root || document).querySelectorAll(".qcard").forEach((card) => {
@@ -7178,7 +7252,7 @@ function qMoreRefresh(root) {
     card.querySelectorAll(":scope > .qmore").forEach((b) => b.remove());
     const open = id && cardsExpanded.has(id);
     card.classList.toggle("qexpanded", !!open);
-    const cut = [...card.querySelectorAll(":scope > .card-body, :scope .qfixtext")]
+    const cut = [...card.querySelectorAll(":scope > .card-body")]
       .some((n) => n.scrollHeight > n.clientHeight + 1);
     if (!cut && !open) return;
     const btn = el("button", "btn-tertiary qmore", open ? "Less" : "More");
@@ -7255,12 +7329,25 @@ function sourceName(row) {
   return /^(check:|custom-|user-\d)/.test(t) ? "" : t;
 }
 
+// What a finding costs the household, as one word (`importance.class_of`,
+// #1691): Security, Safety, Feature or Cosmetic, first on the meta line.
+const IMPORTANCE_WORDS = { security: "Security", safety: "Safety",
+  feature: "Feature", cosmetic: "Cosmetic" };
+const IMPORTANCE_RANK = { security: 0, safety: 1, feature: 2, cosmetic: 3 };
+function importanceWord(row) {
+  return IMPORTANCE_WORDS[(row || {}).importance] || "";
+}
+
+// The producer's name ("Automations sending an integration's action to
+// another's device") is not on the face of a finding's card: as a line over
+// the title it read as a rule-check ticket (#1739). It is the card's Source
+// in Details.
 function caseMeta(row) {
   const out = [];
+  const weight = importanceWord(row);
+  if (weight) out.push(weight);
   const act = actWords(row);
   if (act) out.push(act);
-  const src = sourceName(row);
-  if (src) out.push(src);
   const fs = row.finding_status;
   if (fs === "planning") out.push("Planning");
   else if (fs === "planned") out.push("Plan ready");
@@ -7978,7 +8065,7 @@ function makeLooseFinding(f) {
     id: `f:${f.ts}`, chip: f.source === "house_book" ? "question" : asked ? "question"
       : f.severity === "critical" ? "urgent"
       : f.severity === "info" && !looseAtStake(f) ? "tidy" : "problem",
-    meta: [f.severity === "critical" ? "" : actWords(f), sourceName(f), f.waiting_look || !(f.triage || {}).verdict
+    meta: [importanceWord(f), f.severity === "critical" ? "" : actWords(f), f.waiting_look || !(f.triage || {}).verdict
       || (f.triage || {}).verdict === "untriaged" ? "Unchecked" : ""],
     title: bookQuestionWords(f, f.text, f.detail).title,
     body: bookQuestionWords(f, f.text, f.detail).body, who: f.who,
@@ -8561,8 +8648,11 @@ function caseGroup(c) {
   return "problems";
 }
 
+// Urgent first, then what it costs the household (#1691: a door lock
+// before a dead dashboard card), then how soon to act, then severity.
 function todayRank(c) {
-  return [c.urgent ? 0 : 1, ACT_RANK[c.act] ?? 1, c.security ? 0 : 1, c.change ? 1 : 0,
+  return [c.urgent ? 0 : 1, IMPORTANCE_RANK[c.importance] ?? 2,
+    ACT_RANK[c.act] ?? 1, c.security ? 0 : 1, c.change ? 1 : 0,
     SEVERITY_RANK[c.severity] ?? 2];
 }
 
@@ -8598,7 +8688,7 @@ function todayCards() {
   const extras = todayState.extras || {};
   const out = [];
   feed.forEach((c) => out.push({ id: c.id, group: caseGroup(c), urgent: !!c.urgent,
-    act: c.act, security: isSecuritySource(c.source),
+    act: c.act, importance: c.importance, security: isSecuritySource(c.source),
     change: c.kind === "change" || c.finding_status === "fixed", severity: c.severity,
     unchecked: !!(c.unchecked || c.waiting_look),
     // A house-book question is asked, not a fault: shown, never counted (1586).
@@ -8613,7 +8703,8 @@ function todayCards() {
         : f.asked === true && f.kind === "question" ? "questions"
         : f.severity === "info" && !security && !looseAtStake(f) ? "tidy" : "problems",
       counted: isBookRow(f) ? false : undefined,
-      urgent: f.severity === "critical", act: f.act, severity: f.severity, security,
+      urgent: f.severity === "critical", act: f.act, importance: f.importance,
+      severity: f.severity, security,
       unchecked: !!(f.waiting_look || !t.verdict || t.verdict === "untriaged"),
       make: () => makeLooseFinding(f) });
   });
@@ -9892,14 +9983,32 @@ function factSubjectText(f) {
 const FACT_KIND_WORDS = {
   "": "All", house: "House", area: "Rooms", entity: "Devices",
   person: "People", rule: "Rules you set", unwatched: "Not watched",
-  auto: "Summaries",
+  records: "Kept by brAIn",
 };
 // What a person narrows by. "All" is the chip that clears the others, and a
-// kind this house holds nothing of is left out.
-// "Summaries" are the facts a producer keeps one of and rewrites as its
-// figures move (a season's totals): hidden from every other view, and
-// not counted under All, so the list opens on what people taught (#1565).
-const FACT_CHIPS = ["", "area", "entity", "house", "rule", "unwatched", "auto"];
+// kind this house holds nothing of is left out. "Kept by brAIn" are the
+// rows brAIn writes by itself (a card's discoveries, a fix, a season's
+// totals, a suggestion accepted: `facts_store.is_record`), and "Rules you
+// set" and "Not watched" what a Wrong or a Stop watching press set: each is
+// left out of every other list, All included (`facts_store.OWN_VIEW_GROUPS`),
+// so All opens on what is true about the house (#1565, #1741).
+const FACT_OWN_VIEW = new Set(["records", "rule", "unwatched"]);
+const FACT_CHIPS = ["", "area", "entity", "house", "rule", "unwatched", "records"];
+
+// The words a fact is listed in. One shape is rewritten, and only from the
+// writer that makes it: the "confirm" ending files "Confirmed by the
+// homeowner: <the fact>" (`server` ending specs), and the list shows the
+// fact itself, since who confirmed it is the row's detail ("you confirmed").
+// Every other row is listed as it was written (#1565).
+const FACT_CONFIRMED_LEAD = "Confirmed by the homeowner: ";
+function factShownText(f) {
+  const text = String((f && f.text) || "");
+  if (f && f.source === "homeowner" && text.startsWith(FACT_CONFIRMED_LEAD)) {
+    const rest = text.slice(FACT_CONFIRMED_LEAD.length).trim();
+    if (rest) return rest;
+  }
+  return text;
+}
 
 function makeFactRow(f) {
   // The fact, and what it is about. Who taught it, when, and the run it
@@ -9911,7 +10020,7 @@ function makeFactRow(f) {
   const open = el("button", "kfactopen");
   open.type = "button";
   open.setAttribute("aria-expanded", "false");
-  open.appendChild(el("span", "kfacttext", f.text));
+  open.appendChild(el("span", "kfacttext", factShownText(f)));
   txt.appendChild(open);
   // What it is about, as plain links that narrow the list to it — the
   // quickest way from one fact to everything else brAIn knows about that
@@ -9962,6 +10071,8 @@ function makeFactRow(f) {
     const rule = String(f.predicate).slice(10);
     bits.push(rule === "*" ? "no house check looks at it or its device"
       : rule === "room_air" ? "not read as a room's air or for heat"
+      : rule === "broken" ? "a broken sensor: no check raises it or reads it"
+      : rule === "retired" ? "no longer in use: no check raises it"
       : "stands " + rule + " down");
   }
   detail.appendChild(el("span", null, bits.filter(Boolean).join(" · ")));
@@ -10076,7 +10187,7 @@ function paintFactChips() {
   // count on each is how many a press would show.
   const kinds = (factsView.facets || {}).kinds || {};
   const total = Object.entries(kinds).reduce(
-    (a, [k, b]) => a + (k === "auto" ? 0 : Number(b) || 0), 0);
+    (a, [k, b]) => a + (FACT_OWN_VIEW.has(k) ? 0 : Number(b) || 0), 0);
   FACT_CHIPS.forEach((k) => {
     const n = k ? (Number(kinds[k]) || 0) : total;
     if (k && !n && factsView.kind !== k) return;
@@ -10085,8 +10196,8 @@ function paintFactChips() {
     chip.type = "button";
     chip.dataset.kind = k;
     chip.appendChild(el("span", null, FACT_KIND_WORDS[k]));
-    if (k === "auto") {
-      tip(chip, "Figures brAIn keeps up to date by itself, such as a season's totals. Nobody taught them, so they stay out of the other lists.");
+    if (k === "records") {
+      tip(chip, "What brAIn wrote down by itself: what its insight cards found, what its fixes changed, a season's totals, a suggestion you accepted. Kept out of the other lists.");
     }
     chip.appendChild(el("span", "pillcount", String(n)));
     chip.setAttribute("aria-pressed", on ? "true" : "false");
@@ -10098,6 +10209,7 @@ function paintFactChips() {
   });
 }
 
+// "All", not "Anyone": "Taught by: Anyone" was cut at half a phone's row.
 const FACT_SOURCE_NONE = "All";
 function paintFactSources() {
   const sel = $("#kKnownSource");
@@ -10786,8 +10898,8 @@ async function remakeMilestone(id, btn) {
       toast(body.error || `Could not make it again (HTTP ${resp.status})`);
       return;
     }
-    toast(body.queued
-      ? "Writing it again — it'll appear here when it lands"
+    toast(body.made ? "Written again from the numbers as they are now"
+      : body.queued ? "Writing it again — it'll appear here when it lands"
       : "Already being written");
     await refreshMilestones();
     renderHouse();
@@ -10834,6 +10946,12 @@ function renderHouse() {
       }
       host.appendChild(makeDrill(id));
     }
+  });
+  // A card with no measurement row behind it (the garden's season, from
+  // GardenRX) is drawn after the rows, open: there is no row to press.
+  const rowIds = new Set(HOUSE_STORES.map(([id]) => id));
+  Object.keys(houseState.cards || {}).forEach((store) => {
+    if (!rowIds.has(store)) host.appendChild(makeMilestoneCard(houseState.cards[store]));
   });
 }
 
@@ -13153,11 +13271,16 @@ function epStates(ep) {
     return n ? `${n} device${n === 1 ? "" : "s"} went unavailable`
       + (off ? ` · ${off} still offline` : " and came back") : "";
   }
-  // A lock's cycles: "locked and unlocked 6 times" (`episodes._repeatable`).
+  // A lock's routine cycles and a safety sensor that kept going back to
+  // normal fold into one row (`episodes._mark_safety`, #1566): "locked and
+  // unlocked N times", "reported a problem N times · all cleared".
   if (ep.kind === "repeat" && String(ep.entity_id || "").startsWith("lock.")) {
     return `locked and unlocked ${ep.times} times`;
   }
-  if (ep.kind === "repeat") return `${ep.first} ${ep.times} times`;
+  if (ep.kind === "repeat") {
+    return `${ep.said_first || ep.first} ${ep.times} times`
+      + (ep.cleared ? " · all cleared" : "");
+  }
   const off = ep.kind === "mass" && ep.first && ep.offline
     ? ` · ${ep.offline} still offline` : "";
   // A classed sensor's on/off in its class's words (`episodes.said_words`):
@@ -13451,9 +13574,11 @@ function actSection(sec) {
     row.dataset.entity = ep.entity_id || "";
     if (ep.kind) row.dataset.kind = ep.kind;
     if (ep.problem) row.dataset.problem = "1";
+    if (ep.cleared) row.dataset.cleared = "1";
     const cause = epCause(ep);
     const note = epNote(ep);
-    // A safety problem is marked in words, apart from the routine rows.
+    // A safety problem is said in words on its row, apart from the routine
+    // ones, never by colour alone (#1566).
     row.innerHTML = `<span class="what"><b>${esc(ep.called || ep.name)}</b>`
       + (ep.problem ? '<span class="actflag">Safety problem</span>' : "")
       + `<span class="st">${esc(epStates(ep))}</span></span>`
@@ -13701,6 +13826,7 @@ function switchView(name) {
   // History was a drawer on Today; it is a pane of its own now.
   if (name === "history") name = "archive";
   if (name === currentView) return;
+  landingOpen = false;
   if (currentView === "memory" && memState.editing && memState.dirty &&
       !window.confirm("Discard your unsaved memory edits?")) return;
   if (currentView === "memory" && memState.editing) setMemEditing(false);
@@ -14469,16 +14595,24 @@ const chatState = {
   answerNode: null,  // the reply's last answer, which carries that button
 };
 
-function chatLog() { return $("#chatLog"); }
+// While older events are drawn behind the last screen (`chatBackfill`),
+// they go into a detached box rather than the page.
+function chatLog() { return chatState.logOverride || $("#chatLog"); }
 
 // Sticky-bottom, but only if you were already there — nothing is ruder than
 // yanking someone back down while they are reading what scrolled past.
 function chatAtBottom() {
+  // While a snapshot is replayed nothing is measured: each measure forced a
+  // layout of the whole log, once per event, so a long conversation was
+  // laid out hundreds of times before its first paint (#1684). The replay
+  // scrolls once, to the bottom, when it is done.
+  if (chatState.replaying) return false;
   const log = chatLog();
   return log.scrollHeight - log.scrollTop - log.clientHeight < 90;
 }
 
 function chatScroll(force) {
+  if (chatState.replaying) return;
   const log = chatLog();
   if (force || chatAtBottom()) log.scrollTop = log.scrollHeight;
 }
@@ -14513,7 +14647,8 @@ function chatMarkdown(text) {
 // the first two.
 function chatStepsFold() {
   const have = chatState.steps;
-  if (have && have.isConnected) return have;
+  if (have && (have.isConnected
+      || (chatState.logOverride && chatState.logOverride.contains(have)))) return have;
   const box = el("details", "steps");
   const sum = el("summary");
   sum.appendChild(el("span", "tdot"));
@@ -14777,6 +14912,7 @@ function chatToolResult(ev) {
 function chatStatus(verb) {
   // Replayed transcripts render the same events a live turn does; a status
   // line for last Tuesday's tool call is a spinner that never stops.
+  if (chatState.logOverride) return;
   if (chatState.runState !== "busy" && !chatState.pendingSend) return;
   chatState.statusVerb = verb || chatState.statusVerb || "Working…";
   let node = chatState.working;
@@ -15301,6 +15437,7 @@ function chatBilledPerToken() {
 }
 
 function chatReset() {
+  chatState.backfillGen = (chatState.backfillGen || 0) + 1;
   chatStatusClear();
   chatLog().innerHTML = "";
   chatState.live = null;
@@ -15414,7 +15551,18 @@ function chatConnect() {
       chatMeta();
       chatState.cli = ev.cli || chatState.cli;
       restoreChatFinding(ev.finding_ts || 0);
-      (ev.events || []).forEach(chatRender);
+      // The last turns first, with no layout read between them
+      // (`chatAtBottom`), then one scroll to the end: the last screen is
+      // what paints first. Everything before them is drawn in the frames
+      // after, above it, without moving the view (`chatBackfill`, #1684).
+      const { head, tail } = chatSplitReplay(ev.events || []);
+      chatState.replaying = true;
+      try {
+        tail.forEach(chatRender);
+      } finally {
+        chatState.replaying = false;
+      }
+      chatBackfill(head);
       chatSetState(ev.state, ev.error);
       if (ev.permission) {
         // A reload mid-question: the turn is still blocked on this card,
@@ -15443,6 +15591,86 @@ function chatConnect() {
       }
     }
   };
+}
+
+// A snapshot, split for drawing: `tail` is the last turns (from a message
+// somebody sent, so a tool and its result are never apart), at least
+// `CHAT_TAIL_EVENTS` of them; `head` is what came before, kept to what
+// draws the transcript. Only what follows the last `cleared` is drawn at
+// all, which is what replaying it in order showed. A conversation too
+// short to split, or one long turn, is all tail.
+const CHAT_TAIL_EVENTS = 80;
+const CHAT_HEAD_TYPES = new Set(["user", "text", "thinking", "tool",
+  "tool_result", "background", "resolutions", "notice", "result",
+  "permission", "permission_done", "text_delta", "thinking_delta"]);
+function chatSplitReplay(events) {
+  let from = 0;
+  events.forEach((e, i) => { if (e && e.type === "cleared") from = i + 1; });
+  const all = events.slice(from);
+  let cut = 0;
+  for (let i = all.length - CHAT_TAIL_EVENTS; i > 0; i -= 1) {
+    if (all[i] && all[i].type === "user") { cut = i; break; }
+  }
+  return { head: all.slice(0, cut).filter((e) => e && CHAT_HEAD_TYPES.has(e.type)),
+           tail: all.slice(cut) };
+}
+
+// The drawing state `chatRender` keeps between events. The older events are
+// drawn under a state of their own, so the conversation on screen, and
+// anything that arrives on the stream meanwhile, keeps its own.
+const CHAT_DRAW_KEYS = ["live", "liveText", "liveThink", "thinkBoxes",
+  "permCard", "tools", "steps", "question", "answerNode"];
+function chatDrawState(from) {
+  const out = {};
+  CHAT_DRAW_KEYS.forEach((k) => { out[k] = from[k]; });
+  return out;
+}
+
+// Draw `events` above what is on screen, a slice per frame, into a
+// detached box, then put the box in at the top in one go, keeping the
+// distance from the bottom so the view does not move. A new snapshot (or
+// a reset) while it works abandons it. A failure keeps what is on screen.
+const CHAT_BACKFILL_SLICE = 120;
+function chatBackfill(events) {
+  chatState.backfillGen = (chatState.backfillGen || 0) + 1;
+  if (!events.length) return;
+  const gen = chatState.backfillGen;
+  const box = document.createElement("div");
+  let own = { live: null, liveText: "", liveThink: null, thinkBoxes: [],
+              permCard: null, tools: new Map(), steps: null, question: "",
+              answerNode: null };
+  let at = 0;
+  let failed = false;
+  const step = () => {
+    if (gen !== chatState.backfillGen) return;
+    const mine = chatDrawState(chatState);
+    Object.assign(chatState, own);
+    chatState.logOverride = box;
+    chatState.replaying = true;
+    try {
+      events.slice(at, at + CHAT_BACKFILL_SLICE).forEach(chatRender);
+      at += CHAT_BACKFILL_SLICE;
+    } catch (e) {
+      failed = true;   // stop; what is on screen stays
+    } finally {
+      own = chatDrawState(chatState);
+      chatState.logOverride = null;
+      chatState.replaying = false;
+      Object.assign(chatState, mine);
+    }
+    if (failed) return;
+    if (at < events.length) { requestAnimationFrame(step); return; }
+    if (!box.firstChild) return;
+    const log = $("#chatLog");
+    if (!log) return;
+    const fromBottom = log.scrollHeight - log.scrollTop;
+    const frag = document.createDocumentFragment();
+    while (box.firstChild) frag.appendChild(box.firstChild);
+    log.insertBefore(frag, log.firstChild);
+    log.scrollTop = log.scrollHeight - fromBottom;
+    $("#chatEmpty").classList.toggle("hidden", log.childElementCount > 0);
+  };
+  requestAnimationFrame(step);
 }
 
 function chatDisconnect() {
@@ -18440,57 +18668,27 @@ const HOUSE_MODE_WORDS = {
 // is not overwritten while it has focus: `refreshOpenSettings` already
 // skips a dialog with focus inside it, and a save re-renders only after
 // the change that triggered it has landed.
-// The severity floor, in words: what reaches a phone. The four are the
-// levels the page offers, one for each severity brAIn files at (#1598).
-const NOTIFY_FLOOR_WORDS = {
-  critical: "urgent alerts only",
-  serious: "serious problems and urgent alerts",
-  warning: "warnings, serious problems and urgent alerts",
-  info: "every finding",
-};
-const NOTIFY_LEVELS = [
-  ["critical", "Urgent only", "Leaks, smoke, a freezing pipe: what cannot wait."],
-  ["serious", "Serious problems too", "Also what is badly wrong but can wait a little."],
-  ["warning", "Warnings too", "Also smaller problems worth knowing about."],
-  ["info", "Everything", "Every finding brAIn files, even what needs nothing from you."],
-];
-
-function paintNotifyLevels(settings) {
-  const host = $("#setNotifyLevel");
-  if (!host) return;
-  const level = settings.notify_level || settings.notify_min_severity || "critical";
-  host.textContent = "";
-  NOTIFY_LEVELS.forEach(([id, name, about]) => {
-    const row = el("label", "choice");
-    const input = el("input");
-    input.type = "radio";
-    input.name = "choice-notify-level";
-    input.checked = id === level;
-    input.addEventListener("change", () => {
-      if (!input.checked) return;
-      saveSettings({ notify_level: id }, `Saved — ${NOTIFY_FLOOR_WORDS[id]} will notify you`);
-    });
-    row.appendChild(input);
-    row.appendChild(el("span", "choicetext", `${name} — ${about}`));
-    host.appendChild(row);
-  });
-  // The way back: drop the level chosen here and follow the add-on's own.
-  if (settings.notify_level) {
-    const back = el("button", "btn ghost", "Use the add-on's setting");
-    back.type = "button";
-    back.addEventListener("click", () => saveSettings({ notify_level: "" },
-      "Back to the add-on's setting"));
-    host.appendChild(back);
-  }
+// The severity floor the house set, in words: what reaches a phone. A
+// function with its own table, so ⚙'s summary row can say it whenever it
+// is drawn.
+function notifyFloorWords(level) {
+  const words = {
+    critical: "urgent alerts only",
+    serious: "serious problems and urgent alerts",
+    warning: "smaller problems, serious problems and urgent alerts",
+    info: "everything brAIn finds",
+  };
+  return words[level] || words.critical;
 }
 
-// The rule as it stands, in plain words: the level, then what is added to it.
+// The rule as it stands, in plain words: the level, then what is added to
+// it (#1598).
 function notifyRuleWords(settings) {
-  const level = settings.notify_level || settings.notify_min_severity;
   const policy = String(settings.notify_policy || "").trim();
   const extra = Array.isArray(settings.notify_policy_learned)
     ? settings.notify_policy_learned.length : 0;
-  let said = `brAIn notifies you about ${NOTIFY_FLOOR_WORDS[level] || NOTIFY_FLOOR_WORDS.critical}.`;
+  let said = "Right now: brAIn notifies you about "
+    + `${notifyFloorWords(settings.notify_level || settings.notify_min_severity)}.`;
   if (policy) said += ` It also follows your note, \u201c${policy}\u201d.`;
   if (extra) said += ` ${extra === 1 ? "1 line" : `${extra} lines`} added from your answers also apply.`;
   if (settings.speak_first === true) said += " Urgent problems are also said aloud.";
@@ -18505,7 +18703,18 @@ function renderNotifyPolicy(settings) {
   const box = $("#setNotifyPolicy");
   if (!box) return;
   if (document.activeElement !== box) box.value = settings.notify_policy || "";
-  paintNotifyLevels(settings);
+  // The level: the one pressed here, else the add-on option's, which is
+  // what decides until somebody presses one (#1598).
+  const level = $("#setNotifyLevel");
+  if (level) {
+    const chosen = String(settings.notify_level || "");
+    level.value = chosen || String(settings.notify_min_severity || "critical");
+    if (!level.value) level.value = "critical";
+    paintChoices("setNotifyLevel");
+  }
+  const reset = $("#setNotifyLevelReset");
+  if (reset) reset.classList.toggle("hidden", !settings.notify_level);
+  // The rule as it stands, in words, before the box that refines it.
   const now = $("#setNotifyNow");
   if (now) now.textContent = notifyRuleWords(settings);
   const list = $("#setNotifyLearned");
@@ -18534,6 +18743,14 @@ function renderNotifyPolicy(settings) {
     list.appendChild(row);
   });
 }
+
+$("#setNotifyLevel").addEventListener("change", () => {
+  const id = $("#setNotifyLevel").value;
+  saveSettings({ notify_level: id }, `Saved — brAIn will notify you about ${notifyFloorWords(id)}`);
+});
+$("#setNotifyLevelReset").addEventListener("click", () => {
+  saveSettings({ notify_level: "" }, "Back to the add-on's setting");
+});
 
 $("#setNotifyPolicy").addEventListener("change", async () => {
   const saved = $("#setNotifySaved");

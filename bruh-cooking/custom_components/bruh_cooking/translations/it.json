@@ -159,6 +159,39 @@
       }
     },
     "select": {
+      "preset": {
+        "name": "Preimpostazione",
+        "state": {
+          "steak_rare": "Bistecca, al sangue",
+          "steak_medium_rare": "Bistecca, media al sangue",
+          "steak_medium": "Bistecca, media",
+          "steak_well_done": "Bistecca, ben cotta",
+          "beef_roast": "Arrosto di manzo",
+          "short_ribs": "Costine di manzo",
+          "pork_chop": "Braciola di maiale",
+          "pulled_pork": "Spalla di maiale sfilacciata",
+          "chicken_breast": "Petto di pollo",
+          "chicken_thighs": "Sovracosce di pollo",
+          "salmon": "Salmone",
+          "white_fish": "Pesce bianco",
+          "shrimp": "Gamberi",
+          "soft_eggs": "Uova alla coque",
+          "vegetables": "Verdure",
+          "frozen_fries": "Patatine fritte surgelate",
+          "chicken_wings": "Alette di pollo",
+          "frozen_pizza": "Pizza surgelata",
+          "fresh_pizza": "Pizza fresca",
+          "roast_vegetables": "Verdure arrosto",
+          "roast_chicken": "Pollo arrosto",
+          "cookies": "Biscotti",
+          "cake": "Torta",
+          "leftovers": "Avanzi",
+          "salmon_fillets": "Filetti di salmone",
+          "dried_fruit": "Frutta essiccata",
+          "bread_dough": "Impasto per il pane",
+          "pot_roast": "Brasato di manzo"
+        }
+      },
       "oven_mode": {
         "name": "Modalità",
         "state": {
@@ -389,7 +422,14 @@
     },
     "restart_required": {
       "title": "Riavvia Home Assistant per completare l'aggiornamento di BRUH Cooking",
-      "description": "BRUH Cooking {version} è installato, ma Home Assistant esegue ancora {loaded}, la versione caricata all'ultimo avvio, quindi le correzioni dell'aggiornamento non sono ancora attive. Riavvia Home Assistant (Impostazioni > Sistema > Riavvia) per caricarla. Questo avviso scompare dopo il riavvio."
+      "fix_flow": {
+        "step": {
+          "confirm": {
+            "title": "Riavviare Home Assistant?",
+            "description": "BRUH Cooking {version} è installato, ma Home Assistant esegue ancora {loaded}, la versione caricata all'ultimo avvio, quindi le correzioni dell'aggiornamento non sono ancora attive. Riavvia Home Assistant (Impostazioni > Sistema > Riavvia) per caricarla. Questo avviso scompare dopo il riavvio.\n\nInvia per riavviarlo ora: automazioni e connessioni si fermano per un momento."
+          }
+        }
+      }
     }
   },
   "exceptions": {

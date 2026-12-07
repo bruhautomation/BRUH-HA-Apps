@@ -1007,8 +1007,16 @@ def _outside_air(house: House, sensor: str, owner_named: bool) -> bool:
     for eid in (sensor, *house.siblings(sensor)):
         if house.room_air_verdict(eid)[0] in ("placed", "marked"):
             return True
-    from .thermal import said_unconditioned  # noqa: PLC0415 — thermal is heavier
-    return house.area_id_of(sensor) in said_unconditioned(house, placed=True)
+    # The household's word, the area's own name, or the heat model's
+    # measurement of a thermometer in the same space (#1657).
+    from .thermal import unconditioned_space  # noqa: PLC0415 — thermal is heavier
+    if unconditioned_space(house, sensor):
+        return True
+    rooms = (house.snap.get("thermal") or {}).get("rooms") or {}
+    area = house.area_id_of(sensor)
+    return bool(area) and any(
+        house.area_id_of(t) == area and unconditioned_space(house, t, e)
+        for t, e in rooms.items() if isinstance(e, dict))
 
 
 def _damp_while_off(house: House, eid: str, shape: dict, plugs: list[str],
@@ -1019,9 +1027,9 @@ def _damp_while_off(house: House, eid: str, shape: dict, plugs: list[str],
         return None
     if _outside_air(house, week["sensor"], bool(week["said"])):
         house.gave_up("chore.dehumidifier", [{"entity_id": eid}],
-                      f"{house.label(week['sensor'])} is in a space you said "
-                      "nothing conditions, so its air is not what this "
-                      "machine is judged on", kind="explained")
+                      f"{house.label(week['sensor'])} is in a space nothing "
+                      "conditions, so its air is not what this machine is "
+                      "judged on", kind="explained")
         return None
     now_rh = humidity_now(week["sensor"])
     if now_rh is None or now_rh <= week["target"]:
@@ -1090,9 +1098,9 @@ def dehumidifier(snap: dict, now: float) -> list[dict]:
             continue
         if _outside_air(house, rh_eid, False):
             house.gave_up("chore.dehumidifier", [{"entity_id": eid}],
-                          f"{house.label(rh_eid)} is in a space you said "
-                          "nothing conditions, so its air is not what this "
-                          "machine is judged on", kind="explained")
+                          f"{house.label(rh_eid)} is in a space nothing "
+                          "conditions, so its air is not what this machine "
+                          "is judged on", kind="explained")
             continue
         plug = next((o for o in switches
                      if (house.states.get(o) or {}).get("state") == "on"), "")

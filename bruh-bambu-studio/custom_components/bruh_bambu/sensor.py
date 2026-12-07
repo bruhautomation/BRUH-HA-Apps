@@ -168,7 +168,7 @@ class FailureDetectionSensor(_PrinterSensor):
     """Print failure detection in a word, with what it last saw.
 
     off, idle, watching, looking, basic (no brAIn: the free checks only),
-    warning, failure, covered, dark, frozen, no_camera. Never unavailable,
+    unsure (the last look could not tell; it looks again a few layers on), warning, failure, covered, dark, frozen, no_camera. Never unavailable,
     for StatusSensor's reason: why it is not watching is the attribute.
     """
     key = "failure_detection"
@@ -192,6 +192,7 @@ class FailureDetectionSensor(_PrinterSensor):
         alert = watch.get("alert") or {}
         last = watch.get("last") or {}
         nxt = watch.get("next") or {}
+        blind = watch.get("blind") or {}
         attrs = {
             "sentence": watch.get("sentence"),
             "mode": watch.get("mode"), "sensitivity": watch.get("sensitivity"),
@@ -205,6 +206,9 @@ class FailureDetectionSensor(_PrinterSensor):
             "last_look_layer": last.get("layer"), "last_look": last.get("summary"),
             "last_look_decision": last.get("decision"),
             "last_look_confidence": last.get("confidence"),
+            # What to do about the newest look that could not see: the same
+            # words the panel's blind box says (watcher.blind_advice).
+            "blind_advice": blind.get("advice"), "blind_cause": blind.get("cause"),
             "alert_id": alert.get("id") if alert.get("open") else None,
             "alert_level": alert.get("level") if alert.get("open") else None,
             "alert": alert.get("summary") if alert.get("open") else None,

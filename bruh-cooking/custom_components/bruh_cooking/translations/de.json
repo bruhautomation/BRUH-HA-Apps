@@ -159,6 +159,39 @@
       }
     },
     "select": {
+      "preset": {
+        "name": "Voreinstellung",
+        "state": {
+          "steak_rare": "Steak, blutig",
+          "steak_medium_rare": "Steak, rosa",
+          "steak_medium": "Steak, medium",
+          "steak_well_done": "Steak, durchgebraten",
+          "beef_roast": "Rinderbraten",
+          "short_ribs": "Querrippe vom Rind",
+          "pork_chop": "Schweinekotelett",
+          "pulled_pork": "Gezupfte Schweineschulter",
+          "chicken_breast": "Hähnchenbrust",
+          "chicken_thighs": "Hähnchenoberschenkel",
+          "salmon": "Lachs",
+          "white_fish": "Weißer Fisch",
+          "shrimp": "Garnelen",
+          "soft_eggs": "Weiche Eier",
+          "vegetables": "Gemüse",
+          "frozen_fries": "Tiefkühl-Pommes",
+          "chicken_wings": "Hähnchenflügel",
+          "frozen_pizza": "Tiefkühlpizza",
+          "fresh_pizza": "Frische Pizza",
+          "roast_vegetables": "Ofengemüse",
+          "roast_chicken": "Brathähnchen",
+          "cookies": "Kekse",
+          "cake": "Kuchen",
+          "leftovers": "Reste",
+          "salmon_fillets": "Lachsfilets",
+          "dried_fruit": "Dörrobst",
+          "bread_dough": "Brotteig",
+          "pot_roast": "Schmorbraten"
+        }
+      },
       "oven_mode": {
         "name": "Modus",
         "state": {
@@ -389,7 +422,14 @@
     },
     "restart_required": {
       "title": "Starte Home Assistant neu, um das Update von BRUH Cooking abzuschließen",
-      "description": "BRUH Cooking {version} ist installiert, aber Home Assistant führt noch {loaded} aus, die Version, die beim letzten Start geladen wurde, daher wirken die Korrekturen des Updates noch nicht. Starte Home Assistant neu (Einstellungen > System > Neu starten), um sie zu laden. Dieser Hinweis verschwindet nach dem Neustart."
+      "fix_flow": {
+        "step": {
+          "confirm": {
+            "title": "Home Assistant neu starten?",
+            "description": "BRUH Cooking {version} ist installiert, aber Home Assistant führt noch {loaded} aus, die Version, die beim letzten Start geladen wurde, daher wirken die Korrekturen des Updates noch nicht. Starte Home Assistant neu (Einstellungen > System > Neu starten), um sie zu laden. Dieser Hinweis verschwindet nach dem Neustart.\n\nBestätige, um jetzt neu zu starten: Automationen und Verbindungen pausieren kurz."
+          }
+        }
+      }
     }
   },
   "exceptions": {

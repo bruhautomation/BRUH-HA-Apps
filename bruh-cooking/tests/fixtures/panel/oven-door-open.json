@@ -41,18 +41,6 @@
       "frozen": {
         "switch": "switch.kitchen_oven_frozen_food"
       },
-      "oven_mode": {
-        "select": "select.kitchen_oven_mode"
-      },
-      "convection": {
-        "select": "select.kitchen_oven_convection"
-      },
-      "level": {
-        "select": "select.kitchen_oven_level"
-      },
-      "continue": {
-        "button": "button.kitchen_oven_continue"
-      },
       "status": {
         "sensor": "sensor.kitchen_oven_status"
       },
@@ -74,11 +62,26 @@
       "error": {
         "sensor": "sensor.kitchen_oven_error"
       },
+      "continue": {
+        "button": "button.kitchen_oven_continue"
+      },
+      "preset": {
+        "select": "select.kitchen_oven_preset"
+      },
+      "oven_mode": {
+        "select": "select.kitchen_oven_mode"
+      },
+      "level": {
+        "select": "select.kitchen_oven_level"
+      },
       "target_temperature": {
         "number": "number.kitchen_oven_target_temperature"
       },
       "cook_time": {
         "number": "number.kitchen_oven_cook_time"
+      },
+      "convection": {
+        "select": "select.kitchen_oven_convection"
       }
     }
   },
@@ -218,6 +221,30 @@
       "last_changed": "2026-10-25T18:00:00+00:00",
       "last_updated": "2026-10-25T18:00:00+00:00"
     },
+    "select.kitchen_oven_preset": {
+      "entity_id": "select.kitchen_oven_preset",
+      "state": "unavailable",
+      "attributes": {
+        "options": [
+          "frozen_fries",
+          "chicken_wings",
+          "frozen_pizza",
+          "fresh_pizza",
+          "roast_vegetables",
+          "roast_chicken",
+          "cookies",
+          "cake",
+          "leftovers",
+          "salmon_fillets",
+          "dried_fruit",
+          "bread_dough",
+          "pot_roast"
+        ],
+        "friendly_name": "Kitchen Oven Preset"
+      },
+      "last_changed": "2026-10-25T18:00:00+00:00",
+      "last_updated": "2026-10-25T18:00:00+00:00"
+    },
     "sensor.kitchen_oven_active_mode": {
       "entity_id": "sensor.kitchen_oven_active_mode",
       "state": "air_fry",
@@ -317,16 +344,16 @@
           "error",
           "updating"
         ],
-        "device_class": "enum",
-        "friendly_name": "Kitchen Oven Status",
-        "last_contact": "2026-10-25T18:00:00+00:00",
+        "last_contact": "2026-10-25T11:00:00-07:00",
         "last_cook": {
           "started_at": "2026-10-25T18:00:00+00:00",
           "target_temperature": 400.0,
           "temperature_unit": "°F",
           "duration_minutes": 10,
           "settings_from": "started on the appliance or in the app"
-        }
+        },
+        "device_class": "enum",
+        "friendly_name": "Kitchen Oven Status"
       },
       "last_changed": "2026-10-25T18:00:00+00:00",
       "last_updated": "2026-10-25T18:00:00+00:00"

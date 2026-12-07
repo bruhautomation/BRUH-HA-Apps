@@ -66,6 +66,8 @@ export interface SprayPlannerProps {
   initialCropIds?: number[];
   /** Each crop's season state (Needs cover, Dormant, Finished ...), by crop id. */
   seasonStates: Record<number, SeasonState>;
+  /** Each crop's status word as the Crops list shows it (`cropStatusWord`), by crop id. */
+  statusWords: Record<number, string | null>;
   /** The next good spray window, "tomorrow 8–11 am", or null if the forecast has none. */
   nextOpening: string | null;
 }

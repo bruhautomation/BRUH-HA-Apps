@@ -391,12 +391,19 @@ Then use it in `dashboard.yaml` as `type: custom:morph-pets`. The contract:
   or section label that already names it ("Doors") starts with what it
   knows ("2 open", "All locked"), not with the same word as a title of
   its own.
-- **An opened card says what it is and what it is doing, first.** Opened, a
+- **An opened card says what it is and what it is doing first, in one
+  sentence, and every part under it reads at a glance.** Opened, a
   card leads with the thing's name and its state in the mode that is
   selected ("Coffee machine · Idle", "Coffee machine · Brewing · 93° · 2 min left"), and
   only then its settings and switches. A mode selector and one toggle with
   no name and no state is a dead end for someone asking whether it is
-  ready.
+  ready. An opened room or overview leads with one sentence of what matters
+  in it now ("Dryer done yesterday 6:10 PM, not emptied"), before any row or
+  chart. Every row under it is named in the household's words, never an
+  entity id, a helper's or attribute's name or a field such as
+  `cycle_state`; a row that cannot be named that way is left out. A chart of
+  bars (loads, runs, cycles) says, for the bar a finger taps, its day and
+  how long it lasted ("Tue · 1h 12m"), in place inside the card.
 - **A button that carries a status says it whole.** A button with a name
   and a status under it ("TVs", "Speakers") says a short status that
   fits: the count and at most one name ("TV on", "3 of 11 playing",
@@ -427,8 +434,9 @@ Then use it in `dashboard.yaml` as `type: custom:morph-pets`. The contract:
   since"), and ask for a fresh one if the card can; never draw "the garage is
   open" beside a tile that says it is closed. Morph's own story line does
   this with `checkDoorClaims` (`util.js`).
-- **A door the house usually leaves open is calm, and anything unlocked or
-  unusual leads.** A card about doors, windows and locks reads brAIn's door
+- **A door the house usually leaves open is calm, anything unlocked or
+  unusual leads in a headline of two lines at most, and every row says
+  whether it is a door or a window.** A card about doors, windows and locks reads brAIn's door
   habits before it colours an open door: `this._hass.callWS({type:
   "morph/load"})` answers `brain.feed.doors`, keyed by entity id, where
   `now` is the share of this hour that door is usually open (absent when
@@ -439,11 +447,41 @@ Then use it in `dashboard.yaml` as `type: custom:morph-pets`. The contract:
   An unlocked lock comes first, then an opening that is not usual; the
   card's headline names that first ("Side door unlocked · 2 doors open as
   usual"), wraps rather than ending in an ellipsis at 390px, and is rose
-  only for what needs somebody. Morph's own `list` card does this.
+  only for what needs somebody. It is two lines at most at 390px: when
+  everything that needs somebody does not fit, it names the one thing that
+  needs action and counts the rest in words ("Side door unlocked · 2
+  windows open"), never "+1 open" for things it does not name and never a
+  name cut short. Opened, each row names its thing whole (it wraps) and
+  says what kind it is from the entity's `device_class` ("Office · window ·
+  open", "Garage · garage door · closed"), so every count on the card is a
+  count of things the card names. Morph's own `list` card does this.
 - **An old reading is marked old.** A card that dates its readings ("64.2° ·
   50 min ago") marks one that has not been updated for 30 minutes or more
   as stale (dimmed, with its age in words) so it is never read as a live
   figure; a reading that is current shows no age at all.
+- **One outdoor temperature on a card, or each one named by its source
+  with its age; a chart of several lines has a legend.** A card that has
+  the weather entity's temperature and an outdoor sensor's shows one of them
+  (the sensor while it is fresh, the weather's when it is not), or labels
+  both by where each comes from and how old it is ("Porch sensor 57° · 35
+  min ago", "Weather 51° · 10 min ago"): never two outdoor figures a few
+  degrees apart with an age on one and nothing on the other. A chart with
+  more than one line names each line in its own colour in a legend beside
+  or under the plot, and its axis labels never print over one another at
+  390px (fewer ticks, or the labels in a row under the plot).
+- **A door is open only when its contact sensor says so, and locked or
+  unlocked by its lock: a door whose contact reads closed is never "open".** A door with a smart lock often has two door sensors, the lock's
+  own and a contact sensor on the door. `brain.feed.door_pairs` (from
+  `morph/load`) names them, keyed by the lock's own sensor:
+  `{lock, contact}`. The door is open only while the contact reads open.
+  With the lock locked and the contact closed, the door is closed whatever
+  the lock's own sensor says. With the lock unlocked, the contact closed and
+  the lock's sensor open, the two sensors disagree: say "Unlocked" and, if
+  the card shows the sensors, that they disagree ("lock's sensor reads
+  open, door sensor closed"), never "Open". Every line on the card that
+  names the door (its headline, a chip, its row) uses one word for the
+  pair: "Open", "Unlocked" or "Locked", as Morph's story and brAIn's
+  summary do, so the top of the page and the card never disagree.
 - **A script or scene a Morph tile already runs is not a second control in a
   card.** A Bedtime pill saying "tap to run" in a card above a Bedtime tile
   saying "Ran last night 12:35 AM" reads as two different things. Leave it to
@@ -498,12 +536,20 @@ Then use it in `dashboard.yaml` as `type: custom:morph-pets`. The contract:
   ("last on Tue 8:12 PM" reads as the coming Tuesday). Every last-ran, last-on,
   last-seen and since on one card uses the same style. Morph's own cards use
   `pastWhen` (`util.js`); a built card writes the same shapes.
-- **A machine that is off shows that it is off, not its empty readings.** An
+- **A machine that is off shows that it is off, not its empty readings, and
+  a chart ends where its readings stop.** An
   oven, a dryer or a heater in off or standby does not draw its live chart
   (a heat line over nothing) or a dash for each reading it has
   while running (inside, target, time left): one line says so ("Oven is
   off", with when it was last used when that is known), and the chart and
-  readings come back when it runs.
+  readings come back when it runs. A chart never carries its last reading
+  on to now once the readings stopped (the readout shows a dash, the entity
+  is `unavailable` or `unknown`, history has a row with no value): the line
+  ends there, the stretch after it is greyed, and a line beside the chart
+  says since when ("No reading since 4:02 PM"), never a flat plateau that
+  reads as live. A stretch with no readings in the middle breaks the line
+  rather than being bridged. Morph's own charts do this
+  (`history.stoppedAt`).
 - **A total agrees with the figures beside it, and a level stops at full.**
   A "Last 24 hours" total, its chart and the card's "today" and "yesterday"
   read the same meter from the same source (statistics' `change`, summed, or
@@ -514,10 +560,13 @@ Then use it in `dashboard.yaml` as `type: custom:morph-pets`. The contract:
   reservoir) above 100% is shown as 100% and "over full", never a bare
   "107%".
 - **No line a card writes ends in an ellipsis: a tab, a chip, a subtitle, a
-  header's status line and an opened card's own sentences fit whole or wrap.**
+  header's status line, a row's status and an opened card's own sentences
+  fit whole or wrap, and the time or amount in one is never the part cut.**
   "Done 9:05 PM", "Running · 31 min left", never a sentence cut off ("last
   load ended 6:15 …", "last notice Nov 2…"). Check it at 390px, closed and
-  opened. A line about the past shortens its date to a word ("Yesterday
+  opened. An appliance's status keeps its figure ("Cleaned 2h ago",
+  "Washer · 31 min left"): shorten the words before it, or let it wrap,
+  never "cleaned …". A line about the past shortens its date to a word ("Yesterday
   8:12 PM") before it gives up words; a sentence wraps (`white-space:normal`,
   no `text-overflow:ellipsis`). A status line that names several things
   names the ones that are on or running first, then the rest, so the part
@@ -548,23 +597,36 @@ Then use it in `dashboard.yaml` as `type: custom:morph-pets`. The contract:
   statistic, its history, a sensor brAIn keeps), never a constant written
   into the card. With no baseline to name, say the figure without the
   judgement.
-- **Everything you can press is a 40px target, a tile's or row's Lock or
-  Unlock button, header icons and chips included, its word never clipped,
-  and a chip that cannot be pressed does not look like one.** A tile's or row's action
+- **Everything you can press is a 40px target and every button is 44px on
+  a phone: a tile's or row's Lock or Unlock button, a footer's buttons,
+  Tune, a person's tile, header icons and chips included, its word never
+  clipped or traded for a bare icon, no two targets overlap, and a chip that
+  cannot be pressed does not look like one.** A
+  tile's or row's action
   button (Lock, Unlock, Open, Start) is the press that matters most on the
   card: give the one class they all share `min-height: 40px`, padding and
   `line-height: normal` (a fixed `height` or a tight `line-height` cuts the
-  bottom of the word), never a size per card. A scene chip, a mode button, a small text button, the icon
+  bottom of the word), never a size per card, and never a fixed `width` or
+  `overflow: hidden` on it: the button is as wide as its word plus its
+  padding. On a phone (`@media (pointer: coarse), (max-width: 639.98px)`)
+  a button is 44px tall: the Lock and Unlock buttons, the buttons along a
+  card's foot (Ask brAIn, Tell brAIn, Refresh), a header's Tune, and a
+  person's tile or row that opens the person; a chip stays 40px. A scene chip, a mode button, a small text button, the icon
   buttons in a card's header (refresh, a settings or tune icon), a calendar's
   or a person's name chip, a temperature chip, a row that opens a person, a
   reading chip that does something when tapped (a `div` with a click handler
   is a target too) is at least 40px tall and 40px wide (`min-height` and
   `min-width`, never a fixed `height` under it), at 390px and at 1200px, with
   a gap between neighbours, so a finger on a phone hits the one it means. A
-  row of chips wraps rather than shrinking them. Where a 40px box would move
-  the layout (a word inside a sentence, a slim chip), keep the look and pad
-  the box itself: `padding-block` with an equal negative `margin-block`, so
-  the element's own box (what a tap and a measure hit) is 40px. A transparent
+  row of chips wraps rather than shrinking them, and its rows keep a gap: a
+  chip in a row that can wrap has its whole 40px box in the flow, never a
+  negative margin, which lays one row's boxes over the next. Where a 40px
+  box would move the layout (a word inside a sentence, a slim chip alone on
+  its line), keep the look and pad the box itself: `padding-block` with an
+  equal negative `margin-block`, so the element's own box (what a tap and a
+  measure hit) is 40px. A tile's name and its Lock or Unlock button both
+  stay whole on a narrow tile: the name wraps, and the button keeps its word
+  (on a row under the name when the tile is too narrow for both). A transparent
   `::before` does not count inside a row that scrolls sideways or any box
   with `overflow` other than visible: it is clipped there, and the box a
   finger can hit stays small.
@@ -867,17 +929,17 @@ say when each field is filled; in short:
 
 Morph asks the person whether to send a `code_issue`; never file one yourself.
 
-## Answering a versions request
+## Answering a variants request
 
-A Tell about one card asks for **versions** unless the person pressed *Just do
-it*. The prompt says so (“versions of one card”), and the run can only read: no
-file, no Home Assistant change, nothing in Morph's code. The person sees each
-version drawn live in the card's place, with the house's real states, and
-Morph KEEPS every version of the card (A, B, C…), so the person can make one the
-card, switch back to another, and come back to them later; making one the card
-is one commit (and asks you for the Home Assistant changes it needs, only for
-the one picked). What you answer is added to the versions the person has; the
-prompt lists them, so do not repeat one.
+A Tell about one card asks for **variants** unless the person pressed *Just do
+it*. The prompt says so (“variants of one card”), and the run can only read: no
+file, no Home Assistant change. The person sees each variant drawn live in the
+card's place, with the house's real states, flips between them, keeps talking to
+any one of them, and Morph KEEPS every variant of the card (A, B, C…); promoting
+one is one commit (and asks you for the Home Assistant changes it needs, only for
+the one promoted). Every round on a card continues the same thread with you, and
+the prompt lists the earlier rounds and the variants the person has: do not
+repeat one.
 
 - **Genuinely different ideas, not three shades of one.** A different card type,
   a different layout or a different thing put first (one big number; a chart of
@@ -888,17 +950,25 @@ prompt lists them, so do not repeat one.
 - **Each version is the card's whole config**, the keys dashboard.yaml takes for
   one card, without `id` (Morph keeps the card's own). A version that does not
   read as a card is dropped before anybody sees it.
+- **A variant may be code.** When no existing card can draw the idea, or the card
+  is a copy of a card type and the idea is in its code, give `type_code`: the
+  whole card type as `types/<slug>.yaml` would hold it (kind `element` with the
+  whole `js`, whose default export is the card's class; or kind `template` with
+  its `card`), and make `card` a copy of it (`type: custom:morph-type-<slug>` and
+  its variables). Reuse the card's own type slug to change that type (promoting
+  it changes every copy); a new slug for a new type. Morph draws the code from
+  your answer and writes the files only when the person promotes the variant.
 - **`label` is at most two words** (“Compact”), and **`idea` one line** (“One
   line, temperature first”).
 - **`needs`** lists what a version needs from Home Assistant that does not exist
   yet (a template sensor for an average), one line each; nothing is made unless
   that version is picked.
-- A request names the version it starts from (“START FROM VERSION B”, “MAKE
-  VARIATIONS ON VERSION B”). When the person pointed at a part of it, the prompt
+- A request names the variant it starts from (“START FROM VARIANT B”, “MAKE
+  VARIATIONS ON VARIANT B”). When the person pointed at a part of it, the prompt
   has **THE MARKED PART**: what it is (a row, the chart, a control, the title),
   the entity it belongs to and where that sits in the version's YAML, and what
   is wrong with it. Answer with two or three different fixes to THAT part and
   keep the rest of the version as it is.
-- When only Morph's own code can do what was asked (a new card type, a card's
-  JavaScript), give no versions and say so in `code_only`: the person can ask
-  for the single change instead.
+- When only Morph's own panel code can do what was asked (no card or card type
+  can), give no variants and say so in `code_only`: the person can ask for the
+  single change instead.

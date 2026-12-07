@@ -28,6 +28,7 @@ BRUH-HA-Apps/
 │   │   ├── actions.py           # The action miner: who or what changed something
 │   │   ├── baselines.py         # What is normal here, per entity per hour of the week
 │   │   ├── weekly.py            # The week's report: gathered and capped before a model runs
+│   │   ├── usage_pressure.py    # What the usage limit cost per day, and which check rows wait while the window is nearly spent
 │   │   ├── synthesis.py         # The week's one thing, chosen across the week, the rank kept beside it
 │   │   ├── deep_review.py       # A press that reads the whole house and files nothing
 │   │   ├── energy.py            # What the house used, from HA's own energy sources
@@ -232,6 +233,13 @@ BRUH-HA-Apps/
 │   └── panel/                   # server (routes, ingress/token guard), tasks (queue, approval),
 │                                #   runner (the one-errand seam), purchase_hook (spending guard),
 │                                #   browser (Chrome + the sign-in xterm), browsers (which Claude in Chrome), setup_state, profiles (shopping profile per store), system_prompt.md
+├── bruh-twinkly/                # Calm looks for Twinkly lights, written into the lights' memory
+│   ├── config.yaml              # no host network; hassio_api for /network/info (the scan)
+│   ├── panel/                   # effects (numpy engine: styles, seamless loops, encode),
+│   │                            #   looks (20 built-in + the user's), twinkly (the local API client:
+│   │                            #   HTTP + UDP real time), trees (registry, play/upload, managed
+│   │                            #   memory, live preview), discovery (gestalt sweep), store, server
+│   └── custom_components/bruh_twinkly/  # a light + a look select per set of lights; services
 ├── tests/
 │   ├── corpus/                  # Houses and what was true of them — the frozen entries,
 │   │                            #   the schema, the one scorer's corpus shape, and replay.py

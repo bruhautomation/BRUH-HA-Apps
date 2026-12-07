@@ -30,11 +30,22 @@ PROBLEM_WORDS = {
 }
 VERDICTS = ("ok", "warning", "failure", "cannot_see")
 PLATE = ("empty", "has_print", "unknown")
+# Why a look could not see, as brAIn says it (only with `cannot_see`): what a
+# person is told to do about it is the watcher's (`watcher.blind_advice`),
+# read by the panel and the card alike, so it follows this and never the
+# summary's words.
+BLIND_CAUSES = ("blocked", "lens", "aimed_away", "blurred", "dark", "other")
 
 # How sure a failure must be before the printer is paused, and how sure
 # anything must be before somebody is told, by the sensitivity chosen.
 PAUSE_AT = {"low": 0.85, "medium": 0.75, "high": 0.65}
 WARN_AT = {"low": 0.7, "medium": 0.55, "high": 0.4}
+# A look that says the print is fine with less certainty than this did not
+# check it (a bed seen edge-on, a smear): it is "unsure", said as "could not
+# check", and looked at again a few layers on instead of at the plan's next
+# look. A warning or a failure is never made unsure: those keep their own
+# thresholds above.
+UNSURE_BELOW = 0.5
 # Problems that are worth a word but never worth stopping a print for.
 NEVER_PAUSE = {"stringing", "warping", "other"}
 
@@ -49,6 +60,7 @@ SCHEMA = {
         "summary": {"type": "string", "maxLength": 240},
         "plate": {"type": "string", "enum": list(PLATE)},
         "where": {"type": "string", "maxLength": 120},
+        "blind_cause": {"type": "string", "enum": list(BLIND_CAUSES)},
     },
 }
 
@@ -125,6 +137,10 @@ def prompt(ctx: dict) -> str:
         "plate: `empty` if nothing at all is on the build plate (or the plate has been taken " +
         "out of the printer), `has_print` if a print is on it, `unknown` if you cannot tell.",
         "where: optional, where in picture 1 the problem is (\"left front corner\").",
+        "blind_cause: only with `cannot_see`, why: `blocked` something between the camera " +
+        "and the plate hides it (not the toolhead passing), `lens` the lens itself is dirty, " +
+        "fogged or covered, `aimed_away` the camera points away from the plate, `blurred` " +
+        "the picture is smeared by movement, `dark` too dark to see, `other` anything else.",
     ])
 
 
@@ -161,14 +177,16 @@ def parse(data) -> dict | None:
                    }.get(verdict, f"Looks like {PROBLEM_WORDS[problem]}.")
     if verdict == "ok" and problem != "none":
         problem = "none"
+    cause = data.get("blind_cause")
     return {"verdict": verdict, "confidence": round(confidence, 2), "problem": problem,
             "summary": summary, "plate": plate,
-            "where": " ".join(str(data.get("where") or "").split())[:120]}
+            "where": " ".join(str(data.get("where") or "").split())[:120],
+            "blind_cause": cause if verdict == "cannot_see" and cause in BLIND_CAUSES else None}
 
 
 def decide(answer: dict, *, sensitivity: str = "medium", mode: str = "pause",
            ignored=(), no_pause=()) -> str:
-    """What a checked verdict means: ok, watch, warning, failure (pause), ignored or blind.
+    """What a checked verdict means: ok, unsure, watch, warning, failure (pause), ignored or blind.
 
     `ignored` are problems somebody said to ignore on this print: they are
     recorded and raise nothing. `no_pause` are problems somebody already
@@ -178,7 +196,7 @@ def decide(answer: dict, *, sensitivity: str = "medium", mode: str = "pause",
     if verdict == "cannot_see":
         return "blind"
     if verdict == "ok":
-        return "ok"
+        return "unsure" if confidence < UNSURE_BELOW else "ok"
     pause_at = PAUSE_AT.get(sensitivity, PAUSE_AT["medium"])
     warn_at = WARN_AT.get(sensitivity, WARN_AT["medium"])
     if problem in ignored:

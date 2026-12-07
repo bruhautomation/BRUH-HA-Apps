@@ -101,16 +101,14 @@ const css = `
   .roll { padding: 8px 12px; border-radius: 8px; box-sizing: border-box;
     display: flex; flex-direction: column; justify-content: flex-start;
     background: var(--secondary-background-color); }
-  /* The badge wraps under the bay's name when the two do not fit across
-     a narrow tile: on one unbreakable line it ran past the tile's edge. */
-  .roll .who { font-size: 12px; line-height: 16px; color: var(--bp-muted);
-    display: flex; flex-wrap: wrap; align-items: center; gap: 2px 6px; }
-  /* Which roll text prints on: a badge beside the bay's name, or under it
-     when the tile is too narrow for both. */
-  .roll .tag { font-size: 12px; line-height: 16px; font-weight: 600; padding: 0 6px;
-    white-space: nowrap;
-    border-radius: 999px; color: var(--bp-accent);
-    background: color-mix(in srgb, var(--primary-color) 14%, transparent); }
+  .roll .who { font-size: 12px; line-height: 16px; color: var(--bp-muted); }
+  /* Which roll typed text goes to is a sentence on the last line of BOTH
+     tiles, pinned to the bottom: a badge beside the bay's name wrapped
+     under it on a phone and made that one tile taller, and "prints text"
+     did not say whose text. The other tile says what pressing it does. */
+  .roll .dest { font-size: 13px; line-height: 18px; color: var(--bp-muted);
+    margin-top: auto; padding-top: 4px; }
+  button.roll.on .dest { color: var(--bp-accent); font-weight: 700; }
   .roll .low { color: var(--warning-color, #b26a00); font-weight: 600; }
   /* A roll's name wraps: the one that tells two rolls apart is the end of it. */
   .roll .what { font-size: 14px; font-weight: 600; margin: 4px 0;
@@ -552,12 +550,6 @@ class BruhPrintCard extends HTMLElement {
        * chosen one is also told by its outline, and says so in the panel's
        * words. */
       who.append(side === 'left' ? 'Left roll' : 'Right roll');
-      if (loaded && choosable && entity.attributes.stock === chosen) {
-        const tag = document.createElement('span');
-        tag.className = 'tag';
-        tag.textContent = 'prints text';
-        who.append(tag);
-      }
       const what = document.createElement('div');
       what.className = 'what';
       what.textContent = loaded
@@ -604,6 +596,13 @@ class BruhPrintCard extends HTMLElement {
         }
         if (counted) box.append(bar);
         if (est.textContent) box.append(est);
+      }
+      if (choosable && loaded) {
+        const dest = document.createElement('div');
+        dest.className = 'dest';
+        dest.textContent = entity.attributes.stock === chosen
+          ? 'Typed text goes here' : 'Tap to print text here';
+        box.append(dest);
       }
       wrap.append(box);
     }

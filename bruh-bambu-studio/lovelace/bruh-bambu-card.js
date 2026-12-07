@@ -63,6 +63,12 @@ function esc(text) {
     '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 }
 
+// A tray's material as a person reads it: Bambu's "TPU-AMS" (its TPU made
+// for the AMS) is TPU. The same function as the panel's (design.js).
+function filamentType(type) {
+  return String(type || '').replace(/-AMS$/i, '');
+}
+
 function duration(min) {
   if (min == null) return '';
   const h = Math.floor(min / 60);
@@ -210,7 +216,7 @@ const css = (morph) => `
 // or the camera could not see: the icon says what the words say.
 const SHIELD_ALERT = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12,1L3,5V11C3,16.55 6.84,21.74 12,23C17.16,21.74 21,16.55 21,11V5L12,1M11,7H13V13H11V7M11,15H13V17H11V15Z"/></svg>';
 const SHIELD_OK = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12,1L3,5V11C3,16.55 6.84,21.74 12,23C17.16,21.74 21,16.55 21,11V5L12,1M10,17L6,13L7.41,11.59L10,14.17L16.59,7.58L18,9L10,17Z"/></svg>';
-const WATCH_WORDS = { idle: 'On · waiting for a print', watching: 'Watching', looking: 'brAIn is looking',
+const WATCH_WORDS = { idle: 'On · waiting for a print', watching: 'Watching', looking: 'brAIn is looking', unsure: 'Could not check',
   basic: 'Watching (without brAIn)', warning: 'Warning', failure: 'Print failed', covered: 'Camera covered — not checking',
   dark: 'Too dark to see — not checking', frozen: 'Camera frozen — not checking', no_camera: 'No camera — not checking' };
 
@@ -277,22 +283,28 @@ class BruhBambuCard extends HTMLElement {
     }
     // Nothing to answer: one quiet line, and the next look where it is known.
     // The line wraps between words rather than cutting the reason off.
-    // The light being off is the one blind look a person can fix, so it
+    // The light being off is the one blind look a person can fix here, so it
     // warns. Any other look that could not see, while the detection is
     // otherwise watching, is calm: it says what the camera showed (the look's
-    // own summary), that nothing is needed, and when the next look is. A run
-    // of them turns the state itself to covered or dark, which warns (#1507).
+    // own summary) and what to do, in the panel's own words (`blind_advice`,
+    // watcher.blind_advice: nothing, or clear the view, or clean the lens),
+    // with the next look. A run of them turns the state itself to covered or
+    // dark, which warns.
     // Only a print being watched has a last look that is news.
     const blind = a.last_look_decision === 'blind' && ['watching', 'looking', 'basic'].includes(d.state);
     const dark = blind || d.state === 'dark';
     const lightOff = dark && p.attrs.chamber_light === false;
     const next = a.next_look_layer ? `the next look is at layer ${a.next_look_layer}` : 'it looks again later in the print';
     const why = String(a.last_look || '').trim().replace(/[.\s]+$/, '');
+    // A look that saw the print but could not tell (a bed seen edge-on) is
+    // calm the same way, and says which look it was.
+    const unsure = d.state === 'unsure';
     const words = lightOff ? "Couldn't see the print — light is off"
-      : blind ? `The last look couldn't see the print${why ? `: ${why}` : ''}. Nothing is needed; ${next}.`
+      : unsure ? `The look${a.last_look_layer ? ` at layer ${a.last_look_layer}` : ''} couldn't check the print; ${next}.`
+      : blind ? `The last look couldn't see the print${why ? `: ${why}` : ''}. ${a.blind_advice || `Nothing is needed; ${next}.`}`
         : `${WATCH_WORDS[d.state] || d.state}${d.state === 'watching' && a.next_look_layer ? ` · next look at layer ${a.next_look_layer}` : ''}`;
     // The "!" shield for any look that could not see; its colour says how much it matters.
-    const shield = tone || lightOff || blind ? SHIELD_ALERT : SHIELD_OK;
+    const shield = tone || lightOff || blind || unsure ? SHIELD_ALERT : SHIELD_OK;
     return `<div class="watch quiet ${tone || (lightOff ? 'warn' : '')}"><div class="line" title="${esc(a.sentence || words)}">${shield}<span class="text"><b>Failure detection</b> <span>${esc(words)}</span></span></div></div>`;
   }
 
@@ -389,7 +401,7 @@ class BruhBambuCard extends HTMLElement {
       const open = this._open.has(a.bruh_bambu_printer);
       const trays = [...(Array.isArray(a.ams) ? a.ams : []), ...(a.external_spool ? [a.external_spool] : [])];
       const ams = cfg.show_ams && trays.length
-        ? `<div class="ams">${trays.map((t) => `<span class="tray${a.active_tray === t.slot ? ' active' : ''}" title="${esc(t.name || t.type)}"><i style="background:${esc(t.colour || 'transparent')}"></i>${t.slot === 'external' ? 'Ext' : t.slot + 1} ${esc(t.type)}${t.remaining != null ? ` ${t.remaining}%` : ''}</span>`).join('')}</div>` : '';
+        ? `<div class="ams">${trays.map((t) => `<span class="tray${a.active_tray === t.slot ? ' active' : ''}" title="${esc(t.name || t.type)}"><i style="background:${esc(t.colour || 'transparent')}"></i>${t.slot === 'external' ? 'Ext' : t.slot + 1} ${esc(filamentType(t.type))}${t.remaining != null ? ` ${t.remaining}%` : ''}</span>`).join('')}</div>` : '';
       const camId = cfg.show_camera && !offline ? this._cameraOf(p) : null;
       const cam = camId ? `<div class="cam" data-cam="${esc(camId)}"></div>` : '';
       const detection = this._detectionOf(p);

@@ -5,6 +5,30 @@ All notable changes to the **BRUH Minecraft Server** add-on are documented here.
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and this
 project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## 1.20.8
+
+### Changed
+
+- Add-ons: Remove is a full-size button at the end of each row, set apart from Enabled and Use in this world, and asks first, naming the add-on (1731).
+- Backups: Restore asks first in the panel, naming the snapshot's time and saying that everything built since is lost and the server restarts; manual backups and backups taken before a world change are marked in the list (1732).
+
+## 1.20.7
+
+### Fixed
+
+- BRUH Sight runs at most two console commands at once, on threads of their own, so a plugin's slow answer never stalls the live view the panel reads every second; a third command at the same moment goes over RCON instead, sent once (1701).
+
+## 1.20.6
+
+### Changed
+
+- On a phone the tabs wrap onto two rows, so every tab shows at once and the open one is never cut off; the ‹ › arrows are gone (1633).
+- Add-ons: each plugin, data pack and resource pack row has a small Remove text action, and only a conflict keeps the red Remove button, so it stands out; the list is shorter (1634).
+
+### Fixed
+
+- A console command answers with what was said to it, not whatever the console printed in the same seconds: on Paper and Purpur, BRUH Sight runs the command and hands back only its own replies, including a plugin's late answer (a skin set or a player's skin info), and a command that was sent is never sent twice. Without BRUH Sight, the console fallback leaves out chat, server announcements, joins, leaves and advancements (1677).
+
 ## 1.20.5
 
 ### Fixed

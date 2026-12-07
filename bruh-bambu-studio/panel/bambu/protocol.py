@@ -238,7 +238,8 @@ def _fan(value):
 
 def _tray(tray: dict, slot: int, measured: bool = True) -> dict:
     """One tray. An AMS Lite cannot measure what is left (it reports 100 for
-    every tray), so `measured` False says unknown rather than full."""
+    every tray) and the external spool holder cannot either (it reports 0),
+    so `measured` False says unknown rather than full or empty."""
     remain = tray.get("remain") if measured else None
     return {
         "slot": slot,
@@ -314,7 +315,8 @@ def summarise(status: dict, model: str | None = None, serial: str | None = None)
     now = _int(ams.get("tray_now"))
     active = "external" if now == 254 else now if now is not None and now < 64 else None
     vt = p.get("vt_tray") if isinstance(p.get("vt_tray"), dict) else {}
-    external = _tray(vt, 254) if vt.get("tray_type") else None
+    # The spool holder has no reader: its `remain` (0) is not a measurement.
+    external = _tray(vt, 254, measured=False) if vt.get("tray_type") else None
     if external:
         external["slot"] = "external"
     hms = [h for h in p.get("hms") or [] if isinstance(h, dict)]

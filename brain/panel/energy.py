@@ -314,8 +314,19 @@ async def week(session, now: float | None = None,
     device_ids = [d for d in device_sources(prefs)
                   if d not in energy_ids and d not in cost_ids]
     if not energy_ids:
-        return {"available": False,
-                "reason": "no energy configuration in Home Assistant"}
+        # No whole-house meter declared. The sensors that already measure
+        # one device each are still the house's own figures, said device
+        # by device and never summed (see the module docstring: a sum of
+        # them is the double count). None of them either is a section the
+        # report leaves out, saying which meter is missing.
+        out = {"available": False,
+               "reason": "no energy configuration in Home Assistant",
+               "missing": MISSING_METER}
+        try:
+            out.update(await _metered_devices(session, prefs, now, tz))
+        except Exception as exc:  # noqa: BLE001 — the section stays out
+            log.info("could not read the device meters: %s", exc)
+        return out
 
     prior_start, mid, end = windows(now, tz)
     # One fetch covering both windows: two calls could straddle a purge
@@ -369,6 +380,65 @@ async def week(session, now: float | None = None,
         out["devices"] = each
         out["devices_unit"] = _first_unit(units, device_ids) or "kWh"
     return out
+
+
+# What a house with no energy configuration lacks, in the words of the
+# screen that fixes it.
+MISSING_METER = ("a grid consumption meter in Home Assistant's Energy "
+                 "dashboard (Settings, Dashboards, Energy)")
+ENERGY_UNITS = frozenset({"wh", "kwh", "mwh"})
+
+
+async def _metered_devices(session, prefs: dict | None, now: float,
+                           tz: dt.tzinfo) -> dict:
+    """This week's use per device meter, for a house with no grid meter.
+
+    The Energy dashboard's own individual devices when it lists any;
+    otherwise every sensor whose long-term statistic is an energy sum
+    (a smart plug's or an appliance's own kWh counter). `{}` when none
+    measured enough of the week."""
+    ids = device_sources(prefs)
+    # Where the list came from: the household's own device list on the
+    # Energy dashboard, or every energy counter in the statistics, which
+    # can hold the same device twice (a plug and a meter helper on it) and
+    # a whole-house counter, so its figures are never shared out.
+    origin = "dashboard" if ids else "statistics"
+    if not ids:
+        import ha_data  # noqa: PLC0415
+
+        results = await ha_data._ws_commands(session, [{
+            "type": "recorder/list_statistic_ids", "statistic_type": "sum"}])
+        for row in results[0] or []:
+            if not isinstance(row, dict):
+                continue
+            sid = str(row.get("statistic_id") or "")
+            unit = str(row.get("display_unit_of_measurement")
+                       or row.get("unit_of_measurement") or "")
+            if sid.startswith("sensor.") and unit.lower() in ENERGY_UNITS:
+                ids.append(sid)
+        ids = ids[:BATCH]
+    if not ids:
+        return {}
+    _prior, mid, end = windows(now, tz)
+    rows = await _fetch(session, ids, mid - dt.timedelta(days=1), end)
+    each = {}
+    for sid in ids:
+        if sid not in rows:
+            continue
+        used, days = total({sid: rows[sid]}, mid, end)
+        if days >= MIN_DAYS and used > 0:
+            used = round(used, 3)
+            # A second counter on the same device (a meter helper that
+            # resets daily keeps the same running sum) reads the same
+            # week to the watt-hour: said once.
+            if origin == "statistics" and used in each.values():
+                continue
+            each[sid] = used
+    if not each:
+        return {}
+    units = await _units(session, list(each))
+    return {"devices": each, "devices_from": origin,
+            "devices_unit": _first_unit(units, list(each)) or "kWh"}
 
 
 def progress(answer: dict | None, now: float | None = None) -> dict:

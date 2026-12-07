@@ -180,8 +180,9 @@ section.sec[data-state="asleep"] .mtile{opacity:1}
 .actword.armed{color:var(--ink);background:var(--ac);border-color:var(--ac)}
 /* A tile's button is a finger target on every screen (1572): 40px at least, and nothing inside it shrinks, so its word is never cut. */
 .actword>*{flex:none}
-/* A narrow TILE (not a narrow window: a five-column room at 1200 has them too) gives the button's words up: the noun goes, and a button that has an icon is only the icon (its name is its aria-label), so the state beside it keeps its words whole. */
-@container (max-width:260px){.actnoun{display:none}.actword{padding:0 8px;font-size:12px}.actword.hasicon{width:40px;padding:0;justify-content:center}.actword.hasicon .acttext{display:none}}
+/* A narrow TILE (not a narrow window: a five-column room at 1200 has them too) tightens its button: the noun goes, never the word (#1744: an icon-only Lock read as a tiny mark). Narrower still (220), the button and the status take a second row under the whole name, and the button gives up its icon, not its word. */
+@container (max-width:260px){.actnoun{display:none}.actword{padding:0 8px;font-size:12px}}
+@container (max-width:220px){.sline.act{display:grid;grid-template-columns:auto minmax(0,1fr) auto;align-items:center;gap:4px 8px}.sline.act>.nv{display:contents}.sline.act>svg{grid-area:1/1}.sline.act>.nv>b{grid-area:1/2/2/4}.sline.act>.nv>.vs{grid-area:2/1/3/3}.sline.act>.actword{grid-area:2/3;margin-left:0}.sline.act>.actword.hasicon>svg{display:none}}
 .keeprow .wd{font-size:14px}
 .mprog{will-change:width}
 @keyframes mprog{from{width:var(--p0)}to{width:100%}}
@@ -306,7 +307,7 @@ section.sec{position:absolute;left:0;top:0;border-radius:var(--m-section-radius)
 .mtile.holding{transform:scale(.985)}
 .tc{position:absolute;left:0;top:0}
 .face{position:relative}
-.face>.box,.face>.strip,.face>.camtile{min-height:var(--fh,0px)}
+.face>.box,.face>.camtile{min-height:var(--fh,0px)}
 .holdbar{position:absolute;left:14px;right:14px;bottom:5px;height:2px;border-radius:8px;transform-origin:left center;pointer-events:none;animation:holdbar .54s linear forwards;z-index:3}
 @keyframes holdbar{from{transform:scaleX(0);opacity:.4}to{transform:scaleX(1);opacity:1}}
 .strip{position:relative;height:56px;border-radius:var(--m-tile-radius);overflow:hidden;transition:box-shadow .5s var(--ease),background-color .5s var(--ease)}
@@ -333,16 +334,16 @@ section.sec{position:absolute;left:0;top:0;border-radius:var(--m-section-radius)
 .nv span{font-size:12px;font-variant-numeric:tabular-nums;overflow:hidden;display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:2;line-clamp:2;overflow-wrap:anywhere;transition:color .4s ease}
 /* A strip is 56px: a name of two lines and a status of two overran its edge. The status is one line, and what it says is picked by width (STATUS). */
 .strip .nv>span{display:block;-webkit-line-clamp:unset;line-clamp:unset;white-space:nowrap;text-overflow:ellipsis;overflow-wrap:normal}
-/* "Unavailable · last seen Tue 3:58 AM" is one fact a person needs whole (#764): it takes two lines under a one-line name, which a 56px strip holds. */
-.strip .nv.two>span{white-space:normal;display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:2;line-clamp:2;text-overflow:ellipsis}
-.strip .nv.two b{display:block;white-space:nowrap;-webkit-line-clamp:unset;line-clamp:unset}
+/* A tile's own strip says its name and its first fact whole (#764, #1744, #1748): they wrap rather than end in an ellipsis ("Front …", "Ran yesterday 9:1…"), and the strip grows past 56px to hold them; its row-mates stretch with it (--fh). A strip nested in a card (a group's rows) keeps its fixed row. */
+.face>.strip{display:flex;flex-direction:column;height:auto;min-height:max(56px,var(--fh,0px))}
+.face>.strip>.sline{flex:1 1 auto;height:auto;padding-block:var(--sp-1)}
+.face>.strip>.sline>.nv>b,.face>.strip>.sline>.nv>.vs{white-space:normal;overflow:visible;text-overflow:clip;overflow-wrap:break-word}
 .nv .vs i{font-style:normal}.nv .vs i[class]{display:none}
 ${STATUS_RULES}
 @media (max-width:639.98px){.sline{gap:8px;padding:0 12px}.nv b{font-size:14px}}
 .sline>.flex1{display:none}.sline>.track,.sline>.actword{margin-left:auto}
 .strip{container-type:inline-size}
 @container (max-width:180px){.sline{gap:8px;padding:0 8px 0 12px}.sline .actword{font-size:12px}.sline .actword.armed{padding:4px 8px}}
-.face.two .strip{height:68px}.face.two .strip .nv b{white-space:normal;display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:2;overflow-wrap:break-word;line-height:1.2}
 .track{position:relative;width:30px;height:18px;border-radius:8px;flex-shrink:0;transition:background-color .35s var(--ease)}
 .knob{position:absolute;top:3px;width:12px;height:12px;border-radius:8px;transition:left .35s var(--ease),background-color .35s var(--ease)}
 .mgh{display:block;font-size:12px;color:var(--quiet);letter-spacing:.01em;line-height:1.45}.moreinfo .mgh{margin-top:8px}.mgl{display:flex;gap:12px;margin:0;padding:8px 0}.mgl b{flex:0 0 9.5em;font-weight:600;color:var(--text)}.mgl span{color:var(--muted)}@media (max-width:639.98px){.mgl{flex-direction:column;gap:0}.mgl b{flex:none}}
@@ -393,9 +394,11 @@ ${STATUS_RULES}
 .ov{padding:12px 16px 12px 16px}
 .ovhead{display:flex;align-items:baseline;gap:12px;min-height:20px}
 .ovhead b{font-size:14px;font-weight:600;white-space:nowrap}
-.ovsub{font-size:12px;color:var(--quiet);font-variant-numeric:tabular-nums;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;min-width:0}
+.ovsub{font-size:12px;color:var(--quiet);font-variant-numeric:tabular-nums;min-width:0}
 .ovrow{display:flex;gap:12px}
 .ovside{width:138px;flex-shrink:0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+/* The runs' total is the figure a person reads ("Cooling · 15 h 5 m"): it wraps at the dot, never ends in an ellipsis (#1748). */
+.ovside.small{white-space:normal;overflow:visible;text-overflow:clip}
 .ovplot{flex:1;min-width:0;height:150px;cursor:crosshair}
 .ovplot svg{overflow:visible}
 .ovlabels{position:relative;height:150px}
@@ -429,8 +432,8 @@ ${STATUS_RULES}
 .mrange::-moz-range-thumb{width:14px;height:26px;border-radius:8px;background:#fff;border:0}
 .cam{width:100%;display:block;border-radius:12px;background:var(--sunk);aspect-ratio:16/9;object-fit:cover}
 .camtile{padding:12px;border-radius:var(--m-tile-radius)}
-.camhead{display:flex;align-items:baseline;gap:8px;padding:0 8px 8px}
-.camhead b{font-size:14px;font-weight:600;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.camhead{display:flex;flex-wrap:wrap;align-items:baseline;gap:0 8px;padding:0 8px 8px}
+.camhead b{font-size:14px;font-weight:600;min-width:0;overflow-wrap:break-word}
 .campic{position:relative;height:104px;border-radius:12px;background:var(--sunk);overflow:hidden}
 .campic .cam{position:absolute;inset:0;width:100%;height:100%;aspect-ratio:auto;border-radius:0;background:transparent}
 /* The message behind the picture shows until the picture does: a stream that has not started is "Loading", not a black pane. */
@@ -466,6 +469,11 @@ ${STATUS_RULES}
 .vchip{max-width:min(100%,180px)}
 .vchip .vnow{font-style:normal;font-size:12px;font-weight:600;color:var(--teal);margin-left:var(--sp-2)}
 .vtag{color:var(--teal);font-weight:600}
+.vchip .vcode{font-style:normal;font-size:12px;font-weight:600;color:var(--violet);margin-left:var(--sp-2)}
+.vedit{display:flex;flex-direction:column;gap:8px;min-width:0}
+.vedit label{display:flex;flex-direction:column;gap:4px;min-width:0}
+.vthread summary{min-height:var(--btn-h);display:flex;align-items:center;cursor:pointer}
+.vthread{display:flex;flex-direction:column;gap:var(--sp-1);min-width:0}
 .vround{display:flex;flex-direction:column;gap:8px;min-width:0}
 .vmark{display:flex;flex-direction:column;gap:8px;min-width:0}
 .vmark .fld{min-width:0;flex:1}

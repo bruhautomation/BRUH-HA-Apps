@@ -94,6 +94,8 @@ SITUATIONS = (
     # A question whose step is something a person goes and does or looks at
     # (`asks_for_hands`): answered with Done, never Yes or No (#1421).
     "person_check",
+    # An add-on stopped or crashed (#1688): Start now, or Leave stopped.
+    "addon",
 )
 
 # How a question the Resident filed is answered (`resident.CASE_SCHEMA`'s
@@ -130,6 +132,8 @@ CHECK_SITUATIONS = {
     # would rename forty entities one tool call at a time.
     "reg.hardware_name": "tidy",
     "reg.no_area": "tidy",
+    "sys.addon_down": "addon",
+    "addon.needed_stopped": "addon",
 }
 # The house book files its gap questions under this source; their answer is
 # typed, never a bare Yes.
@@ -599,6 +603,21 @@ def answers(case: dict) -> list[dict]:
             route=f"/api/case/{cid}/do", request="ack", primary=True,
             done="Got it")]
 
+    if sit == "addon":
+        # One add-on per row (#1688). Leave stopped is the Ignore: the row's
+        # text is the add-on's, shared by the row about what needs it, so
+        # one answer settles both.
+        return [
+            _answer("start", "Start now", "Start the add-on now through the "
+                    "Supervisor. Nothing else changes.",
+                    route=f"/api/finding/{key}/start_addon", primary=True,
+                    done="Starting it"),
+            _wrong(cid, label="Leave stopped",
+                   prefill="I stopped it on purpose.",
+                   hint="It stays stopped, and brAIn stops raising it and "
+                        "the integration that needs it."),
+            _snooze(cid)]
+
     if sit == "change":
         out = [_answer(
             "ack", "Done", "Clear it off the list — what brAIn changed is "
@@ -738,7 +757,10 @@ def answers(case: dict) -> list[dict]:
         return _problem_row(case, _done(key, primary=True))
     if (sit not in HANDS and sit != "fix_failed" and case.get("fixable")
             and not plan_refused(plan)):
-        lead = _plan(key, primary=True, fix=case.get("fix"))
+        # The button names the change where the check worked one out
+        # ("Remove the step", #1640); otherwise Go ahead.
+        lead = _plan(key, primary=True, fix=case.get("fix"),
+                     label=str(case.get("fix_label") or "") or GO_AHEAD)
     else:
         lead = _todo(cid, primary=True)
     return _problem_row(case, lead, prefill=PREFILL.get(sit, ""))
@@ -1023,8 +1045,13 @@ def group(case: dict, urgent: bool = False) -> str:
     return "problems"
 
 
+# `importance.RANK`, spelled here because this module imports no other.
+IMPORTANCE_RANK = {"security": 0, "safety": 1, "feature": 2, "cosmetic": 3}
+
+
 def feed_key(case: dict) -> tuple:
-    """The feed's sort key: group, then urgent, then how soon to act
+    """The feed's sort key: group, then urgent, then what it costs the
+    household (`importance`), then how soon to act
     (`act_tier`, #1327), then safety and security, then a change after the
     faults it ended, then severity worst first. `sorted` is stable, so
     cases equal on all of them keep the order they were handed in (newest
@@ -1035,6 +1062,8 @@ def feed_key(case: dict) -> tuple:
     act = case.get("act") or act_tier(case)
     return (GROUPS.index(g) if g in GROUPS else len(GROUPS),
             0 if case.get("urgent") else 1,
+            # What it costs the household (`importance`, #1691).
+            IMPORTANCE_RANK.get(str(case.get("importance") or ""), 2),
             ACT_TIERS.index(act) if act in ACT_TIERS else 1,
             0 if is_security(case) else 1,
             1 if is_change else 0,

@@ -1,5 +1,73 @@
 # Changelog
 
+## 0.2.14
+
+### Added
+
+- A Preset select for each appliance lists the built-in presets that fit it and your saved ones; picking one (salmon, steak, cookies) sets the next cook's temperature, time and, on the oven, its mode, without starting a cook, and is refused while a cook is running (1737).
+
+### Changed
+
+- The Problem sensor turns on once an appliance has been offline for ten minutes, and says why and what to try (1734).
+- The Error sensor reads none when the appliance has no device error; offline is said on Status and Problem only (1735).
+- While an appliance cannot be reached, its Status says which controls are unavailable and that they come back by themselves when it is back online (1733).
+- Cook time explains that 0 means no timer (hold the temperature until stopped), and the next-cook summary names the controls that set it (1736).
+
+## 0.2.13
+
+### Changed
+
+- The update notice in Repairs restarts Home Assistant when you press it, and comes back for each new update even after an earlier one was ignored (1637).
+
+### Fixed
+
+- While an appliance is offline, the next-cook text says it cannot start until it is back online instead of offering presets to start (1635).
+- An offline appliance shows why on its own entities: the Error sensor reads offline, and it and the Problem sensor carry the cause and what to check (plugged in, on Wi-Fi). Problem itself still turns on only for contact lost during a cook (1636).
+- The offline explanation says the appliance is not answering, with no clock time and without blaming a restart; the offline-since, last-contact and as-of times are in the house's time zone, and how long it has been offline is worked out when it is asked (1638).
+- A cook left open when contact goes makes the target temperature and cook time unavailable, and an error report no longer counts as the cook having ended.
+
+These are 0.2.11's changes, made again after 0.2.12 took them out.
+
+## 0.2.12
+
+### Removed
+
+- 0.2.11's change (#872) is taken back out to be made again: the development loop's run monitor flagged the redo's checking, so it is redone once more. Until then the offline wording, the next-cook text, the restart notice and the cook tracking go back to how they were in 0.2.8 (1635, 1636, 1637, 1638).
+
+## 0.2.11
+
+### Changed
+
+- The update notice in Repairs restarts Home Assistant when you press it, and comes back for each new update even after an earlier one was ignored (1637).
+
+### Fixed
+
+- While an appliance is offline, the next-cook text says it cannot start until it is back online instead of offering presets to start (1635).
+- An offline appliance shows why on its own entities: the Error sensor reads offline, and it and the Problem sensor carry the cause and what to check (plugged in, on Wi-Fi). Problem itself still turns on only for contact lost during a cook (1636).
+- The offline explanation says the appliance is not answering, with no clock time and without blaming a restart; the offline-since, last-contact and as-of times are in the house's time zone, and how long it has been offline is worked out when it is asked (1638).
+- A cook left open when contact goes makes the target temperature and cook time unavailable, and an error report no longer counts as the cook having ended.
+
+These are 0.2.9's changes, made again after 0.2.10 took them out.
+
+## 0.2.10
+
+### Removed
+
+- 0.2.9's change (#858) is taken back out to be made again: the development loop's run monitor flagged how it was checked, so the change is redone from scratch. Until then the offline wording, the next-cook text, the restart notice and the cook tracking go back to how they were in 0.2.8 (1635, 1636, 1637, 1638).
+
+## 0.2.9
+
+### Changed
+
+- The update notice in Repairs restarts Home Assistant when you press it, and comes back for each new update even after an earlier one was ignored (1637).
+
+### Fixed
+
+- While an appliance is offline, the next-cook text says it cannot start until it is back online instead of offering presets to start (1635).
+- An offline appliance shows why on its own entities: the Error sensor reads offline, and it and the Problem sensor carry the cause and what to check (plugged in, on Wi-Fi). Problem itself still turns on only for contact lost during a cook (1636).
+- The offline explanation says the appliance is not answering, with no clock time and without blaming a restart; the offline-since, last-contact and as-of times are in the house's time zone, and how long it has been offline is worked out when it is asked (1638).
+- A cook left open when contact goes makes the target temperature and cook time unavailable, and an error report no longer counts as the cook having ended.
+
 ## 0.2.8
 
 ### Fixed

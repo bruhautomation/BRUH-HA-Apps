@@ -1,5 +1,24 @@
 # Changelog
 
+## 0.15.8
+
+### Changed
+
+- History: a batch of one template printed with different words lists each label's words, and a label printed more than once shows once with its count, so batches can be told apart; numbered runs keep their range title (1723).
+- A numbered template remembers the last number printed: its From field starts at the next one, keeps leading zeros, and says "Last run ended at N" (still editable) (1724).
+- A roll whose labels are narrower than its backing reads in plain words ("0.75" × 2" labels"), with the backing and print size behind a Details toggle on the Printer tab, and the card's roll tile fits on one line (1725).
+
+## 0.15.7
+
+### Changed
+
+- The card's two roll tiles are the same height on a phone: instead of a badge squeezed into one, the roll that prints typed text says "Typed text goes here" and the other "Tap to print text here" (1627).
+- History shows a label's whole text, wrapped, instead of a title cut at a fixed length, and a template's name on its own line, so two labels that start the same way can be told apart (1628).
+
+### Fixed
+
+- A roll whose name gives a size typed with curly quotes (as a phone keyboard writes them) is now read, so What is loaded says it is that label on a wider backing and what the roll is set to print, instead of a size that contradicts the name. Every size the add-on writes uses the same inch mark and ×, and continuous tape reads "wide, continuous" (1629).
+
 ## 0.15.6
 
 ### Changed

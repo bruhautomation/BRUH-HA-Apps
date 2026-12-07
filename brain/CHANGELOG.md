@@ -2,6 +2,178 @@
 
 All notable changes to **brAIn**, newest first. This project adheres to [Semantic Versioning](https://semver.org).
 
+## 5.5.73
+
+### Fixed
+
+- Morph: a tile's name and the first part of its status wrap instead of being cut, and on a narrow tile the Lock or Unlock button keeps its word on a row under the name (1744).
+- Morph: chips and controls on a room's cards are at least 44px and no longer overlap when their row wraps; the thermostat's − and + are full size (1746).
+- Morph: appliance statuses wrap at a separator so their time or amount is never cut off on a phone (1748).
+- Morph: a graph ends where its readings stop, greys the time after, breaks across a gap, and says "No reading since …" once the last reading is a few minutes old, instead of drawing the last value flat to now (1745).
+
+## 5.5.72
+
+### Changed
+
+- Insights opens on Needs you when there are no insight cards yet and something is waiting, instead of an empty Cards tab (1742).
+- Finding cards lead with what is wrong: the check's category line is gone from the card's face (it stays under Details), the whole fix shows without pressing More, and an automation with no name is called by Home Assistant's name for it or the words of its id, never the raw id (1739).
+- Settings › Developer says in plain words what rehearsing does (adds a few automations with a deliberate mistake, checks brAIn spots each, then deletes them, and asks first), and an old result reads as advice (1740).
+- Knowledge's All view lists things true about the house; the rows a Wrong or Stop watching press writes are under their own Rules you set and Not watched chips (1741).
+
+## 5.5.71
+
+### Changed
+
+- The frozen-sensor check compares how long a reading has held its value with the longest that sensor has held one value before, and stays quiet for sensors that normally hold steady that long; a few hours offline with the same value on both sides no longer counts as a change (1756).
+- When an automation fails only because the device a step controls was not answering, the finding says the device was not answering and asks whether it is meant to be off at times, instead of calling the automation broken; an explanation the household already gave about that device files nothing (1754).
+- A space whose temperature follows the outside on cold nights is treated as one nothing heats, and what the household said about a space's heating holds even when a heater is in it, so the heat-loss and damp-air checks leave it out and the comfort checks word their fix for it (1755).
+- A finding about a missing or mismatched action names the action exactly as written and the step it is in, and offers the closest action that exists, or says plainly that none is close, instead of sending anyone to Developer tools (1757).
+
+## 5.5.70
+
+### Added
+
+- brAIn can drive BRUH Twinkly, the new add-on for Twinkly Christmas trees and lights, when it is installed: `twinkly_status` reads each set of lights and every look, `twinkly_control` plays a look, turns the lights on or off and sets brightness, and `twinkly_design` makes or changes a look ("a slow warm twinkle") and can put it on. Voice can do all of it except delete a look, which is typed.
+
+## 5.5.69
+
+### Added
+
+- The weekly report says what Claude's usage limit cost: runs refused that week and per day, what did not run while it refused, and a lighter model or thinking setting only when more than one run in ten was refused (1672).
+- A stopped add-on is its own finding that says whether it crashed or was stopped, names the integrations that need it, and offers Start now or Leave stopped; Leave stopped also quiets the integrations' own finding (1688).
+- brAIn checks its own instruction and personality files against what the household chose (its name, its voice, the house rules) and raises one finding naming each line that disagrees, with Yes to make the change when it can (1679).
+
+### Changed
+
+- While the usage limit is reached, the rest of the window is spent on the checks the household has confirmed: a check with no confirmed finding waits for the next window, safety checks (including frost ahead, a heater left hot, door sensors that disagree and doors left open at bedtime) never wait, and the health card lists what is waiting (1674).
+- The rhythm model finds a morning window when wake times are too spread for one time, and the brief and quiet hours use it, instead of saying it is unavailable (1690).
+- The weekly report is never sent or kept empty, and on a house without an energy configuration it names what the measured appliances used instead of an empty energy section, without counting a device twice (1689).
+- A service reminder far past its interval, stated in any unit, asks whether the counter was never reset, and "doesn't apply" silences that counter (1655).
+- The heat-loss and damp-air checks leave out spaces nothing heats (an area named for a garage, shed, attic or porch, one the owner named, or one that never warmed in four weeks); a lived-in room such as an attic bedroom is still checked, and freeze and frost warnings still read them all (1657).
+- The flicker check never offers a wait on a switch shown as a light, or on an automation that announces while the alarm is set or nobody is home (1702).
+
+### Fixed
+
+- While the usage limit is reached, tasks Home Assistant starts on its own (automations, AI Tasks, scheduled insight runs) are not run and answer that brAIn is paused until the window resets; a task a person asks for still tries. The pause also survives a restart (1309).
+
+These are 5.5.65's changes, made again after 5.5.68 took them out, with a crash in the morning-window summary fixed.
+
+## 5.5.68
+
+### Removed
+
+- 5.5.65's change (#863) is taken back out to be made again: the development loop's run monitor flagged how it was checked, so the change is redone from scratch. Until then the usage pause, the weekly report's usage section, the morning window and those five checks go back to how they were in 5.5.64 (1309, 1655, 1657, 1672, 1674, 1679, 1688, 1689, 1690, 1702).
+
+## 5.5.67
+
+### Added
+
+- With GardenRX, once no pick has been logged for a month brAIn writes one end-of-season garden card on Knowledge: the season's total, the crops worth the most, pounds per pick for each crop, and the crops sprayed most for each pound picked (a crop whose spray count GardenRX did not record says so). It is written once a season, from GardenRX's own figures, without a Claude run (1676).
+
+## 5.5.66
+
+### Changed
+
+- Morph's card versions are a variants workbench: Show variants on a card asks brAIn for several takes, which may differ in code (a card type of their own) as well as settings; you flip between them in place, edit any one or talk to it to keep going, and promote one in a single step that Undo takes back. A round keeps running if you close the box, reload the page, or brAIn's Morph service restarts, and each card keeps its conversation with brAIn from one round to the next (1685).
+
+### Fixed
+
+- A variants round never acts on the house, even with "Let brAIn act without asking" switched on: it no longer carries your words in a way that widened what the round was allowed to do.
+
+## 5.5.65
+
+### Added
+
+- The weekly report says what Claude's usage limit cost: runs refused that week and per day, what did not run while it refused, and a lighter model or thinking setting only when more than one run in ten was refused (1672).
+- A stopped add-on is its own finding that says whether it crashed or was stopped, names the integrations that need it, and offers Start now or Leave stopped; Leave stopped also quiets the integrations' own finding (1688).
+- brAIn checks its own instruction and personality files against what the household chose (its name, its voice, the house rules) and raises one finding naming each line that disagrees, with Yes to make the change when it can (1679).
+
+### Changed
+
+- While the usage limit is reached, the rest of the window is spent on the checks the household has confirmed: a check with no confirmed finding waits for the next window, safety checks never wait, and the health card lists what is waiting (1674).
+- The rhythm model finds a morning window when wake times are too spread for one time, and the brief and quiet hours use it, instead of saying it is unavailable (1690).
+- The weekly report is never sent or kept empty, and on a house without an energy configuration it names what the measured appliances used instead of an empty energy section (1689).
+- A service reminder far past its interval, stated in any unit, asks whether the counter was never reset, and "doesn't apply" silences that counter (1655).
+- The heat-loss and damp-air checks leave out spaces nothing heats (a garage, shed, attic or porch, one the owner named, or one that never warmed in a month); freeze and frost warnings still read them (1657).
+- The flicker check never offers a wait on a switch shown as a light, or on an automation that announces while the alarm is set or nobody is home (1702).
+
+### Fixed
+
+- While the usage limit is reached, tasks Home Assistant starts on its own (automations, AI Tasks) are not run and answer that brAIn is paused until the window resets; a task a person asks for still tries. The pause also survives a restart (1309).
+
+## 5.5.64
+
+### Added
+
+- A new check finds an automation step that sends one integration's command (Z-Wave, Zigbee, Matter…) to a device that integration does not control, so it can never work, and offers to take that device out of the step or switch the step off (1681, 1687).
+- A new check finds a motion or presence sensor that flickers and switches a light on and straight back off, counts the flickers, checks the room's other sensors, and offers one change it can make: a short wait on the trigger, only when the automation drives lights, fans, helpers or media and never a siren, alarm, lock, valve, switch or script (1668, 1682).
+
+### Changed
+
+- brAIn refuses to draft, or to accept, an automation whose step could never reach its target, and says why (1681, 1687).
+- A dashboard card that points at a missing entity names the card, its tab and its dashboard, and either the entity that replaced it and how brAIn chose it, or that nothing replaced it; the fix points the card at the replacement or removes it (1662).
+- A fix brAIn planned is not applied over an automation that was changed after the plan was made: brAIn says so and asks for a new plan.
+- brAIn's Minecraft console command waits as long as the add-on does for a plugin's late answer, and a command that got no answer in time is said as "did not say", never as failed, and is not sent again.
+
+## 5.5.63
+
+### Changed
+
+- When you tell brAIn a device is broken or no longer in use (a Wrong with that reason, "Sensor is broken" on a card, or Yes to the clean-up question), it keeps one record for that device that every check reads: no freeze, frost, unusual-reading or implausible-value finding comes from a broken sensor, the device, battery, network and unavailable checks skip a retired one, and recall returns the record. Locks, protected devices and safety sensors are never set aside this way (1656, 1666).
+- brAIn then asks whether to take a retired device out of the automations that mention it, or says none do (1666).
+- The frozen-sensor check skips a sensor whose own history shows it normally holds one value for long stretches (a stepped setpoint), and one Wrong on any of the reading checks holds that entity back across them, with the reason shown in why brAIn decided (1658, 1667).
+- A Wrong with "this is intentional" on a failing or conflicting automation is kept with its cause: the same failure at the same device stays quiet, a different failure is still reported, and recall returns the reason (1664).
+- A reason given with a Wrong is remembered as a correction about that device; later findings and proposals about it quote it, and a proposal about a broken or retired device is dropped (1675, 1665).
+
+### Fixed
+
+- The hold that waits for a measurement no longer holds a food, water, heat or security reading because of Wrongs on unrelated reports; it reads the device's own history first, and a held finding says what measurement would release it (1680).
+
+## 5.5.62
+
+### Changed
+
+- A failed automation is titled by what it is for and what went wrong ("The front door check can't reach its sensor"), with one sentence of cause and a button that names its action; Home Assistant's own error text moves to the Technical line (1640).
+- Findings put "nothing at risk" first when that is so, never name which check noticed them, and give an app's menu path only when brAIn read it on a page; otherwise they say "the setting for it" (1661).
+- Finding titles and details are shown in household words: no ids, no "entity", no log phrases, a quoted automation name said as a name (1670).
+- A look that only restates the card, or says nothing, is not shown, and the look is asked for the measured fact behind each claim (1671).
+- Every open problem has a next step, or says there is nothing to do and offers to dismiss it or ask brAIn to change or turn it off; a finding is offered as fixable only when brAIn has an edit to make, such as removing an automation step that calls a service that no longer exists (1683, 1686).
+- An automation of brAIn's own that fails because Claude's usage limit refused it is not a second problem: the usage-limit line names it as affected, and it comes back only if it still fails after the window resets (1669).
+- Needs you orders problems by what they cost the household (security, safety, a feature someone uses, cosmetic) and shows that word on each (1691).
+
+## 5.5.61
+
+### Changed
+
+- Morph never proposes removing a card that holds a control (a light, lock, cover or thermostat) because nobody pressed it, now also for controls inside hosted and built cards (1654).
+- The card rules brAIn builds Morph's cards by ask for one outdoor figure (or each with its source and age) and a chart legend, a Doors headline of at most two lines that names the one thing needing action and says door or window on each row, 44px controls with no hidden text on a phone, and an opened room that leads with one plain sentence and bars that say their day and length on tap; brAIn applies them when it next rechecks the house's cards (1643, 1644, 1645, 1647).
+
+### Fixed
+
+- An unlocked lock is never called an open door: the summary, the bedtime check, the brief and Morph's story and Doors list give a lock "unlocked" and a door "open", and when a lock's own door sensor says open while the door's contact says closed, they say the two disagree instead of claiming it is open (1646).
+- brAIn's panel screenshots can find a scene row or a floor page's section by its id, so a change to a floor's scene buttons can be checked (1678).
+
+## 5.5.60
+
+### Changed
+
+- Memory › Knowledge opens on what people taught or corrected. What brAIn keeps on its own (figures it measured, its scorecard, what insight cards found, the record of a request answered, a chore done or a fix made) has its own "Kept by brAIn" filter and is left out of All, and the filters take about half the height on a phone (1565, 1642).
+- Memory › Timeline folds a lock's repeated locking and unlocking, and a sensor that tripped and cleared, into one row in a calm colour, with the time in the same place on every row; a safety problem that is still happening is marked apart and listed first (1566, 1639).
+- ⚙ › Notifications offers four levels to press, from urgent only to everything, and says the rule in plain words; the free text stays as an optional refinement, and an install that never presses a level keeps the add-on option's floor (1598).
+- ⚙ › Model & usage describes the models in plain words, hides the thinking control when a model is chosen that does not use it, and puts the tuning numbers under one closed Advanced group (1599).
+- Insights › Cards with no cards yet says in one sentence what will appear there and when, instead of a page holding only a link (1641).
+
+### Fixed
+
+- Opening the panel is faster over remote access: the page, app.js and style.css are sent gzipped to a browser that accepts it, /api/status answers from memory while a fresh read happens behind it, and a long conversation draws its last screen first and fills in the earlier messages behind it (1684).
+- 5.5.58's changes come back without the parts that could fail on a stored value: a settings file or a fact that cannot be read leaves the old behaviour in place.
+
+## 5.5.59
+
+### Removed
+
+- 5.5.58's change (#846) is taken back out: after the house installed it, brAIn restarted repeatedly or did not finish starting, so the house's canary marked the release as regressed. Knowledge, Timeline › Locks & safety, ⚙ › Notifications and ⚙ › Model & usage go back to how they were in 5.5.57 until the change is made again (1565, 1566, 1598, 1599).
+
 ## 5.5.58
 
 ### Added

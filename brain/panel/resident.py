@@ -415,9 +415,12 @@ Rules:
   are for your reply only: a "why" never says "signal 7" or "same as
   #3" — it names the device ("same Wi-Fi drop as the water meter").
   The homeowner reads it on the card, so write it about the house, to
-  them — how urgent it is and what would make it matter —
-  never about where the row is listed ("already in front of the
-  homeowner", "already on the list" says nothing). A row that can wait
+  them, and only what you read: each claim in it names the measured fact
+  it rests on (a reading and its time, a count, a state on the signal or
+  in memory) — never what might happen, never the row's own words again
+  (a "why" that restates the row is not shown), and never about where the
+  row is listed ("already in front of the homeowner", "already on the
+  list" says nothing). A row that can wait
   until somebody next looks is "watch" and its "why" says so;
   "investigate" and "act" say what makes it matter now, never that it
   can wait. When it rests on a device it names that device and the state
@@ -928,6 +931,9 @@ CASE_SCHEMA = {
         # Typed, so the row ends itself when that sensor next reports
         # (`findings_store.clear_returned`) and never off the claim's words.
         "stale": {"type": "boolean"},
+        # What is safe now, from a reading (#1661): shown as the detail's
+        # first sentence, so a harmless fault says so before anything else.
+        "safe_now": {"type": "string"},
     },
     "required": ["claim", "detail", "confidence", "stakes", "evidence",
                  "actions", "escalate"],
@@ -972,6 +978,10 @@ Answer with ONE JSON object and nothing else. What it means:
   what it last reported and when, without retelling what made the house
   look unusual; and "fix" is the ONE step (the battery, the hub, the
   pairing). The card ends by itself when the sensor next reports.
+- "safe_now" — when what you found means nothing is at risk now (the
+  door is locked, the food is cold), that ONE sentence, from a reading you
+  made ("The back door reads locked since 22:10."); it is shown first.
+  Empty otherwise.
 - "confidence" — 0 to 1, how sure you are of the claim.
 - "stakes" — how much it matters if you are right: "low", "medium", "high".
 - "fix" — ONE action, in one sentence, specific to this house: the
@@ -1393,7 +1403,8 @@ def parse_case(obj, *, read_entities=None) -> dict | None:
     return {
         "text": claim,
         "claim": claim,
-        "detail": _no_placeholder(obj.get("detail")),
+        "detail": safe_first(obj.get("safe_now"),
+                             _no_placeholder(obj.get("detail"))),
         "kind": kind,
         "confidence": confidence,
         "stakes": stakes,
@@ -1417,6 +1428,21 @@ def parse_case(obj, *, read_entities=None) -> dict | None:
         **answer_with,
         **({"stale": True} if obj.get("stale") is True else {}),
     }
+
+
+def safe_first(safe, detail) -> str:
+    """``detail`` opening with the run's ``safe_now`` sentence (#1661): a
+    finding whose look found nothing at risk says so first, and the same
+    sentence later in the detail is not said twice."""
+    safe = " ".join(str(safe or "").split())
+    detail = str(detail or "").strip()
+    if not safe:
+        return detail
+    if not safe.endswith((".", "!", "?")):
+        safe += "."
+    rest = [x for x in re.split(r"(?<=[.!?])\s+", detail)
+            if x.strip() and x.strip().rstrip(".") != safe.rstrip(".")]
+    return " ".join([safe, *rest]).strip()
 
 
 # ---------------------------------------------------------------------------

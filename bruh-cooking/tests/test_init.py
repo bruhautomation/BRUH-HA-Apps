@@ -56,6 +56,7 @@ async def test_setup_creates_entities_for_supported_models(
         "binary_sensor.countertop_problem", "number.countertop_target_temperature",
         "number.countertop_cook_time", "switch.countertop_cook",
         "switch.countertop_start_timer_automatically", "button.countertop_continue",
+        "select.countertop_preset",
     }
     for entity_id in ("select.kitchen_oven_mode", "select.kitchen_oven_convection",
                       "binary_sensor.kitchen_oven_door", "sensor.kitchen_oven_active_mode",

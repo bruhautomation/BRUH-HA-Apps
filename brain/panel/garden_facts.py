@@ -16,9 +16,28 @@ on being described as it was in August.
 "I could not look" and "nothing was picked" are different answers: no
 sensor, an unavailable one or one with no ``by_crop`` list leaves the facts
 as they are; a list that is empty (a new season) clears them.
+
+**And once a season, the end of it** (`season_end`, `season_card`). When
+no pick has been logged for `SEASON_QUIET_DAYS` (the newest ``last_at`` on
+the crop rows), brAIn writes ONE summary of the season through the
+milestone cards (`milestones`' ``garden`` entry, on the Knowledge tab): the
+crops that were worth the most, the pounds each crop gave per pick, and the
+crops sprayed most for every pound picked. It is built here from the
+sensor's own numbers rather than by a model, so the figures are the
+garden's and it costs no run. Once is the milestone's settled key, whose
+mark is the season's year: a restart, the next day and the next pass find
+it settled, and only a later year writes another. No sensor, no crop rows
+or no pick at all writes nothing.
+
+A row's ``sprays`` (GardenRX 0.2.9 and later) is this season's spray
+count on that crop, 0 when it was never sprayed. An older GardenRX sends
+no ``sprays`` at all, and that is "unknown", never 0: such a crop is left
+out of the sprays ranking rather than shown as never sprayed.
 """
 from __future__ import annotations
 
+import datetime as dt
+import html
 import math
 import time
 
@@ -32,6 +51,10 @@ EXPIRES_DAYS = 4
 MAX_CROPS = 60
 NAME_MAX = 60
 _NO_READING = frozenset({"unavailable", "unknown", ""})
+# How long with no pick logged before the season is taken as over.
+SEASON_QUIET_DAYS = 30
+# How many crops the summary names in each ranking.
+SEASON_TOP = 3
 
 
 def harvest_sensor(states: dict) -> tuple[str, dict] | None:
@@ -127,4 +150,193 @@ def sync(states: dict, now: float | None = None) -> int | None:
     return facts_store.replace_keyed(SOURCE, facts, ts=now)
 
 
-__all__ = ["facts_from_states", "harvest_sensor", "sync"]
+# ---------------------------------------------------------------------------
+# The end of the season, once
+# ---------------------------------------------------------------------------
+
+def _picked_at(value) -> dt.datetime | None:
+    """A row's ``last_at`` (an ISO time, or a bare date) as an aware time."""
+    text = str(value or "").strip()
+    if not text:
+        return None
+    try:
+        when = dt.datetime.fromisoformat(text.replace("Z", "+00:00"))
+    except ValueError:
+        return None
+    return when if when.tzinfo else when.replace(tzinfo=dt.timezone.utc)
+
+
+def _spray_count(crop: dict) -> int | None:
+    """This season's sprays on a crop, or None when GardenRX did not say
+    (an install older than 0.2.9 sends no ``sprays``): unknown, never 0."""
+    raw = crop.get("sprays")
+    if raw is None or isinstance(raw, bool):
+        return None
+    number = _number(raw)
+    return int(number) if number is not None and number >= 0 else None
+
+
+def _season_year(attrs: dict, last: dt.datetime) -> int:
+    try:
+        return int(str(attrs.get("year"))[:4])
+    except (TypeError, ValueError):
+        return last.year
+
+
+def season_end(states: dict, now: float | None = None) -> dict | None:
+    """The season just ended, or None.
+
+    None when the garden could not be read, nothing was picked, no row
+    says when it was last picked, or a pick was logged within
+    `SEASON_QUIET_DAYS`. Otherwise ``{"year", "last_day", "crops"}``,
+    each crop ``{"crop", "lb", "count", "value", "picks", "sprays"}`` with
+    ``sprays`` None where it is unknown.
+    """
+    now = time.time() if now is None else float(now)
+    found = harvest_sensor(states)
+    if found is None:
+        return None
+    _eid, attrs = found
+    by_crop = attrs.get("by_crop")
+    if not isinstance(by_crop, list):
+        return None
+    crops: list[dict] = []
+    seen: set[str] = set()
+    last: dt.datetime | None = None
+    for row in by_crop[:MAX_CROPS]:
+        if not isinstance(row, dict):
+            continue
+        name = _crop_name(row.get("crop"))
+        picks = int(_number(row.get("picks")) or 0)
+        if not name or picks <= 0 or name.lower() in seen:
+            continue
+        seen.add(name.lower())
+        when = _picked_at(row.get("last_at"))
+        if when is not None and (last is None or when > last):
+            last = when
+        crops.append({"crop": name,
+                      "lb": max(_number(row.get("lb")) or 0.0, 0.0),
+                      "count": max(_number(row.get("count")) or 0.0, 0.0),
+                      "value": max(_number(row.get("value")) or 0.0, 0.0),
+                      "picks": picks, "sprays": _spray_count(row)})
+    if not crops or last is None:
+        return None
+    if now - last.timestamp() < SEASON_QUIET_DAYS * 86400:
+        return None
+    return {"year": _season_year(attrs, last),
+            "last_day": last.date().isoformat(), "crops": crops}
+
+
+def _money(value: float) -> str:
+    return f"${value:,.2f}" if round(value, 2) % 1 else f"${value:,.0f}"
+
+
+def _per_pick(crop: dict) -> str:
+    if crop["lb"] > 0:
+        return f"{_amount(round(crop['lb'] / crop['picks'], 1))} lb a pick"
+    return "not weighed"
+
+
+def _and(names: list[str]) -> str:
+    return names[0] if len(names) == 1 else \
+        ", ".join(names[:-1]) + " and " + names[-1]
+
+
+def _plural(n: int, word: str) -> str:
+    return f"{n} {word}{'' if n == 1 else 's'}"
+
+
+def season_rankings(season: dict) -> dict:
+    """The three answers the summary gives, from the season's rows."""
+    crops = season.get("crops") or []
+    by_value = sorted((c for c in crops if c["value"] > 0),
+                      key=lambda c: (-c["value"], c["crop"].lower()))
+    sprayed = [c for c in crops
+               if c["sprays"] is not None and c["sprays"] > 0 and c["lb"] > 0]
+    by_spray = sorted(sprayed, key=lambda c: (-c["sprays"] / c["lb"],
+                                              c["crop"].lower()))
+    return {"by_value": by_value[:SEASON_TOP],
+            "by_spray": by_spray[:SEASON_TOP],
+            "never_sprayed": [c for c in crops if c["sprays"] == 0],
+            "unknown_sprays": [c for c in crops if c["sprays"] is None]}
+
+
+def _short_day(iso_day: str) -> str:
+    try:
+        day = dt.date.fromisoformat(iso_day)
+    except ValueError:
+        return iso_day
+    return f"{day.day} {day.strftime('%b')}"
+
+
+def season_card(season: dict) -> dict:
+    """The end-of-season card, in plain words, from the season's own rows:
+    ``{"title", "summary", "highlights", "html"}`` as `milestones.save_card`
+    stores it."""
+    crops = season.get("crops") or []
+    ranks = season_rankings(season)
+    year = season.get("year")
+    lb = sum(c["lb"] for c in crops)
+    picks = sum(c["picks"] for c in crops)
+    value = sum(c["value"] for c in crops)
+    said = [f"No pick has been logged in GardenRX since "
+            f"{_short_day(str(season.get('last_day') or ''))}, so the {year} "
+            f"season looks over: {_amount(round(lb, 1))} lb over "
+            f"{_plural(picks, 'pick')} from {_plural(len(crops), 'crop')}"
+            + (f", worth {_money(value)}." if value > 0 else ".")]
+    if ranks["by_value"]:
+        said.append("Worth the most: " + _and(
+            [f"{c['crop']} ({_money(c['value'])})"
+             for c in ranks["by_value"]]) + ".")
+    if ranks["by_spray"]:
+        said.append("Sprayed most for each pound picked: " + _and(
+            [f"{c['crop']} ({_plural(c['sprays'], 'spray')} for "
+             f"{_amount(round(c['lb'], 1))} lb)" for c in ranks["by_spray"]])
+            + ".")
+    if ranks["never_sprayed"]:
+        said.append("Never sprayed: " + _and(
+            [c["crop"] for c in ranks["never_sprayed"]]) + ".")
+    summary = " ".join(said)
+    highlights = [{"label": c["crop"], "value": _per_pick(c)}
+                  for c in sorted(crops, key=lambda c: -c["lb"])[:6]]
+    return {"title": f"How the {year} garden season went",
+            "summary": summary, "highlights": highlights,
+            "html": _season_table(crops)}
+
+
+def _season_table(crops: list[dict]) -> str:
+    """Every crop's figures, one row each: the part a summary of three
+    cannot carry."""
+    def cell(text, num=False):
+        style = ' style="text-align:right;font-family:var(--font-num)"' \
+            if num else ""
+        return f"<td{style}>{html.escape(str(text))}</td>"
+
+    rows = []
+    for c in sorted(crops, key=lambda c: (-c["value"], -c["lb"])):
+        if c["sprays"] is None:
+            per_lb = "not recorded"
+        elif c["lb"] > 0:
+            per_lb = _amount(round(c["sprays"] / c["lb"], 2))
+        else:
+            per_lb = f"{c['sprays']}, not weighed"
+        rows.append("<tr>" + cell(c["crop"])
+                    + cell(_per_pick(c).replace(" a pick", ""), True)
+                    + cell(_money(c["value"]) if c["value"] > 0 else "none",
+                           True)
+                    + cell(per_lb, True) + "</tr>")
+    # Four columns, so the table fits a phone without scrolling sideways.
+    head = "".join(
+        f'<th style="text-align:{"left" if i == 0 else "right"};'
+        f'font-weight:normal">{h}</th>'
+        for i, h in enumerate(("Crop", "Pounds a pick", "Worth",
+                               "Sprays a pound")))
+    return ("<!doctype html><html><head><meta charset=\"utf-8\"></head>"
+            "<body><table style=\"width:100%;border-collapse:collapse;"
+            "font:16px var(--font);color:var(--ink)\">"
+            f"<thead style=\"color:var(--muted)\"><tr>{head}</tr></thead>"
+            f"<tbody>{''.join(rows)}</tbody></table></body></html>")
+
+
+__all__ = ["facts_from_states", "harvest_sensor", "season_card",
+           "season_end", "season_rankings", "sync"]

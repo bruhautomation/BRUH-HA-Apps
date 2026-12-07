@@ -1,0 +1,171 @@
+{
+  "config": {
+    "step": {
+      "user": {
+        "title": "BRUH Twinkly",
+        "description": "Connect Home Assistant to the BRUH Twinkly add-on. The add-on must be installed and running; it usually sets this up itself from the tile under Discovered.",
+        "data": {
+          "host": "Add-on hostname",
+          "port": "Port"
+        }
+      },
+      "hassio_confirm": {
+        "title": "BRUH Twinkly",
+        "description": "Set up BRUH Twinkly so Home Assistant gets a light and a look picker for each set of Twinkly lights, and the services to play and make looks?"
+      }
+    },
+    "abort": {
+      "already_configured": "BRUH Twinkly is already set up."
+    }
+  },
+  "entity": {
+    "light": {
+      "lights": {
+        "name": "Lights"
+      }
+    },
+    "select": {
+      "look": {
+        "name": "Look"
+      }
+    }
+  },
+  "services": {
+    "play_look": {
+      "name": "Play a look",
+      "description": "Put a look on the lights, built-in or one you saved. A look not stored on the lights yet is written into their memory first, which takes a few seconds.",
+      "fields": {
+        "look": {
+          "name": "Look",
+          "description": "The look's name or id. Part of a name is enough when only one look matches."
+        },
+        "tree": {
+          "name": "Lights",
+          "description": "Which Twinkly, by name, id or IP address. Left out, the only one there is."
+        }
+      }
+    },
+    "turn_on": {
+      "name": "Turn on",
+      "description": "Turn the lights on, playing what they played last.",
+      "fields": {
+        "tree": {
+          "name": "Lights",
+          "description": "Which Twinkly, by name, id or IP address. Left out, the only one there is."
+        }
+      }
+    },
+    "turn_off": {
+      "name": "Turn off",
+      "description": "Turn the lights off.",
+      "fields": {
+        "tree": {
+          "name": "Lights",
+          "description": "Which Twinkly, by name, id or IP address. Left out, the only one there is."
+        }
+      }
+    },
+    "set_brightness": {
+      "name": "Set brightness",
+      "description": "Set how bright the lights are, the same as the brightness slider in the panel.",
+      "fields": {
+        "brightness": {
+          "name": "Brightness",
+          "description": "0 to 100 percent."
+        },
+        "tree": {
+          "name": "Lights",
+          "description": "Which Twinkly, by name, id or IP address. Left out, the only one there is."
+        }
+      }
+    },
+    "save_look": {
+      "name": "Save a look",
+      "description": "Make a new look, or change one of your own, the same as the panel's Create tab. Start from a look with Based on and change only what you name.",
+      "fields": {
+        "name": {
+          "name": "Name",
+          "description": "What the look is called."
+        },
+        "look": {
+          "name": "Look to change",
+          "description": "Optional. One of your own looks to change, by name or id. Left out, a new look is made."
+        },
+        "based_on": {
+          "name": "Based on",
+          "description": "Optional. A look to start from, built-in or your own."
+        },
+        "style": {
+          "name": "Style",
+          "description": "steady, twinkle, sparkle, breathe, drift (color drift), candle (candlelight), snowfall or glow (glow wave)."
+        },
+        "colors": {
+          "name": "Colors",
+          "description": "One to eight colors as hex, such as #FFA055 for a warm white."
+        },
+        "kelvin": {
+          "name": "White temperature",
+          "description": "Optional. A single white by color temperature instead of Colors: 2200 is candlelight, 2700 warm, 4000 neutral, 6500 cool."
+        },
+        "arrange": {
+          "name": "Arrangement",
+          "description": "With several colors: mixed, sequence (in order along the string) or bands (stripes up the tree)."
+        },
+        "speed": {
+          "name": "Speed",
+          "description": "1 is very slow, 10 is lively."
+        },
+        "strength": {
+          "name": "Strength",
+          "description": "0 is subtle, 100 is bold."
+        },
+        "density": {
+          "name": "How many bulbs",
+          "description": "0 is a few, 100 is lots."
+        },
+        "accent": {
+          "name": "Sparkle color",
+          "description": "Optional. The color sparkles flash, as hex."
+        },
+        "brightness": {
+          "name": "Look brightness",
+          "description": "5 to 100 percent: how bright the look is drawn."
+        },
+        "seed": {
+          "name": "Shuffle",
+          "description": "Optional. A different number rearranges which bulb gets which color."
+        },
+        "blurb": {
+          "name": "Description",
+          "description": "Optional. One line about the look."
+        },
+        "play": {
+          "name": "Play it now",
+          "description": "Put the look on the lights once it is saved."
+        },
+        "tree": {
+          "name": "Lights",
+          "description": "Which Twinkly, by name, id or IP address. Left out, the only one there is."
+        }
+      }
+    },
+    "delete_look": {
+      "name": "Delete a look",
+      "description": "Delete one of your own looks. Built-in looks cannot be deleted.",
+      "fields": {
+        "look": {
+          "name": "Look",
+          "description": "The look's name or id."
+        }
+      }
+    },
+    "get_status": {
+      "name": "Get status",
+      "description": "Every set of lights and what it is playing, and every look there is. Changes nothing."
+    },
+    "refresh": {
+      "name": "Refresh",
+      "description": "Read the lights from the add-on now instead of waiting for the next poll."
+    }
+  }
+}

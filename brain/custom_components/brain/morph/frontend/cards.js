@@ -105,11 +105,12 @@ const ACT_ICONS = {
   start: '<svg aria-hidden="true" width="14" height="14" viewBox="0 0 24 24" fill="currentColor"><path d="M7 4.5l13 7.5-13 7.5z"></path></svg>',
   dock: '<svg aria-hidden="true" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 11l9-7 9 7M5.5 9.5V20h13V9.5M10 20v-5h4v5"></path></svg>',
 };
-// A status line is ONE line, and what it says is chosen, not clipped: the
-// facts come in the order that matters and each later one carries the width
-// its tile needs to show it whole (`w<px>`, shown by styles.js's STATUS
-// rules). A one-column tile says "Unavailable"; a wider one adds when it was
-// last seen. `val` is a string, or the parts of one; `sep` joins them and
+// What a status line says is chosen, not clipped: the facts come in the
+// order that matters and each later one carries the width its tile needs to
+// show it whole (`w<px>`, shown by styles.js's STATUS rules). A one-column
+// tile says "Unavailable"; a wider one adds when it was last seen. The first
+// fact is always shown whole: on a narrow tile it wraps to a second line
+// ("Ran yesterday 9:10 PM"), never ending in an ellipsis that loses the time. `val` is a string, or the parts of one; `sep` joins them and
 // `action` says a word of the tile's own sits beside the line.
 export function statusHtml(val, o) {
   const opt = o || {};
@@ -149,8 +150,8 @@ export function stripFace(o) {
   const valColor = o.valColor || (isSwitch ? (active ? accent : 'var(--muted)') : active ? 'var(--text)' : 'var(--quiet)');
   const bg = o.stripBg || (isSwitch && active ? mix(accent, 10) : 'transparent');
   return `<div class="strip" style="box-shadow:inset 0 0 0 1px ${active ? mix(accent, o.edgeMix || 30) : 'var(--line)'};background-color:${bg}">${layer}
-<div class="sline">${icon(o.icon, { color: o.iconColor || (active ? accent : 'var(--quiet)'), active: o.iconActive != null ? o.iconActive : active, dur: o.dur, transform: o.iconTransform, partOpacity: o.partOpacity })}
-<span class="nv${o.two ? ' two' : ''}"><b style="display:block;white-space:nowrap;overflow:hidden;text-overflow:ellipsis">${esc(o.name)}</b><span class="vs" style="color:${valColor}">${statusHtml(o.val, { sep: o.sep, action: !!o.action })}</span></span><span class="flex1"></span>${o.hint ? `<span class="hint">${esc(o.hint)}</span>` : ''}${o.action ? `<span class="actword${o.armed ? ' armed' : ''}${o.actIcon && !o.armed ? ' hasicon' : ''}" style="--ac:${o.actionColor || accent}" aria-hidden="true"${o.armed ? '' : ` data-name="${esc(o.action + (o.actNoun ? ' ' + o.actNoun : ''))}"`}>${o.actIcon && !o.armed ? ACT_ICONS[o.actIcon] : ''}<span class="acttext">${esc(o.armed || o.action)}${o.actNoun && !o.armed ? `<span class="actnoun"> ${esc(o.actNoun)}</span>` : ''}</span></span>` : sw}</div></div>`;
+<div class="sline${o.action ? ' act' : ''}">${icon(o.icon, { color: o.iconColor || (active ? accent : 'var(--quiet)'), active: o.iconActive != null ? o.iconActive : active, dur: o.dur, transform: o.iconTransform, partOpacity: o.partOpacity })}
+<span class="nv"><b>${esc(o.name)}</b><span class="vs" style="color:${valColor}">${statusHtml(o.val, { sep: o.sep, action: !!o.action })}</span></span><span class="flex1"></span>${o.hint ? `<span class="hint">${esc(o.hint)}</span>` : ''}${o.action ? `<span class="actword${o.armed ? ' armed' : ''}${o.actIcon && !o.armed ? ' hasicon' : ''}" style="--ac:${o.actionColor || accent}" aria-hidden="true"${o.armed ? '' : ` data-name="${esc(o.action + (o.actNoun ? ' ' + o.actNoun : ''))}"`}>${o.actIcon && !o.armed ? ACT_ICONS[o.actIcon] : ''}<span class="acttext">${esc(o.armed || o.action)}${o.actNoun && !o.armed ? `<span class="actnoun"> ${esc(o.actNoun)}</span>` : ''}</span></span>` : sw}</div></div>`;
 }
 
 function histBlock(ctx, label) {
@@ -715,19 +716,21 @@ const CLIMATE_CSS = `<style>
    circle (the background is clipped to the content box) and the pills their
    28px pill (clipped to the padding box inside a transparent top and bottom
    border; the radius is 14px across and 20px down so the pill's ends stay
-   round). A routine shrinks to fit its row down to its icon in a 40px box,
+   round). The pills take no negative margin: a row of them that wraps sat
+   over the routines under it (#1746), so the rows keep a gap instead.
+   A routine shrinks to fit its row down to its icon in a 40px box,
    never under (#1192: an icon-only routine was 16px wide). The
    measure reads the element's own box, so the ::before areas did not count. */
-@media (pointer:coarse),(max-width:639.98px){.cl-sq{width:40px;height:40px;margin:-7px;padding:7px;box-sizing:border-box;background-clip:content-box}.cl-sq::before{content:none}.cl-seg button{min-height:40px;min-width:40px;margin-block:-6px;border:solid transparent;border-width:6px 0;border-radius:14px/20px;background-clip:padding-box}.cl-seg button::before{content:none}.cl-seg button:hover,.cl-seg button[aria-pressed="true"]{background-clip:padding-box}.cl-sq:hover{background-clip:content-box}.cl-run .cl-seg button{min-width:40px;justify-content:center}}
+@media (pointer:coarse),(max-width:639.98px){.cl-sq{width:var(--btn-h);height:var(--btn-h);margin:calc((26px - var(--btn-h)) / 2);padding:calc((var(--btn-h) - 26px) / 2);box-sizing:border-box;background-clip:content-box}.cl-sq::before{content:none}.cl-seg button{min-height:40px;min-width:40px;border:solid transparent;border-width:6px 0;border-radius:14px/20px;background-clip:padding-box}.cl-seg button::before{content:none}.cl-seg button:hover,.cl-seg button[aria-pressed="true"]{background-clip:padding-box}.cl-sq:hover{background-clip:content-box}.cl-run .cl-seg button{min-width:40px;justify-content:center}}
 @container (max-width:470px){.cl-seglab{display:none}.cl-seg button{padding:0 7px}.cl-div{margin:0 4px}}
 @container (max-width:420px){.cl-run .cl-long{display:none}.cl-run .cl-short{display:inline-block}}
 @container (max-width:370px){.cl-run button.cl-hasic .cl-txt{display:none}}
-@container (max-width:330px){.cl-seg{gap:2px}.cl-seg button{padding:0 5px}}
+@container (max-width:330px){.cl-seg button{padding:0 5px}}
 /* Under a finger the routines keep their 40px boxes, so where the modes and
    the fan leave them no room they take a row of their own (#1192) rather
    than shrinking under a finger's width or running off the card; on that
    row a routine keeps its word (the short one where it has one). */
-@media (pointer:coarse),(max-width:639.98px){@container (max-width:470px){.cl-in{flex-wrap:wrap;row-gap:10px}.cl-run{flex:1 0 100%;margin-left:0;padding-left:0}.cl-run button.cl-hasic .cl-txt:not(.cl-long){display:inline-block}}}
+@media (pointer:coarse),(max-width:639.98px){@container (max-width:470px){.cl-in{flex-wrap:wrap;row-gap:8px}.cl-run{flex:1 0 100%;margin-left:0;padding-left:0}.cl-run button.cl-hasic .cl-txt:not(.cl-long){display:inline-block}}}
 </style>`;
 const MINUS = '<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" aria-hidden="true"><path d="M5 12h14"></path></svg>';
 const PLUS = '<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" aria-hidden="true"><path d="M12 5v14M5 12h14"></path></svg>';
@@ -898,7 +901,7 @@ const sensor = {
     // How recently it reported (household rule), beside the unit.
     const fresh = st ? ago(st.last_reported || st.last_updated) : '';
     const tail = [mc || isNaN(parseFloat(st && st.state)) ? '' : unit, off(st) && st ? stateWord(st) : fresh].filter(Boolean).join(' · ');
-    return `<div class="box" style="box-shadow:inset 0 0 0 1px var(--line)${old ? ';opacity:.6' : ''}"><div class="row">${ic}<b style="font-size:13px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis">${esc(ctx.name)}</b><span class="flex1"></span>${old ? `<span class="hint">${esc(old)}</span>` : ctx.hint ? `<span class="hint">${esc(ctx.hint)}</span>` : ''}</div><div class="rowb"><span class="mid"${mc ? ' style="font-size:18px;font-weight:500;letter-spacing:0"' : ''}>${esc(val)}</span><span class="sm">${esc(tail)}</span></div>${st ? sparkline(ctx.hass, ctx.card.entity, ctx.accent, unit) : ''}</div>`;
+    return `<div class="box" style="box-shadow:inset 0 0 0 1px var(--line)${old ? ';opacity:.6' : ''}"><div class="row">${ic}<b class="ttl" style="font-size:13px">${esc(ctx.name)}</b>${old ? `<span class="hint">${esc(old)}</span>` : ctx.hint ? `<span class="hint">${esc(ctx.hint)}</span>` : ''}</div><div class="rowb"><span class="mid"${mc ? ' style="font-size:18px;font-weight:500;letter-spacing:0"' : ''}>${esc(val)}</span><span class="sm">${esc(tail)}</span></div>${st ? sparkline(ctx.hass, ctx.card.entity, ctx.accent, unit) : ''}</div>`;
   },
   more: (ctx) => histBlock(ctx),
   // A reading has nothing to switch: tap opens it in place (household rule).
@@ -1040,7 +1043,9 @@ const USUAL_OPEN = 0.5;
 const CLOSURES = ['door', 'window', 'garage_door', 'opening'];
 const listRow = (ctx, e) => {
   const st = ctx.hass.states[e]; const mc = st ? minecraftStatus(ctx.hass, e) : null;
-  const [w, on] = mc ? [mc, false] : listWord(st);
+  // A lock's sensor the door's contact contradicts (`disputeDoors`) says
+  // so, and is not counted as open: the lock's own row says unlocked.
+  const [w, on] = mc ? [mc, false] : st && st.disputed ? ['Disagrees', false] : listWord(st);
   const act = isActivity(st);
   const share = on && !act && !mc && st && CLOSURES.includes(st.attributes.device_class) && typeof ctx.usualOpen === 'function' ? ctx.usualOpen(e) : null;
   const usual = share != null && share >= USUAL_OPEN;
@@ -1078,6 +1083,7 @@ const list = {
     const summary = mc ? rows[0].w : openRows.length
       ? (openRows.length === 1 ? (attention.length ? '1 needs you' : '1 active') : `${openRows.length} of ${rows.length} ${attention.length ? 'need you' : 'active'}`)
       : usualRows.length ? `${usualRows.length} open as usual`
+        : rows.some((r) => r.st && r.st.disputed) ? 'Sensors disagree'
         : kinds.size === 1 && rows[0] ? `All ${listWord({ ...rows[0].st, state: 'off' })[0].toLowerCase()}` : 'All quiet';
     // Closed, a list is one 56px row (household, Oct 2026: door cards took a
     // row per sensor to say one thing): an icon, the summary, and each sensor
@@ -1087,7 +1093,7 @@ const list = {
       const one = rows.length === 1 && rows[0];
       const head = one ? `${nm[one.e] || one.name} ${rowWord(one).toLowerCase()}` : summary;
       const seg = (r) => `<button type="button" class="lseg" data-ctl="1" data-act="member" data-v="${esc(r.e)}" data-member="${esc(r.e)}" aria-pressed="${ctx.member === r.e}">${one ? '' : `<span class="lsn">${esc(nm[r.e] || r.name)}</span><span style="color:${rowTone(r)};font-weight:600">${esc(rowWord(r).toLowerCase())}</span>`}${r.st ? `<span>${esc(since(r.st.last_changed).replace('since ', ''))}</span>` : ''}</button>`;
-      return `<style>.lseg{all:unset;display:inline-flex;align-items:center;gap:.3em;max-width:100%;vertical-align:bottom;cursor:pointer;border-radius:6px;white-space:nowrap}.lseg{position:relative}.lseg::before{content:"";position:absolute;inset:-14px -4px}.nv .lseg span{display:block;flex:none;-webkit-line-clamp:unset;overflow:visible}.nv .lseg .lsn{flex:0 1 auto;min-width:0;overflow:hidden;text-overflow:ellipsis}.lseg:hover{color:var(--text)}.lseg:focus-visible{outline:2px solid var(--sky)}</style><div class="box" style="box-shadow:inset 0 0 0 1px ${openRows.length ? mix(tone, 35) : 'var(--line)'};min-height:56px;padding:8px 14px;justify-content:center"><div class="row" style="gap:12px">${icon(rows.some((r) => r.st && ['door', 'window', 'garage_door', 'opening'].includes(r.st.attributes.device_class)) ? 'door' : 'shield', { color: tone, active: !!attention.length, size: 20 })}<span class="nv" style="flex:1;min-width:0"><b style="font-size:14px;white-space:normal;color:${openRows.length ? tone : 'var(--text)'}">${esc(head)}</b><span class="small" style="display:flex;flex-wrap:wrap;gap:0 10px">${rows.slice(0, 6).map(seg).join('')}</span></span>${ctx.hint ? `<span class="hint">${esc(ctx.hint)}</span>` : ''}</div></div>`;
+      return `<style>.lseg{all:unset;display:inline-flex;align-items:center;gap:.3em;max-width:100%;vertical-align:bottom;cursor:pointer;border-radius:6px;white-space:nowrap}.lseg{position:relative}.lseg::before{content:"";position:absolute;inset:-14px -4px}.nv .lseg span{display:block;flex:none;-webkit-line-clamp:unset;overflow:visible}.nv .lseg .lsn{flex:0 1 auto;min-width:0;white-space:normal;overflow-wrap:break-word}@media (pointer:coarse),(max-width:639.98px){.lseg,.lseg::before{pointer-events:none}}.lseg:hover{color:var(--text)}.lseg:focus-visible{outline:2px solid var(--sky)}</style><div class="box" style="box-shadow:inset 0 0 0 1px ${openRows.length ? mix(tone, 35) : 'var(--line)'};min-height:56px;padding:8px 14px;justify-content:center"><div class="row" style="gap:12px">${icon(rows.some((r) => r.st && ['door', 'window', 'garage_door', 'opening'].includes(r.st.attributes.device_class)) ? 'door' : 'shield', { color: tone, active: !!attention.length, size: 20 })}<span class="nv" style="flex:1;min-width:0"><b style="font-size:14px;white-space:normal;color:${openRows.length ? tone : 'var(--text)'}">${esc(head)}</b><span class="small" style="display:flex;flex-wrap:wrap;gap:0 10px">${rows.slice(0, 6).map(seg).join('')}</span></span>${ctx.hint ? `<span class="hint">${esc(ctx.hint)}</span>` : ''}</div></div>`;
     }
     const shown = rows;
     return `<div class="box" style="box-shadow:inset 0 0 0 1px ${openRows.length ? mix(tone, 35) : 'var(--line)'};padding:12px 12px 8px 16px"><div class="rowb">${ctx.card.name ? `<b style="font-size:14px">${esc(ctx.name)}</b>` : ''}<span class="flex1"></span>${ctx.hint ? `<span class="hint">${esc(ctx.hint)}</span>` : ''}<span style="font-size:13px;font-weight:700;color:${tone}">${esc(summary)}</span></div>
@@ -1284,7 +1290,7 @@ const entity = {
     const mc = st ? minecraftStatus(ctx.hass, ctx.card.entity) : null;
     const idle = st && !mc && IDLE.includes(st.state) && !unit;
     const val = !st ? 'Missing' : mc || (off(st) ? `${stateWord(st, ctx.hass)}${lastSeen(st) ? ' \u00b7 ' + lastSeen(st) : ''}` : idle ? [stateWord(st, ctx.hass), since(st.last_changed)] : isNaN(parseFloat(st.state)) ? stateWord(st, ctx.hass) : fmt(st.state, unit));
-    return stripFace({ kind: 'none', two: off(st), sep: idle ? ' ' : ' \u00b7 ', icon: entityIcon(ctx), accent: ctx.accent, active: st && st.state === 'on', name: ctx.name, val, valColor: 'var(--muted)', hint: ctx.hint });
+    return stripFace({ kind: 'none', sep: idle ? ' ' : ' \u00b7 ', icon: entityIcon(ctx), accent: ctx.accent, active: st && st.state === 'on', name: ctx.name, val, valColor: 'var(--muted)', hint: ctx.hint });
   },
   more: (ctx) => histBlock(ctx),
   tap: () => null,

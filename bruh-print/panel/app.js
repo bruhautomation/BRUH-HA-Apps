@@ -1683,7 +1683,8 @@ function pickTemplate(template) {
      * Each number is its own print of the template, exactly as printing it
      * once with that number would be; History shows the run as one row. */
     if (field.key === 'number') {
-      run = numberRun(field, () => templatePreview(template, inputs), copies);
+      run = numberRun(field, () => templatePreview(template, inputs), copies,
+                      template.last_number);
       inputs[field.key] = run.from;
       form.append(run.block);
       continue;
@@ -1723,6 +1724,7 @@ function pickTemplate(template) {
                           { fields, copies: each });
         done += data.printed;
       }
+      if (run) run.ended(numbers[numbers.length - 1]);
       toast(numbers.length > 1
         ? `Printed ${numbers[0]}\u2013${numbers[numbers.length - 1]}, ${done} labels, on the ${data.side} roll.`
         : `Printed ${data.printed} on the ${data.side} roll.`, 'good');
@@ -1756,9 +1758,11 @@ function pickTemplate(template) {
 
 /* From and To for a numbered template, and the sentence that says what
  * they print. To left empty prints From alone, as the one Number box did.
- * A From written with leading zeros ("007") keeps its width. */
+ * A From written with leading zeros ("007") keeps its width. After a run,
+ * From starts at the number after the last one printed, and the line says
+ * where that came from; a run that starts anywhere else is typed over it. */
 const MAX_RUN = 500;
-function numberRun(field, changed, copies) {
+function numberRun(field, changed, copies, last) {
   const block = el('div', 'field runfield');
   const pair = el('div', 'runpair');
   const box = (name, value, hint) => {
@@ -1772,8 +1776,10 @@ function numberRun(field, changed, copies) {
     pair.append(wrap);
     return input;
   };
+  const after = (n) => String(Number(n) + 1).padStart(n.length, '0');
+  last = /^\d+$/.test(last || '') ? last : '';
   const from = box(field.label === 'Number' ? 'From' : `${field.label}: from`,
-                   field.default || '', '');
+                   (last && after(last)) || field.default || '', '');
   const to = box('To', '', 'just one');
   const line = el('p', 'runline');
   block.append(pair, line);
@@ -1791,6 +1797,10 @@ function numberRun(field, changed, copies) {
     const list = numbers();
     const each = Number(copies.value) || 1;
     const b = to.value.trim();
+    sayRun(list, each, b);
+    if (last) line.textContent = `Last run ended at ${last}. ${line.textContent}`;
+  };
+  const sayRun = (list, each, b) => {
     if (!list) line.textContent = field.hint || 'Fill in From, and To for a run.';
     else if (list.length === 1 && b && b !== list[0])
       line.textContent = /^\d+$/.test(b)
@@ -1808,7 +1818,13 @@ function numberRun(field, changed, copies) {
   from.oninput = () => { say(); changed(); };
   to.oninput = say;
   say();
-  return { block, from, numbers, say };
+  /* The form stays open after a run, so the next one starts after it too. */
+  const ended = (n) => {
+    if (!/^\d+$/.test(String(n))) return;
+    last = String(n); from.value = after(last); to.value = '';
+    say(); changed();
+  };
+  return { block, from, numbers, say, ended };
 }
 
 const values = (inputs) => Object.fromEntries(
@@ -1919,6 +1935,18 @@ function countBlock(roll, stock) {
 /* What each printer last said when asked about paper and lid, for the
  * status line — kept for the page's life, never stored. */
 const statusAsked = new Map();
+/* A roll's labels in plain words ("0.75\" × 2\" labels"), and, when the
+ * roll is set wider than its labels, why: behind Details, because the
+ * backing and the print size are for the person checking the figures. */
+function sizeNote(stock) {
+  if (!stock.label_detail) return el('p', 'est sizenote', stock.label);
+  const more = el('details', 'caldetail sizenote');
+  const summary = el('summary', null, stock.label);
+  summary.append(el('span', 'more', 'Details'));
+  more.append(summary, el('p', 'est', stock.label_detail));
+  return more;
+}
+
 function renderPrinter() {
   const cards = $('printerCards');
   cards.innerHTML = '';
@@ -2066,9 +2094,10 @@ function renderPrinter() {
 
     const stock = stockById(roll.stock);
     /* A name that gives another size than the roll is set to: the line
-     * says what the two figures are. */
+     * says what the labels are in plain words, and why the roll is set to
+     * another size is one press away rather than on the line. */
     if (stock && stock.size && stock.label !== stock.size)
-      bay.append(el('p', 'est sizenote', stock.label));
+      bay.append(sizeNote(stock));
     if (stock) bay.append(...countBlock(roll, stock));
     bay.append(lineUpBlock(roll, stock));
     bays.append(bay);
@@ -2090,14 +2119,19 @@ function renderPrinter() {
      * nowhere on this screen — a roll somebody had given a 5mm border to
      * printed small labels floating in white with nothing on the panel
      * saying why. */
+    /* The figures come from the add-on's one size formatter, so this line
+     * writes an inch the way the bay and the card do. */
+    const across = stock.across_text || `${stock.across_in}"`;
+    const along = stock.feed_in ? `${stock.feed_text || `${stock.feed_in}"`} along the roll`
+      : 'continuous';
     head.append(el('span', 'dim',
-      `${stock.across_in}\u2033 across \u00b7 ${stock.feed_in || '\u2014'}`
-      + `${stock.feed_in ? '\u2033 along the roll' : ' (continuous)'}`
-      + ` \u00b7 ${stock.margin_mm}mm border`));
+      `${across} across \u00b7 ${along} \u00b7 ${stock.margin_mm}mm border`));
     /* A name that gives another size is answered here too (the bay's
-     * picker already says it): what the two figures are. */
+     * picker already says it): what the two figures are. The table is
+     * where a roll's figures are read and changed, so the reason for a
+     * wider setting is said whole. */
     if (stock.size && stock.label !== stock.size)
-      head.append(el('span', 'dim', stock.label));
+      head.append(el('span', 'dim', stock.label_detail || stock.label));
     if (stock.sku) head.append(el('span', 'sku', stock.sku));
     /* One pill where three used to be, and it says a state rather than a
      * number: what a lined-up roll does is a sentence, and the sentence is
@@ -3468,21 +3502,7 @@ function historyThumb(entry) {
   });
   return image;
 }
-/* The part of the label's words the title does not already show. The title
- * is the label's first words cut at 80 characters, so two prints that begin
- * the same read as one row twice; repeating those same first words on a
- * second line, cut again, kept the one place they differ out of sight. What
- * is shown is what follows the title (a cut word's tail, the next text box),
- * and it wraps rather than being cut short. */
-function historyRest(words, ...shown) {
-  if (!words || shown.includes(words)) return '';
-  const head = shown.find((h) => h && words.startsWith(h));
-  if (!head) return words.length > 160 ? `${words.slice(0, 159)}\u2026` : words;
-  const rest = words.slice(head.length).replace(/^[\s\u00b7]+/, '');
-  if (!rest) return '';
-  return `\u2026 ${rest.length > 160 ? `${rest.slice(0, 159)}\u2026` : rest}`;
-}
-/* Every text box's words, for the picture's alt text. */
+/* Every text box's words, for the picture's alt text and the row's text. */
 const labelWords = (label) => ((label && label.elements) || [])
   .filter((e) => e.type === 'text')
   .map((e) => String((e.props || {}).text || '').split(/\s+/).join(' ').trim())
@@ -3502,15 +3522,40 @@ function renderHistory() {
     const count = group.reduce((n, e) => n + e.copies, 0);
     const row = el('div', 'hrow');
     const text = el('div', 'htext');
+    /* A row is told from its near-twin by its words, so they are shown
+     * whole. The stored title is the label's first words cut at a fixed
+     * length, and anything chosen by it (the title, or the rest after it
+     * cut again) made two prints that begin alike into identical rows; a
+     * template's name in place of the rest did the same to every print of
+     * one template. When the title came from the words, the row's heading
+     * IS the words, every text box, wrapping; a label named something else
+     * keeps its name and has its words under it. */
     const title = historyTitle(group);
-    text.append(el('span', 'what', title));
-    /* What the label was made from, when the title does not already say
-     * it (#1281): the template's name, or the words on it. */
+    const batch = group.length > 1 && !group.repeat;
     const words = labelWords(entry.label);
-    const from = entry.template && entry.template !== title
-      ? `${entry.template} template`
-      : historyRest(words, entry.title, title);
-    if (from) text.append(el('span', 'from', from));
+    /* A batch of different labels ("Freezer bag", three labels) is told from
+     * the next batch of the same template by what was on its labels, so it
+     * lists each one's words, oldest first and a repeat once. A numbered
+     * run's title already says which labels it was ("Lessons 32–57"). */
+    if (batch && !runRange(group)) {
+      text.append(el('span', 'what', title));
+      const seen = new Map();
+      for (const e of [...group].reverse()) {
+        const said = labelWords(e.label) || e.title;
+        seen.set(said, (seen.get(said) || 0) + e.copies);
+      }
+      for (const [said, n] of seen)
+        if (said !== title)
+          text.append(el('span', 'from', n > 1 ? `${said} (${n} labels)` : said));
+    } else {
+      const head = words && words.startsWith(title) ? words : title;
+      text.append(el('span', 'what', head));
+      if (words && head !== words && words !== entry.title)
+        text.append(el('span', 'from', words));
+    }
+    /* What the label was made from (#1281). */
+    if (entry.template && entry.template !== text.firstChild.textContent)
+      text.append(el('span', 'from', `${entry.template} template`));
     const stock = stockById(entry.stock);
     const stockName = stock ? stock.name : entry.stock;
     const when = (e) => new Date(e.at * 1000).toLocaleString([],
@@ -3528,7 +3573,6 @@ function renderHistory() {
     const buttons = el('div', 'hbtns');
     /* Says how many it will spend, because a batch row spends every label
      * in the batch. */
-    const batch = group.length > 1 && !group.repeat;
     const again = el('button', 'btn tiny', batch
       ? `Print all ${count} again`
       : (spends === 1 ? 'Print this again' : `Print these ${spends} again`));
@@ -3635,16 +3679,18 @@ function runs(entries) {
 function historyTitle(group) {
   const entry = group[0];
   if (group.length < 2 || group.repeat) return entry.title;
+  return runRange(group) || entry.template || entry.title;
+}
+/* A batch's titles as one run of numbers, or '' when they are not one. */
+function runRange(group) {
   const parts = group.map(numbered);
-  if (parts.every((m) => m && m[1] === parts[0][1])) {
-    const nums = parts.map((m) => Number(m[2]));
-    const low = Math.min(...nums), high = Math.max(...nums);
-    if (low === high) return entry.title;
-    const stem = /^(.*\p{L})\s*$/u.exec(parts[0][1]);
-    const head = stem ? `${stem[1]}${/s$/i.test(stem[1]) ? '' : 's'} ` : parts[0][1];
-    return `${head}${low}\u2013${high}`;
-  }
-  return entry.template || entry.title;
+  if (!parts.every((m) => m && m[1] === parts[0][1])) return '';
+  const nums = parts.map((m) => Number(m[2]));
+  const low = Math.min(...nums), high = Math.max(...nums);
+  if (low === high) return group[0].title;
+  const stem = /^(.*\p{L})\s*$/u.exec(parts[0][1]);
+  const head = stem ? `${stem[1]}${/s$/i.test(stem[1]) ? '' : 's'} ` : parts[0][1];
+  return `${head}${low}\u2013${high}`;
 }
 
 $('clearHistory').addEventListener('click', async () => {

@@ -143,3 +143,48 @@ class TestVoiceMayShopButNeverBuy(unittest.TestCase):
 if __name__ == "__main__":
     os.environ.setdefault("PYTHONDONTWRITEBYTECODE", "1")
     unittest.main()
+
+
+class TestVoiceMayPlayButNeverDeleteALook(unittest.TestCase):
+    """BRUH Twinkly by voice: play a look, switch and dim the lights and save
+    a look; deleting one is typed. Refused in the tool before the add-on is
+    asked, and at call_service for the side door."""
+
+    def setUp(self):
+        self._old = ha_mcp_server.EXPOSED_ONLY
+        ha_mcp_server.EXPOSED_ONLY = True
+        self.addCleanup(setattr, ha_mcp_server, "EXPOSED_ONLY", self._old)
+        self.calls = []
+        original = ha_mcp_server._addon_call
+
+        def record(domain, service, data=None, timeout=None):
+            self.calls.append((domain, service, data))
+            return {"message": "ok"}
+
+        ha_mcp_server._addon_call = record
+        self.addCleanup(setattr, ha_mcp_server, "_addon_call", original)
+
+    def test_deleting_a_look_is_refused_before_the_add_on_is_asked(self):
+        answer = ha_mcp_server.handle_tool_call("twinkly_design", {"action": "delete",
+                                                                   "look": "Quiet Evening"})
+        self.assertIn("error", answer)
+        self.assertEqual(self.calls, [])
+
+    def test_delete_look_is_refused_at_call_service(self):
+        refused = ha_mcp_server._voice_service_refusal("bruh_twinkly", "delete_look",
+                                                       {"look": "Quiet Evening"}, [])
+        self.assertIsNotNone(refused)
+
+    def test_playing_switching_and_saving_reach_the_add_on(self):
+        ha_mcp_server.handle_tool_call("twinkly_control", {"action": "play", "look": "Candlelight"})
+        ha_mcp_server.handle_tool_call("twinkly_control", {"action": "brightness", "brightness": 30})
+        ha_mcp_server.handle_tool_call("twinkly_control", {"action": "off"})
+        ha_mcp_server.handle_tool_call("twinkly_design", {"action": "save", "name": "Slow Warm",
+                                                          "style": "twinkle", "kelvin": 2700,
+                                                          "speed": 2, "play": True})
+        self.assertEqual([c[1] for c in self.calls],
+                         ["play_look", "set_brightness", "turn_off", "save_look"])
+        for service in ("play_look", "set_brightness", "turn_off", "save_look"):
+            with self.subTest(service=service):
+                self.assertIsNone(ha_mcp_server._voice_service_refusal(
+                    "bruh_twinkly", service, {}, []))

@@ -28,6 +28,8 @@ async def async_setup_entry(
 class ContinueButton(BrevilleEntity, ButtonEntity):
     """Starts the timer once the food is in, or finishes once it's out."""
 
+    control = True
+
     @property
     def available(self) -> bool:
         # Not once an oven has finished and turned off: its next steps are

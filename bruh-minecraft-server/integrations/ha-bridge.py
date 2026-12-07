@@ -88,16 +88,19 @@ async def _rcon(command: str) -> str:
 
 
 async def _rcon_answer(command: str) -> str:
-    """RCON's reply, or the console lines the server wrote right after the
-    command when RCON said nothing (SkinsRestorer, Skript and many other
-    plugins answer the console, not the sender): scripts/console_reply.py."""
+    """What was said to the command (through BRUH Sight, late answers
+    included); without Sight, RCON's reply, or the console lines the server
+    wrote right after the command when RCON said nothing (SkinsRestorer,
+    Skript and many other plugins answer the console, not the sender):
+    scripts/console_reply.py."""
     pw = _rcon_password()
 
     def _exec(cmd: str) -> str:
         with Rcon(RCON_HOST, pw, port=RCON_PORT, timeout=5) as r:
             return r.command(cmd)
 
-    return await asyncio.to_thread(console_reply.command, _exec, command, CONSOLE_LOG)
+    return await asyncio.to_thread(console_reply.command, _exec, command, CONSOLE_LOG,
+                                   server_dir=SERVER_DIR)
 
 
 # One skin is waited for at a time: SkinsRestorer's console lines do not
@@ -148,9 +151,10 @@ async def skin(skin_value: Any, player: Any, cmd: str | None = None,
     return answer
 
 
-async def skinsrestorer(command: str) -> dict[str, Any]:
+async def skinsrestorer(command: str, received: float | None = None) -> dict[str, Any]:
     """Any other SkinsRestorer command through rcon_command, with its late
-    answer waited for (scripts/skins.py `console`)."""
+    answer waited for (scripts/skins.py `console`), the time spent queued
+    behind another skin counted against the same budget as a skin's."""
     if skins.installed(SERVER_DIR) is False:
         return {"ok": False, "error": skins.NOT_INSTALLED}
     pw = _rcon_password()
@@ -159,12 +163,17 @@ async def skinsrestorer(command: str) -> dict[str, Any]:
         with Rcon(RCON_HOST, pw, port=RCON_PORT, timeout=5) as r:
             return r.command(c)
 
+    received = time.monotonic() if received is None else received
     async with _SKIN_LOCK:
+        wait = min(skins.SKIN_WAIT_S, SKIN_BUDGET_S - 5 - (time.monotonic() - received))
+        if wait < 3:
+            return {"ok": False, "error": "Another skin command was still being waited for. "
+                                          "Try this one again in a moment."}
         reply, heard = await asyncio.to_thread(skins.console, _exec, command, CONSOLE_LOG,
-                                               wait=min(skins.SKIN_WAIT_S, SKIN_BUDGET_S - 5))
+                                               wait=wait, server_dir=SERVER_DIR)
     answer: dict[str, Any] = {"ok": True, "reply": reply}
     if not heard:
-        answer["note"] = (f"SkinsRestorer said nothing within {skins.SKIN_WAIT_S:.0f} seconds, "
+        answer["note"] = (f"SkinsRestorer said nothing within {wait:.0f} seconds, "
                           "so it is not known what the command did.")
     return answer
 
@@ -434,7 +443,7 @@ async def handle(request: dict[str, Any], received: float | None = None) -> dict
                     answer["note"] = out["note"]
                 return answer
             if skins.SR_COMMAND.match(command):
-                return await skinsrestorer(command.replace("\n", " "))
+                return await skinsrestorer(command.replace("\n", " "), received)
             # A check's `run say ok` would be in every player's chat (#761).
             reply = await _rcon_answer(console_reply.quiet_probe(command.replace("\n", " ")))
             return {"ok": True, "reply": reply}

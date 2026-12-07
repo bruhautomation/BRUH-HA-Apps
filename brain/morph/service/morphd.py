@@ -69,7 +69,8 @@ STATE: dict = {"bootstrapped": False, "last_revision": "", "generate_note": ""}
 # is committed under the wrong author and its own commit finds nothing.
 LOCK = asyncio.Lock()
 READ_ONLY_KINDS = ("convert", "history", "tell", "tell_answer", "learn_now", "tell_issue", "report", "report_withdraw", "converse",
-                   "versions", "versions_history")
+                   "versions", "versions_bench", "versions_open", "versions_source",
+                   "versions_edit")
 
 
 # ------------------------------------------------------------- bootstrap
@@ -280,10 +281,26 @@ async def handle(kind: str, p: dict) -> dict:
                             mark=p.get("mark"))
         await asyncio.to_thread(publish_state)
         return {"ok": "error" not in st, **st}
-    if kind == "versions_history":
-        # The card's kept versions (it adds the card as it is when that is
-        # not one of them, so it writes Morph's own state, never /config/morph).
-        return await asyncio.to_thread(versions.kept, str(p.get("card") or ""))
+    if kind == "versions_bench":
+        # A card's variants and its bench (reading it adds the card as it is
+        # when that is not one of them), or open, close or flip it: the bench
+        # lives in Morph's own state, never /config/morph, so a reload finds
+        # it as it was.
+        opened = p.get("open") if isinstance(p.get("open"), bool) else None
+        show = str(p["show"]) if p.get("show") else None
+        return await asyncio.to_thread(versions.bench, str(p.get("card") or ""), open_=opened, show=show)
+    if kind == "versions_open":
+        return await asyncio.to_thread(versions.open_bench)
+    if kind == "versions_source":
+        return await asyncio.to_thread(versions.source, str(p.get("card") or ""), str(p.get("key") or ""))
+    if kind == "versions_edit":
+        code = p.get("code")
+        return await asyncio.to_thread(versions.edit, str(p.get("card") or ""), str(p.get("key") or ""),
+                                       str(p.get("yaml") or ""), code if isinstance(code, str) else None)
+    if kind == "versions_undo":
+        out = await asyncio.to_thread(versions.undo_use, str(p.get("card") or ""), str(p.get("id") or ""))
+        await asyncio.to_thread(publish)
+        return out
     if kind == "versions_remove":
         return await asyncio.to_thread(versions.remove, str(p.get("card") or ""), str(p.get("key") or ""),
                                        p.get("back") is True)
@@ -636,6 +653,10 @@ async def main() -> None:
         while not settings.morph_on():
             await asyncio.sleep(OFF_POLL_S)
     await bootstrap()
+    # A card's variants round outlives a restart: brAIn kept working on it.
+    picked = versions.resume()
+    if picked:
+        log.info("Picked up %d variants round(s) that were running when Morph stopped", picked)
     log.info("Morph %s ready; dashboard at %s", VERSION, paths.DASHBOARD)
     await asyncio.gather(requests_loop(), watch_loop(), tick_loop())
 

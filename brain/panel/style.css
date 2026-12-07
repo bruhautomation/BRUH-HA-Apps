@@ -4886,6 +4886,8 @@ body.term-classic #termMode .ico-out { display: block; }
   font-style: italic;
 }
 .actrow .what {
+  /* A zero basis: the time always fits beside it and never drops to a
+     line of its own on some rows and not others (#1566). */
   flex: 1 1 0;
   min-width: 0;
   font-size: var(--fs-body);
@@ -4895,11 +4897,12 @@ body.term-classic #termMode .ico-out { display: block; }
   gap: var(--sp-2);
 }
 .actrow .what b { font-weight: 600; }
-/* A safety problem among the routine rows: said in words, in the critical
-   ink, never by colour alone. */
+.actrow .st { color: var(--ink-2); font-size: var(--fs-meta); }
+/* Locks & safety (#1566): a problem is said in words in the critical ink;
+   routine repeats that all went back to normal are in the calm one. */
 .actrow .actflag { color: var(--critical-ink); font-size: var(--fs-meta); font-weight: 700; }
 .actrow[data-problem="1"] .what b { color: var(--critical-ink); }
-.actrow .st { color: var(--ink-2); font-size: var(--fs-meta); }
+.actrow[data-cleared="1"] .st { color: var(--good-ink); }
 /* When it happened is the second question and it is tabular, because a
    column of times somebody is scanning down has to line up. */
 .actrow .when {
@@ -4961,9 +4964,8 @@ body.term-classic #termMode .ico-out { display: block; }
      the automation that did something is the whole point of the row, and a
      row that hides its own words to fit is a row that answers nothing. */
   .actrow { flex-wrap: wrap; padding-bottom: var(--sp-2); align-items: flex-start; }
-  /* The name and what happened stack, the time stays at the right of them. */
+  /* The name over what happened, the time at the right of both. */
   .actrow .what { flex-direction: column; align-items: flex-start; gap: 0; }
-  .actrow .when { padding-top: 2px; }
   .actrow .cause { width: 100%; max-width: none; padding-left: calc(var(--touch) + var(--sp-4)); }
   .actwhy { margin-left: var(--sp-3); }
 }
@@ -6140,6 +6142,12 @@ body.term-classic #termMode .ico-out { display: block; }
 }
 
 /* The empty state: one sentence, no explanation, at most one action. */
+/* The Cards tab with nothing to draw (#1641): one sentence across the grid,
+   never a blank pane. */
+.cardsempty { grid-column: 1 / -1; display: flex; flex-direction: column;
+  align-items: flex-start; gap: var(--sp-2); padding: var(--sp-4) 0;
+  color: var(--ink-2); font-size: var(--fs-body); }
+.cardsempty p { margin: 0; max-width: 60ch; }
 .empty-line {
   display: flex; flex-wrap: wrap; align-items: center; gap: var(--sp-3);
   margin: 0;
@@ -6407,15 +6415,12 @@ input[type="range"]:focus-visible { outline: 2px solid var(--accent); outline-of
 }
 .qfixtext {
   margin: 0; font-size: var(--fs-body); line-height: var(--lh-body); color: var(--ink-2);
-  display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden;
 }
-.qplan .qfixtext { -webkit-line-clamp: unset; display: block; }
-/* Opening Details opens the card: the account and the step it clamps above
-   are read whole there, so no field is only ever seen cut (#560). */
+/* The step is never clamped: it is what a person agrees to, and at 390 it
+   was cut behind More (#1739). Opening Details opens the card: the account
+   clamped above is read whole there, so no field is only ever seen cut (#560). */
 .qcard.qexpanded > .card-body,
-.qcard.qexpanded .qfixtext,
-.qcard:has(> details.qdetails[open]) > .card-body,
-.qcard:has(> details.qdetails[open]) .qfixtext { -webkit-line-clamp: unset; display: block; }
+.qcard:has(> details.qdetails[open]) > .card-body { -webkit-line-clamp: unset; display: block; }
 .qcard > .qmore { justify-self: start; min-height: 44px; }
 .qplan .findsteps { margin: 0; padding-left: var(--sp-5); font-size: var(--fs-body); line-height: var(--lh-body); }
 .qplan .findrisk, .qcard > .findrisk, .qcard .qundoline {
@@ -6869,20 +6874,6 @@ p.qplanline { margin: 0; font-size: var(--fs-body); line-height: var(--lh-body);
 .kmain { min-width: 0; }
 .kmain .kfbar { margin-top: 0; align-items: center; }
 .kmain .kfbar .kfchips { flex-basis: 100%; margin: 0; order: 3; }
-/* Filters on a phone: the search and the sort share a row, About and Taught
-   by share the next, and the chips are the few the selects do not already
-   say (the rooms and devices are in About), so the bar is about half the
-   height it was (#1565). */
-@media (max-width: 899.98px) {
-  .kmain .kfbar { gap: var(--sp-2); }
-  .kmain .kfbar input[type="search"] { order: 1; flex: 1 1 140px; min-width: 0; }
-  .kmain .kfbar #kKnownSort { order: 2; flex: 0 0 120px; width: 120px; min-width: 0; }
-  .kmain .kfbar .ksubsel { order: 3; flex: 1 1 calc(50% - var(--sp-2)); width: 0; min-width: 0; }
-  .kmain .kfbar #kKnownSource { order: 4; flex: 1 1 calc(50% - var(--sp-2)); width: 0; min-width: 0; }
-  .kmain .kfbar .kfchips { order: 5; }
-  .kfchips .pill[data-kind="area"], .kfchips .pill[data-kind="entity"],
-  .kfchips .pill[data-kind="house"] { display: none; }
-}
 .ksubsel { display: none; }
 .kactive { display: flex; flex-wrap: wrap; gap: var(--sp-2); align-items: center;
   margin: 0 0 var(--sp-3); }
@@ -6928,6 +6919,17 @@ button.kfactsubj:hover { color: var(--accent-2);
      row each, "Taught by: Anyone" was cut to "Taught by: Any…" (#1301). A
      long pick takes the row and the sort wraps under it. */
   .kmain .kfbar select:not(.ksubsel) { flex: 1 1 auto; min-width: 0; }
+  /* Half the height it was (#1565): the search and the sort share a row,
+     About and Taught by share the next, and the chips are only the ones
+     the About picker does not already offer (rooms and devices are in it). */
+  .kmain .kfbar { gap: var(--sp-2); }
+  .kmain .kfbar input[type="search"] { order: 1; flex: 1 1 150px; }
+  .kmain .kfbar #kKnownSort { order: 2; flex: 0 1 auto; }
+  .kmain .kfbar .ksubsel { order: 3; flex: 1 1 calc(50% - var(--sp-2)); width: 0; }
+  .kmain .kfbar #kKnownSource { order: 4; flex: 1 1 calc(50% - var(--sp-2)); width: 0; }
+  .kmain .kfbar .kfchips { order: 5; }
+  .kfchips .pill[data-kind="area"], .kfchips .pill[data-kind="entity"],
+  .kfchips .pill[data-kind="house"] { display: none; }
 }
 /* On a phone the section picker above already names the pane. */
 @media (max-width: 639.98px) {

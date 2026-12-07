@@ -462,7 +462,9 @@
       <input id="reportSearch" class="reportsearch" type="search" autocomplete="off"
              spellcheck="false" placeholder="Search insights" aria-label="Search insights" hidden>
     </div>
-    <div id="grid" class="grid"></div>
+    <!-- Until the first poll draws the cards, a line rather than nothing
+         (#1641); `render` replaces it. -->
+    <div id="grid" class="grid"><div class="cardsempty"><p>Loading insight cards…</p></div></div>
 
     <!-- Schedule: every recurring card's cadence, last run, next run and
          on/off in one compact list, read off the categories the status poll
@@ -1107,7 +1109,7 @@
       <button type="button" class="setnavbtn" data-sec="diagnostics" role="tab" aria-controls="setsecDiagnostics">
         <span class="setnavname">Diagnostics</span><span class="setnavsum" id="setSumDiagnostics">Run all tests, and what is wrong</span></button>
       <button type="button" class="setnavbtn" data-sec="developer" role="tab" aria-controls="setsecDeveloper">
-        <span class="setnavname">Developer</span><span class="setnavsum" id="setSumDeveloper">House-check rehearsal, capture, development loop</span></button>
+        <span class="setnavname">Developer</span><span class="setnavsum" id="setSumDeveloper">Rehearsal, copies of card runs, development loop</span></button>
       <button type="button" class="setnavbtn" data-sec="guide" role="tab" aria-controls="setsecGuide">
         <span class="setnavname">Guide</span><span class="setnavsum" id="setSumGuide">How brAIn works</span></button>
     </div>
@@ -1267,18 +1269,18 @@
           <select id="setModel" class="sel selin"></select>
           <input id="setModelCustom" class="hidden" type="text" maxlength="100"
                  autocomplete="off" spellcheck="false" placeholder="e.g. claude-opus-5-5">
-          <div id="setThinkingGroup">
-          <label for="setThinking">How hard brAIn thinks</label>
-          <select id="setThinking" class="sel selin">
-            <option value="light">Light — cheaper where it is safe</option>
-            <option value="normal">Normal — tiered by each job</option>
-            <option value="generous">Generous — stronger where it counts</option>
-          </select>
           <!-- Hidden by syncThinking while a model is chosen above: the
                tiers are not consulted at all, so there is nothing here to
                set (#1599). -->
-          <p class="hint tight" id="setThinkingNote">Every run is tiered by its job (Haiku looks,
-            Sonnet thinks, Opus acts); this shifts the tiers.</p>
+          <div id="setThinkingGroup">
+            <label for="setThinking">How hard brAIn thinks</label>
+            <select id="setThinking" class="sel selin">
+              <option value="light">Light — cheaper where it is safe</option>
+              <option value="normal">Normal — tiered by each job</option>
+              <option value="generous">Generous — stronger where it counts</option>
+            </select>
+            <p class="hint tight" id="setThinkingNote">Each job gets the model it needs: a quick
+              one to look, a stronger one to think and act. This moves every job up or down.</p>
           </div>
 
           <div class="setgroup">
@@ -1301,48 +1303,50 @@
             </div>
           </div>
 
+          <!-- The tuning numbers, folded (#1599): what most people never
+               change is one press away rather than seven fields deep. -->
           <details class="techdetails detailsfold" id="setAdvanced">
             <summary>Advanced</summary>
             <div class="detailsbody">
               <h4 class="sethead first">Insight cards</h4>
-            <label for="setGatherMode">How a card gets its data</label>
-            <select id="setGatherMode" class="sel selin">
-              <option value="search">Search — only what the card needs</option>
-              <option value="snapshot">Snapshot — the whole home every run</option>
-            </select>
-            <p class="hint tight">Snapshot costs several times the tokens.</p>
-            <div class="setgrid">
-              <div>
-                <label for="setRefresh">Refresh every (hours)</label>
-                <input id="setRefresh" type="number" min="0" max="168" step="1">
-                <p class="hint tight">0 means no scheduled refresh.</p>
+              <label for="setGatherMode">How a card gets its data</label>
+              <select id="setGatherMode" class="sel selin">
+                <option value="search">Search — only what the card needs</option>
+                <option value="snapshot">Snapshot — the whole home every run</option>
+              </select>
+              <p class="hint tight">Snapshot costs several times the tokens.</p>
+              <div class="setgrid">
+                <div>
+                  <label for="setRefresh">Refresh every (hours)</label>
+                  <input id="setRefresh" type="number" min="0" max="168" step="1">
+                  <p class="hint tight">0 means no scheduled refresh.</p>
+                </div>
+                <div>
+                  <label for="setRefreshMode">When to refresh a card</label>
+                  <select id="setRefreshMode" class="sel selin">
+                    <option value="changed">When what it reads changes</option>
+                    <option value="always">Always, on the interval</option>
+                    <option value="never">Never on a schedule</option>
+                  </select>
+                </div>
+                <div>
+                  <label for="setHistoryDays">History analyzed (days)</label>
+                  <input id="setHistoryDays" type="number" min="1" max="30" step="1">
+                </div>
+                <div>
+                  <label for="setTimeout">Time limit per card (minutes)</label>
+                  <input id="setTimeout" type="number" min="2" max="30" step="1">
+                </div>
+                <div>
+                  <label for="setKeepRuns">Past runs kept per card</label>
+                  <input id="setKeepRuns" type="number" min="0" max="200" step="1">
+                </div>
+                <div>
+                  <label for="setKeepDays">Keep past runs for (days)</label>
+                  <input id="setKeepDays" type="number" min="0" max="365" step="1">
+                </div>
               </div>
-              <div>
-                <label for="setRefreshMode">When to refresh a card</label>
-                <select id="setRefreshMode" class="sel selin">
-                  <option value="changed">When what it reads changes</option>
-                  <option value="always">Always, on the interval</option>
-                  <option value="never">Never on a schedule</option>
-                </select>
-              </div>
-              <div>
-                <label for="setHistoryDays">History analyzed (days)</label>
-                <input id="setHistoryDays" type="number" min="1" max="30" step="1">
-              </div>
-              <div>
-                <label for="setTimeout">Time limit per card (minutes)</label>
-                <input id="setTimeout" type="number" min="2" max="30" step="1">
-              </div>
-              <div>
-                <label for="setKeepRuns">Past runs kept per card</label>
-                <input id="setKeepRuns" type="number" min="0" max="200" step="1">
-              </div>
-              <div>
-                <label for="setKeepDays">Keep past runs for (days)</label>
-                <input id="setKeepDays" type="number" min="0" max="365" step="1">
-              </div>
-            </div>
-            <p class="hint tight" id="setSyncNote"></p>
+              <p class="hint tight" id="setSyncNote"></p>
             </div>
           </details>
         </div>
@@ -1454,10 +1458,19 @@
                The learned lines are shown apart from it, one each, because a
                clause spliced into somebody's sentence is one they cannot
                find again to remove. -->
-          <label id="setNotifyLevelLabel">What brAIn may notify you about</label>
-          <div id="setNotifyLevel" class="choicelist" role="radiogroup"
-               aria-labelledby="setNotifyLevelLabel"></div>
-          <p id="setNotifyNow" class="hint tight" role="status"></p>
+          <!-- The level is a few presses mapped onto brAIn's severities
+               (#1598), drawn as radios by paintChoices. Until one is
+               pressed the add-on option decides, and the checked one is
+               the option's level. -->
+          <label for="setNotifyLevel">What may notify you</label>
+          <select id="setNotifyLevel" class="sel selin">
+            <option value="critical">Urgent only — leaks, smoke, what cannot wait</option>
+            <option value="serious">Serious problems too</option>
+            <option value="warning">Smaller problems too</option>
+            <option value="info">Everything brAIn finds</option>
+          </select>
+          <button id="setNotifyLevelReset" class="btn ghost small hidden" type="button">Use the add-on's setting</button>
+          <p id="setNotifyNow" class="permwarn calm" role="status"></p>
           <label for="setNotifyPolicy">Anything to add (optional)</label>
           <textarea id="setNotifyPolicy" rows="2" maxlength="400"
             placeholder="In your own words…"></textarea>
@@ -1727,13 +1740,12 @@
           <h2 class="setsecname">Developer</h2>
         </header>
         <div class="setsecbody">
-          <h4 class="sethead first">Rehearse the house checks</h4>
-          <p class="hint tight">Tests the checks that watch your house, not brAIn itself
-            (that is Run all tests, in Diagnostics): brAIn adds a few broken test
-            automations, sees which the checks catch, and removes them. It asks first.</p>
+          <h4 class="sethead first">Rehearse spotting problems</h4>
+          <p class="hint tight">brAIn adds a few automations with a deliberate mistake to
+            your Home Assistant, checks it spots each one, then deletes them. It asks before adding anything; Test brAIn, in Diagnostics, tests brAIn itself.</p>
           <p id="rehearseSum" class="testssum" hidden></p>
           <div class="row">
-            <button id="rehearseRun" class="btn" aria-label="Run a rehearsal of the house checks">Run</button>
+            <button id="rehearseRun" class="btn" aria-label="Run a rehearsal">Run</button>
             <!-- Rendered only when the record says something is still in
                  the house: a button that clears nothing is a control
                  asking to be understood. -->

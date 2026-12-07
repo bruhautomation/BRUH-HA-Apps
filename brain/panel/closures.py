@@ -514,9 +514,27 @@ def outvoted(states: dict, pairs: dict | None) -> dict[str, dict]:
     return out
 
 
+def disputed(states: dict, pairs: dict | None) -> dict[str, dict]:
+    """The lock door sensors whose "open" nobody may state as a fact now:
+    the sensor says open, its door's contact says shut, and the lock is NOT
+    locked, so `outvoted` does not settle it (#1130 keeps an unlocked
+    door's sensor). The door is unlocked either way; whether it is open,
+    the two sensors disagree. A reader says "unlocked", or says the
+    disagreement as one (`dev.door_disagree`'s words), never "is open"."""
+    out: dict[str, dict] = {}
+    for sensor, pair in (pairs or {}).items():
+        if not isinstance(pair, dict):
+            continue
+        if (_state_of(states, sensor) == "on"
+                and _state_of(states, pair.get("contact")) == "off"
+                and _state_of(states, pair.get("lock")) != "locked"):
+            out[sensor] = pair
+    return out
+
+
 __all__ = [
     "HISTORY_DAYS", "MAX_ENTITIES", "MIN_BUCKETS", "MIN_OBSERVED_S", "STORE",
     "PAIR_CLASSES", "PARTNER_CLASSES", "build", "build_entity", "candidates", "door_pairs",
-    "fetch_history", "is_closure", "outvoted",
+    "disputed", "fetch_history", "is_closure", "outvoted",
     "load", "progress", "save", "spread_interval", "usual_open",
 ]

@@ -1,0 +1,164 @@
+# BRUH Twinkly
+
+BRUH Twinkly makes calm, good-looking effects for Twinkly lights and puts
+them on the lights. It opens in the sidebar as **Twinkly**.
+
+Twinkly's own app has hundreds of effects, but most are fast and bright and
+few can be slowed down. Every look in BRUH Twinkly is slow by default, and
+the slowest speed takes most of a minute for one change.
+
+## Before you start
+
+Set your lights up in the Twinkly app first: plugged in, on your Wi-Fi, and
+(for a tree) mapped with the app's camera if you want effects that know
+where each bulb is. BRUH Twinkly talks to the lights directly over your home
+network and does not need a Twinkly account.
+
+## Finding your lights
+
+The first time you open BRUH Twinkly it asks to **Find my lights**. It asks
+every address on Home Assistant's own network whether it is a Twinkly, which
+takes a few seconds. If your lights are on a different network (a separate
+VLAN for gadgets, say), type their IP address instead. The Twinkly app shows
+it under the device's settings, and your router lists it too.
+
+You can add as many sets of lights as you have. The picker at the top
+chooses which one the page is about.
+
+## Looks
+
+The **Looks** tab is every look, with a small animated tree for each. Tap one
+to put it on your lights. **Edit** opens it in the editor, where your changes
+are saved as your own copy.
+
+- **Whites**: Warm White, Candle White, Soft White, Cool White, and a warm
+  twinkle and a warm sparkle
+- **Classic**: classic and vintage multicolor, a multicolor twinkle, red and
+  green, candy cane
+- **Gentle**: candlelight, slow breath, color drift, gilded, winter frost
+- **Special**: snowfall, starlight, northern lights, ember glow
+- **Mine**: the looks you saved
+
+## Making a look
+
+The **Create** tab has a preview on the left and the controls on the right.
+
+- **Style**: Steady (no movement), Twinkle (bulbs gently dim and return),
+  Sparkle (a few bulbs flash softly), Breathe (the whole tree slowly
+  brightens and dims), Color drift (each bulb slowly moves between your
+  colors), Candlelight (a warm flicker), Snowfall (soft flakes drifting down
+  the tree) and Glow wave (a slow wave of light rising up the tree).
+- **Colors**: up to eight. Tap a color to change it, its **×** to remove it,
+  and **+** to add one.
+  The **Whites** and **Start from** chips fill them in for you.
+- **Arrangement** (with more than one color): **Mixed**, **In order** along
+  the string, or **Bands** up the tree.
+- **Speed**: Very slow to Lively. The line above the slider says what it
+  means, such as "each bulb dips about every 16 s".
+- **Strength**: how far the effect moves from the base color. Subtle is
+  barely there.
+- **How many bulbs**: for Twinkle, Sparkle and Snowfall, how many take part.
+- **Sparkle color**: for Sparkle, the color of the flash.
+- **Look brightness**: how bright the look is drawn, separate from the
+  lights' brightness at the top.
+
+**Shuffle** rearranges which bulb gets which color. **Preview on my tree**
+plays the look on your real lights straight from Home Assistant while you
+change it, then puts back what was playing when you stop or leave the page.
+**Save and put on my tree** keeps it and writes it to the lights.
+
+Below the preview, BRUH Twinkly says how long the look's loop is and how much
+of the lights' memory it will use.
+
+## How looks get onto the lights
+
+A Twinkly plays effects from its own memory. BRUH Twinkly draws the whole
+look in advance, as a loop that joins up seamlessly, and writes it into that
+memory. That is why the looks keep playing when Home Assistant is off, or
+after the lights lose power.
+
+The memory is small. A tree holds about fifteen effects and a fixed number
+of frames, and the looks you write share it with the effects you added in
+the Twinkly app. The **My lights** tab shows what is stored and how full the
+memory is:
+
+- **Play** puts any stored effect on, including ones from the Twinkly app.
+- **Keep on these lights** chooses the looks to keep stored. **Write these to
+  my lights** clears the memory and writes them, sharing the space between
+  them.
+- **Clear memory** empties it.
+
+A Twinkly cannot delete one effect at a time, only all of them. So when a
+look does not fit, BRUH Twinkly asks before it clears anything. Switch on
+**Manage the memory for me** and it stops asking: it clears the memory,
+writes the new look, then writes back the looks you chose to keep. This also
+removes effects you added with the Twinkly app.
+
+Older firmware keeps only one effect. Then every look you play replaces it,
+and nothing needs managing.
+
+## The lights' controls
+
+The bar at the top of every tab shows what the lights are playing, with
+their brightness and an on/off switch. **Blink** on the My lights tab
+flashes the lights three times, so you know which set is which.
+
+## Home Assistant
+
+With **Home Assistant integration** on (the default), BRUH Twinkly adds the
+`bruh_twinkly` integration. Home Assistant offers it under **Settings →
+Devices & services → Discovered**. Each set of lights becomes a device with:
+
+- a **light**: on, off and brightness. Turning it on plays what played last.
+- a **Look** select: every look, and choosing one plays it.
+
+And these services, each answering with a sentence, and each failing with the
+reason when it cannot do what was asked:
+
+| Service | What it does |
+| --- | --- |
+| `bruh_twinkly.play_look` | Play a look by name (`look`), on the lights you name (`tree`) |
+| `bruh_twinkly.turn_on`, `turn_off` | Turn the lights on or off |
+| `bruh_twinkly.set_brightness` | Set brightness, 0 to 100 |
+| `bruh_twinkly.save_look` | Make or change a look: `name`, `style`, `colors` or `kelvin`, `speed`, `strength`, `density` and more; `play: true` puts it on |
+| `bruh_twinkly.delete_look` | Delete one of your own looks |
+| `bruh_twinkly.get_status` | Every set of lights and what it is playing, and every look |
+
+`tree` can be left out when you have one set of lights. A look's name can be
+part of the name when only one look matches.
+
+```yaml
+# Candlelight at dusk, warm white at bedtime, off at midnight.
+- trigger: sun
+  event: sunset
+  action:
+    - action: bruh_twinkly.play_look
+      data:
+        look: Candlelight
+- trigger: time
+  at: "23:59:00"
+  action:
+    - action: light.turn_off
+      target:
+        entity_id: light.living_room_tree
+```
+
+## brAIn
+
+With brAIn installed, everything here can be asked for: *"put the tree on
+classic multicolor"*, *"make a look like warm white but with a few slow gold
+sparkles"*, *"dim the tree to 30%"*. brAIn uses the same services, so what it
+does shows in the panel. Deleting a look is for admins only.
+
+## Options
+
+- **Home Assistant integration**: deploy the companion integration (on by
+  default).
+- **Log level**: how much the add-on writes to its log.
+
+## What is not tested yet
+
+BRUH Twinkly was built from the Twinkly local API as the community documents
+it, and tested against a simulated Twinkly. If something does not work on
+your lights, open an issue with your model and firmware (both on the My
+lights tab).

@@ -197,6 +197,25 @@ const APPS = [
 		],
 	},
 	{
+		name: 'BRUH Twinkly',
+		tile: 'twinkly/bruh-twinkly-tile-dark.svg',
+		logo: 'twinkly/bruh-twinkly-logo-ondark.svg',
+		squares: [
+			['bruh-twinkly/icon.png', 256],
+			['bruh-twinkly/custom_components/bruh_twinkly/brand/icon.png', 256],
+			['bruh-twinkly/custom_components/bruh_twinkly/brand/icon@2x.png', 512],
+			['brands/custom_integrations/bruh_twinkly/icon.png', 256],
+			['brands/custom_integrations/bruh_twinkly/icon@2x.png', 512],
+		],
+		lockups: [
+			['bruh-twinkly/logo.png', 512, 384],
+			['bruh-twinkly/custom_components/bruh_twinkly/brand/logo.png', 341, 256],
+			['bruh-twinkly/custom_components/bruh_twinkly/brand/logo@2x.png', 682, 512],
+			['brands/custom_integrations/bruh_twinkly/logo.png', 341, 256],
+			['brands/custom_integrations/bruh_twinkly/logo@2x.png', 682, 512],
+		],
+	},
+	{
 		name: 'BRUH Cooking',
 		tile: 'cooking/bruh-cooking-tile-dark.svg',
 		logo: 'cooking/bruh-cooking-logo-ondark.svg',

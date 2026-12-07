@@ -39,6 +39,7 @@ from __future__ import annotations
 
 import json
 import os
+import re
 import time
 
 import energy
@@ -48,6 +49,7 @@ import prompt_kit
 # brief — but a "report" people scroll is a report people archive.
 MAX_WORDS = 150
 MIN_CHARS = 60
+MIN_WORDS = 8
 # Four sections and a couple of lookups. This is the least time-critical
 # thing the add-on runs, so it gets room rather than a race; the timeout
 # is the budget and the turn cap only a runaway guard.
@@ -274,25 +276,59 @@ def energy_share(devices: dict, where: dict) -> list[str]:
 
 def gather(open_rows: list[dict], settled: list[dict], power: dict,
            since: float, memory_path: str | None = None,
-           now: float | None = None, humidity=None, where=None) -> dict:
+           now: float | None = None, humidity=None, where=None,
+           limit=None) -> dict:
     """Everything the decision and the prompt read. No model, no network.
 
     ``humidity`` is one line a dehumidifier, worked out from the last
     checks pass (`checks.chores.humidity_summaries`). ``where`` is where
-    each measured device is (`energy_share`)."""
+    each measured device is (`energy_share`). ``limit`` is what Claude's
+    usage limit cost this week, already in lines
+    (`usage_pressure.report_lines`)."""
     now = time.time() if now is None else now
     power = power or {}
     return {
         "since": since,
         "now": now,
         "energy": power,
+        # Shares only of a device list the household made (the Energy
+        # dashboard's): every energy counter in the statistics can hold a
+        # device twice or a whole-house counter, and a share of that
+        # counts some energy twice (`energy._metered_devices`).
         "share": energy_share(power.get("devices") or {}, where or {})
-        if power.get("available") else [],
+        if power.get("available") or power.get("devices_from") == "dashboard"
+        else [],
+        "metered": metered_lines(power, where or {}),
+        "limit": [str(x) for x in limit or () if str(x).strip()][:4],
         "humidity": [str(x) for x in humidity or () if str(x).strip()][:4],
         "findings": week_findings(open_rows, settled, since),
         "learned": learned(memory_path, since),
         "one_thing": one_thing(open_rows, now),
     }
+
+
+MAX_METERED = 5
+
+
+def metered_lines(power: dict, where: dict) -> list[str]:
+    """With no whole-house meter, what the devices that measure their own
+    energy used this week, largest first, each by name and never summed
+    (`energy._metered_devices`). [] when there is a whole-house meter or
+    no such device."""
+    if (power or {}).get("available"):
+        return []
+    devices = (power or {}).get("devices") or {}
+    unit = str((power or {}).get("devices_unit") or "kWh")
+    named = []
+    for sid, used in sorted(devices.items(), key=lambda kv: -float(kv[1])):
+        name = str(((where or {}).get(sid) or {}).get("name") or "").strip()
+        if name and float(used) > 0:
+            named.append(f"{name} {round(float(used), 1)} {unit}")
+    if not named:
+        return []
+    return ["No whole-house meter is set up, so there is no house total; "
+            "the devices that measure their own energy used, over the last "
+            "7 days: " + ", ".join(named[:MAX_METERED])]
 
 
 # ---------------------------------------------------------------------------
@@ -311,6 +347,8 @@ def worth_reporting(state: dict) -> bool:
     if found.get("still_open") or found.get("settled"):
         return True
     if (state.get("learned") or {}).get("total"):
+        return True
+    if state.get("limit"):
         return True
     power = state.get("energy") or {}
     return bool(power.get("available") and power.get("energy"))
@@ -354,8 +392,10 @@ def week_lines(state: dict) -> list[str]:
     same words, so the two runs cannot disagree about what the week was.
     """
     out = list(_energy_lines(state.get("energy") or {}))
+    out += list(state.get("metered") or [])
     out += list(state.get("share") or [])
     out += list(state.get("humidity") or [])
+    out += list(state.get("limit") or [])
     found = state.get("findings") or {}
     out.append(f"{found.get('settled', 0)} problem(s) answered this week, "
                f"{found.get('open_now', 0)} open in total")
@@ -382,9 +422,25 @@ def frame(state: dict) -> str:
             lines.append("  - Say where the energy mostly went, with its "
                          "share, as given. What was kept apart is never "
                          "called one of the rooms or ranked with them.")
+    elif state.get("metered"):
+        # No whole-house meter, but devices that meter themselves: said
+        # device by device, and never added up into a house total.
+        lines += [f"- {b}" for b in state["metered"]]
+        lines.append("  - Say only what these devices used, by name. Never "
+                     "add them up or call any of it the house's total.")
+        lines += [f"- {b}" for b in state.get("share") or []]
     elif power.get("reason"):
         lines.append(f"- No energy figures this week: {power['reason']}. "
                      "Do not mention energy at all.")
+
+    # What Claude's usage limit cost this week (refused runs, what did not
+    # run, and a lighter setting only past a tenth refused).
+    limit = state.get("limit") or []
+    if limit:
+        lines += [f"- {b}" for b in limit]
+        lines.append("  - Say the refused runs and what did not run, as "
+                     "given; mention the lighter setting only if it is "
+                     "given above.")
 
     for line in state.get("humidity") or []:
         lines.append(f"- {line}")
@@ -461,7 +517,11 @@ def tidy(text: str) -> str:
     """
     paras = [" ".join(p.split()) for p in str(text or "").split("\n\n")]
     body = "\n\n".join(p for p in paras if p)
-    if len(" ".join(body.split())) < MIN_CHARS:
+    # Measured on its words, not its characters: a reply that is only
+    # markup, punctuation or a heading skeleton has nothing to send, and a
+    # message that went out empty is still a message somebody opened.
+    words = re.sub(r"[^\w%]+", " ", body).split()
+    if len(" ".join(words)) < MIN_CHARS or len(words) < MIN_WORDS:
         return ""
     words = body.split(" ")
     if len(words) > MAX_WORDS:

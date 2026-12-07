@@ -19,6 +19,9 @@
       }
     },
     "select": {
+      "preset": {
+        "default": "mdi:book-open-variant"
+      },
       "convection": {
         "default": "mdi:fan"
       },
