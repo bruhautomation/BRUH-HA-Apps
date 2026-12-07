@@ -545,7 +545,15 @@ function trayWords(t) {
   const own = t.name && t.name !== t.type ? t.name : "";
   const named = t.colour ? colourName(t.colour).replace(/^./, (c) => c.toUpperCase()) : "";
   if (own) return named && !COLOUR_WORDS.test(own) ? `${own} · ${named}` : own;
-  return [named, t.type].filter(Boolean).join(" ");
+  return [named, filamentType(t.type)].filter(Boolean).join(" ");
+}
+
+// A tray's material as a person reads it. Bambu's type for its TPU made to
+// feed through an AMS is "TPU-AMS"; the material is TPU. The printer's own
+// type stays what profiles and prints are matched by: this is words only
+// (the card has the same function).
+function filamentType(type) {
+  return String(type || "").replace(/-AMS$/i, "");
 }
 
 // Print offers three ways: brAIn does it all, the person does it here, or
@@ -611,7 +619,7 @@ async function loadPlan() {
     const options = plan.trays.map((t) => el("label", { class: "check tray" },
       el("input", { type: "radio", name: "slot", value: String(t.slot), checked: t.slot === plan.recommended_slot }),
       el("i", { style: `background:${t.colour || "transparent"}` }),
-      `AMS ${t.slot + 1}: ${t.type}${t.remaining != null ? ` · ${t.remaining}%` : ""}`,
+      `AMS ${t.slot + 1}: ${filamentType(t.type)}${t.remaining != null ? ` · ${t.remaining}%` : ""}`,
       t.slot === plan.recommended_slot ? el("span", { class: "chip" }, "best match") : null));
     options.push(el("label", { class: "check tray" },
       el("input", { type: "radio", name: "slot", value: "external", checked: plan.recommended_slot == null }),

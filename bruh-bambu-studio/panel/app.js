@@ -1069,12 +1069,16 @@ function watchBlind(p, w, last, lastDecision, check) {
     ? el("button", { type: "button", class: cls, onclick: () => command(p, "light", { value: true }) }, icon("light"), words) : null);
   const starting = p.printing && !last && off && !w.light;
   if (!(lastDecision === "blind" || mostly || starting)) return null;
+  // What to do about it is the watcher's (watcher.blind_advice), the same
+  // words the card says; a blocked or turned camera stays blind until its
+  // view changes, so Check now is not offered for it.
+  const advice = (w.blind && w.blind.advice) || "Nothing is needed.";
+  const again = !w.blind || w.blind.check_now !== false ? check : null;
   if (!p.printing) {
     const what = mostly ? "Last print not watched" : "Last look saw nothing";
-    const why = off ? "the light was off." : "check the lens is clean and points at the plate.";
-    const act = off ? light("Turn on the light for the next print") : check;
+    const act = off ? light("Turn on the light for the next print") : again;
     return el("div", { class: "wblind quiet", role: "status" },
-      el("p", {}, `${what}: ${why}`),
+      el("p", {}, off ? `${what}: the light was off.` : `${what}. ${advice}`),
       act ? el("div", { class: "wblindacts" }, act) : null);
   }
   if (starting) {
@@ -1092,18 +1096,18 @@ function watchBlind(p, w, last, lastDecision, check) {
     why = "No more looks until the light is on; then brAIn looks again straight away.";
   } else if (lastDecision !== "blind") {
     headline = `The camera saw nothing at ${counts.blind} of ${counts.done} looks so far.`;
-    why = "Check that the lens is clean and the camera points at the plate.";
+    why = advice;
   } else {
     headline = "The camera couldn't see this print at the last look.";
     // The watcher's own note says when it turned the light on for this.
-    why = last.note ? `${last.note} brAIn looks again shortly.`
-      : "Check that the lens is clean and the camera points at the plate.";
+    why = last.note ? `${last.note} brAIn looks again shortly.` : advice;
   }
   const said = [lastDecision === "blind" && last.summary ? last.summary : null, why,
     lastDecision === "blind" && last.at ? `Last look ${ago(last.at)}.` : null].filter(Boolean).join(" ");
+  const acts = [light("Turn the light on", "primary"), off ? check : again].filter(Boolean);
   return el("div", { class: "wblind", role: "status" },
     el("b", {}, headline), el("p", {}, said),
-    el("div", { class: "wblindacts" }, light("Turn the light on", "primary"), check));
+    acts.length ? el("div", { class: "wblindacts" }, acts) : null);
 }
 
 // The printer reports its Wi-Fi as a signal level ("-48dBm"); a person reads
@@ -1504,8 +1508,8 @@ function filamentChips(f) {
   const use = (f.filament_use || []).filter((u) => u.colour || u.type);
   if (!use.length) return null;
   return el("div", { class: "fchips" }, use.map((u) => el("span", { class: "fchip",
-    title: `${u.type || ""}${u.grams ? ` · ${u.grams} g` : ""}` },
-  el("i", { style: `background:${u.colour || "transparent"}` }), `${u.type || ""}${u.grams ? ` ${u.grams} g` : ""}`)));
+    title: `${filamentType(u.type)}${u.grams ? ` · ${u.grams} g` : ""}` },
+  el("i", { style: `background:${u.colour || "transparent"}` }), `${filamentType(u.type)}${u.grams ? ` ${u.grams} g` : ""}`)));
 }
 
 function visibleFiles() {
@@ -1524,14 +1528,28 @@ function visibleFiles() {
 // which Print sends as it is. The list's filter and every row read this.
 const isSliced = (f) => Boolean(f.sliced || f.sliced_path);
 
-// What Print will do with the file, on the same line of every row: its
-// slice's time and weight, or that it is not sliced yet (Print slices it
-// first). One line in one place, so no row is shaped differently and Print
-// never moves.
-function sliceFacts(f) {
-  if (!isSliced(f)) return ["Not sliced yet", "none"];
-  const own = [f.seconds ? duration(Math.round(f.seconds / 60)) : null, f.grams ? `${f.grams} g` : null].filter(Boolean);
-  return own.length ? [own.join(" · "), ""] : ["Time and weight not known", "none"];
+// What Print will do with the file, on the same line of every row, and the
+// button's word: one answer, so the line, the button and the figures never
+// disagree. Sliced (its own G-code, or a slice made from it, whose figures
+// the server puts on the row): the time and weight, and Print. Not sliced:
+// Slice & print, and any time and weight are the estimate a project was
+// saved with, said as one. The same line on every row, so Print never moves.
+function sliceState(f) {
+  const figures = [f.seconds ? duration(Math.round(f.seconds / 60)) : null, f.grams ? `${f.grams}\u00a0g` : null]
+    .filter(Boolean).join(" · ");
+  if (isSliced(f)) {
+    const what = f.sliced ? "Sliced" : "Slice ready";
+    return { line: figures ? `${what} · ${figures}` : `${what} · time and weight not known`, tone: "", button: "Print" };
+  }
+  return { line: figures ? `Not sliced yet · estimate ${figures}` : "Not sliced yet", tone: "none", button: "Slice & print" };
+}
+
+// The file's type, as its badge: rows that share a title (a part's STL
+// beside its 3MF) differ here first.
+function typeBadge(f) {
+  const kind = fileKind(f);
+  if (f.sliced) return `G-code ${kind}`;
+  return f.project ? `${kind} project` : kind;
 }
 
 // A row's title is the file's name as a person reads it (printName); its
@@ -1558,7 +1576,7 @@ function renderFiles() {
   const rows = [...groups.values()].flat().map((f, i, all) => {
     const designed = Boolean(f.design);
     const title = fileTitle(f);
-    const badges = [el("span", { class: `pill ${f.sliced ? "done" : ""}` }, f.sliced ? "Sliced" : f.project ? "Project" : "Model")];
+    const badges = designed ? [] : [el("span", { class: "pill" }, typeBadge(f))];
     // The file's own name under the title wherever the title alone does not
     // name it: a row that shares its title with another (a part's STL beside
     // its 3MF), a title that reads differently from the file's name (a slice's
@@ -1575,9 +1593,7 @@ function renderFiles() {
     const folder = !designed && f.path.includes("/") ? f.path.slice(0, f.path.lastIndexOf("/")) : null;
     const facts = [folder, megabytes(f.size), new Date(f.modified * 1000).toLocaleDateString()].filter(Boolean).join(" · ");
     // Not named `slice`: that is the function the menu's Slice calls.
-    const [sliceLine, sliceTone] = sliceFacts(f);
-    // An unsliced file is sliced first: the button says so.
-    const printWord = isSliced(f) ? "Print" : "Slice & print";
+    const sliced = sliceState(f);
     const sibling = i > 0 && !designed && sameKey(fileTitle(all[i - 1])) === sameKey(title);
     const menu = el("details", { class: "pmenu" }, el("summary", { "aria-label": `More for ${f.name}` }, "⋯"),
       el("div", { class: "pmenupop" },
@@ -1593,10 +1609,10 @@ function renderFiles() {
       el("div", { class: "grow" }, el("b", { class: "fname", title: f.path }, title),
         sub ? el("p", { class: "fsub" }, sub) : null,
         el("div", { class: "badges" }, badges),
-        el("p", { class: `fslice ${sliceTone}` }, sliceLine),
+        el("p", { class: `fslice ${sliced.tone}` }, sliced.line),
         el("p", { class: "hint" }, facts), filamentChips(f)),
       el("div", { class: "factions" },
-        el("button", { class: "primary", onclick: () => openPrint(f) }, printWord), menu));
+        el("button", { class: "primary", onclick: () => openPrint(f) }, sliced.button), menu));
   });
   $("#fileList").replaceChildren(...(rows.length ? rows : [el("p", { class: "hint" },
     state.files.length ? "No file matches that." : "No models yet. Upload one, or save a project from Bambu Studio into this folder.")]));
@@ -1701,9 +1717,9 @@ function fillFilaments(f) {
   const trays = printer.ams || [];
   $("#printFilament").replaceChildren(
     ...trays.map((t) => el("option", { value: String(t.slot), selected: printer.active_tray === t.slot },
-      `AMS ${t.slot + 1}: ${[t.name || t.type].filter(Boolean).join(" ")}${t.remaining != null ? ` · ${t.remaining}%` : ""}`)),
+      `AMS ${t.slot + 1}: ${[t.name || filamentType(t.type)].filter(Boolean).join(" ")}${t.remaining != null ? ` · ${t.remaining}%` : ""}`)),
     el("option", { value: "external" }, printer.external_spool
-      ? `External spool: ${printer.external_spool.type}` : "External spool (PLA)"));
+      ? `External spool: ${filamentType(printer.external_spool.type)}` : "External spool (PLA)"));
 }
 
 async function openPrintDialog({ title, printers, file, stored, sliced }) {

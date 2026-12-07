@@ -192,6 +192,7 @@ class FailureDetectionSensor(_PrinterSensor):
         alert = watch.get("alert") or {}
         last = watch.get("last") or {}
         nxt = watch.get("next") or {}
+        blind = watch.get("blind") or {}
         attrs = {
             "sentence": watch.get("sentence"),
             "mode": watch.get("mode"), "sensitivity": watch.get("sensitivity"),
@@ -205,6 +206,9 @@ class FailureDetectionSensor(_PrinterSensor):
             "last_look_layer": last.get("layer"), "last_look": last.get("summary"),
             "last_look_decision": last.get("decision"),
             "last_look_confidence": last.get("confidence"),
+            # What to do about the newest look that could not see: the same
+            # words the panel's blind box says (watcher.blind_advice).
+            "blind_advice": blind.get("advice"), "blind_cause": blind.get("cause"),
             "alert_id": alert.get("id") if alert.get("open") else None,
             "alert_level": alert.get("level") if alert.get("open") else None,
             "alert": alert.get("summary") if alert.get("open") else None,

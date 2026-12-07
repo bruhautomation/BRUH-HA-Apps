@@ -932,12 +932,14 @@ def _file_rows(working: bool) -> list[dict]:
             rows.append(row)
         library.link_slices(rows)
         # A source file says what Print will do with it through its newest
-        # slice: that slice's time and weight, not nothing.
+        # slice: that slice's time, weight and filament, which is what Print
+        # sends. A project's own figures are an estimate saved with it and
+        # would disagree with the slice beside them.
         for row in rows:
-            if row.get("sliced_path") and not row.get("seconds") and not row.get("grams"):
+            if row.get("sliced_path"):
                 info = threemf.inspect(str(library.path_of(row["sliced_path"])))
                 row.update(seconds=info.get("seconds"), grams=info.get("grams"),
-                           filament_use=row.get("filament_use") or info.get("filament_use"))
+                           filament_use=info.get("filament_use") or row.get("filament_use"))
     rows.sort(key=lambda r: r["modified"], reverse=True)
     return rows
 
