@@ -5,6 +5,18 @@ All notable changes to the **BRight** add-on are documented here.
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and this
 project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## 0.24.9
+
+### Changed
+
+- Library, Shows and Party count songs and short clips the same way: the Library splits its tracks into songs and clips, Shows counts songs against that and names the clips and the songs not analyzed yet, and Party says which songs will not play (1730).
+- Light Map: a role is said only where it tells lights apart (once for the whole map, on a zone's heading, or on the one light that differs), the role picker lives on the selection bar beside Remove, and a numbered dot says it opens to show the lights stacked on it (1729).
+- Party › The set: a song with nothing to choose says "One show" or "No show yet" instead of showing no picker at all, so every row says which show plays (1728).
+
+### Fixed
+
+- The open tab stays fully in view when the tab strip narrows without the window resizing, and the Light Map's zone field placeholder is no longer cut off on a phone (1727).
+
 ## 0.24.8
 
 ### Changed

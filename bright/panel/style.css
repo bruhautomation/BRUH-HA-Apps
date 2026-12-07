@@ -300,6 +300,9 @@ select { max-width: 100%; min-width: 0; }
 /* Lights that share a spot are one dot with a count; tapping it opens the
    pick list in the bar under the floor. */
 .map-dot.cluster { background: #0b5f93; border-color: #f4f8fb; font-weight: 700; font-size: var(--fs-card); color: #fff; }
+.map-dot.cluster .dot-name:has(.pile-more) { display: flex; }
+.pile-first { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+.pile-more { flex: none; }
 .map-dot.cluster.open { box-shadow: 0 0 0 4px rgba(90, 196, 242, 0.55); z-index: 2; }
 .cluster-pick { display: flex; flex-wrap: wrap; gap: var(--sp-2); width: 100%; }
 .cluster-pick .btn { font-size: var(--fs-control); }
@@ -774,15 +777,19 @@ select { max-width: 100%; min-width: 0; }
   max-width: none;
 }
 .party-order { text-align: right; }
+.party-show-note { display: none; }
 /* On a phone the show picker goes under the title, so a long title has the
-   row's width instead of a third of it, and a song with only its one show
-   has no picker at all (nothing to choose; "No show yet" still says so). */
+   row's width instead of a third of it, and only where there is a choice:
+   a row with nothing to choose says "One show" or "No show yet" in words
+   under its title instead of a switched-off picker, so every row says
+   whether it has a show and none is a picker taller than it needs. */
 @media (max-width: 639.98px) {
   .list .row.party-pick { grid-template-columns: auto minmax(0, 1fr) 2em; row-gap: var(--sp-2); }
   .party-pick input[type="checkbox"] { grid-column: 1; grid-row: 1; }
   .party-pick .row-main { grid-column: 2; grid-row: 1; }
   .party-pick .party-version { grid-column: 2; grid-row: 2; width: auto; max-width: 100%; justify-self: start; }
-  .party-pick .party-version[data-fixed] { display: none; }
+  .party-pick .party-version:disabled { display: none; }
+  .party-pick .party-show-note { display: block; }
   .party-pick .party-order { grid-column: 3; grid-row: 1; }
   .party-head { grid-template-columns: 22px minmax(0, 1fr) 2em; }
   .party-head .party-head-show { display: none; }
@@ -1294,7 +1301,6 @@ body.mn-open .foot { display: none; }
 .fx-ask { font-family: inherit; display: block; width: 100%; box-sizing: border-box; resize: vertical; margin: 0; min-height: 64px; }
 /* Light Map: Remove is set apart from the role picker beside it and reads
    as the one thing on the row that takes something away. */
-#mapList .row-actions { align-items: center; }
 .btn-remove { color: var(--bad); border-color: var(--bad); background: transparent; }
 .map-search { width: 100%; margin-bottom: var(--sp-2); }
 /* A part of a list under its own heading (the short clips after the songs). */
@@ -1307,6 +1313,9 @@ body.mn-open .foot { display: none; }
 .map-missing p { margin: 0; flex: 0 1 auto; }
 .map-zone-head { font-size: var(--fs-body); line-height: var(--lh-body); color: var(--muted); margin: var(--sp-3) 0 var(--sp-1); }
 #mapListSummary { margin: 0 0 var(--sp-2); }
+/* A row is a tap that selects its light (its role and Remove are on the
+   selection bar), so the whole row is the target. */
+#mapList .row { cursor: pointer; min-height: var(--btn-h); }
 .btn-remove[data-armed] { background: var(--bad); color: #fff; }
 .map-add { display: flex; flex-direction: column; gap: var(--sp-3); }
 .map-add h4 { margin: 0; }
@@ -1340,6 +1349,12 @@ body.mn-open .foot { display: none; }
     font-size: var(--fs-title); line-height: 1; font-weight: 700;
   }
   .tabs-wrap.scrolls .tabs-more:disabled { opacity: .3; cursor: default; }
+  /* An edge with more tabs past it fades out rather than cutting a tab in
+     half, which read as the bar running off the screen; `revealTab` keeps
+     the open tab clear of the fade. */
+  .tabs-wrap.past-end .tabs { -webkit-mask-image: linear-gradient(to right, #000 calc(100% - var(--sp-6)), transparent); mask-image: linear-gradient(to right, #000 calc(100% - var(--sp-6)), transparent); }
+  .tabs-wrap.past-start .tabs { -webkit-mask-image: linear-gradient(to left, #000 calc(100% - var(--sp-6)), transparent); mask-image: linear-gradient(to left, #000 calc(100% - var(--sp-6)), transparent); }
+  .tabs-wrap.past-start.past-end .tabs { -webkit-mask-image: linear-gradient(to right, transparent, #000 var(--sp-6), #000 calc(100% - var(--sp-6)), transparent); mask-image: linear-gradient(to right, transparent, #000 var(--sp-6), #000 calc(100% - var(--sp-6)), transparent); }
 }
 
 .card > .btn { align-self: flex-start; }
