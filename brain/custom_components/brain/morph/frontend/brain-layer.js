@@ -57,6 +57,13 @@ export function deepFind(start, test, limit = 4000) {
   return null;
 }
 
+// The mirror mark a dashboard brought over from Morph carries
+// (convert.mirror_of): its choices, or null when it is no mirror.
+export function mirrorOf(config) {
+  const m = config && config.morph && config.morph.mirror;
+  return m && typeof m === 'object' ? { tabs: m.tabs === 'section' ? 'section' : 'floor', rail: m.rail !== false } : null;
+}
+
 export function findPanel(doc = document) {
   const root = doc.querySelector('home-assistant');
   if (!root) return null;
@@ -231,10 +238,29 @@ export class BrainLayer extends HTMLElement {
     const m = { rail: false, ...(t.view.morph || {}) };
     delete m.order; delete m.fold; // retired in 5.3.0: nothing reorders itself or folds
     m[key] = !m[key];
-    const views = t.config.views.map((v, i) => (i === t.i ? { ...v, morph: m } : v));
+    const mark = mirrorOf(t.config);
+    // A mirror is written again from the Morph dashboard with its own
+    // choices, so the rail is one choice for every tab and the mark keeps it.
+    const views = t.config.views.map((v, i) => (i === t.i || (mark && key === 'rail') ? { ...v, morph: { ...(v.morph || {}), [key]: m[key] } } : v));
+    const config = mark && key === 'rail' ? { ...t.config, views, morph: { ...t.config.morph, mirror: { ...mark, rail: m[key] } } } : { ...t.config, views };
+    await this.save(config);
+  }
+
+  async save(config) {
     const urlPath = this.s.row.url_path && this.s.row.url_path !== 'lovelace' ? this.s.row.url_path : null;
-    await this.hass.callWS({ type: 'lovelace/config/save', url_path: urlPath, config: { ...t.config, views } });
+    await this.hass.callWS({ type: 'lovelace/config/save', url_path: urlPath, config });
     this.render();
+  }
+
+  // A mirror stops being one: the mark goes, and the dashboard is the
+  // household's own from then on (nothing else is changed).
+  async unmirror() {
+    const ll = this.lovelace(); const cfg = ll && ll.config;
+    if (!cfg || !mirrorOf(cfg)) return;
+    const morph = { ...cfg.morph }; delete morph.mirror;
+    const config = { ...cfg }; if (Object.keys(morph).length) config.morph = morph; else delete config.morph;
+    await this.save(config);
+    this.open('menu');
   }
 
   viewSwitchesHtml() {
@@ -265,11 +291,19 @@ ${sw('rail', 'Room rail', 'On a phone or tablet: pull the strip at the right edg
   // Morph's own dashboard (dashboard.yaml) as a Home Assistant dashboard
   // of its own: the service writes the config (convert.py), Home
   // Assistant's own commands create and save it, and brAIn keeps it.
+  // First the choices (a tab per floor or per room, the rail, keeping it
+  // in step), then the bring-over itself.
+  chooseConvert() {
+    this.s.conv = { phase: 'choose', tabs: 'floor', rail: true, mirror: true };
+    this.open('convert');
+  }
+
   async bringOver() {
+    const opts = this.s.conv || {};
     this.open('convert');
     this.s.conv = { phase: 'working' }; this.render();
     const hass = this.hass;
-    const r = await hass.callWS({ type: 'morph/request', kind: 'convert', payload: {} });
+    const r = await hass.callWS({ type: 'morph/request', kind: 'convert', payload: { tabs: opts.tabs === 'section' ? 'section' : 'floor', rail: opts.rail !== false, mirror: opts.mirror !== false } });
     if (!r.ok) { this.s.conv = { phase: 'failed', error: r.error }; this.render(); return; }
     const exists = (this.s.list || []).some((d) => d.url_path === r.url_path);
     if (exists) { this.s.conv = { phase: 'failed', error: `There is already a dashboard at /${r.url_path}. Delete or rename it in Settings › Dashboards, then try again.` }; this.render(); return; }
@@ -279,7 +313,7 @@ ${sw('rail', 'Room rail', 'On a phone or tablet: pull the strip at the right edg
       await hass.callWS({ type: 'morph/dashboard_morph', key: r.url_path, on: true });
     } catch (e) { this.s.conv = { phase: 'failed', error: String((e && e.message) || e) }; this.render(); return; }
     this.s.listAt = 0;
-    this.s.conv = { phase: 'done', report: r.report || [], url: '/' + r.url_path };
+    this.s.conv = { phase: 'done', report: r.report || [], url: '/' + r.url_path, tabs: opts.tabs, rail: opts.rail !== false, mirror: opts.mirror !== false };
     this.render();
   }
 
@@ -458,7 +492,10 @@ ${sw('rail', 'Room rail', 'On a phone or tablet: pull the strip at the right edg
       pick: () => this.startPick(),
       cancel: () => this.stopPick(),
       whole: () => this.tellAbout(null),
-      convert: () => this.bringOver(),
+      convert: () => this.chooseConvert(),
+      bring: () => this.bringOver(),
+      copt: () => { const [k, val] = String(v).split(':'); this.s.conv[k] = k === 'tabs' ? val : val === '1'; this.render(); },
+      unmirror: () => this.unmirror(),
       go: () => this.go(v),
       tabsw: () => this.open('view'),
       vsw: () => this.toggleView(v),
@@ -497,6 +534,13 @@ ${sw('rail', 'Room rail', 'On a phone or tablet: pull the strip at the right edg
     if (ta && draft) ta.value = draft;
   }
 
+  // A dashboard kept in step with the Morph dashboard says so, and can stop.
+  mirrorHtml() {
+    const ll = this.lovelace();
+    if (!mirrorOf(ll && ll.config)) return '';
+    return '<button type="button" class="menu" data-a="unmirror">Stop keeping it in step with the Morph dashboard<br><span class="sm">It is written again whenever the Morph dashboard changes. Stopped, it stays as it is now.</span></button>';
+  }
+
   // Offered until the Morph dashboard has been brought over.
   convertOffer(top) {
     if (!this.s.hasMorph || (this.s.list || []).some((d) => d.url_path === 'morph-home')) return '';
@@ -517,15 +561,25 @@ ${sw('rail', 'Room rail', 'On a phone or tablet: pull the strip at the right edg
 <button type="button" class="menu" data-a="whole">Tell brAIn about this dashboard…</button>
 <button type="button" class="menu" data-a="history">History and undo</button>
 <button type="button" class="menu" data-a="tabsw">Morph on this tab (rail, lift, fold)…</button>
-<button type="button" class="menu" data-a="unmorph">Stop letting brAIn change this dashboard</button>${this.convertOffer()}`;
+${this.mirrorHtml()}<button type="button" class="menu" data-a="unmorph">Stop letting brAIn change this dashboard</button>${this.convertOffer()}`;
     }
     if (mode === 'view') return this.viewSwitchesHtml();
     if (mode === 'convert') {
       const c = this.s.conv || {};
+      if (c.phase === 'choose') {
+        const pick = (k, val, label, on) => `<button type="button" class="b" data-a="copt" data-v="${k}:${val}" aria-pressed="${on}">${label}</button>`;
+        return `<h2>Bring over your Morph dashboard</h2>
+<p class="sm">Tabs</p><div class="row" style="margin-top:0">${pick('tabs', 'floor', 'One per floor', c.tabs !== 'section')}${pick('tabs', 'section', 'One per room', c.tabs === 'section')}</div>
+<p class="sm" style="margin-top:12px">Room rail at the right edge of a phone</p><div class="row" style="margin-top:0">${pick('rail', '1', 'On', !!c.rail)}${pick('rail', '0', 'Off', !c.rail)}</div>
+<p class="sm" style="margin-top:12px">Keep it in step: when the Morph dashboard changes, this one is written again to match it (an edit made to it in Home Assistant lasts until then)</p><div class="row" style="margin-top:0">${pick('mirror', '1', 'Keep in step', !!c.mirror)}${pick('mirror', '0', 'Copy once', !c.mirror)}</div>
+<div class="row"><button type="button" class="b go" data-a="bring">Bring it over</button><button type="button" class="b" data-a="menu">Back</button></div>`;
+      }
       if (c.phase === 'working') return '<h2>Bringing over your Morph dashboard…</h2>';
       if (c.phase === 'failed') return `<h2>Not brought over</h2><p class="sm">${esc(c.error)}</p><div class="row"><button type="button" class="b" data-a="menu">Back</button></div>`;
       const notes = c.report && c.report.length ? `<p class="sm">What did not come along exactly:</p><ul class="shows">${c.report.map((x) => `<li>${esc(x)}</li>`).join('')}</ul>` : '';
-      return `<h2>Your Morph dashboard is here now</h2><p class="sm">It is a Home Assistant dashboard of its own in the sidebar, laid out by Home Assistant's sections view with the room rail on, every card brought over and every card editable and resizable in Home Assistant's own editor. Morph's old panel is left as it was.</p>${notes}<div class="row"><button type="button" class="b go" data-a="go" data-v="${esc(c.url)}">Open it</button><button type="button" class="b" data-a="close">Later</button></div>`;
+      const how = `${c.tabs === 'section' ? 'a tab for each room' : 'a tab for each floor'}, the room rail ${c.rail ? 'on' : 'off'}`;
+      const step = c.mirror ? ' It is kept in step: whenever the Morph dashboard changes, it is written again to match.' : ' Morph\u2019s old panel is left as it was.';
+      return `<h2>Your Morph dashboard is here now</h2><p class="sm">It is a Home Assistant dashboard of its own in the sidebar, laid out by Home Assistant's sections view with ${how}, every card brought over and every card editable and resizable in Home Assistant's own editor.${step}</p>${notes}<div class="row"><button type="button" class="b go" data-a="go" data-v="${esc(c.url)}">Open it</button><button type="button" class="b" data-a="close">Later</button></div>`;
     }
     if (mode === 'history') {
       const h = this.s.hist;

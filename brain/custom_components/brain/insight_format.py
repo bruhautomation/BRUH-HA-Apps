@@ -57,6 +57,8 @@ STRICT RULES:
 - No "all-OK" sections, no fixed structure, variable length (a quiet day is 2-3 lines).
 - Start with one short natural weather sentence unless an urgent problem should lead.
 - Use emojis sparingly: warning sign for real problems, wrench for maintenance, clock for time-sensitive.
+- Leave brAIn's own upkeep out: an update, a restart Home Assistant or the add-on owes, sign-in, usage limits, brAIn's health. The household reads this card on the dashboard; brAIn's panel and Repairs say those.
+- The card is read for hours after it is written: say what is true now, never a habit as tonight's plan ("usually in bed around 8"), which the house can overtake within minutes.
 
 Write the card now.""",
     "anomaly_watch": """Scan this Home Assistant instance for anomalies RIGHT NOW using your MCP tools (get_all_states by domain, get_history to compare against recent behavior).

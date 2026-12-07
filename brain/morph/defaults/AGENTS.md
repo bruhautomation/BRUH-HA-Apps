@@ -421,19 +421,31 @@ Then use it in `dashboard.yaml` as `type: custom:morph-pets`. The contract:
   this week 13h") keeps its title and its first figure on one line; the
   later figures drop out where they do not fit, as a tile's status does,
   rather than wrapping it onto two lines.
-- **A sentence written earlier says when, and never contradicts the house
-  now.** A card that shows text it did not compose from the states in front
+- **A sentence written earlier says when, and is marked out of date once
+  the house moves past it.** A card that shows text it did not compose from the states in front
   of it — brAIn's sentence on `sensor.brain_house` (written at its
   `generated_at`), an insight's markdown, an `input_text`, a model's answer —
-  says when it was written ("written 10:05 PM"), and checks it against the
-  doors before drawing it: when a door, window, garage door, gate or lock the
-  text names (by its friendly name; when the card cannot tell which it names,
-  any of them) has a `last_changed` later than the text was written, the
-  text is out of date. Then leave out the sentence that names it, or dim the
-  text and say so in words ("written 10:05 PM · the garage has changed
-  since"), and ask for a fresh one if the card can; never draw "the garage is
-  open" beside a tile that says it is closed. Morph's own story line does
-  this with `checkDoorClaims` (`util.js`).
+  says when it was written ("written 10:05 PM") and is out of date the
+  moment the house moves past it, decided from fields, never from its words:
+  `sensor.brain_house` says so itself (`sentence_stale`); a `converse`
+  answer carries `answered_at` and `about` (the `entities` the card sent),
+  and it is out of date once any of them has a `last_changed` later than
+  `answered_at`; any other text is out of date once a person, a door,
+  window, garage door, gate or lock the card shows (or, when it cannot tell
+  which the text names, any of them) changed after it was written. Then
+  dim it and say so in words ("written 7:44 PM · the house has changed
+  since"), or leave the sentence out, and ask for a fresh one if the card
+  can; never draw "follows around 8" over a person shown asleep since 7:54,
+  or "the garage is open" beside a tile that says it is closed. A habit
+  ("usually around 8") is never written as tonight's fact. Morph's own story
+  line does this with `situationCurrent` and `checkDoorClaims` (`util.js`).
+- **A household summary carries no housekeeping.** brAIn's own upkeep (an
+  update, a restart Home Assistant or the add-on owes, sign-in, usage,
+  brAIn's health) is never in a headline, an overview or a summary a card
+  draws, whether the card wrote it or brAIn did, nor read off
+  `sensor.brain_status` or `sensor.brain_health` into one: Morph's own bar
+  at the top of the page asks for a restart when brAIn's update needs one,
+  and Home Assistant's Repairs says the rest.
 - **A door the house usually leaves open is calm, anything unlocked or
   unusual leads in a headline of two lines at most, and every row says
   whether it is a door or a window.** A card about doors, windows and locks reads brAIn's door
@@ -507,13 +519,24 @@ Then use it in `dashboard.yaml` as `type: custom:morph-pets`. The contract:
   a length ("Runs for 60 min · last ran Oct 30"), so it is never read as
   something running now; a tile that cannot read its value says why in words
   rather than showing a name over nothing.
-- **A pending restart is Morph's to say.** Morph's own bar at the top of the
-  page asks for a restart of Home Assistant when brAIn's update needs one; a
-  card does not say it again (not in a headline, not from `sensor.brain_status`
-  while its state is `needs_restart`).
 - **No empty space.** The card is as tall as what it draws: no `min-height`,
   padding or spacer kept for a row that is not there, and a part with
   nothing to show is left out, not drawn blank.
+- **A level strip sets the level where it is tapped, and the face
+  toggles.** A card with a brightness, speed, position or volume strip
+  (an `input[type=range]` or a drawn track) sets the level a finger lands
+  on with a tap, exactly as a drag ending there would: a tap 30% along
+  sets 30%, and the far left (the first 5% of the track) is off. A tap on
+  the card's face (its icon, or its icon and name) toggles the thing on or
+  off, a drag sets the level as it moves, and the two never share a target:
+  a tap on the strip never toggles. Morph's own strips follow the same
+  grammar: their whole tile is the face.
+- **Folded, a card is about two tile rows tall.** A card that opens (or a
+  card with a strip and a face) is at most about 120px folded — two of
+  Morph's 56px rows and the gap between them — beside tiles that are one
+  row: a face row and a strip row, nothing else. Its other controls,
+  readings and history belong in the part that opens, in place. Check it
+  at 390px and 1200px; never a 180px card beside 56px tiles.
 - **Fields are 16px or larger.** A text box, textarea or select under 16px
   makes a phone zoom the page when it is touched. Morph raises them in a
   card's own shadow root, but write them right.
@@ -783,6 +806,14 @@ change is kept.
 - A file that does not read as YAML is not sent: Home Assistant keeps the
   last version that did until the file is fixed.
 - Keep every card you were not asked about exactly as it is.
+- **A dashboard with `morph: {mirror: {tabs, rail}}` at its top is a mirror
+  of `dashboard.yaml`** (made by "Bring over your Morph dashboard"): Morph
+  writes it again from `dashboard.yaml` whenever that file changes, a tab
+  per floor (`tabs: floor`) or per room (`tabs: section`), with the room
+  rail on or off (`rail`). So a lasting change to a mirror is made in
+  `dashboard.yaml`, never in its `dashboards/<key>.yaml`, and a change to
+  how it is laid out is a change to the mark. Removing the mark makes it an
+  ordinary dashboard that stays as it is.
 
 ## What to use for a card
 
