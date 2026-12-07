@@ -1010,6 +1010,37 @@ def remove_entry(row_path, entry_id: str, *,
     return _splice(Path(row_path), entry_id, None, now)
 
 
+def config_hash(config) -> str:
+    """One automation's config, as a short stable fingerprint.
+
+    Taken over the entry as `checks.snapshot.load_configs` parses it, which
+    is what every producer of an `edits` proposal built its config from, so
+    the same entry hashes the same at the offer and at the accept."""
+    body = json.dumps(config, sort_keys=True, default=str,
+                      separators=(",", ":"))
+    return hashlib.sha256(body.encode()).hexdigest()[:16]
+
+
+def current_entry(root: Path, entry_id: str) -> dict | None:
+    """The entry under this id in automations.yaml as it is now, or None
+    when the file does not read or the id is not there exactly once."""
+    from checks._util import load_yaml_file  # noqa: PLC0415 — the reader
+    # the snapshot uses, so the hash compares like with like
+
+    entries = load_yaml_file(str(root / AUTOMATIONS_FILE))
+    if not isinstance(entries, list):
+        return None
+    found = [e for e in entries
+             if isinstance(e, dict) and str(e.get("id") or "") == entry_id]
+    return found[0] if len(found) == 1 else None
+
+
+STALE_EDIT = ("this automation was changed after brAIn offered this, so brAIn "
+              "did not write over it. The suggestion is withdrawn; if it "
+              "still applies to the automation as it is now, brAIn will "
+              "offer it again from that")
+
+
 def apply_edit(row: dict, *, config_dir: str | None = None,
                now: float | None = None, protected=None) -> dict:
     """Accept a proposal that CHANGES an entry rather than adding one.
@@ -1043,6 +1074,18 @@ def apply_edit(row: dict, *, config_dir: str | None = None,
             "it cannot tell where this house keeps its automations. Change "
             "the automation yourself from the proposal's YAML")
 
+    # The config on the card is the WHOLE automation as it was when the
+    # proposal was made, plus one change. Written over an entry somebody
+    # has edited since, it would silently undo their edit, so an entry that
+    # no longer hashes as the one the proposal was built from is refused.
+    # A row from before the field existed carries no hash and is not
+    # checked; an entry that is gone is `_splice`'s answer.
+    base = str(row.get("base_hash") or "")
+    if base:
+        current = current_entry(root, entry_id)
+        if current is not None and config_hash(current) != base:
+            return {"ok": False, "stale": True, "error": STALE_EDIT}
+
     out = replace_entry(root / AUTOMATIONS_FILE, entry_id, config,
                         now=now, protected=protected)
     if out.get("ok"):
@@ -1070,7 +1113,7 @@ def remove(entry_id: str, *, config_dir: str | None = None,
     return remove_entry(root / AUTOMATIONS_FILE, entry_id, now=now)
 
 
-__all__ = ["AUTOMATIONS_FILE", "CONFIGURATION_FILE", "ID_PREFIX", "INCLUDE_RE",
+__all__ = ["AUTOMATIONS_FILE", "STALE_EDIT", "config_hash", "current_entry", "CONFIGURATION_FILE", "ID_PREFIX", "INCLUDE_RE",
            "entry_ids",
            "SCENES_FILE", "SCENE_INCLUDE_RE", "TARGETS",
            "INDEX", "JOURNAL_DIR", "SNAP_DIR", "TOOL", "apply", "apply_edit",
