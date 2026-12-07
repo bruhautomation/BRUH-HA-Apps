@@ -47,6 +47,7 @@ async def async_setup_entry(
 
 class BrevilleSettingNumber(BrevilleEntity, RestoreNumber):
     _attr_mode = NumberMode.BOX
+    control = True
 
     @property
     def available(self) -> bool:
@@ -89,12 +90,15 @@ class TargetTemperatureNumber(BrevilleSettingNumber):
     _attr_native_unit_of_measurement = UnitOfTemperature.CELSIUS
 
     @property
-    def available(self) -> bool:
+    def applies(self) -> bool:
         if self.appliance.model == MODEL_BOV950:
             mode = self.oven_mode
-            if mode is None or mode.type is not OvenModeType.TEMP:
-                return False
-        return super().available
+            return mode is not None and mode.type is OvenModeType.TEMP
+        return True
+
+    @property
+    def available(self) -> bool:
+        return self.applies and super().available
 
     @property
     def native_min_value(self) -> float:
@@ -131,12 +135,23 @@ class TargetTemperatureNumber(BrevilleSettingNumber):
             self.appliance.settings.temperature_c = last.native_value
 
 
+# What a Cook time of 0 means on a sous vide, said on the entity (an oven
+# always has a timer, so its minimum is above 0).
+NO_TIMER_MEANING = "No timer: holds the temperature until the cook is stopped."
+
+
 class CookTimeNumber(BrevilleSettingNumber):
     """Cook time in minutes; 0 holds the temperature until stopped (sous vide)."""
 
     _attr_device_class = NumberDeviceClass.DURATION
     _attr_native_unit_of_measurement = UnitOfTime.MINUTES
     _attr_native_step = 1
+
+    @property
+    def extra_state_attributes(self) -> dict[str, str] | None:
+        if self.appliance.model == MODEL_BOV950:
+            return None
+        return {"zero_minutes": NO_TIMER_MEANING}
 
     @property
     def native_min_value(self) -> float:

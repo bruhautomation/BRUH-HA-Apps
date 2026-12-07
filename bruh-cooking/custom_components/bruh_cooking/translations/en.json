@@ -121,7 +121,6 @@
         "name": "Error",
         "state": {
           "none": "None",
-          "offline": "Offline",
           "other": "Other",
           "button_pressed": "Stopped with the button",
           "low_water_level": "Low water level",
@@ -160,6 +159,39 @@
       }
     },
     "select": {
+      "preset": {
+        "name": "Preset",
+        "state": {
+          "steak_rare": "Steak, rare",
+          "steak_medium_rare": "Steak, medium-rare",
+          "steak_medium": "Steak, medium",
+          "steak_well_done": "Steak, well done",
+          "beef_roast": "Beef roast",
+          "short_ribs": "Short ribs",
+          "pork_chop": "Pork chop",
+          "pulled_pork": "Pulled pork shoulder",
+          "chicken_breast": "Chicken breast",
+          "chicken_thighs": "Chicken thighs",
+          "salmon": "Salmon",
+          "white_fish": "White fish",
+          "shrimp": "Shrimp",
+          "soft_eggs": "Soft eggs",
+          "vegetables": "Vegetables",
+          "frozen_fries": "Frozen fries",
+          "chicken_wings": "Chicken wings",
+          "frozen_pizza": "Frozen pizza",
+          "fresh_pizza": "Fresh pizza",
+          "roast_vegetables": "Roast vegetables",
+          "roast_chicken": "Roast chicken",
+          "cookies": "Cookies",
+          "cake": "Cake",
+          "leftovers": "Leftovers",
+          "salmon_fillets": "Salmon fillets",
+          "dried_fruit": "Dried fruit",
+          "bread_dough": "Bread dough",
+          "pot_roast": "Pot roast"
+        }
+      },
       "oven_mode": {
         "name": "Mode",
         "state": {

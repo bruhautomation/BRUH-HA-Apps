@@ -121,7 +121,6 @@
         "name": "Fehler",
         "state": {
           "none": "Keiner",
-          "offline": "Offline",
           "other": "Anderer Fehler",
           "button_pressed": "Mit der Taste gestoppt",
           "low_water_level": "Niedriger Wasserstand",
@@ -160,6 +159,39 @@
       }
     },
     "select": {
+      "preset": {
+        "name": "Voreinstellung",
+        "state": {
+          "steak_rare": "Steak, blutig",
+          "steak_medium_rare": "Steak, rosa",
+          "steak_medium": "Steak, medium",
+          "steak_well_done": "Steak, durchgebraten",
+          "beef_roast": "Rinderbraten",
+          "short_ribs": "Querrippe vom Rind",
+          "pork_chop": "Schweinekotelett",
+          "pulled_pork": "Gezupfte Schweineschulter",
+          "chicken_breast": "Hähnchenbrust",
+          "chicken_thighs": "Hähnchenoberschenkel",
+          "salmon": "Lachs",
+          "white_fish": "Weißer Fisch",
+          "shrimp": "Garnelen",
+          "soft_eggs": "Weiche Eier",
+          "vegetables": "Gemüse",
+          "frozen_fries": "Tiefkühl-Pommes",
+          "chicken_wings": "Hähnchenflügel",
+          "frozen_pizza": "Tiefkühlpizza",
+          "fresh_pizza": "Frische Pizza",
+          "roast_vegetables": "Ofengemüse",
+          "roast_chicken": "Brathähnchen",
+          "cookies": "Kekse",
+          "cake": "Kuchen",
+          "leftovers": "Reste",
+          "salmon_fillets": "Lachsfilets",
+          "dried_fruit": "Dörrobst",
+          "bread_dough": "Brotteig",
+          "pot_roast": "Schmorbraten"
+        }
+      },
       "oven_mode": {
         "name": "Modus",
         "state": {

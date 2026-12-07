@@ -21,7 +21,6 @@ import voluptuous as vol
 
 from homeassistant.components import websocket_api
 from homeassistant.config_entries import ConfigEntry
-from homeassistant.const import UnitOfTemperature
 from homeassistant.core import CALLBACK_TYPE, Event, HassJob, HomeAssistant, callback
 from homeassistant.helpers import device_registry as dr, entity_registry as er
 from homeassistant.helpers.dispatcher import async_dispatcher_connect
@@ -38,7 +37,6 @@ from .presets import (
     MAX_CUSTOM_PRESETS,
     Preset,
     PresetError,
-    applied_settings,
     check_settings,
     clean_name,
     read_custom,
@@ -397,17 +395,11 @@ async def ws_apply_preset(
     if appliance.status.active:
         connection.send_error(msg["id"], ERR_COOK_RUNNING, "Stop the cook first.")
         return
-    fahrenheit = hass.config.units.temperature_unit == UnitOfTemperature.FAHRENHEIT
     try:
-        appliance.settings = applied_settings(
-            preset, appliance.model, appliance.settings, fahrenheit=fahrenheit
-        )
+        coordinator.apply_preset(appliance, preset)
     except PresetError as err:
         connection.send_error(msg["id"], ERR_INVALID_PRESET, str(err))
         return
-    coordinator.note_settings_preset(appliance, preset.spoken_name)
-    # The setting entities show the new settings.
-    coordinator.async_update_listeners()
     connection.send_result(msg["id"])
 
 

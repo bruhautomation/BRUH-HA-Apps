@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import asyncio
 from collections import deque
-from collections.abc import Awaitable
+from collections.abc import Awaitable, Callable
 import contextlib
 from dataclasses import dataclass, field
 from dataclasses import replace
@@ -68,6 +68,8 @@ from .const import (
     WS_RECONNECT_MIN,
 )
 
+from .presets import Preset, applied_settings
+
 if TYPE_CHECKING:
     from . import BrevilleConfigEntry
 
@@ -92,11 +94,17 @@ STARTED_ELSEWHERE = "started on the appliance or in the app"
 NO_COOK_YET = "no cook yet"
 NO_COOK_KNOWN = "unknown"
 NO_COOK_KNOWN_NOTE = "It has not been heard from yet, so no cook could be seen."
-# An appliance that loses contact during a cook turns its Problem sensor on
-# after this long: longer than a Wi-Fi blip, short enough that a cook left
-# running is noticed. An appliance that is only offline (unplugged between
-# cooks) is not a problem: its Status says offline.
+# An appliance out of contact turns its Problem sensor on after this long:
+# longer than a Wi-Fi blip, short enough that an appliance nobody can reach
+# (or a cook left running) is noticed.
 OFFLINE_PROBLEM_AFTER = timedelta(minutes=10)
+# The controls (switches, buttons, selects, numbers) in the order they are
+# named, and the ones that set the next cook rather than act on the appliance.
+CONTROL_ORDER = (
+    "preset", "oven_mode", "target_temperature", "cook_time", "convection", "level",
+    "frozen", "keep_warm", "auto_start_timer", "cook", "continue",
+)
+NEXT_COOK_CONTROLS = frozenset(CONTROL_ORDER) - {"cook", "continue"}
 # How often that is looked at: nothing else happens to an appliance that went quiet.
 OFFLINE_CHECK = timedelta(minutes=1)
 # Where the add-on reads how each account stands (its log is not Home
@@ -186,6 +194,22 @@ def _ago(seconds: float) -> str:
     return f"{hours // 24} days"
 
 
+def listed(names: list[str]) -> str:
+    """Names in a sentence: "A", "A and B", "A, B and C"."""
+    if len(names) < 2:
+        return "".join(names)
+    return f"{', '.join(names[:-1])} and {names[-1]}"
+
+
+def control_name(entity: Any) -> str:
+    """A control's name as a person sees it, without the appliance's: theirs if they renamed it."""
+    entry = entity.registry_entry
+    if entry is not None and entry.name:
+        return entry.name
+    name = entity.name
+    return name if isinstance(name, str) and name else entity.key.replace("_", " ").capitalize()
+
+
 def house_time(moment: datetime | None) -> str | None:
     """A moment as a state attribute or an answer carries it: an ISO timestamp in the house's zone.
 
@@ -239,6 +263,8 @@ class BrevilleCoordinator(DataUpdateCoordinator[dict[str, Appliance]]):
         self.watching_since = dt_util.utcnow()
         # The appliances whose Problem sensor is on for being out of contact.
         self._offline_problems: frozenset[str] = frozenset()
+        # Each appliance's controls by key, as Home Assistant added them (add_control).
+        self._controls: dict[str, dict[str, Any]] = {}
 
     async def async_load_remembered(self) -> None:
         """Read what an earlier run kept: the last contact and last cook per appliance."""
@@ -407,16 +433,13 @@ class BrevilleCoordinator(DataUpdateCoordinator[dict[str, Appliance]]):
         return appliance.last_contact or self.watching_since
 
     def offline_problem(self, appliance: Appliance) -> bool:
-        """Contact lost during a cook, OFFLINE_PROBLEM_AFTER ago or longer: the Problem sensor says so.
+        """Out of contact OFFLINE_PROBLEM_AFTER or longer: the Problem sensor says so.
 
-        Decided from the kept last cook: one still open (no `ended_at`) when
-        contact went may be heating with nobody able to see it. An appliance
-        that is only offline, idle or never heard from, is not a problem; its
-        Status sensor says offline, why and since when.
+        Past that grace an appliance nobody can reach cannot be started,
+        watched or stopped from Home Assistant, whether or not a cook was open
+        (the offline text says when one was). A shorter drop is a blip: Status
+        says offline, why and since when.
         """
-        cook = appliance.last_cook
-        if cook is None or cook.get("ended_at"):
-            return False
         since = self.out_of_contact_since(appliance)
         return since is not None and dt_util.utcnow() - since >= OFFLINE_PROBLEM_AFTER
 
@@ -445,6 +468,52 @@ class BrevilleCoordinator(DataUpdateCoordinator[dict[str, Appliance]]):
         entry.async_on_unload(
             async_track_time_interval(self.hass, self._check_offline, OFFLINE_CHECK)
         )
+
+    @callback
+    def add_control(self, appliance: Appliance, entity: Any) -> Callable[[], None]:
+        """Know one of the appliance's controls by its key; returns the way to forget it."""
+        controls = self._controls.setdefault(appliance.serial, {})
+        controls[entity.key] = entity
+
+        @callback
+        def remove() -> None:
+            if controls.get(entity.key) is entity:
+                del controls[entity.key]
+
+        return remove
+
+    def controls(self, appliance: Appliance, keys: frozenset[str] | None = None) -> list[Any]:
+        """The appliance's controls in CONTROL_ORDER that apply to its settings now
+        (`applies`), only those in `keys` when given."""
+        found = self._controls.get(appliance.serial, {})
+        return [
+            found[key]
+            for key in CONTROL_ORDER
+            if key in found and (keys is None or key in keys) and found[key].applies
+        ]
+
+    def controls_report(self, appliance: Appliance) -> dict[str, Any]:
+        """Out of contact: which controls are unavailable and why, in words; empty in contact.
+
+        An unavailable entity carries no attributes, so the reason cannot live
+        on the control itself: the status sensor and get_status carry it. Read
+        from each control's own `available`, so it names exactly what Home
+        Assistant shows unavailable (the next cook's settings stay editable).
+        """
+        if self.in_contact(appliance):
+            return {}
+        off = [entity for entity in self.controls(appliance) if not entity.available]
+        if not off:
+            return {}
+        names = listed([control_name(entity) for entity in off])
+        if len(off) == 1:
+            tail = "is unavailable while the appliance cannot be reached, and comes back by itself"
+        else:
+            tail = "are unavailable while the appliance cannot be reached, and come back by themselves"
+        return {
+            "unavailable_controls": [entity.entity_id for entity in off],
+            "unavailable_controls_reason": f"{names} {tail} when it is back online.",
+        }
 
     def offline_report(self, appliance: Appliance, *, live: bool = True) -> dict[str, Any] | None:
         """Why an appliance is offline, since when, and one thing to try; None while in contact.
@@ -806,6 +875,21 @@ class BrevilleCoordinator(DataUpdateCoordinator[dict[str, Appliance]]):
     def note_settings_preset(self, appliance: Appliance, name: str) -> None:
         """The panel filled the cook settings from this preset."""
         appliance.settings_preset = (name, replace(appliance.settings))
+
+    @callback
+    def apply_preset(self, appliance: Appliance, preset: Preset) -> None:
+        """Fill in the next cook's settings from a preset; nothing starts.
+
+        The panel's preset list and the Preset select both come here. Raises
+        PresetError when the preset does not fit the appliance.
+        """
+        fahrenheit = self.hass.config.units.temperature_unit == UnitOfTemperature.FAHRENHEIT
+        appliance.settings = applied_settings(
+            preset, appliance.model, appliance.settings, fahrenheit=fahrenheit
+        )
+        self.note_settings_preset(appliance, preset.spoken_name)
+        # The setting entities show the new settings.
+        self.async_update_listeners()
 
     async def async_stop_cook(self, appliance: Appliance) -> None:
         await self._call(

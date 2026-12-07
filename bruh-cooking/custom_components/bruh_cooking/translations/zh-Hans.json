@@ -121,7 +121,6 @@
         "name": "错误",
         "state": {
           "none": "无",
-          "offline": "离线",
           "other": "其他",
           "button_pressed": "已通过按钮停止",
           "low_water_level": "水位过低",
@@ -160,6 +159,39 @@
       }
     },
     "select": {
+      "preset": {
+        "name": "预设",
+        "state": {
+          "steak_rare": "一分熟牛排",
+          "steak_medium_rare": "三分熟牛排",
+          "steak_medium": "五分熟牛排",
+          "steak_well_done": "全熟牛排",
+          "beef_roast": "烤牛肉",
+          "short_ribs": "牛小排",
+          "pork_chop": "猪排",
+          "pulled_pork": "手撕猪肩肉",
+          "chicken_breast": "鸡胸肉",
+          "chicken_thighs": "鸡腿肉",
+          "salmon": "三文鱼",
+          "white_fish": "白肉鱼",
+          "shrimp": "鲜虾",
+          "soft_eggs": "溏心蛋",
+          "vegetables": "蔬菜",
+          "frozen_fries": "冷冻薯条",
+          "chicken_wings": "鸡翅",
+          "frozen_pizza": "冷冻披萨",
+          "fresh_pizza": "新鲜披萨",
+          "roast_vegetables": "烤蔬菜",
+          "roast_chicken": "烤鸡",
+          "cookies": "曲奇",
+          "cake": "蛋糕",
+          "leftovers": "剩菜",
+          "salmon_fillets": "三文鱼柳",
+          "dried_fruit": "果干",
+          "bread_dough": "面包面团",
+          "pot_roast": "炖牛肉"
+        }
+      },
       "oven_mode": {
         "name": "模式",
         "state": {

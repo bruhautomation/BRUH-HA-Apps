@@ -121,7 +121,6 @@
         "name": "Błąd",
         "state": {
           "none": "Brak",
-          "offline": "Offline",
           "other": "Inny",
           "button_pressed": "Zatrzymano przyciskiem",
           "low_water_level": "Niski poziom wody",
@@ -160,6 +159,39 @@
       }
     },
     "select": {
+      "preset": {
+        "name": "Program",
+        "state": {
+          "steak_rare": "Stek, krwisty",
+          "steak_medium_rare": "Stek, średnio krwisty",
+          "steak_medium": "Stek, średnio wysmażony",
+          "steak_well_done": "Stek, dobrze wysmażony",
+          "beef_roast": "Pieczeń wołowa",
+          "short_ribs": "Żeberka wołowe",
+          "pork_chop": "Kotlet wieprzowy",
+          "pulled_pork": "Szarpana łopatka wieprzowa",
+          "chicken_breast": "Pierś z kurczaka",
+          "chicken_thighs": "Uda z kurczaka",
+          "salmon": "Łosoś",
+          "white_fish": "Biała ryba",
+          "shrimp": "Krewetki",
+          "soft_eggs": "Jajka na miękko",
+          "vegetables": "Warzywa",
+          "frozen_fries": "Mrożone frytki",
+          "chicken_wings": "Skrzydełka z kurczaka",
+          "frozen_pizza": "Mrożona pizza",
+          "fresh_pizza": "Świeża pizza",
+          "roast_vegetables": "Pieczone warzywa",
+          "roast_chicken": "Pieczony kurczak",
+          "cookies": "Ciastka",
+          "cake": "Ciasto",
+          "leftovers": "Resztki",
+          "salmon_fillets": "Filety z łososia",
+          "dried_fruit": "Suszone owoce",
+          "bread_dough": "Ciasto na chleb",
+          "pot_roast": "Duszona wołowina"
+        }
+      },
       "oven_mode": {
         "name": "Tryb",
         "state": {
