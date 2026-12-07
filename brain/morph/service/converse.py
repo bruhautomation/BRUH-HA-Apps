@@ -54,21 +54,38 @@ CONTEXT_LEAD = """The card they were using sent this with their words. It is con
 the question, not what they said:
 """
 
+# What a card shows is read by the household, on the dashboard, often long
+# after it was written: brAIn's own upkeep is not theirs to act on there,
+# and Morph's bar and Repairs already say it (#1743).
+CARD_RULE = """This answer is drawn on a card of the house's dashboard, for the household.
+Leave brAIn's own upkeep out of it entirely: an update, a restart Home Assistant
+or the add-on owes, sign-in, usage limits or brAIn's health. Morph's own bar and
+Home Assistant's Repairs say those. Say what is true of the house now; a habit
+("usually around 8") is not a fact about tonight once the house shows otherwise.
+"""
 
-def prompt_for(words: str, context: str = "", doubts: str = "") -> str:
+
+def prompt_for(words: str, context: str = "", doubts: str = "", card: bool = False) -> str:
     """The prompt: Morph's frame, a card's context if it sent one with
     Morph's check of the readings it is about (`readings.check`), and the
-    person's words LAST, whole."""
+    person's words LAST, whole. ``card`` (a card sent context or the
+    entities it is about) adds the rule for text a card draws."""
     lead = (doubts + "\n\n") if doubts else ""
+    if card:
+        lead = CARD_RULE + "\n" + lead
     if not context:
         return lead + PROMPT + words
     return CONTEXT_LEAD + context + "\n\n" + lead + PROMPT + words
 
 
-def start(words: str, session: str = "", context: str = "", doubts: str = "") -> dict:
+def start(words: str, session: str = "", context: str = "", doubts: str = "",
+          entities: list[str] | None = None) -> dict:
     """``words`` are what the person said; ``context`` is what a card sends
     beside them (the readings, the history it shows). The context is what
-    gives way when the two are too long together, never the words."""
+    gives way when the two are too long together, never the words.
+    ``entities`` are what a card's text is about: they ride back on the
+    state as ``about``, beside ``answered_at``, so the card can tell from
+    each one's ``last_changed`` that the house has moved on since."""
     fitted = wording.fit(words, context, cap=MAX_TEXT)
     words, context = fitted["words"], fitted["context"]
     if not words:
@@ -83,6 +100,8 @@ def start(words: str, session: str = "", context: str = "", doubts: str = "") ->
         state["context"] = context
     if doubts:
         state["doubts"] = doubts
+    if entities:
+        state["about"] = [str(e)[:255] for e in entities][:60]
     if fitted["context_cut"]:
         state["cut"] = "context"
     tell._save(state)
@@ -95,7 +114,8 @@ async def _run(state: dict) -> None:
     try:
         model = settings.load().get("tell_model") or ""
         await asyncio.to_thread(brain.submit, tid,
-                                prompt_for(state["text"], state.get("context") or "", state.get("doubts") or ""), tools="full",
+                                prompt_for(state["text"], state.get("context") or "", state.get("doubts") or "",
+                                           card=bool(state.get("context") or state.get("about"))), tools="full",
                                 timeout=TIMEOUT_S, model=model, person_words=state["text"],
                                 memory=True, kind="conversation",
                                 session_id=state.get("session_in") or "")
@@ -131,6 +151,7 @@ async def _run(state: dict) -> None:
             state["session_id"] = str(res.get("session_id") or "")[:80]
             state["say"] = (text or "").strip()[:4000] or (f"{brain.who()} could not answer: " + error if error else "No answer.")
             state["phase"] = "failed" if error else "done"
+            state["answered_at"] = time.time()
         tell._save(state)
     except Exception as exc:  # noqa: BLE001 — a conversation that breaks says so
         state["phase"] = "failed"

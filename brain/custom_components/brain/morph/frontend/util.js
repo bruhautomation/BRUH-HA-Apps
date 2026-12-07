@@ -505,6 +505,23 @@ function clausesOf(body) {
   return out;
 }
 
+// Whether brAIn's situation sentence (feed `brain.situation`) is still one
+// brAIn stands behind, from its typed marks alone: not `sentence_stale`
+// (brAIn sets it once the house moves on from the frame the sentence
+// described), written within the hour (`generated_at`), and its file still
+// being written (`file_at` within `stale_after_s`, twenty minutes when the
+// file does not say). A reading from before these marks (`at` only) is
+// judged by that.
+export const SITUATION_MAX_AGE_S = 3600;
+export function situationCurrent(sit, nowS) {
+  if (!sit || !sit.sentence || sit.sentence_stale) return false;
+  const at = Number(sit.generated_at || sit.at || 0);
+  if (at && nowS - at >= SITUATION_MAX_AGE_S) return false;
+  const win = Number(sit.stale_after_s) > 0 ? Number(sit.stale_after_s) : 1200;
+  if (sit.file_at && nowS - Number(sit.file_at) > win) return false;
+  return true;
+}
+
 export function checkDoorClaims(text, hass) {
   const ents = claimEntities(hass && hass.states);
   const sentences = String(text || '').trim().split(/(?<=[.!?])\s+/).filter(Boolean);

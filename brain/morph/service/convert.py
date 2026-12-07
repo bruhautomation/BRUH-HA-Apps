@@ -5,13 +5,14 @@ into a Lovelace config that looks like the dashboard the house knows:
 
 * a floor is a view (tab) of Home Assistant's own **sections** type, so
   every editing feature HA has works on it (add, move and resize sections
-  and cards, badges, columns) and HA's grid does the layout. The room rail
-  comes along as the view's ``morph: {rail: true}``, which brAIn's layer
-  draws on any sections view (nothing reorders itself or folds, so there
-  is no other switch);
-* a room is a section: a heading with the room's name (and a switch Morph
-  showed in the room's title row as one of the heading's entities), a
-  group's label as a smaller heading, and each card;
+  and cards, badges, columns) and HA's grid does the layout; or, with
+  ``tabs="section"``, every room is a tab of its own, named and iconed as
+  the room is. The room rail comes along as the view's ``morph: {rail:
+  …}``, which brAIn's layer draws on any sections view, on unless ``rail``
+  is False (nothing reorders itself or folds, so there is no other switch);
+* a room is a section: a heading with the room's name and icon (and a
+  switch Morph showed in the room's title row as one of the heading's
+  entities), a group's label as a smaller heading, and each card;
 * each of Morph's card kinds is its Home Assistant card,
   ``custom:morph-<kind>-card``, with the same entity, name, icon, colour,
   buttons and opened-card (``detail``) as plain keys HA's visual editor
@@ -24,6 +25,13 @@ into a Lovelace config that looks like the dashboard the house knows:
 
 Nothing is guessed silently: what could not come along is said in
 ``report``, one line each, and the old dashboard is left exactly as it was.
+
+**A copy may be a mirror** (``mirror=True``): the config then carries its
+own mark, ``morph: {mirror: {tabs, rail}}`` at its top, and morphd's sync
+(`lovelace.sync`) writes it again from dashboard.yaml whenever that file
+changes, with the same choices, so the two never drift. The mark is the
+dashboard's own: nothing else records it, and deleting it (or the brAIn
+button's "Keep in step" switch) makes the dashboard an ordinary one again.
 """
 from __future__ import annotations
 
@@ -38,6 +46,17 @@ THEMES = {"medium": "Morph Medium", "dark": "Morph Dark", "light": "Morph Light"
 # navigation; reordering and folding are a house's choice to turn on.
 VIEW_MORPH = {"rail": True}
 URL_PATH = "morph-home"
+TABS = ("floor", "section")
+
+
+def mirror_of(config) -> dict | None:
+    """The mirror mark a converted dashboard carries, as ``{tabs, rail}``
+    with every value checked, or None when it is not a mirror."""
+    m = config.get("morph") if isinstance(config, dict) else None
+    m = m.get("mirror") if isinstance(m, dict) else None
+    if not isinstance(m, dict):
+        return None
+    return {"tabs": m.get("tabs") if m.get("tabs") in TABS else "floor", "rail": m.get("rail") is not False}
 
 
 def tag(kind: str) -> str:
@@ -107,40 +126,77 @@ def header_switch(c: dict) -> str | None:
     return c.get("entity") if c.get("type") == "switch" and c.get("entity") and opts.get("header") is True else None
 
 
-def to_lovelace(dash: dict, title: str = "", house: tuple = ()) -> tuple[dict, list[str]]:
+def _room(fl: dict, sec: dict, report: list[str], house: tuple, heading: bool) -> list[dict] | None:
+    """One room's sections: its heading (name, icon, title-row switches),
+    brAIn's cases for its area, then each group's label and cards. With
+    ``heading`` False (the room is its own tab, which names it) the heading
+    is kept only when it carries the room's switches. None when the room is
+    hidden in Morph."""
+    name = sec.get("title") or "Room"
+    if sec.get("hidden"):
+        report.append(f"{fl.get('title')} › {name}: hidden in Morph, so it was not brought over.")
+        return None
+    head: dict = {"type": "heading", "heading": name}
+    if sec.get("icon"):
+        head["icon"] = sec["icon"]
+    pills = [header_switch(c) for g in sec.get("groups") or [] for c in g.get("cards") or []]
+    if any(pills):
+        head["entities"] = [{"entity": e, "tap_action": {"action": "toggle"}} for e in pills if e]
+    first: list[dict] = [head] if heading or any(pills) else []
+    if sec.get("area"):
+        first.append({"type": "custom:morph-cases-card", "area": sec["area"]})
+    groups: list[list[dict]] = []
+    for g in sec.get("groups") or []:
+        cards: list[dict] = []
+        if g.get("label"):
+            words = g["label"] + (f" · {g['note']}" if g.get("note") else "")
+            cards.append({"type": "heading", "heading": words, "heading_style": "subtitle"})
+        for c in g.get("cards") or []:
+            if header_switch(c):
+                continue  # on the heading, where Morph drew it
+            got = card(c, report, f"{fl.get('title')} › {name} › {c.get('name') or c.get('entity') or c.get('type')}", house)
+            if got:
+                cards.append(got)
+        if cards:
+            groups.append(cards)
+    if heading:
+        # A room on a floor's tab is one section, as it was in Morph.
+        return [{"type": "grid", "cards": first + [c for g in groups for c in g]}]
+    # A room that is its own tab: each group a section, laid out by HA.
+    out = [first + (groups[0] if groups else [])] + groups[1:]
+    return [{"type": "grid", "cards": cards} for cards in out if cards]
+
+
+def to_lovelace(dash: dict, title: str = "", house: tuple = (), *, tabs: str = "floor",
+                rail: bool = True, mirror: bool = False) -> tuple[dict, list[str]]:
     """(Lovelace config, report). ``dash`` is ``store.normalize``'s form;
-    ``house`` the kinds this house's own copy of Morph's cards adds."""
+    ``house`` the kinds this house's own copy of Morph's cards adds;
+    ``tabs`` a tab per floor or per room (``section``); ``rail`` the room
+    rail on every tab; ``mirror`` marks the copy to be written again from
+    dashboard.yaml whenever it changes."""
+    tabs = tabs if tabs in TABS else "floor"
     report: list[str] = []
     used: set = set()
     views = []
     has_area = any(sec.get("area") for fl in dash.get("floors") or [] for sec in fl.get("sections") or [])
+    view_morph = {**VIEW_MORPH, "rail": bool(rail)}
+    theme = THEMES.get(dash.get("theme") or "auto")
+    # Each tab: (title, icon, sections).
+    tabs_out: list[tuple[str, str, list[dict]]] = []
     for fi, fl in enumerate(dash.get("floors") or []):
-        sections = []
+        if tabs == "floor":
+            sections = []
+            for sec in fl.get("sections") or []:
+                sections += _room(fl, sec, report, house, True) or []
+            tabs_out.append((fl.get("title") or f"Floor {fi + 1}", "", sections))
+            continue
         for sec in fl.get("sections") or []:
-            name = sec.get("title") or "Room"
-            if sec.get("hidden"):
-                report.append(f"{fl.get('title')} › {name}: hidden in Morph, so it was not brought over.")
-                continue
-            heading: dict = {"type": "heading", "heading": name}
-            cards: list[dict] = [heading]
-            pills = [header_switch(c) for g in sec.get("groups") or [] for c in g.get("cards") or []]
-            if any(pills):
-                heading["entities"] = [{"entity": e, "tap_action": {"action": "toggle"}} for e in pills if e]
-            if sec.get("area"):
-                cards.append({"type": "custom:morph-cases-card", "area": sec["area"]})
-            for g in sec.get("groups") or []:
-                if g.get("label"):
-                    words = g["label"] + (f" · {g['note']}" if g.get("note") else "")
-                    cards.append({"type": "heading", "heading": words, "heading_style": "subtitle"})
-                for c in g.get("cards") or []:
-                    if header_switch(c):
-                        continue  # on the heading, where Morph drew it
-                    got = card(c, report, f"{fl.get('title')} › {name} › {c.get('name') or c.get('entity') or c.get('type')}", house)
-                    if got:
-                        cards.append(got)
-            sections.append({"type": "grid", "cards": cards})
+            got = _room(fl, sec, report, house, False)
+            if got is not None:
+                tabs_out.append((sec.get("title") or "Room", str(sec.get("icon") or ""), got))
+    for ti, (name, icon, sections) in enumerate(tabs_out):
         top = []
-        if fi == 0:
+        if ti == 0:
             if dash.get("ask", True):
                 top.append({"type": "custom:morph-ask-card"})
             if not has_area:
@@ -149,21 +205,25 @@ def to_lovelace(dash: dict, title: str = "", house: tuple = ()) -> tuple[dict, l
                 top.append({"type": tag("scenes"), "entities": list(dash["scenes"])})
         if top:
             sections.insert(0, {"type": "grid", "cards": top})
-        view = {"title": fl.get("title") or f"Floor {fi + 1}", "path": _slug(fl.get("title"), used),
-                "type": "sections", "max_columns": 4, "sections": sections, "morph": dict(VIEW_MORPH)}
-        theme = THEMES.get(dash.get("theme") or "auto")
+        view = {"title": name, "path": _slug(name, used)}
+        if icon:
+            view["icon"] = icon
+        view.update({"type": "sections", "max_columns": 4, "sections": sections, "morph": dict(view_morph)})
         if theme:
             view["theme"] = theme
         views.append(view)
     if not views:
         views.append({"title": "Home", "path": "home", "type": "sections", "max_columns": 4, "sections": [],
-                      "morph": dict(VIEW_MORPH)})
+                      "morph": dict(view_morph)})
     if dash.get("story", True):
         report.append("The story line at the top is Morph's panel's own; on a Home Assistant dashboard Ask "
                       "and brAIn's cases say what is going on.")
     if dash.get("coming_up", True):
         report.append("Coming up is Morph's panel's own and was not brought over.")
-    return {"title": title or dash.get("title") or "Home", "views": views}, report
+    out: dict = {"title": title or dash.get("title") or "Home", "views": views}
+    if mirror:
+        out["morph"] = {"mirror": {"tabs": tabs, "rail": bool(rail)}}
+    return out, report
 
 
 def from_morph_view(view: dict) -> dict | None:

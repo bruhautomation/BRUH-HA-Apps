@@ -16,6 +16,11 @@ file brAIn edits, a person may edit, and git keeps.
 * Both moved: Home Assistant wins, because that is what everybody sees.
   The file's version is already in git (morphd commits pending edits first).
 * A file that does not parse is somebody mid-edit: nothing is sent.
+
+A dashboard whose config carries the mirror mark (``convert.mirror_of``) is
+first written again from dashboard.yaml whenever that file (or the mark's
+choices) changed since it was last written (`remirror`), and then goes
+through the same steps: the file moved, so it is sent to HA.
 """
 from __future__ import annotations
 
@@ -27,7 +32,9 @@ import time
 import yaml
 
 import convert
+import morphcode
 import paths
+import store
 
 KEY_RE = re.compile(r"^[a-z0-9][a-z0-9_-]{0,63}$")
 RESEND_S = 30
@@ -107,12 +114,35 @@ def _apply(key: str, cfg: dict, h: str) -> None:
     paths.write_json(paths.LL_APPLY / f"{key}.json", {"key": key, "config": cfg, "hash": h, "at": time.time()})
 
 
+def remirror(key: str, cfg: dict, st: dict) -> dict | None:
+    """The config a mirror should hold now, or None when it holds it already
+    or is no mirror. Written again only when dashboard.yaml or the mark's
+    choices moved since the last time (``st["mirrored"]``), so an edit made
+    to the mirror in Home Assistant's editor stands until the Morph
+    dashboard next changes. A dashboard.yaml that does not read is left
+    alone, like a dashboard file that does not."""
+    mark = convert.mirror_of(cfg)
+    if not mark:
+        return None
+    dash, problems, text = store.read()
+    if any(store.UNREADABLE in p for p in problems) or not (dash.get("floors") or []):
+        return None
+    stamp = hashlib.sha256((text + json.dumps(mark, sort_keys=True)).encode("utf-8")).hexdigest()[:16]
+    if st.get("mirrored") == stamp:
+        return None
+    st["mirrored"] = stamp
+    new, _ = convert.to_lovelace(dash, title=str(cfg.get("title") or ""), house=tuple(morphcode.card_types()),
+                                 tabs=mark["tabs"], rail=mark["rail"], mirror=True)
+    return None if config_hash(new) == config_hash(cfg) else new
+
+
 def sync(now: float | None = None) -> list[dict]:
     """One pass over every Morphed dashboard. Returns what happened, one row
     per dashboard that moved: ``{key, title, what}`` where ``what`` is
     ``new`` (first kept), ``outside`` (HA's editor), ``both`` (HA's editor,
     over an edit here), ``apply`` (sent to HA), ``held`` (the file does not
-    read) or ``sections`` (Morph's views became HA's sections views, once)."""
+    read), ``sections`` (Morph's views became HA's sections views, once) or
+    ``mirror`` (a mirror written again from dashboard.yaml, then sent)."""
     now = time.time() if now is None else now
     state = _state()
     events: list[dict] = []
@@ -150,6 +180,12 @@ def sync(now: float | None = None) -> list[dict]:
                 paths.hand_to_brain(file_of(key))
                 cfg = new
                 events.append({"key": key, "title": title, "what": "sections"})
+        again = remirror(key, cfg, st)
+        if again is not None:
+            paths.write_text(file_of(key), dump(again, key))
+            paths.hand_to_brain(file_of(key))
+            cfg = again
+            events.append({"key": key, "title": title, "what": "mirror"})
         fh = config_hash(cfg)
         if fh == ha_h:
             st.update(hash=fh, applying="")
