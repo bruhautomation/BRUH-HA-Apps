@@ -74,6 +74,11 @@ class Template:
     created_at: float = 0.0
     updated_at: float = 0.0
     use_count: int = 0
+    # The last `number` it printed, so a run of lesson numbers picks up
+    # where the last one ended instead of at the number it was saved with.
+    # Kept on the template, not read off History: an entry keeps the filled
+    # label, not the values that filled it.
+    last_number: str = ""
 
     def as_dict(self) -> dict:
         data = asdict(self)
@@ -268,16 +273,21 @@ class TemplateStore:
         existing = self._items.get(template.id)
         template.created_at = existing.created_at if existing else now
         template.use_count = existing.use_count if existing else 0
+        template.last_number = existing.last_number if existing else ""
         template.updated_at = now
         self._items[template.id] = template
         self.save()
         return template
 
-    def used(self, template_id: str) -> None:
+    def used(self, template_id: str, number: str = "") -> None:
+        """Count a print, and keep the number it printed when it had one."""
         template = self._items.get(template_id)
         if template is None:
             return
         template.use_count += 1
+        number = str(number or "").strip()
+        if re.fullmatch(r"[0-9]+", number):
+            template.last_number = number
         self.save()
 
     def remove(self, template_id: str) -> bool:

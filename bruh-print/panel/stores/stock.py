@@ -553,30 +553,53 @@ class Stock:
         return f'{_inches(self.across_in)} × {_inches(self.feed_in)}'
 
     def size_words(self) -> str:
-        """The size as shown beside the name, and why, when the name gives
-        another.
+        """The size as shown beside the name, in plain words.
 
         A roll somebody named `Removable 3/4" x 2"` and set to 1" × 2"
         showed both on one line with nothing to say which was right. They
         are often both right: what is set is the printable area, what the
-        head prints across, and a narrow label sits on a wider backing — so
-        when the name's label is narrower across and the same length, the
-        line names the label size and the size the roll is set to print.
-        Any other disagreement is named as one. Words only: what prints is
-        decided by `across_in` and `feed_in`, exactly as before.
+        head prints across, and a narrow label sits on a wider backing. The
+        line used to say all of that at once (`label on a 1" backing; set
+        to print 1" × 2"`) and read as jargon, so when the name's label is
+        narrower across and the same length the line is just the labels
+        (`0.75" × 2" labels`) and `size_detail` says why the roll is set
+        wider. Any other disagreement is named as one. Words only: what
+        prints is decided by `across_in` and `feed_in`, exactly as before.
         """
         size = self.size_text()
+        named = self._narrow_label()
+        if named is not None:
+            return f'{_inches(named[0])} × {_inches(named[1])} labels'
         named = name_size(self.name)
-        if named is None or self.continuous:
+        if (named is None or self.continuous
+                or _same(sorted(named), sorted((self.across_in, self.feed_in)))):
             return size
-        if _same(sorted(named), sorted((self.across_in, self.feed_in))):
-            return size
-        small, big = sorted(named)
-        if _same(big, self.feed_in) and small < self.across_in - TOLERANCE_IN:
-            return (f'{_inches(small)} × {_inches(big)} label on a '
-                    f'{_inches(self.across_in)} backing; set to print {size}')
         return (f'Set to {size}, not the {_inches(named[0])} × '
                 f'{_inches(named[1])} in its name')
+
+    def size_detail(self) -> str:
+        """Why a roll of narrow labels is set wider, or "" when it is not."""
+        named = self._narrow_label()
+        if named is None:
+            return ""
+        return (f'Each label is {_inches(named[0])} × {_inches(named[1])} on a '
+                f'{_inches(self.across_in)} wide backing. The roll is set to '
+                f'print {self.size_text()}, the width of the backing, so '
+                f'anything drawn past the edge of a label lands on the backing.')
+
+    def _narrow_label(self) -> tuple[float, float] | None:
+        """(across, along) of the label the name gives, when it is narrower
+        across than the roll is set and the same length: a label on a wider
+        backing. None for anything else."""
+        named = name_size(self.name)
+        if named is None or self.continuous:
+            return None
+        if _same(sorted(named), sorted((self.across_in, self.feed_in))):
+            return None
+        small, big = sorted(named)
+        if _same(big, self.feed_in) and small < self.across_in - TOLERANCE_IN:
+            return small, big
+        return None
 
     def swapped(self) -> "Stock":
         """The same stock with its two dimensions exchanged.
@@ -631,6 +654,7 @@ class Stock:
         width, height = self.drawable_mm
         data["drawable_mm"] = [round(width, 2), round(height, 2)]
         data["label"] = self.size_words()
+        data["label_detail"] = self.size_detail()
         data["size"] = self.size_text()
         # The two figures on their own, in the same notation, for the stock
         # table's "across · along the roll" line.
