@@ -207,6 +207,11 @@ export function InventoryList({
 
   // ── filter + sort ──
   const presentAreas = CATEGORY_ORDER.filter((a) => inStock.some((i) => i.areas.includes(a)));
+  // A product labeled for two areas is counted under both chips, so the
+  // chips add up to more than All; say so whenever that is the case.
+  const sharedAcrossAreas = inStock.filter(
+    (i) => i.areas.filter((a) => presentAreas.includes(a)).length > 1
+  ).length;
   const areaRank = (a: CropCategory[]) => {
     const first = CATEGORY_ORDER.find((c) => a.includes(c));
     return first ? CATEGORY_ORDER.indexOf(first) : CATEGORY_ORDER.length;
@@ -412,7 +417,7 @@ export function InventoryList({
         />
         <p className="text-xs text-muted-foreground mt-1 tabular-nums">
           {inv.capacity != null
-            ? `${stockAmount(inv.quantity, inv.unit, inv.capacity)} · ${bottleCount} ${containerNoun(form, bottleCount)}`
+            ? stockAmount(inv.quantity, inv.unit, inv.capacity, bottleCount)
             : `${stockAmount(inv.quantity, inv.unit, null)} on hand`}
         </p>
 
@@ -633,6 +638,13 @@ export function InventoryList({
               </button>
             ))}
           </div>
+          {sharedAcrossAreas > 0 && (
+            <p className="basis-full text-xs text-muted-foreground px-1">
+              {sharedAcrossAreas === 1
+                ? '1 product is labeled for more than one area, so it is counted under each.'
+                : `${sharedAcrossAreas} products are labeled for more than one area, so they are counted under each.`}
+            </p>
+          )}
         </div>
       )}
 

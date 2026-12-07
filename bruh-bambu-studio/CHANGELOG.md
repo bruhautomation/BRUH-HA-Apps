@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.5.9
+
+### Changed
+
+- The spool holder shows no percentage (it has no reader to measure what is left), a filament type reads without "-AMS", and the spool holder's tile fills its row (1720).
+- A failure-detection look that could not see the print gives one instruction on the Printers screen and the card: when something blocks the view it says so, does not suggest cleaning the lens, and does not offer Check now until the view changes (1721).
+- Files: each row's line and button agree on its slice state, a file with only an estimate says so, a linked slice's own time and weight are shown, and the badge names the file type so two files with the same title can be told apart (1722).
+
 ## 0.5.8
 
 ### Fixed

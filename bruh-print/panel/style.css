@@ -600,6 +600,9 @@ input[type="checkbox"] { width: 20px; height: 20px; min-height: 0; }
  * stays 6px — a control the audit can see and a thumb can hit. */
 .bay .est { font-size: var(--fs-meta); line-height: var(--lh-meta); color: var(--ink-2); }
 .bay .sizenote { margin: var(--sp-1) 0 0; }
+/* The size line is the summary; "Details" says there is more behind it. */
+.sizenote > summary .more { color: var(--accent); }
+.sizenote > p { margin: 0; }
 .bar { display: block; width: 100%; height: 6px; border-radius: 999px;
   background: var(--line-2); overflow: hidden; margin: var(--sp-2) 0; }
 .bar > i { display: block; height: 100%; background: var(--accent); }

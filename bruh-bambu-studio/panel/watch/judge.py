@@ -30,6 +30,11 @@ PROBLEM_WORDS = {
 }
 VERDICTS = ("ok", "warning", "failure", "cannot_see")
 PLATE = ("empty", "has_print", "unknown")
+# Why a look could not see, as brAIn says it (only with `cannot_see`): what a
+# person is told to do about it is the watcher's (`watcher.blind_advice`),
+# read by the panel and the card alike, so it follows this and never the
+# summary's words.
+BLIND_CAUSES = ("blocked", "lens", "aimed_away", "blurred", "dark", "other")
 
 # How sure a failure must be before the printer is paused, and how sure
 # anything must be before somebody is told, by the sensitivity chosen.
@@ -55,6 +60,7 @@ SCHEMA = {
         "summary": {"type": "string", "maxLength": 240},
         "plate": {"type": "string", "enum": list(PLATE)},
         "where": {"type": "string", "maxLength": 120},
+        "blind_cause": {"type": "string", "enum": list(BLIND_CAUSES)},
     },
 }
 
@@ -131,6 +137,10 @@ def prompt(ctx: dict) -> str:
         "plate: `empty` if nothing at all is on the build plate (or the plate has been taken " +
         "out of the printer), `has_print` if a print is on it, `unknown` if you cannot tell.",
         "where: optional, where in picture 1 the problem is (\"left front corner\").",
+        "blind_cause: only with `cannot_see`, why: `blocked` something between the camera " +
+        "and the plate hides it (not the toolhead passing), `lens` the lens itself is dirty, " +
+        "fogged or covered, `aimed_away` the camera points away from the plate, `blurred` " +
+        "the picture is smeared by movement, `dark` too dark to see, `other` anything else.",
     ])
 
 
@@ -167,9 +177,11 @@ def parse(data) -> dict | None:
                    }.get(verdict, f"Looks like {PROBLEM_WORDS[problem]}.")
     if verdict == "ok" and problem != "none":
         problem = "none"
+    cause = data.get("blind_cause")
     return {"verdict": verdict, "confidence": round(confidence, 2), "problem": problem,
             "summary": summary, "plate": plate,
-            "where": " ".join(str(data.get("where") or "").split())[:120]}
+            "where": " ".join(str(data.get("where") or "").split())[:120],
+            "blind_cause": cause if verdict == "cannot_see" and cause in BLIND_CAUSES else None}
 
 
 def decide(answer: dict, *, sensitivity: str = "medium", mode: str = "pause",

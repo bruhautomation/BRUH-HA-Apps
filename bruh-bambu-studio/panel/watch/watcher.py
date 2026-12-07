@@ -105,6 +105,44 @@ STATUS_WORDS = {
     "no_camera": "The camera is not sending pictures, so nothing is being checked.",
 }
 
+# What a person is told after a look that could not see, by brAIn's own
+# `blind_cause` (judge.BLIND_CAUSES): (while printing, after the print). The
+# panel's blind box and the card's Failure detection line both read this
+# (`summary()["blind"]`, the sensor's `blind_advice`), so the two never give
+# different instructions. A blocked or turned camera stays blind until the
+# view changes, so Check now is not offered for it.
+BLIND_ADVICE = {
+    "blocked": ("Something in front of the camera hides the plate; the lens does not need "
+                "cleaning. Move it if you can: until the view changes, another look would "
+                "not see either.",
+                "Something in front of the camera hid the plate; the lens does not need "
+                "cleaning. Move it before the next print."),
+    "aimed_away": ("The camera does not point at the plate. Until it is turned back, another "
+                   "look would not see either.",
+                   "The camera did not point at the plate. Turn it back before the next print."),
+    "lens": ("The lens looks dirty, fogged or covered: clean or uncover it, then check again.",
+             "The lens looked dirty, fogged or covered: clean or uncover it before the next "
+             "print."),
+}
+# Most looks blind with no cause a person can see to: the setup, not one look.
+BLIND_REPEATED = ("Most looks could not see: check that the camera points at the plate and "
+                  "nothing is in front of it.",
+                  "Most looks could not see: check that the camera points at the plate and "
+                  "nothing is in front of it before the next print.")
+BLIND_CALM = ("Nothing is needed.", "Nothing is needed.")
+BLIND_STAYS = ("blocked", "aimed_away")
+
+
+def blind_advice(cause, *, printing: bool, repeated: bool = False,
+                 next_layer: int | None = None) -> dict:
+    """The one instruction for a look that could not see: {cause, advice, check_now}."""
+    words = BLIND_ADVICE.get(cause) or (BLIND_REPEATED if repeated else BLIND_CALM)
+    advice = words[0] if printing else words[1]
+    if printing and next_layer:
+        advice += f" The next look is at layer {next_layer}."
+    return {"cause": cause if cause in BLIND_ADVICE else None, "advice": advice,
+            "check_now": cause not in BLIND_STAYS}
+
 
 def load_settings() -> dict:
     data = bambu_atomic.read_json(SETTINGS_FILE, {})
@@ -795,7 +833,8 @@ class PrinterWatch:
                  "progress": summary.get("progress"), "trigger": trigger["kind"],
                  "why": trigger.get("why"), "image": name, "decision": decision,
                  "compared_with": extra.get("earlier"), "expected": bool(extra.get("expected")),
-                 **{k: answer.get(k) for k in ("verdict", "confidence", "problem", "summary", "where")}}
+                 **{k: answer.get(k) for k in ("verdict", "confidence", "problem", "summary", "where",
+                                               "blind_cause")}}
         rec["checks"].append(check)
         rec["checks"] = rec["checks"][-KEEP_CHECKS:]
         if trigger["kind"] == "checkpoint":
@@ -1011,6 +1050,13 @@ class PrinterWatch:
                             + (f"; brAIn looks again at layer {nxt['layer']}." if nxt else "."))
             alert = rec.get("alert")
             base = f"api/watch/image?printer={urllib.parse.quote(self.pid)}&name="
+            # The newest look that could not see, and what to do about it.
+            seen = [c for c in rec.get("checks") or [] if c.get("decision") == "blind"]
+            done = [p for p in points if p.get("state") == "done"]
+            repeated = bool(done) and 2 * sum(p.get("decision") == "blind" for p in done) > len(done)
+            blind = (blind_advice(seen[-1].get("blind_cause"), printing=printer_state in ACTIVE,
+                                  repeated=repeated, next_layer=nxt["layer"] if nxt else None)
+                     if seen and settings["enabled"] else None)
             return {
                 "enabled": settings["enabled"], "mode": settings["mode"],
                 "sensitivity": settings["sensitivity"], "light": settings["light"],
@@ -1025,6 +1071,7 @@ class PrinterWatch:
                 "last": ({**last, "image_url": (base + urllib.parse.quote(f"{rec['id']}/{last['image']}")
                                                 if last.get("image") else None)} if last else None),
                 "next": nxt,
+                "blind": blind,
                 "expected_url": (base + urllib.parse.quote(f"{rec['id']}/expected.png")
                                  if rec.get("expected") else None),
                 "plan": {"source": plan_.get("source"), "total_layers": plan_.get("total_layers"),
