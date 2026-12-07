@@ -565,7 +565,9 @@ fieldset.trays { border: 1px solid var(--line); border-radius: var(--control-rad
 .seg button[aria-pressed="true"] { background: var(--surface); color: var(--ink); box-shadow: 0 1px 2px rgba(0,0,0,.12); font-weight: 600; }
 .amsbox { display: flex; flex-wrap: wrap; gap: var(--sp-2); }
 .amsbox > .amsunit { flex: 1 1 260px; min-width: 0; }
-.amsbox > .amsunit.ext { flex: 0 0 auto; }
+/* The spool holder grows into what is left of its row (the whole row once it
+   wraps on a phone), never a small box beside empty space. */
+.amsbox > .amsunit.ext { flex: 1 0 auto; }
 .amsunit { border: 1px solid var(--line); border-radius: var(--card-radius); padding: var(--card-pad); }
 .amshead { display: flex; align-items: center; gap: var(--sp-2); margin-bottom: var(--sp-2); font-size: var(--fs-meta); }
 .humid { display: inline-flex; align-items: center; gap: 2px; font-size: var(--fs-meta); color: var(--muted); }
