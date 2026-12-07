@@ -905,6 +905,8 @@ ANALYST_TOOLS = [
     f"{MCP}garden_harvests",
     # BRUH Cooking, the reading half: what the cooking appliances are doing.
     f"{MCP}cooking_status",
+    # BRUH Twinkly, the reading half: the lights and the looks.
+    f"{MCP}twinkly_status",
     # BRUH Browser, the reading half: how an errand on the web went.
     f"{MCP}browser_status",
 ]
@@ -977,6 +979,9 @@ ANALYST_DENIED = [
     # The cooking appliances: starting heats an oven or a water bath with
     # nobody there to have asked for it, and a stop ends somebody's dinner.
     f"{MCP}cooking_control",
+    # The Twinkly lights: a look written over what the household chose, or
+    # the tree switched off, is nobody's request.
+    f"{MCP}twinkly_control", f"{MCP}twinkly_design",
     # Errands on the web: each one spends the household's Claude plan in a
     # browser signed in to its shops, and a purchase spends money. A person
     # asks for one; an unattended card never does.

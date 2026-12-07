@@ -2,6 +2,12 @@
 
 All notable changes to **brAIn**, newest first. This project adheres to [Semantic Versioning](https://semver.org).
 
+## 5.5.70
+
+### Added
+
+- brAIn can drive BRUH Twinkly, the new add-on for Twinkly Christmas trees and lights, when it is installed: `twinkly_status` reads each set of lights and every look, `twinkly_control` plays a look, turns the lights on or off and sets brightness, and `twinkly_design` makes or changes a look ("a slow warm twinkle") and can put it on. Voice can do all of it except delete a look, which is typed.
+
 ## 5.5.69
 
 ### Added

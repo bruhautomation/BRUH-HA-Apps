@@ -1,0 +1,908 @@
+/* BRUH Twinkly — the page.
+ *
+ * Every URL is relative: ingress serves this under /api/hassio_ingress/<token>/.
+ * The server is the one place a look becomes frames (effects.py); this page
+ * only draws the frames it is sent, so the preview is what the tree plays.
+ */
+"use strict";
+
+const $ = (sel, root = document) => root.querySelector(sel);
+const $$ = (sel, root = document) => [...root.querySelectorAll(sel)];
+const el = (tag, attrs = {}, ...kids) => {
+  const node = document.createElement(tag);
+  for (const [k, v] of Object.entries(attrs)) {
+    if (v === null || v === undefined || v === false) continue;
+    if (k === "class") node.className = v;
+    else if (k === "text") node.textContent = v;
+    else if (k.startsWith("on")) node.addEventListener(k.slice(2), v);
+    else if (k === "style") node.setAttribute("style", v);
+    else node.setAttribute(k, v === true ? "" : v);
+  }
+  for (const kid of kids.flat()) {
+    if (kid === null || kid === undefined || kid === false) continue;
+    node.append(kid instanceof Node ? kid : document.createTextNode(String(kid)));
+  }
+  return node;
+};
+
+function possessive(name) { return /s$/i.test(name) ? name + "'" : name + "'s"; }
+
+async function api(path, opts = {}) {
+  const init = { method: opts.method || (opts.body ? "POST" : "GET"), headers: {} };
+  if (opts.body !== undefined) {
+    init.body = JSON.stringify(opts.body);
+    init.headers["Content-Type"] = "application/json";
+  }
+  if (opts.keepalive) init.keepalive = true;
+  const res = await fetch(path, init);
+  let data = null;
+  try { data = await res.json(); } catch (_) { /* empty */ }
+  if (!res.ok) {
+    const err = new Error((data && data.error) || `The add-on answered ${res.status}.`);
+    err.data = data;
+    throw err;
+  }
+  return data;
+}
+
+const S = {
+  state: null,
+  tree: localStorage.getItem("twinkly.tree") || "",
+  tab: "looks",
+  thumbs: {},
+  thumbShape: null,
+  shapes: {},
+  busyLook: "",
+  draft: null,
+  preview: null,     // {frames:Uint8Array, n, fps, count}
+  live: false,
+  scanTimer: null,
+  lineupDraft: {},
+};
+
+const WHITES = [
+  { name: "Candle", hex: "#FF9227", k: "2200 K" },
+  { name: "Warm", hex: "#FFA055", k: "2700 K" },
+  { name: "Soft", hex: "#FFB16E", k: "3000 K" },
+  { name: "Neutral", hex: "#FFCEA6", k: "4000 K" },
+  { name: "Cool", hex: "#FFE4CE", k: "5000 K" },
+];
+const PALETTES = [
+  { name: "Classic", colors: ["#E5262B", "#1FA84F", "#2457D6", "#FF9F1C", "#F2C200"] },
+  { name: "Vintage", colors: ["#D8342C", "#2E8B57", "#3A5FCD", "#FF8C1A", "#E0609A"] },
+  { name: "Red & green", colors: ["#E5262B", "#1FA84F"] },
+  { name: "Red & white", colors: ["#E5262B", "#FFB16E"] },
+  { name: "Gold", colors: ["#FF8A1F", "#FFA055", "#FFC46B"] },
+  { name: "Icy", colors: ["#CFE6FF", "#FFFFFF", "#8FBFFF"] },
+  { name: "Blue & white", colors: ["#2457D6", "#FFE4CE"] },
+  { name: "Aurora", colors: ["#16C79A", "#1E90FF", "#7B2FF7", "#13A10E"] },
+];
+const ACCENTS = [
+  { name: "Warm glint", hex: "#FFF4E6" },
+  { name: "Bright white", hex: "#FFFFFF" },
+  { name: "Icy", hex: "#DDEBFF" },
+  { name: "Gold", hex: "#FFD27A" },
+];
+const SETTINGS = ["style", "colors", "arrange", "speed", "strength", "density", "accent", "brightness", "seed"];
+
+/* -- small helpers ------------------------------------------------------- */
+
+function currentTree() {
+  const trees = (S.state && S.state.trees) || [];
+  return trees.find((t) => t.id === S.tree) || trees[0] || null;
+}
+function lookById(id) {
+  return ((S.state && S.state.looks) || []).find((l) => l.id === id) || null;
+}
+function periodSeconds(speed) { return 24 * Math.pow(0.68, speed - 1); }
+function secs(value) {
+  if (value >= 10) return `${Math.round(value)} s`;
+  return `${value.toFixed(1).replace(/\.0$/, "")} s`;
+}
+function debounce(fn, ms) {
+  let t = 0;
+  return (...args) => { clearTimeout(t); t = setTimeout(() => fn(...args), ms); };
+}
+
+let toastTimer = 0;
+function toast(text, { bad = false, progress = null, stay = false } = {}) {
+  const box = $("#toast");
+  $("#toastText").textContent = text;
+  box.classList.toggle("bad", bad);
+  $("#toastBarWrap").hidden = progress === null;
+  if (progress !== null) $("#toastBar").style.width = `${Math.round(progress * 100)}%`;
+  box.hidden = false;
+  clearTimeout(toastTimer);
+  if (!stay) toastTimer = setTimeout(() => { box.hidden = true; }, bad ? 7000 : 3500);
+}
+
+function ask({ title, body, go = "OK", cancel = "Cancel", danger = false, input = null }) {
+  const dlg = $("#dialog");
+  $("#dialogTitle").textContent = title;
+  const holder = $("#dialogBody");
+  holder.replaceChildren(...(Array.isArray(body) ? body : [body]).map((b) => (b instanceof Node ? b : el("p", { text: b }))));
+  let field = null;
+  if (input) {
+    field = el("input", { type: "text", value: input.value || "", maxlength: "40", "aria-label": input.label || title });
+    holder.append(field);
+  }
+  $("#dialogGo").textContent = go;
+  $("#dialogGo").className = `btn ${danger ? "danger" : "primary"}`;
+  $("#dialogCancel").textContent = cancel;
+  dlg.returnValue = "";
+  dlg.showModal();
+  if (field) { field.focus(); field.select(); }
+  return new Promise((resolve) => {
+    dlg.addEventListener("close", () => {
+      if (dlg.returnValue !== "go") resolve(null);
+      else resolve(field ? field.value.trim() : true);
+    }, { once: true });
+  });
+}
+
+/* -- state ---------------------------------------------------------------- */
+
+async function refresh(force = false) {
+  try {
+    S.state = await api(`api/state${force ? "?force=1" : ""}`);
+  } catch (err) {
+    toast(err.message, { bad: true });
+    return;
+  }
+  const trees = S.state.trees;
+  if (trees.length && !trees.some((t) => t.id === S.tree)) S.tree = trees[0].id;
+  renderNow();
+  renderLooks();
+  if (S.tab === "lights") renderLights();
+  if (S.state.scan && S.state.scan.running) watchScan();
+}
+
+/* -- now bar ---------------------------------------------------------------- */
+
+function renderNow() {
+  const trees = S.state.trees;
+  $("#welcome").hidden = trees.length > 0;
+  $("#nowbar").hidden = trees.length === 0;
+  if (!trees.length) return;
+  const tree = currentTree();
+  const pick = $("#treePick");
+  $("#treePickWrap").hidden = trees.length < 2;
+  if (pick.options.length !== trees.length || [...pick.options].some((o, i) => o.value !== trees[i].id)) {
+    pick.replaceChildren(...trees.map((t) => el("option", { value: t.id, text: t.name })));
+  }
+  pick.value = tree.id;
+  $("#nowTree").replaceChildren(
+    el("span", { class: `status-dot ${!tree.online ? "down" : tree.mode === "off" ? "off" : ""}` }),
+    trees.length < 2 ? tree.name : "");
+  const what = $("#nowWhat");
+  if (!tree.online) {
+    what.replaceChildren(`Not answering at ${tree.host}. Check it is plugged in and on Wi-Fi.`);
+  } else if (tree.mode === "off") {
+    what.replaceChildren("Off");
+  } else if (tree.playing) {
+    what.replaceChildren("Playing ", el("b", { text: tree.playing.name }));
+  } else {
+    what.replaceChildren("On");
+  }
+  const power = $("#power");
+  power.checked = tree.online && tree.mode !== "off";
+  power.disabled = !tree.online;
+  const b = $("#brightness");
+  if (document.activeElement !== b && typeof tree.brightness === "number") {
+    b.value = Math.max(1, tree.brightness);
+    $("#brightnessVal").textContent = `${tree.brightness}%`;
+  }
+  b.disabled = !tree.online;
+}
+
+$("#treePick").addEventListener("change", (e) => {
+  S.tree = e.target.value;
+  localStorage.setItem("twinkly.tree", S.tree);
+  stopLive();
+  renderNow();
+  renderLooks();
+  if (S.tab === "create") { loadShape().then(renderPreview); }
+});
+
+$("#power").addEventListener("change", async (e) => {
+  const tree = currentTree();
+  if (!tree) return;
+  await runJob(api(`api/trees/${tree.id}/power`, { body: { on: e.target.checked } }));
+});
+
+const sendBrightness = debounce(async (value) => {
+  const tree = currentTree();
+  if (!tree) return;
+  try { await api(`api/trees/${tree.id}/brightness`, { body: { value } }); }
+  catch (err) { toast(err.message, { bad: true }); }
+}, 250);
+$("#brightness").addEventListener("input", (e) => {
+  $("#brightnessVal").textContent = `${e.target.value}%`;
+  sendBrightness(Number(e.target.value));
+});
+
+/* -- jobs ---------------------------------------------------------------------- */
+
+async function runJob(started, { lookId = "", retry = null } = {}) {
+  let job;
+  try { job = await started; } catch (err) { toast(err.message, { bad: true }); return null; }
+  S.busyLook = lookId;
+  renderLooks();
+  toast(job.message || "Working…", { progress: job.progress || 0.05, stay: true });
+  while (job.state === "running") {
+    await new Promise((r) => setTimeout(r, 600));
+    try { job = await api(`api/jobs/${job.id}`); } catch (err) { break; }
+    if (job.state === "running") toast(job.message, { progress: Math.max(0.05, job.progress || 0), stay: true });
+  }
+  S.busyLook = "";
+  if (job.state === "done") {
+    toast(job.message);
+  } else if (job.needs_room && retry) {
+    $("#toast").hidden = true;
+    const ok = await ask({
+      title: "Your lights' memory is full",
+      body: [
+        "A Twinkly keeps a limited number of looks in its own memory.",
+        "BRUH Twinkly can manage that for you: when a new look does not fit, it clears the memory, writes the new look, then writes back the looks you chose to keep (My lights › Keep on these lights).",
+        "This also removes effects you added with the Twinkly app.",
+      ],
+      go: "Manage memory for me",
+    });
+    if (ok) return runJob(retry(), { lookId });
+  } else {
+    toast(job.message || "That did not work.", { bad: true });
+  }
+  await refresh(true);
+  return job;
+}
+
+function playLook(lookId) {
+  const tree = currentTree();
+  if (!tree) { toast("Add your Twinkly first.", { bad: true }); return; }
+  stopLive();
+  const start = (manage = false) => api(`api/trees/${tree.id}/play`, { body: { look: lookId, manage_memory: manage } });
+  return runJob(start(), { lookId, retry: () => start(true) });
+}
+
+/* -- looks ------------------------------------------------------------------- */
+
+let looksSig = "";
+function renderLooks(force = false) {
+  const holder = $("#lookSections");
+  const looks = S.state.looks;
+  const tree = currentTree();
+  const playing = tree && tree.mode !== "off" && tree.playing ? tree.playing.look : null;
+  // Redrawn only when something on it changed: the poll runs every few
+  // seconds, and a redraw restarts every card's animation.
+  const sig = JSON.stringify([looks.map((l) => [l.id, l.name, l.blurb, l.style]), playing, S.busyLook,
+    Object.keys(S.thumbs).length]);
+  if (!force && sig === looksSig) return;
+  looksSig = sig;
+  const sections = [];
+  for (const cat of S.state.categories) {
+    const inCat = looks.filter((l) => (cat.id === "mine" ? !l.preset : l.preset && l.category === cat.id));
+    if (!inCat.length) continue;
+    sections.push(el("section", { class: "section" },
+      el("div", { class: "section-head" }, el("h3", { text: cat.label }),
+        el("span", { class: "count", text: String(inCat.length) })),
+      el("div", { class: "grid" }, inCat.map((look) => lookCard(look, look.id === playing)))));
+  }
+  holder.replaceChildren(...sections);
+  observeThumbs();
+}
+
+function lookCard(look, isPlaying) {
+  const canvas = el("canvas", { class: "thumb", "data-look": look.id, width: "240", height: "180" });
+  const card = el("article", { class: `look${isPlaying ? " playing" : ""}` },
+    el("button", { class: "look-play", "aria-label": `Play ${look.name}`, onclick: () => playLook(look.id) },
+      canvas,
+      el("div", { class: "look-body" },
+        el("span", { class: "look-name", text: look.name }),
+        el("span", { class: "look-blurb", text: look.blurb || "" }))),
+    el("div", { class: "look-foot" },
+      isPlaying ? el("span", { class: "badge gold", text: "Playing" })
+        : el("span", { class: "badge", text: styleLabel(look.style) }),
+      el("button", { class: "btn small ghost", onclick: () => editLook(look) }, "Edit")),
+    S.busyLook === look.id ? el("div", { class: "busy", text: "Writing to your tree…" }) : null);
+  return card;
+}
+
+function styleLabel(id) {
+  const st = (S.state.styles || []).find((s) => s.id === id);
+  return st ? st.label : id;
+}
+
+async function loadThumbs() {
+  try {
+    const data = await api("api/thumbs");
+    S.thumbShape = data.shape;
+    for (const [id, t] of Object.entries(data.thumbs)) {
+      S.thumbs[id] = { fps: t.fps, bytes: b64(t.data), n: data.leds };
+    }
+  } catch (err) { /* cards stay dark; the looks still work */ }
+}
+function b64(text) {
+  const bin = atob(text);
+  const out = new Uint8Array(bin.length);
+  for (let i = 0; i < bin.length; i++) out[i] = bin.charCodeAt(i);
+  return out;
+}
+
+const visibleThumbs = new Set();
+const thumbObserver = new IntersectionObserver((entries) => {
+  for (const e of entries) {
+    if (e.isIntersecting) visibleThumbs.add(e.target); else visibleThumbs.delete(e.target);
+  }
+}, { rootMargin: "120px" });
+function observeThumbs() {
+  visibleThumbs.clear();
+  thumbObserver.disconnect();
+  for (const c of $$("canvas.thumb")) thumbObserver.observe(c);
+}
+
+/* -- drawing a tree ---------------------------------------------------------- */
+
+function cone(n) {
+  const pts = [];
+  const turns = Math.max(6, n / 36);
+  for (let i = 0; i < n; i++) {
+    const h = i / Math.max(1, n - 1);
+    const a = (2 * Math.PI * turns * h) % (2 * Math.PI);
+    const r = 0.48 * (1 - h) + 0.03;
+    pts.push([r * Math.cos(a), h * 2 - 1, r * Math.sin(a)]);
+  }
+  return pts;
+}
+
+function drawTree(ctx, w, h, pts, bytes, frame, n, angle, opts = {}) {
+  const dpr = opts.dpr || 1;
+  ctx.globalCompositeOperation = "source-over";
+  ctx.clearRect(0, 0, w, h);
+  const scale = Math.min(h * 0.43, w * 0.8);
+  const cx = w / 2;
+  const cy = h * 0.5;
+  // A faint tree behind the bulbs, so a sparse string still reads as a tree.
+  if (opts.silhouette !== false) {
+    const g = ctx.createLinearGradient(0, cy - scale, 0, cy + scale);
+    g.addColorStop(0, "rgba(22, 52, 38, 0.30)");
+    g.addColorStop(1, "rgba(12, 32, 24, 0.55)");
+    ctx.fillStyle = g;
+    ctx.beginPath();
+    ctx.moveTo(cx, cy - scale * 1.02);
+    ctx.lineTo(cx + scale * 0.56, cy + scale * 0.96);
+    ctx.lineTo(cx - scale * 0.56, cy + scale * 0.96);
+    ctx.closePath();
+    ctx.fill();
+    ctx.fillStyle = "rgba(40, 28, 20, 0.6)";
+    ctx.fillRect(cx - scale * 0.05, cy + scale * 0.96, scale * 0.1, scale * 0.08);
+  }
+  const cos = Math.cos(angle), sin = Math.sin(angle);
+  const order = new Array(pts.length);
+  for (let i = 0; i < pts.length; i++) {
+    const [x, y, z] = pts[i];
+    order[i] = [i, x * cos - z * sin, y, x * sin + z * cos];
+  }
+  order.sort((a, b) => a[3] - b[3]);
+  const base = (opts.bulb || 2.2) * dpr;
+  const offset = frame * n * 3;
+  ctx.globalCompositeOperation = "lighter";
+  for (const [i, x, y, z] of order) {
+    const o = offset + i * 3;
+    const r = bytes[o], gr = bytes[o + 1], b = bytes[o + 2];
+    if (b === undefined) continue;
+    const lum = (0.3 * r + 0.55 * gr + 0.15 * b) / 255;
+    if (lum < 0.01) continue;
+    const depth = Math.min(1, Math.max(0, (z + 0.55) / 1.1));
+    const px = cx + x * scale;
+    const py = cy - y * scale;
+    const size = base * (0.7 + 0.55 * depth);
+    const alpha = 0.3 + 0.7 * depth;
+    const glow = size * (opts.glow || 5);
+    const grad = ctx.createRadialGradient(px, py, 0, px, py, glow);
+    grad.addColorStop(0, `rgba(${r},${gr},${b},${(0.42 * alpha * Math.min(1, lum * 1.6)).toFixed(3)})`);
+    grad.addColorStop(1, `rgba(${r},${gr},${b},0)`);
+    ctx.fillStyle = grad;
+    ctx.fillRect(px - glow, py - glow, glow * 2, glow * 2);
+    // A hot centre, nudged toward white as real bulbs are.
+    const hr = Math.round(r + (255 - r) * 0.35 * lum), hg = Math.round(gr + (255 - gr) * 0.35 * lum),
+      hb = Math.round(b + (255 - b) * 0.35 * lum);
+    ctx.fillStyle = `rgba(${hr},${hg},${hb},${alpha.toFixed(3)})`;
+    ctx.beginPath();
+    ctx.arc(px, py, size, 0, Math.PI * 2);
+    ctx.fill();
+  }
+  ctx.globalCompositeOperation = "source-over";
+}
+
+/* -- the editor ---------------------------------------------------------------- */
+
+function settingsOf(look) {
+  const out = {};
+  for (const k of SETTINGS) out[k] = Array.isArray(look[k]) ? [...look[k]] : look[k];
+  return out;
+}
+
+function editLook(look) {
+  const own = look && !look.preset;
+  S.draft = {
+    ...settingsOf(look),
+    id: own ? look.id : "",
+    from: look.preset ? look.name : "",
+    name: own ? look.name : `My ${look.name}`,
+  };
+  switchTab("create");
+}
+
+function newDraft() {
+  const start = lookById("warm-twinkle") || S.state.looks[0];
+  S.draft = { ...settingsOf(start), id: "", from: "", name: "My look" };
+}
+
+function renderEditor() {
+  if (!S.draft) newDraft();
+  const d = S.draft;
+  $("#lookName").value = d.name;
+  $("#editingNote").textContent = d.id ? "Editing your look. Save keeps the changes."
+    : d.from ? `Starting from ${d.from}. Saving makes it your own; the original stays as it is.` : "";
+  $("#deleteLook").hidden = !d.id;
+  $("#save").textContent = d.id ? "Save changes" : "Save";
+
+  const styles = S.state.styles;
+  $("#styles").replaceChildren(...styles.map((st) => el("button", {
+    class: "style-btn", type: "button", "aria-pressed": String(st.id === d.style),
+    onclick: () => { d.style = st.id; changed(); },
+  }, st.label)));
+  const style = styles.find((s) => s.id === d.style) || styles[0];
+  const tree = currentTree();
+  let blurb = style.blurb;
+  if (style.spatial && tree && !tree.mapped) {
+    blurb += " Map your lights in the Twinkly app so this follows the shape of your tree.";
+  }
+  $("#styleBlurb").textContent = blurb;
+  for (const f of $$("[data-uses]")) f.hidden = !style.uses.includes(f.dataset.uses);
+  if (d.colors.length < 2) {
+    const arr = $('[data-uses="arrange"]');
+    if (arr && d.style !== "glow") arr.hidden = true;
+  }
+
+  renderPalette();
+  $("#whites").replaceChildren(...WHITES.map((w) => el("button", {
+    class: "chip", type: "button", title: w.k,
+    onclick: () => {
+      if (d.colors.length <= 1) d.colors = [w.hex];
+      else if (d.colors.length < 8) d.colors.push(w.hex);
+      changed();
+    },
+  }, el("span", { class: "dots" }, el("i", { style: `background:${w.hex}` })), w.name)));
+  $("#palettes").replaceChildren(...PALETTES.map((p) => el("button", {
+    class: "chip", type: "button",
+    onclick: () => { d.colors = [...p.colors]; if (p.colors.length > 2 && d.arrange === "bands") d.arrange = "mixed"; changed(); },
+  }, el("span", { class: "dots" }, p.colors.slice(0, 4).map((c) => el("i", { style: `background:${c}` }))), p.name)));
+
+  $("#arrange").replaceChildren(...S.state.arrangements.map((a) => el("button", {
+    type: "button", "aria-pressed": String(a.id === d.arrange),
+    onclick: () => { d.arrange = a.id; changed(); },
+  }, a.label)));
+
+  for (const k of ["speed", "strength", "density"]) $(`#${k}`).value = d[k];
+  $("#lookBrightness").value = d.brightness;
+  describeSliders();
+
+  const accents = ACCENTS.map((a) => el("button", {
+    class: "chip", type: "button", "aria-pressed": String(a.hex.toUpperCase() === d.accent.toUpperCase()),
+    onclick: () => { d.accent = a.hex; changed(); },
+  }, el("span", { class: "dots" }, el("i", { style: `background:${a.hex}` })), a.name));
+  const custom = el("label", { class: "chip", title: "Any color" },
+    el("span", { class: "dots" }, el("i", { style: `background:${d.accent}` })), "Other…");
+  const picker = el("input", { type: "color", value: d.accent.toLowerCase(), class: "sr" });
+  picker.addEventListener("input", (e) => { d.accent = e.target.value.toUpperCase(); changedSoon(); });
+  custom.append(picker);
+  $("#accents").replaceChildren(...accents, custom);
+}
+
+function renderPalette() {
+  const d = S.draft;
+  const items = d.colors.map((hex, i) => {
+    const input = el("input", { type: "color", value: hex.toLowerCase(), "aria-label": `Color ${i + 1}` });
+    input.addEventListener("input", (e) => {
+      d.colors[i] = e.target.value.toUpperCase();
+      e.target.parentElement.style.background = e.target.value;
+      changedSoon();
+    });
+    return el("span", { class: "swatch", style: `background:${hex}`, title: hex },
+      input,
+      d.colors.length > 1 ? el("button", {
+        class: "x", type: "button", "aria-label": `Remove color ${i + 1}`,
+        onclick: () => { d.colors.splice(i, 1); changed(); },
+      }, "×") : null);
+  });
+  if (d.colors.length < 8) {
+    items.push(el("button", {
+      class: "swatch add", type: "button", "aria-label": "Add a color",
+      onclick: () => { d.colors.push(d.colors[d.colors.length - 1]); changed(); },
+    }, "+"));
+  }
+  $("#palette").replaceChildren(...items);
+}
+
+function describeSliders() {
+  const d = S.draft;
+  const p = periodSeconds(d.speed);
+  const per = {
+    twinkle: `each bulb dips about every ${secs(p)}`,
+    sparkle: `each glint fades over about ${secs(Math.min(3, Math.max(0.35, p * 0.22)) * 2)}`,
+    breathe: `one breath every ${secs(p)}`,
+    drift: `a new color every ${secs(p)}`,
+    candle: d.speed <= 3 ? "a lazy, calm flame" : d.speed <= 6 ? "a gently moving flame" : "a lively flame",
+    snowfall: `a flake takes ${secs(Math.min(18, Math.max(2.5, p * 1.1)))} to fall`,
+    glow: `a band passes every ${secs(p * 2)}`,
+  };
+  $("#speedText").textContent = per[d.style] || "";
+  $("#strengthText").textContent = d.strength < 30 ? "barely there" : d.strength < 60 ? "gentle" : d.strength < 85 ? "noticeable" : "strong";
+  $("#densityText").textContent = d.density < 25 ? "a few at a time" : d.density < 60 ? "a scattering" : "lots at once";
+  $("#lookBrightnessText").textContent = `${d.brightness}%`;
+}
+
+for (const k of ["speed", "strength", "density"]) {
+  $(`#${k}`).addEventListener("input", (e) => { S.draft[k] = Number(e.target.value); describeSliders(); changedSoon(); });
+}
+$("#lookBrightness").addEventListener("input", (e) => { S.draft.brightness = Number(e.target.value); describeSliders(); changedSoon(); });
+$("#lookName").addEventListener("input", (e) => { S.draft.name = e.target.value; });
+$("#shuffle").addEventListener("click", () => { S.draft.seed = Math.floor(Math.random() * 999999); changed(); });
+$("#newLook").addEventListener("click", () => { newDraft(); changed(); });
+
+function changed() { renderEditor(); changedSoon(); }
+const changedSoon = debounce(() => { renderPreview(); if (S.live) sendLive(); }, 180);
+
+function draftLook() {
+  const d = S.draft;
+  const look = { name: d.name || "My look" };
+  for (const k of SETTINGS) look[k] = d[k];
+  return look;
+}
+
+async function loadShape() {
+  const tree = currentTree();
+  if (!tree) return;
+  if (S.shapes[tree.id]) return;
+  try {
+    const info = await api(`api/trees/${tree.id}`);
+    S.shapes[tree.id] = info.shape.points;
+  } catch (_) { /* a cone it is */ }
+}
+
+let renderSeq = 0;
+async function renderPreview() {
+  if (!S.draft) return;
+  const seq = ++renderSeq;
+  const tree = currentTree();
+  try {
+    const out = await api("api/render", { body: { look: draftLook(), tree: tree ? tree.id : null } });
+    if (seq !== renderSeq) return;
+    S.preview = { bytes: b64(out.data), n: out.leds, fps: out.fps, count: out.frames, t0: performance.now() };
+    const loop = out.frames > 1 ? `${secs(out.seconds)} loop at ${out.fps} frames a second` : "Still: one frame";
+    $("#loopInfo").textContent = loop;
+    $("#memInfo").textContent = out.usage !== null && out.usage !== undefined
+      ? `Uses about ${out.usage < 1 ? "<1" : Math.round(out.usage)}% of ${tree ? possessive(tree.name) : "the lights'"} memory` : "";
+    $("#stageNote").textContent = out.note || "";
+  } catch (err) {
+    if (seq === renderSeq) $("#stageNote").textContent = err.message;
+  }
+}
+
+async function saveDraft() {
+  const d = S.draft;
+  if (!d.name.trim()) { toast("Give the look a name.", { bad: true }); $("#lookName").focus(); return null; }
+  try {
+    const saved = await api("api/looks", { body: { ...draftLook(), id: d.id || undefined } });
+    S.draft = { ...settingsOf(saved), id: saved.id, from: "", name: saved.name };
+    toast(`Saved ${saved.name}.`);
+    await refresh();
+    await loadThumbs();
+    renderLooks(true);
+    renderEditor();
+    return saved;
+  } catch (err) {
+    toast(err.message, { bad: true });
+    return null;
+  }
+}
+$("#save").addEventListener("click", saveDraft);
+$("#savePlay").addEventListener("click", async () => {
+  const saved = await saveDraft();
+  if (saved) await playLook(saved.id);
+});
+$("#deleteLook").addEventListener("click", async () => {
+  const d = S.draft;
+  if (!d.id) return;
+  const ok = await ask({ title: `Delete ${d.name}?`, body: "The look is removed from BRUH Twinkly. If it is stored on your lights it keeps playing until something replaces it.", go: "Delete", danger: true });
+  if (!ok) return;
+  try {
+    await api(`api/looks/${encodeURIComponent(d.id)}`, { method: "DELETE" });
+    toast(`Deleted ${d.name}.`);
+    newDraft();
+    await refresh();
+    renderEditor();
+    renderPreview();
+  } catch (err) { toast(err.message, { bad: true }); }
+});
+
+/* -- live on the tree ----------------------------------------------------------- */
+
+let livePing = 0;
+async function sendLive() {
+  const tree = currentTree();
+  if (!tree) return;
+  try {
+    await api(`api/trees/${tree.id}/live`, { body: { look: draftLook() } });
+  } catch (err) {
+    toast(err.message, { bad: true });
+    setLive(false);
+  }
+}
+function setLive(on) {
+  S.live = on;
+  $("#liveBtn").setAttribute("aria-pressed", String(on));
+  $("#liveLabel").textContent = on ? "Showing on my tree — stop" : "Preview on my tree";
+  $("#liveNote").textContent = on ? "Nothing is saved yet. Your tree goes back to what it was playing when you stop." : "";
+  clearInterval(livePing);
+  if (on) {
+    livePing = setInterval(async () => {
+      const tree = currentTree();
+      if (!tree) return;
+      try {
+        const r = await api(`api/trees/${tree.id}/live/ping`, { body: {} });
+        if (!r.live) setLive(false);
+      } catch (_) { /* next ping */ }
+    }, 10000);
+  }
+}
+function stopLive() {
+  if (!S.live) return;
+  const tree = currentTree();
+  setLive(false);
+  if (tree) api(`api/trees/${tree.id}/live`, { method: "DELETE", keepalive: true }).catch(() => {});
+}
+$("#liveBtn").addEventListener("click", async () => {
+  const tree = currentTree();
+  if (!tree) { toast("Add your Twinkly first.", { bad: true }); return; }
+  if (S.live) { stopLive(); setTimeout(() => refresh(true), 800); return; }
+  setLive(true);
+  await sendLive();
+});
+window.addEventListener("pagehide", stopLive);
+document.addEventListener("visibilitychange", () => { if (document.hidden) stopLive(); });
+
+/* -- my lights ------------------------------------------------------------------ */
+
+let lightsSig = "";
+function renderLights(force = false) {
+  const trees = S.state.trees;
+  const list = $("#treeList");
+  const sig = JSON.stringify([trees, S.state.looks.map((l) => [l.id, l.name])]);
+  if (!force && sig === lightsSig) return;
+  lightsSig = sig;
+  if (!trees.length) {
+    list.replaceChildren(el("p", { class: "muted", text: "No lights yet. Press Find my lights below." }));
+    return;
+  }
+  const openLineups = new Set($$("details.lineup[open]").map((d) => d.dataset.tree));
+  list.replaceChildren(...trees.map((t) => treeCard(t, openLineups.has(t.id))));
+}
+
+function treeCard(t, lineupOpen) {
+  const facts = [
+    el("span", { class: "badge", text: t.product || "Twinkly" }),
+    el("span", { class: "badge", text: `${t.leds} bulbs` }),
+    el("span", { class: "badge", text: t.profile === "RGBW" ? "Color + white" : "Color" }),
+    t.firmware ? el("span", { class: "badge", text: `Firmware ${t.firmware}` }) : null,
+    el("span", { class: "badge", text: t.host }),
+    t.mapped ? el("span", { class: "badge ok", text: "Mapped" }) : el("span", { class: "badge warn", text: "Not mapped" }),
+  ];
+  const top = el("div", { class: "tree-top" },
+    el("div", { class: "tree-title" },
+      el("h3", {}, el("span", { class: `status-dot ${!t.online ? "down" : t.mode === "off" ? "off" : ""}` }), t.name),
+      el("div", { class: "facts" }, facts)),
+    el("div", { class: "row" },
+      el("button", { class: "btn small", onclick: () => identify(t) }, "Blink"),
+      el("button", { class: "btn small ghost", onclick: () => rename(t) }, "Rename"),
+      el("button", { class: "btn small ghost danger", onclick: () => removeTree(t) }, "Remove")));
+  const parts = [top];
+  if (!t.online) {
+    parts.push(el("p", { class: "note warn", text: t.error || "Not answering." }));
+    return el("article", { class: "card tree-card" }, parts);
+  }
+  if (!t.mapped) {
+    parts.push(el("p", { class: "note", text: "Map these lights in the Twinkly app (its camera step) and Snowfall and Glow wave will follow the real shape of your tree. Everything else already looks right." }));
+  }
+  const mem = t.memory;
+  if (!mem) {
+    parts.push(el("p", { class: "note", text: "This firmware keeps one look at a time: each new look replaces the last. Updating the firmware in the Twinkly app lets it keep several." }));
+  } else {
+    const used = mem.total ? Math.max(0, mem.total - (mem.free || 0)) : null;
+    const pct = used !== null && mem.total ? Math.round((100 * used) / mem.total) : null;
+    const rows = mem.movies.map((m) => el("li", {},
+      el("span", { class: t.playing && t.mode === "movie" && t.playing.name === m.name ? "now" : "" },
+        m.name, m.ours ? "" : el("span", { class: "muted small", text: "  · from the Twinkly app" })),
+      el("button", {
+        class: "btn small",
+        onclick: () => runJob(api(`api/trees/${t.id}/play`, { body: { movie: m.id } })),
+      }, "Play")));
+    parts.push(el("div", { class: "mem" },
+      el("div", { class: "label-row" }, el("strong", { text: "Stored on these lights" }),
+        el("span", { class: "muted small", text: pct !== null ? `${mem.movies.length} look${mem.movies.length === 1 ? "" : "s"} · ${pct}% of memory used` : `${mem.movies.length} looks` })),
+      pct !== null ? el("div", { class: "membar" }, el("i", { style: `width:${pct}%` })) : null,
+      rows.length ? el("ul", { class: "movies" }, rows) : el("p", { class: "muted small", text: "Nothing stored yet. Play a look to put it here." })));
+  }
+  const manage = el("input", { type: "checkbox", role: "switch", "aria-label": "Manage memory" });
+  manage.checked = !!t.settings.manage_memory;
+  manage.addEventListener("change", async () => {
+    try { await api(`api/trees/${t.id}/settings`, { body: { manage_memory: manage.checked } }); refresh(); }
+    catch (err) { toast(err.message, { bad: true }); }
+  });
+  parts.push(el("div", { class: "switchrow" },
+    el("div", { class: "text" }, el("strong", { text: "Manage the memory for me" }),
+      el("span", { class: "muted small", text: "When a look does not fit, BRUH Twinkly clears the lights' memory, writes the new look, then writes back the looks you keep. This also removes effects added with the Twinkly app." })),
+    el("label", { class: "switch" }, manage, el("span", { class: "track" }, el("span", { class: "knob" })))));
+
+  if (mem) {
+    const keep = new Set(t.settings.lineup || []);
+    const ticked = S.lineupDraft[t.id] || keep;
+    const boxes = S.state.looks.map((l) => {
+      const box = el("input", { type: "checkbox", value: l.id });
+      box.checked = ticked.has(l.id);
+      box.addEventListener("change", () => {
+        const set = S.lineupDraft[t.id] || new Set(keep);
+        if (box.checked) set.add(l.id); else set.delete(l.id);
+        S.lineupDraft[t.id] = set;
+      });
+      return el("label", {}, box, l.name);
+    });
+    const details = el("details", { class: "lineup", "data-tree": t.id, open: lineupOpen || null },
+      el("summary", { text: `Keep on these lights${keep.size ? ` (${keep.size})` : ""}` }),
+      el("p", { class: "muted small", text: "Choose the looks these lights should always have, ready for the Twinkly app, its remote and Home Assistant's Twinkly effects. Writing them replaces everything stored." }),
+      el("div", { class: "lineup-list" }, boxes),
+      el("div", { class: "row" },
+        el("button", {
+          class: "btn primary small",
+          onclick: async () => {
+            const ids = boxes.map((b) => b.querySelector("input")).filter((i) => i.checked).map((i) => i.value);
+            if (!ids.length) { toast("Tick at least one look.", { bad: true }); return; }
+            const ok = await ask({ title: `Write ${ids.length} look${ids.length === 1 ? "" : "s"} to ${t.name}?`, body: ["Everything stored on these lights is replaced, including effects added with the Twinkly app.", "Looks are shortened a little if they would not all fit."], go: "Write them" });
+            if (ok) {
+              delete S.lineupDraft[t.id];
+              runJob(api(`api/trees/${t.id}/lineup`, { body: { looks: ids } }));
+            }
+          },
+        }, "Write these to my lights"),
+        el("button", {
+          class: "btn small ghost danger",
+          onclick: async () => {
+            const ok = await ask({ title: `Clear ${t.name}'s memory?`, body: "Every look stored on these lights is removed, including the Twinkly app's. Your looks stay in BRUH Twinkly.", go: "Clear memory", danger: true });
+            if (ok) runJob(api(`api/trees/${t.id}/clear`, { body: {} }));
+          },
+        }, "Clear memory")));
+    parts.push(details);
+  }
+  return el("article", { class: "card tree-card" }, parts);
+}
+
+async function identify(t) {
+  try { await api(`api/trees/${t.id}/identify`, { body: {} }); toast(`${t.name} is blinking.`); setTimeout(() => refresh(true), 4500); }
+  catch (err) { toast(err.message, { bad: true }); }
+}
+async function rename(t) {
+  const name = await ask({ title: "Rename", body: "What should these lights be called here?", go: "Rename", input: { value: t.name } });
+  if (!name) return;
+  try { await api(`api/trees/${t.id}/settings`, { body: { name } }); refresh(); }
+  catch (err) { toast(err.message, { bad: true }); }
+}
+async function removeTree(t) {
+  const ok = await ask({ title: `Remove ${t.name}?`, body: "BRUH Twinkly forgets these lights. Nothing on the lights changes; Find my lights brings them back.", go: "Remove", danger: true });
+  if (!ok) return;
+  await api(`api/trees/${t.id}`, { method: "DELETE" });
+  delete S.shapes[t.id];
+  refresh();
+}
+
+async function scan() {
+  try {
+    await api("api/scan", { body: {} });
+    watchScan();
+  } catch (err) { toast(err.message, { bad: true }); }
+}
+function watchScan() {
+  const note = (text) => { $("#scanNote").textContent = text; $("#welcomeScan").textContent = text; };
+  note("Looking on your network…");
+  for (const b of $$('[data-act="scan"]')) b.disabled = true;
+  clearInterval(S.scanTimer);
+  S.scanTimer = setInterval(async () => {
+    let st;
+    try { st = await api("api/state"); } catch (_) { return; }
+    if (st.scan.running) return;
+    clearInterval(S.scanTimer);
+    for (const b of $$('[data-act="scan"]')) b.disabled = false;
+    const added = st.scan.added || [];
+    const found = st.scan.found || [];
+    note(added.length ? `Added ${added.join(", ")}.` : found.length ? `Found ${found.length}; all already added.`
+      : "None found. Check the lights are on the same network, or type the IP address.");
+    S.state = st;
+    refresh(true);
+  }, 1200);
+}
+for (const b of $$('[data-act="scan"]')) b.addEventListener("click", scan);
+for (const f of $$('form[data-form="addhost"]')) {
+  f.addEventListener("submit", async (e) => {
+    e.preventDefault();
+    const host = f.host.value.trim();
+    if (!host) return;
+    const btn = f.querySelector("button");
+    btn.disabled = true;
+    try {
+      const tree = await api("api/trees", { body: { host } });
+      toast(`Added ${tree.name}.`);
+      f.host.value = "";
+      S.tree = tree.id;
+      await refresh(true);
+    } catch (err) { toast(err.message, { bad: true }); }
+    btn.disabled = false;
+  });
+}
+
+/* -- tabs and the animation loop --------------------------------------------------- */
+
+function switchTab(tab) {
+  if (S.tab === "create" && tab !== "create") stopLive();
+  S.tab = tab;
+  for (const b of $$(".tab")) b.setAttribute("aria-selected", String(b.dataset.tab === tab));
+  $("#pane-looks").hidden = tab !== "looks";
+  $("#pane-create").hidden = tab !== "create";
+  $("#pane-lights").hidden = tab !== "lights";
+  if (tab === "create") {
+    renderEditor();
+    loadShape().then(renderPreview);
+  }
+  if (tab === "lights") renderLights(true);
+  window.scrollTo({ top: 0 });
+}
+for (const b of $$(".tab")) b.addEventListener("click", () => switchTab(b.dataset.tab));
+
+let lastThumb = 0;
+function frameLoop(now) {
+  requestAnimationFrame(frameLoop);
+  if (document.hidden) return;
+  if (S.tab === "create" && S.preview) {
+    const canvas = $("#stageCanvas");
+    const dpr = Math.min(2, window.devicePixelRatio || 1);
+    const w = Math.round(canvas.clientWidth * dpr), h = Math.round(canvas.clientHeight * dpr);
+    if (w && h) {
+      if (canvas.width !== w || canvas.height !== h) { canvas.width = w; canvas.height = h; }
+      const p = S.preview;
+      const tree = currentTree();
+      let pts = (tree && S.shapes[tree.id]) || null;
+      if (!pts || pts.length !== p.n) pts = cone(p.n);
+      const frame = p.count > 1 ? Math.floor(((now - p.t0) / 1000) * p.fps) % p.count : 0;
+      const angle = (now / 1000) * ((2 * Math.PI) / 90);
+      const bulb = Math.max(1.6, Math.min(3.4, 900 / Math.max(50, p.n)));
+      drawTree(canvas.getContext("2d"), w, h, pts, p.bytes, frame, p.n, angle, { dpr, bulb });
+    }
+  }
+  if (S.tab === "looks" && now - lastThumb > 66 && S.thumbShape) {
+    lastThumb = now;
+    for (const c of visibleThumbs) {
+      const t = S.thumbs[c.dataset.look];
+      if (!t) continue;
+      const count = t.bytes.length / (t.n * 3);
+      const frame = count > 1 ? Math.floor((now / 1000) * t.fps) % count : 0;
+      drawTree(c.getContext("2d"), c.width, c.height, S.thumbShape, t.bytes, frame, t.n, 0.6, { bulb: 2.2, glow: 4 });
+    }
+  }
+}
+
+(async function start() {
+  await refresh();
+  await loadThumbs();
+  renderLooks(true);
+  requestAnimationFrame(frameLoop);
+  setInterval(() => { if (!document.hidden) refresh(); }, 5000);
+})();

@@ -1,0 +1,210 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>BRUH Twinkly</title>
+<!-- Relative URLs only: the Supervisor serves this panel under
+     /api/hassio_ingress/<token>/ and absolute paths would escape it. -->
+<link rel="icon" href="favicon.svg" type="image/svg+xml">
+<link rel="stylesheet" href="style.css?v={{VERSION}}">
+</head>
+<body>
+<header class="topbar">
+ <div class="bar-in">
+  <div class="brand">
+    <img src="favicon.svg" alt="" class="brand-tile">
+    <span class="brand-name">BRUH Twinkly</span>
+    <span class="brand-sub">calm, beautiful lights for your tree</span>
+  </div>
+  <nav class="tabs" role="tablist">
+    <button class="tab" role="tab" data-tab="looks" aria-selected="true">Looks</button>
+    <button class="tab" role="tab" data-tab="create" aria-selected="false">Create</button>
+    <button class="tab" role="tab" data-tab="lights" aria-selected="false">My lights</button>
+  </nav>
+ </div>
+</header>
+
+<main class="wrap">
+  <!-- What the chosen tree is doing, on every tab. -->
+  <section id="nowbar" class="nowbar" hidden>
+    <div class="now-left">
+      <label class="tree-pick" id="treePickWrap" hidden>
+        <span class="sr">Which lights</span>
+        <select id="treePick" aria-label="Which lights"></select>
+      </label>
+      <div class="now-text">
+        <span class="now-name" id="nowTree"></span>
+        <span class="now-what" id="nowWhat"></span>
+      </div>
+    </div>
+    <div class="now-right">
+      <label class="bright" title="Brightness">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="4.2"/><path d="M12 2.5v2.6M12 18.9v2.6M2.5 12h2.6M18.9 12h2.6M5.3 5.3l1.8 1.8M16.9 16.9l1.8 1.8M5.3 18.7l1.8-1.8M16.9 7.1l1.8-1.8"/></svg>
+        <input id="brightness" type="range" min="1" max="100" step="1" aria-label="Brightness">
+        <span id="brightnessVal" class="num"></span>
+      </label>
+      <label class="switch" title="On or off">
+        <input id="power" type="checkbox" role="switch" aria-label="Lights on">
+        <span class="track"><span class="knob"></span></span>
+      </label>
+    </div>
+  </section>
+
+  <section id="welcome" class="welcome card" hidden>
+    <h1>Let's find your Twinkly</h1>
+    <p class="muted">BRUH Twinkly looks for Twinkly lights on the same network as Home Assistant. Make sure your tree is plugged in and set up in the Twinkly app first.</p>
+    <div class="row">
+      <button class="btn primary" data-act="scan">Find my lights</button>
+      <span class="muted small" id="welcomeScan"></span>
+    </div>
+    <form class="row" data-form="addhost">
+      <input name="host" type="text" inputmode="decimal" placeholder="Or type its IP address, e.g. 192.168.1.42" aria-label="IP address" autocomplete="off">
+      <button class="btn">Add</button>
+    </form>
+  </section>
+
+  <!-- Looks -->
+  <section class="pane" id="pane-looks" role="tabpanel">
+    <div class="pane-head">
+      <h2>Choose a look</h2>
+      <p class="muted">Tap a look to put it on your tree. Every one is made to be easy on the eyes; press Edit to make it your own.</p>
+    </div>
+    <div id="lookSections" class="sections"></div>
+  </section>
+
+  <!-- Create -->
+  <section class="pane" id="pane-create" role="tabpanel" hidden>
+    <div class="editor">
+      <div class="stage-col">
+        <div class="stage" id="stage">
+          <canvas id="stageCanvas" aria-label="Preview of the look on the tree"></canvas>
+          <div class="stage-note" id="stageNote"></div>
+        </div>
+        <div class="stage-info">
+          <span id="loopInfo" class="muted small"></span>
+          <span id="memInfo" class="muted small"></span>
+        </div>
+        <div class="row stage-actions">
+          <button class="btn" id="liveBtn" aria-pressed="false">
+            <span class="dot"></span><span id="liveLabel">Preview on my tree</span>
+          </button>
+          <span class="muted small" id="liveNote"></span>
+        </div>
+      </div>
+
+      <div class="controls" id="controls">
+        <div class="field">
+          <label for="lookName">Name</label>
+          <input id="lookName" type="text" maxlength="40" placeholder="My tree look" autocomplete="off">
+          <span class="muted small" id="editingNote"></span>
+        </div>
+
+        <div class="field">
+          <span class="label">Style</span>
+          <div class="styles" id="styles"></div>
+          <span class="muted small" id="styleBlurb"></span>
+        </div>
+
+        <div class="field">
+          <span class="label">Colors</span>
+          <div class="palette" id="palette"></div>
+          <div class="quick">
+            <span class="muted small">Whites</span>
+            <div class="chips" id="whites"></div>
+          </div>
+          <div class="quick">
+            <span class="muted small">Start from</span>
+            <div class="chips" id="palettes"></div>
+          </div>
+        </div>
+
+        <div class="field" data-uses="arrange">
+          <span class="label">Arrangement</span>
+          <div class="seg" id="arrange"></div>
+        </div>
+
+        <div class="field" data-uses="speed">
+          <div class="label-row"><label for="speed">Speed</label><span class="muted small" id="speedText"></span></div>
+          <input id="speed" type="range" min="1" max="10" step="1">
+          <div class="ends"><span>Very slow</span><span>Lively</span></div>
+        </div>
+
+        <div class="field" data-uses="strength">
+          <div class="label-row"><label for="strength">Strength</label><span class="muted small" id="strengthText"></span></div>
+          <input id="strength" type="range" min="0" max="100" step="1">
+          <div class="ends"><span>Subtle</span><span>Bold</span></div>
+        </div>
+
+        <div class="field" data-uses="density">
+          <div class="label-row"><label for="density">How many bulbs</label><span class="muted small" id="densityText"></span></div>
+          <input id="density" type="range" min="0" max="100" step="1">
+          <div class="ends"><span>A few</span><span>Lots</span></div>
+        </div>
+
+        <div class="field" data-uses="accent">
+          <span class="label">Sparkle color</span>
+          <div class="chips" id="accents"></div>
+        </div>
+
+        <div class="field">
+          <div class="label-row"><label for="lookBrightness">Look brightness</label><span class="muted small num" id="lookBrightnessText"></span></div>
+          <input id="lookBrightness" type="range" min="5" max="100" step="1">
+        </div>
+
+        <div class="row">
+          <button class="btn ghost" id="shuffle" title="Rearrange which bulb gets which color">Shuffle</button>
+          <button class="btn ghost" id="newLook">Start over</button>
+        </div>
+
+        <div class="save-row">
+          <button class="btn primary" id="savePlay">Save and put on my tree</button>
+          <button class="btn" id="save">Save</button>
+          <button class="btn danger ghost" id="deleteLook" hidden>Delete</button>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <!-- My lights -->
+  <section class="pane" id="pane-lights" role="tabpanel" hidden>
+    <div class="pane-head">
+      <h2>My lights</h2>
+      <p class="muted">Every Twinkly works here: trees, strings, curtains and icicles.</p>
+    </div>
+    <div id="treeList" class="tree-list"></div>
+    <div class="card">
+      <h3>Add lights</h3>
+      <div class="row">
+        <button class="btn" data-act="scan">Find my lights</button>
+        <span class="muted small" id="scanNote"></span>
+      </div>
+      <form class="row" data-form="addhost">
+        <input name="host" type="text" inputmode="decimal" placeholder="IP address, e.g. 192.168.1.42" aria-label="IP address" autocomplete="off">
+        <button class="btn">Add</button>
+      </form>
+      <p class="muted small">The IP address is in the Twinkly app under the device's settings, or in your router's list of devices.</p>
+    </div>
+    <p class="foot">BRUH Twinkly v{{VERSION}} · Looks are written into your Twinkly's own memory, so they keep playing with Home Assistant off. With brAIn installed you can also just ask: “make the tree a slow warm twinkle”.</p>
+  </section>
+</main>
+
+<dialog id="dialog" class="dialog">
+  <form method="dialog">
+    <h2 id="dialogTitle"></h2>
+    <div id="dialogBody" class="dialog-body"></div>
+    <div class="dialog-btns">
+      <button class="btn" value="cancel" id="dialogCancel">Cancel</button>
+      <button class="btn primary" value="go" id="dialogGo">OK</button>
+    </div>
+  </form>
+</dialog>
+
+<div id="toast" class="toast" role="status" aria-live="polite" hidden>
+  <span id="toastText"></span>
+  <span class="toast-bar" id="toastBarWrap" hidden><i id="toastBar"></i></span>
+</div>
+
+<script src="app.js?v={{VERSION}}"></script>
+</body>
+</html>
