@@ -191,6 +191,27 @@ function stripHtml(segs, start, end, color, gaps) {
 }
 const isGap = (r) => r.s === 'unavailable' || r.s === 'unknown';
 
+// #1745: readings that stopped. A thing with no reading now (unavailable,
+// unknown, an oven or a thermostat whose temperature is gone) is never drawn
+// at its last value through to now, as a plateau that reads as live: its
+// line ends where the readings stopped, a chart greys the stretch after it,
+// and once that is more than a few minutes ago it says since when. `pts` are
+// [time, value] in time order (NaN where a row had no reading) and `cur` is
+// the reading now; null when nothing stopped.
+const STOP_SAY_MS = 5 * 60000;
+export function stoppedAt(pts, cur, st) {
+  if (isFinite(cur)) return null;
+  let i = (pts || []).length - 1; while (i >= 0 && !isFinite(pts[i][1])) i--;
+  if (i < 0) return null;
+  if (i + 1 < pts.length) return pts[i + 1][0];
+  const t = st ? Date.parse(st.last_updated || st.last_changed || '') : NaN;
+  return t > pts[i][0] ? t : pts[i][0];
+}
+const stopSaid = (stop, t1) => stop != null && stop < t1 && Date.now() - stop >= STOP_SAY_MS;
+const stopNote = (stop, t1, who) => (stopSaid(stop, t1) ? `<p class="sm ovnote">${who ? esc(who) + ': no' : 'No'} reading since ${esc(pastWhen(stop))}.</p>` : '');
+// A line as one or more runs of readings: a stretch with none breaks it rather than being bridged.
+const runsOf = (pts) => { const out = []; let cur = []; pts.forEach((p) => { if (isFinite(p[1])) cur.push(p); else if (cur.length) { out.push(cur); cur = []; } }); if (cur.length) out.push(cur); return out; };
+
 function barsHtml(points, color, act, fmtv, labelOf) {
   const vals = points.map((p) => p.v).filter((v) => v != null && isFinite(v));
   if (!vals.length) return '<p class="sm">Nothing recorded for this stretch.</p>';
@@ -214,16 +235,17 @@ export function lineChart(series, t0, t1, opts) {
   const key = 'l:' + (o.key || series.map((s) => s.id).join(','));
   const z = zoomOf(key, t0, t1); if (z) { t0 = z[0]; t1 = z[1]; }
   const inRange = (s) => { const p = s.pts; let a = 0, b = p.length; while (a < p.length - 1 && p[a + 1][0] < t0) a++; while (b > 1 && p[b - 2][0] > t1) b--; return p.slice(a, b); };
-  const shown = series.map((s) => ({ ...s, pts: inRange(s) }));
+  const shown = series.map((s) => { const stop = s.stop != null && s.stop < t1 ? s.stop : null; const p = inRange(s); return { ...s, stop, pts: stop == null ? p : p.filter((q) => q[0] <= stop) }; });
+  const notes = shown.map((s) => stopNote(s.stop, t1, shown.length > 1 ? s.short || s.name : '')).join('');
   const all = shown.flatMap((s) => s.pts.filter((p) => p[0] >= t0 && p[0] <= t1).map((p) => p[1])).filter((v) => isFinite(v));
-  if (!all.length) return `<p class="sm">Nothing recorded for this stretch.</p>${z ? ZCSS + resetChip(key) : ''}`;
+  if (!all.length) return `<p class="sm">Nothing recorded for this stretch.</p>${notes}${z ? ZCSS + resetChip(key) : ''}`;
   let lo = Math.min(...all), hi = Math.max(...all);
   // One line that never moved is a flat stroke with no scale: say so, with the value, instead.
   if (shown.length === 1 && lo === hi && !o.band) {
     const hrs = Math.round((t1 - t0) / 3600000);
     const span = hrs >= 48 ? Math.round(hrs / 24) + ' days' : hrs >= 1 ? hrs + 'h' : Math.max(1, Math.round((t1 - t0) / 60000)) + ' min';
     const u = o.unit ? (/^[a-z]/i.test(o.unit) ? ' ' : '') + o.unit : '';
-    return `<p class="sm">No movement in ${esc(span)} \u00b7 steady at ${esc((Math.round(lo * 10) / 10) + u)}</p>${z ? ZCSS + resetChip(key) : ''}`;
+    return `<p class="sm">No movement in ${esc(span)} \u00b7 steady at ${esc((Math.round(lo * 10) / 10) + u)}</p>${notes}${z ? ZCSS + resetChip(key) : ''}`;
   }
   const m = (hi - lo) * 0.15 || 1; lo -= m; hi += m;
   if (o.band) { lo = Math.min(lo, o.band[0] - 1); hi = Math.max(hi, o.band[1] + 1); }
@@ -234,11 +256,13 @@ export function lineChart(series, t0, t1, opts) {
   if (CHARTS.size > 60) CHARTS.delete(CHARTS.keys().next().value);
   const focus = o.focus;
   const paths = shown.map((s) => {
-    const d = s.pts.filter((p) => isFinite(p[1])).map((p, i) => (i ? 'L' : 'M') + X(p[0]).toFixed(1) + ' ' + Y(p[1]).toFixed(1)).join('');
+    const d = runsOf(s.pts).map((run) => run.map((p, i) => (i ? 'L' : 'M') + X(p[0]).toFixed(1) + ' ' + Y(p[1]).toFixed(1)).join('')).join('');
     const dim = focus && focus !== s.id;
     return `<path d="${d}" fill="none" stroke="${s.color}" stroke-width="${dim ? 1.2 : 2}" stroke-linejoin="round" stroke-linecap="round" opacity="${dim ? 0.25 : 1}" vector-effect="non-scaling-stroke"></path>`;
   }).join('');
   const band = o.band ? `<rect x="0" width="${W}" y="${Y(o.band[1]).toFixed(1)}" height="${Math.max(1, Y(o.band[0]) - Y(o.band[1])).toFixed(1)}" fill="${mix(o.bandColor || 'var(--teal)', 12)}"></rect>` : '';
+  // After the readings stopped: greyed to the end, so nothing reads as live.
+  const gone = shown.filter((s) => s.stop != null && s.stop > t0).map((s) => `<rect x="${X(s.stop).toFixed(1)}" y="0" width="${Math.max(0, W - X(s.stop)).toFixed(1)}" height="${H}" fill="var(--line)"></rect><line x1="${X(s.stop).toFixed(1)}" x2="${X(s.stop).toFixed(1)}" y1="0" y2="${H}" stroke="var(--line2)" stroke-dasharray="3 3" vector-effect="non-scaling-stroke"></line>`).join('');
   const runs = (o.runs || []).map((r) => `<rect x="${X(r.a).toFixed(1)}" width="${Math.max(1, X(r.b) - X(r.a)).toFixed(1)}" y="${H + 6}" height="5" rx="2" fill="${r.color || 'var(--teal)'}"></rect>`).join('');
   const SH = H + (o.runs ? 14 : 2);
   // Labels at the end of each line, in HTML beside the plot (an SVG drawn to
@@ -259,14 +283,15 @@ export function lineChart(series, t0, t1, opts) {
   // When: the start, the middle and the end under the plot.
   const tl = (t) => { const d = new Date(t); return t1 - t0 > 36 * 3600000 ? d.toLocaleDateString([], { weekday: 'short' }) : d.toLocaleTimeString([], { hour: 'numeric' }); };
   const xt = `<div aria-hidden="true" style="display:flex;justify-content:space-between;font-size:12px;color:var(--quiet);margin-top:4px;padding-right:${labels ? (shown.length > 1 ? 92 : 52) : 0}px"><span>${esc(tl(t0))}</span><span>${esc(tl((t0 + t1) / 2))}</span><span>${esc(tl(t1))}</span></div>`;
-  const chart = `<div class="chart" data-chart="${esc(key)}" data-zkey="${esc(key)}" data-ctl="1" style="flex:1;min-width:0"><svg viewBox="0 0 ${W} ${SH}" preserveAspectRatio="none" style="height:${SH}px;overflow:hidden">${band}${paths}${runs}</svg><span class="scrub" hidden></span></div>`;
-  return `${ZCSS}${labels ? `<div style="display:flex;gap:8px">${chart}${labels}</div>` : chart}${o.noTicks ? '' : xt}<div class="hz-row"><div class="readout" data-readout="${esc(key)}">${esc(o.caption || '')}</div>${z ? resetChip(key) : ''}</div>`;
+  const chart = `<div class="chart" data-chart="${esc(key)}" data-zkey="${esc(key)}" data-ctl="1" style="flex:1;min-width:0"><svg viewBox="0 0 ${W} ${SH}" preserveAspectRatio="none" style="height:${SH}px;overflow:hidden">${band}${gone}${paths}${runs}</svg><span class="scrub" hidden></span></div>`;
+  return `${ZCSS}${labels ? `<div style="display:flex;gap:8px">${chart}${labels}</div>` : chart}${o.noTicks ? '' : xt}<div class="hz-row"><div class="readout" data-readout="${esc(key)}">${esc(o.caption || '')}</div>${z ? resetChip(key) : ''}</div>${notes}`;
 }
 
 export function scrubAt(key, frac) {
   const c = CHARTS.get(key); if (!c) return '';
   const t = c.t0 + frac * (c.t1 - c.t0);
   const parts = c.series.map((s) => {
+    if (s.stop != null && t > s.stop) return `<span style="color:${s.color}">${esc(s.short || s.name)} no reading</span>`;
     let best = null; let bd = Infinity;
     s.pts.forEach((p) => { const d = Math.abs(p[0] - t); if (d < bd && isFinite(p[1])) { bd = d; best = p; } });
     return best ? `<span style="color:${s.color}">${esc(s.short || s.name)} ${esc(fmt(best[1], c.unit))}</span>` : '';
@@ -294,7 +319,7 @@ function hxWhen(t) {
 }
 // History belongs to its device (rule 11): it starts with the device's icon
 // and name in its colour, then the range words.
-const HX_CSS = '<style>.hx-rg button{position:relative}.hx-rg button::before{content:"";position:absolute;inset:-9px -3px}.hx-rg button:focus-visible{outline:2px solid var(--sky);outline-offset:2px}.hx-who{display:inline-flex;align-items:center;gap:7px;min-width:0;min-height:32px;padding:0;border:0;margin:0;background:none;font:inherit;font-size:13px;font-weight:600;color:var(--c);cursor:pointer}.hx-who:focus-visible,.hx-top .crumb:focus-visible{outline:2px solid var(--sky);outline-offset:2px}.hx-who span{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}</style>';
+const HX_CSS = '<style>.hx-rg button{position:relative}.hx-rg button::before{content:"";position:absolute;inset:-9px -3px}.hx-rg button:focus-visible{outline:2px solid var(--sky);outline-offset:2px}.hx-who{display:inline-flex;align-items:center;gap:7px;min-width:0;min-height:32px;padding:0;border:0;margin:0;background:none;font:inherit;font-size:13px;font-weight:600;color:var(--c);cursor:pointer}.hx-who:focus-visible,.hx-top .crumb:focus-visible{outline:2px solid var(--sky);outline-offset:2px}.hx-who span{text-align:left;overflow-wrap:break-word}</style>';
 // The trail: the device's name goes back to the card's summary, History to
 // the 24-hour (or 7-day) view, the day back to that day; the last part is
 // where the view is now.
@@ -416,11 +441,13 @@ function hxHourView(hass, card, st, H, color, name, unit, hour) {
   const rows = timeline(hass, card.entity, a, b);
   if (rows === undefined) return `<div class="hx" style="--c:${color}">${head}<p class="sm">Reading the hour…</p></div>`;
   if (rows.error) return `<div class="hx" style="--c:${color}">${head}<p class="sm">History could not be read: ${esc(rows.error)}</p></div>`;
-  const pts = rows.map((r) => [Math.max(a, r.t), parseFloat(r.s)]).filter((p) => isFinite(p[1]));
+  const all = rows.map((r) => [Math.max(a, r.t), parseFloat(r.s)]);
+  const stop = stoppedAt(all, parseFloat(st.state), st);
+  const pts = all.filter((p) => isFinite(p[1]));
   if (!pts.length) return `<div class="hx" style="--c:${color}">${head}<p class="sm">Nothing recorded around ${esc(clock(hour))}: Home Assistant has recorded nothing for it then.</p></div>`;
   const fv = (v) => fmt(v, unit);
   const vals = pts.map((p) => p[1]);
-  return `<div class="hx" style="--c:${color}">${head}${lineChart([{ id: card.entity, name, color, pts }], a, b, { unit, key: 'hx:' + card.entity + ':h' + hour })}${hxNums([[`${fv(Math.min(...vals))} – ${fv(Math.max(...vals))}`, 'low – high'], [String(pts.length), pts.length === 1 ? 'reading' : 'readings']])}</div>`;
+  return `<div class="hx" style="--c:${color}">${head}${lineChart([{ id: card.entity, name, color, pts, stop }], a, b, { unit, key: 'hx:' + card.entity + ':h' + hour })}${hxNums([[`${fv(Math.min(...vals))} – ${fv(Math.max(...vals))}`, 'low – high'], [String(pts.length), pts.length === 1 ? 'reading' : 'readings']])}</div>`;
 }
 const hourLabel = (p) => { const h = new Date(p.t).getHours(); return h % 6 === 0 ? (h === 0 ? '12a' : h === 12 ? '12p' : (h % 12) + (h < 12 ? 'a' : 'p')) : ''; };
 const NONE_YET = 'Home Assistant has recorded nothing for it yet.';
@@ -465,7 +492,9 @@ function hxReading(hass, card, st, H, color, name, meter, unit) {
     const hrs = stats(hass, card.entity, start, now, 'hour');
     if (Array.isArray(hrs) && hrs.length > 1) drill = `<span class="small">Each hour · tap one for its readings</span>${barsHtml(hrs.map((p) => ({ t: p.t, v: p.mean })), color, 'h-hour', fv, hourLabel)}`;
   }
-  return `<div class="hx" style="--c:${color}">${head}${lineChart([{ id: card.entity, name, color, pts }], start, now, { unit, key: 'hx:' + card.entity + ':' + (week ? 'w' : day != null ? day : 'd') })}${hxNums([[day != null ? fv(pts[pts.length - 1][1]) : fv(parseFloat(st.state)), day != null ? 'at day end' : 'now'], [`${fv(lo)} – ${fv(hi)}`, 'low – high'], [fv(avg), week ? 'average · 7 days' : day != null ? 'average · that day' : 'average · 24 h']])}${drill}</div>`;
+  const cur = parseFloat(st.state);
+  const stop = day == null ? stoppedAt(pts, cur, st) : null;
+  return `<div class="hx" style="--c:${color}">${head}${lineChart([{ id: card.entity, name, color, pts, stop }], start, now, { unit, key: 'hx:' + card.entity + ':' + (week ? 'w' : day != null ? day : 'd') })}${hxNums([[day != null ? fv(pts[pts.length - 1][1]) : isFinite(cur) ? fv(cur) : '—', day != null ? 'at day end' : 'now'], [`${fv(lo)} – ${fv(hi)}`, 'low – high'], [fv(avg), week ? 'average · 7 days' : day != null ? 'average · that day' : 'average · 24 h']])}${drill}</div>`;
 }
 
 // ------------------------------------------------------------------ blocks
@@ -517,7 +546,8 @@ function blockOne(hass, card, st, H, color, name) {
         if (week.error || !week.length) {
           const rows = timeline(hass, eid, now - 86400000, now);
           if (!rows || rows.error) return '<p class="sm">No long-term statistics for this one.</p>';
-          return lineChart([{ id: eid, name, color, pts: rows.map((r) => [r.t, parseFloat(r.s)]) }], now - 86400000, now, { unit, key: 'blk:' + eid });
+          const pts = rows.map((r) => [r.t, parseFloat(r.s)]);
+          return lineChart([{ id: eid, name, color, pts, stop: stoppedAt(pts, parseFloat(st.state), st) }], now - 86400000, now, { unit, key: 'blk:' + eid });
         }
         const pts = week.map((p) => ({ t: p.t, v: val(p) }));
         const today = pts[pts.length - 1];
@@ -549,14 +579,17 @@ const LABEL_GAP = 19;
 
 function hhmm(ms) {
   const m = Math.round(ms / 60000); const h = Math.floor(m / 60), r = m % 60;
-  return h ? `${h} h${r ? ' ' + r + ' m' : ''}` : `${r} m`;
+  // No-break spaces: a line that wraps breaks before the figure, never inside it.
+  return h ? `${h}\u00a0h${r ? '\u00a0' + r + '\u00a0m' : ''}` : `${r}\u00a0m`;
 }
 
-// The value of a stepwise series at an instant (the last point at or before).
-function valueAt(pts, t) {
-  let v = null;
-  for (const p of pts) { if (p[0] > t) break; if (isFinite(p[1])) v = p[1]; }
-  if (v == null) { const f = pts.find((p) => isFinite(p[1])); v = f ? f[1] : null; }
+// The value of a stepwise series at an instant (the last point at or before):
+// nothing inside a stretch with no reading, or after the readings stopped.
+function valueAt(pts, t, stop) {
+  if (stop != null && t > stop) return null;
+  let v = null, seen = false;
+  for (const p of pts) { if (p[0] > t) break; seen = true; v = isFinite(p[1]) ? p[1] : null; }
+  if (!seen) { const f = pts.find((p) => isFinite(p[1])); v = f ? f[1] : null; }
   return v;
 }
 
@@ -575,7 +608,7 @@ function climateTargets(rows) {
 
 function labelsHtml(o, at) {
   const { lines, yOf, focus, unit, digits } = o;
-  let lab = lines.map((l) => { let v = at == null ? l.now : valueAt(l.pts, at); if (v != null && !isFinite(v)) v = null; return { l, v, y: v == null ? CH : yOf(v) }; }).sort((a, b) => a.y - b.y);
+  let lab = lines.map((l) => { let v = at == null ? l.now : valueAt(l.pts, at, l.stop); if (v != null && !isFinite(v)) v = null; return { l, v, y: v == null ? CH : yOf(v) }; }).sort((a, b) => a.y - b.y);
   for (let i = 1; i < lab.length; i++) lab[i].y = Math.max(lab[i].y, lab[i - 1].y + LABEL_GAP);
   const over = lab.length ? lab[lab.length - 1].y - (CH - 9) : 0;
   if (over > 0) { lab[lab.length - 1].y -= over; for (let i = lab.length - 2; i >= 0; i--) lab[i].y = Math.min(lab[i].y, lab[i + 1].y - LABEL_GAP); }
@@ -587,7 +620,7 @@ function labelsHtml(o, at) {
 export function overlayAt(key, frac) {
   const o = OV.get(key); if (!o) return null;
   const t = o.t0 + frac * (o.t1 - o.t0);
-  const dots = o.lines.map((l) => { const v = valueAt(l.pts, t); return v == null ? '' : `<span class="ovdot" style="left:${(frac * 100).toFixed(2)}%;top:${o.yOf(v).toFixed(1)}px;background:${l.color};opacity:${o.focus && o.focus !== l.id ? 0.25 : 1}"></span>`; }).join('');
+  const dots = o.lines.map((l) => { const v = valueAt(l.pts, t, l.stop); return v == null ? '' : `<span class="ovdot" style="left:${(frac * 100).toFixed(2)}%;top:${o.yOf(v).toFixed(1)}px;background:${l.color};opacity:${o.focus && o.focus !== l.id ? 0.25 : 1}"></span>`; }).join('');
   const b = o.bandAt ? o.bandAt(t) : null;
   const sub = clock(t) + (b ? ` · ${o.bandWord} ${fmt(b[0], '')}${b[1] !== b[0] ? '–' + fmt(b[1], '') : ''}${o.unit}` : '');
   return { labels: labelsHtml(o, t), dots, sub };
@@ -679,7 +712,9 @@ export function readings(hass, card, H, colorFor, head) {
     if (!pts.length) {
       const tl = timeline(hass, eid, d0, now, domainOf(eid) === 'climate');
       if (tl === undefined) pending = true;
-      pts = Array.isArray(tl) ? tl.map((r) => [Math.max(d0, r.t), valueOf(eid, r.s, r.a)]).filter((p) => isFinite(p[1])) : [];
+      // A row with no reading stays in, as a break in the line (#1745).
+      pts = Array.isArray(tl) ? tl.map((r) => [Math.max(d0, r.t), valueOf(eid, r.s, r.a)]) : [];
+      if (!pts.some((p) => isFinite(p[1]))) pts = [];
       if (pts.length && isFinite(cur)) pts.push([now, cur]);
     }
     // #787: a moisture probe that fell straight to 0 is drawn up to the
@@ -689,7 +724,7 @@ export function readings(hass, card, H, colorFor, head) {
     const nm = st.attributes.friendly_name || eid;
     // A line's colour is its place in a fixed palette, so two rooms never
     // share one; the reading's own warmth colours its value instead.
-    series.push({ id: eid, old: outdoorStale(hass, eid), dead, name: nm, short: nm.replace(/\s*(temperature|humidity|temp|moisture)$/i, ''), color: SERIES[series.length % SERIES.length], valColor: colorFor(cur), pts, now: dead ? NaN : cur });
+    series.push({ id: eid, old: outdoorStale(hass, eid), dead, stop: dead ? null : stoppedAt(pts, cur, st), name: nm, short: nm.replace(/\s*(temperature|humidity|temp|moisture)$/i, ''), color: SERIES[series.length % SERIES.length], valColor: colorFor(cur), pts, now: dead ? NaN : cur });
   });
   if (pending && !series.some((x) => x.pts.length)) return header('') + '<p class="sm">Reading the day…</p>';
   const digits = humidity || moisture || unitRaw === '%' ? 0 : temperature ? 1 : Math.abs(series[0] ? series[0].now : 0) >= 100 ? 0 : 1;
@@ -754,26 +789,27 @@ export function readings(hass, card, H, colorFor, head) {
 
   // Scale: every shown line (within the stretch drawn) and the band.
   const lines = main.filter((x) => !hidden.has(x.id)).map((x) => {
-    const p = x.pts.filter((q) => q[1] != null && isFinite(q[1]));
+    const p = x.pts.filter((q) => q[1] != null);
     let a = 0, b = p.length; while (a < p.length - 1 && p[a + 1][0] < t0) a++; while (b > 1 && p[b - 2][0] > t1) b--;
     return { ...x, pts: p.slice(a, b) };
   });
-  const vals = lines.flatMap((x) => x.pts.filter((q) => q[0] >= t0 && q[0] <= t1).map((q) => q[1]));
+  const vals = lines.flatMap((x) => x.pts.filter((q) => q[0] >= t0 && q[0] <= t1 && isFinite(q[1])).map((q) => q[1]));
+  const drawn = (x) => x.pts.some((q) => isFinite(q[1]));
   const BN = 96; const bandPts = [];
   if (bandAt) for (let i = 0; i < BN; i++) { const t = t0 + (i / (BN - 1)) * (t1 - t0); const b = bandAt(t); bandPts.push([t, b]); if (b && lines.length) vals.push(b[0], b[1]); }
   const chips = main.length > 1 ? `<div class="ovchips" role="group" aria-label="Lines shown">${main.map((x) => `<button type="button" class="ovchip" data-ctl="1" data-rhide="${esc((card.id || key) + '|' + x.id)}" aria-pressed="${!hidden.has(x.id)}"><i style="background:${x.color}"></i>${esc(x.short)}</button>`).join('')}</div>` : '';
-  const CSS = '<style>.ovchips{display:flex;flex-wrap:wrap;gap:4px;margin-top:8px}.ovchip::before{content:"";position:absolute;inset:-4px 0}.ovchip{position:relative;display:inline-flex;align-items:center;gap:6px;min-height:var(--btn-h-sm);padding:0 12px;border:0;margin:0;border-radius:999px;background:var(--chip);color:var(--muted);font:inherit;font-size:12px;font-weight:600;cursor:pointer;transition:color .25s var(--ease)}.ovchip i{width:8px;height:8px;border-radius:50%;flex:none}.ovchip[aria-pressed="false"]{color:var(--quiet);text-decoration:line-through;text-decoration-color:var(--line2)}.ovchip[aria-pressed="false"] i{background:none!important;box-shadow:inset 0 0 0 1.5px var(--line2)}.ovchip:hover{color:var(--text)}.ovchip:focus-visible{outline:2px solid var(--sky);outline-offset:2px}@media (pointer:coarse),(max-width:639.98px){.ovchip{min-height:var(--btn-h);margin-block:-6px;border:solid transparent;border-width:6px 0;background-clip:padding-box}}</style>';
+  const CSS = '<style>.ovchips{display:flex;flex-wrap:wrap;gap:4px 8px;margin-top:8px}.ovchip::before{content:"";position:absolute;inset:-4px 0}.ovchip{position:relative;display:inline-flex;align-items:center;gap:6px;min-height:var(--btn-h-sm);padding:0 12px;border:0;margin:0;border-radius:999px;background:var(--chip);color:var(--muted);font:inherit;font-size:12px;font-weight:600;cursor:pointer;transition:color .25s var(--ease)}.ovchip i{width:8px;height:8px;border-radius:50%;flex:none}.ovchip[aria-pressed="false"]{color:var(--quiet);text-decoration:line-through;text-decoration-color:var(--line2)}.ovchip[aria-pressed="false"] i{background:none!important;box-shadow:inset 0 0 0 1.5px var(--line2)}.ovchip:hover{color:var(--text)}.ovchip:focus-visible{outline:2px solid var(--sky);outline-offset:2px}@media (pointer:coarse),(max-width:639.98px){.ovchips{gap:0 8px;margin-top:2px}.ovchip{min-height:var(--btn-h);min-width:var(--btn-h);border:solid transparent;border-width:6px 0;background-clip:padding-box}.ovchip::before{content:none}}</style>';
   const done = (html) => { RMEMO.set(key, { k: mk, html }); if (RMEMO.size > 30) RMEMO.delete(RMEMO.keys().next().value); return html; };
   // Nothing at all in the day is said as what it is: Home Assistant has no
   // record of these yet (not an empty stretch of a zoom).
-  const never = lines.length && main.every((x) => !x.pts.length);
+  const never = lines.length && main.every((x) => !drawn(x));
   const empty = !lines.length ? 'Every line is hidden.' : never ? `No history for these ${what}s in the last 24 hours: Home Assistant has recorded nothing for them yet.` : 'Nothing recorded for this stretch.';
   if (!vals.length) return done(CSS + ZCSS + header('') + chips + `<p class="sm">${empty}</p>${z ? resetChip(key) : ''}`);
   let lo = Math.min(...vals), hi = Math.max(...vals); const m = (hi - lo) * 0.12 || 1; lo -= m; hi += m;
   const X = (t) => ((t - t0) / (t1 - t0)) * 600;
   const yOf = (v) => 3 + (1 - (v - lo) / (hi - lo)) * (CH - 6);
   const focus = H.focus;
-  const polys = lines.map((l) => `<polyline points="${l.pts.map((p) => X(p[0]).toFixed(1) + ',' + yOf(p[1]).toFixed(1)).join(' ')}" vector-effect="non-scaling-stroke" stroke-width="${focus === l.id ? 2.4 : 1.6}" stroke-linejoin="round" stroke-linecap="round" style="fill:none;stroke:${l.color};opacity:${focus ? (focus === l.id ? 1 : 0.14) : 0.9}"></polyline>`).join('');
+  const polys = lines.flatMap((l) => runsOf(l.pts).map((run) => `<polyline points="${run.map((p) => X(p[0]).toFixed(1) + ',' + yOf(p[1]).toFixed(1)).join(' ')}" vector-effect="non-scaling-stroke" stroke-width="${focus === l.id ? 2.4 : 1.6}" stroke-linejoin="round" stroke-linecap="round" style="fill:none;stroke:${l.color};opacity:${focus ? (focus === l.id ? 1 : 0.14) : 0.9}"></polyline>`)).join('');
   // The band as one shape; a stretch with no target (the system off) breaks it.
   let band = '';
   if (bandPts.length) {
@@ -799,7 +835,8 @@ export function readings(hass, card, H, colorFor, head) {
   const axis = `<div class="ovrow" aria-hidden="true" style="margin-top:4px"><div class="ovaxis">${ticks.join('')}</div><span class="ovside">${z ? resetChip(key) : ''}</span></div>`;
   const env = extreme.length ? `<div class="ovenv">${extreme.map((x) => `<div class="ovenvi${x.old ? ' stale' : ''}"><span class="nm">${esc(x.short)}</span><b style="color:${x.color}">${isFinite(x.now) ? esc(Number(x.now).toFixed(digits) + unit) : '—'}</b>${x.old ? `<span class="age">${esc(x.old)}</span>` : ''}<svg width="56" height="14" viewBox="0 0 56 14" aria-hidden="true"><polyline points="${sparkPts(x.pts, 56, 14)}" stroke-width="1.25" style="fill:none;stroke:${x.color};opacity:.6"></polyline></svg></div>`).join('')}</div>` : '';
   const notes = series.filter((x) => x.dead).map((x) => `<p class="sm ovnote">${esc(x.short)}: ${esc(x.dead.replace(/^Sensor offline/, 'sensor offline'))}.</p>`).join('')
-    + (lines.some((l) => !l.pts.length) ? `<p class="sm ovnote">No history in the last 24 hours for ${esc(lines.filter((l) => !l.pts.length).map((l) => l.short).join(', '))}: Home Assistant has recorded nothing for ${lines.filter((l) => !l.pts.length).length === 1 ? 'it' : 'them'} yet.</p>` : '');
+    + lines.filter((l) => drawn(l)).map((l) => stopNote(l.stop, t1, l.short)).join('')
+    + (lines.some((l) => !drawn(l)) ? `<p class="sm ovnote">No history in the last 24 hours for ${esc(lines.filter((l) => !drawn(l)).map((l) => l.short).join(', '))}: Home Assistant has recorded nothing for ${lines.filter((l) => !drawn(l)).length === 1 ? 'it' : 'them'} yet.</p>` : '');
   return done(`${CSS}${ZCSS}${header(sub)}${chips}<div class="ovrow" data-ctl="1" style="margin-top:10px"><div class="chart ovplot" data-chart="${esc(key)}" data-zkey="${esc(key)}" data-ov="1" role="img" aria-label="${esc(hd.name || 'Readings')}, ${z ? 'zoomed' : 'last 24 hours'}, one line per ${what}. Slide along it to read any moment."><svg width="100%" height="${CH}" viewBox="0 0 600 ${CH}" preserveAspectRatio="none" aria-hidden="true" style="overflow:hidden">${band}${polys}</svg><span class="scrub" hidden></span><div class="ovdots" data-ovdots="${esc(key)}"></div></div><div class="ovside ovlabels" data-ovlabels="${esc(key)}">${labelsHtml(o, null)}</div></div>${runsRow}${axis}${notes}${env}`);
 }
 
