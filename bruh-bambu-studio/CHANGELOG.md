@@ -4,7 +4,7 @@
 
 ### Fixed
 
-- Upload offers .3mf files on a phone: the picker's filter now names the file types as well as the extensions, so iOS and Android no longer grey out a 3MF (they know no type for the .3mf extension), and a download a phone saved as `part.3mf.zip` is taken as `part.3mf`.
+- Upload lets you pick a model on a phone, in the Home Assistant app and in the browser: the picker no longer filters by file type (the Home Assistant app's Android picker greyed out every file, STLs included, and iOS greyed out 3MFs), and the file's name is checked after it is picked instead. A download a phone saved as `part.3mf.zip` is taken as `part.3mf`.
 
 ## 0.5.7
 

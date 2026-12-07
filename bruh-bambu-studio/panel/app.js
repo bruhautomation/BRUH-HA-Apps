@@ -1774,6 +1774,15 @@ async function submitPrint(e) {
 async function upload(e) {
   const file = e.target.files[0];
   if (!file) return;
+  // No `accept` on the input: the Home Assistant app's Android picker makes
+  // its first entry the intent's type, and a phone knows no type for .3mf,
+  // so a filter greyed out every file. The name is checked here instead
+  // (the server checks it again, and takes a phone's "part.3mf.zip").
+  if (!/\.(3mf|stl|step|stp|obj|amf)(\.zip)?$/i.test(file.name)) {
+    toast(`${file.name} is not a model. Upload a .3mf, .stl, .step, .obj or .amf file.`, true);
+    e.target.value = "";
+    return;
+  }
   const form = new FormData();
   form.append("file", file);
   toast(`Uploading ${file.name}…`);
