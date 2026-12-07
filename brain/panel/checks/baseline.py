@@ -26,8 +26,8 @@ import re
 import numfmt
 
 from . import chores, devices
-from ._util import (House, domain_of, explained_range, join_names, num,
-                    parse_ts, state_words, when)
+from ._util import (House, domain_of, explained_range, in_the_room,
+                    join_names, num, parse_ts, state_words, when)
 
 # Six spreads. On ordinary data a MAD is about 0.67 of a standard
 # deviation, so this is roughly four sigma — rare enough that a house
@@ -571,7 +571,9 @@ def unusual_fix(house: House, eid: str, st: dict) -> str:
     """
     actors, peers, traces = related_nearby(house, eid, st)
     room = house.area_of(eid)
-    where = f" in the {room}" if room else ""
+    # Never the room again where a name in the list already says it
+    # ("what drives it in the Kitchen: Kitchen dehumidifier", #1761).
+    where = in_the_room(house, room, *actors, *peers)
     klass = str((st.get("attributes") or {}).get("device_class") or "")
     outside = outdoor_reading(house, klass)
     outside_said = f" Compare it with outside: {outside}." if outside else ""
