@@ -526,17 +526,36 @@ class Live:
         self.touch()
 
     async def start(self) -> None:
+        """Switch the tree to real-time mode and start streaming.
+
+        If the tree does not take real-time mode, this preview is over before
+        it began: it is marked done and taken off the tree, so the next tap
+        starts a fresh one instead of swapping frames into a preview that
+        streams nothing. Nothing needs putting back: switching to real-time
+        is the last thing asked, so the tree never left what it was playing.
+        """
         client = self.tree.client
-        async with client.lock:
-            try:
-                self.before = await client.mode()
-                if self.before.get("mode") == "movie":
-                    self.before["movie_id"] = await client.current_movie()
-            except TwinklyError:
-                self.before = {}
-            if not client.firmware:
-                await client.firmware_version()
-            await client.set_mode("rt")
+        try:
+            async with client.lock:
+                try:
+                    self.before = await client.mode()
+                    if self.before.get("mode") == "movie":
+                        self.before["movie_id"] = await client.current_movie()
+                except TwinklyError:
+                    self.before = {}
+                if not client.firmware:
+                    await client.firmware_version()
+                await client.set_mode("rt")
+        except BaseException as err:
+            self.done = True
+            if self.tree.live is self:
+                self.tree.live = None
+            self.tree.forget_status()
+            if isinstance(err, TwinklyError):
+                _LOG.info("Live preview on %s did not start: %s", self.tree.name, err)
+                raise TwinklyError(f"Could not reach {self.tree.name}. Check the lights are "
+                                   "plugged in and on Wi-Fi, then try again.") from err
+            raise
         self.task = asyncio.create_task(self._run())
 
     async def _run(self) -> None:

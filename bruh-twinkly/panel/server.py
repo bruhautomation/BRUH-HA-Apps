@@ -10,6 +10,10 @@ Who may ask what is decided by who is asking:
   network (172.30.32.0/23, where the ingress proxy is) is a read and is
   answered too, so brAIn can photograph the page the way the proxy opens
   it, as it does every other BRUH panel; every write stays the proxy's.
+  The one POST a reader may send is `/api/render` (`READER_POSTS`): the
+  Create tab draws its preview with it, and it only draws pixels in memory
+  (no device, file or stored state changes). A reader's render is bounded:
+  one at a time, and the bulb count is capped (`MAX_RENDER_LEDS`).
 * `/api/ha/` answers anyone holding the token in
   `/config/.bruh_twinkly/api_token`: the `bruh_twinkly` integration, which
   is how automations and brAIn drive the lights.
@@ -52,6 +56,9 @@ INGRESS_PEERS = {ipaddress.ip_address("172.30.32.2"), ipaddress.ip_address("127.
 # The hassio bridge: brAIn and the Supervisor. Reads only (see `guard`).
 HASSIO_NETWORK = ipaddress.ip_network("172.30.32.0/23")
 READ_METHODS = frozenset({"GET", "HEAD"})
+# POSTs that write nothing, so a reader may send them: the editor's preview.
+READER_POSTS = frozenset({"/api/render"})
+MAX_RENDER_LEDS = 2000
 STATIC = {
     "/": ("index.html", "text/html"),
     "/app.js": ("app.js", "application/javascript"),
@@ -106,11 +113,15 @@ async def guard(request: web.Request, handler):
         peer = ipaddress.ip_address((request.remote or "").split("%")[0])
     except ValueError:
         peer = None
+    if peer in INGRESS_PEERS:
+        return await handler(request)
     reader = (peer is not None and peer.version == 4 and peer in HASSIO_NETWORK
-              and request.method in READ_METHODS)
-    if peer not in INGRESS_PEERS and not reader:
+              and (request.method in READ_METHODS
+                   or (request.method == "POST" and path in READER_POSTS)))
+    if not reader:
         return web.json_response({"error": "Open BRUH Twinkly from Home Assistant's sidebar."},
                                  status=403)
+    request["reader"] = True
     return await handler(request)
 
 
@@ -134,6 +145,7 @@ class App:
         self.jobs: dict[str, dict] = {}
         self.thumbs: dict[str, str] = {}
         self.scan: dict = {"running": False, "found": [], "at": 0}
+        self.reader_rendering = False
 
     # -- jobs --
 
@@ -246,8 +258,25 @@ async def thumbs(request: web.Request) -> web.Response:
 
 
 async def render(request: web.Request) -> web.Response:
-    """The frames the editor previews: exactly what the tree would get."""
+    """The frames the editor previews: exactly what the tree would get.
+
+    Draws in memory and changes nothing, which is why a reader from the
+    hassio network may ask for it (`guard`); a reader's renders go one at a
+    time, so no other add-on can keep the panel drawing without end.
+    """
     app: App = request.app["twinkly"]
+    if not request.get("reader"):
+        return await _render(app, request)
+    if app.reader_rendering:
+        return _error("BRUH Twinkly is drawing a preview already. Try again in a moment.", 429)
+    app.reader_rendering = True
+    try:
+        return await _render(app, request)
+    finally:
+        app.reader_rendering = False
+
+
+async def _render(app: App, request: web.Request) -> web.Response:
     data = await _body(request)
     try:
         look = app.look_from(data.get("look"))
@@ -256,7 +285,14 @@ async def render(request: web.Request) -> web.Response:
     tree = None
     if data.get("tree"):
         tree = app.trees.items.get(str(data["tree"]))
-    shape = tree.shape if tree else effects.Shape(int(data.get("leds") or 250))
+    if tree:
+        shape = tree.shape
+    else:
+        try:
+            leds = int(data.get("leds") or 250)
+        except (TypeError, ValueError):
+            return _error("leds is a number of bulbs.")
+        shape = effects.Shape(max(1, min(MAX_RENDER_LEDS, leds)))
     budget = effects.DEFAULT_BUDGET
     memory = None
     if tree:
