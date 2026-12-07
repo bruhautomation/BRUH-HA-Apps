@@ -301,6 +301,11 @@ def add(obj: dict) -> dict | None:
         # to. Empty for every producer that adds an automation; set by
         # the condition miner, which edits somebody's own rule.
         "edits": str(obj.get("edits") or "")[:64],
+        # The fingerprint of that entry as the proposal was built from it
+        # (`automation_writer.config_hash`): an accept refuses to write
+        # over an entry that has changed since. Not in what `key_for`
+        # hashes.
+        "base_hash": str(obj.get("base_hash") or "")[:32],
         # Which automation that is, by entity id and by the name a person
         # would recognise — the accept path verifies against the entity
         # Home Assistant actually registered, which a rename moves and a
@@ -338,6 +343,22 @@ def get(ts: int) -> dict | None:
         if row.get("ts") == ts:
             return row
     return None
+
+
+def withdraw(ts: int) -> bool:
+    """Take an open proposal off the list without settling it.
+
+    For a proposal that no longer describes the house — its automation
+    changed after it was made — which is no answer from anybody, so it is
+    not recorded as declined and the producer may offer it again, built
+    from the automation as it is now."""
+    rows = listing()
+    kept = [r for r in rows
+            if not (r.get("ts") == ts and r.get("status") in OPEN_STATUSES)]
+    if len(kept) == len(rows):
+        return False
+    _write(kept)
+    return True
 
 
 # ---------------------------------------------------------------------------

@@ -57,6 +57,7 @@ and `thermal.py` keep.
 """
 from __future__ import annotations
 
+import automation_writer
 import override_ledger
 from checks._util import House
 
@@ -407,6 +408,7 @@ def build(snap: dict, rows: list[dict] | None = None, tz=None,
                                    days)
         obj["config"] = with_condition(entry["config"], condition)
         obj["edits"] = entry["id"]
+        obj["base_hash"] = automation_writer.config_hash(entry["config"])
         obj["condition"] = condition
         obj["before_config"] = entry["config"]
         out.append(obj)

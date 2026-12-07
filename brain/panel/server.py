@@ -26252,6 +26252,12 @@ async def _apply_accepted(row: dict) -> tuple[dict | None, str]:
         written = await asyncio.to_thread(automation_writer.apply, row,
                                           target=target)
     if not written.get("ok"):
+        if written.get("stale") and row.get("ts"):
+            # Built from an automation that has changed since: no longer a
+            # change to the house as it is. Withdrawn, not declined, so the
+            # producer offers it again from the current file if it still
+            # applies (`automation_writer.apply_edit`).
+            await asyncio.to_thread(proposals.withdraw, row["ts"])
         return None, str(written.get("error")
                          or "brAIn could not write it")
 

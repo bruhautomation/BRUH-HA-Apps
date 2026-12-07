@@ -165,6 +165,7 @@ def build(snap: dict, found: list[dict] | None = None, tz=None,
             continue
         obj["config"] = config
         obj["edits"] = entry["id"]
+        obj["base_hash"] = automation_writer.config_hash(entry["config"])
         out.append(obj)
     return out
 
