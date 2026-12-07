@@ -1862,6 +1862,17 @@ def join_names(names: Iterable[str], limit: int = 6,
     return ", ".join(kept) + f" and {len(names) - len(kept)} more"
 
 
+def and_list(names: Iterable[str], limit: int = 6,
+             budget: int = LIST_BUDGET) -> str:
+    """`join_names` as a sentence says it: the last two joined by "and"
+    ("Hall, Porch and Desk"), or "… and 3 more" where it was cut."""
+    listed = join_names(names, limit=limit, budget=budget)
+    if ", " in listed and " more" not in listed:
+        head, _, last = listed.rpartition(", ")
+        listed = f"{head} and {last}"
+    return listed
+
+
 # A name Home Assistant or a person numbered to tell copies apart: "Porch
 # light 2", "Porch light (2)". The number is the only difference.
 _NUMBERED_RE = re.compile(r"^(.*?\S)\s*(?:\((\d{1,3})\)|(?<=\s)(\d{1,3}))$")
@@ -1998,6 +2009,89 @@ def grouped_labels(house: "House", entity_ids: Iterable[str]) -> list[str]:
             continue
         out.append(merged_names([house.label(e) for e in members])[0])
     return out
+
+
+# The article a word takes is read off how the word starts, because a
+# finding glues a registry word (a card type, an integration, a device
+# class) after a fixed "a" and printed "a entities card", "a ESPHome
+# action" (#1761). Letters, not a list of words: a vowel letter takes
+# "an"; an initialism (all capitals) takes the article of its first
+# letter's name ("an MQTT", "a USB"); a digit the article of its spoken
+# number ("an 8", "an 11", "an 18"). The few spellings whose sound
+# differs from their first letter are the shapes below, not a vocabulary.
+_AN_LETTER_NAMES = frozenset("AEFHILMNORSX")
+_YOO_RE = re.compile(r"^(?:u[bcfgklmprstv][aeiou]|uni(?![nm])|eu|ewe|"
+                     r"one\b|once\b)", re.I)
+_SILENT_H_RE = re.compile(r"^(?:hour|honest|honou?r|heir)", re.I)
+
+
+def article(phrase: str) -> str:
+    """"a" or "an" for the phrase that follows it."""
+    word = str(phrase or "").lstrip(" \"'\u201c\u2018(").split(" ")[0]
+    if not word:
+        return "a"
+    if word[0].isdigit():
+        digits = re.match(r"\d+", word).group(0)
+        return ("an" if digits[0] == "8" or digits in ("11", "18")
+                or (len(digits) in (5, 6) and digits[:2] in ("11", "18"))
+                else "a")
+    letters = re.sub(r"[^A-Za-z]", "", word)
+    if len(letters) > 1 and letters.isupper():
+        return "an" if letters[0] in _AN_LETTER_NAMES else "a"
+    if _SILENT_H_RE.match(word):
+        return "an"
+    if _YOO_RE.match(word):
+        return "a"
+    return "an" if word[0].lower() in "aeiou" else "a"
+
+
+def with_article(phrase: str) -> str:
+    """The phrase after the article it takes: "an entities card"."""
+    return f"{article(phrase)} {phrase}"
+
+
+# How many things a sentence names before it counts them instead. A step
+# that acts on fifteen lights read "pulse Hall, Porch, Desk and 12 more"
+# (#1761): three names and a remainder nobody can picture. Past this many
+# it is the count and where most of them are.
+NAMED_AT_MOST = 3
+
+
+def some_of(house: "House", entity_ids: Iterable[str],
+            limit: int = NAMED_AT_MOST) -> str:
+    """The things a sentence is about, short: every name up to ``limit``
+    ("Hall lamp, Porch light and Desk lamp"), else how many and of what
+    kind, and the room most of them are in, read off the registry ("15
+    lights, including the ones in the Kitchen"; "15 lights in the Kitchen"
+    when every one is there; "15 lights" when no room is known)."""
+    ids = list(dict.fromkeys(str(e) for e in entity_ids if e))
+    if not ids:
+        return ""
+    if len(ids) <= limit:
+        return _and_words(merged_names([house.label(e) for e in ids]))
+    counted = _kind_of(ids, len(ids))
+    rooms: dict[str, int] = {}
+    for eid in ids:
+        room = house.area_of(eid)
+        if room:
+            rooms[room] = rooms.get(room, 0) + 1
+    if not rooms:
+        return counted
+    room, many = max(rooms.items(), key=lambda kv: (kv[1], kv[0]))
+    if many == len(ids):
+        return f"{counted} in the {room}"
+    if len(rooms) == 1 or many * 2 >= len(ids) or many > 1:
+        return f"{counted}, including the ones in the {room}"
+    return counted
+
+
+def in_the_room(house: "House", room: str, *names: str) -> str:
+    """" in the Kitchen", or "" when there is no room or one of the names
+    the sentence already uses says it ("Kitchen dehumidifier" in the
+    Kitchen), so a room is never said twice in one clause."""
+    if not room or any(_names_room(str(n or ""), room) for n in names):
+        return ""
+    return f" in the {room}"
 
 
 def entity_list(house: "House", entity_ids: Iterable[str],

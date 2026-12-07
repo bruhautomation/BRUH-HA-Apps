@@ -339,6 +339,11 @@ def situation(case: dict) -> str:
         # A tidy-up a person said needs their own hands is theirs.
         if base == "tidy" and not case.get("fixable"):
             base = "hands"
+        # An offline device the check found nothing uses carries its
+        # removal as the row's change (`checks.devices.offline_words`,
+        # #1758): the press drafts it, and Apply is still the consent.
+        if base == "unplugged" and case.get("fixable"):
+            base = "generic"
     elif check.startswith(AUTOMATION_PREFIX):
         base = "automation"
     else:

@@ -16,9 +16,9 @@ from ._registry_facts import (FEATURE_PLATFORMS,
                               entry_not_loaded as _entry_not_loaded,
                               is_node_status)
 from ._util import (MEASURED_UNAVAILABLE_DAYS, SOFTWARE_DOMAINS, House,
-                    after_restart, age_days, counted_names, domain_of, evidence_for,
+                    after_restart, and_list, age_days, counted_names, domain_of, evidence_for,
                     explained_range, join_names, num, parse_ts,
-                    spell_integration, when)
+                    spell_integration, when, with_article)
 
 UNAVAILABLE_DAYS = 1.0
 BATTERY_LOW_PCT = 15
@@ -808,38 +808,190 @@ def unavailable(snap: dict, now: float) -> list[dict]:
                 "entity_id": first,
             })
             continue
+        since = _since(house, history, first)
+        words = offline_words(snap, house, name,
+                              house._device_entities(dev_id) or
+                              [r[0] for r in rows], since, dev)
         out.append({
             "text": f"{name} has been unavailable for more than a day",
-            "detail": f"Since {when(_since(house, history, first))}"
+            "detail": f"Since {when(since)}"
                       + (f"; {len(rows)} of its entities are affected"
                          if len(rows) > 1 else "")
                       + "."
                       + house.placed(first, name)
-                      + _restart_note(snap, {"last_changed": _since(house, history, first)}),
-            "fix": "Check its power and its connection (batteries, Wi-Fi, "
-                   "the hub it pairs through), then reload what it reports "
-                   "through in Settings > Devices & services.",
+                      + _restart_note(snap, {"last_changed": since}),
+            **words,
+            "shown_detail": (words["shown_detail"]
+                             + house.placed(first, name)
+                             + _restart_note(snap, {"last_changed": since})),
             "severity": "serious",
-            "fixable": False,
             "entity_id": first,
         })
     for eid, age in loose:
         if not house.should_report(eid, "dev.unavailable"):
             continue
+        since = _since(house, history, eid)
+        words = offline_words(snap, house, house.label(eid), [eid], since)
         out.append({
             "text": f"{house.name(eid)} has been unavailable for more than "
                     "a day",
-            "detail": f"Since {when(_since(house, history, eid))}."
+            "detail": f"Since {when(since)}."
                       + house.placed(eid)
-                      + _restart_note(snap, {"last_changed": _since(house, history, eid)}),
-            "fix": ("Check whatever provides it, then reload that in "
-                    "Settings > Devices & services."),
+                      + _restart_note(snap, {"last_changed": since}),
+            **words,
+            "shown_detail": (words["shown_detail"] + house.placed(eid)
+                             + _restart_note(snap, {"last_changed": since})),
             "severity": "serious",
-            "fixable": False,
             "entity_id": eid,
         })
     out.extend(_derived_rows(snap, house, derived, now))
     return out
+
+
+# What can use a device, and where the snapshot holds it. A device is
+# "used" when one of these names one of its entities, the device itself, or
+# the room it is in (an action aimed at a whole room reaches it). Said only
+# when every one of them was read whole: an automation written in a YAML
+# package, a script or scene outside the UI's files, is a state with no
+# config here, and "nothing uses it" would then be a guess (#1758).
+USE_KEYS = ("automations", "scripts", "scenes", "dashboards")
+
+
+def _read_whole(house: House) -> bool:
+    """Whether the snapshot holds the config of every automation, script
+    and scene the house has, and its dashboards were listed."""
+    snap = house.snap
+    available = snap.get("available")
+    for key in USE_KEYS:
+        if key not in snap:
+            return False
+        if isinstance(available, dict) and available.get(key) is False:
+            return False
+    if snap.get("dashboards_unread") != []:
+        return False
+    autos = {str(c.get("id")) for c in snap.get("automations") or ()
+             if isinstance(c, dict) and c.get("id") is not None}
+    scripts = snap.get("scripts") if isinstance(snap.get("scripts"), dict) \
+        else {}
+    scenes = {str(c.get("id")) for c in snap.get("scenes") or ()
+              if isinstance(c, dict) and c.get("id") is not None}
+    for eid, st in house.states.items():
+        domain = domain_of(eid)
+        own = str(((st or {}).get("attributes") or {}).get("id") or "")
+        if domain == "automation" and own not in autos:
+            return False
+        if domain == "script" and eid.partition(".")[2] not in scripts:
+            return False
+        if domain == "scene" and own not in scenes:
+            return False
+    return True
+
+
+def _names_any(config, ids: set[str], refs: set[str], device_id: str,
+               area_id: str) -> bool:
+    if ids & refs:
+        return True
+    from ._util import walk  # noqa: PLC0415 — a leaf helper
+    for node in walk(config):
+        if not isinstance(node, dict):
+            continue
+        for key, want in (("device_id", device_id), ("area_id", area_id)):
+            if not want:
+                continue
+            val = node.get(key)
+            vals = val if isinstance(val, list) else [val]
+            if want in [str(v) for v in vals if v]:
+                return True
+    return False
+
+
+def users_of(house: House, ids: list[str], device: dict | None = None
+             ) -> tuple[list[str], bool]:
+    """(what in the house uses these entities and their device, by the name
+    a person finds it under — "the “Night lights” automation", "the Hall
+    group", "the Home dashboard" — and whether that list is everything:
+    False when some automation, script, scene or dashboard was not read,
+    `_read_whole`). Read off the configs the snapshot holds, never off a
+    name."""
+    from . import automations as autos  # noqa: PLC0415 — it imports this module
+    from .dashboards import _dashboard_refs  # noqa: PLC0415
+    wanted = set(ids)
+    device_id = str((device or {}).get("id") or "")
+    area_id = str((device or {}).get("area_id") or "")
+    out: list[str] = []
+    for kind, items in (("automation", autos._automations(house)),
+                        ("script", autos._scripts(house)),
+                        ("scene", autos._scenes(house))):
+        for item in items:
+            config = item["config"]
+            if _names_any(config, wanted, house.entity_refs(config),
+                          device_id, area_id if kind != "scene" else ""):
+                shown = house.name(item["entity_id"]) if item["entity_id"] \
+                    else ""
+                name = (shown if shown and shown != item["entity_id"]
+                        else item["alias"])
+                out.append(f"the “{name}” {kind}")
+    for eid, st in house.states.items():
+        members = ((st or {}).get("attributes") or {}).get("entity_id")
+        if isinstance(members, list) and wanted & {str(m) for m in members} \
+                and eid not in wanted:
+            out.append(f"the {house.label(eid)} group")
+    for dash in house.snap.get("dashboards") or ():
+        if not isinstance(dash, dict) or not isinstance(dash.get("config"),
+                                                        dict):
+            continue
+        if wanted & _dashboard_refs(house, dash["config"]):
+            title = str(dash.get("title") or dash.get("url_path")
+                        or "Overview")
+            out.append(f"the {title}" if title.casefold().endswith(
+                "dashboard") else f"the {title} dashboard")
+    return list(dict.fromkeys(out)), _read_whole(house)
+
+
+def offline_words(snap: dict, house: House, name: str, ids: list[str],
+                  since, device: dict | None = None) -> dict:
+    """What an offline-device card says, from what was measured (#1758):
+    when it was last heard from, and what uses it or that nothing does. No
+    cause it did not check (a flat battery) and no consequence it did not
+    read (its buttons doing nothing). ``{"shown_detail", "headline"?,
+    "fix", "fixable", "fix_label"?}``; the headline, and the one-press
+    removal, only for a device nothing uses — still a plan that changes
+    nothing until Apply."""
+    # Right after a restart the stamp is the restart's, not the last time
+    # the device spoke (`_restart_note` says so beside it).
+    restarted = after_restart(snap, since) is not None
+    heard = (f"It has read unavailable since {when(since)}."
+             if restarted else
+             f"It was last heard from {when(since)}, and has read "
+             "unavailable ever since.")
+    users, whole = users_of(house, ids, device)
+    platform = ""
+    for eid in ids:
+        platform = str((house.registry.get(eid) or {}).get("platform") or "")
+        if platform:
+            break
+    through = (f" (it reports through {spell_integration(platform)})"
+               if platform else "")
+    back = (f"Bring {name} back{through}, or remove it from Home Assistant "
+            "if it is gone for good.")
+    if users:
+        verb = "uses" if len(users) == 1 else "use"
+        listed = and_list(users, limit=4, budget=200)
+        return {"shown_detail": (f"{heard} {listed[:1].upper()}{listed[1:]} "
+                                 f"{verb} it."),
+                "fix": back, "fixable": False}
+    if not whole:
+        return {"shown_detail": heard, "fix": back, "fixable": False}
+    return {
+        "headline": f"Nothing uses {name}; remove it?",
+        "shown_detail": (f"{heard} No automation, script, scene, group or "
+                         "dashboard names it."),
+        "fix": (f"Remove {name} from Home Assistant: nothing names it, so "
+                "nothing else changes. If it is only switched off for now, "
+                "leave it and dismiss this."),
+        "fixable": True,
+        "fix_label": "Remove it",
+    }
 
 
 def _since(house: House, history: dict, eid: str):
@@ -884,7 +1036,7 @@ def _derived_rows(snap: dict, house: House, derived: list, now: float) -> list:
                              "text": ""})
                 continue
             if missing:
-                fix = (f"It is a {kind} that names "
+                fix = (f"It is {with_article(kind)} that names "
                        f"{join_names([house.label(m) for m in missing])}, "
                        "which no longer exist"
                        f"{'s' if len(missing) == 1 else ''} — edit the "
@@ -899,7 +1051,7 @@ def _derived_rows(snap: dict, house: House, derived: list, now: float) -> list:
                     # Every member is one the household settled: nothing
                     # left to name, so no row.
                     continue
-                fix = (f"It is a {kind}"
+                fix = (f"It is {with_article(kind)}"
                        + (f" of {join_names([house.label(m) for m in named])}"
                           if named else "")
                        + "; a group "
@@ -913,7 +1065,7 @@ def _derived_rows(snap: dict, house: House, derived: list, now: float) -> list:
                                        "it reads, and that is reported by name",
                              "text": ""})
                 continue
-            fix = (f"It is a {kind}, so it reads unavailable when what it is "
+            fix = (f"It is {with_article(kind)}, so it reads unavailable when what it is "
                    "built from does — check the entities it reads, or its "
                    "configuration.")
         if not house.should_report(eid, "dev.unavailable"):
@@ -1180,15 +1332,11 @@ def battery_low(snap: dict, now: float) -> list[dict]:
                           f"it still shows {st.get('state')}%, which is the "
                           "last thing it said, not what it is now."
                           + house.placed(eid, who),
-                "fix": "Replace its battery, or wake it with its button; a "
-                       "dead battery is the usual reason a device goes "
-                       "quiet.",
+                "fix": "Replace its battery, or wake it with its button.",
                 "severity": "warning",
                 "fixable": False,
                 "entity_id": eid,
-                **_battery_todo(who, "Or wake it with its button: a dead "
-                                     "battery is the usual reason a device "
-                                     "goes quiet."),
+                **_battery_todo(who, "Or wake it with its button."),
             })
     out.extend(_flag_rows(house, flagged, dead_devices))
     return out
@@ -1409,12 +1557,19 @@ def recently_impossible(baseline: dict | None, now: float,
     return seen
 
 
-def _range_said(key: tuple, bounds: tuple[float, float]) -> str:
+def _range_said(key: tuple, bounds: tuple[float, float],
+                shown: bool = False) -> str:
+    """What a sensor of this kind can read. ``shown`` is the card's wording,
+    with the article the class takes ("an illuminance sensor") and no gap
+    for a sensor of no class; without it, the words `detail` has always
+    held, which stay so an answered row does not wake (#1761)."""
     lo, hi = bounds
+    kind = (f"{key[0]} sensor" if key[0] else "sensor")
+    who = with_article(kind) if shown else f"a {key[0]} sensor"
     if hi == float("inf"):
-        return (f"a {key[0]} sensor cannot read below "
+        return (f"{who} cannot read below "
                 f"{numfmt.quantity(lo, key[1])}")
-    return (f"a {key[0]} sensor cannot read outside {numfmt.number(lo)}–"
+    return (f"{who} cannot read outside {numfmt.number(lo)}–"
             f"{numfmt.quantity(hi, key[1])}")
 
 
@@ -1474,9 +1629,13 @@ def implausible(snap: dict, now: float) -> list[dict]:
                       f"{_range_said(key, bounds)}.")
         if not house.should_report(eid, "dev.implausible"):
             continue
+        said = (detail.replace(_range_said(key, bounds),
+                               _range_said(key, bounds, shown=True))
+                + _outside_said(house, attrs) + house.placed(eid))
         out.append({
             "text": f"{house.name(eid)} is reporting an impossible value",
             "detail": detail + _outside_said(house, attrs) + house.placed(eid),
+            "shown_detail": said,
             "fix": IMPLAUSIBLE_FIX,
             "severity": "warning",
             "fixable": False,

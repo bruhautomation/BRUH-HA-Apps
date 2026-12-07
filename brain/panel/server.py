@@ -32109,17 +32109,68 @@ def _chat_title_from(text: str) -> str:
     return conversations.clip_title(" ".join(words))
 
 
+# A listed conversation nobody named is titled by the same run (#1738):
+# one a tool started with its own long instruction (a design job), whose
+# list row was the instruction's first words. At most this many are started
+# per listing, each once per run of the add-on, so a long list of old ones
+# is named a few at a time as the list is opened.
+CHAT_TITLE_BACKFILL = 3
+
+
+def _title_listed(rows: list[dict]) -> None:
+    """Start naming the listed conversations `conversations.titled` says
+    still need a title. Drops the mark from every row."""
+    started = 0
+    for row in rows:
+        if not row.pop("needs_title", False):
+            continue
+        sid = str(row.get("id") or "")
+        if not sid or sid in _CHAT_TITLED or started >= CHAT_TITLE_BACKFILL:
+            continue
+        _CHAT_TITLED.add(sid)
+        started += 1
+        try:
+            asyncio.get_running_loop().create_task(_title_listed_one(sid))
+        except RuntimeError:
+            return
+
+
+async def _title_listed_one(sid: str) -> None:
+    try:
+        asked, said = await asyncio.to_thread(
+            conversations.opening_exchange, chat_session.WORK_DIR, sid)
+    except Exception as exc:  # noqa: BLE001 — the excerpt stays the title
+        log.info("could not read a chat to title it: %s", exc)
+        return
+    if asked.strip():
+        await _title_chat(sid, asked, said)
+
+
+def _opening_for_title(text: str) -> str:
+    """The first message as the titler reads it: whole when it fits, else
+    its start and its end. A tool's opening is its own instruction first
+    and the person's words last, and a head alone named the instruction."""
+    text = str(text or "").strip()
+    if len(text) <= CHAT_TITLE_CHARS:
+        return text
+    half = CHAT_TITLE_CHARS // 2
+    return (textclip.clip(text, half) + "\n[…]\n"
+            + text[-half:].lstrip())
+
+
 async def _title_chat(sid: str, asked: str, said: str) -> None:
-    """Name one conversation. Never raises."""
+    """Name one conversation. Never raises. ``said`` may be empty (a run
+    that answered with data only)."""
     try:
         if run_sources.lookup([sid]).get(sid) or run_sources.titles([sid]).get(sid):
             return
         if conversations.known_title(asked, "you") is not None:
             return
         prompt = ("The first message of a conversation:\n"
-                  + textclip.clip(asked.strip(), CHAT_TITLE_CHARS)
-                  + "\n\nThe first reply:\n"
-                  + textclip.clip(said.strip(), CHAT_TITLE_CHARS)
+                  + _opening_for_title(asked)
+                  + ("\n\nThe first reply:\n"
+                     + textclip.clip(said.strip(), CHAT_TITLE_CHARS)
+                     if said.strip() else "")
                   + "\n\nThe title:")
         result = await _claude(
             engine.run_claude, prompt, CHAT_TITLE_SYSTEM, eff_model(),
@@ -32515,6 +32566,8 @@ async def h_chat_conversations(request: web.Request) -> web.Response:
         ]
         rows.sort(key=lambda r: r["modified"], reverse=True)
     rows = rows[:30]
+    # The ones nobody named are named now, a few a listing (#1738).
+    _title_listed(rows)
     # Which of these the panel is holding a process for, joined here and
     # once: the listing is Claude Code's store and the marks are ours, and
     # two surfaces each doing their own join is two chances to disagree
