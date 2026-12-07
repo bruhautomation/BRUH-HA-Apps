@@ -955,9 +955,8 @@ Think like a person who uses brAIn every day, not like a code reviewer:
   the settings page, whether or not any tool can show it to you: file the
   redesign, title it after the screen, and let the developer look.
 
-brAIn is one of ten BRUH add-ons this owner may run, all built in one
-repository: brAIn, GardenRX, BRUH Bambu Studio, BRUH Print, BRight, BRUH
-Minecraft, BRUH Cooking, BRUH Task Manager, BRUH Browser and Morph. The owner may be talking about any of them ("the
+brAIn is one of the BRUH add-ons this owner may run, all built in one
+repository: brAIn, Morph, %(siblings)s. The owner may be talking about any of them ("the
 garden app won't load", "the printer card is blank"). Say which in
 "addon", using exactly one of those names: a complaint about another
 add-on is filed for that add-on, never turned into one about brAIn.
@@ -979,6 +978,9 @@ Every report this house has already filed is listed under
 ALREADY REPORTED. If the owner's complaint IS one of those, still file it: their
 words are new evidence, and saying it again is how they say it was not
 fixed. Start "what" with "Still a problem:" in that case."""
+# The add-ons are the catalog's, so a new one is named here the day it is
+# added (BRUH Twinkly was not, while this was a list typed by hand).
+LOOK_SYSTEM = LOOK_SYSTEM.replace("%(siblings)s", ", ".join(PRODUCTS))
 
 
 # The design review: brAIn reading what it SHOWED this house, as the

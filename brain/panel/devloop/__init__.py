@@ -142,13 +142,15 @@ STREAMS: dict[str, dict] = {
         "label": "Morph: problems the Morph dashboard found in its own code",
         "cost": "free", "clears": True, "rolling": False,
         "default_on": True, "default_hours": 1},
-    # The other BRUH add-ons — GardenRX, BRUH Bambu Studio, BRUH Print,
-    # BRight, BRUH Minecraft, BRUH Cooking, BRUH Task Manager, BRUH Browser — watched from outside: each one's
+    # The other BRUH add-ons — every one in `siblings.CATALOG` — watched
+    # from outside: each one's
     # Supervisor state, the errors in its log, what Home Assistant logged
     # about its integration, and anything it published about itself
     # (`devloop/siblings.py`). Needs nothing from the add-on it watches.
     "siblings": {
-        "label": "Other BRUH add-ons: errors in GardenRX, Bambu Studio, Print, BRight, Minecraft, Cooking, Task Manager and Browser",
+        "label": "Other BRUH add-ons: errors in " + ", ".join(
+            [s["name"].removeprefix("BRUH ") for s in CATALOG][:-1])
+            + " and " + CATALOG[-1]["name"].removeprefix("BRUH "),
         "cost": "free", "clears": True, "rolling": False,
         "default_on": True, "default_hours": 1},
     # brAIn using what it can reach the way a person does: its own panels,

@@ -327,8 +327,8 @@ reverts exactly it.
     local bruh_section="
 ## The other BRUH add-ons
 
-GardenRX, BRUH Bambu Studio, BRUH Print, BRight, BRUH Minecraft and BRUH
-Cooking are built in the same repository as brAIn. When one is broken, look first: the
+The other BRUH add-ons (\`bruh_addon_status\` lists every one) are built in
+the same repository as brAIn. When one is broken, look first: the
 \`bruh_addon_status\` MCP tool (or \`ha addon logs <slug>\`) gives its state,
 version and the errors in its log. Fix what is fixable here — restart it,
 correct its options or the house's own config. **Never patch its code inside
