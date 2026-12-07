@@ -1,5 +1,18 @@
 # Changelog
 
+## 0.2.14
+
+### Added
+
+- A Preset select for each appliance lists the built-in presets that fit it and your saved ones; picking one (salmon, steak, cookies) sets the next cook's temperature, time and, on the oven, its mode, without starting a cook, and is refused while a cook is running (1737).
+
+### Changed
+
+- The Problem sensor turns on once an appliance has been offline for ten minutes, and says why and what to try (1734).
+- The Error sensor reads none when the appliance has no device error; offline is said on Status and Problem only (1735).
+- While an appliance cannot be reached, its Status says which controls are unavailable and that they come back by themselves when it is back online (1733).
+- Cook time explains that 0 means no timer (hold the temperature until stopped), and the next-cook summary names the controls that set it (1736).
+
 ## 0.2.13
 
 ### Changed
