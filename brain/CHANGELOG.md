@@ -2,6 +2,13 @@
 
 All notable changes to **brAIn**, newest first. This project adheres to [Semantic Versioning](https://semver.org).
 
+## 5.5.78
+
+### Fixed
+
+- A habit of turning something on by hand after a routine again gets its own timed suggestion when brAIn cannot offer it as a step in that routine (the routine has no id, lives elsewhere than automations.yaml, would touch a protected device, already names it, or the step was declined); one offered as a step is never offered both ways (1782).
+- An offline device is no longer called unused when a helper made in Home Assistant reads it, the Energy dashboard counts it, or a device that reports through it is in use; the finding names what uses it, and when one of those sources cannot be read it does not claim nothing does (1783).
+
 ## 5.5.77
 
 ### Changed
