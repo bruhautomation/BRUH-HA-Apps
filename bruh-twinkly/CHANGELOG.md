@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.1.2
+
+### Fixed
+
+- Trying a look while the lights do not answer says it could not reach them, and the next tap starts a fresh preview; before, every later tap said "Trying" while nothing played (1780).
+- brAIn's picture of the Create tab shows the drawn preview: the page draws a preview for Home Assistant's internal add-on network too, one at a time and with the bulb count capped; every change is still only accepted from Home Assistant's own proxy (1780).
+
 ## 0.1.1
 
 ### Changed
