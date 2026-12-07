@@ -248,11 +248,106 @@ def _service_calls(config) -> set[str]:
     return calls
 
 
-def _closest_notify(target: str, services: set[str]) -> str:
-    if not target.startswith("notify."):
+# What makes one live action the closest to a missing one (#1757): the
+# ratio of the action names' own words, and a lead over the next closest, so
+# two near-equal candidates name neither (the dashboards' `replacement`
+# rule, with a lower floor because an action's name is a verb or two).
+ACTION_RATIO = 0.6
+ACTION_MARGIN = 0.05
+ACTION_ID_RATIO = 0.85
+
+
+def closest_action(service: str, services, domains=None) -> str:
+    """The one action Home Assistant has now that most likely stands in for
+    ``service``, or "" when none is close (#1757). Read off the live action
+    list only, in order: a mobile-app notify action when the house has
+    exactly one (a phone replaced), else the closest action of the same
+    integration (or of ``domains``, the integrations of the step's own
+    targets, for an action sent to another integration's device), else,
+    when that integration has no actions at all, the clearly closest
+    action id in the house (a misspelt integration). Never ``service``
+    itself."""
+    import difflib  # noqa: PLC0415 — only a missing action needs it
+
+    service = str(service or "").strip().lower()
+    domain, _, verb = service.partition(".")
+    live = sorted(str(x).lower() for x in services or () if "." in str(x))
+    live = [x for x in live if x != service]
+    if domain == "notify" and verb.startswith("mobile_app_"):
+        phones = [x for x in live if x.startswith("notify.mobile_app_")]
+        if len(phones) == 1:
+            return phones[0]
+
+    def best(target: str, pool: list[str], floor: float, key) -> str:
+        scored = sorted(((difflib.SequenceMatcher(None, target, key(c))
+                          .ratio(), c) for c in pool), reverse=True)
+        if not scored or scored[0][0] < floor:
+            return ""
+        if len(scored) > 1 and scored[0][0] - scored[1][0] < ACTION_MARGIN:
+            return ""
+        return scored[0][1]
+
+    homes = [d for d in (domains or [domain]) if d]
+    pool = [x for x in live if x.partition(".")[0] in homes]
+    if pool:
+        return best(verb, pool, ACTION_RATIO, lambda c: c.partition(".")[2])
+    if domains:
         return ""
-    candidates = sorted(s for s in services if s.startswith("notify.mobile_app_"))
-    return candidates[0] if len(candidates) == 1 else ""
+    return best(service, live, ACTION_ID_RATIO, lambda c: c)
+
+
+def _steps_calling(config: dict, service: str) -> list[tuple[int, bool, dict]]:
+    """Every step of an automation's or script's actions that calls
+    ``service``: ``(top-level step index, is that step itself, the step)``,
+    so a card can name the step a person counts to."""
+    steps = config.get("actions", config.get("action",
+                                             config.get("sequence")))
+    steps = [steps] if isinstance(steps, dict) else steps
+    if not isinstance(steps, list):
+        return []
+    out = []
+    for i, step in enumerate(steps):
+        for node in walk(step):
+            if isinstance(node, dict) and str(
+                    node.get("action") or node.get("service") or ""
+            ).strip().lower() == service:
+                out.append((i, node is step, node))
+    return out
+
+
+def missing_action_words(house: House, config: dict, service: str,
+                         services) -> dict:
+    """What a card says about one action Home Assistant does not have
+    (#1757): ``{"step", "said", "replacement"}``. The step is named the way
+    a person finds it in the editor ("step 3, which would turn on the
+    porch light"), the action exactly as written, and one replacement off
+    the live action list, or plainly that nothing is close."""
+    calls = _steps_calling(config or {}, service)
+    doing = ""
+    if len(calls) == 1:
+        i, itself, node = calls[0]
+        doing = _doing(house, node)
+        step = (f"step {i + 1}" if itself else f"a step inside step {i + 1}")
+    elif calls:
+        step = "steps " + join_names([str(i + 1) for i, _, _ in calls])
+    else:
+        step = "a step"
+    domain = service.partition(".")[0]
+    replacement = closest_action(service, services)
+    said = (f"{step[:1].upper()}{step[1:]}"
+            + (f", which would {doing}," if doing else "")
+            + f" {'call' if len(calls) > 1 else 'calls'} {service}, which "
+            "Home Assistant does not have.")
+    if replacement:
+        said += f" The closest action it has is {replacement}."
+    elif any(str(x).lower().startswith(domain + ".") for x in services or ()):
+        said += (f" None of the {spell_integration(domain)} actions it has "
+                 "is close to it.")
+    else:
+        said += (f" It has no {spell_integration(domain)} actions at all, so "
+                 "that integration is not set up, and no other action is "
+                 "close to it.")
+    return {"step": step, "said": said, "replacement": replacement}
 
 
 def _top_step_calling(config: dict, missing: list[str]) -> str:
@@ -266,6 +361,22 @@ def _top_step_calling(config: dict, missing: list[str]) -> str:
             and str(st.get("action") or st.get("service") or "").strip()
             .lower() in missing]
     return f"action/{hits[0]}" if len(hits) == 1 else ""
+
+
+def _dead_service_fix(words: list[dict]) -> str:
+    """The step for missing actions: change each to the one replacement
+    found, or say there is none to change it to, never a screen to look it
+    up on (#1757)."""
+    parts = []
+    for w in words:
+        if w["replacement"]:
+            parts.append(f"Change {w['step']} to call {w['replacement']} "
+                         "instead.")
+        else:
+            parts.append(f"Nothing Home Assistant has now is close to what "
+                         f"{w['step']} calls: remove it, or ask brAIn in the "
+                         "chat what it should do now.")
+    return " ".join(parts)
 
 
 def dead_service(snap: dict, now: float) -> list[dict]:
@@ -283,7 +394,9 @@ def dead_service(snap: dict, now: float) -> list[dict]:
                 continue
             if not house.should_report(item["entity_id"], "auto.dead_service"):
                 continue
-            hint = _closest_notify(missing[0], services)
+            words = [missing_action_words(house, item["config"], m, services)
+                     for m in missing]
+            hint = words[0]["replacement"] if len(missing) == 1 else ""
             said = {"kind": kind, "alias": item.get("alias") or "",
                     "key": (f"automation.{item['config'].get('id')}"
                             if kind == "Automation" else f"script.{item['id']}")}
@@ -296,17 +409,20 @@ def dead_service(snap: dict, now: float) -> list[dict]:
                 "headline": f"{what} uses an action Home Assistant no longer has",
                 "detail": "Not registered: " + join_names(missing) + ". "
                           "The action fails every time it runs.",
-                "shown_detail": ("That step fails every time it runs, and "
+                # Each missing action by name, the step that calls it and
+                # the closest one Home Assistant has, or that none is close
+                # (#1757). `detail` stays as it was: a changed detail wakes
+                # a row the household answered "Don't remind me".
+                "shown_detail": (" ".join(w["said"] for w in words)
+                                 + " That step fails every time it runs, and "
                                  "anything after it in the same list does "
                                  "not happen."),
-                "fix": (f"Change it to {hint} — the only mobile notify "
-                        "service registered now." if hint else
-                        "Change the action to a service that exists "
-                        "(Developer tools → Actions lists them)."),
+                "fix": _dead_service_fix(words),
                 "severity": "serious",
-                # Fixable only where brAIn knows the change: a notify
-                # service with one obvious successor, or one top-level step
-                # it can remove (#1686). Otherwise a person picks the action.
+                # Fixable only where brAIn knows the change: one missing
+                # action with one action that stands in for it, or one
+                # top-level step it can remove (#1686). Otherwise a person
+                # picks the action.
                 "fixable": bool(hint),
                 "entity_id": item["entity_id"],
                 "technical": [f"Not registered: {', '.join(missing)}"[:180]],
@@ -327,12 +443,17 @@ def dead_service(snap: dict, now: float) -> list[dict]:
                 row["fix_label"] = "Remove the step"
                 row["fix"] = (f"Remove the step that would {doing}: Home "
                               "Assistant no longer has that action, so the "
-                              "step fails every time. Or change it to an "
-                              "action that exists.")
+                              "step fails every time. "
+                              + (f"Or change it to call {hint} instead, the "
+                                 "closest action Home Assistant has."
+                                 if hint else
+                                 "Nothing Home Assistant has now is close "
+                                 "to it, so there is no action to change it "
+                                 "to."))
                 row["fixable"] = True
-                row["shown_detail"] = (f"The step that would {doing} fails "
-                                       "every time it runs, so the steps "
-                                       "after it do not happen.")
+                row["shown_detail"] = (" ".join(w["said"] for w in words)
+                                       + " It fails every time it runs, so "
+                                       "the steps after it do not happen.")
             out.append(row)
     return out
 
@@ -799,6 +920,119 @@ def _explained_by_owner(house: House, item: dict, last: dict) -> bool:
     return True
 
 
+# The checks whose answer is about a device being unavailable: a reason
+# given on one of them ("the bulb is unpowered on purpose, its plug stays on
+# so the mesh keeps routing") explains a run that failed at that device.
+DOWN_EXPLAINED_BY = frozenset({"auto.trace_error", "dev.unavailable",
+                               "dev.zha_unseen", "net.connectivity",
+                               "net.zigbee_silent"})
+
+
+def _down_targets(house: House, item: dict, last: dict,
+                  stopped: dict) -> list[str]:
+    """The targets the failed step named that were unavailable when the
+    run ended and still are (#1754): the live state is unavailable or
+    unknown and has been since before the run. Read from structure only,
+    never from the error's words. The one target the error names
+    (`stopped_words`) must be one of them; with none named, any named
+    target down counts. A templated target is never read, and a media
+    player is `player_words`' to say."""
+    node = _walk_step(_config_for(house, item), last.get("last_step"))
+    if not isinstance(node, dict):
+        return []
+    end = _trace_end_ts(last)
+    down = []
+    for eid in _target_ids(node)[0]:
+        st = house.states.get(eid)
+        if not isinstance(st, dict) or domain_of(eid) == "media_player":
+            continue
+        if str(st.get("state") or "") not in _NO_ANSWER:
+            continue
+        since = parse_ts(st.get("last_changed"))
+        if since is None or since > end + LATER_RUN_SLACK_S:
+            continue
+        down.append(eid)
+    named = (stopped or {}).get("entity")
+    if named and named not in down:
+        return []
+    return [named] if named else down
+
+
+def _zigbee_router(house: House, eid: str) -> bool:
+    """Whether the registries say this entity's device is a plugged-in
+    Zigbee device other Zigbee devices route through: ZHA's own
+    `power_source`/`device_type` for the device (`network._zha_mains`).
+    False wherever ZHA was not read or does not list it."""
+    from .network import _zha_mains  # noqa: PLC0415 — the one reader
+    dev = house.device_of(eid)
+    dev_id = str((dev or {}).get("id") or "")
+    if not dev_id:
+        return False
+    for zha in house.snap.get("zha_devices") or ():
+        if (isinstance(zha, dict) and str(zha.get("device_reg_id") or "")
+                == dev_id):
+            return _zha_mains(zha)
+    return False
+
+
+def _down_explained(house: House, item: dict, down: list[str],
+                    now: float) -> bool:
+    """True, with its trail line, when the household explained every
+    unavailable target: a correction rule or a Wrong with a reason under
+    one of the unavailability checks (`DOWN_EXPLAINED_BY`) on it or its
+    device (`House.owner_explained`, which never covers a lock, an alarm,
+    a smoke, leak or gas device or a protected entity). A deliberate
+    set-up, said once, is not asked about again as a failing automation."""
+    said = []
+    for eid in down:
+        why = house.owner_explained(eid, DOWN_EXPLAINED_BY, now)
+        if not why:
+            return False
+        said.append(house.label(eid))
+    house.gave_up("auto.trace_error", [{"entity_id": item["entity_id"]}],
+                  f"it failed at {join_names(said, limit=3)}, which was "
+                  "unavailable, and you explained why it is",
+                  kind="explained")
+    return True
+
+
+def _down_words(house: House, item: dict, down: list[str], step: str,
+                tally: str) -> dict:
+    """The row's words when the step failed because what it called was
+    not answering (#1754): a question about the device and its network,
+    not "the automation is failing"."""
+    names = join_names([house.label(e) for e in down], limit=3)
+    plural = len(down) > 1
+    since = [parse_ts((house.states.get(e) or {}).get("last_changed"))
+             for e in down]
+    since = [t for t in since if t is not None]
+    routers = [e for e in down if _zigbee_router(house, e)]
+    said = (f"It stopped {step}" if step else "It stopped partway") + (
+        f": {names} {'were' if plural else 'was'} unavailable"
+        + (f" (since {when(min(since))})" if since else "")
+        + ", so Home Assistant could not send the step. The automation's "
+        "own steps are not the problem.")
+    if routers:
+        said += (f" {join_names([house.label(e) for e in routers], limit=3)} "
+                 f"{'are plugged-in Zigbee devices' if len(routers) > 1 else 'is a plugged-in Zigbee device'}"
+                 " that other Zigbee devices can route through, so "
+                 "while it is unavailable the devices around it may be "
+                 "harder to reach too.")
+    return {
+        "headline": (f"{names} {'were' if plural else 'was'} not answering "
+                     f"when {purpose(house, item)} ran"),
+        "shown_detail": said + tally,
+        "fix": (f"Is {names} meant to be without power or off the network "
+                "at times? If so, dismiss this and say so: brAIn then "
+                f"leaves {purpose(house, item)} failing at "
+                f"{'them' if plural else 'it'} alone. If not, check "
+                f"{'their' if plural else 'its'} power and "
+                f"{'their' if plural else 'its'} connection; the "
+                "automation works again by itself once "
+                f"{'they answer' if plural else 'it answers'}."),
+    }
+
+
 def _failed_player(house: House, item: dict, path: str, stopped: dict) -> dict:
     """``stopped``, or the one media player the failed step targets when the
     error names nobody ("command to the player failed")."""
@@ -913,10 +1147,16 @@ def _step_change(house: House, item: dict, path: str, stopped: dict,
             and service not in services:
         edit = {"id": ident, "path": path, "do": "remove",
                 "service": service, "targets": _target_ids(node)[0]}
+        # The action by name, and the one Home Assistant has that stands in
+        # for it, or that none does (#1757).
+        words = missing_action_words(house, _config_for(house, item) or {},
+                                     service, services)
         return {"edit": edit, "label": "Remove the step",
-                "said": (f"Remove the step that would {doing}: Home "
-                         "Assistant no longer has that action, so the step "
-                         "fails every time and the rest never runs.")}
+                "said": (words["said"] + f" Remove the step that would "
+                         f"{doing}, because it fails every time and the rest "
+                         "never runs"
+                         + (f", or change it to call {words['replacement']}."
+                            if words["replacement"] else "."))}
     strangers = _not_its_devices(house, node)
     if strangers:
         names = join_names([house.label(e) for e in strangers], limit=3)
@@ -1067,13 +1307,21 @@ def trace_error(snap: dict, now: float) -> list[dict]:
             continue
         if _failed_on_limit(house, item, last):
             continue
+        down = _down_targets(house, item, last, stopped_words(
+            house, item, last.get("last_step"), str(last.get("error") or "")))
+        if down and _down_explained(house, item, down, now):
+            continue
         failing.append({"item": item, "rows": rows, "last": last,
                         "failed": sum(1 for r in rows if _errored(r)),
-                        "cause": cause})
+                        "cause": cause, "down": down})
 
     groups: dict[str, list[dict]] = {}
     for f in failing:
         key = _error_key(f["last"].get("error"))
+        # A run that failed at a device that was not answering is a
+        # question about that device, asked on its own row (#1754).
+        if f["down"]:
+            key = ""
         groups.setdefault(key or f"\0{f['item']['entity_id']}", []).append(f)
 
     out = []
@@ -1115,13 +1363,14 @@ def trace_error(snap: dict, now: float) -> list[dict]:
             item, rows, last, failed = (f["item"], f["rows"], f["last"],
                                         f["failed"])
             # What a Wrong on it is about (`trace_cause`, #1664).
-            out.append({**_failed_row(house, item, rows, last, failed),
+            out.append({**_failed_row(house, item, rows, last, failed,
+                                      down=f["down"]),
                         "cause": f["cause"]})
     return out
 
 
 def _failed_row(house: House, item: dict, rows: list[dict], last: dict,
-                failed: int) -> dict:
+                failed: int, down: list[str] | None = None) -> dict:
     """One automation's failed-run row. Its `text` is the key it has always
     been filed under; what the household reads is `headline` (what the
     automation is for, and what it cannot reach) and `shown_detail` (one
@@ -1178,6 +1427,21 @@ def _failed_row(house: House, item: dict, rows: list[dict], last: dict,
         "touches": touches(house, item, _walk_step(_config_for(house, item),
                                                    path)),
     }
+    if down:
+        # What it called was not answering (#1754): the row asks about the
+        # device and its network, offers no edit to the automation, and is
+        # not serious. `text` stays the key.
+        row.update(_down_words(house, item, down, step, tally))
+        row["headline"] = row["headline"][:1].upper() + row["headline"][1:]
+        row["severity"] = "warning"
+        # Letting the later steps run past it is still a change worth
+        # offering for a device that is off on purpose; nothing else is.
+        if (change.get("edit") or {}).get("do") != "carry_on":
+            change = {}
+        if change:
+            row["fix"] += (" Or let the steps after it run even when it "
+                           "does not answer.")
+        row["fixable"] = bool(change)
     if change:
         row["step_edit"] = change["edit"]
         row["fix_label"] = change["label"]
@@ -3022,6 +3286,25 @@ def _wrong_change(house: House, item: dict, found: dict) -> dict:
                      "what it was for.")}
 
 
+def _own_action_said(house: House, snap: dict, found: dict, who: str) -> str:
+    """The action of the targets' own integration closest to the one the
+    step sends, off the live action list, or plainly that it has none close
+    (#1757): " To do it on <who>, call <action> instead (…)". "" when the
+    action list or the targets' integration could not be read."""
+    services = set(snap.get("services") or ())
+    homes = sorted({str((house.registry.get(e) or {}).get("platform") or "")
+                    for e in found.get("entities") or ()} - {""})
+    if not services or not homes:
+        return ""
+    names = join_names([spell_integration(h) for h in homes])
+    other = closest_action(found.get("service"), services, domains=homes)
+    if other:
+        return (f" To do it on {who}, call {other} instead: the {names} "
+                "action closest to it.")
+    return (f" {names} has no action close to {found.get('service')}, so "
+            "there is none to send instead.")
+
+
 def wrong_integration(snap: dict, now: float) -> list[dict]:
     """An automation that sends an integration's own action to something
     that integration does not control — a Z-Wave command to a lock that
@@ -3086,7 +3369,8 @@ def wrong_integration(snap: dict, now: float) -> list[dict]:
                              + (f"{join_names(through, limit=3)}, not {hub}"
                                 if through else f"{who} {verb} not on {hub}")
                              + ", so that step can never work."),
-            "fix": change["said"],
+            "fix": change["said"] + _own_action_said(house, snap, found,
+                                                     who),
             "fix_label": change["label"],
             "step_edit": change["edit"],
             "severity": "serious",

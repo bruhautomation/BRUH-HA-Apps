@@ -131,13 +131,20 @@ HOURS_PER_WEEK = 168
 # the stretch running now is the one `dev.frozen` is asking about, so it is
 # never counted, and a sensor that has only ever held one value is `flat`.
 HOLD_MIN_HOURS = 72
-# Two hourly rows further apart than this are not one stretch.
-HOLD_GAP_S = 2 * 3600.0
+# A gap in the hourly rows (the sensor unavailable for a while, an hour
+# dropped as impossible) with the SAME value on both sides is not a change:
+# the reading came back where it was. It used to end the stretch, so a
+# battery sensor that dropped off the mesh for a few hours every couple of
+# days never measured a hold at all, and `dev.frozen` called its usual
+# week on one value stuck (#1756). A gap with a different value after it
+# ends the stretch at the last row before it.
 
 
-def completed_holds(rows: list[dict]) -> int:
-    """How many times the reading held one value for `HOLD_MIN_HOURS` or
-    longer and then changed (above). Hourly statistics rows; never raises."""
+def hold_lengths(rows: list[dict]) -> list[float]:
+    """How long, in hours, each stretch on one value lasted before the
+    reading changed: the entity's own record of its change intervals over
+    the window. The stretch running at the end of the rows has not ended
+    and is never in it. Hourly statistics rows; never raises."""
     points = []
     for row in rows or []:
         if not isinstance(row, dict):
@@ -148,21 +155,23 @@ def completed_holds(rows: list[dict]) -> int:
                 and not isinstance(value, bool)):
             points.append((float(start), float(value)))
     points.sort()
-    held = 0
+    lengths: list[float] = []
     first = last = None
     current = None
     for start, value in points:
-        same = (current is not None and abs(value - current) < 1e-9
-                and last is not None and start - last <= HOLD_GAP_S)
-        if same:
+        if current is not None and abs(value - current) < 1e-9:
             last = start
             continue
-        if (current is not None and first is not None
-                and last - first >= HOLD_MIN_HOURS * 3600.0
-                and abs(value - current) >= 1e-9):
-            held += 1
+        if current is not None and first is not None:
+            lengths.append((last - first) / 3600.0 + 1.0)
         current, first, last = value, start, start
-    return held
+    return lengths
+
+
+def completed_holds(rows: list[dict]) -> int:
+    """How many times the reading held one value for `HOLD_MIN_HOURS` or
+    longer and then changed (above). Hourly statistics rows; never raises."""
+    return sum(1 for hours in hold_lengths(rows) if hours >= HOLD_MIN_HOURS)
 
 # --- the trend, which is a different question from the band -------------
 # A drift needs whole daily cycles under it: a fridge's hourly means rise
@@ -372,9 +381,14 @@ def build_buckets(rows: list[dict], tz: dt.tzinfo) -> dict:
     built = {"buckets": buckets, "overall": overall, "samples": len(every)}
     if step:
         built["step"] = step
-    holds = completed_holds(rows)
+    lengths = hold_lengths(rows)
+    holds = sum(1 for hours in lengths if hours >= HOLD_MIN_HOURS)
     if holds:
         built["holds"] = holds
+    # The longest it has held one value and then moved, for `dev.frozen`
+    # to compare the stretch running now against (#1756).
+    if lengths:
+        built["longest_hold_h"] = round(max(lengths), 1)
     return built
 
 
