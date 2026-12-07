@@ -2,6 +2,18 @@
 
 All notable changes to **brAIn**, newest first. This project adheres to [Semantic Versioning](https://semver.org).
 
+## 5.5.77
+
+### Changed
+
+- A dashboard card or automation pointing at a missing entity only offers a replacement as a fix when it is on the same device or in the same area, and says which; when only the names are alike, the finding says it is a guess and asks before any card is changed (1759).
+- An offline device's finding says when it was last heard from and what uses it (automations, scripts, scenes, groups, dashboards); when nothing does, it leads with "Nothing uses this; remove it?" and offers Remove it as its plan. Guesses about the cause (such as a flat battery) are gone (1758).
+- Chats in Ask that start with a long instruction get a short title about their topic, instead of the instruction's first words cut off (1738).
+
+### Fixed
+
+- Finding wording: "an" before a vowel sound (an entities card, an illuminance sensor), steps named by their number instead of a generated label, no sentence repeated between a finding's detail and its fix, long device lists shortened to a count with the room most of them are in, and a room not repeated after a name that already says it (1761).
+
 ## 5.5.76
 
 ### Added
