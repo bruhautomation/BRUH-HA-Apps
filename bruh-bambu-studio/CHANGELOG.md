@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.5.8
+
+### Fixed
+
+- Upload offers .3mf files on a phone: the picker's filter now names the file types as well as the extensions, so iOS and Android no longer grey out a 3MF (they know no type for the .3mf extension), and a download a phone saved as `part.3mf.zip` is taken as `part.3mf`.
+
 ## 0.5.7
 
 ### Added
