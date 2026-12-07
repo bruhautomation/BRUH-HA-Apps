@@ -17987,7 +17987,7 @@ def _curiosity_enabled() -> bool:
     return bool(value)
 
 
-async def _offer_routines(now: float) -> int:
+async def _offer_routines(snapshot: dict, now: float) -> int:
     """Turn what the ledger can prove into proposals. Returns how many landed.
 
     Deliberately after the checks have been applied and deliberately not
@@ -18016,12 +18016,17 @@ async def _offer_routines(now: float) -> int:
         # A habit that follows a routine is offered as a step of that
         # routine (`_offer_fold_ins`), not as a second rule on a clock:
         # two automations for one morning is the conflict `mine` exists
-        # to stay out of.
-        follows = {(f["entity_id"], f["state"]) for f in
-                   await asyncio.to_thread(routines.follow_ons, None, tz,
-                                           now, None, protected)}
+        # to stay out of. Only a habit that step is (or was) offered for:
+        # one whose step cannot be offered, or was declined, keeps its
+        # clock suggestion rather than being offered nothing at all.
+        follows = await asyncio.to_thread(routines.follow_ons, None, tz,
+                                          now, None, protected)
+        held = await asyncio.to_thread(
+            lambda: fold_in.taken(snapshot, follows, protected,
+                                  proposals.listing(),
+                                  proposals.settled_keys()))
         found = [r for r in found
-                 if (r["entity_id"], r["state"]) not in follows]
+                 if (r["entity_id"], r["state"]) not in held]
     except Exception as exc:  # noqa: BLE001 — an offer is optional; the
         # pass that would have made it is not.
         log.warning("could not mine routines: %s", exc)
@@ -18770,7 +18775,7 @@ async def run_checks(reason: str = "schedule") -> dict:
         # that could fail this pass would cost a house its list of what
         # is broken to make an offer nobody asked for.
         try:
-            proposed = await _offer_routines(started)
+            proposed = await _offer_routines(snapshot, started)
         except Exception as exc:  # noqa: BLE001
             log.warning("could not offer routines: %s", exc)
             proposed = 0

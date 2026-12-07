@@ -328,6 +328,11 @@ def add(obj: dict) -> dict | None:
         # the reason a one-off carries `intent`: `key_for` hashes the
         # config and never this.
         "spoken": obj.get("spoken"),
+        # A fold-in's habit (`fold_in.build`): the device and the state it
+        # adds to a routine. Kept on the row and on the ledger so the clock
+        # producer can tell a habit already offered as a step from one that
+        # never was (`fold_in.taken`).
+        "follow": obj.get("follow"),
         "status": "proposed",
         "note": "",
     }
@@ -420,6 +425,8 @@ def _settle(row: dict, status: str, note: str, now: float,
     if playbook_class(row):
         entry["playbook_class"] = playbook_class(row)
         entry["playbook_sensors"] = sorted(playbook_sensors(row))
+    if row.get("follow"):
+        entry["follow"] = row["follow"]
     if applied:
         # What an accept actually produced, on the one record that
         # outlives the row. "Accepted" and "accepted, and here is the
