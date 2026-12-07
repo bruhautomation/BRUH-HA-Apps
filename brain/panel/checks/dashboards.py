@@ -14,8 +14,8 @@ import difflib
 import re
 
 from ._registry_facts import FEATURE_PLATFORMS
-from ._util import (_DOMAIN_NOUN, House, _kind_of, entity_list, evidence_for,
-                    join_names, walk)
+from ._util import (_DOMAIN_NOUN, House, _kind_of, and_list, entity_list,
+                    evidence_for, join_names, walk, with_article)
 
 # What a person carries: a phone or tablet through the companion app. The
 # same platforms whose entities are features of the device
@@ -258,29 +258,54 @@ def _closest(obj: str, candidates: list[str], floor: float) -> str:
     return scored[0][1]
 
 
-def replacement(house: House, dead: str, taken=()) -> tuple[str, str]:
+# How a replacement was found, which decides what the card may do with it
+# (#1759). A name alone is not evidence: two lights called "Hall lamp" and
+# "Hall lamp 2" may be two lamps. So an entity is offered as the card's new
+# entity only when it shares something structural with the one that went —
+# the device it belonged to, or the room — and one that only has a similar
+# name is said as a guess, which the owner confirms before any card changes.
+SHARED_DEVICE = "device"
+SHARED_AREA = "area"
+NAME_ONLY = "name"
+
+
+def _renumbered(obj: str, domain: str, live: list[str]) -> list[str]:
+    """The ids that are ``obj`` with the number Home Assistant gives a
+    device set up again, or ``obj`` without it."""
+    out = [e for e in live
+           if _NUMBER_SUFFIX_RE.match(e.partition(".")[2])
+           and _NUMBER_SUFFIX_RE.match(e.partition(".")[2]).group(1) == obj]
+    m = _NUMBER_SUFFIX_RE.match(obj)
+    if m and f"{domain}.{m.group(1)}" in live:
+        out.append(f"{domain}.{m.group(1)}")
+    return out
+
+
+def _pick(obj: str, domain: str, among: list[str], floor: float) -> str:
+    """The renumbered id when there is exactly one among ``among``, else
+    the one clearly closest id, else ""."""
+    again = _renumbered(obj, domain, among)
+    if len(again) == 1:
+        return again[0]
+    return _closest(obj, among, floor)
+
+
+def replacement(house: House, dead: str, taken=()) -> tuple[str, str, str]:
     """(the entity that most likely replaced a missing one, how it was
-    chosen), or ("", "") when nothing did. Only an entity of the same
-    domain that exists now and is not ``taken`` (already shown beside it),
-    read off structure, in this order: the same id with a number Home
-    Assistant adds when a device is set up again (or the number taken
-    off); the only one of its kind on the device it belonged to, or the
-    closest id there; the one clearly closest id in the house."""
+    chosen in words, what it shares with it), or ("", "", "") when nothing
+    did. Only an entity of the same domain that exists now and is not
+    ``taken`` (already shown beside it). What it shares is one of
+    `SHARED_DEVICE` (it is on the device the missing one belonged to: the
+    only one of its kind left there, the same id with Home Assistant's
+    re-added number, or the clearly closest id there), `SHARED_AREA` (in
+    the room that device is in, by the same id rules) or `NAME_ONLY` (the
+    clearly closest id in the house and nothing else: a guess the card
+    says is one, never a change it makes)."""
     domain, _, obj = dead.partition(".")
     live = [e for e in house.states if e.partition(".")[0] == domain
             and e != dead and e not in taken]
     if not live:
-        return "", ""
-    renumbered = [e for e in live
-                  if _NUMBER_SUFFIX_RE.match(e.partition(".")[2])
-                  and _NUMBER_SUFFIX_RE.match(e.partition(".")[2]).group(1)
-                  == obj]
-    m = _NUMBER_SUFFIX_RE.match(obj)
-    if m and f"{domain}.{m.group(1)}" in live:
-        renumbered.append(f"{domain}.{m.group(1)}")
-    if len(renumbered) == 1:
-        return renumbered[0], ("the same name with the number Home "
-                               "Assistant gives a device set up again")
+        return "", "", ""
     group = by_device(house, [dead])[0]
     device = group.get("device") if group["present"] else None
     if isinstance(device, dict) and device.get("id"):
@@ -289,14 +314,23 @@ def replacement(house: House, dead: str, taken=()) -> tuple[str, str]:
                 == device["id"]]
         name = house.device_name(device)
         if len(mine) == 1:
-            return mine[0], f"the only {_noun(domain)} left on {name}"
-        best = _closest(obj, mine, DEVICE_NAME_RATIO)
+            return (mine[0], f"it is the only {_noun(domain)} left on {name}",
+                    SHARED_DEVICE)
+        best = _pick(obj, domain, mine, DEVICE_NAME_RATIO)
         if best:
-            return best, f"the closest name on the same device, {name}"
-    best = _closest(obj, live, NAME_RATIO)
+            return best, f"it is on the same device, {name}", SHARED_DEVICE
+        area_id = str(device.get("area_id") or "")
+        room = house.areas.get(area_id, "")
+        if area_id and room:
+            here = [e for e in live if house.area_id_of(e) == area_id]
+            best = _pick(obj, domain, here, DEVICE_NAME_RATIO)
+            if best:
+                return (best, f"it is in the same room, the {room}, with a "
+                        "similar name", SHARED_AREA)
+    best = _pick(obj, domain, live, NAME_RATIO)
     if best:
-        return best, f"the closest name of any {_noun(domain)} in the house"
-    return "", ""
+        return best, "only their names are alike", NAME_ONLY
+    return "", "", ""
 
 
 _ORDINALS = ("first", "second", "third", "fourth", "fifth", "sixth",
@@ -323,13 +357,14 @@ def _card_name(card: dict) -> str:
     kind = str(card.get("type") or "").removeprefix("custom:")
     kind = re.sub(r"[-_]+", " ", kind).strip()
     kind = re.sub(r"\s*card$", "", kind)
-    return f"a {kind} card" if kind else "a card"
+    return with_article(f"{kind} card") if kind else "a card"
 
 
-def card_places(house: House, config: dict) -> dict[str, list[str]]:
+def card_places(house: House, config: dict
+                ) -> dict[str, list[tuple[str, str]]]:
     """Where each entity a dashboard names is shown, as a person finds it:
-    ``{entity_id: ["the “Power” card on the Energy tab", …]}``."""
-    out: dict[str, list[str]] = {}
+    ``{entity_id: [("the “Power” card", "the Energy tab"), …]}``."""
+    out: dict[str, list[tuple[str, str]]] = {}
     views = config.get("views") if isinstance(config, dict) else None
     for i, view in enumerate(views if isinstance(views, list) else ()):
         if not isinstance(view, dict):
@@ -340,8 +375,8 @@ def card_places(house: House, config: dict) -> dict[str, list[str]]:
             if isinstance(section, dict):
                 cards += [c for c in section.get("cards") or ()
                           if isinstance(c, dict)]
-        holders = [(c, f"{_card_name(c)} on {tab}") for c in cards]
-        holders += [(b, f"a badge on {tab}") for b in view.get("badges") or ()
+        holders = [(c, (_card_name(c), tab)) for c in cards]
+        holders += [(b, ("a badge", tab)) for b in view.get("badges") or ()
                     if isinstance(b, (dict, str))]
         for holder, where in holders:
             refs = ({holder} if isinstance(holder, str)
@@ -358,48 +393,58 @@ def _board(title: str) -> str:
             else f"the {title} dashboard")
 
 
-def _where_shown(dead: list[str], places: dict[str, list[str]],
-                 titles) -> str:
+def _where_shown(dead: list[str], places: dict, titles) -> str:
     """"the “Power” card on the Energy tab of the Kitchen dashboard" for
-    every place the missing entities are shown, as many as fit."""
-    spots = []
+    every place the missing entities are shown, as many as fit; cards on
+    one tab said together, the tab once ("an entities card and a tile card
+    on the Main tab of the Home dashboard", #1761)."""
+    tabs: dict[str, list[str]] = {}
     for title in titles:
         for ref in dead:
-            for where in places.get((title, ref)) or ():
-                spot = f"{where} of {_board(title)}"
-                if spot not in spots:
-                    spots.append(spot)
-    listed = join_names(spots, limit=4, budget=220)
-    if ", " in listed and " more" not in listed:
-        head, _, last = listed.rpartition(", ")
-        listed = f"{head} and {last}"
-    return listed
+            for card, tab in places.get((title, ref)) or ():
+                cards = tabs.setdefault(f"{tab} of {_board(title)}", [])
+                if card not in cards:
+                    cards.append(card)
+    spots = [f"{and_list(cards, limit=3, budget=120)} on {tab}"
+             for tab, cards in tabs.items()]
+    return and_list(spots, limit=4, budget=220)
 
 
 def _repair(house: House, dead: list[str], places, titles,
-            shown: set[str]) -> tuple[str, str, list[dict]]:
+            shown: set[str]) -> tuple[str, str, list[dict], bool]:
     """(the one change the card proposes, the sentence of what replaced
     each missing entity, the evidence naming each replacement by id for
-    whoever plans the edit). A replacement is named only when one is found
-    (`replacement`), with how it was chosen; otherwise the card says
-    nothing replaced it and the change is taking the card off."""
+    whoever plans the edit, whether brAIn may draft that change). A
+    replacement is part of the change only when it shares the missing
+    entity's device or room (`replacement`), with which said; one that only
+    has a similar name is said as a guess and its card is left alone until
+    the owner says (#1759). Nothing found: the change is taking the card
+    off. Only guesses: nothing for brAIn to draft until the owner answers."""
     found = {ref: replacement(house, ref, shown) for ref in dead}
-    swap = [(ref, *found[ref]) for ref in dead if found[ref][0]]
+    swap = [(ref, *found[ref]) for ref in dead
+            if found[ref][0] and found[ref][2] != NAME_ONLY]
+    guess = [(ref, *found[ref]) for ref in dead
+             if found[ref][0] and found[ref][2] == NAME_ONLY]
     gone = [ref for ref in dead if not found[ref][0]]
     found_words = []
-    for ref, new, how in swap[:4]:
+    for ref, new, how, _shared in swap[:4]:
         found_words.append(f"{house.label(new)} looks like what replaced "
                            f"{house.label(ref)}: {how}.")
+    for ref, new, _how, _shared in guess[:3]:
+        found_words.append(
+            f"{house.label(new)} may be what replaced {house.label(ref)}, "
+            "but only their names are alike, so that is a guess: say "
+            "whether it is before any card is changed.")
     if gone:
         found_words.append(
             f"Nothing in the house replaced "
-            f"{join_names([house.label(r) for r in gone], limit=3)}.")
+            f"{and_list([house.label(r) for r in gone], limit=3)}.")
     steps = []
     if swap:
         pairs = join_names([f"{house.label(new)} instead of "
-                            f"{house.label(ref)}" for ref, new, _ in swap],
+                            f"{house.label(ref)}" for ref, new, _, _ in swap],
                            limit=4, budget=220)
-        where = _where_shown([r for r, _, _ in swap], places, titles)
+        where = _where_shown([r for r, _, _, _ in swap], places, titles)
         steps.append(f"Point {where} at {pairs}" if len(swap) == 1 else
                      f"Point the cards at {pairs} ({where})")
     if gone:
@@ -408,10 +453,32 @@ def _repair(house: House, dead: list[str], places, titles,
         steps.append(f"{verb} {where}" if where else
                      f"{verb} the cards showing "
                      + join_names([house.label(r) for r in gone], limit=3))
-    fix = ", ".join(steps) + ". Every other card stays as it is."
-    evidence = [row for ref, new, _ in swap
+    asked = and_list([f"{house.label(new)} replaced {house.label(ref)}"
+                      for ref, new, _, _ in guess], limit=3, budget=200)
+    evidence = [row for ref, new, _, _ in swap
                 for row in evidence_for([new], f"replaces {ref}")]
-    return fix[:1].upper() + fix[1:], " ".join(found_words), evidence
+    if not steps:
+        # Only guesses: the owner's answer comes first, and nothing is
+        # drafted on a name.
+        refs = [r for r, _, _, _ in guess]
+        where = _where_shown(refs, places, titles)
+        one = len(guess) == 1
+        spots = sum(len(places.get((t, r)) or ()) for t in titles
+                    for r in refs)
+        fix = (f"Say whether {asked}. If so, point "
+               + (where or ("the card" if spots <= 1 else "the cards"))
+               + (" at it" if one else " at the one that replaced each")
+               + "; if not, remove "
+               + ("it." if spots <= 1 else "them."))
+        return fix, " ".join(found_words), evidence, False
+    fix = ", ".join(steps) + "."
+    if guess:
+        where = _where_shown([r for r, _, _, _ in guess], places, titles)
+        fix += (f" Leave {where or 'the cards showing them'} as "
+                + ("it is" if len(guess) == 1 else "they are")
+                + f" until you say whether {asked}.")
+    fix += " Every other card stays as it is."
+    return fix[:1].upper() + fix[1:], " ".join(found_words), evidence, True
 
 
 def dead_ref(snap: dict, now: float) -> list[dict]:
@@ -458,8 +525,9 @@ def dead_ref(snap: dict, now: float) -> list[dict]:
         # warning, and the proposal is the removal of exactly those cards.
         owner = _personal_owner(house, dead)
         shown = set().union(*(on_board.get(t, set()) for t in titles))
-        fix, found, replaced = (("", "", []) if owner else
-                                _repair(house, dead, places, titles, shown))
+        fix, found, replaced, draftable = (
+            ("", "", [], True) if owner else
+            _repair(house, dead, places, titles, shown))
         where = _where_shown(dead, places, titles)
         out.append({
             "text": text[:1].upper() + text[1:],
@@ -488,7 +556,7 @@ def dead_ref(snap: dict, now: float) -> list[dict]:
                                 "in the house uses them." if owner else "")
                              + (f" {found}" if found else "")),
             "severity": "info" if owner else "warning",
-            "fixable": True,
+            "fixable": draftable,
             "entity_id": dead[0],
             "evidence": evidence_for(dead, "no longer exists") + replaced,
             # Every missing entity, for the card's Show all and so a Wrong

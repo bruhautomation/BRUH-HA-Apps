@@ -38,6 +38,8 @@ and so cannot clear anything):
                     configuration.yaml (one `!include` followed); {} when
                     none or unreadable. Read with the probe, never marked
     dashboards     [{url_path, title, config}] — the storage-mode ones.
+                    `dashboards_unread` beside it lists the titles of the
+                    listed dashboards whose cards were not read (YAML mode).
                     Empty on a house with only the Overview, and that IS
                     available; unavailable only when Core would not list
                     them. `stats`/`battery_stats` follow the same rule: a
@@ -680,8 +682,13 @@ async def collect(now: float | None = None) -> dict:
         # None, and only the second may leave `org.dashboard_dead_ref`'s
         # rows alone rather than clearing them.
         try:
-            boards = await _dashboards(session)
+            unread: list[str] = []
+            boards = await _dashboards(session, unread)
             snap["dashboards"] = boards or []
+            # The dashboards Home Assistant listed whose cards were not
+            # read (YAML mode): "no dashboard names it" waits on these.
+            if boards is not None:
+                snap["dashboards_unread"] = unread
             _mark("dashboards", boards is not None,
                   "" if boards is not None else
                   "Home Assistant did not list its dashboards", core=True)
@@ -1684,7 +1691,12 @@ async def _fetch_stats(session, ids: list[str], now: float, days: int,
     return out
 
 
-async def _dashboards(session) -> list[dict] | None:
+async def _dashboards(session, unread: list | None = None
+                      ) -> list[dict] | None:
+    """The storage-mode dashboards and their configs. ``unread`` collects
+    the title of every listed dashboard whose cards are not read here (YAML
+    mode), so a check that says "no dashboard shows it" knows when it
+    cannot."""
     import ha_data
 
     listed = (await ha_data._ws_commands(session, [
@@ -1698,6 +1710,8 @@ async def _dashboards(session) -> list[dict] | None:
         if isinstance(d, dict) and d.get("mode") == "storage" and d.get("url_path"):
             targets.append({"url_path": d["url_path"],
                             "title": d.get("title") or d["url_path"]})
+        elif isinstance(d, dict) and unread is not None:
+            unread.append(str(d.get("title") or d.get("url_path") or ""))
     commands = []
     for t in targets:
         cmd: dict[str, Any] = {"type": "lovelace/config", "force": False}

@@ -522,8 +522,57 @@ def title_for(raw: str, source: str = "you", recorded: str = "",
 
 def display_title(path: Path, source: str = "you", recorded: str = "") -> str:
     """The title a person should read for a conversation in the list."""
-    return title_for(_first_prompt(path, fold=False), source, recorded,
-                     _generated_title(path))
+    return titled(path, source, recorded)[0]
+
+
+def titled(path: Path, source: str = "you", recorded: str = ""
+           ) -> tuple[str, bool]:
+    """(the title a person reads for a conversation, whether it still needs
+    a real one). A conversation of the person's own that nobody named — no
+    title recorded as it opened, none of brAIn's openers, no title Claude
+    Code wrote — and whose opening is longer than a short title is listed
+    under an excerpt of its first words, which for a chat a tool started
+    with its own long instruction ("You are designing …", #1738) names the
+    instruction and not the topic. Read off who named it, never off the
+    words: the caller titles those with the chat's own titler."""
+    raw = _first_prompt(path, fold=False)
+    generated = _generated_title(path)
+    title = title_for(raw, source, recorded, generated)
+    needs = (not recorded and not generated and source in ("you", "")
+             and known_title(raw, source) is None
+             and title == short_title(raw)
+             and len(str(raw or "").split()) > SHORT_TITLE_WORDS)
+    return title, needs
+
+
+def opening_exchange(cwd: str, session_id: str) -> tuple[str, str]:
+    """(the first genuine message, the first reply's text) of one
+    conversation, for naming it; ("", "") when it cannot be read."""
+    directory = project_dir(cwd)
+    if directory is None or not re.fullmatch(r"[A-Za-z0-9._-]{1,120}",
+                                             session_id or ""):
+        return "", ""
+    path = directory / f"{session_id}.jsonl"
+    asked = said = ""
+    try:
+        with path.open("r", encoding="utf-8", errors="replace") as fh:
+            for count, line in enumerate(fh):
+                if count > TITLE_SCAN_LINES or (asked and said):
+                    break
+                try:
+                    entry = json.loads(line)
+                except ValueError:
+                    continue
+                if not isinstance(entry, dict):
+                    continue
+                if not asked and _is_prompt(entry):
+                    asked = _message_text(entry).strip()
+                elif asked and entry.get("type") == "assistant" \
+                        and not entry.get("isSidechain"):
+                    said = _message_text(entry).strip()
+    except OSError:
+        return "", ""
+    return asked, said
 
 
 def _generated_title(path: Path) -> str:
@@ -651,14 +700,17 @@ def listing(cwd: str, limit: int = 30,
         source = claimed.get(row["id"], default_source)
         if not source or (wanted is not None and source not in wanted):
             continue
-        out.append({
+        title, needs = titled(row["path"], source, named.get(row["id"], ""))
+        item = {
             "id": row["id"],
-            "title": display_title(row["path"], source,
-                                   named.get(row["id"], "")) or "(no opening message)",
+            "title": title or "(no opening message)",
             "modified": row["modified"],
             "age": _age(row["modified"]),
             "source": source,
-        })
+        }
+        if needs:
+            item["needs_title"] = True
+        out.append(item)
         if len(out) >= limit:
             break
     return out

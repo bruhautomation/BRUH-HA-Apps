@@ -22,11 +22,12 @@ import finding_words
 import house_words
 import step_edit
 
-from ._util import (DAY, House, age_days, domain_of, entity_list,
-                    evidence_for, join_names, listify, merged_names,
-                    target_offline_error,
+from ._util import (DAY, House, _DOMAIN_NOUN, _plural, age_days, and_list,
+                    domain_of,
+                    entity_list, evidence_for, join_names, listify,
+                    merged_names, some_of, target_offline_error,
                     parse_ts, spell_integration, state_words, walk,
-                    when)
+                    when, with_article)
 
 log = logging.getLogger("brain.checks.automations")
 
@@ -172,27 +173,39 @@ def _created_scenes(config) -> set[str]:
     return made
 
 
-def _dead_ref_fix(house: House, dead: list[str], refs) -> str:
+def _dead_ref_fix(house: House, dead: list[str], refs) -> tuple[str, bool]:
     """The change for an automation naming missing entities: the entity
     that replaced each one, named, with how it was chosen
     (`dashboards.replacement`), or that nothing did and the reference
     goes — never "point it at the entity that replaced it" left for the
-    owner to work out (#1668)."""
-    from .dashboards import replacement  # noqa: PLC0415 — a sibling check
+    owner to work out (#1668). A replacement that only has a similar name
+    is not part of the change: the reference stays until the owner says
+    whether it is the one (#1759), and when every one is such a guess
+    there is nothing for brAIn to draft (the bool) until the owner says."""
+    from .dashboards import NAME_ONLY, replacement  # noqa: PLC0415
 
     found = {ref: replacement(house, ref, refs) for ref in dead}
     swap = [f"{house.label(found[r][0])} instead of {house.label(r)} "
-            f"({found[r][1]})" for r in dead if found[r][0]]
+            f"({found[r][1]})" for r in dead
+            if found[r][0] and found[r][2] != NAME_ONLY]
+    guess = [f"{house.label(found[r][0])} replaced {house.label(r)}"
+             for r in dead if found[r][0] and found[r][2] == NAME_ONLY]
     gone = [house.label(r) for r in dead if not found[r][0]]
     steps = []
     if swap:
-        steps.append("Point it at " + join_names(swap, limit=3, budget=300))
+        steps.append("Point it at " + and_list(swap, limit=3, budget=300))
     if gone:
         steps.append(("and take out " if steps else "Take out ")
-                     + join_names(gone, limit=4)
+                     + and_list(gone, limit=4)
                      + (": nothing in the house replaced "
                         + ("them" if len(gone) > 1 else "it")))
-    return ", ".join(steps) + "."
+    fix = ", ".join(steps) + "." if steps else ""
+    if guess:
+        asked = and_list(guess, limit=3, budget=240)
+        fix += ((" Leave the rest as written" if steps else
+                 "Leave it as written") + f" until you say whether {asked}: "
+                "only the names are alike, so that is a guess.")
+    return fix.strip(), bool(steps)
 
 
 def dead_ref(snap: dict, now: float) -> list[dict]:
@@ -216,15 +229,16 @@ def dead_ref(snap: dict, now: float) -> list[dict]:
             subject = item["entity_id"] or dead[0]
             if not house.should_report(subject, "auto.dead_ref"):
                 continue
+            fix, draftable = _dead_ref_fix(house, dead, refs)
             out.append({
                 "text": f"{_label(kind, item)} refers to entities that do "
                         "not exist",
                 "detail": "Missing: " + entity_list(house, dead) + ". "
                           + ("It cannot work as written." if kind != "Scene"
                              else "Those parts of the scene do nothing."),
-                "fix": _dead_ref_fix(house, dead, refs),
+                "fix": fix,
                 "severity": "serious" if kind != "Scene" else "warning",
-                "fixable": True,
+                "fixable": draftable,
                 "entity_id": subject,
                 "evidence": evidence_for(dead, "no longer exists"),
                 "items": dead,
@@ -326,7 +340,7 @@ def missing_action_words(house: House, config: dict, service: str,
     doing = ""
     if len(calls) == 1:
         i, itself, node = calls[0]
-        doing = _doing(house, node)
+        doing = _doing(house, node, shown=True, action_said=True)
         step = (f"step {i + 1}" if itself else f"a step inside step {i + 1}")
     elif calls:
         step = "steps " + join_names([str(i + 1) for i, _, _ in calls])
@@ -433,7 +447,6 @@ def dead_service(snap: dict, now: float) -> list[dict]:
                     and item["config"].get("id") is not None else "")
             if path:
                 node = _walk_step(item["config"], path)
-                doing = _doing(house, node) or "do its job"
                 row["step_edit"] = {
                     "id": str(item["config"]["id"]), "path": path,
                     "do": "remove",
@@ -441,15 +454,10 @@ def dead_service(snap: dict, now: float) -> list[dict]:
                                    or "").strip().lower(),
                     "targets": _target_ids(node)[0]}
                 row["fix_label"] = "Remove the step"
-                row["fix"] = (f"Remove the step that would {doing}: Home "
-                              "Assistant no longer has that action, so the "
-                              "step fails every time. "
-                              + (f"Or change it to call {hint} instead, the "
-                                 "closest action Home Assistant has."
-                                 if hint else
-                                 "Nothing Home Assistant has now is close "
-                                 "to it, so there is no action to change it "
-                                 "to."))
+                # The step by the number the card just named it by: the
+                # card already says what it does and why it fails (#1761).
+                row["fix"] = (f"Remove {words[0]['step']}, so the steps "
+                              "after it run again.")
                 row["fixable"] = True
                 row["shown_detail"] = (" ".join(w["said"] for w in words)
                                        + " It fails every time it runs, so "
@@ -704,9 +712,20 @@ def _template_words(domain: str, templates: list[str]) -> str:
     return f"every {noun} it picks when it runs"
 
 
-def _doing(house: House, node) -> str:
+def _doing(house: House, node, shown: bool = False,
+           action_said: bool = False) -> str:
     """What a service step does ("turn on Kitchen"), or "" when the step
-    is not a call this can say."""
+    is not a call this can say.
+
+    ``shown`` is the wording a card shows (`shown_detail`, `fix`, #1761):
+    an action that is not one of the plain verbs is named as the action it
+    is ("use the LIFX action “Effect pulse” on …") rather than its id read
+    as a verb ("effect pulse …"), and more than `some_of`'s few targets are
+    counted ("15 lights, including the ones in the Kitchen"). Without it the
+    words are what a row's `detail` has always held, which stays as it was
+    so an answered row does not wake. ``action_said``: the sentence names
+    the action itself next, so an action that is not a plain verb is only
+    "act on …", never said twice."""
     if not isinstance(node, dict):
         return ""
     service = str(node.get("action") or node.get("service") or "")
@@ -719,6 +738,21 @@ def _doing(house: House, node) -> str:
         return "send a notification"
     if domain in ("script", "scene") and not names and not templates:
         return f"run the {domain} “{verb.replace('_', ' ')}”"
+    if shown:
+        targets = [some_of(house, ids)] if ids else []
+        if templates:
+            targets.append(_template_words(domain, templates))
+        said = " and ".join(t for t in targets if t)
+        if verb in _SERVICE_VERBS:
+            noun = _DOMAIN_NOUN.get(domain, domain.replace("_", " "))
+            return (f"{_SERVICE_VERBS[verb]} {said}" if said else
+                    f"{_SERVICE_VERBS[verb]} the {_plural(noun)} it targets")
+        if action_said:
+            return f"act on {said}" if said else ""
+        action = verb.replace("_", " ")
+        action = action[:1].upper() + action[1:]
+        return (f"use the {spell_integration(domain)} action “{action}”"
+                + (f" on {said}" if said else ""))
     words = _SERVICE_VERBS.get(verb, verb.replace("_", " "))
     if templates:
         names.append(_template_words(domain, templates))
@@ -727,13 +761,15 @@ def _doing(house: House, node) -> str:
     return f"{words} ({domain.replace('_', ' ')})"
 
 
-def step_words(house: House, item: dict, path: str) -> str:
+def step_words(house: House, item: dict, path: str,
+               shown: bool = False) -> str:
     """The step a run stopped at, as what it does ("when it tried to turn
-    on Kitchen"), or "" when the step cannot be found or said."""
+    on Kitchen"), or "" when the step cannot be found or said. ``shown``
+    is `_doing`'s card wording."""
     node = _walk_step(_config_for(house, item), path)
     if not isinstance(node, dict):
         return ""
-    doing = _doing(house, node)
+    doing = _doing(house, node, shown=shown)
     if doing:
         return f"when it tried to {doing}"
     if "delay" in node or "wait_template" in node or "wait_for_trigger" in node:
@@ -1150,7 +1186,6 @@ def _step_change(house: House, item: dict, path: str, stopped: dict,
         return {}
     services = set(house.snap.get("services") or ())
     service = str(node.get("action") or node.get("service") or "").strip().lower()
-    doing = _doing(house, node) or "do its job"
     if services and "." in service and "{" not in service \
             and service not in services:
         edit = {"id": ident, "path": path, "do": "remove",
@@ -1160,9 +1195,8 @@ def _step_change(house: House, item: dict, path: str, stopped: dict,
         words = missing_action_words(house, _config_for(house, item) or {},
                                      service, services)
         return {"edit": edit, "label": "Remove the step",
-                "said": (words["said"] + f" Remove the step that would "
-                         f"{doing}, because it fails every time and the rest "
-                         "never runs"
+                "said": (words["said"] + f" Remove {words['step']}, so the "
+                         "steps after it run"
                          + (f", or change it to call {words['replacement']}."
                             if words["replacement"] else "."))}
     strangers = _not_its_devices(house, node)
@@ -1178,7 +1212,8 @@ def _step_change(house: House, item: dict, path: str, stopped: dict,
                 "label": (f"Take out {short}" if short and len(short) <= 24
                           else "Fix the step"),
                 "said": (f"Take {names} out of that step: "
-                         + (f"it is not a {hub} device" if len(strangers) == 1
+                         + (f"it is not {with_article(hub)} device"
+                            if len(strangers) == 1
                             else f"they are not {hub} devices")
                          + ", so the step fails every time."
                          + (f" {join_names(kept, limit=3)} still "
@@ -1388,6 +1423,7 @@ def _failed_row(house: House, item: dict, rows: list[dict], last: dict,
     path = last.get("last_step")
     error, ids = _plain_error(house, last.get("error"))
     step = step_words(house, item, path)
+    step_shown = step_words(house, item, path, shown=True)
     stopped = stopped_words(house, item, path, str(last.get("error") or ""))
     targeted = _failed_player(house, item, path, stopped)
     player = player_words(house, targeted)
@@ -1403,7 +1439,8 @@ def _failed_row(house: House, item: dict, rows: list[dict], last: dict,
     who = change.get("who") or (stopped or {}).get("who") or ""
     headline = (f"{what} can't reach {who}" if who else
                 f"{what} stops before it finishes")
-    cause = (f"It stopped {step}" if step else "It stopped partway")
+    cause = (f"It stopped {step_shown}" if step_shown else
+             "It stopped partway")
     cause += (f": {meaning}." if meaning else
               ": Home Assistant refused that step." if error else ".")
     row = {
@@ -1439,7 +1476,7 @@ def _failed_row(house: House, item: dict, rows: list[dict], last: dict,
         # What it called was not answering (#1754): the row asks about the
         # device and its network, offers no edit to the automation, and is
         # not serious. `text` stays the key.
-        row.update(_down_words(house, item, down, step, tally))
+        row.update(_down_words(house, item, down, step_shown, tally))
         row["headline"] = row["headline"][:1].upper() + row["headline"][1:]
         row["severity"] = "warning"
         # Letting the later steps run past it is still a change worth
@@ -3266,8 +3303,6 @@ def _wrong_change(house: House, item: dict, found: dict) -> dict:
     it in the file (`disable`) — the automation is retired, not deleted,
     and says why."""
     cfg = item["config"]
-    node = _walk_step(cfg, found["path"])
-    doing = _doing(house, node) or "do its job"
     names = join_names([house.label(e) for e in found["entities"]]
                        + [house.device_name(house.devices[d])
                           for d in found["devices"] if d in house.devices],
@@ -3283,15 +3318,17 @@ def _wrong_change(house: House, item: dict, found: dict) -> dict:
         return {"edit": {**base, "do": "drop", "drop": found["entities"]},
                 "label": (f"Take out {short}" if short and len(short) <= 24
                           else "Fix the step"),
-                "said": (f"Take {names} out of the step that would {doing}"
+                # "that step": the card's line above it has just said
+                # which step and what it does (#1761).
+                "said": (f"Take {names} out of that step"
                          + ("; the rest of the automation runs as before."
                             if found["all"] else
                             "; the step still does the rest."))}
     return {"edit": {**base, "do": "disable"},
             "label": "Switch the step off",
-            "said": (f"Switch off the step that would {doing}. It stays in "
-                     "the automation, switched off, so you can still see "
-                     "what it was for.")}
+            "said": ("Switch that step off. It stays in the automation, "
+                     "switched off, so you can still see what it was "
+                     "for.")}
 
 
 def _own_action_said(house: House, snap: dict, found: dict, who: str) -> str:
@@ -3364,16 +3401,18 @@ def wrong_integration(snap: dict, now: float) -> list[dict]:
             "text": f"{_label('Automation', item)} sends a {hub} command "
                     "to something that is not a "
                     f"{hub} device",
-            "headline": (f"{what[:1].upper() + what[1:]} sends a {hub} "
-                         f"command to {who}"),
+            "headline": (f"{what[:1].upper() + what[1:]} sends "
+                         f"{with_article(hub)} command to {who}"),
             "detail": (f"The step that would {doing} calls "
                        f"{found['service']}, a {hub} action, on {who}. "
                        + (join_names(through, limit=3) + ", not " + hub
                           + ". " if through else "")
                        + "Home Assistant refuses that step every time it "
                        "runs."),
-            "shown_detail": (f"The step that would {doing} uses a {hub} "
-                             "action, and "
+            "shown_detail": ("The step that would "
+                             + (_doing(house, node, shown=True,
+                                       action_said=True) or "do its job")
+                             + f" uses {with_article(hub)} action, and "
                              + (f"{join_names(through, limit=3)}, not {hub}"
                                 if through else f"{who} {verb} not on {hub}")
                              + ", so that step can never work."),
