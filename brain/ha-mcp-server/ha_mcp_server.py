@@ -2432,17 +2432,40 @@ def get_health():
 
 
 # ---------------------------------------------------------------------------
-# The other BRUH add-ons — GardenRX, BRUH Bambu Studio, BRUH Print, BRight,
-# BRUH Minecraft, BRUH Cooking, BRUH Task Manager, BRUH Browser. Their code lives in their own images, so brAIn can
-# look at them (state, log, integration errors) and file a report the cloud
-# routine fixes upstream; it never patches them in place, because a patch in
-# a container is wiped by the next update and diverges from the repository.
-# Morph is brAIn's own half since 4.0: a report about it is filed as brAIn's.
+# The other BRUH add-ons — every one in the panel's catalog
+# (`panel/devloop/siblings.py`'s CATALOG). Their code lives in their own
+# images, so brAIn can look at them (state, log, integration errors) and file
+# a report the cloud routine fixes upstream; it never patches them in place,
+# because a patch in a container is wiped by the next update and diverges
+# from the repository. Morph is brAIn's own half since 4.0: a report about it
+# is filed as brAIn's.
 # ---------------------------------------------------------------------------
 
-SIBLING_ADDON_NAMES = ("brAIn", "GardenRX", "BRUH Bambu Studio", "BRUH Print",
-                    "BRight", "BRUH Minecraft", "BRUH Cooking", "BRUH Task Manager",
-                    "BRUH Browser", "Morph")
+
+def _sibling_catalog_names():
+    """The other BRUH add-ons' names, read off the panel's catalog — the one
+    list every place brAIn names its siblings answers from. A list typed
+    here a second time missed BRUH Twinkly when it was added. The catalog
+    is read as data (`ast.literal_eval`), never imported, because the panel
+    module's imports are the panel's, not this process's. Empty when it
+    cannot be read: the panel still answers for which names it files."""
+    import ast  # noqa: PLC0415 — only at import, once
+    path = os.path.join(os.path.dirname(os.path.abspath(__file__)),
+                        "..", "panel", "devloop", "siblings.py")
+    try:
+        with open(path, encoding="utf-8") as fh:
+            tree = ast.parse(fh.read())
+        for node in tree.body:
+            target = getattr(node, "target", None) or (getattr(node, "targets", None) or [None])[0]
+            if isinstance(target, ast.Name) and target.id == "CATALOG":
+                return tuple(str(row["name"]) for row in ast.literal_eval(node.value))
+    except (OSError, SyntaxError, ValueError, KeyError, TypeError):
+        pass
+    return ()
+
+
+BRUH_SIBLINGS = _sibling_catalog_names()
+SIBLING_ADDON_NAMES = ("brAIn", *BRUH_SIBLINGS, "Morph")
 
 
 def bruh_addon_status(addon=""):
@@ -2495,9 +2518,8 @@ def report_bug(addon, title, what, evidence="", asked="", done_when="", ui=False
     private reports repository the owner set up, which a cloud routine
     fixes and ships as an update. Goes through the panel, which applies the
     loop's review setting, daily caps and redaction exactly as it does for
-    a *What do you want to fix?* request."""
-    if str(addon or "") not in SIBLING_ADDON_NAMES:
-        return {"error": "addon must be one of: " + ", ".join(SIBLING_ADDON_NAMES)}
+    a *What do you want to fix?* request, and refuses an add-on it does
+    not know with the list (`server.report_row`)."""
     return _panel_send("POST", "/api/devloop/report", {
         "addon": addon, "title": title, "what": what, "evidence": evidence,
         "asked": asked, "done_when": done_when, "ui": ui is True})
@@ -10577,8 +10599,8 @@ TOOLS = [
     {
         "name": "screenshot_panel",
         "description": (
-            "Take a picture of a screen of brAIn or another BRUH add-on "
-            "(GardenRX, BRUH Bambu Studio, BRUH Print, BRight, BRUH Minecraft), "
+            "Take a picture of a screen of brAIn or another BRUH add-on's "
+            "panel (with no screen, the list says which), "
             "of ANY Home Assistant dashboard tab exactly as Home Assistant draws it "
             "(addon \"Home Assistant\", screen \"<url_path>/<view path>\" or the "
             "tab's label; list them with no screen: every dashboard and every tab, "
@@ -10649,12 +10671,15 @@ TOOLS = [
     {
         "name": "bruh_addon_status",
         "description": (
-            "How the other BRUH add-ons are doing: GardenRX, BRUH Bambu "
-            "Studio, BRUH Print, BRight, BRUH Minecraft, BRUH Cooking and "
-            "BRUH Task Manager (Morph is part of brAIn, not one of these). For each "
+            "How the other BRUH add-ons are doing: " + ", ".join(BRUH_SIBLINGS)
+            + " (Morph is part of brAIn, not one of these). For each "
             "installed one: version, whether it is running, whether an update "
             "is waiting, the distinct errors in its log with the lines around "
-            "them, and what Home Assistant logged about its integration. Use "
+            "them, what Home Assistant logged about its integration, and "
+            "whether that integration is set up (`integration`): an add-on "
+            "running without it gives the house none of its entities, services "
+            "or tools, so when `integration.state` is not `set up`, tell the "
+            "owner its `fix`. Use "
             "it first whenever the owner says one of them is broken. "
             "`log` says whether its log could be read: when it is "
             "`unreadable`, `log_errors` is null and says nothing about "

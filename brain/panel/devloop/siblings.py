@@ -1,9 +1,9 @@
 """The other BRUH add-ons, watched from outside and filed through this loop.
 
 brAIn's own faults reach the development loop because brAIn measures
-itself. GardenRX, BRUH Bambu Studio, BRUH Print, BRight, BRUH Minecraft,
-BRUH Cooking, BRUH Task Manager and BRUH Browser do not, and until this the only route from one of them breaking to a
-fix was the owner noticing, opening a cloud session and describing it. Yet
+itself. The other BRUH add-ons (`CATALOG`, below: the one list of them
+every other place reads) do not, and until this the only route from one of
+them breaking to a fix was the owner noticing, opening a cloud session and describing it. Yet
 brAIn already holds what a description would carry: it is the Supervisor's
 admin, so it can read each add-on's state and its log, and Home Assistant's
 own error log says what each add-on's integration raised.
@@ -392,4 +392,64 @@ def status(collected: dict) -> list[dict]:
                                    for e in integ[:5]],
             "self_reported": len(obs.get("outbox") or []),
         })
+        setup = integration_setup(spec, collected.get("config_entries"),
+                                  collected.get("flows"))
+        if setup:
+            out[-1]["integration"] = setup
     return out
+
+
+# The page every fix below is finished on.
+_DEVICES = "Settings › Devices & services"
+
+
+def integration_setup(spec: dict, entries, flows) -> dict | None:
+    """Whether an add-on's Home Assistant integration is set up, as
+    ``{"state", "fix"}``; None for an add-on with no integration or when
+    the config entries could not be read.
+
+    Every BRUH add-on announces its integration through the Supervisor's
+    discovery, and Home Assistant waits for a person to confirm it: one
+    never confirmed sits under Discovered while the add-on runs healthy,
+    and the house has none of its entities, services or brAIn's tools for
+    it. Decided from Core's own config entries and flows in progress
+    (``config_entries/get``, ``config_entries/flow/progress``)."""
+    domain = (spec or {}).get("domain") or ""
+    if not domain or not isinstance(entries, list):
+        return None
+    name = spec["name"]
+    mine = [e for e in entries if isinstance(e, dict) and e.get("domain") == domain]
+    kept = [e for e in mine if e.get("source") != "ignore"]
+    if any(e.get("state") == "loaded" for e in kept):
+        return {"state": "set up", "fix": ""}
+    if kept:
+        entry = kept[0]
+        if entry.get("disabled_by"):
+            return {"state": "disabled",
+                    "fix": (f"{name}'s integration is switched off in Home Assistant, so "
+                            f"it has none of its entities or services. Turn it back on in "
+                            f"{_DEVICES}.")}
+        why = str(entry.get("reason") or entry.get("state") or "").strip()
+        return {"state": "not loaded",
+                "fix": (f"Home Assistant could not load {name}'s integration"
+                        + (f" ({clip(why, 120)})" if why else "")
+                        + ", so it has none of its entities or services. "
+                          "Home Assistant's log says why.")}
+    waiting = [f for f in flows or [] if isinstance(f, dict) and f.get("handler") == domain]
+    if waiting:
+        return {"state": "waiting to be confirmed",
+                "fix": (f"Home Assistant found {name}'s integration but nobody confirmed "
+                        f"it, so it has none of its entities or services yet. Finish it in "
+                        f"{_DEVICES}: under Discovered, press Add on {name} and "
+                        f"confirm.")}
+    if mine:
+        return {"state": "ignored",
+                "fix": (f"Home Assistant was told to ignore {name}'s integration, so it "
+                        f"has none of its entities or services. In {_DEVICES}, open "
+                        f"the ⋮ menu, Show ignored integrations, and re-enable it.")}
+    return {"state": "not set up",
+            "fix": (f"{name}'s integration is not set up in Home Assistant, so it has "
+                    f"none of its entities or services. If {name} was installed or "
+                    f"updated since Home Assistant last started, restart Home "
+                    f"Assistant; it then appears under Discovered in {_DEVICES}, "
+                    f"to be added there.")}
