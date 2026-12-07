@@ -1109,7 +1109,7 @@
       <button type="button" class="setnavbtn" data-sec="diagnostics" role="tab" aria-controls="setsecDiagnostics">
         <span class="setnavname">Diagnostics</span><span class="setnavsum" id="setSumDiagnostics">Run all tests, and what is wrong</span></button>
       <button type="button" class="setnavbtn" data-sec="developer" role="tab" aria-controls="setsecDeveloper">
-        <span class="setnavname">Developer</span><span class="setnavsum" id="setSumDeveloper">House-check rehearsal, capture, development loop</span></button>
+        <span class="setnavname">Developer</span><span class="setnavsum" id="setSumDeveloper">Rehearsal, copies of card runs, development loop</span></button>
       <button type="button" class="setnavbtn" data-sec="guide" role="tab" aria-controls="setsecGuide">
         <span class="setnavname">Guide</span><span class="setnavsum" id="setSumGuide">How brAIn works</span></button>
     </div>
@@ -1740,13 +1740,12 @@
           <h2 class="setsecname">Developer</h2>
         </header>
         <div class="setsecbody">
-          <h4 class="sethead first">Rehearse the house checks</h4>
-          <p class="hint tight">Tests the checks that watch your house, not brAIn itself
-            (that is Run all tests, in Diagnostics): brAIn adds a few broken test
-            automations, sees which the checks catch, and removes them. It asks first.</p>
+          <h4 class="sethead first">Rehearse spotting problems</h4>
+          <p class="hint tight">brAIn adds a few automations with a deliberate mistake to
+            your Home Assistant, checks it spots each one, then deletes them. It asks before adding anything; Test brAIn, in Diagnostics, tests brAIn itself.</p>
           <p id="rehearseSum" class="testssum" hidden></p>
           <div class="row">
-            <button id="rehearseRun" class="btn" aria-label="Run a rehearsal of the house checks">Run</button>
+            <button id="rehearseRun" class="btn" aria-label="Run a rehearsal">Run</button>
             <!-- Rendered only when the record says something is still in
                  the house: a button that clears nothing is a control
                  asking to be understood. -->

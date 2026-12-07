@@ -28,6 +28,10 @@ if (SHELL) {
 }
 // What the page calls brAIn (Personality: `applyName`).
 let pageName = "brAIn";
+// Whether the page is still deciding where it lands (`settleLanding`): true
+// until the first view switch, by a press or by code. Up here for the same
+// reason as SHELL: a view switch can run before the views' part of the file.
+let landingOpen = true;
 
 const $ = (sel) => document.querySelector(sel);
 const el = (tag, cls, text) => {
@@ -2352,6 +2356,7 @@ function render() {
   if (twinned.length) grid.appendChild(twinLine(twinned));
   if (!grid.children.length) paintCardsEmpty(grid, q);
   renderSchedule();
+  settleLanding();
 }
 
 // The Cards tab never opens on nothing (#1641): with no card to draw, one
@@ -2363,6 +2368,9 @@ function paintCardsEmpty(grid, query, why) {
   if (!grid) return;
   grid.textContent = "";
   const box = el("div", "cardsempty");
+  // The plain "no cards yet" note follows the Needs you count, which can
+  // arrive after it is drawn (`syncNeedsCount` repaints it).
+  if (!why && !query) box.dataset.plain = "1";
   box.appendChild(el("p", null, why || (query
     ? "No insight card matches that search."
     : "No insight cards yet. brAIn writes one when something in the house is "
@@ -2376,6 +2384,29 @@ function paintCardsEmpty(grid, query, why) {
     box.appendChild(go);
   }
   grid.appendChild(box);
+}
+
+// The panel lands on the insight cards, but never on "No insight cards yet"
+// while something waits on Needs you (#1742): the first thing on screen is
+// what needs the person. Decided once, when both answers are in (the cards
+// and the Needs you lists), and only while nobody has switched view: a
+// person who opens Cards themselves stays there, with the note's press to
+// Needs you under it.
+function settleLanding() {
+  if (!landingOpen || currentView !== "insights") return;
+  const s = state.status;
+  const grid = $("#grid");
+  if (!s || !s.authenticated || !grid || !state.insightsLoaded) return;
+  const only = grid.children.length === 1 ? grid.firstElementChild : null;
+  if (!only || only.dataset.plain !== "1") {
+    // A card on screen is a landing; "Loading insight cards…" is not yet.
+    if (grid.querySelector(":scope > :not(.cardsempty)")) landingOpen = false;
+    return;
+  }
+  const n = state.needsCount || 0;
+  if (!n && !todayListsLoaded()) return;
+  landingOpen = false;
+  if (n) switchView("findings");
 }
 
 // Every card that is all fine about nothing changing, as one short list:
@@ -2938,6 +2969,7 @@ async function refreshInsights() {
   const data = await api("api/insights");
   const prev = state.insights;
   state.insights = data.insights || [];
+  state.insightsLoaded = true;
   // a regenerated insight invalidates its cached history/diff data
   state.insights.forEach((i) => {
     const old = prev.find((p) => p.id === i.id);
@@ -5671,7 +5703,7 @@ $("#deepRun").addEventListener("click", async () => {
 let rehearsePoll = null;
 
 const REHEARSAL_WORDS = {
-  found: "Found, as it should be", missed: "Missed: the check did not report it",
+  found: "Found, as it should be", missed: "Missed: brAIn did not spot it",
   clean: "Nothing reported, as it should be",
   "false positive": "Reported, though nothing was wrong",
 };
@@ -5747,18 +5779,19 @@ function renderRehearsal(d) {
     // their job.
     const bad = missed > 0 || !!c.extra || leftBehind || !!last.error;
     const said = last.error ? "the rehearsal could not finish"
-      : missed > 0 ? `the checks missed ${missed} of ${planted} test problems`
-      : c.extra ? "the checks reported something that was not there"
-      : leftBehind ? "the checks caught every test problem, but one of them is still in the house"
-      : "the checks caught every test problem";
+      : missed > 0 ? `brAIn missed ${missed} of the ${planted} mistakes`
+      : c.extra ? "brAIn reported a mistake that was not there"
+      : leftBehind ? "brAIn spotted every mistake, but one of the automations it added is still in the house"
+      : "brAIn spotted every mistake";
     // A developer's tool every household sees: a quiet "Last rehearsed N
     // days ago", with what it found then said only while it is recent — an
     // old verdict is history, behind the fold (#1299), never a bold warning.
     // An old date alone left somebody asking whether it mattered (#1504):
-    // it says so — nothing is wrong, and another run is worth it.
+    // it says what to do about it, as advice, and that an old date is not
+    // itself a problem (#1740).
     sum.textContent = old
-      ? `Last rehearsed ${resultAge(last.finished_at)} — nothing is wrong, `
-        + "but it is worth another run to see the checks still catch problems."
+      ? `Last rehearsed ${resultAge(last.finished_at)}. Nothing is wrong; run it `
+        + "again now and then to make sure brAIn still spots mistakes."
       : `Last rehearsed ${resultAge(last.finished_at)}: ${said}.`;
     sum.classList.toggle("bad", bad && !old);
     sum.classList.remove("old");
@@ -5769,7 +5802,7 @@ function renderRehearsal(d) {
   // "Details", never a fold whose whole content is another fold (#1120).
   body.innerHTML = rows.length
     ? detailsFold(rows.join("") + detailsFold(tech.join(""), "Details"),
-      (c.rows || []).length ? `The ${c.rows.length} test problems it added, and what the checks said` : "What went wrong")
+      (c.rows || []).length ? `The ${c.rows.length} automations it added, and what brAIn said` : "What went wrong")
     : detailsFold(tech.join(""), "Details");
   body.hidden = !rows.length && !tech.length;
   const step = (d.progress || {}).step;
@@ -6564,6 +6597,10 @@ function syncNeedsCount() {
   // and a decision that only lived one press away would be one nobody saw.
   state.needsCount = n;
   renderNeedsStrip();
+  const grid = $("#grid");
+  const note = grid && grid.children.length === 1 ? grid.firstElementChild : null;
+  if (note && note.dataset.plain === "1") paintCardsEmpty(grid, "");
+  settleLanding();
 }
 
 // One signal per place: the count is the tab's badge and the Needs you
@@ -7194,9 +7231,9 @@ function qWho(who) {
   return p;
 }
 
-// "Fix", then what to do in two lines. Who would do it is said by the
-// primary button under it (Plan, Apply or Add to To Do), so the heading is
-// one word.
+// "Fix", then what to do, whole: the step is what a person agrees to, so it
+// is never cut behind More (#1739). Who would do it is said by the primary
+// button under it (Plan, Apply or Add to To Do), so the heading is one word.
 function qFix(text) {
   const box = el("div", "qfix");
   box.appendChild(el("span", "qfixhead", "Fix"));
@@ -7204,10 +7241,10 @@ function qFix(text) {
   return box;
 }
 
-// A card's body and Fix end in an ellipsis past a few lines, so the cause
-// and the step must have a way to be read whole that is not hidden in
-// Details (1563): a "More" under whatever is cut, found after layout (a
-// width decides what is cut), and kept across a repaint by the card's id.
+// A card's body ends in an ellipsis past a few lines, so the cause must
+// have a way to be read whole that is not hidden in Details (1563): a
+// "More" under it when it is cut, found after layout (a width decides what
+// is cut), and kept across a repaint by the card's id. The Fix is never cut.
 const cardsExpanded = new Set();
 function qMoreRefresh(root) {
   (root || document).querySelectorAll(".qcard").forEach((card) => {
@@ -7215,7 +7252,7 @@ function qMoreRefresh(root) {
     card.querySelectorAll(":scope > .qmore").forEach((b) => b.remove());
     const open = id && cardsExpanded.has(id);
     card.classList.toggle("qexpanded", !!open);
-    const cut = [...card.querySelectorAll(":scope > .card-body, :scope .qfixtext")]
+    const cut = [...card.querySelectorAll(":scope > .card-body")]
       .some((n) => n.scrollHeight > n.clientHeight + 1);
     if (!cut && !open) return;
     const btn = el("button", "btn-tertiary qmore", open ? "Less" : "More");
@@ -7301,14 +7338,16 @@ function importanceWord(row) {
   return IMPORTANCE_WORDS[(row || {}).importance] || "";
 }
 
+// The producer's name ("Automations sending an integration's action to
+// another's device") is not on the face of a finding's card: as a line over
+// the title it read as a rule-check ticket (#1739). It is the card's Source
+// in Details.
 function caseMeta(row) {
   const out = [];
   const weight = importanceWord(row);
   if (weight) out.push(weight);
   const act = actWords(row);
   if (act) out.push(act);
-  const src = sourceName(row);
-  if (src) out.push(src);
   const fs = row.finding_status;
   if (fs === "planning") out.push("Planning");
   else if (fs === "planned") out.push("Plan ready");
@@ -8026,7 +8065,7 @@ function makeLooseFinding(f) {
     id: `f:${f.ts}`, chip: f.source === "house_book" ? "question" : asked ? "question"
       : f.severity === "critical" ? "urgent"
       : f.severity === "info" && !looseAtStake(f) ? "tidy" : "problem",
-    meta: [importanceWord(f), f.severity === "critical" ? "" : actWords(f), sourceName(f), f.waiting_look || !(f.triage || {}).verdict
+    meta: [importanceWord(f), f.severity === "critical" ? "" : actWords(f), f.waiting_look || !(f.triage || {}).verdict
       || (f.triage || {}).verdict === "untriaged" ? "Unchecked" : ""],
     title: bookQuestionWords(f, f.text, f.detail).title,
     body: bookQuestionWords(f, f.text, f.detail).body, who: f.who,
@@ -9949,8 +9988,11 @@ const FACT_KIND_WORDS = {
 // What a person narrows by. "All" is the chip that clears the others, and a
 // kind this house holds nothing of is left out. "Kept by brAIn" are the
 // rows brAIn writes by itself (a card's discoveries, a fix, a season's
-// totals, a suggestion accepted: `facts_store.is_record`): left out of every other list, All
-// included, so the list opens on what people taught (#1565).
+// totals, a suggestion accepted: `facts_store.is_record`), and "Rules you
+// set" and "Not watched" what a Wrong or a Stop watching press set: each is
+// left out of every other list, All included (`facts_store.OWN_VIEW_GROUPS`),
+// so All opens on what is true about the house (#1565, #1741).
+const FACT_OWN_VIEW = new Set(["records", "rule", "unwatched"]);
 const FACT_CHIPS = ["", "area", "entity", "house", "rule", "unwatched", "records"];
 
 // The words a fact is listed in. One shape is rewritten, and only from the
@@ -10145,7 +10187,7 @@ function paintFactChips() {
   // count on each is how many a press would show.
   const kinds = (factsView.facets || {}).kinds || {};
   const total = Object.entries(kinds).reduce(
-    (a, [k, b]) => a + (k === "records" ? 0 : Number(b) || 0), 0);
+    (a, [k, b]) => a + (FACT_OWN_VIEW.has(k) ? 0 : Number(b) || 0), 0);
   FACT_CHIPS.forEach((k) => {
     const n = k ? (Number(kinds[k]) || 0) : total;
     if (k && !n && factsView.kind !== k) return;
@@ -13784,6 +13826,7 @@ function switchView(name) {
   // History was a drawer on Today; it is a pane of its own now.
   if (name === "history") name = "archive";
   if (name === currentView) return;
+  landingOpen = false;
   if (currentView === "memory" && memState.editing && memState.dirty &&
       !window.confirm("Discard your unsaved memory edits?")) return;
   if (currentView === "memory" && memState.editing) setMemEditing(false);
