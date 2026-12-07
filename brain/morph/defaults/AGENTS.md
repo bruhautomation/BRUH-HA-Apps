@@ -536,12 +536,20 @@ Then use it in `dashboard.yaml` as `type: custom:morph-pets`. The contract:
   ("last on Tue 8:12 PM" reads as the coming Tuesday). Every last-ran, last-on,
   last-seen and since on one card uses the same style. Morph's own cards use
   `pastWhen` (`util.js`); a built card writes the same shapes.
-- **A machine that is off shows that it is off, not its empty readings.** An
+- **A machine that is off shows that it is off, not its empty readings, and
+  a chart ends where its readings stop.** An
   oven, a dryer or a heater in off or standby does not draw its live chart
   (a heat line over nothing) or a dash for each reading it has
   while running (inside, target, time left): one line says so ("Oven is
   off", with when it was last used when that is known), and the chart and
-  readings come back when it runs.
+  readings come back when it runs. A chart never carries its last reading
+  on to now once the readings stopped (the readout shows a dash, the entity
+  is `unavailable` or `unknown`, history has a row with no value): the line
+  ends there, the stretch after it is greyed, and a line beside the chart
+  says since when ("No reading since 4:02 PM"), never a flat plateau that
+  reads as live. A stretch with no readings in the middle breaks the line
+  rather than being bridged. Morph's own charts do this
+  (`history.stoppedAt`).
 - **A total agrees with the figures beside it, and a level stops at full.**
   A "Last 24 hours" total, its chart and the card's "today" and "yesterday"
   read the same meter from the same source (statistics' `change`, summed, or
@@ -552,10 +560,13 @@ Then use it in `dashboard.yaml` as `type: custom:morph-pets`. The contract:
   reservoir) above 100% is shown as 100% and "over full", never a bare
   "107%".
 - **No line a card writes ends in an ellipsis: a tab, a chip, a subtitle, a
-  header's status line and an opened card's own sentences fit whole or wrap.**
+  header's status line, a row's status and an opened card's own sentences
+  fit whole or wrap, and the time or amount in one is never the part cut.**
   "Done 9:05 PM", "Running · 31 min left", never a sentence cut off ("last
   load ended 6:15 …", "last notice Nov 2…"). Check it at 390px, closed and
-  opened. A line about the past shortens its date to a word ("Yesterday
+  opened. An appliance's status keeps its figure ("Cleaned 2h ago",
+  "Washer · 31 min left"): shorten the words before it, or let it wrap,
+  never "cleaned …". A line about the past shortens its date to a word ("Yesterday
   8:12 PM") before it gives up words; a sentence wraps (`white-space:normal`,
   no `text-overflow:ellipsis`). A status line that names several things
   names the ones that are on or running first, then the rest, so the part
@@ -589,7 +600,8 @@ Then use it in `dashboard.yaml` as `type: custom:morph-pets`. The contract:
 - **Everything you can press is a 40px target and every button is 44px on
   a phone: a tile's or row's Lock or Unlock button, a footer's buttons,
   Tune, a person's tile, header icons and chips included, its word never
-  clipped, and a chip that cannot be pressed does not look like one.** A
+  clipped or traded for a bare icon, no two targets overlap, and a chip that
+  cannot be pressed does not look like one.** A
   tile's or row's action
   button (Lock, Unlock, Open, Start) is the press that matters most on the
   card: give the one class they all share `min-height: 40px`, padding and
@@ -606,10 +618,15 @@ Then use it in `dashboard.yaml` as `type: custom:morph-pets`. The contract:
   is a target too) is at least 40px tall and 40px wide (`min-height` and
   `min-width`, never a fixed `height` under it), at 390px and at 1200px, with
   a gap between neighbours, so a finger on a phone hits the one it means. A
-  row of chips wraps rather than shrinking them. Where a 40px box would move
-  the layout (a word inside a sentence, a slim chip), keep the look and pad
-  the box itself: `padding-block` with an equal negative `margin-block`, so
-  the element's own box (what a tap and a measure hit) is 40px. A transparent
+  row of chips wraps rather than shrinking them, and its rows keep a gap: a
+  chip in a row that can wrap has its whole 40px box in the flow, never a
+  negative margin, which lays one row's boxes over the next. Where a 40px
+  box would move the layout (a word inside a sentence, a slim chip alone on
+  its line), keep the look and pad the box itself: `padding-block` with an
+  equal negative `margin-block`, so the element's own box (what a tap and a
+  measure hit) is 40px. A tile's name and its Lock or Unlock button both
+  stay whole on a narrow tile: the name wraps, and the button keeps its word
+  (on a row under the name when the tile is too narrow for both). A transparent
   `::before` does not count inside a row that scrolls sideways or any box
   with `overflow` other than visible: it is clipped there, and the box a
   finger can hit stays small.
