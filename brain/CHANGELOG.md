@@ -2,6 +2,15 @@
 
 All notable changes to **brAIn**, newest first. This project adheres to [Semantic Versioning](https://semver.org).
 
+## 5.5.73
+
+### Fixed
+
+- Morph: a tile's name and the first part of its status wrap instead of being cut, and on a narrow tile the Lock or Unlock button keeps its word on a row under the name (1744).
+- Morph: chips and controls on a room's cards are at least 44px and no longer overlap when their row wraps; the thermostat's − and + are full size (1746).
+- Morph: appliance statuses wrap at a separator so their time or amount is never cut off on a phone (1748).
+- Morph: a graph ends where its readings stop, greys the time after, breaks across a gap, and says "No reading since …" once the last reading is a few minutes old, instead of drawing the last value flat to now (1745).
+
 ## 5.5.72
 
 ### Changed
