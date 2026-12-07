@@ -34,11 +34,6 @@ from .entity import BrevilleEntity, async_add_appliance_entities
 
 PARALLEL_UPDATES = 0
 
-# The Error sensor's state out of contact when no error was reported: not an
-# appliance error code, so it is not in ERROR_OPTIONS (what the appliance sends).
-ERROR_OFFLINE = "offline"
-
-
 @dataclass(frozen=True, kw_only=True)
 class BrevilleSensorDescription(SensorEntityDescription):
     value_fn: Callable[[Appliance], StateType | datetime]
@@ -109,13 +104,13 @@ SENSORS: tuple[BrevilleSensorDescription, ...] = (
     BrevilleSensorDescription(
         key="error",
         device_class=SensorDeviceClass.ENUM,
-        options=[*ERROR_OPTIONS, ERROR_OFFLINE],
+        options=ERROR_OPTIONS,
         entity_category=EntityCategory.DIAGNOSTIC,
         value_fn=lambda a: a.status.error,
-        # The last error seen, as the Problem sensor keeps it; with none, that
-        # it is offline, so the entity read on its own does not say "none"
-        # about an appliance nobody can hear (its offline_* attributes say why).
-        last_known_fn=lambda a: a.status.error if a.status.error != "none" else ERROR_OFFLINE,
+        # The last error the appliance reported ("none" with none), as the
+        # Problem sensor keeps it. Being offline is not a device error: the
+        # Status sensor says it, with the reason.
+        last_known_fn=lambda a: a.status.error,
     ),
 )
 
@@ -203,11 +198,7 @@ class BrevilleSensor(BrevilleEntity, SensorEntity):
                 self.appliance
             ):
                 return None
-            attrs = self.coordinator.last_known(self.appliance)
-            if key == "error":
-                # Why it is offline and what to try, on the entity that says so.
-                attrs.update(self.coordinator.offline_attributes(self.appliance))
-            return attrs
+            return self.coordinator.last_known(self.appliance)
         appliance = self.appliance
         attrs = {
             "last_contact": house_time(appliance.last_contact),
@@ -216,6 +207,9 @@ class BrevilleSensor(BrevilleEntity, SensorEntity):
         if (note := self.coordinator.cook_note(appliance)) is not None:
             attrs["last_cook_note"] = note
         attrs.update(self.coordinator.offline_attributes(appliance))
+        # The controls that are unavailable, and that they come back online:
+        # an unavailable entity carries no attributes of its own.
+        attrs.update(self.coordinator.controls_report(appliance))
         return attrs
 
     @property

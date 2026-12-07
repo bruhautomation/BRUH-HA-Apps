@@ -121,7 +121,6 @@
         "name": "Fel",
         "state": {
           "none": "Inget",
-          "offline": "Offline",
           "other": "Annat",
           "button_pressed": "Stoppad med knappen",
           "low_water_level": "Låg vattennivå",
@@ -160,6 +159,39 @@
       }
     },
     "select": {
+      "preset": {
+        "name": "Förinställning",
+        "state": {
+          "steak_rare": "Biff, blodig",
+          "steak_medium_rare": "Biff, rosa",
+          "steak_medium": "Biff, medium",
+          "steak_well_done": "Biff, genomstekt",
+          "beef_roast": "Rostbiff",
+          "short_ribs": "Nötrevben",
+          "pork_chop": "Fläskkotlett",
+          "pulled_pork": "Rivet fläsk",
+          "chicken_breast": "Kycklingfilé",
+          "chicken_thighs": "Kycklinglår",
+          "salmon": "Lax",
+          "white_fish": "Vit fisk",
+          "shrimp": "Räkor",
+          "soft_eggs": "Löskokta ägg",
+          "vegetables": "Grönsaker",
+          "frozen_fries": "Frysta pommes frites",
+          "chicken_wings": "Kycklingvingar",
+          "frozen_pizza": "Fryst pizza",
+          "fresh_pizza": "Färsk pizza",
+          "roast_vegetables": "Ugnsrostade grönsaker",
+          "roast_chicken": "Helstekt kyckling",
+          "cookies": "Småkakor",
+          "cake": "Mjuk kaka",
+          "leftovers": "Rester",
+          "salmon_fillets": "Laxfiléer",
+          "dried_fruit": "Torkad frukt",
+          "bread_dough": "Bröddeg",
+          "pot_roast": "Grytstek"
+        }
+      },
       "oven_mode": {
         "name": "Läge",
         "state": {

@@ -121,7 +121,6 @@
         "name": "Error",
         "state": {
           "none": "Ninguno",
-          "offline": "Sin conexión",
           "other": "Otro",
           "button_pressed": "Detenido con el botón",
           "low_water_level": "Nivel de agua bajo",
@@ -160,6 +159,39 @@
       }
     },
     "select": {
+      "preset": {
+        "name": "Preajuste",
+        "state": {
+          "steak_rare": "Filete, poco hecho",
+          "steak_medium_rare": "Filete, al punto",
+          "steak_medium": "Filete, hecho",
+          "steak_well_done": "Filete, muy hecho",
+          "beef_roast": "Rosbif",
+          "short_ribs": "Costilla de vaca",
+          "pork_chop": "Chuleta de cerdo",
+          "pulled_pork": "Paleta de cerdo desmenuzada",
+          "chicken_breast": "Pechuga de pollo",
+          "chicken_thighs": "Contramuslos de pollo",
+          "salmon": "Salmón",
+          "white_fish": "Pescado blanco",
+          "shrimp": "Gambas",
+          "soft_eggs": "Huevos pasados por agua",
+          "vegetables": "Verduras",
+          "frozen_fries": "Patatas fritas congeladas",
+          "chicken_wings": "Alitas de pollo",
+          "frozen_pizza": "Pizza congelada",
+          "fresh_pizza": "Pizza fresca",
+          "roast_vegetables": "Verduras asadas",
+          "roast_chicken": "Pollo asado",
+          "cookies": "Galletas",
+          "cake": "Bizcocho",
+          "leftovers": "Sobras",
+          "salmon_fillets": "Filetes de salmón",
+          "dried_fruit": "Fruta deshidratada",
+          "bread_dough": "Masa de pan",
+          "pot_roast": "Estofado de ternera"
+        }
+      },
       "oven_mode": {
         "name": "Modo",
         "state": {

@@ -46,12 +46,22 @@ class BrevilleEntity(CoordinatorEntity[BrevilleCoordinator]):
     """An entity belonging to one appliance."""
 
     _attr_has_entity_name = True
+    # Something a person uses (a switch, button, select or number), rather than
+    # a reading: the coordinator knows them by key, to say which are unavailable
+    # and which set the next cook.
+    control = False
 
     def __init__(self, coordinator: BrevilleCoordinator, appliance: Appliance, key: str) -> None:
         super().__init__(coordinator)
         self._appliance = appliance
+        self.key = key
         self._attr_unique_id = f"{appliance.serial}_{key}"
         self._attr_translation_key = key
+
+    async def async_added_to_hass(self) -> None:
+        await super().async_added_to_hass()
+        if self.control:
+            self.async_on_remove(self.coordinator.add_control(self._appliance, self))
 
     @property
     def device_info(self) -> DeviceInfo:
@@ -70,6 +80,13 @@ class BrevilleEntity(CoordinatorEntity[BrevilleCoordinator]):
             name=appliance.name or info.product,
             serial_number=appliance.serial,
         )
+
+    @property
+    def applies(self) -> bool:
+        """Whether this control means anything for the settings as they are
+        (a level only for the modes that have one): one that does not is
+        unavailable for that, not for the appliance being offline."""
+        return True
 
     @property
     def appliance(self) -> Appliance:

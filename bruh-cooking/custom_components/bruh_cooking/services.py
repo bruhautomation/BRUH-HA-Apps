@@ -254,7 +254,7 @@ def _same_cook(a: CookSettings, b: CookSettings) -> bool:
     )
 
 
-def _presets_like(
+def presets_like(
     hass: HomeAssistant, appliance: Appliance, presets: Iterable[Preset]
 ) -> tuple[Preset | None, list[Preset]]:
     """The preset the next cook's settings are exactly, and every timed one at its temperature.
@@ -313,7 +313,7 @@ def _next_cook(
 ) -> tuple[str, str | None, str | None]:
     """next_cook_summary's text, matching preset and tip for an appliance that can start."""
     settings = appliance.settings
-    exact, timed = _presets_like(hass, appliance, presets)
+    exact, timed = presets_like(hass, appliance, presets)
     tip = None
     if appliance.model != MODEL_BOV950:
         degrees = _degrees(hass, settings.temperature_c)
@@ -380,11 +380,19 @@ def describe(
     presets: Iterable[Preset] = (),
 ) -> dict[str, Any]:
     """One appliance as brAIn reads it: what it is doing, and what the next cook would be."""
-    from .coordinator import house_time
+    from .coordinator import NEXT_COOK_CONTROLS, control_name, house_time, listed
 
     status = appliance.status
     online = coordinator.in_contact(appliance)
     summary, matching, tip = next_cook_summary(hass, appliance, presets, online=online)
+    # The entities that set the next cook, named in the summary so a person
+    # knows where to change it.
+    setters = coordinator.controls(appliance, NEXT_COOK_CONTROLS)
+    if setters:
+        summary += f" Change it with {listed([control_name(e) for e in setters])}"
+        if appliance.model != MODEL_BOV950 and any(e.key == "cook_time" for e in setters):
+            summary += f" ({control_name(next(e for e in setters if e.key == 'cook_time'))} 0 is no timer)"
+        summary += "."
     info = MODELS[appliance.model]
     settings = appliance.settings
     device = _device(hass, appliance)
@@ -420,6 +428,8 @@ def describe(
             # Every preset at this temperature, for a cook with no timer that can
             # start now; None otherwise.
             "tip": tip,
+            # The entities named in the summary.
+            "set_by": [entity.entity_id for entity in setters],
         },
     }
     out["last_contact"] = house_time(appliance.last_contact)
@@ -431,6 +441,9 @@ def describe(
         out["offline_since"] = report["since"]
         out["offline_reason"] = report["text"]
         out["offline_to_try"] = report["to_try"]
+    # Which controls are unavailable while it cannot be reached, and that they
+    # come back: control_allowed is whether this model may be driven at all.
+    out.update(coordinator.controls_report(appliance))
     if info.kind.value == "oven":
         out["mode"] = status.cook_mode or status.mode
         out["convection"] = status.convection

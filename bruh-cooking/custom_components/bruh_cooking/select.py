@@ -1,4 +1,8 @@
-"""Oven mode, convection and level for the next BOV950 cook."""
+"""The next cook's preset, and the oven's mode, convection and level for it.
+
+Every select here sets what the next cook will be. None starts one: Cook (or
+brAIn's start) does that.
+"""
 
 from __future__ import annotations
 
@@ -21,6 +25,8 @@ from .appliance import (
 )
 from .const import DOMAIN
 from .entity import BrevilleEntity, async_add_appliance_entities
+from .presets import BUILTIN_PRESETS, Preset, PresetError, preset_fits
+from .services import presets_like
 
 PARALLEL_UPDATES = 0
 
@@ -38,19 +44,96 @@ async def async_setup_entry(
     async_add_appliance_entities(
         entry,
         async_add_entities,
-        lambda coordinator, appliance: (
-            [
-                OvenModeSelect(coordinator, appliance, "oven_mode"),
-                ConvectionSelect(coordinator, appliance, "convection"),
-                LevelSelect(coordinator, appliance, "level"),
-            ]
-            if appliance.model == MODEL_BOV950
-            else []
-        ),
+        lambda coordinator, appliance: [
+            PresetSelect(coordinator, appliance, "preset"),
+            *(
+                [
+                    OvenModeSelect(coordinator, appliance, "oven_mode"),
+                    ConvectionSelect(coordinator, appliance, "convection"),
+                    LevelSelect(coordinator, appliance, "level"),
+                ]
+                if appliance.model == MODEL_BOV950
+                else []
+            ),
+        ],
     )
 
 
+class PresetSelect(BrevilleEntity, SelectEntity):
+    """Fills in the next cook's settings from a preset, as the panel's preset list does.
+
+    It never starts a cook: picking one sets Target temperature and Cook time
+    (and, for the oven, the mode and its settings), and Cook starts it. The
+    options are the built-in presets that fit this appliance (by id, named in
+    the translations) and the saved ones (by name). The current option is the
+    preset the next cook's settings exactly are, so it clears by itself when a
+    setting is changed by hand. Like the settings numbers it stays usable while
+    the appliance is offline (the settings are kept here and sent at the
+    start), and not while a cook is open: the panel refuses that too.
+    """
+
+    control = True
+
+    def __init__(self, coordinator, appliance, key: str) -> None:
+        super().__init__(coordinator, appliance, key)
+        # The saved presets: the panel's own list, loaded when this is added.
+        self._custom: list[Preset] = []
+
+    async def async_added_to_hass(self) -> None:
+        await super().async_added_to_hass()
+        # Lazily: panel_api imports the platforms' package.
+        from .panel_api import _panel_data
+
+        self._custom = await _panel_data(self.hass).async_custom()
+
+    def _presets(self) -> list[tuple[str, Preset]]:
+        out: dict[str, Preset] = {}
+        for preset in (*BUILTIN_PRESETS, *self._custom):
+            if preset_fits(preset, self.appliance.model):
+                out.setdefault(preset.id if preset.builtin else preset.name or preset.id, preset)
+        return list(out.items())
+
+    @property
+    def available(self) -> bool:
+        if self.coordinator.cook_open(self.appliance):
+            return False
+        return self.appliance.on_account
+
+    @property
+    def options(self) -> list[str]:
+        return [option for option, _ in self._presets()]
+
+    @property
+    def current_option(self) -> str | None:
+        presets = self._presets()
+        exact, _ = presets_like(self.hass, self.appliance, (p for _, p in presets))
+        return next((option for option, preset in presets if preset is exact), None)
+
+    async def async_select_option(self, option: str) -> None:
+        if self.coordinator.cook_open(self.appliance):
+            raise ServiceValidationError(
+                translation_domain=DOMAIN, translation_key="stop_cook_first"
+            )
+        preset = dict(self._presets()).get(option)
+        if preset is None:
+            raise ServiceValidationError(
+                translation_domain=DOMAIN,
+                translation_key="unknown_preset",
+                translation_placeholders={"preset": option},
+            )
+        try:
+            self.coordinator.apply_preset(self.appliance, preset)
+        except PresetError as err:
+            raise ServiceValidationError(
+                translation_domain=DOMAIN,
+                translation_key="preset_does_not_fit",
+                translation_placeholders={"preset": option, "error": str(err)},
+            ) from err
+
+
 class OvenSettingSelect(BrevilleEntity, SelectEntity, RestoreEntity):
+    control = True
+
     @property
     def mode(self) -> OvenMode | None:
         """The mode whose options apply: the running one, else the selected one."""
@@ -135,8 +218,12 @@ class LevelSelect(OvenSettingSelect):
         return LEVEL_OPTIONS.get(mode.type, {}) if mode else {}
 
     @property
+    def applies(self) -> bool:
+        return bool(self._levels)
+
+    @property
     def available(self) -> bool:
-        return bool(self._levels) and super().available
+        return self.applies and super().available
 
     @property
     def options(self) -> list[str]:

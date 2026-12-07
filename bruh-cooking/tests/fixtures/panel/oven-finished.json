@@ -23,17 +23,26 @@
       "continue": {
         "button": "button.kitchen_oven_continue"
       },
-      "cook": {
-        "switch": "switch.kitchen_oven_cook"
+      "preset": {
+        "select": "select.kitchen_oven_preset"
       },
-      "auto_start_timer": {
-        "switch": "switch.kitchen_oven_start_timer_automatically"
+      "oven_mode": {
+        "select": "select.kitchen_oven_mode"
       },
-      "keep_warm": {
-        "switch": "switch.kitchen_oven_keep_warm"
+      "convection": {
+        "select": "select.kitchen_oven_convection"
       },
-      "frozen": {
-        "switch": "switch.kitchen_oven_frozen_food"
+      "level": {
+        "select": "select.kitchen_oven_level"
+      },
+      "cooking": {
+        "binary_sensor": "binary_sensor.kitchen_oven_cooking"
+      },
+      "door": {
+        "binary_sensor": "binary_sensor.kitchen_oven_door"
+      },
+      "problem": {
+        "binary_sensor": "binary_sensor.kitchen_oven_problem"
       },
       "status": {
         "sensor": "sensor.kitchen_oven_status"
@@ -56,23 +65,17 @@
       "error": {
         "sensor": "sensor.kitchen_oven_error"
       },
-      "oven_mode": {
-        "select": "select.kitchen_oven_mode"
+      "cook": {
+        "switch": "switch.kitchen_oven_cook"
       },
-      "convection": {
-        "select": "select.kitchen_oven_convection"
+      "auto_start_timer": {
+        "switch": "switch.kitchen_oven_start_timer_automatically"
       },
-      "level": {
-        "select": "select.kitchen_oven_level"
+      "keep_warm": {
+        "switch": "switch.kitchen_oven_keep_warm"
       },
-      "cooking": {
-        "binary_sensor": "binary_sensor.kitchen_oven_cooking"
-      },
-      "door": {
-        "binary_sensor": "binary_sensor.kitchen_oven_door"
-      },
-      "problem": {
-        "binary_sensor": "binary_sensor.kitchen_oven_problem"
+      "frozen": {
+        "switch": "switch.kitchen_oven_frozen_food"
       },
       "target_temperature": {
         "number": "number.kitchen_oven_target_temperature"
@@ -220,6 +223,30 @@
       "last_changed": "2026-10-25T18:00:00+00:00",
       "last_updated": "2026-10-25T18:00:00+00:00"
     },
+    "select.kitchen_oven_preset": {
+      "entity_id": "select.kitchen_oven_preset",
+      "state": "unknown",
+      "attributes": {
+        "options": [
+          "frozen_fries",
+          "chicken_wings",
+          "frozen_pizza",
+          "fresh_pizza",
+          "roast_vegetables",
+          "roast_chicken",
+          "cookies",
+          "cake",
+          "leftovers",
+          "salmon_fillets",
+          "dried_fruit",
+          "bread_dough",
+          "pot_roast"
+        ],
+        "friendly_name": "Kitchen Oven Preset"
+      },
+      "last_changed": "2026-10-25T18:00:00+00:00",
+      "last_updated": "2026-10-25T18:00:00+00:00"
+    },
     "sensor.kitchen_oven_active_mode": {
       "entity_id": "sensor.kitchen_oven_active_mode",
       "state": "unknown",
@@ -285,8 +312,7 @@
           "power_loss",
           "stuck_motor",
           "tipped_over",
-          "water_leakage",
-          "offline"
+          "water_leakage"
         ],
         "device_class": "enum",
         "friendly_name": "Kitchen Oven Error"
