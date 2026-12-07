@@ -2,6 +2,15 @@
 
 All notable changes to **brAIn**, newest first. This project adheres to [Semantic Versioning](https://semver.org).
 
+## 5.5.72
+
+### Changed
+
+- Insights opens on Needs you when there are no insight cards yet and something is waiting, instead of an empty Cards tab (1742).
+- Finding cards lead with what is wrong: the check's category line is gone from the card's face (it stays under Details), the whole fix shows without pressing More, and an automation with no name is called by Home Assistant's name for it or the words of its id, never the raw id (1739).
+- Settings › Developer says in plain words what rehearsing does (adds a few automations with a deliberate mistake, checks brAIn spots each, then deletes them, and asks first), and an old result reads as advice (1740).
+- Knowledge's All view lists things true about the house; the rows a Wrong or Stop watching press writes are under their own Rules you set and Not watched chips (1741).
+
 ## 5.5.71
 
 ### Changed
