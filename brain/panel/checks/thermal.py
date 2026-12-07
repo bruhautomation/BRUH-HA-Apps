@@ -293,6 +293,23 @@ def _cold_enough(unit: str) -> float:
     return COLD_ENOUGH_C * 1.8 + 32.0 if unit == "°F" else COLD_ENOUGH_C
 
 
+def _outside_space_fix(house: House, eid: str, entry: dict, fix: str,
+                       outside: str) -> str:
+    """``fix`` for a heated room, or, for a space nothing conditions
+    (`unconditioned_space`: the household's word, the area's name or the
+    heat model's measurement), a step that says so first (#1755): a garage
+    with a heater in it is not a living room, and "check the valve" or
+    "start earlier" read as if it were. The row is still filed, because a
+    thermostat in the room asks for that temperature."""
+    why = unconditioned_space(house, eid, entry)
+    if not why:
+        return fix
+    area = house.area_of(eid)
+    room = f"the {area}" if area else "this space"
+    return (f"brAIn reads {room} as a space nothing heats the way it heats "
+            f"the house ({why}). {outside[:1].upper()}{outside[1:]}")
+
+
 def underheated(snap: dict, now: float) -> list[dict]:
     """A room the heating cannot bring to what it is asked for."""
     house = House(snap)
@@ -314,12 +331,18 @@ def underheated(snap: dict, now: float) -> list[dict]:
                 f"heat going out at about {numfmt.temperature(hit['ceiling'], unit)}, so it "
                 f"is short by roughly {numfmt.temperature(short, unit, delta=True)} whatever the "
                 "thermostat is set to."),
-            "fix": (
+            "fix": _outside_space_fix(house, hit["entity_id"], hit["entry"], (
                 "Something is limiting the heat that reaches this room, "
                 "rather than the schedule being too short: a valve or vent "
                 "that does not open fully, a heater too small for the room, "
                 "or a zone that never calls for heat. Check the valve or "
-                "vent first — it is the cheapest to rule out."),
+                "vent first — it is the cheapest to rule out."), (
+                "a heater there is warming a space that loses its heat to "
+                "outside, so it may never reach "
+                f"{numfmt.temperature(hit['target'], unit)}. If it does "
+                "not need to, set the thermostat lower or dismiss this and "
+                "say so; if it does, the heater is too small for the space "
+                "or the space needs insulating.")),
             "severity": "warning",
             "fixable": False,
             "entity_id": hit["entity_id"],
@@ -546,15 +569,34 @@ _UNCONDITIONED_AREA_RE = re.compile(
                               reverse=True)) + r")(?:\s+\d+)?\s*$", re.I)
 
 
+# A space whose thermometer sat no more than this above outside on cold
+# nights (`thermal.outside_gap`) follows outside, whatever heater is in
+# it or the sun did to it by day (#1755). Celsius; scaled for a Fahrenheit
+# house. A heated room sits ten or more above outside on a cold hour.
+FOLLOWS_OUTSIDE_C = 4.0
+
+
 def unconditioned_space(house: House, eid: str,
                         entry: dict | None = None) -> str:
     """Why the space ``eid`` reads is one nothing conditions, or "": the
-    household said so (`said_unconditioned`, with the second look's
-    reading), the area's own name is one of `UNCONDITIONED_AREA_WORDS`, or
-    the heat model measured it losing heat with nothing ever warming it (a
-    fitted loss and no measured gain: it follows outside)."""
+    household said nothing heats it (the ``heating`` part of what they
+    said, or the second look's reading of their answer, #1476), the area's
+    own name is one of `UNCONDITIONED_AREA_WORDS`, or the heat model
+    measured it following outside: losing heat with nothing ever warming
+    it (a fitted loss and no measured gain), or sitting within
+    `FOLLOWS_OUTSIDE_C` of outside on cold nights (`outside_gap`).
+
+    Read only by the checks that compare a room with the house's heating or
+    comfort (`heat_loss`, the dehumidifier's damp air) and the ones that
+    reword for it (`underheated`, `preheat`), never by `freeze` or the
+    frost warning. So, unlike `said_unconditioned`, the household's word
+    holds here whatever heater is in the room (#1755): it holds for the
+    room's own name and its measurement already, and a garage with a
+    heater in it that the owner called unconditioned is not a living room.
+    Insulation alone is still not heating (#1336)."""
     area = house.area_id_of(eid)
-    if area and area in said_unconditioned(house, placed=True):
+    if area and area in (_said_areas(house, "heating")
+                         | _said_areas(house, "placed")):
         return "you said nothing heats this space"
     name = house.areas.get(area, "") if area else ""
     if name and _UNCONDITIONED_AREA_RE.search(name):
@@ -562,6 +604,14 @@ def unconditioned_space(house: House, eid: str,
     if isinstance(entry, dict) and entry.get("k") and not entry.get("gain"):
         return ("in four weeks of readings nothing was measured warming it, "
                 "so it follows the outside temperature")
+    gap = num((entry or {}).get("outside_gap")) if isinstance(
+        entry, dict) else None
+    unit = str((house.snap.get("thermal") or {}).get("unit") or "°C")
+    if gap is not None and gap <= _deg(FOLLOWS_OUTSIDE_C, unit):
+        return ("over four weeks it stayed within "
+                f"{numfmt.temperature(max(gap, 0.0), unit, delta=True)} "
+                "of outside on cold nights, so it follows the outside "
+                "temperature")
     return ""
 
 
@@ -783,10 +833,14 @@ def preheat(snap: dict, now: float) -> list[dict]:
                 f"{numfmt.span(lead_min * 60)} to climb, so the call "
                 f"would need to come at about {start // 60:02d}:"
                 f"{start % 60:02d}."),
-            "fix": (
+            "fix": _outside_space_fix(house, eid, entry, (
                 "Move the heating schedule for this room earlier by about "
                 f"{numfmt.span(lead_min * 60)}, or give the thermostat a "
-                "target that starts before the house does."),
+                "target that starts before the house does."), (
+                "starting the heating earlier spends heat it loses quickly "
+                "to outside. If nobody needs it warm first thing, dismiss "
+                "this and say so; otherwise move its schedule earlier by "
+                f"about {numfmt.span(lead_min * 60)}.")),
             "severity": "info",
             "fixable": False,
             "entity_id": eid,
