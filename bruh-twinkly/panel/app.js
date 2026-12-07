@@ -55,7 +55,9 @@ const S = {
   busyLook: "",
   draft: null,
   preview: null,     // {frames:Uint8Array, n, fps, count}
-  live: false,
+  live: false,       // something from this page is streaming to the tree
+  liveLook: "",      // ...and it is this saved look, tried from the Looks tab
+  liveBefore: "",    // what the tree was playing before the look was tried
   scanTimer: null,
   lineupDraft: {},
 };
@@ -179,6 +181,8 @@ function renderNow() {
     what.replaceChildren(`Not answering at ${tree.host}. Check it is plugged in and on Wi-Fi.`);
   } else if (tree.mode === "off") {
     what.replaceChildren("Off");
+  } else if (S.liveLook && tree.mode === "rt" && lookById(S.liveLook)) {
+    what.replaceChildren("Trying ", el("b", { text: lookById(S.liveLook).name }));
   } else if (tree.playing) {
     what.replaceChildren("Playing ", el("b", { text: tree.playing.name }));
   } else {
@@ -207,6 +211,7 @@ $("#treePick").addEventListener("change", (e) => {
 $("#power").addEventListener("change", async (e) => {
   const tree = currentTree();
   if (!tree) return;
+  dropLive();  // the add-on stops a running preview itself when the power changes
   await runJob(api(`api/trees/${tree.id}/power`, { body: { on: e.target.checked } }));
 });
 
@@ -256,10 +261,13 @@ async function runJob(started, { lookId = "", retry = null } = {}) {
   return job;
 }
 
-function playLook(lookId) {
+async function playLook(lookId) {
   const tree = currentTree();
   if (!tree) { toast("Add your Twinkly first.", { bad: true }); return; }
-  stopLive();
+  // Writing a look stops a preview on the add-on's side, without first
+  // putting the old look back; if the write fails, the add-on puts it back.
+  if (liveBusy) await liveBusy;
+  dropLive();
   const start = (manage = false) => api(`api/trees/${tree.id}/play`, { body: { look: lookId, manage_memory: manage } });
   return runJob(start(), { lookId, retry: () => start(true) });
 }
@@ -275,7 +283,7 @@ function renderLooks(force = false) {
   // Redrawn only when something on it changed: the poll runs every few
   // seconds, and a redraw restarts every card's animation.
   const sig = JSON.stringify([looks.map((l) => [l.id, l.name, l.blurb, l.style]), playing, S.busyLook,
-    Object.keys(S.thumbs).length]);
+    S.liveLook, Object.keys(S.thumbs).length]);
   if (!force && sig === looksSig) return;
   looksSig = sig;
   const sections = [];
@@ -285,7 +293,7 @@ function renderLooks(force = false) {
     sections.push(el("section", { class: "section" },
       el("div", { class: "section-head" }, el("h3", { text: cat.label }),
         el("span", { class: "count", text: String(inCat.length) })),
-      el("div", { class: "grid" }, inCat.map((look) => lookCard(look, look.id === playing)))));
+      el("div", { class: "grid" }, inCat.map((look) => lookCard(look, look.id === playing && !S.liveLook)))));
   }
   holder.replaceChildren(...sections);
   observeThumbs();
@@ -293,15 +301,20 @@ function renderLooks(force = false) {
 
 function lookCard(look, isPlaying) {
   const canvas = el("canvas", { class: "thumb", "data-look": look.id, width: "240", height: "180" });
-  const card = el("article", { class: `look${isPlaying ? " playing" : ""}` },
-    el("button", { class: "look-play", "aria-label": `Play ${look.name}`, onclick: () => playLook(look.id) },
+  const trying = S.liveLook === look.id;
+  const card = el("article", { class: `look${isPlaying ? " playing" : ""}${trying ? " trying" : ""}` },
+    el("button", {
+      class: "look-play", "aria-label": `Try ${look.name} on your tree`, "aria-pressed": String(trying),
+      onclick: () => tryLook(look.id),
+    },
       canvas,
       el("div", { class: "look-body" },
         el("span", { class: "look-name", text: look.name }),
         el("span", { class: "look-blurb", text: look.blurb || "" }))),
     el("div", { class: "look-foot" },
-      isPlaying ? el("span", { class: "badge gold", text: "Playing" })
-        : el("span", { class: "badge", text: styleLabel(look.style) }),
+      trying ? el("span", { class: "badge azure", text: "Trying" })
+        : isPlaying ? el("span", { class: "badge gold", text: "Playing" })
+          : el("span", { class: "badge", text: styleLabel(look.style) }),
       el("button", { class: "btn small ghost", onclick: () => editLook(look) }, "Edit")),
     S.busyLook === look.id ? el("div", { class: "busy", text: "Writing to your tree…" }) : null);
   return card;
@@ -552,7 +565,7 @@ $("#shuffle").addEventListener("click", () => { S.draft.seed = Math.floor(Math.r
 $("#newLook").addEventListener("click", () => { newDraft(); changed(); });
 
 function changed() { renderEditor(); changedSoon(); }
-const changedSoon = debounce(() => { renderPreview(); if (S.live) sendLive(); }, 180);
+const changedSoon = debounce(() => { renderPreview(); if (S.live && !S.liveLook) sendLive(); }, 180);
 
 function draftLook() {
   const d = S.draft;
@@ -627,24 +640,49 @@ $("#deleteLook").addEventListener("click", async () => {
   } catch (err) { toast(err.message, { bad: true }); }
 });
 
-/* -- live on the tree ----------------------------------------------------------- */
+/* -- live on the tree -----------------------------------------------------------
+ * Trying a look (the Looks tab) and the editor's preview both stream frames
+ * over real-time mode: nothing is written to the lights' memory, and the
+ * add-on puts back what was playing when the preview stops, when the page
+ * stops pinging it (45 s) or after 15 minutes. Only Send to my tree and the
+ * editor's Save and put on my tree write a look.
+ */
 
 let livePing = 0;
-async function sendLive() {
-  const tree = currentTree();
-  if (!tree) return;
-  try {
-    await api(`api/trees/${tree.id}/live`, { body: { look: draftLook() } });
-  } catch (err) {
-    toast(err.message, { bad: true });
-    setLive(false);
+let liveBusy = null;   // the request in flight, so a stop or a send waits for it
+let liveNext = null;   // the latest thing asked for while one was in flight
+function pushLive(body) {
+  liveNext = body;
+  if (!liveBusy) {
+    liveBusy = (async () => {
+      while (liveNext) {
+        const next = liveNext;
+        liveNext = null;
+        const tree = currentTree();
+        if (!tree || !S.live) break;
+        try {
+          await api(`api/trees/${tree.id}/live`, { body: next });
+        } catch (err) {
+          toast(err.message, { bad: true });
+          setLive(false);
+          break;
+        }
+      }
+      liveBusy = null;
+    })();
   }
+  return liveBusy;
 }
-function setLive(on) {
+function sendLive() { return pushLive({ look: draftLook() }); }
+
+function setLive(on, lookId = "") {
+  const was = S.liveLook;
   S.live = on;
-  $("#liveBtn").setAttribute("aria-pressed", String(on));
-  $("#liveLabel").textContent = on ? "Showing on my tree — stop" : "Preview on my tree";
-  $("#liveNote").textContent = on ? "Nothing is saved yet. Your tree goes back to what it was playing when you stop." : "";
+  S.liveLook = on ? lookId : "";
+  if (!on) liveNext = null;
+  $("#liveBtn").setAttribute("aria-pressed", String(on && !lookId));
+  $("#liveLabel").textContent = on && !lookId ? "Showing on my tree — stop" : "Preview on my tree";
+  $("#liveNote").textContent = on && !lookId ? "Nothing is saved yet. Your tree goes back to what it was playing when you stop." : "";
   clearInterval(livePing);
   if (on) {
     livePing = setInterval(async () => {
@@ -652,17 +690,62 @@ function setLive(on) {
       if (!tree) return;
       try {
         const r = await api(`api/trees/${tree.id}/live/ping`, { body: {} });
-        if (!r.live) setLive(false);
+        if (!r.live && !liveBusy) { setLive(false); refresh(true); }
       } catch (_) { /* next ping */ }
     }, 10000);
   }
+  renderTrying();
+  if (was !== S.liveLook && S.state) { renderLooks(); renderNow(); }
 }
+// Forget the preview on this page only: the add-on stops it itself when a
+// look is written or the power changes.
+function dropLive() { setLive(false); }
 function stopLive() {
   if (!S.live) return;
   const tree = currentTree();
   setLive(false);
-  if (tree) api(`api/trees/${tree.id}/live`, { method: "DELETE", keepalive: true }).catch(() => {});
+  if (!tree) return;
+  const stop = () => api(`api/trees/${tree.id}/live`, { method: "DELETE", keepalive: true }).catch(() => {});
+  stop();
+  // A preview request still on its way would start it again after the stop.
+  if (liveBusy) liveBusy.then(stop);
 }
+
+function tryLook(lookId) {
+  const tree = currentTree();
+  if (!tree) { toast("Add your Twinkly first.", { bad: true }); return; }
+  if (S.busyLook) return;
+  if (S.liveLook === lookId) return;
+  if (!S.live) {
+    S.liveBefore = tree.mode === "off" ? "off" : tree.playing ? tree.playing.name : "";
+  }
+  setLive(true, lookId);
+  pushLive({ look: lookId });
+}
+
+function renderTrying() {
+  const bar = $("#previewBar");
+  const look = S.liveLook ? lookById(S.liveLook) : null;
+  const tree = currentTree();
+  bar.hidden = !look;
+  document.body.classList.toggle("trying", !!look);
+  if (!look) return;
+  const name = tree ? tree.name : "Your tree";
+  $("#pvTitle").textContent = `Trying ${look.name}`;
+  $("#pvNote").textContent = S.liveBefore === "off"
+    ? `Not saved. ${name} turns off again when you stop.`
+    : S.liveBefore ? `Not saved. ${name} goes back to ${S.liveBefore} when you stop.`
+      : `Not saved. ${name} goes back to what it was playing when you stop.`;
+}
+
+async function sendTried() {
+  const lookId = S.liveLook;
+  if (!lookId) return;
+  await playLook(lookId);
+}
+$("#pvSend").addEventListener("click", sendTried);
+$("#pvStop").addEventListener("click", () => { stopLive(); setTimeout(() => refresh(true), 800); });
+
 $("#liveBtn").addEventListener("click", async () => {
   const tree = currentTree();
   if (!tree) { toast("Add your Twinkly first.", { bad: true }); return; }
@@ -732,7 +815,7 @@ function treeCard(t, lineupOpen) {
       el("div", { class: "label-row" }, el("strong", { text: "Stored on these lights" }),
         el("span", { class: "muted small", text: pct !== null ? `${mem.movies.length} look${mem.movies.length === 1 ? "" : "s"} · ${pct}% of memory used` : `${mem.movies.length} looks` })),
       pct !== null ? el("div", { class: "membar" }, el("i", { style: `width:${pct}%` })) : null,
-      rows.length ? el("ul", { class: "movies" }, rows) : el("p", { class: "muted small", text: "Nothing stored yet. Play a look to put it here." })));
+      rows.length ? el("ul", { class: "movies" }, rows) : el("p", { class: "muted small", text: "Nothing stored yet. Send a look to your tree to put it here." })));
   }
   const manage = el("input", { type: "checkbox", role: "switch", "aria-label": "Manage memory" });
   manage.checked = !!t.settings.manage_memory;
@@ -852,7 +935,7 @@ for (const f of $$('form[data-form="addhost"]')) {
 /* -- tabs and the animation loop --------------------------------------------------- */
 
 function switchTab(tab) {
-  if (S.tab === "create" && tab !== "create") stopLive();
+  if (tab !== S.tab) stopLive();
   S.tab = tab;
   for (const b of $$(".tab")) b.setAttribute("aria-selected", String(b.dataset.tab === tab));
   $("#pane-looks").hidden = tab !== "looks";

@@ -212,6 +212,32 @@ input[type=range] { width: 100%; accent-color: var(--azure); min-height: var(--b
 .badge.gold { background: rgba(255, 193, 94, 0.16); color: var(--gold); }
 .badge.ok { background: rgba(62, 207, 142, 0.14); color: var(--ok); }
 .badge.warn { background: rgba(232, 178, 58, 0.16); color: var(--warn); }
+.look.trying { border-color: var(--azure-light); box-shadow: 0 0 0 1px var(--azure-light); }
+.badge.azure { background: rgba(90, 196, 242, 0.16); color: var(--azure-light); }
+
+/* The bar under a look being tried: what it is, what happens on stop, and the
+   one press that writes it. Fixed to the bottom so it is in reach whichever
+   card was tapped; the page and the toast make room for it. */
+.previewbar {
+  position: fixed; left: 50%; bottom: 0; transform: translateX(-50%); z-index: 15;
+  width: min(var(--page), 100%); padding: var(--sp-3) var(--gutter) calc(var(--sp-3) + env(safe-area-inset-bottom, 0px));
+  background: var(--panel); border-top: 1px solid var(--azure-light);
+  box-shadow: 0 -8px 32px rgba(0, 0, 0, 0.35);
+  display: flex; align-items: center; justify-content: space-between; gap: var(--sp-3) var(--sp-4); flex-wrap: wrap;
+}
+@media (min-width: 1200px) {
+  .previewbar { bottom: var(--sp-4); border: 1px solid var(--azure-light); border-radius: var(--card-radius); }
+}
+.pv-text { display: flex; align-items: center; gap: var(--sp-3); min-width: 0; flex: 1 1 260px; }
+.pv-words { display: flex; flex-direction: column; min-width: 0; }
+.pv-dot { flex: none; width: 10px; height: 10px; border-radius: 999px; background: var(--azure-light); box-shadow: 0 0 8px var(--azure-light); animation: pulse 1.6s ease-in-out infinite; }
+.pv-btns { display: flex; gap: var(--sp-2); flex: 0 1 auto; }
+body.trying .wrap { padding-bottom: calc(var(--sp-12) * 3 + var(--sp-8)); }
+body.trying .toast { bottom: calc(var(--sp-12) * 3 + var(--sp-4)); }
+@media (max-width: 639.98px) {
+  .pv-btns { flex: 1 1 100%; }
+  .pv-btns .btn { flex: 1 1 0; }
+}
 .look .busy { position: absolute; inset: 0; background: rgba(7, 11, 17, 0.55); display: flex; align-items: center; justify-content: center; color: #fff; font-weight: 600; }
 
 /* -- editor --------------------------------------------------------------- */
@@ -336,6 +362,7 @@ details.lineup > summary { cursor: pointer; font-weight: 600; min-height: var(--
   .stage { aspect-ratio: 1 / 1; }
 }
 @media (pointer: coarse) {
+  .btn.small { min-height: var(--btn-h); }
   .switch .track { width: 52px; height: 32px; }
   .switch .knob { width: 24px; height: 24px; }
 }

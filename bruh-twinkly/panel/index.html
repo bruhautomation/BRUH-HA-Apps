@@ -68,9 +68,23 @@
   <section class="pane" id="pane-looks" role="tabpanel">
     <div class="pane-head">
       <h2>Choose a look</h2>
-      <p class="muted">Tap a look to put it on your tree. Every one is made to be easy on the eyes; press Edit to make it your own.</p>
+      <p class="muted">Tap a look to try it on your tree; nothing is saved until you press Send to my tree. Every one is made to be easy on the eyes; press Edit to make it your own.</p>
     </div>
     <div id="lookSections" class="sections"></div>
+    <!-- A look being tried on the tree: streamed live, nothing written to its memory. -->
+    <div class="previewbar" id="previewBar" role="region" aria-label="Trying a look" hidden>
+      <div class="pv-text">
+        <span class="pv-dot" aria-hidden="true"></span>
+        <div class="pv-words">
+          <strong id="pvTitle"></strong>
+          <span class="muted small" id="pvNote"></span>
+        </div>
+      </div>
+      <div class="pv-btns">
+        <button class="btn" id="pvStop">Stop</button>
+        <button class="btn primary" id="pvSend">Send to my tree</button>
+      </div>
+    </div>
   </section>
 
   <!-- Create -->
