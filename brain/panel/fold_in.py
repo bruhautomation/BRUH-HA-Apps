@@ -29,7 +29,9 @@ import datetime as dt
 
 import automation_writer
 import conditions
+import proposals
 import routines
+import textclip
 from checks._util import House
 
 SOURCE = "fold_in"
@@ -143,6 +145,8 @@ def build(snap: dict, found: list[dict] | None = None, tz=None,
             "why": why_for(follow, alias),
             "automation": {"entity_id": follow["automation"], "alias": alias,
                            "id": entry["id"]},
+            "follow": {"entity_id": entity_id,
+                       "state": str(follow.get("state") or "")},
         }
         step = step_for(entity_id, str(follow.get("state") or ""),
                         entry["config"])
@@ -170,5 +174,52 @@ def build(snap: dict, found: list[dict] | None = None, tz=None,
     return out
 
 
-__all__ = ["SOURCE", "build", "step_for", "title_for", "why_for",
+def taken(snap: dict, found: list[dict], patterns: list[str] | None,
+          rows: list[dict], settled: dict[str, dict]) -> set[tuple[str, str]]:
+    """The follow-on habits that are, or were, offered as a routine's step.
+
+    `_offer_routines` holds back the clock automation for exactly these and
+    no others, so one morning is never two rules and a habit is never left
+    with neither: a step this file cannot offer (no id, a package or a
+    blueprint, a protected target, a routine that already names the
+    device) or one the household declined still gets the timed suggestion.
+
+    A habit counts as taken when a fold-in for it is open or was accepted
+    (`rows` and `settled` are `proposals`' live rows and settled ledger —
+    an accepted step stays taken through the hours before the routine has
+    run with it), or when `build` would offer it now and the household has
+    not declined that exact change. Rows from before the `follow` field
+    are matched by the title `build` gives them, clipped as the store
+    clips it.
+    """
+    taken_: set[tuple[str, str]] = set()
+    built = {(o["follow"]["entity_id"], o["follow"]["state"]): o
+             for o in build(snap, found, None, None, patterns)}
+    index = (conditions.index_automations(House(snap))
+             if snap.get("automations") is not None else {})
+    standing = [r for r in rows if r.get("status") in proposals.OPEN_STATUSES]
+    standing += [e for e in settled.values() if e.get("status") == "accepted"]
+    standing = [r for r in standing if r.get("source") == SOURCE]
+    for follow in found or []:
+        pair = (str(follow.get("entity_id") or ""),
+                str(follow.get("state") or ""))
+        entry = index.get(str(follow.get("automation") or ""))
+        title = (textclip.clip(title_for(follow, entry["alias"]),
+                               proposals.TITLE_MAX) if entry else None)
+        if any((r.get("follow") or {}).get("entity_id") == pair[0]
+               and (r.get("follow") or {}).get("state") == pair[1]
+               or (not r.get("follow") and title and r.get("title") == title)
+               for r in standing):
+            taken_.add(pair)
+            continue
+        obj = built.get(pair)
+        if not obj or obj.get("refused") or not obj.get("config"):
+            continue
+        said = settled.get(proposals.key_for(obj)) or {}
+        if said.get("status") != "declined":
+            taken_.add(pair)
+    return taken_
+
+
+__all__ = ["SOURCE", "build", "step_for", "taken", "title_for", "why_for",
            "with_step"]
