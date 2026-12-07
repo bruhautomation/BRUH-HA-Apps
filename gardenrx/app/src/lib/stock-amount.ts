@@ -1,12 +1,16 @@
 /**
  * How a stock amount is shown anywhere it is listed: in the household's units,
  * the US ones GardenRX keeps everywhere else (pounds and ounces for picks, °F,
- * mph, a sprayer tank in gallons), and to at most one decimal. A bottle
+ * mph, a sprayer tank in gallons), and to one decimal unless the row's
+ * percentage needs more: 0.75 of 1 lb reads "0.75", not "0.8" (which would
+ * say 80% beside a bar at 75%). A bottle
  * tracked in millilitres or a bag tracked in grams is converted for display
  * (the stored row is unchanged), so a liquid always reads in fluid ounces (or
  * gallons for a jug of a gallon or more) and a dry product in ounces (or
  * pounds from a pound up). A count stays a count. The amount and the size it
- * is "of" share one unit, chosen from the size, so a row never mixes two.
+ * is "of" share one unit, chosen from the size, so a row never mixes two, and
+ * the row says how many containers the size covers, so "of 4 gal" across four
+ * bottles cannot be read as four gallons a bottle.
  *
  * One function, so the Stock page and the Home Assistant card cannot word the
  * same bottle differently.
@@ -25,12 +29,31 @@ const FL_OZ_PER: Record<string, number> = {
 /** Ounces (weight) per unit. */
 const OZ_PER: Record<string, number> = { oz: 1, lb: 16, g: 1 / 28.3495 };
 
-/** At most one decimal, no trailing ".0"; a sliver above zero is "<0.1". */
-export function stockNumber(n: number): string {
+import { containerNoun, formForUnit } from '@/lib/container';
+
+/** At most `digits` decimals (one by default), no trailing zeros; a sliver above zero is "<0.1". */
+export function stockNumber(n: number, digits = 1): string {
   const v = Number(n) || 0;
-  const r = Math.round(v * 10) / 10;
-  if (r === 0 && v > 0) return '<0.1';
-  return r.toLocaleString('en-US', { maximumFractionDigits: 1 });
+  const f = 10 ** digits;
+  const r = Math.round(v * f) / f;
+  if (r === 0 && v > 0) return `<${1 / f}`;
+  return r.toLocaleString('en-US', { maximumFractionDigits: digits });
+}
+
+/**
+ * The amount left, to the fewest decimals (one to three) at which it gives the
+ * same whole percentage of the size shown beside it as the level bar does.
+ */
+function amountAgreeing(amount: number, size: number): string {
+  const shownSize = Number(stockNumber(size).replace(/,/g, '')) || size;
+  const pct = Math.round((amount / size) * 100);
+  for (let d = 1; d < 3; d++) {
+    const f = 10 ** d;
+    if (Math.round((Math.round(amount * f) / f / shownSize) * 100) === pct) {
+      return stockNumber(amount, d);
+    }
+  }
+  return stockNumber(amount, 3);
 }
 
 /**
@@ -50,12 +73,22 @@ function displayUnit(unit: string, size: number): { unit: string; factor: number
   return { unit, factor: 1 };
 }
 
-/** "13.5 of 16 fl oz", or "13.5 fl oz" when the size is not known. */
-export function stockAmount(quantity: number, unit: string, capacity: number | null): string {
+/**
+ * "0.75 lb left of 1 lb in 1 bag", "3.2 gal left of 4 gal in 4 bottles" (the
+ * size is all the containers together), or "13.5 fl oz" when the size is not
+ * known.
+ */
+export function stockAmount(
+  quantity: number,
+  unit: string,
+  capacity: number | null,
+  containers: number | null = 1
+): string {
   const q = Number(quantity) || 0;
   const cap = capacity != null && capacity > 0 ? capacity : null;
   const d = displayUnit(unit, cap ?? q);
-  return cap != null
-    ? `${stockNumber(q * d.factor)} of ${stockNumber(cap * d.factor)} ${d.unit}`
-    : `${stockNumber(q * d.factor)} ${d.unit}`;
+  if (cap == null) return `${stockNumber(q * d.factor)} ${d.unit}`;
+  const n = containers != null && containers > 0 ? containers : 1;
+  const noun = containerNoun(formForUnit(unit), n);
+  return `${amountAgreeing(q * d.factor, cap * d.factor)} ${d.unit} left of ${stockNumber(cap * d.factor)} ${d.unit} in ${n} ${noun}`;
 }

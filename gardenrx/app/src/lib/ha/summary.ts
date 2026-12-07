@@ -284,7 +284,7 @@ export function buildSummary(rows: GardenRows, now: Date, timeZone: string) {
         quantity: round(Number(inv.quantity) || 0),
         unit: inv.unit,
         // What the card shows: the Stock page's own words for this row.
-        amount: stockAmount(Number(inv.quantity) || 0, inv.unit, capacity),
+        amount: stockAmount(Number(inv.quantity) || 0, inv.unit, capacity, inv.bottles),
         pct,
         low: (Number(inv.quantity) || 0) <= 0 || (pct != null && pct <= LOW_STOCK_PCT),
       };

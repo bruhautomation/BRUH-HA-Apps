@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.2.13
+
+### Changed
+
+- Products › Your stock: when a product is labeled for more than one area, a line under the area chips says how many are counted under each, so the chips' counts can add up to more than the list (1718).
+- A stock row's amount has enough decimals to agree with its level bar and says what the size covers ("0.75 lb left of 1 lb in 1 bag", "3.2 gal left of 4 gal in 4 bottles"); the Home Assistant card reads the same (1719).
+
 ## 0.2.12
 
 ### Added
