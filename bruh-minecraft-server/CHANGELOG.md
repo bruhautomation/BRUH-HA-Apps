@@ -5,6 +5,13 @@ All notable changes to the **BRUH Minecraft Server** add-on are documented here.
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and this
 project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## 1.20.8
+
+### Changed
+
+- Add-ons: Remove is a full-size button at the end of each row, set apart from Enabled and Use in this world, and asks first, naming the add-on (1731).
+- Backups: Restore asks first in the panel, naming the snapshot's time and saying that everything built since is lost and the server restarts; manual backups and backups taken before a world change are marked in the list (1732).
+
 ## 1.20.7
 
 ### Fixed

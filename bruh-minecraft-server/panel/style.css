@@ -54,6 +54,7 @@
   --accent-ink: #6fbf43;
   --warn-ink: #e0a020;
   --danger-ink: #f07070;
+  --info-ink: #4ea2ff;
   --danger-btn: #c53030;
   --primary: #4ea2ff;
   /* The primary button's ground under white text: --primary is a text and
@@ -77,6 +78,7 @@
     --accent-ink: #2b7a1d;
     --warn-ink: #8a5c00;  /* 5.2:1 on --bg-raise, where the status pills sit (#1294: #9a6700 was 4.32:1) */
     --danger-ink: #c42b2b;
+    --info-ink: #1a66d6;
   }
 }
 
@@ -183,6 +185,14 @@ p { margin: 0; }
 .feed-warning[hidden] { display: none; }
 .changelog-dialog { width: min(760px, calc(100vw - 32px)); max-height: calc(100vh - 48px); padding: 0; border: 1px solid var(--border); border-radius: var(--card-radius); background: var(--bg-card); color: var(--fg); }
 .changelog-dialog::backdrop { background: rgba(0, 0, 0, .55); }
+/* The confirmation for Remove and Restore (askConfirm in app.js). */
+.confirm-dialog { width: min(480px, calc(100vw - 32px)); }
+.confirm-form { display: flex; flex-direction: column; gap: var(--sp-3); padding: var(--card-pad); }
+.confirm-form h2 { margin: 0; font-size: var(--fs-card); line-height: var(--lh-card); overflow-wrap: anywhere; }
+.confirm-body p { margin: 0 0 var(--sp-2); overflow-wrap: anywhere; }
+.confirm-body p:last-child { margin: 0; }
+.confirm-actions { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: var(--sp-2); }
+.confirm-actions .btn { min-width: 0; max-width: 100%; overflow-wrap: anywhere; white-space: normal; }
 .changelog-head { position: sticky; top: 0; display: flex; justify-content: space-between; align-items: center; gap: var(--sp-3); padding: var(--sp-3) var(--card-pad); background: var(--bg-card); border-bottom: 1px solid var(--border); }
 .changelog-body { padding: var(--sp-2) var(--card-pad) var(--card-pad); overflow-wrap: anywhere; }
 .changelog-body section { border-bottom: 1px solid var(--border); padding: var(--sp-2) 0; }
@@ -596,10 +606,11 @@ footer {
     grid-column: 2; grid-row: 2; justify-self: start;
     padding: 0; border: 0; background: none; font-size: var(--fs-body); line-height: var(--lh-body);
   }
-  .addon-row .addon-row-actions { grid-column: 3; grid-row: 2; }
-  /* A button (a resource pack's Use in this world) takes a row of its own
-     under the name: beside it it left the name one letter wide (1558). */
-  .addon-row .addon-row-actions:has(> .btn) { grid-column: 2 / -1; grid-row: 3; justify-content: flex-start; align-items: center; }
+  /* Remove ends the status line; Use in this world takes a row of its own
+     under it: beside the name it left the name one letter wide (1558), and
+     beside Remove the two were one slip apart (1731). */
+  .addon-row .addon-row-end { grid-column: 3; grid-row: 2; padding-left: 0; border-left: 0; }
+  .addon-row .addon-row-actions { grid-column: 2 / -1; grid-row: 3; justify-content: flex-start; align-items: center; margin-top: var(--sp-2); }
   .software-row { grid-template-columns: minmax(0, 1fr); }
   .software-row .addon-status, .software-when { justify-self: start; }
   .setup-card { padding: var(--card-pad); }
@@ -997,18 +1008,11 @@ footer {
 .addon-icon { width: 40px; height: 40px; border-radius: var(--control-radius); flex: none; object-fit: cover; }
 .addon-icon-kind { background: var(--bg-raise); color: var(--muted); display: flex; align-items: center; justify-content: center; }
 .addon-remove { color: var(--danger-ink); }
-/* An ordinary row's Remove: a small text action, quiet beside the one red
-   Remove a conflict recommends (1634). Its hit area is 44px tall without
-   making the row taller. */
-.addon-quiet {
-  position: relative; background: none; border: 0; padding: 0 var(--sp-1); margin: 0;
-  font: inherit; font-size: var(--fs-body); line-height: var(--lh-body); color: var(--muted);
-  text-decoration: underline; text-underline-offset: 2px; cursor: pointer; white-space: nowrap;
-}
-.addon-quiet::before { content: ""; position: absolute; inset: -12px -8px; }
-.addon-quiet:hover { color: var(--danger-ink); }
-.addon-quiet:focus-visible { outline: 2px solid var(--primary); outline-offset: 2px; border-radius: var(--control-radius); }
-.addon-quiet:disabled { opacity: .5; cursor: default; }
+/* An ordinary row's Remove: an outlined button of full control height at the
+   row's end, a hairline away from the status and Use in this world (1731);
+   only the Remove a conflict recommends is red (1634). */
+.addon-row-end { grid-column: 5; grid-row: 1; display: flex; align-items: center; padding-left: var(--sp-3); border-left: 1px solid var(--border); }
+.addon-row-remove:hover { color: var(--danger-ink); }
 .addon-title { display: flex; flex-direction: column; min-width: 0; }
 .addon-title strong, .addon-title .muted { overflow-wrap: anywhere; }
 .addon-title .muted { font-size: var(--fs-meta); line-height: var(--lh-meta); }
@@ -1035,7 +1039,7 @@ footer {
 /* One compact line per add-on (#1456): its mark, its name over what it is,
    its status and its one action side by side. */
 .addon-row {
-  display: grid; grid-template-columns: 32px minmax(0, 1fr) auto auto; gap: var(--sp-1) var(--sp-3);
+  display: grid; grid-template-columns: 32px minmax(0, 1fr) auto auto auto; gap: var(--sp-1) var(--sp-3);
   align-items: center; padding: var(--sp-2) var(--card-pad);
   background: var(--bg-card); border: 1px solid var(--border); border-radius: var(--card-radius);
 }
@@ -1270,7 +1274,16 @@ details[open] > summary .snap-hide { display: inline; }
 .chev { flex: none; transition: transform .15s; }
 details[open] > summary .chev { transform: rotate(90deg); }
 .snap-inner { margin: 0; border: none; border-top: 1px solid var(--border); border-radius: 0; background: var(--bg-raise); }
-.snap-note, .snap-count { margin: 0; }
+.snap-count { margin: 0; }
+/* A manual backup (or one taken before a world change) is marked by a tag
+   beside its time and a bar down its left edge; scheduled ones have neither
+   (1732). */
+.snap-head { display: flex; flex-wrap: wrap; align-items: center; gap: var(--sp-1) var(--sp-2); }
+.snap-tag { font-size: var(--fs-meta); line-height: var(--lh-meta); font-weight: 600; padding: 0 var(--sp-2); border-radius: 999px; border: 1px solid currentColor; }
+.snap-tag-manual { color: var(--info-ink); }
+.snap-tag-change { color: var(--muted); }
+.snap.snap-manual { box-shadow: inset 4px 0 0 var(--info-ink); }
+.snap.snap-change { box-shadow: inset 4px 0 0 var(--muted); }
 
 /* Worlds: Switch, Rename and Download in one even grid, the same columns on
    every row (the running world leaves Switch's place empty rather than
