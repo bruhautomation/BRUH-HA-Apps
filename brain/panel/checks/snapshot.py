@@ -86,6 +86,14 @@ and so cannot clear anything):
     energy_prefs   {configured, prefs} — `energy/get_prefs`; Core's "No
                     prefs" is `configured: False`, an answer, and any other
                     refusal leaves the key unavailable
+    entry_refs     [{entry_id, domain, title, refs: [entity_id]}] — every
+                    integration entry whose options name an entity this
+                    house has: the helpers made in the UI (a template, a
+                    utility meter, a threshold) and any integration set up
+                    to read another device. Read from
+                    `.storage/core.config_entries` (`load_entry_refs`); only
+                    the entity ids are kept, never the options themselves.
+                    Unavailable when the file could not be read
     custom_components {integrations: [{domain, name, mtime, dependencies,
                     after_dependencies}], referenced: [domain]} — the
                     manifests in /config/custom_components and which
@@ -163,8 +171,10 @@ from __future__ import annotations
 
 import asyncio
 import datetime as dt
+import json
 import logging
 import os
+import re
 import time
 from typing import Any
 
@@ -234,6 +244,58 @@ def load_configs(config_dir: str = CONFIG_DIR) -> dict:
     out["scripts"] = scripts if isinstance(scripts, dict) else None
     scenes = load_yaml_file(os.path.join(config_dir, "scenes.yaml"))
     out["scenes"] = scenes if isinstance(scenes, list) else None
+    return out
+
+
+# An entity id's shape, wherever in an entry's options it is written.
+_ENTITY_ID_RE = re.compile(r"\b[a-z0-9_]+\.[a-z0-9_]+\b")
+
+
+def load_entry_refs(snap: dict, config_dir: str = CONFIG_DIR
+                    ) -> list[dict] | None:
+    """Which integration entries name which of this house's entities in
+    their options, or None when Core's entry file could not be read.
+
+    A helper made in the UI keeps what it reads in its entry's options
+    (a template's text, a utility meter's source), in Core's own store
+    and in no YAML file and no Core command brAIn asks. Read as
+    `sre.read_user_text` reads it, and reduced at once to the entity ids
+    the house has: options can hold a token, and none of that text is
+    kept.
+    """
+    try:
+        with open(os.path.join(config_dir, ".storage", "core.config_entries"),
+                  "r", encoding="utf-8") as fh:
+            entries = (json.load(fh).get("data") or {}).get("entries")
+    except (OSError, ValueError, AttributeError):
+        return None
+    if not isinstance(entries, list):
+        return None
+    known = set(snap.get("states") or ())
+    known.update(str(r.get("entity_id")) for r in snap.get("entities") or ()
+                 if isinstance(r, dict) and r.get("entity_id"))
+
+    def strings(node):
+        if isinstance(node, str):
+            yield node
+        elif isinstance(node, dict):
+            for v in node.values():
+                yield from strings(v)
+        elif isinstance(node, list):
+            for v in node:
+                yield from strings(v)
+
+    out = []
+    for entry in entries:
+        if not isinstance(entry, dict) or entry.get("disabled_by"):
+            continue
+        refs = sorted({m for text in strings(entry.get("options") or {})
+                       for m in _ENTITY_ID_RE.findall(text) if m in known})
+        if refs:
+            out.append({"entry_id": str(entry.get("entry_id") or ""),
+                        "domain": str(entry.get("domain") or ""),
+                        "title": str(entry.get("title") or ""),
+                        "refs": refs})
     return out
 
 
@@ -723,6 +785,17 @@ async def collect(now: float | None = None) -> dict:
         except Exception as exc:  # noqa: BLE001
             snap["config_entries"] = []
             _mark("config_entries", False, str(exc), core=True)
+        # What the UI helpers read: a file, after the states and the
+        # registry it is reduced against.
+        try:
+            refs = load_entry_refs(snap)
+        except Exception as exc:  # noqa: BLE001
+            refs, err = None, str(exc)
+        else:
+            err = "" if refs is not None else \
+                "the integration entries file could not be read"
+        snap["entry_refs"] = refs if refs is not None else []
+        _mark("entry_refs", refs is not None, err)
 
         # Repairs Home Assistant raised, and the Energy dashboard's own
         # preferences — one round trip. "No prefs" is Core saying the

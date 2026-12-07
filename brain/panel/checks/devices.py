@@ -850,11 +850,24 @@ def unavailable(snap: dict, now: float) -> list[dict]:
 
 # What can use a device, and where the snapshot holds it. A device is
 # "used" when one of these names one of its entities, the device itself, or
-# the room it is in (an action aimed at a whole room reaches it). Said only
-# when every one of them was read whole: an automation written in a YAML
-# package, a script or scene outside the UI's files, is a state with no
-# config here, and "nothing uses it" would then be a guess (#1758).
-USE_KEYS = ("automations", "scripts", "scenes", "dashboards")
+# the room it is in (an action aimed at a whole room reaches it); when a
+# helper made in the UI or the Energy dashboard reads one of its entities;
+# or when a device that reports through it is used. Said only when every
+# one of them was read whole: an automation written in a YAML package, a
+# script or scene outside the UI's files, is a state with no config here,
+# and "nothing uses it" would then be a guess (#1758).
+USE_KEYS = ("automations", "scripts", "scenes", "dashboards", "entry_refs",
+            "energy_prefs")
+
+# The integrations Home Assistant lists under Settings › Helpers, for the
+# word a person finds one under. Only the word: any entry that reads an
+# entity is a user whatever its integration.
+HELPER_DOMAINS = frozenset({
+    "template", "group", "min_max", "derivative", "integration",
+    "utility_meter", "threshold", "statistics", "filter", "trend",
+    "switch_as_x", "tod", "history_stats", "mold_indicator",
+    "generic_thermostat", "generic_hygrostat", "random", "counter",
+    "schedule", "timer"})
 
 
 def _read_whole(house: House) -> bool:
@@ -905,14 +918,52 @@ def _names_any(config, ids: set[str], refs: set[str], device_id: str,
     return False
 
 
+def _strings(node):
+    if isinstance(node, str):
+        yield node
+    elif isinstance(node, dict):
+        for v in node.values():
+            yield from _strings(v)
+    elif isinstance(node, list):
+        for v in node:
+            yield from _strings(v)
+
+
+def _children(house: House, device_id: str) -> list[dict]:
+    """Every device that reports through this one, at any depth."""
+    out, seen, todo = [], {device_id}, [device_id]
+    while todo:
+        parent = todo.pop()
+        for dev in house.devices.values():
+            dev_id = str(dev.get("id") or "")
+            if (dev_id and dev_id not in seen
+                    and str(dev.get("via_device_id") or "") == parent):
+                seen.add(dev_id)
+                todo.append(dev_id)
+                out.append(dev)
+    return out
+
+
 def users_of(house: House, ids: list[str], device: dict | None = None
              ) -> tuple[list[str], bool]:
     """(what in the house uses these entities and their device, by the name
     a person finds it under — "the “Night lights” automation", "the Hall
-    group", "the Home dashboard" — and whether that list is everything:
-    False when some automation, script, scene or dashboard was not read,
-    `_read_whole`). Read off the configs the snapshot holds, never off a
-    name."""
+    group", "the Home dashboard", "the “Fan running” helper", "the Energy
+    dashboard", "the “Porch” automation (through Porch bulb)" — and whether
+    that list is everything: False when some automation, script, scene,
+    dashboard, helper or the Energy dashboard was not read, `_read_whole`).
+    Read off the configs the snapshot holds, never off a name."""
+    out = _direct_users(house, ids, device)
+    if device and device.get("id"):
+        for child in _children(house, str(device["id"])):
+            name = house.device_name(child)
+            out += [f"{user} (through {name})" for user in _direct_users(
+                house, house._device_entities(str(child["id"])), child)]
+    return list(dict.fromkeys(out)), _read_whole(house)
+
+
+def _direct_users(house: House, ids: list[str], device: dict | None
+                  ) -> list[str]:
     from . import automations as autos  # noqa: PLC0415 — it imports this module
     from .dashboards import _dashboard_refs  # noqa: PLC0415
     wanted = set(ids)
@@ -945,7 +996,23 @@ def users_of(house: House, ids: list[str], device: dict | None = None
                         or "Overview")
             out.append(f"the {title}" if title.casefold().endswith(
                 "dashboard") else f"the {title} dashboard")
-    return list(dict.fromkeys(out)), _read_whole(house)
+    # The helpers made in the UI, and any integration set up to read
+    # another device — never the entry these entities belong to.
+    own = {str((house.registry.get(eid) or {}).get("config_entry_id") or "")
+           for eid in wanted}
+    own.update(str(e) for e in (device or {}).get("config_entries") or ())
+    for entry in house.snap.get("entry_refs") or ():
+        if (not isinstance(entry, dict) or entry.get("entry_id") in own
+                or not wanted & set(entry.get("refs") or ())):
+            continue
+        domain = str(entry.get("domain") or "")
+        title = str(entry.get("title") or "") or spell_integration(domain)
+        out.append(f"the “{title}” helper" if domain in HELPER_DOMAINS
+                   else f"the “{title}” {spell_integration(domain)} entry")
+    energy = (house.snap.get("energy_prefs") or {}).get("prefs")
+    if wanted & set(_strings(energy or {})):
+        out.append("the Energy dashboard")
+    return out
 
 
 def offline_words(snap: dict, house: House, name: str, ids: list[str],
@@ -984,8 +1051,11 @@ def offline_words(snap: dict, house: House, name: str, ids: list[str],
         return {"shown_detail": heard, "fix": back, "fixable": False}
     return {
         "headline": f"Nothing uses {name}; remove it?",
-        "shown_detail": (f"{heard} No automation, script, scene, group or "
-                         "dashboard names it."),
+        "shown_detail": (f"{heard} No automation, script, scene, group, "
+                         "helper or dashboard names it"
+                         + (", the Energy dashboard does not read it, and "
+                            "no device reports through it." if device else
+                            ", and the Energy dashboard does not read it.")),
         "fix": (f"Remove {name} from Home Assistant: nothing names it, so "
                 "nothing else changes. If it is only switched off for now, "
                 "leave it and dismiss this."),
