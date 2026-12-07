@@ -1084,8 +1084,16 @@ def purpose(house: House, item: dict) -> str:
     if len(names) == 1:
         return f"the {names[0]} {kind}"
     alias = " ".join(str(item.get("alias") or "").split())
-    if alias and len(alias) <= finding_words.ALIAS_NAME_MAX:
-        return f"the “{alias}” {kind}"
+    named = finding_words.alias_name(alias)
+    if named != alias:
+        # No alias, only an id in its place (#1739): the name Home
+        # Assistant shows for it, else the words of the id.
+        eid = str(item.get("entity_id") or "")
+        shown = house.name(eid) if eid else ""
+        if shown and shown != eid and finding_words.alias_name(shown) == shown:
+            named = shown
+    if named and len(named) <= finding_words.ALIAS_NAME_MAX:
+        return f"the “{named}” {kind}"
     return f"an {kind}" if kind == "automation" else f"a {kind}"
 
 

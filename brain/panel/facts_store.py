@@ -1380,6 +1380,13 @@ def recall(query: str = "", subject: str = "", subjects=(), limit: int = 20,
 BROWSE_SORTS = ("newest", "oldest", "subject", "certain")
 BROWSE_KINDS = ("house", "area", "entity", "person", "rule", "unwatched",
                 "records")
+# The groups listed only under their own chip, never under All: what brAIn
+# keeps by itself (#1565), and what a Wrong or a Stop watching press set —
+# a rule about what brAIn reports, read off the row's `exception:`
+# predicate, not a fact about the house. As rows of All they read as a log
+# of reports marked wrong and pushed the house's facts off the first screen
+# (#1741).
+OWN_VIEW_GROUPS = frozenset({"records", "rule", "unwatched"})
 BROWSE_MAX = 200
 
 # What the browser keeps out of every list but its own (#1565): rows brAIn
@@ -1551,15 +1558,15 @@ def browse(*, query: str = "", kind: str = "", source: str = "",
         return not wanted or bool(wanted & set(_subjects_of(row)))
 
     base = [r for r in live if matches_query(r) and matches_subject(r)]
-    # Each row's group, read once. Records are their own group and are
-    # left out of every other view, All included (#1565).
+    # Each row's group, read once. Records and rules are their own groups
+    # and are left out of every other view, All included (`OWN_VIEW_GROUPS`).
     group_of = {id(r): _group_of(r) for r in live}
 
     def in_view(row: dict) -> bool:
         group = group_of.get(id(row)) or _group_of(row)
-        if kind == "records":
-            return group == "records"
-        return group != "records" and (not kind or group == kind)
+        if kind in OWN_VIEW_GROUPS:
+            return group == kind
+        return group not in OWN_VIEW_GROUPS and (not kind or group == kind)
 
     kinds: dict[str, int] = {k: 0 for k in BROWSE_KINDS}
     sources: dict[str, int] = {}
@@ -1634,11 +1641,12 @@ def browse(*, query: str = "", kind: str = "", source: str = "",
                                    if subject_kind(s) == "entity"
                                    and "." in s and s not in known_entities]
         page.append(out)
-    # "Of how many": the records are counted only in their own view, so a
-    # list that leaves them out does not read as filtered (#1565).
-    in_records = kind == "records"
+    # "Of how many": a group of its own is counted only in its own view, so
+    # a list that leaves it out does not read as filtered (#1565).
+    own = kind if kind in OWN_VIEW_GROUPS else ""
     held = sum(1 for r in live
-               if (group_of.get(id(r)) == "records") == in_records)
+               if (group_of.get(id(r)) == own if own
+                   else group_of.get(id(r)) not in OWN_VIEW_GROUPS))
     return {"facts": page, "total": len(rows), "all": held,
             "offset": offset, "limit": limit, "sort": sort,
             "facets": {"kinds": kinds,

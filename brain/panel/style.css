@@ -6415,15 +6415,12 @@ input[type="range"]:focus-visible { outline: 2px solid var(--accent); outline-of
 }
 .qfixtext {
   margin: 0; font-size: var(--fs-body); line-height: var(--lh-body); color: var(--ink-2);
-  display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden;
 }
-.qplan .qfixtext { -webkit-line-clamp: unset; display: block; }
-/* Opening Details opens the card: the account and the step it clamps above
-   are read whole there, so no field is only ever seen cut (#560). */
+/* The step is never clamped: it is what a person agrees to, and at 390 it
+   was cut behind More (#1739). Opening Details opens the card: the account
+   clamped above is read whole there, so no field is only ever seen cut (#560). */
 .qcard.qexpanded > .card-body,
-.qcard.qexpanded .qfixtext,
-.qcard:has(> details.qdetails[open]) > .card-body,
-.qcard:has(> details.qdetails[open]) .qfixtext { -webkit-line-clamp: unset; display: block; }
+.qcard:has(> details.qdetails[open]) > .card-body { -webkit-line-clamp: unset; display: block; }
 .qcard > .qmore { justify-self: start; min-height: 44px; }
 .qplan .findsteps { margin: 0; padding-left: var(--sp-5); font-size: var(--fs-body); line-height: var(--lh-body); }
 .qplan .findrisk, .qcard > .findrisk, .qcard .qundoline {
