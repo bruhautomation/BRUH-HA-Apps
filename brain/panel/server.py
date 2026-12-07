@@ -181,6 +181,7 @@ import closures
 import checks
 import cli_commands
 import conditions
+import fold_in
 import context_map
 import conversations
 import camera_policy
@@ -18012,6 +18013,15 @@ async def _offer_routines(now: float) -> int:
         protected = automation_writer.protected_patterns()
         found = await asyncio.to_thread(routines.mine, None, tz, now, None,
                                         protected)
+        # A habit that follows a routine is offered as a step of that
+        # routine (`_offer_fold_ins`), not as a second rule on a clock:
+        # two automations for one morning is the conflict `mine` exists
+        # to stay out of.
+        follows = {(f["entity_id"], f["state"]) for f in
+                   await asyncio.to_thread(routines.follow_ons, None, tz,
+                                           now, None, protected)}
+        found = [r for r in found
+                 if (r["entity_id"], r["state"]) not in follows]
     except Exception as exc:  # noqa: BLE001 — an offer is optional; the
         # pass that would have made it is not.
         log.warning("could not mine routines: %s", exc)
@@ -18101,6 +18111,49 @@ async def _offer_conditions(snapshot: dict, now: float) -> int:
                 offered += 1
     if offered:
         log.info("proposed %d condition%s from what you keep undoing",
+                 offered, "" if offered == 1 else "s")
+    return offered
+
+
+async def _offer_fold_ins(snapshot: dict, now: float) -> int:
+    """Offer the step a routine is missing. Returns how many landed.
+
+    The evidence is `routines.follow_ons`' — a device somebody turns on by
+    hand, day after day, shortly after one of the house's own routines ran
+    — and the change is that routine with one step added (`fold_in.build`),
+    an edit through the same door `_offer_conditions` uses. It is a
+    proposal and only a proposal: nobody asked for it, so no setting turns
+    it into a write without a yes.
+    """
+    import aiohttp  # noqa: PLC0415 — as `_offer_routines` does
+
+    try:
+        tz, _name = await asyncio.to_thread(baselines.house_timezone)
+        protected = automation_writer.protected_patterns()
+        found = await asyncio.to_thread(
+            fold_in.build, snapshot, None, tz, now, protected)
+    except Exception as exc:  # noqa: BLE001 — an offer is optional; the
+        # pass that would have made it is not.
+        log.warning("could not read what follows the routines: %s", exc)
+        return 0
+    for row in found:
+        if row.get("refused"):
+            log.info("not offering %s: %s", log_safe(row.get("title") or ""),
+                     log_safe(row["refused"]))
+
+    offered = 0
+    async with aiohttp.ClientSession() as session:
+        for obj in found:
+            if obj.get("refused") or not obj.get("config"):
+                continue
+            if await asyncio.to_thread(proposals.knows, obj):
+                continue
+            obj["replay"] = await _replay_config(
+                session, obj["config"], now - REPLAY_DAYS * 86400, now, tz)
+            if await asyncio.to_thread(proposals.add, obj):
+                offered += 1
+    if offered:
+        log.info("proposed %d step%s a routine is missing",
                  offered, "" if offered == 1 else "s")
     return offered
 
@@ -18721,6 +18774,12 @@ async def run_checks(reason: str = "schedule") -> dict:
         except Exception as exc:  # noqa: BLE001
             log.warning("could not offer routines: %s", exc)
             proposed = 0
+        # And what somebody does by hand right after a routine: the step
+        # that routine is missing, as an edit of it.
+        try:
+            proposed += await _offer_fold_ins(snapshot, started)
+        except Exception as exc:  # noqa: BLE001
+            log.warning("could not offer a routine's missing step: %s", exc)
         # And the other producer: the automation brAIn would write for a
         # night nobody wants. Same store, same tab, same refusal to
         # enable anything on its own.

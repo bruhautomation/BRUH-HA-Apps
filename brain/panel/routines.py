@@ -90,6 +90,29 @@ MAX_SPREAD_MIN = 45.0
 # habits, it is a list nobody reads.
 MAX_ROUTINES = 3
 
+# What the run log keeps: one stamp per run of each automation, so
+# "somebody does this right after the morning routine" has the routine's
+# side of the evidence. Moves of one automation this close together are
+# one run (a routine with a delay in it is still one morning).
+RUN_JOIN_S = 10 * 60
+MAX_RUNS = 400
+# A follow-on: a press of the same entity to the same state within
+# `FOLLOW_S` after the routine ran, on `FOLLOW_MIN_DAYS` separate days and
+# on `FOLLOW_MIN_SHARE` of the days it ran since the first of them. The
+# days are counted from the first follow-on rather than over the whole
+# window, because the case this exists for is a device set up last week
+# — two months of mornings before it existed are not mornings it was
+# forgotten on.
+FOLLOW_S = 30 * 60
+FOLLOW_MIN_DAYS = 3
+FOLLOW_MIN_SHARE = 0.6
+# A rule that runs more often than this on the days it runs is not a
+# routine somebody's press follows — a motion light runs before every
+# press in the house — so it is neither offered nor allowed to claim a
+# press another rule's run explains.
+FOLLOW_MAX_RUNS_PER_DAY = 3.0
+MAX_FOLLOW_ONS = 3
+
 # Which domains a time trigger can sensibly act on. This is the one
 # guess in the file and it is made where being wrong is cheap: a missed
 # habit costs nothing, and a proposal to run somebody's vacuum at 06:40
@@ -125,17 +148,22 @@ def load(path: str | None = None) -> dict:
         with open(path or STORE, "r", encoding="utf-8") as fh:
             data = json.load(fh)
     except (OSError, ValueError):
-        return {"rows": [], "automated": {}}
+        return {"rows": [], "automated": {}, "runs": {}}
     if not isinstance(data, dict):
-        return {"rows": [], "automated": {}}
+        return {"rows": [], "automated": {}, "runs": {}}
     rows = data.get("rows")
     automated = data.get("automated")
+    runs = data.get("runs")
     return {
         "rows": [r for r in rows if isinstance(r, dict)]
         if isinstance(rows, list) else [],
         "automated": {str(k): float(v) for k, v in automated.items()
                       if isinstance(v, (int, float))}
         if isinstance(automated, dict) else {},
+        "runs": {str(k): sorted(int(t) for t in v
+                                if isinstance(t, (int, float)))
+                 for k, v in runs.items() if isinstance(v, list)}
+        if isinstance(runs, dict) else {},
     }
 
 
@@ -150,6 +178,8 @@ def save(payload: dict, path: str | None = None) -> None:
         atomic_write.write_json(target, {
             "rows": (payload.get("rows") or [])[-MAX_ROWS:],
             "automated": payload.get("automated") or {},
+            "runs": {k: v[-MAX_RUNS:]
+                     for k, v in (payload.get("runs") or {}).items() if v},
         })
     except OSError as exc:
         log.warning("could not write the routine ledger: %s", exc)
@@ -180,6 +210,7 @@ def record(actions: list[dict], now: float | None = None,
     payload = load(path)
     rows = payload["rows"]
     automated = payload["automated"]
+    runs = payload["runs"]
     seen = {_row_id(r) for r in rows}
     added = 0
     for a in actions or []:
@@ -188,6 +219,11 @@ def record(actions: list[dict], now: float | None = None,
         ts = a.get("ts")
         if not entity_id or not ts or state in SKIP_STATES:
             continue
+        if a.get("cause") == "automation":
+            # When the automation ran, whatever it moved: the question
+            # `follow_ons` asks is "what does somebody do by hand right
+            # after it", and a routine that only moves a cover still ran.
+            _note_run(runs, str(a.get("by") or ""), float(ts))
         if domain_of(entity_id) not in DOMAINS:
             continue
         cause = a.get("cause")
@@ -212,8 +248,31 @@ def record(actions: list[dict], now: float | None = None,
     rows = [r for r in rows if (r.get("ts") or 0) >= cutoff]
     rows.sort(key=lambda r: r.get("ts") or 0)
     automated = {k: v for k, v in automated.items() if v >= cutoff}
-    save({"rows": rows, "automated": automated}, path)
+    runs = {k: [t for t in v if t >= cutoff] for k, v in runs.items()}
+    save({"rows": rows, "automated": automated,
+          "runs": {k: v for k, v in runs.items() if v}}, path)
     return added
+
+
+def _note_run(runs: dict, automation: str, ts: float) -> None:
+    """One stamp per run of an automation, however many things it moved.
+
+    A routine that turns on six lights is one run, not six, and passes
+    overlap, so the same run arrives four or five times: a move within
+    `RUN_JOIN_S` of a stamp already kept is that run. The earliest move
+    is the run's stamp, because "shortly after it ran" is measured from
+    when it started.
+    """
+    if not automation.startswith("automation."):
+        return
+    stamps = runs.setdefault(automation, [])
+    stamp = int(ts)
+    for i, kept in enumerate(stamps):
+        if abs(kept - stamp) <= RUN_JOIN_S:
+            stamps[i] = min(kept, stamp)
+            return
+    stamps.append(stamp)
+    stamps.sort()
 
 
 # ---------------------------------------------------------------------------
@@ -356,6 +415,124 @@ def mine(payload: dict | None = None, tz=None, now: float | None = None,
     # with dictionary order.
     found.sort(key=lambda r: (-r["days"], -r["share"], r["entity_id"]))
     return found[:MAX_ROUTINES]
+
+
+def follow_ons(payload: dict | None = None, tz=None,
+               now: float | None = None, path: str | None = None,
+               protected: list[str] | None = None) -> list[dict]:
+    """What somebody does by hand right after a routine runs, day after day.
+
+    The other half of `mine`. A habit with a time is a timer; a habit that
+    follows a rule the house already has is a step that rule is missing —
+    a light set up last week that somebody turns on every morning a few
+    minutes after the morning routine has done everything else. Offering
+    that as a second automation at 06:50 would be two rules for one
+    morning, so it is offered as a step added to the routine it follows.
+
+    Each press is credited to the run of an automation that came last
+    before it, within `FOLLOW_S`; a rule that runs more than
+    `FOLLOW_MAX_RUNS_PER_DAY` times on the days it runs is not a routine
+    and takes no credit. A pair stands when the pressed days reach
+    `FOLLOW_MIN_DAYS`, the share of the days the routine ran since the
+    first of them reaches `FOLLOW_MIN_SHARE`, the last is inside
+    `RECENT_DAYS`, and nothing has moved that entity to that state on its
+    own lately (`mine`'s rule: something already doing it is a reason not
+    to offer it).
+
+    Pure over what it is handed, as `mine` is: the automations
+    themselves are not read here, so whether the routine already names
+    the entity is the builder's question (`fold_in.build`).
+    """
+    payload = load(path) if payload is None else payload
+    tz = tz or dt.timezone.utc
+    now = time.time() if now is None else now
+    rows = payload.get("rows") or []
+    automated = payload.get("automated") or {}
+    runs = payload.get("runs") or {}
+    if protected:
+        from automation_writer import is_protected  # noqa: PLC0415
+        rows = [r for r in rows
+                if not is_protected(str(r.get("entity_id") or ""), protected)]
+
+    def day(ts: float):
+        return dt.datetime.fromtimestamp(ts, tz).date()
+
+    routines_by: dict[str, list[int]] = {}
+    for automation, stamps in runs.items():
+        stamps = sorted(int(t) for t in stamps or [])
+        days = {day(t) for t in stamps}
+        if not days or len(stamps) / len(days) > FOLLOW_MAX_RUNS_PER_DAY:
+            continue
+        routines_by[automation] = stamps
+    if not routines_by:
+        return []
+
+    # Every run as (stamp, automation), so a press is credited to the one
+    # that came last before it, not to every rule that ran that morning.
+    timeline = sorted((t, a) for a, stamps in routines_by.items()
+                      for t in stamps)
+
+    def credited(ts: float) -> tuple[str, int] | None:
+        best = None
+        for stamp, automation in timeline:
+            if stamp >= ts:
+                break
+            best = (automation, stamp)
+        if best and ts - best[1] <= FOLLOW_S:
+            return best
+        return None
+
+    # (automation, entity|state) -> {press day: minutes after the run}
+    pairs: dict[tuple[str, str], dict] = {}
+    names: dict[str, str] = {}
+    for r in rows:
+        entity_id = str(r.get("entity_id") or "")
+        state = str(r.get("state") or "")
+        ts = r.get("ts")
+        if not entity_id or not state or not ts:
+            continue
+        if service_for(entity_id, state) is None:
+            continue
+        hit = credited(float(ts))
+        if not hit:
+            continue
+        automation, stamp = hit
+        key = _key(entity_id, state)
+        names[key] = str(r.get("name") or entity_id)
+        days = pairs.setdefault((automation, key), {})
+        lag = (float(ts) - stamp) / 60.0
+        d = day(stamp)
+        days[d] = min(days.get(d, lag), lag)
+
+    found = []
+    for (automation, key), days in pairs.items():
+        if len(days) < FOLLOW_MIN_DAYS:
+            continue
+        if (now - automated.get(key, 0.0)) <= RECENT_DAYS * 86400:
+            continue
+        first = min(days)
+        ran_days = {day(t) for t in routines_by[automation] if day(t) >= first}
+        share = len(days) / max(1, len(ran_days))
+        if share < FOLLOW_MIN_SHARE:
+            continue
+        last = max(t for t in routines_by[automation] if day(t) in days)
+        if (now - last) > RECENT_DAYS * 86400:
+            continue
+        entity_id, state = key.split("|", 1)
+        lags = sorted(days.values())
+        found.append({
+            "automation": automation,
+            "entity_id": entity_id,
+            "state": state,
+            "name": names.get(key) or entity_id,
+            "days": len(days),
+            "ran_days": len(ran_days),
+            "share": round(share, 2),
+            "lag_min": round(lags[len(lags) // 2]),
+            "first": first.isoformat(),
+        })
+    found.sort(key=lambda r: (-r["days"], -r["share"], r["entity_id"]))
+    return found[:MAX_FOLLOW_ONS]
 
 
 def progress(payload: dict | None = None, path: str | None = None,
@@ -551,6 +728,6 @@ def as_proposal(routine: dict) -> dict | None:
 __all__ = [
     "DOMAINS", "KEEP_DAYS", "MAX_ROUTINES", "MAX_ROWS", "MAX_SPREAD_MIN",
     "MIN_DAYS", "MIN_SHARE", "RECENT_DAYS", "STORE", "as_proposal",
-    "domain_of", "load", "mine", "progress", "record", "save", "service_for",
+    "domain_of", "follow_ons", "load", "mine", "progress", "record", "save", "service_for",
     "title_for", "to_config", "trigger_minute", "why_for",
 ]
