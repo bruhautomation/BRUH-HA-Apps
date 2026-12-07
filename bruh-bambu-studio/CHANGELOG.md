@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.5.8
+
+### Fixed
+
+- Upload lets you pick a model on a phone, in the Home Assistant app and in the browser: the picker no longer filters by file type (the Home Assistant app's Android picker greyed out every file, STLs included, and iOS greyed out 3MFs), and the file's name is checked after it is picked instead. A download a phone saved as `part.3mf.zip` is taken as `part.3mf`.
+
 ## 0.5.7
 
 ### Added
