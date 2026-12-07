@@ -1,0 +1,40 @@
+{
+  "entity": {
+    "light": {
+      "lights": {
+        "default": "mdi:pine-tree"
+      }
+    },
+    "select": {
+      "look": {
+        "default": "mdi:creation"
+      }
+    }
+  },
+  "services": {
+    "play_look": {
+      "service": "mdi:play"
+    },
+    "turn_on": {
+      "service": "mdi:pine-tree"
+    },
+    "turn_off": {
+      "service": "mdi:pine-tree-variant-outline"
+    },
+    "set_brightness": {
+      "service": "mdi:brightness-6"
+    },
+    "save_look": {
+      "service": "mdi:content-save"
+    },
+    "delete_look": {
+      "service": "mdi:delete"
+    },
+    "get_status": {
+      "service": "mdi:information-outline"
+    },
+    "refresh": {
+      "service": "mdi:refresh"
+    }
+  }
+}

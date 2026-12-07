@@ -80,6 +80,8 @@ jobs:
                 custom_components/bruh_task_manager
           cp -r bruh-cooking/custom_components/bruh_cooking \
                 custom_components/bruh_cooking
+          cp -r bruh-twinkly/custom_components/bruh_twinkly \
+                custom_components/bruh_twinkly
 
       - name: Run hassfest
         uses: home-assistant/actions/hassfest@9e9565e68f5a70d874202871f4c4064d23814235  # master @ 2026-08-03
@@ -102,7 +104,7 @@ jobs:
       - name: Validate profiles
         run: |
           status=0
-          for profile in brain/apparmor.txt bruh-minecraft-server/apparmor.txt bright/apparmor.txt gardenrx/apparmor.txt bruh-task-manager/apparmor.txt bruh-cooking/apparmor.txt bruh-browser/apparmor.txt; do
+          for profile in brain/apparmor.txt bruh-minecraft-server/apparmor.txt bright/apparmor.txt gardenrx/apparmor.txt bruh-task-manager/apparmor.txt bruh-cooking/apparmor.txt bruh-browser/apparmor.txt bruh-twinkly/apparmor.txt; do
             if sudo apparmor_parser -Q -K "$profile"; then
               echo "✓ $profile"
             else

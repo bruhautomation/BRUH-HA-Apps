@@ -63,6 +63,8 @@ CATALOG: tuple[dict, ...] = (
      "domain": "bruh_cooking"},
     {"key": "bruh-task-manager", "name": "BRUH Task Manager",
      "dir": "bruh-task-manager/", "domain": "bruh_task_manager"},
+    {"key": "bruh-twinkly", "name": "BRUH Twinkly", "dir": "bruh-twinkly/",
+     "domain": "bruh_twinkly"},
     # No integration: its faults are its Supervisor state and its own log.
     {"key": "bruh-browser", "name": "BRUH Browser", "dir": "bruh-browser/",
      "domain": ""},

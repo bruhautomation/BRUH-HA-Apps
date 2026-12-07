@@ -508,6 +508,7 @@ CONTRACT_REFUSED_TOOLS = frozenset({
     "garden_log_harvest", "garden_log_spray", "garden_queue_spray",
     "garden_adjust_inventory", "garden_add_crop", "garden_log_note",
     "cooking_control",
+    "twinkly_control", "twinkly_design",
     "browser_task", "browser_answer", "browser_stop", "browser_purchase",
     "report_bug", "timed_action", "note_personality_change",
     "set_assistant_exposure", "edit_dashboard",
@@ -1239,6 +1240,11 @@ VOICE_UNTARGETED = {
     # and stop always works.
     "bruh_cooking": frozenset({"get_status", "get_presets", "start", "stop",
                                "continue_cook"}),
+    # The owner asked for the Twinkly lights by voice: put a look on, turn
+    # them on or off, dim them, and make a look ("a slow warm twinkle").
+    # Deleting a look is typed.
+    "bruh_twinkly": frozenset({"get_status", "play_look", "turn_on", "turn_off",
+                               "set_brightness", "save_look"}),
 }
 VOICE_CROSS_DOMAIN = {
     "homeassistant": frozenset({"turn_on", "turn_off", "toggle", "update_entity"}),
@@ -2883,6 +2889,9 @@ VOICE_ADMIN_SERVICES = frozenset({
     ("gardenrx", s) for s in (
         "adjust_inventory", "add_crop", "add_variety", "queue_spray",
         "complete_queued_spray", "delete_queued_spray", "delete_harvest")
+} | {
+    # A look a person made is deleted by typing, never by ear.
+    ("bruh_twinkly", "delete_look"),
 })
 
 ADDON_NAMES = {
@@ -2892,6 +2901,7 @@ ADDON_NAMES = {
     "bruh_bambu": ("BRUH Bambu Studio", "BRUH Bambu Studio"),
     "gardenrx": ("GardenRX", "GardenRX"),
     "bruh_cooking": ("BRUH Cooking", "BRUH Cooking"),
+    "bruh_twinkly": ("BRUH Twinkly", "BRUH Twinkly"),
 }
 
 
@@ -4764,6 +4774,118 @@ def cooking_control(action, appliance="", preset="", temperature=None,
             if value is not None:
                 data[field] = bool(value)
     return _addon_call("bruh_cooking", COOKING_ACTIONS[action], data)
+
+
+# -- BRUH Twinkly -------------------------------------------------------------
+#
+# Calm looks for Twinkly lights. The bruh_twinkly integration is the add-on's
+# hands in Home Assistant: it names lights and looks the way a person does,
+# writes a look into the lights' own memory when it is not there yet, and
+# answers every call with a sentence (`_addon_call`). The add-on is the only
+# thing that talks to the lights; nothing here reaches them any other way.
+
+TWINKLY_STYLES = ("steady", "twinkle", "sparkle", "breathe", "drift", "candle",
+                  "snowfall", "glow")
+TWINKLY_ARRANGEMENTS = ("mixed", "sequence", "bands")
+TWINKLY_HEX_RE = re.compile(r"^#?[0-9A-Fa-f]{6}$")
+# Playing a look not stored yet renders it and writes it into the lights'
+# memory; with the memory managed it writes back the kept looks too.
+TWINKLY_WRITE_TIMEOUT_S = 300
+
+
+def _twinkly_tree(tree):
+    name = str(tree or "").strip()
+    return {"tree": name[:80]} if name else {}
+
+
+def twinkly_status():
+    """Every set of Twinkly lights and what it is playing, and every look."""
+    return _addon_call("bruh_twinkly", "get_status", {})
+
+
+def twinkly_control(action, tree="", look="", brightness=None):
+    """Play a look on Twinkly lights, turn them on or off, or set brightness."""
+    action = str(action or "").strip().lower()
+    data = _twinkly_tree(tree)
+    if action == "play":
+        name = str(look or "").strip()
+        if not name:
+            return {"error": "Name the look to play (twinkly_status lists them)."}
+        data["look"] = name[:80]
+        return _addon_call("bruh_twinkly", "play_look", data, timeout=TWINKLY_WRITE_TIMEOUT_S)
+    if action in ("on", "off"):
+        return _addon_call("bruh_twinkly", f"turn_{action}", data, timeout=TWINKLY_WRITE_TIMEOUT_S)
+    if action == "brightness":
+        try:
+            value = int(round(float(brightness)))
+        except (TypeError, ValueError):
+            return {"error": "brightness is a percent, 0 to 100."}
+        if not 0 <= value <= 100:
+            return {"error": "brightness is a percent, 0 to 100."}
+        data["brightness"] = value
+        return _addon_call("bruh_twinkly", "set_brightness", data)
+    return {"error": "Use play, on, off or brightness."}
+
+
+def twinkly_design(action, name="", look="", based_on="", style="", colors=None,
+                   kelvin=None, arrange="", speed=None, strength=None, density=None,
+                   accent="", brightness=None, seed=None, blurb="", play=False,
+                   tree=""):
+    """Make, change or delete a look in BRUH Twinkly."""
+    action = str(action or "").strip().lower()
+    if action == "delete":
+        refusal = _voice_admin_refusal("Deleting a BRUH Twinkly look")
+        if refusal:
+            return refusal
+        ref = str(look or name or "").strip()
+        if not ref:
+            return {"error": "Name the look to delete."}
+        return _addon_call("bruh_twinkly", "delete_look", {"look": ref[:80]})
+    if action != "save":
+        return {"error": "Use save or delete."}
+    name = str(name or "").strip()
+    if not name:
+        return {"error": "Give the look a name."}
+    data = {"name": name[:40]}
+    for field, value in (("look", look), ("based_on", based_on), ("blurb", blurb)):
+        if str(value or "").strip():
+            data[field] = str(value).strip()[:140 if field == "blurb" else 80]
+    if str(style or "").strip():
+        word = str(style).strip().lower()
+        if word not in TWINKLY_STYLES:
+            return {"error": "style is one of " + ", ".join(TWINKLY_STYLES) + "."}
+        data["style"] = word
+    if str(arrange or "").strip():
+        word = str(arrange).strip().lower()
+        if word not in TWINKLY_ARRANGEMENTS:
+            return {"error": "arrange is one of " + ", ".join(TWINKLY_ARRANGEMENTS) + "."}
+        data["arrange"] = word
+    if colors not in (None, "", []):
+        items = colors if isinstance(colors, list) else str(colors).replace(";", ",").split(",")
+        items = [str(c).strip() for c in items if str(c).strip()]
+        if not 1 <= len(items) <= 8 or not all(TWINKLY_HEX_RE.match(c) for c in items):
+            return {"error": "colors is one to eight hex colors, such as #FFA055."}
+        data["colors"] = [c if c.startswith("#") else "#" + c for c in items]
+    if str(accent or "").strip():
+        if not TWINKLY_HEX_RE.match(str(accent).strip()):
+            return {"error": "accent is a hex color, such as #FFFFFF."}
+        data["accent"] = "#" + str(accent).strip().lstrip("#")
+    for field, value, low, high in (("kelvin", kelvin, 1500, 9000), ("speed", speed, 1, 10),
+                                    ("strength", strength, 0, 100), ("density", density, 0, 100),
+                                    ("brightness", brightness, 5, 100), ("seed", seed, 0, 999999)):
+        if value in (None, ""):
+            continue
+        try:
+            number = int(round(float(value)))
+        except (TypeError, ValueError):
+            return {"error": f"{field} is a number from {low} to {high}."}
+        if not low <= number <= high:
+            return {"error": f"{field} is a number from {low} to {high}."}
+        data[field] = number
+    if play:
+        data["play"] = True
+        data.update(_twinkly_tree(tree))
+    return _addon_call("bruh_twinkly", "save_look", data, timeout=TWINKLY_WRITE_TIMEOUT_S)
 
 
 # -- BRUH Browser -------------------------------------------------------------
@@ -8750,6 +8872,79 @@ TOOLS = [
             "auto_start_timer": {"type": "boolean"}},
             "required": ["action"]},
     },
+    # BRUH Twinkly — calm looks for Twinkly lights, through its integration.
+    {
+        "name": "twinkly_status",
+        "description": (
+            "BRUH Twinkly's lights (Twinkly trees, strings, curtains): each "
+            "set's name, whether it is online and on, its brightness and the "
+            "look it is playing; every look there is (name, style, colors, "
+            "built_in or the household's own); and what each style does. "
+            "Read-only."
+        ),
+        "inputSchema": {"type": "object", "properties": {}},
+    },
+    {
+        "name": "twinkly_control",
+        "description": (
+            "Drive Twinkly lights through BRUH Twinkly. tree is the lights' "
+            "name, left out when there is only one set. action play: put a "
+            "look on (look: its name from twinkly_status; part of a name is "
+            "enough). A look not stored on the lights yet is written into "
+            "their memory first, which takes a few seconds; when the memory "
+            "is full and the household has not let BRUH Twinkly manage it, "
+            "the answer says so: tell the person, never clear it yourself. "
+            "action on / off. action brightness: brightness 0-100. Answers "
+            "with a sentence; repeat it."
+        ),
+        "inputSchema": {"type": "object", "properties": {
+            "action": {"type": "string", "enum": ["play", "on", "off", "brightness"]},
+            "tree": {"type": "string"},
+            "look": {"type": "string"},
+            "brightness": {"type": "number"}},
+            "required": ["action"]},
+    },
+    {
+        "name": "twinkly_design",
+        "description": (
+            "Make or change a look for Twinkly lights in BRUH Twinkly, the "
+            "same as its Create tab, or delete one of the household's own. "
+            "action save: name (required); look to change one of the "
+            "household's own looks instead of making a new one; based_on to "
+            "start from any look and change only what you give. style: "
+            "steady, twinkle (bulbs gently dim and return), sparkle (a few "
+            "bulbs flash softly), breathe (the whole tree slowly brightens and "
+            "dims), drift (bulbs move slowly between the colors), candle (a "
+            "warm flicker), snowfall (flakes drift down the tree), glow (a "
+            "slow wave rises). colors: 1-8 hex colors, or kelvin for one white "
+            "(2200 candle, 2700 warm, 4000 neutral, 6500 cool). arrange with "
+            "several colors: mixed, sequence, bands. speed 1 (very slow) to 10 "
+            "(lively); keep it low, the point of BRUH Twinkly is calm. "
+            "strength 0-100 (subtle to bold), density 0-100 (how many bulbs "
+            "take part), accent (the sparkle's color), brightness 5-100, seed "
+            "(a different arrangement). play=true puts it on the lights "
+            "(tree). action delete: look. Answers with a sentence; repeat it."
+        ),
+        "inputSchema": {"type": "object", "properties": {
+            "action": {"type": "string", "enum": ["save", "delete"]},
+            "name": {"type": "string"},
+            "look": {"type": "string"},
+            "based_on": {"type": "string"},
+            "style": {"type": "string", "enum": list(TWINKLY_STYLES)},
+            "colors": {"type": "array", "items": {"type": "string"}},
+            "kelvin": {"type": "number"},
+            "arrange": {"type": "string", "enum": list(TWINKLY_ARRANGEMENTS)},
+            "speed": {"type": "number"},
+            "strength": {"type": "number"},
+            "density": {"type": "number"},
+            "accent": {"type": "string"},
+            "brightness": {"type": "number"},
+            "seed": {"type": "number"},
+            "blurb": {"type": "string"},
+            "play": {"type": "boolean"},
+            "tree": {"type": "string"}},
+            "required": ["action"]},
+    },
     # BRUH Browser — errands on the web, in a real Chrome, through its own API.
     {
         "name": "browser_task",
@@ -11065,6 +11260,9 @@ TOOL_IMPLEMENTATIONS = {
     "garden_log_note": "garden_log_note",
     "cooking_status": "cooking_status",
     "cooking_control": "cooking_control",
+    "twinkly_status": "twinkly_status",
+    "twinkly_control": "twinkly_control",
+    "twinkly_design": "twinkly_design",
     "browser_task": "browser_task",
     "browser_status": "browser_status",
     "browser_answer": "browser_answer",
@@ -11228,8 +11426,8 @@ ALWAYS_LOAD_TOOLS = frozenset({
     "print_label", "label_printer_status", "bright_show", "minecraft_teleport",
     "minecraft_status", "bambu_status", "bambu_print", "bambu_control",
     "bambu_design", "garden_log_harvest", "garden_log_spray", "garden_log_note",
-    "cooking_status", "cooking_control", "browser_task", "browser_status",
-    "browser_answer",
+    "cooking_status", "cooking_control", "twinkly_status", "twinkly_control",
+    "twinkly_design", "browser_task", "browser_status", "browser_answer",
 })
 ALWAYS_LOAD_ELSEWHERE = frozenset({"get_entity_state", "get_all_states"})
 _ALWAYS = {"anthropic/alwaysLoad": True}
@@ -11288,6 +11486,7 @@ ADDON_TOOL_DOMAINS = {
                            "garden_adjust_inventory", "garden_add_crop",
                            "garden_log_note"}),
     "bruh_cooking": frozenset({"cooking_status", "cooking_control"}),
+    "bruh_twinkly": frozenset({"twinkly_status", "twinkly_control", "twinkly_design"}),
 }
 # Tools that drive a BRUH add-on with NO integration, listed only where the
 # add-on itself is installed (its slug tail, read off the Supervisor's add-on

@@ -743,6 +743,15 @@ asked.
   food is in or out). A sous vide must be in water before it starts; the oven
   waits for Start on its own panel — say so. Never start a cook nobody asked
   for. Listed only when BRUH Cooking's integration is in Home Assistant.
+- BRUH Twinkly (calm looks for Twinkly Christmas trees and lights) —
+  \`twinkly_status\` (each set of lights, what it is playing, every look),
+  \`twinkly_control\` (\`play\` a look by name, \`on\`, \`off\`,
+  \`brightness\`) and \`twinkly_design\` (\`save\` a look: style, colors
+  or kelvin, speed 1-10 kept low, strength, density; \`based_on\` to start
+  from one; \`play: true\` to put it on; \`delete\`). A look is written
+  into the lights' own memory the first time it plays. When the memory is
+  full the answer says so: tell the person, never clear it any other way.
+  Listed only when BRUH Twinkly's integration is in Home Assistant.
 - BRUH Browser is how brAIn does things on websites for the household (a
   grocery order first, then errands like it): a real Chrome signed in to the
   household's shops, driven by Claude in Chrome. \`browser_task\` starts an

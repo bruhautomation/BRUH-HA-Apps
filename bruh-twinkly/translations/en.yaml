@@ -1,0 +1,13 @@
+---
+# Option labels and help text for BRUH Twinkly's configuration UI.
+configuration:
+  enable_ha_integration:
+    name: Home Assistant integration
+    description: >-
+      Deploy the companion integration: a light and a look picker for each
+      set of Twinkly lights, and services (play a look, save a look, turn
+      on and off, brightness) for automations and, if it is installed, brAIn.
+  log_level:
+    name: Log level
+    description: >-
+      Verbosity of the add-on's own logging. "info" is normal.

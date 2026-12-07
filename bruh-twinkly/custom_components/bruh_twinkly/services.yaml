@@ -1,0 +1,130 @@
+play_look:
+  fields:
+    look:
+      required: true
+      example: "Warm White Twinkle"
+      selector:
+        text:
+    tree:
+      example: "Living Room Tree"
+      selector:
+        text:
+turn_on:
+  fields:
+    tree:
+      example: "Living Room Tree"
+      selector:
+        text:
+turn_off:
+  fields:
+    tree:
+      example: "Living Room Tree"
+      selector:
+        text:
+set_brightness:
+  fields:
+    brightness:
+      required: true
+      example: 40
+      selector:
+        number:
+          min: 0
+          max: 100
+          unit_of_measurement: "%"
+    tree:
+      example: "Living Room Tree"
+      selector:
+        text:
+save_look:
+  fields:
+    name:
+      required: true
+      example: "Quiet Evening"
+      selector:
+        text:
+    look:
+      example: "Quiet Evening"
+      selector:
+        text:
+    based_on:
+      example: "Warm White Twinkle"
+      selector:
+        text:
+    style:
+      example: twinkle
+      selector:
+        select:
+          options: ["steady", "twinkle", "sparkle", "breathe", "drift", "candle", "snowfall", "glow"]
+    colors:
+      example: ["#FFA055"]
+      selector:
+        text:
+          multiple: true
+    kelvin:
+      example: 2400
+      selector:
+        number:
+          min: 1500
+          max: 9000
+          step: 100
+          unit_of_measurement: K
+    arrange:
+      example: mixed
+      selector:
+        select:
+          options: ["mixed", "sequence", "bands"]
+    speed:
+      example: 3
+      selector:
+        number:
+          min: 1
+          max: 10
+    strength:
+      example: 40
+      selector:
+        number:
+          min: 0
+          max: 100
+    density:
+      example: 30
+      selector:
+        number:
+          min: 0
+          max: 100
+    accent:
+      example: "#FFFFFF"
+      selector:
+        text:
+    brightness:
+      example: 100
+      selector:
+        number:
+          min: 5
+          max: 100
+          unit_of_measurement: "%"
+    seed:
+      selector:
+        number:
+          min: 0
+          max: 999999
+          mode: box
+    blurb:
+      selector:
+        text:
+    play:
+      default: false
+      selector:
+        boolean:
+    tree:
+      example: "Living Room Tree"
+      selector:
+        text:
+delete_look:
+  fields:
+    look:
+      required: true
+      example: "Quiet Evening"
+      selector:
+        text:
+get_status:
+refresh:

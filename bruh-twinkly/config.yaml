@@ -1,0 +1,64 @@
+---
+name: "BRUH Twinkly"
+description: "Calm, beautiful looks for your Twinkly tree and lights: slow twinkles, warm whites and classic colors, made in a simple editor and written into the lights' own memory"
+version: "0.1.0"
+slug: "bruh-twinkly"
+init: false
+
+# Pull the prebuilt image, like every other add-on here. The image name
+# follows the FOLDER (build.yml names it after the matrix entry).
+image: "ghcr.io/bruhautomation/{arch}-bruh-twinkly"
+
+arch:
+  - aarch64
+  - amd64
+
+url: "https://github.com/bruhautomation/BRUH-HA-Apps/tree/main/bruh-twinkly"
+
+apparmor: true
+
+boot: auto
+startup: services
+stage: experimental
+
+watchdog: "http://[HOST]:[PORT:8107]/api/health"
+
+homeassistant: "2023.6.0"
+
+ingress: true
+ingress_port: 8107
+panel_icon: mdi:pine-tree
+panel_title: "Twinkly"
+panel_admin: true
+
+# No host network. The lights are reached over plain HTTP (their local API)
+# and UDP to port 7777 (the live preview), both of which leave a bridged
+# container through Docker's NAT like any other outbound connection. Finding
+# them does NOT use Twinkly's UDP broadcast, which would need the host's
+# network: the panel asks the Supervisor which networks the machine is on
+# (/network/info, readable at the default role) and asks every address on
+# them for /xled/v1/gestalt instead.
+hassio_api: true
+homeassistant_api: false
+auth_api: false
+
+options:
+  # enable_ha_integration: deploy the companion `bruh_twinkly` integration —
+  # a light and a look picker for each set of lights, and the services
+  # automations and brAIn use.
+  enable_ha_integration: true
+  log_level: info
+schema:
+  enable_ha_integration: bool
+  log_level: "list(trace|debug|info|notice|warning|error|fatal)"
+
+# /config carries the custom integration deploy and the token the
+# integration sends. Nothing else is mapped.
+map:
+  - type: homeassistant_config
+    read_only: false
+    path: /config
+
+# Auto-discovery: a one-click setup tile for the companion integration.
+discovery:
+  - bruh_twinkly
