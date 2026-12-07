@@ -297,8 +297,21 @@ class Trees:
         """Make the tree play a look, writing it into memory if it is not there."""
         if look is None:
             raise TwinklyError("There is no such look.")
+        # A preview running when the look is sent is stopped where it is, not
+        # put back: the look about to be written replaces it. If the write
+        # fails (no room, the tree stopped answering), the tree goes back to
+        # what it played before the preview instead of a frozen preview frame.
+        live = tree.live if tree.live and not tree.live.done else None
         if tree.live:
             await tree.live.stop(restore=False)
+        try:
+            return await self._play(tree, look, progress)
+        except Exception:
+            if live:
+                await live.restore()
+            raise
+
+    async def _play(self, tree: Tree, look: dict, progress=None) -> str:
         say = progress or (lambda *_: None)
         async with tree.client.lock:
             if not tree.leds:
@@ -557,9 +570,9 @@ class Live:
         except Exception:  # noqa: BLE001 - a preview must never take the panel down
             _LOG.exception("Live preview on %s stopped", self.tree.name)
         self.done = True
-        await self._restore()
+        await self.restore()
 
-    async def _restore(self) -> None:
+    async def restore(self) -> None:
         client = self.tree.client
         try:
             mode = self.before.get("mode")
@@ -584,7 +597,7 @@ class Live:
             except (asyncio.CancelledError, Exception):  # noqa: BLE001
                 pass
         if restore:
-            await self._restore()
+            await self.restore()
 
     def cancel(self) -> None:
         self.done = True

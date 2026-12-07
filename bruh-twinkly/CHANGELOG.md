@@ -1,5 +1,17 @@
 # Changelog
 
+## 0.1.1
+
+### Changed
+
+- Tapping a look tries it on your lights live and writes nothing into their memory. A bar at the bottom says what is playing and what the lights go back to, with Stop and Send to my tree; only Send writes the look so it stays. Leaving the tab, switching lights, closing the page or 45 seconds without the page puts back what was playing (1778).
+- Small buttons are at least 44px on touch screens (1778).
+- The page answers reads (GET and HEAD) from Home Assistant's internal add-on network, so brAIn can photograph it like every other BRUH panel; every change is still only accepted from Home Assistant's own proxy (1777).
+
+### Fixed
+
+- A look sent while a preview was running that could not be written (no room, the lights stopped answering) left the lights on a frozen preview frame; they now go back to what was playing before (1778).
+
 ## 0.1.0
 
 ### Added
