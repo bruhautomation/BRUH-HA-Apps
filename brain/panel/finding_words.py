@@ -88,10 +88,36 @@ def log_words(text) -> list[str]:
     return seen
 
 
+# What an automation or script without an alias is filed under in its
+# alias's place: its entity id ("automation.lock_up"), its config id (a bare
+# number) or an id-style slug ("lock_up_at_night"). None is a name anybody
+# gave it (#1739: a card titled by its id).
+_ALIAS_ENTITY_RE = re.compile(r"(?:automation|script)\.(?P<obj>[a-z0-9_]+)")
+_ALIAS_SLUG_RE = re.compile(r"[a-z0-9]+(?:_[a-z0-9]+)+")
+_ALIAS_NUMBER_RE = re.compile(r"\d+")
+
+
+def alias_name(alias) -> str:
+    """An automation's or script's alias as a name a person would read:
+    the alias as written when it is one, the words of its id when the
+    alias is only an id ("automation.lock_up" and "lock_up" both read "lock
+    up"), and "" for a bare config id, which holds no words. Decided from
+    the id shapes Home Assistant files, never from what the words say."""
+    alias = " ".join(str(alias or "").split())
+    m = _ALIAS_ENTITY_RE.fullmatch(alias)
+    if m:
+        alias = m.group("obj")
+    if _ALIAS_NUMBER_RE.fullmatch(alias):
+        return ""
+    if m or _ALIAS_SLUG_RE.fullmatch(alias):
+        return " ".join(w for w in alias.split("_") if w)
+    return alias
+
+
 def _alias_said(m: re.Match) -> str:
     kind = m.group("kind").lower()
-    alias = " ".join(m.group("alias").split())
-    if len(alias) <= ALIAS_NAME_MAX:
+    alias = alias_name(m.group("alias"))
+    if alias and len(alias) <= ALIAS_NAME_MAX:
         return f"the “{alias}” {kind}"
     return f"an {kind}" if kind == "automation" else f"a {kind}"
 
