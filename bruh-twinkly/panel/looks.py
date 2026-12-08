@@ -25,10 +25,16 @@ ICE = "#CFE6FF"
 
 CLASSIC = ["#E5262B", "#1FA84F", "#2457D6", "#FF9F1C", "#F2C200"]
 VINTAGE = ["#D8342C", "#2E8B57", "#3A5FCD", "#FF8C1A", "#E0609A"]
+# Painted-glass C9s of the fifties: every color a little faded and warm.
+OLD_GLASS = ["#C8452E", "#3F7A4A", "#3C5A9A", "#D9822B", "#D9B13A"]
+GOLD = "#E0A526"
+TRUE_RED = "#C41E3A"
+EVERGREEN = "#1F7A3A"
 
 CATEGORIES = [
     ("whites", "Whites"),
     ("classic", "Classic colors"),
+    ("vintage", "Vintage"),
     ("gentle", "Gentle motion"),
     ("special", "Something different"),
 ]
@@ -58,7 +64,7 @@ PRESETS = [
     {"id": "classic-multi", "name": "Classic Multicolor", "category": "classic",
      "blurb": "Red, green, blue, orange and gold, in order like old C9 bulbs.",
      "style": "steady", "colors": CLASSIC, "arrange": "sequence"},
-    {"id": "vintage-multi", "name": "Vintage Multicolor", "category": "classic",
+    {"id": "vintage-multi", "name": "Vintage Multicolor", "category": "vintage",
      "blurb": "Softer, mixed vintage colors with a touch of pink.",
      "style": "steady", "colors": VINTAGE, "arrange": "mixed", "brightness": 90},
     {"id": "classic-twinkle", "name": "Classic Twinkle", "category": "classic",
@@ -108,6 +114,85 @@ PRESETS = [
     {"id": "ember-glow", "name": "Ember Glow", "category": "special",
      "blurb": "Gold and amber bands rising like warmth from a fire.",
      "style": "glow", "colors": [WARM, "#FF7A1A", CANDLE], "speed": 2, "strength": 40},
+    # -- whites, more --
+    {"id": "quiet-twinkle", "name": "Quiet Twinkle", "category": "whites",
+     "blurb": "Soft white where a few bulbs dim so slowly you barely notice.",
+     "style": "twinkle", "colors": [SOFT], "speed": 1, "strength": 30, "density": 22},
+    {"id": "champagne", "name": "Champagne", "category": "whites",
+     "blurb": "Pale gold with tiny bubbles of light rising here and there.",
+     "style": "sparkle", "colors": ["#F5D9A8"], "accent": "#FFF8EE",
+     "speed": 2, "strength": 40, "density": 20},
+    {"id": "moonlit-white", "name": "Moonlit White", "category": "whites",
+     "blurb": "A cool, silvery white, still and calm.",
+     "style": "steady", "colors": ["#E9EEFF"], "brightness": 85},
+    {"id": "golden-hour", "name": "Golden Hour", "category": "whites",
+     "blurb": "Warm whites and soft gold, each bulb drifting slowly between them.",
+     "style": "drift", "colors": [WARM, CANDLE, "#FFC46B"], "arrange": "mixed",
+     "speed": 1, "strength": 50},
+    # -- classic colours, more --
+    {"id": "red-gold", "name": "Red & Gold", "category": "classic",
+     "blurb": "Deep red and warm gold, alternating: a formal, elegant tree.",
+     "style": "steady", "colors": [TRUE_RED, GOLD], "arrange": "sequence"},
+    {"id": "evergreen-gold", "name": "Evergreen & Gold", "category": "classic",
+     "blurb": "Forest green and gold with a slow twinkle.",
+     "style": "twinkle", "colors": [EVERGREEN, GOLD], "arrange": "sequence",
+     "speed": 2, "strength": 35, "density": 28},
+    {"id": "holly-berry", "name": "Holly Berry", "category": "classic",
+     "blurb": "Mostly holly green, with red berries scattered through it.",
+     "style": "steady", "colors": [EVERGREEN, EVERGREEN, EVERGREEN, TRUE_RED],
+     "arrange": "mixed"},
+    {"id": "classic-bands", "name": "Classic Bands", "category": "classic",
+     "blurb": "Classic colors in wide stripes around the tree.",
+     "style": "steady", "colors": CLASSIC, "arrange": "bands"},
+    {"id": "peppermint", "name": "Peppermint", "category": "classic",
+     "blurb": "Red and white, each bulb melting slowly from one to the other.",
+     "style": "drift", "colors": ["#E5262B", COOL], "arrange": "mixed",
+     "speed": 1, "strength": 60},
+    # -- vintage --
+    {"id": "vintage-c9", "name": "Vintage C9", "category": "vintage",
+     "blurb": "Big painted-glass bulbs of the fifties, faded and warm, in order.",
+     "style": "steady", "colors": OLD_GLASS, "arrange": "sequence", "brightness": 85},
+    {"id": "vintage-twinkle", "name": "Vintage Twinkle", "category": "vintage",
+     "blurb": "Old-fashioned mixed colors, gently fading in their own time.",
+     "style": "twinkle", "colors": VINTAGE, "arrange": "mixed",
+     "speed": 2, "strength": 35, "density": 30, "brightness": 90},
+    {"id": "bubble-lights", "name": "Bubble Lights", "category": "vintage",
+     "blurb": "The shimmer of old bubble lights: every bulb trembles softly.",
+     "style": "candle", "colors": OLD_GLASS, "arrange": "mixed",
+     "speed": 4, "strength": 22},
+    {"id": "grandmas-tree", "name": "Grandma's Tree", "category": "vintage",
+     "blurb": "A cheerful mix of old colors and warm white, just as it was.",
+     "style": "steady", "colors": [*VINTAGE, WARM], "arrange": "mixed",
+     "brightness": 85},
+    {"id": "mercury-glass", "name": "Mercury Glass", "category": "vintage",
+     "blurb": "Antique silvered ornaments: a warm, pale glow with rare glints.",
+     "style": "sparkle", "colors": ["#E8D5B5"], "accent": "#FFFFFF",
+     "speed": 2, "strength": 40, "density": 16},
+    {"id": "sepia", "name": "Sepia", "category": "vintage",
+     "blurb": "Deep amber, like an old photograph, breathing very slowly.",
+     "style": "breathe", "colors": ["#E08A3C"], "speed": 1, "strength": 25},
+    # -- gentle motion, more --
+    {"id": "hearth", "name": "Hearth", "category": "gentle",
+     "blurb": "Amber and orange flickering low, like the last of the fire.",
+     "style": "candle", "colors": [CANDLE, "#FF7A1A"], "arrange": "mixed",
+     "speed": 2, "strength": 30},
+    {"id": "silver-blue", "name": "Silver & Blue", "category": "gentle",
+     "blurb": "Icy white and soft blue, alternating, with a slow twinkle.",
+     "style": "twinkle", "colors": [ICE, "#2E5BBA"], "arrange": "sequence",
+     "speed": 2, "strength": 35, "density": 30},
+    {"id": "frosted-pine", "name": "Frosted Pine", "category": "gentle",
+     "blurb": "Evergreen and icy white, twinkling as if dusted with frost.",
+     "style": "twinkle", "colors": [EVERGREEN, ICE], "arrange": "mixed",
+     "speed": 2, "strength": 35, "density": 30},
+    # -- something different, more --
+    {"id": "starry-gold", "name": "Gold Stars", "category": "special",
+     "blurb": "A night-blue tree with warm gold stars appearing slowly.",
+     "style": "sparkle", "colors": ["#1B2A55"], "accent": "#FFD27A",
+     "speed": 2, "strength": 70, "density": 26, "brightness": 85},
+    {"id": "snow-evergreen", "name": "Snow on Evergreen", "category": "special",
+     "blurb": "Soft white flakes drifting down a deep green tree.",
+     "style": "snowfall", "colors": [EVERGREEN], "accent": "#F2F7FF",
+     "speed": 2, "strength": 45, "density": 28},
 ]
 
 ID_RE = re.compile(r"^[a-z0-9][a-z0-9-]{0,63}$")

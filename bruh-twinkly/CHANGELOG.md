@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.1.3
+
+### Added
+
+- Twenty more built-in looks, forty in all, every one calm: a new Vintage section (Vintage C9, Vintage Twinkle, Bubble Lights, Grandma's Tree, Mercury Glass, Sepia, and Vintage Multicolor moved there), more whites (Quiet Twinkle, Champagne, Moonlit White, Golden Hour), more classic colors (Red & Gold, Evergreen & Gold, Holly Berry, Classic Bands, Peppermint), Hearth, Silver & Blue, Frosted Pine, Gold Stars and Snow on Evergreen.
+
 ## 0.1.2
 
 ### Fixed
