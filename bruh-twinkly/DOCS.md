@@ -31,13 +31,21 @@ The **Looks** tab is every look, with a small animated tree for each. Tap one
 to put it on your lights. **Edit** opens it in the editor, where your changes
 are saved as your own copy.
 
-- **Whites**: Warm White, Candle White, Soft White, Cool White, and a warm
-  twinkle and a warm sparkle
-- **Classic**: classic and vintage multicolor, a multicolor twinkle, red and
-  green, candy cane
-- **Gentle**: candlelight, slow breath, color drift, gilded, winter frost
-- **Special**: snowfall, starlight, northern lights, ember glow
-- **Mine**: the looks you saved
+Forty looks come with it:
+
+- **Whites**: Warm White, Candle White, Soft White, Cool White, Moonlit
+  White, a warm twinkle, a quiet twinkle, a warm sparkle, Champagne and
+  Golden Hour
+- **Classic colors**: classic multicolor, a multicolor twinkle, classic
+  bands, red and green, red and gold, evergreen and gold, holly berry, candy
+  cane and peppermint
+- **Vintage**: vintage multicolor, Vintage C9 (faded painted-glass bulbs),
+  a vintage twinkle, bubble lights, Grandma's Tree, mercury glass and sepia
+- **Gentle motion**: candlelight, hearth, slow breath, color drift, gilded,
+  winter frost, silver and blue, frosted pine
+- **Something different**: snowfall, snow on evergreen, starlight, gold
+  stars, northern lights, ember glow
+- **My looks**: the looks you saved
 
 ## Making a look
 

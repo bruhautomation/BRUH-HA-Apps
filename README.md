@@ -201,9 +201,9 @@ you — *"add my usual order plus oat milk"* builds your grocery cart.
 fast and loud; these are slow and easy on the eyes, and they are written
 into the lights' own memory, so they keep playing with Home Assistant off.
 
-- **Twenty looks ready to use**: warm and cool whites, white with gentle
-  sparkles, classic and vintage multicolor, candlelight, snowfall, starlight,
-  northern lights and more
+- **Forty looks ready to use**: warm and cool whites, white with gentle
+  sparkles, classic colors, a vintage set (C9s, bubble lights, mercury
+  glass), candlelight, snowfall, gold stars, northern lights and more
 - **Make your own** with Style, Colors, Speed, Strength and How many bulbs,
   previewed on a 3D tree and then on your real lights
 - **Every Twinkly**: trees, strings, curtains and icicles, found on your
