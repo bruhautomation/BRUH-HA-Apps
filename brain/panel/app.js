@@ -2371,10 +2371,24 @@ function paintCardsEmpty(grid, query, why) {
   // The plain "no cards yet" note follows the Needs you count, which can
   // arrive after it is drawn (`syncNeedsCount` repaints it).
   if (!why && !query) box.dataset.plain = "1";
+  // While the usage budget holds automatic work, that is why there are no
+  // cards, and saying "brAIn writes one when something is worth a look"
+  // instead hid the reason (#1820).
+  const paused = !why && !query ? cardsPausedWords() : "";
+  box.dataset.paused = paused;
   box.appendChild(el("p", null, why || (query
     ? "No insight card matches that search."
-    : "No insight cards yet. brAIn writes one when something in the house is "
+    : paused || "No insight cards yet. brAIn writes one when something in the house is "
       + "worth a closer look, and each card refreshes on its own schedule.")));
+  if (paused) {
+    const go = el("button", "btn small", "Open Model & usage");
+    go.type = "button";
+    go.addEventListener("click", async () => {
+      await openSettings();
+      showSettingsSection("usage");
+    });
+    box.appendChild(go);
+  }
   const n = state.needsCount || 0;
   if (!why && !query && n > 0) {
     const go = el("button", "btn small",
@@ -2384,6 +2398,21 @@ function paintCardsEmpty(grid, query, why) {
     box.appendChild(go);
   }
   grid.appendChild(box);
+}
+
+// The Cards empty state's sentence while automatic insights are paused for
+// usage — the budget the owner set, or Claude's own limit in "No limit" mode
+// — with when they start again; "" when nothing holds them.
+function cardsPausedWords() {
+  const u = (state.status && state.status.usage) || {};
+  const limited = usageRateLimited(u);
+  if (!u.blocked && !limited) return "";
+  const until = limited ? u.rate_limited_until : u.resets_at;
+  const at = until && until * 1000 > Date.now() ? ` until ${fmtClock(until)}` : "";
+  return (u.no_limit
+    ? `No insight cards yet: automatic insights are paused${at} because Claude's usage limit is reached.`
+    : `No insight cards yet: automatic insights are paused${at} because they have used `
+      + "the share of your Claude usage you gave them.");
 }
 
 // The panel lands on the insight cards, but never on "No insight cards yet"
@@ -2830,6 +2859,13 @@ async function refreshStatus(fresh) {
   // does not carry, so it is repainted on every poll — one attribute.
   renderStatusDot();
   paintVersion();
+  // The empty Cards note says why there are none, and the budget pause it
+  // may name starts and ends on this poll.
+  const grid = $("#grid");
+  const note = grid && grid.children.length === 1 ? grid.firstElementChild : null;
+  if (note && note.dataset.plain === "1" && note.dataset.paused !== cardsPausedWords()) {
+    paintCardsEmpty(grid, "");
+  }
 }
 
 // The version under the logo (`#versionChip`): one link to this release's
@@ -3350,8 +3386,9 @@ function usageLeadWords(usage, budgetPct, noLimit, autoOn) {
   if (u.blocked) {
     return { text: (noLimit
       ? "Automatic insights are paused: this session of your Claude plan is used up."
-      : `Automatic insights are paused: they have used the ${Math.round(budgetPct)}% of `
-        + "this session you gave them.") + at(u.resets_at) + byHand, warn: true };
+      : `Automatic insights are paused: they have used ${Math.round(budgetPct)}% of `
+        + "this session, which is as much as you allow them.") + at(u.resets_at) + byHand,
+      warn: true };
   }
   return { text: "brAIn is working normally.", warn: false };
 }
