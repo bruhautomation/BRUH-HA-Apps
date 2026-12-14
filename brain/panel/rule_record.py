@@ -48,15 +48,6 @@ read a measurement (a baseline, a room's physics, an automation's trace;
 dropped. Never a signal or a case the never-ignore floors or
 `never_held` keep: a smoke, leak, CO or security report is filed as ever.
 
-That record is counted over the reports brAIn raised in the ordinary way
-(and the ones it set aside, which Restore can bring back and the household
-can then answer), never over the ones it showed WHILE stood down: those
-carry `raised_under` = `MEASURED_ONLY` on their ledger entry
-(`raised_measured_only`), and they are the record the fault list reads
-while the stand-down stands (#577) — the reports raised under the current
-behaviour, so answers given about the ordinary ones before it began are
-not refiled as a fault about what brAIn raises now.
-
 Never told about: anything that is not a house check or a card a person
 made (`user-…`, the household's own rule), a security check
 (`check:sec.*`), a check about harm (`signals.SAFETY_FLAG_CHECKS`), and
@@ -101,9 +92,6 @@ RESIDENT_SOURCE = "resident"
 RESIDENT_CONFIRM_FLOOR = 0.4
 RESIDENT_MIN_ANSWERS = 5
 RESIDENT_RECENT_S = 14 * 86400
-# A Resident report shown while the stand-down stood (#577): the ledger
-# entry's `raised_under`.
-MEASURED_ONLY = "measured_only"
 # A card somebody made is a rule they wrote (`user_categories.ID_PREFIX`).
 PERSON_RULE_PREFIX = "user-"
 
@@ -287,18 +275,6 @@ def resident_stand_down(scorecard, now: float) -> dict | None:
     return measured_only(row, now)
 
 
-def raised_measured_only(entry) -> bool:
-    """Whether a ledger entry answers a report brAIn showed while its own
-    record stood it down (above). Read off the typed field only."""
-    return isinstance(entry, dict) and entry.get("raised_under") == MEASURED_ONLY
-
-
-def raised_ordinarily(entry) -> bool:
-    """The other side of `raised_measured_only`: every answer the
-    stand-down's own record is counted over."""
-    return not raised_measured_only(entry)
-
-
 def measured_only(row, now: float) -> dict | None:
     """``row`` while its record says the producer should file only what a
     measurement backs, else None: the Resident's arithmetic (above), read
@@ -326,8 +302,7 @@ def measured_only(row, now: float) -> dict | None:
 
 def resident_stand_down_reason(row: dict, about: str = "") -> str:
     """Why a Resident case was set aside, in the household's words.
-    ``about`` is empty for the record across the house (#577); else it is
-    the entity or topic the household marked Wrong that this
+    ``about`` is the entity or topic the household marked Wrong that this
     case shares (#1320), and ``row`` is the record counted over the reports
     about it alone (#1478): the hold is said as being about that, and says
     the way out that does not need agreeing with some other report."""
@@ -345,21 +320,18 @@ def resident_stand_down_reason(row: dict, about: str = "") -> str:
             " only when a measurement backs it (what is normal here, a "
             "room's physics or an automation's trace). This one had none, so "
             "brAIn set it aside. Restore in History puts it back, and "
-            + ("agreeing with a report like it lifts this." if about else
-               # The record across the house (#577) is counted over the
-               # reports raised the ordinary way: agreeing with one of the
-               # measured ones shown meanwhile says nothing about the rest.
-               "agreeing with one brAIn set aside lifts this."))
+            f"agreeing with a report{' like it' if about else ''} lifts this.")
 
 
 def resident_stand_down_words(row: dict) -> str:
     """The same stand-down said where producer health is shown."""
     wrong = int((row or {}).get("wrong") or 0)
     total = int((row or {}).get("total") or 0)
-    return (f"{wrong} of {total} marked wrong, so brAIn raises a report "
-            "only when a measurement backs it, and sets the rest aside in "
-            "History. Food, water, heat, safety and security reports are "
-            "raised as always.")
+    return (f"{wrong} of {total} marked wrong. Where three or more of the "
+            "reports about the same thing or kind of reading were wrong, "
+            "brAIn raises another about it only when a measurement backs "
+            "it, and sets the rest aside in History. Food, water, heat, "
+            "safety and security reports are raised as always.")
 
 
 def never_held(row: dict, patterns: list[str] | None = None) -> bool:
