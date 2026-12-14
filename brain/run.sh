@@ -2463,19 +2463,30 @@ get_claude_launch_command() {
     else
         export BRAIN_TMUX_SESSION="claude-picker"
     fi
+    # ...and on the tmux SERVER ttyd attaches to, named rather than left to
+    # each caller's defaults. ttyd runs as root, so its tmux was root's
+    # (/tmp/tmux-0/default), while the panel dropped to the claude user to
+    # run tmux and so talked to a second server (/tmp/tmux-1000/default)
+    # with its own session called "claude": Continue in the terminal opened
+    # every window in a terminal nobody was shown. One socket, said once
+    # here, passed with -S by both, and it is the path a bare `tmux` run as
+    # root uses anyway, so a person's own `tmux ls` agrees with both.
+    export BRAIN_TMUX_SOCKET="${TMUX_TMPDIR:-/tmp}/tmux-$(id -u)/default"
+    mkdir -p "$(dirname "$BRAIN_TMUX_SOCKET")"
+    chmod 700 "$(dirname "$BRAIN_TMUX_SOCKET")"
 
     if [ "$auto_launch_claude" = "true" ]; then
         # brain-terminal-start, not claude-run directly: it checks whether the
         # chat tab has handed a conversation over and resumes it if so, and it
         # reads the permission switch when the session STARTS — no flag is
         # baked in here, or a change would wait for the next add-on restart.
-        echo "tmux new-session -A -s claude -c '${CLAUDE_PROJECT_DIR}' '/usr/local/bin/brain-terminal-start'"
+        echo "tmux -S '${BRAIN_TMUX_SOCKET}' new-session -A -s claude -c '${CLAUDE_PROJECT_DIR}' '/usr/local/bin/brain-terminal-start'"
     else
         if [ -f /usr/local/bin/brain-menu ]; then
-            echo "tmux new-session -A -s claude-picker -c '${CLAUDE_PROJECT_DIR}' '/usr/local/bin/brain-menu'"
+            echo "tmux -S '${BRAIN_TMUX_SOCKET}' new-session -A -s claude-picker -c '${CLAUDE_PROJECT_DIR}' '/usr/local/bin/brain-menu'"
         else
             bashio::log.warning "Session picker not found, falling back to auto-launch"
-            echo "tmux new-session -A -s claude -c '${CLAUDE_PROJECT_DIR}' '/usr/local/bin/brain-terminal-start'"
+            echo "tmux -S '${BRAIN_TMUX_SOCKET}' new-session -A -s claude -c '${CLAUDE_PROJECT_DIR}' '/usr/local/bin/brain-terminal-start'"
         fi
     fi
 }
@@ -2532,6 +2543,17 @@ start_web_terminal() {
         bashio::log.error "Terminal not started (no credential)"
         return
     fi
+
+    # ttyd listens on a UNIX socket in a root-only directory, and the panel
+    # answers the direct port (the same 7681) and asks for the password
+    # there. ttyd's only way to take a password is `--credential` on its
+    # command line, which `ps` shows to every process in the container —
+    # every Claude run as the claude user included — so it takes none, and
+    # only root can reach its socket.
+    export BRAIN_TTYD_SOCKET="/run/brain-terminal/ttyd.sock"
+    mkdir -p "$(dirname "$BRAIN_TTYD_SOCKET")"
+    chown root:root "$(dirname "$BRAIN_TTYD_SOCKET")"
+    chmod 700 "$(dirname "$BRAIN_TTYD_SOCKET")"
 
     bashio::log.info "Starting the terminal on port ${port}..."
 
@@ -2611,6 +2633,8 @@ start_web_terminal() {
         local delay=2 started code
         while true; do
             started=${SECONDS}
+            # A socket left by a ttyd that died is not reused: bind refuses it.
+            rm -f "${BRAIN_TTYD_SOCKET}"
             start_ttyd "${port}" "${ttyd_debug}" "${launch_command}" "${index_arg[@]}" &
             ttyd_pid=$!
             wait "${ttyd_pid}"
@@ -2625,18 +2649,18 @@ start_web_terminal() {
 
     TTYD_PID=$!
     bashio::log.info "  Terminal ready (proxied at /terminal/)"
-    bashio::log.info "  Direct access on :${port} needs a password — see the panel's Settings, or /data/terminal-credential"
+    bashio::log.info "  Direct access on :${port} (answered by the panel) needs a password — see the panel's Settings, or /data/terminal-credential"
 }
 
 # One ttyd, in the foreground of its caller: the supervisor above waits on it.
-# Arguments: port, debug mask, launch command, then any --index arguments.
+# Arguments: port (answered by the panel now, see BRAIN_TTYD_SOCKET), debug
+# mask, launch command, then any --index arguments. No --credential: the
+# socket is root's alone and the panel asks for the password on the port.
 start_ttyd() {
-    local port="$1" ttyd_debug="$2" launch_command="$3"
+    local ttyd_debug="$2" launch_command="$3"
     shift 3
     exec ttyd \
-        --port "${port}" \
-        --interface 0.0.0.0 \
-        --credential "${TTYD_CREDENTIAL}" \
+        --interface "${BRAIN_TTYD_SOCKET}" \
         --writable \
         --debug "${ttyd_debug}" \
         --ping-interval 30 \

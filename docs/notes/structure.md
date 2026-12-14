@@ -120,6 +120,7 @@ BRUH-HA-Apps/
 │   │   ├── app.js / style.css / index.html / docs.js  # The whole UI
 │   │   ├── house_ui.py / house-layer.js  # The house's own layer over the page (/config/.brain/ui); a version that breaks the page is undone automatically
 │   │   ├── run_sources.py       # Which face started a conversation (session-id ledger)
+│   │   ├── conversation_digest.py # Digests and search of a person's past chat/terminal conversations (code-built)
 │   │   ├── chat_session.py      # …and the endings a discussion can offer as buttons
 │   │   ├── todo_store.py        # Work you accepted — a list that outlives the card
 │   │   ├── undo_store.py        # Short-lived, in-memory: what the toast's Undo reverses
