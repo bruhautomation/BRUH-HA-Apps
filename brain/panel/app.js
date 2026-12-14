@@ -14273,9 +14273,13 @@ function setBarHidden(hidden) {
 // "scrolling up" brought the row back, which shrank the pane again: the
 // tab row flickered at the bottom of the dashboard.
 const BAR_SLACK = 8;
-function shellScrolled(y, max) {
+// `hold`: Morph's section rail is moving the page (#1847). The header stays
+// as it is until the scrub is over, and the position only becomes the new
+// starting point, so the rail and the page under the finger hold still.
+function shellScrolled(y, max, hold) {
   if (!SHELL) return;
   if (!shellTwoRows()) { setBarHidden(false); return; }
+  if (hold) { shellBar.y = y; return; }
   const bar = document.querySelector(".topbar");
   const full = bar ? bar.getBoundingClientRect().height : 0;
   if (shellBar.y === null) { shellBar.y = y; return; }
@@ -14361,7 +14365,7 @@ if (SHELL) {
     const d = ev.data;
     if (!d || d.type !== "brain-shell") return;
     if (typeof d.scroll === "number") {
-      if (currentView === "home") shellScrolled(d.scroll, typeof d.max === "number" ? d.max : undefined);
+      if (currentView === "home") shellScrolled(d.scroll, typeof d.max === "number" ? d.max : undefined, d.hold === true);
       return;
     }
     if (d.state) {
