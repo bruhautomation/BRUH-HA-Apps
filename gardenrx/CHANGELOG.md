@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.2.15
+
+### Removed
+
+- 0.2.14's change (#904) is taken back out to be made again: the development loop's run monitor flagged how it was checked (a scratch test written in the app while fixing), so the change is redone from scratch. Until then rain timing, Last pick, the off-season count, the Log a harvest card and the Stock card go back to how they were in 0.2.13 (1796, 1797, 1798, 1799, 1800).
+
 ## 0.2.14
 
 ### Fixed

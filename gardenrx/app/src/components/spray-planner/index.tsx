@@ -21,7 +21,6 @@ import { cropsByCategory } from '@/lib/crop-category';
 import { SEASON_LABEL } from '@/lib/crop-season-state';
 import { AREA_STYLE } from '@/lib/area-meta';
 import { SprayWindowTimeline } from '@/components/spray-window-timeline';
-import { hoursUntilRain } from '@/lib/weather';
 import { COVERAGE_DEFAULTS } from '@/config/thresholds';
 import { urgencyConfig, roleDot } from '@/lib/theme';
 import { useSprayMutations } from './use-spray-mutations';
@@ -238,7 +237,13 @@ export function SprayPlanner(props: SprayPlannerProps) {
                   (p) => p.product?.rain_fastness_hours ?? COVERAGE_DEFAULTS.rainFastnessHours
                 )
               );
-              const hUntilRain = hoursUntilRain(props.weatherHourly);
+              let hUntilRain: number | null = null;
+              for (let i = 0; i < props.weatherHourly.length; i++) {
+                if (props.weatherHourly[i].precipitation > 0.01) {
+                  hUntilRain = i;
+                  break;
+                }
+              }
               const rainOk = hUntilRain === null || hUntilRain >= maxRainFast;
 
               const coverages = qs.products

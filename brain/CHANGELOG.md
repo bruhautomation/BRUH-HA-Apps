@@ -2,6 +2,18 @@
 
 All notable changes to **brAIn**, newest first. This project adheres to [Semantic Versioning](https://semver.org).
 
+## 5.5.86
+
+### Removed
+
+- 5.5.82's change (#902) is taken back out to be made again: the development loop's run monitor flagged how it was checked (a test run with a plugin switched off), so the change is redone from scratch. Until then Morph's section rail, its scrub and haptics, and the brAIn button on dashboards go back to how they were in 5.5.81 (1847, 1848, 1849, 1850).
+
+## 5.5.85
+
+### Removed
+
+- 5.5.84's change (#906) is taken back out to be made again: the development loop's run monitor flagged how it was checked (a scratch file written under the hand-measure folder while fixing), so the change is redone from scratch. Until then the restart ask, applied-fix cards, problem-card expander, Diagnostics, Memory, Knowledge and To Do go back to how they were in 5.5.83 (1819, 1820, 1821, 1822, 1824, 1866, 1868, 1870).
+
 ## 5.5.84
 
 ### Changed

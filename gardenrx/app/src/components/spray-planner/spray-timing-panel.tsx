@@ -2,7 +2,7 @@
 
 import { useState } from 'react';
 import type { CropUse } from '@/lib/database.types';
-import { hoursUntilRain, type HourlyForecast } from '@/lib/weather';
+import type { HourlyForecast } from '@/lib/weather';
 import type { MixPlan } from '@/lib/mix-planner';
 import { COVERAGE_DEFAULTS } from '@/config/thresholds';
 import { Textarea } from '@/components/ui/textarea';
@@ -42,8 +42,8 @@ export function SprayTimingPanel({
     )
   );
 
-  const untilRain = hoursUntilRain(weatherHourly, new Date(nowMs));
-  const rainFastOk = untilRain == null || untilRain >= maxRainFastHours;
+  const hoursUntilRain = weatherHourly.findIndex((h) => h.precipitation > 0.01);
+  const rainFastOk = hoursUntilRain === -1 || hoursUntilRain >= maxRainFastHours;
 
   const coverageDurations = plan.products
     .filter((p) => p.product.cover_spray_interval_days)
@@ -96,10 +96,12 @@ export function SprayTimingPanel({
           <dd className="text-muted-foreground leading-snug">
             Need <span className="font-mono tabular-nums text-foreground">{maxRainFastHours}h</span>
             .
-            {untilRain != null ? (
+            {hoursUntilRain !== -1 ? (
               <>
                 {' '}
-                Next rain in <span className="font-mono tabular-nums">~{untilRain}h</span>.{' '}
+                Next rain in <span className="font-mono tabular-nums">
+                  ~{hoursUntilRain}h
+                </span>.{' '}
                 <span className={rainFastOk ? 'text-emerald-700' : 'text-amber-700 font-medium'}>
                   {rainFastOk ? 'OK.' : 'Tight — time carefully.'}
                 </span>
