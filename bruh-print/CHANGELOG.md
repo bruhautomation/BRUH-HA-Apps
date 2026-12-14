@@ -1,5 +1,16 @@
 # Changelog
 
+## 0.15.9
+
+### Changed
+
+- The roll pill at the top of every tab is one line, "Text prints on: Left roll · N left", and names the other roll only when it is running low; nothing in it looks like a link (1804).
+- A healthy printer's page opens on a short status line and the two rolls, each with what is loaded and how many labels are left; the paper check, connection info and lining up are folded away, and both roll pickers show the stock's name with its size on the line beneath (1805).
+
+### Fixed
+
+- History rows whose words are the same but whose labels differ say how (the code they hold, the stock, or a different layout), and the same label saved in another shape by an older release folds into one row (1803).
+
 ## 0.15.8
 
 ### Changed
