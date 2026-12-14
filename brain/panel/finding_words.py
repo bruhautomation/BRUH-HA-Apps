@@ -263,3 +263,68 @@ def paraphrases(reason, *texts) -> bool:
         return True
     new = words - _content(own)
     return len(new) / len(words) <= PARAPHRASE_NEW_SHARE
+
+
+# ---------------------------------------------------------------------------
+# One fact once: title, detail and step each have their own job (#1845)
+# ---------------------------------------------------------------------------
+
+# A sentence is a restatement only with at least this many words of its own
+# that carry a claim (a short step, "Check the hall sensor.", never is one),
+# no figure, time or state the earlier fields lack, and at most this share
+# of its words new. Stricter than `paraphrases`, because what it drops is
+# stored: a step or a detail sentence that adds anything stays.
+RESTATE_MIN_WORDS = 4
+RESTATE_NEW_SHARE = 0.25
+_SENTENCE_SPLIT_RE = re.compile(r"(?<=[.!?])\s+(?=[A-Z0-9“\"'(])")
+# Grammar's negation: a sentence that turns the earlier one round ("is not
+# open" after "is open") says something new whatever its words.
+_NEGATION_RE = re.compile(r"\b(?:not|no|never|none|nothing)\b|n[’']t\b", re.I)
+
+
+def _negated(text: str) -> bool:
+    return bool(_NEGATION_RE.search(str(text or "")))
+
+
+def restates(sentence, *texts) -> bool:
+    """Whether ``sentence`` only says ``texts`` again."""
+    said = str(sentence or "").strip()
+    own = " ".join(str(t or "") for t in texts if t)
+    if not said or not own.strip():
+        return False
+    words = _content(said)
+    if len(words) < RESTATE_MIN_WORDS:
+        return False
+    if _facts(said) - _facts(own):
+        return False
+    if _negated(said) and not _negated(own):
+        return False
+    return len(words - _content(own)) / len(words) <= RESTATE_NEW_SHARE
+
+
+def _without_restated(text: str, *earlier) -> str:
+    """``text`` without the sentences that restate ``earlier``, or ``text``
+    as it was when every sentence would go (a field is never emptied)."""
+    parts = [p for p in _SENTENCE_SPLIT_RE.split(str(text or "").strip()) if p]
+    kept = [p for p in parts if not restates(p, *earlier)]
+    if not kept or len(kept) == len(parts):
+        return text
+    return " ".join(kept)
+
+
+def said_once(row: dict) -> dict:
+    """A model-written finding with each fact said once, at filing (#1845):
+    a detail sentence that only restates the title (``text``, ``claim``) is
+    dropped, and so is a step sentence that only restates the title or the
+    detail. Decided by overlap and measured facts, never by a list of
+    words; `text`, the dedupe key, is never touched, and a stored row is
+    never rewritten (this runs where a model's row is filed)."""
+    if not isinstance(row, dict):
+        return row
+    title = [row.get("text"), row.get("claim")]
+    out = dict(row)
+    if isinstance(out.get("detail"), str) and out["detail"]:
+        out["detail"] = _without_restated(out["detail"], *title)
+    if isinstance(out.get("fix"), str) and out["fix"]:
+        out["fix"] = _without_restated(out["fix"], *title, out.get("detail"))
+    return out
