@@ -22,9 +22,9 @@
 // in the dashboard's own order (never re-sorted from where things happen to
 // be on screen, which is what made the old labels jump). Nothing in it moves
 // while it is open.
-//   * Without lifting, sliding up or down goes room to room: a firm click
-//     per room, a double one per floor, and the page glides there on a soft,
-//     critically damped spring, once per room crossed.
+//   * Without lifting, sliding up or down goes room to room: a fine tick per
+//     room, a heavy bump per floor, and the page glides there on a soft,
+//     critically damped spring.
 //   * Letting go lands on that room and closes the rail.
 // Revised again the same day ("I wanted to keep the scroll bar look like we
 // had before with the vertical rectangles. I don't need the card labels there
@@ -69,12 +69,7 @@ export const SCRUB_PAGE_CSS = `
 `;
 
 export const SCRUB_CSS = `
-/* Where the rail runs (#1849, #1850): a little below the top of the page it
-   is on and a little above its foot. Inside brAIn's shell the shell says
-   where that is (--morph-rail-top, --morph-rail-h, --morph-rail-ease): the
-   page starts at brAIn's header, which already covers the top safe area,
-   and the height eases with the header's slide so the foot never moves. */
-.mrail{position:absolute;top:var(--morph-rail-top,calc(12px + env(safe-area-inset-top, 0px)));bottom:calc(14px + env(safe-area-inset-bottom, 0px));height:var(--morph-rail-h,auto);transition:var(--morph-rail-ease,none);right:0;width:30px;z-index:30;touch-action:none;cursor:w-resize;-webkit-user-select:none;user-select:none;-webkit-touch-callout:none;-webkit-tap-highlight-color:transparent}
+.mrail{position:absolute;top:calc(84px + env(safe-area-inset-top, 0px));bottom:calc(96px + env(safe-area-inset-bottom, 0px));right:0;width:30px;z-index:30;touch-action:none;cursor:w-resize;-webkit-user-select:none;user-select:none;-webkit-touch-callout:none;-webkit-tap-highlight-color:transparent}
 [data-morph-root]:has(input:focus, textarea:focus, .askin:not(:placeholder-shown)) .mrail{pointer-events:none}
 .mrail-track{position:absolute;top:0;bottom:0;right:6px;width:3px;display:flex;flex-direction:column;opacity:.45;transform:translateX(var(--px,0px));transition:width .25s var(--ease),opacity .25s ease,transform .3s var(--ease)}
 .mrail.shown .mrail-track{opacity:.9}
@@ -201,22 +196,49 @@ export class Scrub {
     this._outside = (e) => { if (this.isOpen && !el.contains(e.target)) this.close(); };
     h.root.addEventListener('pointerdown', this._outside, true);
     this.sc.addEventListener('scroll', () => this.onScroll(), { passive: true });
-    // Where the rail runs is CSS alone (SCRUB_CSS), never measured: inside
-    // brAIn's shell a position read partway through the header's slide put
-    // the rail far below the header and made it jump while the page
-    // scrolled (#1850). Only the floor names are placed here, again
-    // whenever the rail's height changes (the tab row hiding or coming
-    // back, in step with the header's own slide).
-    try { this._ro = new ResizeObserver(() => { if (this.rooms.length) this.layout(); }); this._ro.observe(el); } catch (e) { /* placed on the next refresh */ }
+    // Held to the screen, not to Morph's frame (house change, 3 Nov 2026:
+    // "the sections sliding some when scrolling … those section labels
+    // should be fixed in place"). Inside brAIn's shell, scrolling down slides
+    // the tab row away and Morph's frame grows upward by its height; a rail
+    // pinned to the frame's top and bottom stretched with it, every notch
+    // grew and the floor names (placed once) drifted off their notches. The
+    // rail keeps the place and height it has with the header showing, and
+    // its top is moved back by however far the frame has moved, in the same
+    // frame (a ResizeObserver runs before paint), so nothing on it moves.
+    this.pin(true);
+    try { this._pinRO = new ResizeObserver(() => this.pin()); this._pinRO.observe(h.root); } catch (e) { /* the CSS place */ }
+    this._resize = () => this.pin(true);
+    window.addEventListener('resize', this._resize, { passive: true });
   }
 
   // Taken off the page (a Home Assistant view the rail was on went away).
   destroy() {
-    try { this._ro && this._ro.disconnect(); } catch (e) { /* gone */ }
+    try { this._pinRO && this._pinRO.disconnect(); } catch (e) { /* gone */ }
+    window.removeEventListener('resize', this._resize);
     try { this.h.root.removeEventListener('pointerdown', this._outside, true); } catch (e) { /* gone */ }
-    cancelAnimationFrame(this._raf); cancelAnimationFrame(this._fling); this._raf = null; clearTimeout(this._floorT);
+    cancelAnimationFrame(this._raf); cancelAnimationFrame(this._fling); this._raf = null;
     this.unlight(true);
     this.el.remove();
+  }
+
+  pin(reset) {
+    const el = this.el; const root = this.h.root;
+    const rr = root.getBoundingClientRect();
+    if (reset || this._base == null || window.innerWidth !== this._vw || window.innerHeight !== this._vh) {
+      // The CSS place, measured as it is: inset from the frame's top and bottom.
+      el.style.removeProperty('top'); el.style.removeProperty('height'); el.style.removeProperty('bottom');
+      const er = el.getBoundingClientRect();
+      if (!er.height) return;
+      this._base = { top: er.top - rr.top, bottom: rr.bottom - er.bottom };
+      this._vw = window.innerWidth; this._vh = window.innerHeight; this._maxTop = rr.top;
+    }
+    // With the header showing the frame is at its lowest; that is the rail's place.
+    if (rr.top > this._maxTop) this._maxTop = rr.top;
+    const top = this._maxTop + this._base.top;               // on the screen
+    const h = Math.max(60, rr.bottom - this._base.bottom - top);
+    const y = (top - rr.top).toFixed(1) + 'px'; const hh = h.toFixed(1) + 'px';
+    if (el.style.top !== y) el.style.top = y;
+    if (el.style.height !== hh) { el.style.height = hh; el.style.bottom = 'auto'; if (this.rooms.length) this.layout(); }
   }
 
   // ── The rooms ──────────────────────────────────────────────────────
@@ -476,18 +498,8 @@ export class Scrub {
     if (k !== this.cur) {
       const prev = this.cur; this.cur = k;
       const room = this.rooms[k];
-      // The first room is the open clunk itself; after that a firm click
-      // per room, the strongest Home Assistant's haptic event has (#1847:
-      // the selection tick was too faint to feel), and a second one right
-      // after it on a new floor.
-      if (!tapped && prev >= 0) {
-        haptic('heavy');
-        if (this.rooms[prev].floor !== room.floor) { clearTimeout(this._floorT); this._floorT = setTimeout(() => haptic('heavy'), 70); }
-      }
-      // Where the finger crossed onto this room is where its title is
-      // aimed, until the next room: moving within a room never moves the
-      // page, so it steps once per notch (#1847).
-      this._thumb = this.thumbY;
+      // The first room is the open clunk itself; after that a tick per room, a bump per floor.
+      if (!tapped && prev >= 0) haptic(this.rooms[prev].floor !== room.floor ? 'heavy' : 'selection');
       [...this.track.children].forEach((sg, i) => sg.classList.toggle('cur', i === k));
       this.light(room);
     }
@@ -517,10 +529,6 @@ export class Scrub {
     if (now === true) off(); else this._litT = setTimeout(off, 900);
   }
 
-  // True while the rail is moving the page: open, or its glide still
-  // landing after the finger lifted. brAIn's header holds still meanwhile.
-  steering() { return this.isOpen || !!this._raf; }
-
   // ── The page's glide ───────────────────────────────────────────────
   // Read fresh each frame, so a room that resizes while the page moves is
   // still landed on exactly.
@@ -535,7 +543,7 @@ export class Scrub {
     // room stays readable when the thumb is near an edge.
     const scTop = this.sc.getBoundingClientRect().top;
     let anchor = cover + 12;
-    if (this._thumb != null) anchor = Math.max(cover + 12, Math.min(this.sc.clientHeight - 160, this._thumb - scTop - HEAD));
+    if (this.thumbY != null) anchor = Math.max(cover + 12, Math.min(this.sc.clientHeight - 160, this.thumbY - scTop - HEAD));
     const y = el.getBoundingClientRect().top - scTop + this.sc.scrollTop - anchor;
     return Math.max(0, Math.min(this.sc.scrollHeight - this.sc.clientHeight, y));
   }
@@ -556,7 +564,7 @@ export class Scrub {
       }
       this.h.still();
       this.sc.scrollTop = this.pos;
-      if (Math.abs(t - this.pos) < 0.5 && Math.abs(this.vel) < 5) { this.sc.scrollTop = this.pos = t; this.vel = 0; this._raf = null; if (!this.isOpen) { this.thumbY = null; this._thumb = null; } return; }
+      if (Math.abs(t - this.pos) < 0.5 && Math.abs(this.vel) < 5) { this.sc.scrollTop = this.pos = t; this.vel = 0; this._raf = null; if (!this.isOpen) this.thumbY = null; return; }
       this._raf = requestAnimationFrame(step);
     };
     this._raf = requestAnimationFrame(step);

@@ -96,7 +96,7 @@ class BrainShell extends HTMLElement {
       if (this.view !== 'home') return;
       const d = ev.detail || {};
       const max = Number(d.max);
-      this.post({ scroll: Math.max(0, Number(d.y) || 0), ...(Number.isFinite(max) ? { max: Math.max(0, max) } : {}), ...(d.hold ? { hold: true } : {}) });
+      this.post({ scroll: Math.max(0, Number(d.y) || 0), ...(Number.isFinite(max) ? { max: Math.max(0, max) } : {}) });
     };
     this._onResize = () => { this.fit(); if (this.info) this.sync(); };
     // Home Assistant's own page never scrolls under this panel (#689): a
@@ -280,9 +280,9 @@ class BrainShell extends HTMLElement {
 .inset.foot{height:env(safe-area-inset-bottom,0px)}
 iframe{position:absolute;inset:0;width:100%;height:100%;border:0;display:block;background:transparent;z-index:1}
 iframe[hidden]{display:none}
-.home{position:absolute;left:0;right:0;top:var(--brain-top,0px);bottom:var(--brain-bottom,0px);z-index:2;overflow:hidden;overscroll-behavior:none;--morph-h:calc(100vh - var(--brain-shell-top,0px) - var(--brain-top,0px) - var(--brain-bottom,0px));--morph-h:calc(100dvh - var(--brain-shell-top,0px) - var(--brain-top,0px) - var(--brain-bottom,0px));--morph-rail-h:calc(var(--morph-h) - var(--morph-rail-top,12px) - var(--morph-rail-foot,14px));--morph-rail-ease:none}
+.home{position:absolute;left:0;right:0;top:var(--brain-top,0px);bottom:var(--brain-bottom,0px);z-index:2;overflow:hidden;overscroll-behavior:none;--morph-h:calc(100vh - var(--brain-shell-top,0px) - var(--brain-top,0px) - var(--brain-bottom,0px));--morph-h:calc(100dvh - var(--brain-shell-top,0px) - var(--brain-top,0px) - var(--brain-bottom,0px));--morph-rail-h:calc(100dvh - var(--brain-shell-top,0px) - var(--brain-shown-top,0px) - var(--brain-bottom,0px));--morph-rail-top:calc(var(--brain-shown-top,0px) - var(--brain-top,0px));--morph-rail-ease:none}
 .home[hidden]{display:none}
-.home.slide{transition:top .22s ease;--morph-rail-ease:height .22s ease}
+.home.slide{transition:top .22s ease;--morph-rail-ease:top .22s ease}
 @media (prefers-reduced-motion:reduce){.home.slide{transition:none;--morph-rail-ease:none}}
 :host(.raised) iframe{z-index:3}
 .say{position:absolute;inset:0;display:flex;align-items:center;justify-content:center;padding:24px;text-align:center;font:16px/1.5 system-ui,sans-serif;color:var(--primary-text-color,#e6e6e6)}
@@ -517,17 +517,11 @@ iframe[hidden]{display:none}
       top = this._stallH;
     }
     this.style.setProperty('--brain-top', `${top}px`);
-    // Morph's section rail (scrub.js) runs from 12px under the header to
-    // 14px over the foot of the screen (#1849, #1850). Home starts at the
-    // header, so with a header the top safe area is already covered; the
-    // home indicator's strip is not, unless brAIn's own bar lies along the
-    // bottom. These are the header's real values, never a position read
-    // while it slides: as the tab row hides or comes back, Home's top
-    // slides (.home.slide) and the rail's height eases by as much over the
-    // same 0.22 s, so the rail's top follows the header and its foot stays.
-    const bottomBar = framed && !stall && this.bars.bottom > 0;
-    this.style.setProperty('--morph-rail-top', `${12 + (top > 0 ? 0 : this.inset())}px`);
-    this.style.setProperty('--morph-rail-foot', `${14 + (bottomBar ? 0 : this.insetBottom())}px`);
+    // Where Home starts with the tab row shown. Morph's room rail keeps that
+    // place and height while the tab row is hidden (#690): Home grows
+    // upward, and a rail that grew with it resized every notch and moved
+    // every floor name under the finger.
+    this.style.setProperty('--brain-shown-top', `${stall ? top : framed ? this.shownTop() : 0}px`);
     this.style.setProperty('--brain-bottom', `${framed && !stall ? this.bars.bottom : 0}px`);
     this.classList.toggle('raised', !!(home && framed && !stall && this.raised));
     if (home || framed) this.say('');
@@ -539,6 +533,11 @@ iframe[hidden]{display:none}
     const edit = !!(morph && this.morph && (c.admin || c.edit));
     this.post({ state: { narrow: !!this._v.narrow, morph, view: home ? 'home' : 'panel', theme, inset: this.inset(), insetBottom: this.insetBottom(),
                          clock: this.clock(), home: { edit, editing: !!c.edit, yaml: !!c.yaml } } });
+  }
+
+  shownTop() {
+    if (!this.bars.hidden) this._shownTop = this.bars.top;
+    return Math.max(this.bars.top, this._shownTop || 0);
   }
 
   // The person's 12- or 24-hour preference in Home Assistant, for the clock
@@ -576,18 +575,8 @@ iframe[hidden]{display:none}
       this._waitT = 0;
       if (this.stalled || this._trying) { this.stalled = false; this._trying = false; this.bars = { top, bottom, hidden }; this.sync(); return; }
       // Home slides with the header as it hides or comes back; any other
-      // change of height (a second row, a chip) it simply follows. The same
-      // report again (brAIn's page reports on every resize of its bar) is
-      // no change and leaves a slide running: taking the class off cut the
-      // section rail's eased height short, and its foot jumped (#1850).
-      if (hidden !== !!this.bars.hidden) {
-        this.homeEl.classList.add('slide');
-        clearTimeout(this._slideT);
-        this._slideT = setTimeout(() => this.homeEl.classList.remove('slide'), 300);
-      } else if (top !== this.bars.top || bottom !== this.bars.bottom) {
-        clearTimeout(this._slideT);
-        this.homeEl.classList.remove('slide');
-      }
+      // change of height (a second row, a chip) it simply follows.
+      this.homeEl.classList.toggle('slide', hidden !== !!this.bars.hidden);
       if (top !== this.bars.top || bottom !== this.bars.bottom || hidden !== !!this.bars.hidden) { this.bars = { top, bottom, hidden }; this.sync(); }
       return;
     }

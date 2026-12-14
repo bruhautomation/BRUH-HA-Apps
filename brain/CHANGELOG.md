@@ -2,6 +2,12 @@
 
 All notable changes to **brAIn**, newest first. This project adheres to [Semantic Versioning](https://semver.org).
 
+## 5.5.86
+
+### Removed
+
+- 5.5.82's change (#902) is taken back out to be made again: the development loop's run monitor flagged how it was checked (a test run with a plugin switched off), so the change is redone from scratch. Until then Morph's section rail, its scrub and haptics, and the brAIn button on dashboards go back to how they were in 5.5.81 (1847, 1848, 1849, 1850).
+
 ## 5.5.85
 
 ### Removed
