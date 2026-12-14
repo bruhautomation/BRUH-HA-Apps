@@ -229,19 +229,32 @@ def never_deferred(row: dict) -> bool:
         cid.startswith(SAFETY_PREFIXES)
 
 
-def order(rows: list[dict], scorecard: list[dict]) -> tuple[list, list]:
+def order(rows: list[dict], scorecard: list[dict],
+          safety_rank=None) -> tuple[list, list]:
     """``(to run, in order; deferred)`` for a nearly spent window.
 
     Safety rows first, then rows that are not a check's, then check rows
     by their confirmed share (most confirmed first); a check row whose
-    check has no confirmed finding is deferred."""
+    check has no confirmed finding is deferred. ``safety_rank(row)`` (the
+    budget lane's `rank`: a detector, food storage, security, water,
+    heating) puts the rows it ranks first, in its order, and never defers
+    them (#1835)."""
     scores = {str(r.get("source") or ""): r for r in scorecard or ()
               if isinstance(r, dict)}
     run, deferred = [], []
     for i, row in enumerate(rows or []):
         cid = check_id(row)
+        ranked = None
+        if safety_rank is not None:
+            try:
+                ranked = safety_rank(row)
+            except Exception:  # noqa: BLE001 — unranked keeps its place
+                ranked = None
+        if ranked is not None:
+            run.append(((0, float(ranked), i), row))
+            continue
         if never_deferred(row):
-            run.append(((0, 0.0, i), row))
+            run.append(((0, 9.0, i), row))
             continue
         if not cid:
             run.append(((1, 0.0, i), row))

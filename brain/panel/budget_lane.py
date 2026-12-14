@@ -31,15 +31,24 @@ nothing having looked, which is true) and nothing else.
   says it is jammed and an alarm that says it was triggered trip on their
   own state. A leak, smoke or gas detector is the safety lane's and is
   not checked twice.
-* **What is said.** One notice per kind of entity per house day, never
-  one per held look: that the closer look was skipped and why, and what
-  the rule found instead.
+* **Which looks go first** (#1835). `rank` orders the held signals by
+  safety class: a tripped detector, then food storage, security, water
+  and heating; everything else has no rank. When the hold is only brAIn's
+  OWN estimate of the session (`usage_store.budget_state`'s ``source`` is
+  ``estimate``: the account's figure could not be read), the ranked
+  signals are still looked at and only the rest wait; when the account's
+  figure or its usage limit says spent, nothing runs, the safety looks
+  included, and the rule check above is what stands in for them.
+* **What is said.** One notice per house day, refreshed as the wait
+  changes, never one per held look: every look that waits, by the name a
+  person knows it by, and whether the safety looks still ran — or, when
+  they could not, what the rule found instead.
 """
 from __future__ import annotations
 
 import datetime as dt
 
-COLD, WATER, SECURITY = "cold", "water", "security"
+COLD, WATER, SECURITY, HEAT = "cold", "water", "security", "heat"
 # What a person reads for each kind.
 KIND_WORDS = {COLD: "fridge and freezer", WATER: "water",
               SECURITY: "door, lock and alarm"}
@@ -52,6 +61,17 @@ TRIP_SOURCE = "check:budget.tripped"
 NOTICE_SOURCE = "check:budget.skipped"
 TRIP_TITLE = "Checked by rule while looks were paused"
 NOTICE_TITLE = "Looks paused for budget"
+
+# Heating that should be running: a thermostat or a water heater.
+HEAT_DOMAINS = frozenset({"climate", "water_heater"})
+# The order the safety looks are taken in (`rank`): lower first.
+DETECTOR_RANK = 0
+KIND_RANK = {COLD: 1, SECURITY: 2, WATER: 3, HEAT: 4}
+# The check rows that are a house's safety whatever entity they name
+# (`usage_pressure.never_deferred`) rank with heating.
+CHECK_RANK = 4
+# How many waiting looks the notice names before it counts the rest.
+NAMES_MAX = 10
 
 SECURITY_DOMAINS = frozenset({"lock", "alarm_control_panel"})
 SECURITY_CLASSES = frozenset({"door", "garage_door", "window", "opening",
@@ -117,6 +137,66 @@ def kind_of(entity_id: str, device_class: str = "",
     spread_c = usual[1] / 1.8 if numfmt.temperature_unit(unit) == "°F" \
         else usual[1]
     return COLD if spread_c <= COLD_SPREAD_MAX_C else ""
+
+
+def rank(sig: dict, names: dict, baselines: dict) -> int | None:
+    """A held signal's safety class, lower first, or None for one that is
+    not about safety. Structure only: the signal's own `safety` flag (a
+    tripped detector), what its entity is (`kind_of`, and a thermostat or
+    water heater for heat), and a check row a safety check filed."""
+    import usage_pressure  # noqa: PLC0415 — leaf, stdlib only
+
+    if not isinstance(sig, dict):
+        return None
+    if sig.get("safety"):
+        return DETECTOR_RANK
+    eid = str(sig.get("subject") or "")
+    if "." in eid:
+        row = (names or {}).get(eid) or {}
+        kind = kind_of(eid, row.get("class") or "", (baselines or {}).get(eid))
+        if kind:
+            return KIND_RANK[kind]
+        if _domain(eid) in HEAT_DOMAINS:
+            return KIND_RANK[HEAT]
+    if usage_pressure.never_deferred(sig):
+        return CHECK_RANK
+    return None
+
+
+def split(pending: list[dict], names: dict,
+          baselines: dict) -> tuple[list[dict], list[dict]]:
+    """``(safety signals in rank order, the rest in their order)``."""
+    first, rest = [], []
+    for i, sig in enumerate(pending or ()):
+        r = rank(sig, names, baselines)
+        if r is None:
+            rest.append(sig)
+        else:
+            first.append((r, i, sig))
+    first.sort(key=lambda t: (t[0], t[1]))
+    return [t[2] for t in first], rest
+
+
+def look_names(pending: list[dict], names: dict, check_title=None) -> list[str]:
+    """What each held look is about, by the name a person knows it by:
+    the entity's name, else the check's title, else nothing (an id is
+    never said). Deduped, in order."""
+    out: list[str] = []
+    for sig in pending or ():
+        if not isinstance(sig, dict):
+            continue
+        subject = str(sig.get("subject") or "")
+        said = str(((names or {}).get(subject) or {}).get("name") or "")
+        if not said:
+            src = str(sig.get("source") or "")
+            if src.startswith("check:") and check_title is not None:
+                try:
+                    said = str(check_title(src[len("check:"):]) or "")
+                except Exception:  # noqa: BLE001 — a name, never the list
+                    said = ""
+        if said and said not in out:
+            out.append(said)
+    return out
 
 
 def _reading(entity_id: str, live: dict, signal: dict):
@@ -279,29 +359,62 @@ def trip_row(trip: dict, why: str) -> dict:
     }
 
 
-def notice_row(kind: str, seen: list[str], tripped: int, why: str,
-               local: dt.datetime) -> dict:
-    """The day's one notice for one kind: the look was skipped, and what
-    the rule found instead. Valid until the house day is over."""
+def _listed(names: list[str]) -> str:
+    shown = names[:NAMES_MAX]
+    more = len(names) - len(shown)
+    if more:
+        return ", ".join(shown) + f" and {more} more"
+    if len(shown) > 1:
+        return ", ".join(shown[:-1]) + " and " + shown[-1]
+    return shown[0] if shown else ""
+
+
+def notice_row(waiting: list[str], why: str, local: dt.datetime, *,
+               estimate: bool, ran: list[str] | None = None,
+               checked: dict | None = None) -> dict:
+    """The day's one notice: every look that waits, and whether the safety
+    looks still ran (``ran``, by name, when the hold was only brAIn's own
+    estimate) or what the rule found in their place (``checked``:
+    ``{kind: (readings seen, tripped)}``, when nothing could run). Its
+    text is the day's, so a later pass refreshes the same row."""
     import numfmt  # noqa: PLC0415
 
-    words = KIND_WORDS[kind]
     stamp = f"{local:%a} {local.day} {local:%b}"
-    n = len(seen)
-    readings = numfmt.count(n, "reading", "readings")
-    found = ("none was outside it" if not tripped
-             else "one was outside it and is on the list" if tripped == 1
-             else f"{tripped} were outside it and are on the list")
+    looks = numfmt.count(len(waiting), "closer look is", "closer looks are")
+    said = [f"{looks} waiting: {_listed(waiting)}.",
+            f"They wait because {why}."]
+    if estimate:
+        if ran:
+            said.append("The safety looks still ran first, because the "
+                        "spent figure is only brAIn's own estimate: "
+                        f"{_listed(list(ran))}.")
+        else:
+            said.append("None of them is about safety (a detector, a fridge "
+                        "or freezer, a door, lock or alarm, water or "
+                        "heating); those would still run, because the spent "
+                        "figure is only brAIn's own estimate.")
+    else:
+        said.append("Nothing runs until then, the safety looks included.")
+        parts = []
+        for kind in KIND_ORDER:
+            seen, tripped = (checked or {}).get(kind) or (0, 0)
+            if not seen:
+                continue
+            found = ("none was outside its usual range" if not tripped
+                     else "one was outside it and is on the list"
+                     if tripped == 1
+                     else f"{tripped} were outside it and are on the list")
+            parts.append(f"{KIND_WORDS[kind]} "
+                         f"({numfmt.count(seen, 'reading', 'readings')}), "
+                         f"{found}")
+        if parts:
+            said.append("brAIn checked those by rule against what the house "
+                        "usually reads instead: " + "; ".join(parts) + ".")
     midnight = (local + dt.timedelta(days=1)).replace(
         hour=0, minute=0, second=0, microsecond=0)
     return {
-        "text": f"brAIn could not look closely at {words} readings "
-                f"({stamp})",
-        "detail": (f"Its closer look at {readings} was skipped because "
-                   f"{why}. It checked {'it' if n == 1 else 'them'} by rule "
-                   f"against what the house usually reads instead, and "
-                   f"{found}. It looks closely again once the budget "
-                   "allows."),
+        "text": f"Closer looks are waiting for the budget ({stamp})",
+        "detail": " ".join(said),
         "kind": "problem",
         "severity": "info",
         "fixable": False,
@@ -312,7 +425,7 @@ def notice_row(kind: str, seen: list[str], tripped: int, why: str,
 
 
 __all__ = [
-    "COLD", "KIND_ORDER", "KIND_WORDS", "NOTICE_SOURCE", "SECURITY",
+    "COLD", "HEAT", "KIND_ORDER", "look_names", "rank", "split", "KIND_WORDS", "NOTICE_SOURCE", "SECURITY",
     "TRIP_SOURCE", "WATER", "check", "kind_of", "notice_row",
     "skipped_because", "titles_for", "trip_row", "trip_text",
 ]

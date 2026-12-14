@@ -233,6 +233,7 @@ import mute_offer
 import self_care
 import house_words
 import importance
+import house_topics
 import plain_words
 import notify_learn
 import notify_router
@@ -1895,11 +1896,13 @@ async def _send_notification(rows: list[dict], held: bool = False,
         _report_async(reports.notify_failure, service, str(exc),
                       context=f"{len(rows)} finding(s)"
                       + (", held overnight" if held else ""))
+        await _push_failing_after_send()
         return False
     NOTIFY_LAST.update(error="", at=int(time.time()), service=service)
     await asyncio.to_thread(
         deliveries.record, kind, delivery_id=delivery, service=service,
         title=title, body=body, rows=rows, dispatched=dispatched)
+    await _push_failing_after_send()
     log.info("notified %s of %d finding(s)%s", service, len(rows),
              " held overnight" if held else "")
     return True
@@ -1933,6 +1936,133 @@ async def _flush_held_findings() -> int:
 # error beside a working notifier is the "a reading nothing can correct"
 # failure the usage sensors already paid for.
 NOTIFY_LAST: dict = {"error": "", "at": 0, "service": ""}
+
+
+# Alerts that stopped reaching the phone (#1837). The phone is the one
+# route brAIn's alerts have, so when `deliveries.FAIL_STREAK` sends fail in
+# a row (counted off the delivery ledger, so a restart keeps it) brAIn says
+# so where the owner looks without the phone: a finding that is never
+# pushed (`notify_router.tier_of` keeps this source quiet), Home
+# Assistant's own persistent notification, and `push_failing` on
+# `/api/status`, drawn at the top of Today. The next send that works
+# clears all three.
+PUSH_FAILING_SOURCE = notify_router.PUSH_FAILING_SOURCE
+PUSH_FAILING_NOTICE_ID = "brain_alerts_not_arriving"
+_PUSH_FAILING_CACHE: list = [None, None]   # [(mtime, size), answer]
+
+
+def _phone_name(service: str) -> str:
+    """The notify target by the name the household gave the phone: the
+    companion app's tracker's friendly name, else a description."""
+    name = str(service or "").strip().removeprefix("notify.")
+    if name.startswith("mobile_app_"):
+        tracker = f"device_tracker.{name[len('mobile_app_'):]}"
+        said = str((_NAMES.get(tracker) or {}).get("name") or "").strip()
+        if said:
+            return said
+        return "your phone"
+    return "your notification service"
+
+
+def _push_failing_now() -> dict | None:
+    """`deliveries.failing`, worded, read again only when the ledger changed:
+    `/api/status` asks on every poll."""
+    try:
+        st = deliveries.DELIVERIES_FILE.stat()
+        key = (st.st_mtime_ns, st.st_size)
+    except OSError:
+        return None
+    if _PUSH_FAILING_CACHE[0] == key:
+        return _PUSH_FAILING_CACHE[1]
+    found = deliveries.failing()
+    out = None
+    if found:
+        phone = _phone_name(found["service"])
+        out = {"count": found["count"], "since": found["since"],
+               "last_at": found["last_at"], "phone": phone,
+               "missed": found["missed"],
+               "missed_more": found["missed_more"],
+               "sentence": (f"brAIn's alerts are not reaching {phone}: the "
+                            f"last {found['count']} did not go through, "
+                            f"since {_house_clock(found['since'])}.")}
+    _PUSH_FAILING_CACHE[:] = [key, out]
+    return out
+
+
+def _push_failing_safe() -> dict | None:
+    try:
+        return _push_failing_now()
+    except Exception as exc:  # noqa: BLE001 — a status line, never the poll
+        log.debug("could not read the delivery ledger: %s", exc)
+        return None
+
+
+def _push_failing_row(state: dict) -> dict:
+    """The finding: stable text per phone, the run in its detail."""
+    phone = state["phone"]
+    missed = list(state["missed"])
+    listed = "; ".join(f"“{t}”" for t in missed)
+    if state.get("missed_more"):
+        listed += f"; and {state['missed_more']} more"
+    detail = (f"The last {state['count']} alerts brAIn sent to {phone} did "
+              f"not go through, the first at "
+              f"{_house_clock(state['since'])}. What did not arrive: "
+              f"{listed}. This goes away by "
+              "itself once an alert gets through.")
+    return {
+        "text": f"brAIn's alerts are not reaching {phone}",
+        "detail": detail,
+        "fix": (f"Check that the Home Assistant app on {phone} is signed in "
+                "and allowed to show notifications, and that the phone is "
+                "online."),
+        "kind": "problem",
+        "severity": "serious",
+        "fixable": False,
+        "source": PUSH_FAILING_SOURCE,
+        "source_title": "Alerts to your phone",
+    }
+
+
+def _push_failing_sync() -> dict:
+    """After a send: file or refresh the finding while the run lasts, clear
+    it once a send works. Returns what to do in Home Assistant:
+    ``{"notify": row}`` or ``{"dismiss": True}`` or ``{}``."""
+    state = _push_failing_now()
+    live = [f for f in findings_store.list_all("live")
+            if f.get("source") == PUSH_FAILING_SOURCE]
+    if state is None:
+        if not live:
+            return {}
+        findings_store.clear_resolved({PUSH_FAILING_SOURCE}, set())
+        return {"dismiss": True}
+    row = _push_failing_row(state)
+    keep = findings_store.normalize(row["text"])
+    if not findings_store.add_many([row]):
+        findings_store.refresh_details([row])
+    # A different phone's row is over.
+    findings_store.clear_resolved({PUSH_FAILING_SOURCE}, {keep})
+    return {"notify": row}
+
+
+async def _push_failing_after_send() -> None:
+    """`_push_failing_sync`, and Home Assistant's own notification. Never
+    raises: this runs on the send path."""
+    import ha_data  # noqa: PLC0415 — deferred, as `_send_notification`
+    try:
+        todo = await asyncio.to_thread(_push_failing_sync)
+        if todo.get("notify"):
+            row = todo["notify"]
+            await ha_data.call_core_service(
+                "persistent_notification", "create",
+                {"title": row["text"],
+                 "message": row["detail"] + "\n\n" + row["fix"],
+                 "notification_id": PUSH_FAILING_NOTICE_ID}, timeout=15)
+        elif todo.get("dismiss"):
+            await ha_data.call_core_service(
+                "persistent_notification", "dismiss",
+                {"notification_id": PUSH_FAILING_NOTICE_ID}, timeout=15)
+    except Exception as exc:  # noqa: BLE001
+        log.info("could not say that alerts are failing: %s", exc)
 
 
 def _notify_diagnostics() -> dict:
@@ -7672,9 +7802,45 @@ async def _typed_plan_extras(plan: dict) -> dict:
                         session, shown["before_config"], start, end, tz)
         except Exception as exc:  # noqa: BLE001 — the diff still stands
             entry["replay_note"] = f"brAIn could not replay it: {exc}"[:300]
+        # What the household did about those runs (#1862): the replays read
+        # against the override ledger, and a change that would still run
+        # before every put-back, more often than now, is not offered.
+        if "replay" in entry:
+            found = await _put_backs_for(op, shown.get("before_config"),
+                                         entry, start, end)
+            if found is not None:
+                entry["put_backs"] = found
+                why = typed_fix.put_back_refusal(found, PREVIEW_REPLAY_DAYS)
+                if why:
+                    return _refuse_plan(plan, why)
         previews.append(entry)
     plan["preview"] = previews
     return plan
+
+
+async def _put_backs_for(op: dict, before_config, entry: dict,
+                         start: float, end: float) -> dict | None:
+    """`typed_fix.put_backs` for one edited automation, or None when the
+    ledger names it nowhere. The automation is matched by the entity Core
+    registered for its config id, and by its alias where the registry
+    would not answer; no recorder read."""
+    try:
+        rows = await asyncio.to_thread(override_ledger.load)
+        if not rows:
+            return None
+        real, _looked = await _registry_entity_id(str(op.get("id") or ""))
+        alias = str((before_config or {}).get("alias") or "").strip() \
+            if isinstance(before_config, dict) else ""
+        mine = [r for r in rows
+                if (real and r.get("by") == real)
+                or (not real and alias and r.get("by_name") == alias)]
+        if not mine:
+            return None
+        return typed_fix.put_backs(entry.get("replay_before"),
+                                   entry.get("replay"), mine, start, end)
+    except Exception as exc:  # noqa: BLE001 — the replay still stands
+        log.debug("could not read the put-backs for a fix: %s", exc)
+        return None
 
 
 def _typed_hooks() -> typed_fix.Hooks:
@@ -10698,6 +10864,7 @@ def _status_payload() -> tuple[dict | None, dict]:
         **counts,
         "status": _brain_status(settings, usage, auth),
         "brief": _brief_link(),
+        "push_failing": _push_failing_safe(),
         "first_look_done": _first_look_done(counts),
         # The version chip in the top bar: the integration Home Assistant
         # has loaded, and whether a restart is owed to load this release.
@@ -10944,6 +11111,9 @@ async def h_status(request: web.Request) -> web.Response:
         # "Read this morning's brief" on Today's status line, and whether
         # the first-run card may give way to the queue.
         "brief": read["brief"],
+        # Alerts that stopped reaching the phone (#1837), drawn at the top
+        # of Today; null while the last send worked.
+        "push_failing": read.get("push_failing"),
         "first_look_done": read["first_look_done"],
         # The version chip: `{loaded, required, restart_pending}`, read
         # off disk rather than off `status`, which a signed-out house
@@ -15190,6 +15360,23 @@ def _importance_of(row: dict) -> str:
         return "feature"
 
 
+def _food_probe(eid: str) -> bool:
+    """A freezer or fridge probe, by `corrections.record_floor`'s reading."""
+    name = str((_NAMES.get(eid) or {}).get("name") or "")
+    return bool(eid.split(".", 1)[0] == "sensor"
+                and corrections.record_floor(eid, name=name))
+
+
+def _house_part(row: dict) -> str:
+    """The part of the house a card is about (`house_topics.label_of`,
+    #1856): the label over its title, from one table. Never raises."""
+    try:
+        return house_topics.label_of(row, _device_class, _food_probe)
+    except Exception as exc:  # noqa: BLE001 — a word on a card, never the list
+        log.debug("could not place a card in the house: %s", exc)
+        return house_topics.DEFAULT
+
+
 def _registry_answers(case: dict, subject: str = "") -> str:
     """What already answers a question an investigation would ask the
     owner — the entity's room, or the automation that does what it asks
@@ -15627,6 +15814,16 @@ def _spend_hold(settings: dict) -> str:
     """`_resident_gate`'s two spending gates, or "": the account's usage
     limit and the owner's budget. Its own function so the budget lane
     (`_budget_lane`) can tell a hold for budget from a paused house."""
+    return _spend_gate(settings)[0]
+
+
+def _spend_gate(settings: dict) -> tuple[str, str]:
+    """`_spend_hold`'s sentence and what said spent: ``"limit"`` (the
+    account refused a run), ``"account"`` (the account's own figure),
+    ``"estimate"`` (brAIn's own estimate, the account's figure unread),
+    or ``("", "")``. Only an estimate lets the safety looks through
+    (`budget_lane.rank`, #1835): a figure brAIn made up is not a reason a
+    freezer waits until the window rolls, and the account's own is."""
     # The usage-limit pause, in EVERY budget mode (#1309). It was asked only
     # under "No limit", on the belief that a percentage budget always stops
     # first; it does not (a weekly window, an estimate, another device on
@@ -15639,41 +15836,53 @@ def _spend_hold(settings: dict) -> str:
     until = _rate_limited_now()
     if until:
         return ("Claude's usage limit was reached; automatic runs resume at "
-                + _house_clock(until))
+                + _house_clock(until)), "limit"
     try:
-        if usage_store.budget_state(settings)["blocked"]:
-            return "the session usage budget is spent"
+        budget = usage_store.budget_state(settings)
+        if budget["blocked"]:
+            return ("the session usage budget is spent",
+                    "account" if budget.get("source") == "account"
+                    else "estimate")
     except Exception as exc:  # noqa: BLE001 — a budget that cannot be read
         # must not stop the cheap tier: `budget_state` already falls back
         # to an estimate, and a look is the half the plan spends freely.
         log.debug("could not read the budget: %s", exc)
-    return ""
+    return "", ""
 
 
 # The budget lane (`budget_lane.py`): while the Resident's looks are held
 # for budget, the held signals about food storage, water and security are
 # checked by rule, at most once per look interval (a held batch is asked
 # every tick), and each kind's notice is filed once per house day.
-BUDGET_LANE_STATE: dict = {"last_at": 0.0, "noted": {}, "tripped": 0,
-                           "notices": 0, "last_error": ""}
+BUDGET_LANE_STATE: dict = {"last_at": 0.0, "tripped": 0, "notices": 0,
+                           "last_error": "", "day": "", "ran": []}
 
 
-async def _budget_lane(settings: dict, excuse: str,
-                       now: float) -> list[dict]:
+def _budget_look_names(pending: list[dict]) -> list[str]:
+    return budget_lane.look_names(pending, _NAMES, checks.title_for)
+
+
+async def _budget_lane(settings: dict, excuse: str, now: float, *,
+                       ran: list[dict] | None = None) -> list[dict]:
     """Check the held batch by rule when the hold (``excuse``) is for
-    budget — not a paused house or a missing credential. Spends no
-    run and takes no action: it files through `triage.gate`, marks what it
-    filed as not looked at (which is true), and announces it the way the
-    stale sweep does. Never raises; returns what it surfaced."""
+    budget — not a paused house or a missing credential — and say what
+    waits. ``ran`` is the safety signals a look is taking this pass (only
+    when the hold is brAIn's own estimate): they are not checked by rule,
+    and the notice says they ran. Spends no run and takes no action: it
+    files through `triage.gate`, marks what it filed as not looked at
+    (which is true), and announces it the way the stale sweep does. Never
+    raises; returns what it surfaced."""
     if now - float(BUDGET_LANE_STATE["last_at"] or 0.0) < RESIDENT_LOOK_S:
         return []
     BUDGET_LANE_STATE["last_at"] = now
     try:
-        why = await asyncio.to_thread(_spend_hold, settings)
+        why, by = await asyncio.to_thread(_spend_gate, settings)
         if not why or why != excuse:
             return []
+        taken = {id(s) for s in ran or ()}
+        held = [s for s in RESIDENT_PENDING if id(s) not in taken]
         surfaced = await asyncio.to_thread(
-            _budget_lane_file, list(RESIDENT_PENDING), why, now)
+            _budget_lane_file, held, list(ran or ()), why, by, now)
         BUDGET_LANE_STATE["last_error"] = ""
     except Exception as exc:  # noqa: BLE001 — the hold stands either way
         BUDGET_LANE_STATE["last_error"] = str(exc)[:200]
@@ -15685,27 +15894,44 @@ async def _budget_lane(settings: dict, excuse: str,
     return surfaced
 
 
-def _budget_lane_file(pending: list[dict], why: str, now: float) -> list[dict]:
+def _budget_lane_file(held: list[dict], ran: list[dict], why: str, by: str,
+                      now: float) -> list[dict]:
     """`_budget_lane`'s store half, in a thread."""
     store = baselines.load()
+    entities = store.get("entities") or {}
     tz, _name = baselines.house_timezone()
+    estimate = by == "estimate"
+    # Under an estimate the safety looks run, so nothing is left for the
+    # rule to stand in for; under the account's own figure it checks them.
     found = budget_lane.check(
-        pending, store.get("entities") or {}, _NAMES,
+        [] if estimate else held, entities, _NAMES,
         findings_store.LIVE_STATES, baselines.hour_of_week(now, tz))
     trips = [budget_lane.trip_row(t, why) for t in found["trips"]]
     rows = list(trips)
     local = _local_now(now)
     day = local.date().isoformat()
-    noted = BUDGET_LANE_STATE["noted"]
-    for kind in budget_lane.KIND_ORDER:
-        seen = found["seen"].get(kind)
-        if not seen or noted.get(kind) == day:
-            continue
-        tripped = sum(1 for t in found["trips"] if t["kind"] == kind)
-        rows.append(budget_lane.notice_row(kind, seen, tripped, why, local))
-        noted[kind] = day
-        BUDGET_LANE_STATE["notices"] += 1
+    if BUDGET_LANE_STATE.get("day") != day:
+        BUDGET_LANE_STATE.update(day=day, ran=[])
+    for name in _budget_look_names(ran):
+        if name not in BUDGET_LANE_STATE["ran"]:
+            BUDGET_LANE_STATE["ran"].append(name)
+    waiting = _budget_look_names(held)
+    notice = None
+    if waiting:
+        checked = {kind: (len(seen), sum(1 for t in found["trips"]
+                                         if t["kind"] == kind))
+                   for kind, seen in found["seen"].items()}
+        notice = budget_lane.notice_row(
+            waiting, why, local, estimate=estimate,
+            ran=BUDGET_LANE_STATE["ran"], checked=checked)
+        rows.append(notice)
     created = findings_store.add_many(triage.gate(rows)) if rows else []
+    if notice is not None and not any(
+            c.get("source") == budget_lane.NOTICE_SOURCE for c in created):
+        # The day's notice is already on the list: it says what waits now.
+        findings_store.refresh_details([notice])
+    else:
+        BUDGET_LANE_STATE["notices"] += 1 if notice is not None else 0
     if trips:
         findings_store.refresh_details(trips)
     # A trip whose reading is back inside its band is over; one about an
@@ -15836,26 +16062,47 @@ async def _resident_pass(now: float) -> dict:
 
     settings = await asyncio.to_thread(settings_store.load)
     excuse = _resident_gate(settings)
+    only: list[dict] | None = None
     if excuse:
+        # Held only by brAIn's OWN estimate of the session (#1835): the
+        # safety looks (`budget_lane.rank`) still run, first, and the rest
+        # wait. The account's own figure or its usage limit holds them all.
+        safety: list[dict] = []
+        if look_due:
+            why, by = await asyncio.to_thread(_spend_gate, settings)
+            if why and why == excuse and by == "estimate":
+                safety, _rest = budget_lane.split(
+                    RESIDENT_PENDING, _NAMES,
+                    (await asyncio.to_thread(baselines.load)).get(
+                        "entities") or {})
+        held = [s for s in RESIDENT_PENDING
+                if not any(s is x for x in safety)]
         # The batch waits. Said once per reason rather than every tick, or
         # a paused house writes the same line twelve times a minute.
         if RESIDENT_STATE.get("last_error") != excuse:
             RESIDENT_STATE["last_error"] = excuse
             log.info("the Resident is holding %d signal(s): %s",
-                     len(RESIDENT_PENDING), excuse)
+                     len(held), excuse)
         # And on the trail, one line per subject per hour however many
         # ticks it waits (`decision_trail.MERGE_S`): "why didn't you tell
         # me" on a paused house is answered by THIS, in these words.
         decision_trail.note_many(_signal_decisions(
-            RESIDENT_PENDING[:50], "gate_hold", excuse))
-        # Held for budget: food storage, water and security are checked by
-        # rule instead, and the household is told the look was skipped.
-        await _budget_lane(settings, excuse, now)
-        return {**out, "held": excuse}
-    RESIDENT_STATE["last_error"] = ""
+            held[:50], "gate_hold", excuse))
+        # Held for budget: the household is told every look that waits and
+        # whether the safety looks ran; when none could, food storage,
+        # water and security are checked by rule instead.
+        await _budget_lane(settings, excuse, now, ran=safety)
+        if not safety:
+            return {**out, "held": excuse}
+        only = safety
+        out["safety_only"] = len(safety)
+    else:
+        RESIDENT_STATE["last_error"] = ""
 
     thinking = str(settings.get("thinking") or model_plan.DEFAULT_THINKING)
-    if RESIDENT_PARKED:
+    # Investigations parked earlier are not safety looks: under a budget
+    # hold they wait with everything else.
+    if RESIDENT_PARKED and only is None:
         drained = await _resident_investigations([], now, settings, thinking)
         out["parked_ran"] = drained["ran"]
     if not look_due:
@@ -15912,9 +16159,12 @@ async def _resident_pass(now: float) -> dict:
             log.info("the Resident's looks go on at the %s tier: %s", tier,
                      stepped_down)
         RESIDENT_STATE["looks_stepped_down"] = stepped_down
-    return await _resident_look(now, settings, thinking, len(surfaced),
-                                tier="" if tier == wanted else tier,
-                                charge=charge if tier == wanted else "")
+    looked = await _resident_look(now, settings, thinking, len(surfaced),
+                                  tier="" if tier == wanted else tier,
+                                  charge=charge if tier == wanted else "",
+                                  only=only)
+    return {**looked, "safety_only": len(only)} if only is not None \
+        else looked
 
 
 # Checks waiting for the next usage window (`_pressure_order`), by name,
@@ -15937,8 +16187,10 @@ def _pressure_order(rows: list[dict], now: float):
     if not why:
         DEFERRED_CHECKS.update(names=[], why="", at=0.0)
         return None, []
+    entities = (baselines.load() or {}).get("entities") or {}
     ordered, deferred = usage_pressure.order(
-        rows, findings_store.scorecard())
+        rows, findings_store.scorecard(),
+        safety_rank=lambda r: budget_lane.rank(r, _NAMES, entities))
     names = sorted({checks.title_for(usage_pressure.check_id(r))
                     for r in deferred})
     if names and names != DEFERRED_CHECKS["names"]:
@@ -15958,21 +16210,30 @@ def _resident_held(now: float) -> None:
 
 async def _resident_look(now: float, settings: dict, thinking: str,
                          surfaced: int, tier: str = "",
-                         charge: str = "") -> dict:
+                         charge: str = "",
+                         only: list[dict] | None = None) -> dict:
     """One first look: build the batch, spend one cheap run, act on it.
 
     `tier` is a tier to run on in place of the planned one, when the
     allowance of the tier the dial or a typed model chose is spent
     (`resident.look_tier`); "" runs the look as planned. `charge` is the
     tier the ledger is charged in place of the one it ran on: the planned
-    tier, for a look only the owner's model option promoted (#630)."""
+    tier, for a look only the owner's model option promoted (#630).
+    `only` is the safety signals, in rank order, when the budget holds
+    everything else (#1835): the look takes those and the rest stay on the
+    pending list untouched."""
+    kept_back: list[dict] = []
+    pool = RESIDENT_PENDING
+    if only is not None:
+        pool = [s for s in only if any(s is x for x in RESIDENT_PENDING)]
+        kept_back = [s for s in RESIDENT_PENDING
+                     if not any(s is x for x in pool)]
     # Deduped, EXCEPT for the rows a rule filed. `signals.dedupe` folds by
     # `(kind, subject)`, and two different checks about one sensor are two
     # rows the store already deduped by text — folding them here would
     # judge one and leave the other to the stale sweep an hour later.
-    filed = [s for s in RESIDENT_PENDING if s.get("finding_ts")]
-    live = signals.dedupe([s for s in RESIDENT_PENDING
-                           if not s.get("finding_ts")])
+    filed = [s for s in pool if s.get("finding_ts")]
+    live = signals.dedupe([s for s in pool if not s.get("finding_ts")])
     # A watched subject re-enters the look on NEW EVIDENCE and never on the
     # clock — `curiosity.RETRY_EVENTS`' rule, because a timer buys the
     # identical answer over the identical data on somebody else's money.
@@ -16007,7 +16268,11 @@ async def _resident_look(now: float, settings: dict, thinking: str,
     # The usage window nearly spent (#1674): rows a check filed go in the
     # order their check has been confirmed right, and a check never
     # confirmed waits for the next window. Safety rows never wait.
-    ordered, deferred = await asyncio.to_thread(_pressure_order, ready, now)
+    ordered, deferred = (
+        (sorted(ready, key=lambda r: next(
+            (i for i, x in enumerate(pool) if x is r), len(pool))), [])
+        if only is not None
+        else await asyncio.to_thread(_pressure_order, ready, now))
     if ordered is not None:
         picked = {"batch": ordered[:limit],
                   "waiting": max(0, len(ordered) - limit) + len(deferred)}
@@ -16021,7 +16286,8 @@ async def _resident_look(now: float, settings: dict, thinking: str,
     # What did not fit WAITS, exactly as triage's surplus does: the next
     # look is minutes away, `rank` means nothing loses the same lottery
     # twice, and `waiting` is what makes a queue that stopped draining
-    # visible rather than quiet.
+    # visible rather than quiet. What the budget held back waits too.
+    RESIDENT_PENDING.extend(kept_back)
     RESIDENT_PENDING.extend(row for row in ready if id(row) not in taken)
     RESIDENT_INFLIGHT.clear()
     RESIDENT_INFLIGHT.update(int(s["finding_ts"]) for s in batch
@@ -23818,6 +24084,7 @@ def _cases_payload(now: float | None = None) -> dict:
         # a tidy-up.
         case["act"] = _act_of(case, case["urgent"])
         case["importance"] = _importance_of(case)
+        case["house_part"] = _house_part(case)
         case["chip"] = answers_mod.chip(case, case["urgent"])
         # Ignore's reason chips on the Resident's own reports
         # (`answers.reason_chips`): words for the box, never a press.
@@ -24162,6 +24429,7 @@ def _findings_payload() -> dict:
         # How soon to act (#1327), the same word a case carries.
         row["act"] = _act_of(row, urgent)
         row["importance"] = _importance_of(row)
+        row["house_part"] = _house_part(row)
     for row in open_claims:
         row["who"] = _who_for("yes", name=name)
     # The badge's number, and it is THE queue count (`cases.queue_count`)
