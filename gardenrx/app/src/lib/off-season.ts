@@ -2,7 +2,7 @@ import type { PhenologicalStage } from '@/lib/database.types';
 import { FREEZE_ACTION, type FreezeNight } from '@/lib/weather';
 import { nextWake } from '@/lib/phenology';
 import { STAGES_BY_GROUP, DEFAULT_STAGES } from '@/lib/growth-stages';
-import type { LastPickDay } from '@/lib/last-pick';
+import { pickAmount } from '@/lib/pick-amount';
 import { LOCATION } from '@/config/thresholds';
 
 /** One line of Today's off-season section: a headline, why, and where it leads. */
@@ -49,8 +49,7 @@ export function offSeasonLines(input: {
   freezes: FreezeNight[];
   /** `lastSprayDay`'s answer: the same sentence the Home Assistant card shows. */
   lastSpray: { date: string; summary: string; thisYear: number; thisYearText: string } | null;
-  /** `lastPickDay`'s answer: every pick of the last day anything was picked. */
-  lastPick: LastPickDay | null;
+  lastPick: { at: string; crop: string; weight: number; unit: string } | null;
 }): SeasonLine[] {
   const { now, crops, freezes, lastSpray, lastPick } = input;
   const out: SeasonLine[] = [];
@@ -108,7 +107,7 @@ export function offSeasonLines(input: {
     out.push({
       key: 'pick',
       title: `Last pick · ${stampLabel(lastPick.at)}`,
-      detail: `${lastPick.summary}.`,
+      detail: `${lastPick.crop}, ${pickAmount(lastPick.weight, lastPick.unit)}.`,
       href: '/harvest',
     });
   }

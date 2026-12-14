@@ -141,15 +141,15 @@ export async function fetchPhenologyCalendar() {
 
 // ── Harvests ──
 
-/** The newest picks, newest first: enough to hold every pick of the last day picked. */
-export async function fetchRecentHarvests(limit = 100): Promise<Harvest[]> {
+/** The most recent pick, or null when nothing has been picked. */
+export async function fetchLastHarvest(): Promise<Harvest | null> {
   const supabase = await createClient();
   const res = await supabase
     .from('harvests')
     .select('*')
     .order('harvested_at', { ascending: false })
-    .limit(limit);
-  return rows<Harvest>(res);
+    .limit(1);
+  return rows<Harvest>(res)[0] ?? null;
 }
 
 // ── Inventory ──
