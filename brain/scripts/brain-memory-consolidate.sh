@@ -156,6 +156,29 @@ for _pp in "${BRAIN_PANEL_DIR:-/opt/panel}/people.py" \
     fi
 done
 unset _pp
+
+# One part of the model's answer: memory (everything before a separator),
+# voice (after -----VOICE-----) or people (after -----PEOPLE-----), with
+# the parts in ANY order. Splitting on the voice separator alone put a
+# PEOPLE part printed before it — separator, JSON and all — into
+# memory.md, and filed nothing. A separator line belongs to no part. A
+# PEOPLE part printed first ends at its first line that is not a JSON
+# object, and what follows is memory: the document it came before.
+output_part() {
+    awk -v want="$1" -v vsep="$VOICE_SEPARATOR" -v psep="$PEOPLE_SEPARATOR" '
+        BEGIN { part = "memory"; started = 0; lead = 0 }
+        $0 == vsep { part = "voice"; lead = 0; next }
+        $0 == psep { part = "people"; lead = !started; next }
+        {
+            if (part == "people" && lead && $0 !~ /^[[:space:]]*$/ \
+                && $0 !~ /^[[:space:]]*\{/) {
+                part = "memory"; lead = 0
+            }
+            if (part == "memory" && $0 !~ /^[[:space:]]*$/) started = 1
+            if (part == want) print
+        }'
+}
+
 PEOPLE_INTRO="Then print exactly this separator on its own line:"
 PEOPLE_RULES="Then, for each NEW candidate fact that says something about one of the people who live here, print one JSON object per line: {\"person\": \"<an id from the list below>\", \"section\": \"projects\" or \"values\" or \"routines\" or \"questions\" or \"notes\", \"line\": \"<one short plain sentence about that person>\"}. A fact's speaker field names who said it, so I or my in it is that person. Only what the facts say: what they are working on, what they care about, their routines, questions they are still working out. Never health, money, relationships, beliefs or where anybody was; never a judgement of a person; no entity ids. Print nothing after the separator when no fact is about a person. The people who live here:"
 
@@ -716,13 +739,9 @@ consolidate_once() {
             return 1
         fi
 
-        new_memory=$(printf '%s\n' "$output" | sed "/^${VOICE_SEPARATOR}\$/,\$d")
-        new_voice=$(printf '%s\n' "$output" | sed "1,/^${VOICE_SEPARATOR}\$/d")
-        new_people=""
-        if printf '%s\n' "$new_voice" | grep -qxF -- "$PEOPLE_SEPARATOR"; then
-            new_people=$(printf '%s\n' "$new_voice" | sed "1,/^${PEOPLE_SEPARATOR}\$/d")
-            new_voice=$(printf '%s\n' "$new_voice" | sed "/^${PEOPLE_SEPARATOR}\$/,\$d")
-        fi
+        new_memory=$(printf '%s\n' "$output" | output_part memory)
+        new_voice=$(printf '%s\n' "$output" | output_part voice)
+        new_people=$(printf '%s\n' "$output" | output_part people)
 
         # Sanity checks: both parts non-empty, memory keeps its section
         # structure, and neither blows its size cap. On failure, keep the old
