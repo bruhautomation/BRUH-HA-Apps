@@ -6821,6 +6821,30 @@ p.qplanline { margin: 0; font-size: var(--fs-body); line-height: var(--lh-body);
 .archfoot { display: flex; justify-content: flex-end; margin-top: var(--sp-3); }
 .archfoot [hidden] { display: none; }
 .btn-tertiary.danger { color: var(--critical-ink); }
+/* Notes (#1902): one card per note, newest first. Each is a fold whose
+   head (the title and when it was left) is a 44px press; a new note and the
+   newest are open. The body is the Guide's markdown look at 16px, a page to
+   read rather than a line to scan, and anything wide scrolls in its own box. */
+#viewNotes .panesub { font-size: var(--fs-card); line-height: var(--lh-card); }
+.noteslist { display: grid; gap: var(--sp-3); max-width: 72ch; }
+.note { border: var(--card-border); border-radius: var(--card-radius); background: var(--card-bg);
+  min-width: 0; }
+.notehead { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: center;
+  gap: 0 var(--sp-3); min-height: 44px; padding: var(--sp-3) var(--sp-4); box-sizing: border-box;
+  cursor: pointer; list-style: none; }
+.notehead::-webkit-details-marker { display: none; }
+.notehead::after { content: "▾"; grid-column: 2; grid-row: 1 / span 2; color: var(--ink-3);
+  font-size: var(--fs-card); }
+.note[open] > .notehead::after { content: "▴"; }
+.notetitle { grid-column: 1; min-width: 0; overflow-wrap: anywhere; color: var(--ink);
+  font-size: var(--fs-card); line-height: var(--lh-card); font-weight: 600; }
+.notewhen { grid-column: 1; color: var(--ink-3); font-size: var(--fs-card); line-height: var(--lh-card); }
+.notenew { color: var(--accent-2); font-weight: 600; margin-right: var(--sp-2); }
+.notebody.docsbody { max-width: none; padding: 0 var(--sp-4) var(--sp-4); font-size: var(--fs-card);
+  overflow-wrap: anywhere; }
+.notebody.docsbody > :first-child { margin-top: 0; }
+.notebody.docsbody > :last-child { margin-bottom: 0; }
+
 .emptystate { display: grid; justify-items: center; gap: var(--sp-2);
   padding: var(--sp-8) var(--sp-4); color: var(--ink-3); text-align: center; }
 .emptystate p { margin: 0; font-size: var(--fs-body); }
@@ -7623,8 +7647,11 @@ html.in-shell.bar-hidden .topbar > .shelledit { opacity: 0; visibility: hidden; 
      is not said again under it. */
   html.in-shell .segnav:not([hidden]) { display: block; margin-block: 0 var(--sp-3); }
   html.in-shell .segnav .segbtns { display: flex; width: 100%; }
+  /* Each segment as wide as its name and the rest shared out: four under
+     Insights (Notes, #1902) do not fit as equal quarters once Needs you
+     carries its count. */
   html.in-shell .segnav .segbtn {
-    flex: 1 1 0; min-width: 0; min-height: 44px; justify-content: center;
+    flex: 1 1 auto; min-width: 0; min-height: 44px; justify-content: center;
     padding: 0 var(--sp-2); font-size: 16px; white-space: nowrap;
   }
   html.in-shell .segnav .segsel { display: none; }

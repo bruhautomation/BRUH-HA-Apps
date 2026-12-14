@@ -164,6 +164,7 @@
   <button class="subtab" data-view="home" data-group="home" role="tab">Home</button>
   <button class="subtab" data-view="insights" data-group="insights" role="tab">Cards</button>
   <button class="subtab" data-view="findings" data-group="insights" role="tab">Needs you</button>
+  <button class="subtab" data-view="notes" data-group="insights" role="tab">Notes</button>
   <button class="subtab" data-view="archive" data-group="insights" role="tab">History</button>
   <button class="subtab" data-view="terminal" data-group="ask" role="tab">Chat</button>
   <button class="subtab" data-view="memory" data-group="memory" role="tab">Knowledge</button>
@@ -187,7 +188,7 @@
 <main class="wrap">
 
 <!-- The segmented control over the tab you are on: Insights · Needs you ·
-     History under Insights, Knowledge · Timeline · House book under
+     Notes · History under Insights, Knowledge · Timeline · House book under
      Memory. Only the current group's buttons are shown (`syncSegNav`). On
      a phone the buttons become one styled select, because three labels and
      a count in a 358px row is a row that scrolls sideways. -->
@@ -195,6 +196,7 @@
   <div class="segbtns" role="tablist">
     <button type="button" class="segbtn" data-view="insights" data-group="insights" role="tab">Cards</button>
     <button type="button" class="segbtn" data-view="findings" data-group="insights" role="tab">Needs you<span id="segNeedsCount" class="segcount" hidden></span></button>
+    <button type="button" class="segbtn" data-view="notes" data-group="insights" role="tab">Notes<span id="segNotesCount" class="segcount" hidden></span></button>
     <button type="button" class="segbtn" data-view="archive" data-group="insights" role="tab">History</button>
     <button type="button" class="segbtn" data-view="memory" data-group="memory" role="tab">Knowledge</button>
     <button type="button" class="segbtn" data-view="people" data-group="memory" role="tab">People</button>
@@ -533,6 +535,21 @@
      back where it came from, and Delete takes it off this list for good
      without changing the decision (an ignored thing stays ignored, so
      brAIn does not raise it again). -->
+<!-- What brAIn has to say at length (#1902): the weekly report and any
+     other note, newest first, each body in markdown. A phone is only told
+     that a note is here, and a tap on that opens this pane. -->
+<div id="viewNotes" class="view">
+  <section class="noteswrap">
+    <header class="panehead">
+      <div>
+        <h1 class="panetitle">Notes</h1>
+        <p class="panesub">What brAIn has to say at length, like the weekly report. Your phone only says when a new one is here.</p>
+      </div>
+    </header>
+    <div id="notesList" class="noteslist"></div>
+  </section>
+</div>
+
 <div id="viewArchive" class="view">
   <section class="archwrap">
     <header class="panehead">
