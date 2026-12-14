@@ -16996,9 +16996,12 @@ def _unconfirmed_record(signal: dict) -> dict | None:
         ts = int(signal.get("finding_ts") or 0)
         row = findings_store.get(ts) if ts else None
         if (not row or rule_record.never_held(row)
-                or findings_store.not_news_floor(row)):
+                or findings_store.not_news_floor(row)
+                or rule_record.own_figures(row)):
             # A lock, an alarm, a leak or smoke sensor, a security check,
             # high stakes, critical or protected: shown as the look said.
+            # So is a row whose own evidence cites its entity's history or
+            # baseline (#1836): it carries the measurement already.
             return None
         source = str(row.get("source") or "")
         record = next((r for r in findings_store.scorecard()
@@ -17049,6 +17052,12 @@ def _resident_stand_down(signal: dict, case: dict, run_ids, now: float) -> str:
                 or rule_record.never_held(row)):
             return ""
         subjects = _case_subjects(signal, case)
+        # A case whose evidence cites its own subject's history, statistics
+        # or baseline (#1836) is measured, whichever tools the run called.
+        own = findings_store.case_subject(case, str(signal.get("subject")
+                                                    or ""))
+        if own and rule_record.own_figures(case, own={own}):
+            return ""
         # Food, water, heat or security is raised whatever the record says
         # (#1320): a fridge warming was set aside on Wrongs about humidity.
         # The case's own words are read too, only ever to keep it shown
@@ -25281,15 +25290,19 @@ ROOM_AIR_SOURCES = ("check:climate.", "check:base.", "check:forecast.",
                     findings_store.RESIDENT_SOURCE)
 
 
-def _cannot_mark_room_air(finding: dict) -> str:
-    """Why this report cannot offer the room-air mark, or "" when it can."""
+def _cannot_mark_room_air(finding: dict, placed: bool = False) -> str:
+    """Why this report cannot offer the room-air mark, or "" when it can.
+    ``placed`` (where a Wrong's reason said the sensor sits, #1833) takes a
+    humidity sensor too: the dehumidifier rows read its air
+    (`chores._outside_air`)."""
     source = str(finding.get("source") or "")
     if not (source == findings_store.RESIDENT_SOURCE
             or source.startswith(ROOM_AIR_SOURCES[:-1])):
         return "only a report that judged a room's temperature can"
     eid = str(finding.get("entity_id") or "")
     own = str((_NAMES.get(eid) or {}).get("class") or "")
-    if not eid.startswith("sensor.") or own != "temperature":
+    if not eid.startswith("sensor.") or own not in (
+            ("temperature", "humidity") if placed else ("temperature",)):
         return "only a thermometer can be marked this way"
     _family, classes, _device = _device_family(eid)
     if corrections.never_covered(
@@ -25308,7 +25321,7 @@ def _mark_not_room_air(finding: dict, *, placed: bool = False) -> dict:
     the room-physics checks only, never the freeze check, the frost warning
     or `base.unusual` — a probe said to be "in a box" may be a pipe's or a
     freezer's, and only the owner's own tick takes it out of those."""
-    why = _cannot_mark_room_air(finding)
+    why = _cannot_mark_room_air(finding, placed)
     if why:
         return {"error": why}
     eid = str(finding.get("entity_id") or "")
@@ -28014,7 +28027,12 @@ async def _scope_correction(finding: dict, note: str,
     eid = str(finding.get("entity_id") or "")
     named = _NAMES.get(eid) or {}
     entity_name = str(named.get("name") or eid)
-    area_id = str((_FACTS_CTX.get("entity_areas") or {}).get(eid) or "")
+    # What the answer is about, from the finding's structure (#1833): its
+    # entity, else the one a case names (`case_subject`); its room, that
+    # entity's, else the row's one `area:` item (the frost warning's).
+    subject = _device_answered(finding)
+    area_id = str((_FACTS_CTX.get("entity_areas") or {}).get(subject)
+                  or _one_area_item(finding))
     area_name = str((_FACTS_CTX.get("areas") or {}).get(area_id)
                     or named.get("area") or "")
     check_id = corrections.check_of(finding)
@@ -28040,7 +28058,8 @@ async def _scope_correction(finding: dict, note: str,
         reply, finding, area_id=area_id, note=note,
         device_class=str(named.get("class") or ""),
         protected=automation_writer.protected_patterns(),
-        southern=await asyncio.to_thread(corrections.house_southern))
+        southern=await asyncio.to_thread(corrections.house_southern),
+        subject=subject)
     key = findings_store.normalize(finding.get("text") or "")
     report = str(finding.get("claim") or finding.get("text") or "")
     applied = await asyncio.to_thread(
@@ -28152,6 +28171,14 @@ async def _cleanup_question(finding: dict, note: str,
     return offer, mentions
 
 
+def _one_area_item(finding: dict) -> str:
+    """The one room a row names as an `area:<id>` item, or "" (none, or
+    several: which one the answer meant is not in the row)."""
+    areas = {str(x)[5:] for x in finding.get("items") or ()
+             if isinstance(x, str) and x.startswith("area:") and len(x) > 5}
+    return areas.pop() if len(areas) == 1 else ""
+
+
 def _record_placement(the_plan: dict, finding: dict, note: str, *,
                       area_id: str, area_name: str, finding_key: str,
                       about: str) -> dict:
@@ -28170,11 +28197,13 @@ def _record_placement(the_plan: dict, finding: dict, note: str, *,
     and "Let brAIn raise it again" take them back. Never raises."""
     out: dict = {"ids": [], "said": ""}
     placement = str(the_plan.get("placement") or "")
-    eid = str(finding.get("entity_id") or "")
+    eid = str(the_plan.get("placement_entity")
+              or finding.get("entity_id") or "")
     name = str((_NAMES.get(eid) or {}).get("name") or "") or "it"
     try:
         if placement in ("enclosed", "outdoors"):
-            got = _mark_not_room_air(finding, placed=True)
+            got = _mark_not_room_air({**finding, "entity_id": eid},
+                                     placed=True)
             if got.get("ok"):
                 out["ids"].append(got["id"])
                 out["said"] = (f"brAIn no longer reads {name} as a room's "
