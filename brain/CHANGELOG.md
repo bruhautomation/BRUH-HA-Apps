@@ -2,6 +2,18 @@
 
 All notable changes to **brAIn**, newest first. This project adheres to [Semantic Versioning](https://semver.org).
 
+## 5.5.81
+
+### Removed
+
+- 5.5.76's change (#892) is taken back out, the last of the three changes behind 5.5.78 (brAIn restarted repeatedly or did not finish starting on this house after 5.5.78, and that could not be tied to one change). Routines go back to not taking in what is turned on by hand after them, and cards go back to not taking in a device's new choices, as in 5.5.75 (1762).
+
+## 5.5.80
+
+### Removed
+
+- 5.5.77's change (#893) is taken back out, the second of the three changes behind 5.5.78 (brAIn restarted repeatedly or did not finish starting on this house after 5.5.78, and that could not be tied to one change). Finding wording, replacements suggested only on evidence, offline devices that say what uses them, and chat titles go back to how they were in 5.5.76 (1738, 1758, 1759, 1761).
+
 ## 5.5.79
 
 ### Removed

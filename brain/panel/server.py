@@ -181,7 +181,6 @@ import closures
 import checks
 import cli_commands
 import conditions
-import fold_in
 import context_map
 import conversations
 import camera_policy
@@ -18013,15 +18012,6 @@ async def _offer_routines(now: float) -> int:
         protected = automation_writer.protected_patterns()
         found = await asyncio.to_thread(routines.mine, None, tz, now, None,
                                         protected)
-        # A habit that follows a routine is offered as a step of that
-        # routine (`_offer_fold_ins`), not as a second rule on a clock:
-        # two automations for one morning is the conflict `mine` exists
-        # to stay out of.
-        follows = {(f["entity_id"], f["state"]) for f in
-                   await asyncio.to_thread(routines.follow_ons, None, tz,
-                                           now, None, protected)}
-        found = [r for r in found
-                 if (r["entity_id"], r["state"]) not in follows]
     except Exception as exc:  # noqa: BLE001 — an offer is optional; the
         # pass that would have made it is not.
         log.warning("could not mine routines: %s", exc)
@@ -18111,49 +18101,6 @@ async def _offer_conditions(snapshot: dict, now: float) -> int:
                 offered += 1
     if offered:
         log.info("proposed %d condition%s from what you keep undoing",
-                 offered, "" if offered == 1 else "s")
-    return offered
-
-
-async def _offer_fold_ins(snapshot: dict, now: float) -> int:
-    """Offer the step a routine is missing. Returns how many landed.
-
-    The evidence is `routines.follow_ons`' — a device somebody turns on by
-    hand, day after day, shortly after one of the house's own routines ran
-    — and the change is that routine with one step added (`fold_in.build`),
-    an edit through the same door `_offer_conditions` uses. It is a
-    proposal and only a proposal: nobody asked for it, so no setting turns
-    it into a write without a yes.
-    """
-    import aiohttp  # noqa: PLC0415 — as `_offer_routines` does
-
-    try:
-        tz, _name = await asyncio.to_thread(baselines.house_timezone)
-        protected = automation_writer.protected_patterns()
-        found = await asyncio.to_thread(
-            fold_in.build, snapshot, None, tz, now, protected)
-    except Exception as exc:  # noqa: BLE001 — an offer is optional; the
-        # pass that would have made it is not.
-        log.warning("could not read what follows the routines: %s", exc)
-        return 0
-    for row in found:
-        if row.get("refused"):
-            log.info("not offering %s: %s", log_safe(row.get("title") or ""),
-                     log_safe(row["refused"]))
-
-    offered = 0
-    async with aiohttp.ClientSession() as session:
-        for obj in found:
-            if obj.get("refused") or not obj.get("config"):
-                continue
-            if await asyncio.to_thread(proposals.knows, obj):
-                continue
-            obj["replay"] = await _replay_config(
-                session, obj["config"], now - REPLAY_DAYS * 86400, now, tz)
-            if await asyncio.to_thread(proposals.add, obj):
-                offered += 1
-    if offered:
-        log.info("proposed %d step%s a routine is missing",
                  offered, "" if offered == 1 else "s")
     return offered
 
@@ -18774,12 +18721,6 @@ async def run_checks(reason: str = "schedule") -> dict:
         except Exception as exc:  # noqa: BLE001
             log.warning("could not offer routines: %s", exc)
             proposed = 0
-        # And what somebody does by hand right after a routine: the step
-        # that routine is missing, as an edit of it.
-        try:
-            proposed += await _offer_fold_ins(snapshot, started)
-        except Exception as exc:  # noqa: BLE001
-            log.warning("could not offer a routine's missing step: %s", exc)
         # And the other producer: the automation brAIn would write for a
         # night nobody wants. Same store, same tab, same refusal to
         # enable anything on its own.
@@ -26252,12 +26193,6 @@ async def _apply_accepted(row: dict) -> tuple[dict | None, str]:
         written = await asyncio.to_thread(automation_writer.apply, row,
                                           target=target)
     if not written.get("ok"):
-        if written.get("stale") and row.get("ts"):
-            # Built from an automation that has changed since: no longer a
-            # change to the house as it is. Withdrawn, not declined, so the
-            # producer offers it again from the current file if it still
-            # applies (`automation_writer.apply_edit`).
-            await asyncio.to_thread(proposals.withdraw, row["ts"])
         return None, str(written.get("error")
                          or "brAIn could not write it")
 
@@ -32174,68 +32109,17 @@ def _chat_title_from(text: str) -> str:
     return conversations.clip_title(" ".join(words))
 
 
-# A listed conversation nobody named is titled by the same run (#1738):
-# one a tool started with its own long instruction (a design job), whose
-# list row was the instruction's first words. At most this many are started
-# per listing, each once per run of the add-on, so a long list of old ones
-# is named a few at a time as the list is opened.
-CHAT_TITLE_BACKFILL = 3
-
-
-def _title_listed(rows: list[dict]) -> None:
-    """Start naming the listed conversations `conversations.titled` says
-    still need a title. Drops the mark from every row."""
-    started = 0
-    for row in rows:
-        if not row.pop("needs_title", False):
-            continue
-        sid = str(row.get("id") or "")
-        if not sid or sid in _CHAT_TITLED or started >= CHAT_TITLE_BACKFILL:
-            continue
-        _CHAT_TITLED.add(sid)
-        started += 1
-        try:
-            asyncio.get_running_loop().create_task(_title_listed_one(sid))
-        except RuntimeError:
-            return
-
-
-async def _title_listed_one(sid: str) -> None:
-    try:
-        asked, said = await asyncio.to_thread(
-            conversations.opening_exchange, chat_session.WORK_DIR, sid)
-    except Exception as exc:  # noqa: BLE001 — the excerpt stays the title
-        log.info("could not read a chat to title it: %s", exc)
-        return
-    if asked.strip():
-        await _title_chat(sid, asked, said)
-
-
-def _opening_for_title(text: str) -> str:
-    """The first message as the titler reads it: whole when it fits, else
-    its start and its end. A tool's opening is its own instruction first
-    and the person's words last, and a head alone named the instruction."""
-    text = str(text or "").strip()
-    if len(text) <= CHAT_TITLE_CHARS:
-        return text
-    half = CHAT_TITLE_CHARS // 2
-    return (textclip.clip(text, half) + "\n[…]\n"
-            + text[-half:].lstrip())
-
-
 async def _title_chat(sid: str, asked: str, said: str) -> None:
-    """Name one conversation. Never raises. ``said`` may be empty (a run
-    that answered with data only)."""
+    """Name one conversation. Never raises."""
     try:
         if run_sources.lookup([sid]).get(sid) or run_sources.titles([sid]).get(sid):
             return
         if conversations.known_title(asked, "you") is not None:
             return
         prompt = ("The first message of a conversation:\n"
-                  + _opening_for_title(asked)
-                  + ("\n\nThe first reply:\n"
-                     + textclip.clip(said.strip(), CHAT_TITLE_CHARS)
-                     if said.strip() else "")
+                  + textclip.clip(asked.strip(), CHAT_TITLE_CHARS)
+                  + "\n\nThe first reply:\n"
+                  + textclip.clip(said.strip(), CHAT_TITLE_CHARS)
                   + "\n\nThe title:")
         result = await _claude(
             engine.run_claude, prompt, CHAT_TITLE_SYSTEM, eff_model(),
@@ -32631,8 +32515,6 @@ async def h_chat_conversations(request: web.Request) -> web.Response:
         ]
         rows.sort(key=lambda r: r["modified"], reverse=True)
     rows = rows[:30]
-    # The ones nobody named are named now, a few a listing (#1738).
-    _title_listed(rows)
     # Which of these the panel is holding a process for, joined here and
     # once: the listing is Claude Code's store and the marks are ours, and
     # two surfaces each doing their own join is two chances to disagree

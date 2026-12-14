@@ -54,7 +54,7 @@ save_look:
       example: twinkle
       selector:
         select:
-          options: ["steady", "twinkle", "sparkle", "breathe", "drift", "candle", "snowfall", "glow"]
+          options: ["steady", "twinkle", "sparkle", "breathe", "drift", "candle", "snowfall", "glow", "composed"]
     colors:
       example: ["#FFA055"]
       selector:
@@ -108,6 +108,17 @@ save_look:
           min: 0
           max: 999999
           mode: box
+    layers:
+      example: '[{"type": "gradient", "axis": "spiral", "colors": ["#E5262B", "#FFE4CE"], "cycles": 1}]'
+      selector:
+        object:
+    loop:
+      example: 20
+      selector:
+        number:
+          min: 4
+          max: 60
+          unit_of_measurement: s
     blurb:
       selector:
         text:
@@ -115,6 +126,61 @@ save_look:
       default: false
       selector:
         boolean:
+    tree:
+      example: "Living Room Tree"
+      selector:
+        text:
+preview_look:
+  fields:
+    look:
+      example: "Northern Lights"
+      selector:
+        text:
+    name:
+      example: "Aurora"
+      selector:
+        text:
+    layers:
+      example: '[{"type": "solid", "colors": ["#0B1E4D"]}, {"type": "sparkle", "colors": ["#D8F25C"], "fade": 30, "blend": "add"}]'
+      selector:
+        object:
+    loop:
+      example: 20
+      selector:
+        number:
+          min: 4
+          max: 60
+          unit_of_measurement: s
+    style:
+      example: twinkle
+      selector:
+        select:
+          options: ["steady", "twinkle", "sparkle", "breathe", "drift", "candle", "snowfall", "glow", "composed"]
+    colors:
+      example: ["#FFA055"]
+      selector:
+        text:
+          multiple: true
+    brightness:
+      example: 100
+      selector:
+        number:
+          min: 5
+          max: 100
+          unit_of_measurement: "%"
+    hold:
+      example: 120
+      selector:
+        number:
+          min: 10
+          max: 900
+          unit_of_measurement: s
+    tree:
+      example: "Living Room Tree"
+      selector:
+        text:
+stop_preview:
+  fields:
     tree:
       example: "Living Room Tree"
       selector:

@@ -14,6 +14,7 @@ import re
 import time
 import uuid
 
+import compose
 import effects
 from store import read_json, write_json
 
@@ -195,6 +196,9 @@ PRESETS = [
      "speed": 2, "strength": 45, "density": 28},
 ]
 
+# What a described look carries beyond the built-in settings (compose.py).
+DESCRIBED_KEYS = ("layers", "loop")
+
 ID_RE = re.compile(r"^[a-z0-9][a-z0-9-]{0,63}$")
 MAX_LOOKS = 200
 NAME_MAX = 40
@@ -209,6 +213,8 @@ def _with_defaults(entry: dict) -> dict:
 
 def describe(look: dict) -> str:
     """One plain line for a look nobody wrote a description for."""
+    if look["style"] == compose.STYLE:
+        return compose.describe(look)
     style = effects.STYLES[look["style"]]["label"].lower()
     n = len(look["colors"])
     colours = "one color" if n == 1 else f"{n} colors"
@@ -269,6 +275,10 @@ class Looks:
             self._mine.append(entry)
         else:
             entry = existing
+        if settings["style"] != compose.STYLE:
+            # Edited from a described look into a built-in style: its layers go.
+            for key in DESCRIBED_KEYS:
+                entry.pop(key, None)
         entry.update(settings)
         entry["name"] = name
         entry["category"] = "mine"

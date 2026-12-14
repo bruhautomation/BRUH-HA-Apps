@@ -467,13 +467,15 @@ class Trees:
 
     # -- live preview --
 
-    async def start_live(self, tree: Tree, look: dict, name: str = "") -> dict:
+    async def start_live(self, tree: Tree, look: dict, name: str = "", hold: float | None = None) -> dict:
+        """Stream a look. `hold` is how long it runs without a ping (the page
+        pings; Home Assistant asks once and says for how long)."""
         frames, plan = await asyncio.to_thread(effects.render, look, tree.shape, LIVE_BUDGET)
         packets = _frames_for_rt(frames, tree.profile)
         if tree.live and not tree.live.done:
-            tree.live.replace(packets, plan.fps, name or look.get("name") or "Preview")
+            tree.live.replace(packets, plan.fps, name or look.get("name") or "Preview", hold)
             return {"fps": plan.fps, "frames": plan.frames}
-        live = Live(tree, packets, plan.fps, name or look.get("name") or "Preview")
+        live = Live(tree, packets, plan.fps, name or look.get("name") or "Preview", idle=hold)
         tree.live = live
         await live.start()
         tree.forget_status()
@@ -506,8 +508,10 @@ def _frames_for_rt(frames, profile: str) -> list[bytes]:
 class Live:
     """A look streamed to the tree frame by frame, nothing stored."""
 
-    def __init__(self, tree: Tree, packets: list[bytes], fps: int, look_name: str, once: bool = False):
+    def __init__(self, tree: Tree, packets: list[bytes], fps: int, look_name: str, once: bool = False,
+                 idle: float | None = None):
         self.tree = tree
+        self.idle = float(idle or LIVE_IDLE_S)
         self.packets = packets
         self.fps = max(1, fps)
         self.look_name = look_name
@@ -521,8 +525,9 @@ class Live:
     def touch(self) -> None:
         self.seen = time.monotonic()
 
-    def replace(self, packets, fps, look_name) -> None:
+    def replace(self, packets, fps, look_name, idle: float | None = None) -> None:
         self.packets, self.fps, self.look_name = packets, max(1, fps), look_name
+        self.idle = float(idle or LIVE_IDLE_S)
         self.touch()
 
     async def start(self) -> None:
@@ -565,7 +570,7 @@ class Live:
         try:
             while True:
                 now = time.monotonic()
-                if now - self.seen > LIVE_IDLE_S or now - self.started > LIVE_MAX_S:
+                if now - self.seen > self.idle or now - self.started > LIVE_MAX_S:
                     break
                 if self.once and index >= len(self.packets):
                     break

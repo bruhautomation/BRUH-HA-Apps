@@ -40,6 +40,7 @@ from aiohttp.abc import AbstractAccessLogger
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
+import compose  # noqa: E402
 import discovery  # noqa: E402
 import effects  # noqa: E402
 import looks as looks_mod  # noqa: E402
@@ -66,6 +67,9 @@ STATIC = {
     "/favicon.svg": ("favicon.svg", "image/svg+xml"),
 }
 MAX_JOBS = 30
+# How long a preview asked for from Home Assistant (brAIn) keeps playing:
+# nobody is there to ping it the way the page does.
+PREVIEW_HOLD_S = 120
 THUMB_LEDS = 90
 THUMB_BUDGET = 400
 THUMB_FRAMES = 120
@@ -245,7 +249,18 @@ async def state(request: web.Request) -> web.Response:
 
 def _look_row(look: dict) -> dict:
     keys = ("id", "name", "category", "blurb", "preset", *effects.DEFAULT_LOOK.keys())
-    return {k: look.get(k) for k in keys}
+    row = {k: look.get(k) for k in keys}
+    if look.get("style") == compose.STYLE:
+        row.update({k: look.get(k) for k in looks_mod.DESCRIBED_KEYS})
+    return row
+
+
+def _settings_of(look: dict) -> dict:
+    """What a look draws, ready to start another from."""
+    out = {k: look[k] for k in effects.DEFAULT_LOOK}
+    if look.get("style") == compose.STYLE:
+        out.update({k: look[k] for k in looks_mod.DESCRIBED_KEYS})
+    return out
 
 
 async def thumbs(request: web.Request) -> web.Response:
@@ -563,7 +578,8 @@ async def _do(app: App, action: str, data: dict) -> dict:
             "looks": [{"id": lk["id"], "name": lk["name"], "style": lk["style"],
                        "colors": lk["colors"], "description": lk.get("blurb", ""),
                        "built_in": lk.get("preset", False)} for lk in app.looks.all()],
-            "styles": {k: v["blurb"] for k, v in effects.STYLES.items()},
+            "styles": {**{k: v["blurb"] for k, v in effects.STYLES.items()},
+                       compose.STYLE: "Described: an effect written as layers (see layers)."},
         }
     if action == "play_look":
         tree = trees.get(data.get("tree"))
@@ -592,15 +608,17 @@ async def _do(app: App, action: str, data: dict) -> dict:
             found = app.looks.get(str(data["based_on"]))
             if not found:
                 raise ValueError(f"There is no look called {data['based_on']} to start from.")
-            base = {k: found[k] for k in effects.DEFAULT_LOOK}
+            base = _settings_of(found)
         if data.get("look"):  # update one of a person's own looks, by id or name
             found = app.looks.get(str(data["look"]))
             if not found or found.get("preset"):
                 raise ValueError("Only your own looks can be changed; leave look out to make a new one.")
-            base = {**{k: found[k] for k in effects.DEFAULT_LOOK}, "id": found["id"],
-                    "name": found["name"]}
+            base = {**_settings_of(found), "id": found["id"], "name": found["name"]}
         merged = {**base, **{k: v for k, v in data.items()
-                            if k in (*effects.DEFAULT_LOOK, "name", "blurb") and v not in (None, "")}}
+                            if k in (*effects.DEFAULT_LOOK, *looks_mod.DESCRIBED_KEYS, "name", "blurb")
+                            and v not in (None, "")}}
+        if data.get("layers") and not data.get("style"):
+            merged["style"] = compose.STYLE
         if "kelvin" in data and data["kelvin"] not in (None, ""):
             merged["colors"] = [effects.kelvin_to_hex(float(data["kelvin"]))]
         saved = app.looks.save(merged)
@@ -608,6 +626,37 @@ async def _do(app: App, action: str, data: dict) -> dict:
         if data.get("play"):
             out["message"] += " " + await trees.play(trees.get(data.get("tree")), saved)
         return out
+    if action == "preview_look":
+        # Shown on the lights at once over the live preview, nothing written
+        # to their memory: a saved look by name, or one described whole.
+        tree = trees.get(data.get("tree"))
+        ref = data.get("look")
+        if ref and not data.get("layers"):
+            look = app.looks.get(str(ref))
+            if not look:
+                raise ValueError(f"There is no look called {ref}.")
+        else:
+            draft = {k: v for k, v in data.items()
+                     if k in (*effects.DEFAULT_LOOK, *looks_mod.DESCRIBED_KEYS, "name")}
+            if data.get("kelvin") not in (None, ""):
+                draft["colors"] = [effects.kelvin_to_hex(float(data["kelvin"]))]
+            look = app.look_from(draft)
+        try:
+            hold = int(data.get("hold") or PREVIEW_HOLD_S)
+        except (TypeError, ValueError) as err:
+            raise ValueError(f"hold is seconds from 10 to {trees_mod.LIVE_MAX_S}.") from err
+        if not 10 <= hold <= trees_mod.LIVE_MAX_S:
+            raise ValueError(f"hold is seconds from 10 to {trees_mod.LIVE_MAX_S}.")
+        info = await trees.start_live(tree, look, hold=hold)
+        span = f"{hold} seconds" if hold < 90 else f"{round(hold / 60)} minutes"
+        return {"message": f"{tree.name} is showing {look['name']} for {span}. Nothing is saved; "
+                           "it goes back to what it was playing after.",
+                "seconds": round(info["frames"] / max(1, info["fps"]), 1), **info,
+                "look": _look_row(look)}
+    if action == "stop_preview":
+        tree = trees.get(data.get("tree"))
+        await trees.stop_live(tree)
+        return {"message": f"{tree.name} is back to what it was playing."}
     if action == "delete_look":
         look = app.looks.get(str(data.get("look") or ""))
         if not look:

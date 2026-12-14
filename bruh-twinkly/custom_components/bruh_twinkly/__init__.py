@@ -27,6 +27,8 @@ from .api import TwinklyAddonClient, TwinklyAddonError
 from .const import (
     ACTIONS,
     ARRANGEMENTS,
+    MAX_LAYERS,
+    PREVIEW_HOLD_MAX_S,
     CONF_HOST,
     CONF_PORT,
     DEFAULT_PORT,
@@ -35,9 +37,11 @@ from .const import (
     SERVICE_DELETE_LOOK,
     SERVICE_GET_STATUS,
     SERVICE_PLAY_LOOK,
+    SERVICE_PREVIEW_LOOK,
     SERVICE_REFRESH,
     SERVICE_SAVE_LOOK,
     SERVICE_SET_BRIGHTNESS,
+    SERVICE_STOP_PREVIEW,
     SERVICE_TURN_OFF,
     SERVICE_TURN_ON,
     STYLES,
@@ -62,6 +66,26 @@ _TREE = vol.All(cv.string, vol.Length(min=1, max=80))
 _LOOK = vol.All(cv.string, vol.Length(min=1, max=80))
 _PERCENT = vol.All(vol.Coerce(int), vol.Range(min=0, max=100))
 _COLOR = vol.Match(r"^#?[0-9A-Fa-f]{6}$")
+# A described look's layers: the add-on checks every setting and answers
+# with the field that is wrong, so here only the outline is checked.
+_LAYERS = vol.All(cv.ensure_list, [dict], vol.Length(min=1, max=MAX_LAYERS))
+_LOOP = vol.All(vol.Coerce(int), vol.Range(min=4, max=60))
+# What a look draws, shared by save_look and preview_look.
+_DRAWS = {
+    vol.Optional("style"): vol.In(STYLES),
+    vol.Optional("colors"): vol.All(cv.ensure_list, [_COLOR], vol.Length(min=1, max=8)),
+    # A white by color temperature, instead of colors.
+    vol.Optional("kelvin"): vol.All(vol.Coerce(int), vol.Range(min=1500, max=9000)),
+    vol.Optional("arrange"): vol.In(ARRANGEMENTS),
+    vol.Optional("speed"): vol.All(vol.Coerce(int), vol.Range(min=1, max=10)),
+    vol.Optional("strength"): _PERCENT,
+    vol.Optional("density"): _PERCENT,
+    vol.Optional("accent"): vol.Any(None, _COLOR),
+    vol.Optional("brightness"): vol.All(vol.Coerce(int), vol.Range(min=5, max=100)),
+    vol.Optional("seed"): vol.All(vol.Coerce(int), vol.Range(min=0, max=999999)),
+    vol.Optional("layers"): _LAYERS,
+    vol.Optional("loop"): _LOOP,
+}
 
 SCHEMAS = {
     SERVICE_PLAY_LOOK: vol.Schema({vol.Required("look"): _LOOK, vol.Optional("tree"): _TREE}),
@@ -77,22 +101,24 @@ SCHEMAS = {
             vol.Optional("look"): _LOOK,
             # A look to start from (built-in or your own); the fields below change it.
             vol.Optional("based_on"): _LOOK,
-            vol.Optional("style"): vol.In(STYLES),
-            vol.Optional("colors"): vol.All(cv.ensure_list, [_COLOR], vol.Length(min=1, max=8)),
-            # A white by color temperature, instead of colors.
-            vol.Optional("kelvin"): vol.All(vol.Coerce(int), vol.Range(min=1500, max=9000)),
-            vol.Optional("arrange"): vol.In(ARRANGEMENTS),
-            vol.Optional("speed"): vol.All(vol.Coerce(int), vol.Range(min=1, max=10)),
-            vol.Optional("strength"): _PERCENT,
-            vol.Optional("density"): _PERCENT,
-            vol.Optional("accent"): vol.Any(None, _COLOR),
-            vol.Optional("brightness"): vol.All(vol.Coerce(int), vol.Range(min=5, max=100)),
-            vol.Optional("seed"): vol.All(vol.Coerce(int), vol.Range(min=0, max=999999)),
+            **_DRAWS,
             vol.Optional("blurb"): vol.All(cv.string, vol.Length(max=140)),
             vol.Optional("play", default=False): cv.boolean,
             vol.Optional("tree"): _TREE,
         }
     ),
+    # Shown on the lights at once, nothing stored: a saved look by name, or
+    # one described whole (layers, or a style and its settings).
+    SERVICE_PREVIEW_LOOK: vol.Schema(
+        {
+            vol.Optional("look"): _LOOK,
+            vol.Optional("name"): vol.All(cv.string, vol.Length(min=1, max=40)),
+            **_DRAWS,
+            vol.Optional("hold"): vol.All(vol.Coerce(int), vol.Range(min=10, max=PREVIEW_HOLD_MAX_S)),
+            vol.Optional("tree"): _TREE,
+        }
+    ),
+    SERVICE_STOP_PREVIEW: vol.Schema({vol.Optional("tree"): _TREE}),
     SERVICE_DELETE_LOOK: vol.Schema({vol.Required("look"): _LOOK}),
     SERVICE_GET_STATUS: vol.Schema({}),
 }

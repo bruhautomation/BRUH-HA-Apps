@@ -70,6 +70,7 @@
       <h2>Choose a look</h2>
       <p class="muted">Tap a look to try it on your tree; nothing is saved until you press Send to my tree. Every one is made to be easy on the eyes; press Edit to make it your own.</p>
     </div>
+    <nav class="jumps" id="lookJumps" aria-label="Go to a section"></nav>
     <div id="lookSections" class="sections"></div>
     <!-- A look being tried on the tree: streamed live, nothing written to its memory. -->
     <div class="previewbar" id="previewBar" role="region" aria-label="Trying a look" hidden>
@@ -120,7 +121,7 @@
           <span class="muted small" id="styleBlurb"></span>
         </div>
 
-        <div class="field">
+        <div class="field" id="colorsField">
           <span class="label">Colors</span>
           <div class="palette" id="palette"></div>
           <div class="quick">
