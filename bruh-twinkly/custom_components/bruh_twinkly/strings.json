@@ -97,7 +97,7 @@
         },
         "style": {
           "name": "Style",
-          "description": "steady, twinkle, sparkle, breathe, drift (color drift), candle (candlelight), snowfall or glow (glow wave)."
+          "description": "steady, twinkle, sparkle, breathe, drift (color drift), candle (candlelight), snowfall or glow (glow wave). Or composed, a look described as layers (see Layers)."
         },
         "colors": {
           "name": "Colors",
@@ -146,6 +146,14 @@
         "tree": {
           "name": "Lights",
           "description": "Which Twinkly, by name, id or IP address. Left out, the only one there is."
+        },
+        "layers": {
+          "name": "Layers",
+          "description": "Optional. A look described as layers, bottom first (up to six): each has a type (solid, gradient, wave, noise, twinkle, sparkle, pulse or flicker) and its settings. The add-on says which setting is wrong if one is."
+        },
+        "loop": {
+          "name": "Loop length",
+          "description": "Optional, with Layers. How many seconds the look takes to come round, 4 to 60."
         }
       }
     },
@@ -166,6 +174,58 @@
     "refresh": {
       "name": "Refresh",
       "description": "Read the lights from the add-on now instead of waiting for the next poll."
+    },
+    "preview_look": {
+      "name": "Preview a look",
+      "description": "Show a look on the lights straight away without saving it or writing it into their memory: a saved look by name, or one described with Layers or a style. The lights go back to what they were playing after Hold.",
+      "fields": {
+        "look": {
+          "name": "Look",
+          "description": "Optional. A saved look, by name or id."
+        },
+        "name": {
+          "name": "Name",
+          "description": "Optional. What to call a described look while it is shown."
+        },
+        "layers": {
+          "name": "Layers",
+          "description": "Optional. A look described as layers, bottom first, as in Save a look."
+        },
+        "loop": {
+          "name": "Loop length",
+          "description": "Optional, with Layers. Seconds, 4 to 60."
+        },
+        "style": {
+          "name": "Style",
+          "description": "Optional. A built-in style to preview instead of layers."
+        },
+        "colors": {
+          "name": "Colors",
+          "description": "Optional, with Style. One to eight hex colors."
+        },
+        "brightness": {
+          "name": "Look brightness",
+          "description": "Optional. 5 to 100."
+        },
+        "hold": {
+          "name": "Hold",
+          "description": "Optional. How many seconds to show it, 10 to 900. Two minutes if left out."
+        },
+        "tree": {
+          "name": "Lights",
+          "description": "Optional. Which lights, by name, id or IP address. Left out, the only ones there are."
+        }
+      }
+    },
+    "stop_preview": {
+      "name": "Stop the preview",
+      "description": "End a preview and put back what the lights were playing.",
+      "fields": {
+        "tree": {
+          "name": "Lights",
+          "description": "Optional. Which lights, by name, id or IP address."
+        }
+      }
     }
   }
 }

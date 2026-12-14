@@ -25,6 +25,8 @@ SERVICE_SET_BRIGHTNESS = "set_brightness"
 SERVICE_SAVE_LOOK = "save_look"
 SERVICE_DELETE_LOOK = "delete_look"
 SERVICE_GET_STATUS = "get_status"
+SERVICE_PREVIEW_LOOK = "preview_look"
+SERVICE_STOP_PREVIEW = "stop_preview"
 SERVICE_REFRESH = "refresh"
 
 # Every service is the add-on action of the same name.
@@ -36,10 +38,16 @@ ACTIONS = (
     SERVICE_SAVE_LOOK,
     SERVICE_DELETE_LOOK,
     SERVICE_GET_STATUS,
+    SERVICE_PREVIEW_LOOK,
+    SERVICE_STOP_PREVIEW,
 )
 
 # The services that only read: they answer and change nothing.
 READ_ONLY = {SERVICE_GET_STATUS}
 
-STYLES = ["steady", "twinkle", "sparkle", "breathe", "drift", "candle", "snowfall", "glow"]
+# `composed` is a described look: its `layers` (the add-on's compose.py
+# checks them; see docs/notes/twinkly.md for the schema).
+STYLES = ["steady", "twinkle", "sparkle", "breathe", "drift", "candle", "snowfall", "glow", "composed"]
+MAX_LAYERS = 6
+PREVIEW_HOLD_MAX_S = 900
 ARRANGEMENTS = ["mixed", "sequence", "bands"]

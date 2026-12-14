@@ -33,6 +33,8 @@ import uuid
 
 import numpy as np
 
+import compose
+
 GAMMA = 2.2
 MAX_COLORS = 8
 
@@ -172,9 +174,16 @@ def normalize(look: dict) -> dict:
     if not isinstance(look, dict):
         raise ValueError("A look is a set of settings.")
     out = dict(DEFAULT_LOOK)
-    style = str(look.get("style") or out["style"]).strip().lower()
+    # A described look (layers, see compose.py) is style `composed`; layers
+    # sent without a style mean one. Layers sent WITH a built-in style are
+    # ignored: the style was chosen.
+    style = str(look.get("style") or "").strip().lower()
+    if not style:
+        style = compose.STYLE if look.get("layers") is not None else out["style"]
+    if style == compose.STYLE:
+        return _normalize_composed(look, out)
     if style not in STYLES:
-        raise ValueError("The style is one of " + ", ".join(STYLES) + ".")
+        raise ValueError("The style is one of " + ", ".join(STYLES) + ", or composed (with layers).")
     out["style"] = style
     colors = look.get("colors", out["colors"])
     if isinstance(colors, str):
@@ -201,6 +210,25 @@ def normalize(look: dict) -> dict:
         out["seed"] = int(look.get("seed", out["seed"])) % 1_000_000
     except (TypeError, ValueError):
         out["seed"] = DEFAULT_LOOK["seed"]
+    return out
+
+
+def _normalize_composed(look: dict, out: dict) -> dict:
+    """A described look: its layers checked, the built-in dials at their
+    defaults (they draw nothing here, so they never change its fingerprint)."""
+    described = compose.normalize(look)
+    out["style"] = compose.STYLE
+    out["colors"] = compose.colors_of(described["layers"])
+    value = look.get("brightness", out["brightness"])
+    try:
+        out["brightness"] = max(5, min(100, int(round(float(value)))))
+    except (TypeError, ValueError) as err:
+        raise ValueError("brightness is a number from 5 to 100.") from err
+    try:
+        out["seed"] = int(look.get("seed", out["seed"])) % 1_000_000
+    except (TypeError, ValueError):
+        out["seed"] = DEFAULT_LOOK["seed"]
+    out.update(described)
     return out
 
 
@@ -335,12 +363,20 @@ def plan(look: dict, budget: int | None = None) -> Plan:
     look = normalize(look)
     budget = max(1, int(budget or DEFAULT_BUDGET))
     style = look["style"]
-    info = STYLES[style]
+    if style == compose.STYLE:
+        if not compose.moves(look):
+            return Plan(1, 1)
+        info = {"fps": compose.fps(look)}
+        want = float(look["loop"])
+    else:
+        info = STYLES[style]
     if style == "steady":
         return Plan(1, 1)
     p = period_seconds(look["speed"])
     n_colors = len(look["colors"])
-    if style == "drift":
+    if style == compose.STYLE:
+        pass
+    elif style == "drift":
         cycle = p * max(2, n_colors)
         want = cycle * max(1, round(20.0 / cycle)) if cycle < 20 else cycle
     elif style == "glow":
@@ -429,6 +465,10 @@ def render(look: dict, shape: Shape, budget: int | None = None) -> tuple[np.ndar
     t = (np.arange(F, dtype=float) / F)[:, None]  # (F, 1) loop phase 0..1
     base = _assign(look, shape, rng)               # (N, 3)
     style = look["style"]
+    if style == compose.STYLE:
+        out = compose.render(look, shape, F, seconds, look["seed"])
+        out = np.clip(out, 0.0, 1.0) * (look["brightness"] / 100.0)
+        return out.astype(np.float32), pl
     strength = look["strength"] / 100.0
     density = look["density"] / 100.0
     p = period_seconds(look["speed"])

@@ -86,6 +86,9 @@ const ACCENTS = [
   { name: "Gold", hex: "#FFD27A" },
 ];
 const SETTINGS = ["style", "colors", "arrange", "speed", "strength", "density", "accent", "brightness", "seed"];
+// A described look (style "composed", written as layers, usually by brAIn)
+// also carries these; the editor keeps them as they are and never edits them.
+const DESCRIBED = ["layers", "loop"];
 
 /* -- small helpers ------------------------------------------------------- */
 
@@ -287,15 +290,24 @@ function renderLooks(force = false) {
   if (!force && sig === looksSig) return;
   looksSig = sig;
   const sections = [];
-  for (const cat of S.state.categories) {
+  const jumps = [];
+  // A person's own looks first: they are the ones they come back for.
+  const cats = [...S.state.categories].sort((a, b) => (b.id === "mine") - (a.id === "mine"));
+  for (const cat of cats) {
     const inCat = looks.filter((l) => (cat.id === "mine" ? !l.preset : l.preset && l.category === cat.id));
     if (!inCat.length) continue;
-    sections.push(el("section", { class: "section" },
+    const section = el("section", { class: "section", id: `looks-${cat.id}` },
       el("div", { class: "section-head" }, el("h3", { text: cat.label }),
         el("span", { class: "count", text: String(inCat.length) })),
-      el("div", { class: "grid" }, inCat.map((look) => lookCard(look, look.id === playing && !S.liveLook)))));
+      el("div", { class: "grid" }, inCat.map((look) => lookCard(look, look.id === playing && !S.liveLook))));
+    sections.push(section);
+    jumps.push(el("button", {
+      class: "chip", type: "button",
+      onclick: () => section.scrollIntoView({ behavior: "smooth", block: "start" }),
+    }, cat.label, el("span", { class: "count", text: String(inCat.length) })));
   }
   holder.replaceChildren(...sections);
+  $("#lookJumps").replaceChildren(...jumps);
   observeThumbs();
 }
 
@@ -321,6 +333,7 @@ function lookCard(look, isPlaying) {
 }
 
 function styleLabel(id) {
+  if (id === "composed") return "Described";
   const st = (S.state.styles || []).find((s) => s.id === id);
   return st ? st.label : id;
 }
@@ -432,6 +445,7 @@ function drawTree(ctx, w, h, pts, bytes, frame, n, angle, opts = {}) {
 function settingsOf(look) {
   const out = {};
   for (const k of SETTINGS) out[k] = Array.isArray(look[k]) ? [...look[k]] : look[k];
+  if (look.style === "composed") for (const k of DESCRIBED) out[k] = look[k];
   return out;
 }
 
@@ -465,15 +479,26 @@ function renderEditor() {
     class: "style-btn", type: "button", "aria-pressed": String(st.id === d.style),
     onclick: () => { d.style = st.id; changed(); },
   }, st.label)));
+  const described = d.style === "composed" && Array.isArray(d.layers);
+  $("#colorsField").hidden = described;
+  if (described) {
+    // Made from a description: its layers are kept as written. Name and
+    // brightness change here; a style button starts over from its colors.
+    $("#styleBlurb").textContent = `Described in words and drawn as ${d.layers.length} layer${d.layers.length === 1 ? "" : "s"}. `
+      + "You can rename it and change its brightness here. Choosing a style above starts a new look from its colors instead.";
+    for (const f of $$("[data-uses]")) f.hidden = true;
+  }
   const style = styles.find((s) => s.id === d.style) || styles[0];
   const tree = currentTree();
   let blurb = style.blurb;
   if (style.spatial && tree && !tree.mapped) {
     blurb += " Map your lights in the Twinkly app so this follows the shape of your tree.";
   }
-  $("#styleBlurb").textContent = blurb;
-  for (const f of $$("[data-uses]")) f.hidden = !style.uses.includes(f.dataset.uses);
-  if (d.colors.length < 2) {
+  if (!described) {
+    $("#styleBlurb").textContent = blurb;
+    for (const f of $$("[data-uses]")) f.hidden = !style.uses.includes(f.dataset.uses);
+  }
+  if (!described && d.colors.length < 2) {
     const arr = $('[data-uses="arrange"]');
     if (arr && d.style !== "glow") arr.hidden = true;
   }
@@ -571,6 +596,7 @@ function draftLook() {
   const d = S.draft;
   const look = { name: d.name || "My look" };
   for (const k of SETTINGS) look[k] = d[k];
+  if (d.style === "composed") for (const k of DESCRIBED) look[k] = d[k];
   return look;
 }
 
