@@ -2,6 +2,16 @@
 
 All notable changes to **brAIn**, newest first. This project adheres to [Semantic Versioning](https://semver.org).
 
+## 5.5.97
+
+### Added
+
+- Settings › Diagnostics lists Quiet rules: every rule brAIn is holding back, however few answers it has, with how right it has been, why it was held, your last reason for Wrong, and Let it report to lift the hold; a rule you let report can be held back again (1863).
+
+### Fixed
+
+- A Morph tile reads offline from its device's connectivity only when that device has one connectivity sensor and it is off, so a router's WAN link going down no longer marks its other sensors offline; smoke, CO, gas and leak readings keep showing their own state beside the offline note (1885).
+
 ## 5.5.96
 
 ### Fixed
