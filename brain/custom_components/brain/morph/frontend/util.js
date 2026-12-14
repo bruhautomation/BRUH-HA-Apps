@@ -728,8 +728,10 @@ export function offlineSince(hass, eid) {
   const reg = (hass && hass.entities) || {}; const own = reg[eid];
   if (!own || !own.device_id) return 0;
   const links = Object.keys(reg).filter((e) => e !== eid && reg[e].device_id === own.device_id && isConn(S[e]));
-  if (links.length !== 1 || !connOff(S[links[0]])) return 0;
-  return at(S[links[0]]) || 1;
+  // Offline only when every link the device has is off: one link of several
+  // (a router's WAN while its LAN is up) does not speak for the device.
+  if (!links.length || !links.every((e) => connOff(S[e]))) return 0;
+  return Math.max(...links.map((e) => at(S[e]))) || 1;
 }
 // #1885: a reading about harm (smoke, carbon monoxide, gas, a leak) keeps
 // showing its own state when its device is offline, with the offline note

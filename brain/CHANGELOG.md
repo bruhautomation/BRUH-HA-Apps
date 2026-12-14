@@ -10,7 +10,7 @@ All notable changes to **brAIn**, newest first. This project adheres to [Semanti
 
 ### Fixed
 
-- A Morph tile reads offline from its device's connectivity only when that device has one connectivity sensor and it is off, so a router's WAN link going down no longer marks its other sensors offline; smoke, CO, gas and leak readings keep showing their own state beside the offline note (1885).
+- A Morph tile reads offline from its device's connectivity only when every connectivity sensor that device has is off, so a router's WAN link going down no longer marks its other sensors offline; smoke, CO, gas and leak readings keep showing their own state beside the offline note (1885).
 
 ## 5.5.96
 
