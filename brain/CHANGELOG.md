@@ -2,6 +2,22 @@
 
 All notable changes to **brAIn**, newest first. This project adheres to [Semantic Versioning](https://semver.org).
 
+## 5.5.84
+
+### Changed
+
+- Home Assistant's restart after an update is asked for once, on Needs you's status line, outside the count of things that need you; Diagnostics shows it once and Settings no longer marks it in red on every page (1819).
+- A fix brAIn already applied reads "Fixed: …" with Done as its button and Undo beside it, instead of sitting among problems with Respond (1821).
+- A problem card has one expander, named More when its text is cut, 44px tall on a phone (1866).
+- Diagnostics explains once why checks are held back, without a technical disclosure on every row, and puts Ignore and Let it report on their own line (1868).
+
+### Fixed
+
+- While automatic insights are paused for the usage budget, the Cards tab says so, with when they resume and a way to Model & usage; the Model & usage line reads plainly (1820).
+- Memory's Timeline says what happened ("went offline", "reported low battery") and Knowledge's chips name the room instead of repeating the fact (1822).
+- To Do items about a night or a day that has passed are marked done by themselves, a second item about the same device joins the first, and items name devices the way the house does; a person's own items are left alone (1824).
+- Knowledge shows facts in plain words, without file names, brAIn commands or the "brAIn reported … the homeowner says" template; what is stored is unchanged (1870).
+
 ## 5.5.83
 
 ### Added
