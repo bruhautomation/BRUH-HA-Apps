@@ -9269,6 +9269,8 @@ function todoStory(item, row) {
   say("", item.detail);
   say("", todoMeta(item).join(" \u00b7 "));
   say("Try", item.fix || item.line);
+  // Reports about the same device, folded into this one chore (#1824).
+  (item.also || []).forEach((a) => say("Also", a && a.text));
   if (item.seen_again_text) say("Last reported as", item.seen_again_text);
 
   const talk = todoUi.talk[id];
@@ -10054,6 +10056,9 @@ const FACT_CHIPS = ["", "area", "entity", "house", "rule", "unwatched", "records
 // Every other row is listed as it was written (#1565).
 const FACT_CONFIRMED_LEAD = "Confirmed by the homeowner: ";
 function factShownText(f) {
+  // The server's display words where it has them (`facts_store.shown_text`,
+  // #1870): a few exact shapes of brAIn's own scaffolding said plainly.
+  if (f && f.shown) return String(f.shown);
   const text = String((f && f.text) || "");
   if (f && f.source === "homeowner" && text.startsWith(FACT_CONFIRMED_LEAD)) {
     const rest = text.slice(FACT_CONFIRMED_LEAD.length).trim();
@@ -10088,11 +10093,39 @@ function makeFactRow(f) {
   const nameOf = (s) => (s === String(f.subject || "house") ? factSubjectText(f)
     : (f.subject_names && f.subject_names[s]) || factSubjectLabel(s));
   const gone = new Set(Array.isArray(f.subject_gone) ? f.subject_gone : []);
-  const left = every.filter((s) => !picked.has(s));
+  // A chip whose words the fact already opens with ("Kitchen ceiling light:
+  // on a smart switch" over "Kitchen ceiling light") is a copy of its title,
+  // not a pointer (#1822): the fact's room is shown in its place, as a link
+  // to that room when the browser holds it, and nothing when there is none.
+  const shown = factShownText(f).toLocaleLowerCase().replace(/^the\s+/, "");
+  const repeats = (s) => {
+    const w = String(nameOf(s) || "").trim().toLocaleLowerCase().replace(/^the\s+/, "");
+    return w.length > 2 && shown.startsWith(w);
+  };
+  const roomId = (room) => {
+    const want = String(room || "").trim().toLocaleLowerCase();
+    const hit = ((factsView.facets && factsView.facets.subjects) || []).find((x) =>
+      x && x.kind === "area" && (x.name || factSubjectLabel(x.id)).toLocaleLowerCase() === want);
+    return hit ? hit.id : "";
+  };
+  const roomOf = {};
+  const swapped = every.map((s, i) => {
+    if (!repeats(s)) return s;
+    if (i !== 0 || !f.subject_room) return null;
+    const id = roomId(f.subject_room) || `room:${f.subject_room}`;
+    roomOf[id] = f.subject_room;
+    return every.includes(id) ? null : id;
+  }).filter(Boolean);
+  const left = swapped.filter((s) => !picked.has(s));
   if (left.length) {
     const line = el("div", "kfactsubs");
     left.slice(0, FACT_SUBJECTS_INLINE).forEach((s) => {
-      const text = nameOf(s);
+      if (s.startsWith("room:")) {
+        // A room the browser has no subject for: said, not a link.
+        line.appendChild(el("span", "kfactsubj named", roomOf[s]));
+        return;
+      }
+      const text = roomOf[s] || nameOf(s);
       const link = el("button", "kfactsubj" + (text !== s ? " named" : ""), text);
       link.type = "button";
       tip(link, `Show everything about ${text}`
@@ -13630,9 +13663,12 @@ function actSection(sec) {
     const cause = epCause(ep);
     const note = epNote(ep);
     // A safety problem is said in words on its row, apart from the routine
-    // ones, never by colour alone (#1566).
+    // ones, never by colour alone (#1566). A classed sensor's own words
+    // already say it ("reported low battery", "found water"), so the flag
+    // is for a row whose state alone does not (a siren "on"); both read
+    // "<device> — Safety problem — reported a problem" (#1822).
     row.innerHTML = `<span class="what"><b>${esc(ep.called || ep.name)}</b>`
-      + (ep.problem ? '<span class="actflag">Safety problem</span>' : "")
+      + (ep.problem && !ep.said_first ? '<span class="actflag">Safety problem</span>' : "")
       + `<span class="st">${esc(epStates(ep))}</span></span>`
       + `<span class="when">${esc(epWhen(ep, sec.reads))}</span>`
       + (cause ? `<span class="cause">${esc(cause)}</span>` : "")
@@ -19008,6 +19044,23 @@ async function loadDiagAccuracy() {
       + `answered ${SET_SCORE_MIN} of its cards.`);
     return;
   }
+  // What holding a rule back means is said once, above the rows it is
+  // about; each held row says only that it is held, and its presses sit on
+  // their own row at the touch floor (#1868: the same paragraph under every
+  // row, a "Technical detail" on each, and Ignore wedged into the text).
+  if (rows.some((r) => r.held_by_record)) {
+    host.appendChild(el("p", "hint diagheldnote", "A rule held back is one you keep "
+      + "marking wrong. brAIn shows its new reports only when one carries fresh evidence "
+      + "or gets worse, raises each thing it names only once, and leaves the rest in "
+      + "History under Set aside by brAIn. Agreeing with one of its reports, or Let "
+      + "it report, lifts the hold."));
+  }
+  const pressRow = (row) => {
+    const v = row.querySelector(":scope > .dv");
+    let bar = v.querySelector(":scope > .dpresses");
+    if (!bar) { bar = el("div", "dpresses"); v.appendChild(bar); }
+    return bar;
+  };
   rows.forEach((r) => {
     const name = scoreName(r);
     const doubtful = scoreVerdict(r) === "doubtful";
@@ -19015,33 +19068,30 @@ async function loadDiagAccuracy() {
     row.appendChild(el("div", "dk", name));
     const v = el("div", "dv" + (doubtful ? " dbad" : ""));
     v.appendChild(el("span", "scoreverdict", scoreVerdict(r)));
-    v.appendChild(document.createTextNode(" · " + scoreCount(r)));
+    v.appendChild(document.createTextNode(" · " + scoreCount(r)
+      + (r.held_by_record ? " · held back" : "")));
+    if (r.held_back && !r.held_by_record) v.appendChild(el("span", "faultsay", r.held_back));
+    row.appendChild(v);
     if (r.source && doubtful && r.mutable !== false) {
-      const stop = el("button", "btn tiny", "Ignore");
+      const stop = el("button", "btn small", "Ignore");
       stop.setAttribute("aria-label", `Ignore: stop raising ${name}`);
       stop.addEventListener("click", () => setMute(r.source, true, stop));
-      v.appendChild(document.createTextNode(" "));
-      v.appendChild(stop);
+      pressRow(row).appendChild(stop);
     }
-    if (r.held_back) v.appendChild(el("span", "faultsay", r.held_back));
     // The household's say over a rule held by its own record (1577): Let
     // it report lifts the hold; a lifted rule says so and can be held again.
     if (r.source && r.can_lift) {
-      const lift = el("button", "btn tiny", "Let it report");
+      const lift = el("button", "btn small", "Let it report");
       lift.setAttribute("aria-label", `Let it report: stop holding back ${name}`);
       lift.addEventListener("click", () => setHold(r.source, false, lift));
-      v.appendChild(document.createTextNode(" "));
-      v.appendChild(lift);
+      pressRow(row).appendChild(lift);
     } else if (r.source && r.lifted_words) {
       v.appendChild(el("span", "faultsay", r.lifted_words));
-      const back = el("button", "btn tiny", "Hold back again");
+      const back = el("button", "btn small", "Hold back again");
       back.setAttribute("aria-label", `Hold back again: ${name}`);
       back.addEventListener("click", () => setHold(r.source, true, back));
-      v.appendChild(document.createTextNode(" "));
-      v.appendChild(back);
+      pressRow(row).appendChild(back);
     }
-    v.insertAdjacentHTML("beforeend", techDetail(r.source));
-    row.appendChild(v);
     host.appendChild(row);
   });
   const counts = new Map((data.scorecard || []).map((r) => [r.source, r]));
@@ -19053,13 +19103,12 @@ async function loadDiagAccuracy() {
     const v = el("div", "dv");
     v.appendChild(el("span", "scoreverdict", "muted"));
     v.appendChild(document.createTextNode(
-      scored ? ` · ${scoreCount(scored)} · not raised any more ` : " · not raised any more "));
-    const again = el("button", "btn tiny", "Restore");
+      scored ? ` · ${scoreCount(scored)} · not raised any more` : " · not raised any more"));
+    row.appendChild(v);
+    const again = el("button", "btn small", "Restore");
     again.setAttribute("aria-label", `Restore: raise ${name} again`);
     again.addEventListener("click", () => setMute(m.source, false, again));
-    v.appendChild(again);
-    v.insertAdjacentHTML("beforeend", techDetail(m.source));
-    row.appendChild(v);
+    pressRow(row).appendChild(again);
     host.appendChild(row);
   });
 }

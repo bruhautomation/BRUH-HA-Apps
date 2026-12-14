@@ -204,7 +204,50 @@ def _shape(entry: dict) -> dict:
         # is not kept: it was cut out of free text, and wrong (#879).
         **({"todo_line": _clean(entry.get("todo_line"), MAX_LINE)}
            if entry.get("todo_line") else {}),
+        # When what it is about is over (the finding's `valid_until`: a
+        # near-freezing night), so the list does not hold last month's
+        # night (`upkeep`). 0 / absent: it never lapses by itself.
+        **({"valid_until": int(entry.get("valid_until") or 0)}
+           if int(entry.get("valid_until") or 0) > 0 else {}),
+        # The device the item is about (the registry's, off the panel's
+        # names map), so a second report about the same device joins this
+        # item rather than becoming a second one (`add`, `upkeep`).
+        **({"device": _clean(entry.get("device"), 64)}
+           if entry.get("device") else {}),
+        # Reports about the same device folded into this item: each one's
+        # words and the settled key it holds, released or settled with the
+        # item's own (`keys_of`).
+        **({"also": _also(entry.get("also"))}
+           if entry.get("also") else {}),
     }
+
+
+MAX_ALSO = 5
+
+
+def _also(rows) -> list[dict]:
+    out = []
+    for row in rows if isinstance(rows, list) else []:
+        if not isinstance(row, dict) or not str(row.get("text") or "").strip():
+            continue
+        out.append({"text": _clean(row.get("text"), MAX_TEXT),
+                    "claim": _clean(row.get("claim"), MAX_TEXT),
+                    "finding_key": _clean(row.get("finding_key"), 240),
+                    "entity_id": _clean(row.get("entity_id"), 120)})
+    return out[:MAX_ALSO]
+
+
+def keys_of(item: dict) -> list[tuple[str, str]]:
+    """`(finding key, claim)` for every report this item holds settled: its
+    own and each folded one's, so Done, Ignore and a drop end them all."""
+    item = item or {}
+    out = []
+    if item.get("finding_key"):
+        out.append((item["finding_key"], item.get("claim") or item.get("text") or ""))
+    for row in item.get("also") or []:
+        if row.get("finding_key"):
+            out.append((row["finding_key"], row.get("claim") or row.get("text") or ""))
+    return out
 
 
 def _next_id(items: list[dict], now: float | None = None) -> int:
@@ -314,17 +357,51 @@ def add(text: str, *, detail: str = "", fix: str = "", entity_id: str = "",
         severity: str = "warning", origin: str = "hand", source: str = "",
         source_title: str = "", finding_key: str = "", run_id: str = "",
         now: float | None = None, claim: str = "",
-        from_case: str = "", todo_line: str = "") -> dict | None:
+        from_case: str = "", todo_line: str = "",
+        valid_until: int = 0, device: str = "") -> dict | None:
     """Put something on the list. Returns the item, or None if it is not one.
 
     A blank line is not a chore, and neither is one past the cap: the add
     is refused rather than making room, because the room would be made by
     dropping something somebody else put there.
+
+    A report moved here about a device an open item from a report is
+    already about (the same `device`, else the same entity) joins that
+    item instead (#1824: two chores about one remote): the item is
+    returned with `merged` set, and nothing new is listed. A person's own
+    item is never joined to or from.
     """
     text = _clean(text, MAX_TEXT)
     if not text:
         return None
     items = _load()
+    if origin == "finding" and (device or entity_id):
+        for entry in items:
+            if (entry.get("status", "open") == "open"
+                    and entry.get("origin") == "finding"
+                    and _same_thing(entry, device, entity_id)):
+                also = _also(entry.get("also"))
+                if finding_key and (entry.get("finding_key") == finding_key or any(
+                        a["finding_key"] == finding_key for a in also)):
+                    # Already held here: nothing to add, and nothing for
+                    # the move's Undo to take back out (`unmerge`).
+                    return {**_shape(entry), "merged": "held"}
+                if len(also) >= MAX_ALSO:
+                    # No room to hold its key: another item about it, or
+                    # one of its own, rather than a report whose key
+                    # nothing would end.
+                    continue
+                also.append({"text": text, "claim": claim or text,
+                             "finding_key": finding_key,
+                             "entity_id": entity_id})
+                entry["also"] = also
+                if int(valid_until or 0) > 0 and int(entry.get("valid_until") or 0):
+                    entry["valid_until"] = max(int(entry["valid_until"]),
+                                               int(valid_until))
+                else:
+                    entry.pop("valid_until", None)
+                _write(items)
+                return {**_shape(entry), "merged": True}
     if len([e for e in items if e.get("status", "open") == "open"]) >= MAX_OPEN:
         return None
     entry = _shape({
@@ -344,10 +421,136 @@ def add(text: str, *, detail: str = "", fix: str = "", entity_id: str = "",
         "claim": claim if claim and claim != text else "",
         "from_case": from_case,
         "todo_line": todo_line,
+        "valid_until": valid_until,
+        "device": device,
     })
     items.append(entry)
     _write(_pruned(items))
     return entry
+
+
+def _same_thing(entry: dict, device: str, entity_id: str) -> bool:
+    """Whether a stored item is about this device (or, with no device
+    known on either side, this entity)."""
+    if device and entry.get("device"):
+        return str(entry["device"]) == str(device)
+    return bool(entity_id) and str(entry.get("entity_id") or "") == str(entity_id)
+
+
+@_mutates
+def unmerge(item_id: int, finding_key: str) -> dict | None:
+    """Take one folded report back out of an item — the Undo of a move
+    that joined it (`add`'s `merged`), or of a move whose item `upkeep`
+    later folded into another (then ``item_id`` is gone, and the open item
+    holding ``finding_key`` is the one). Returns the item, or None."""
+    items = _load()
+    ids = {int(e.get("id") or 0) for e in items}
+    for entry in items:
+        if int(item_id) in ids:
+            if int(entry.get("id") or 0) != int(item_id):
+                continue
+        elif not finding_key or not any(
+                a.get("finding_key") == finding_key for a in entry.get("also") or []):
+            continue
+        also = _also(entry.get("also"))
+        kept = [a for a in also if a["finding_key"] != finding_key]
+        if len(kept) == len(also):
+            return None
+        if kept:
+            entry["also"] = kept
+        else:
+            entry.pop("also", None)
+        _write(items)
+        return _shape(entry)
+    return None
+
+
+# What an item that outlived its date says when it is marked done by
+# itself (`upkeep`).
+PAST_NOTE = "The time it was about has passed."
+# Producers whose rows are about one moment (`findings_store`'s
+# `valid_until`), for an item moved here before the item kept that date:
+# it is over once this long has gone by since it was added — the freeze
+# check looks at most a night ahead.
+DATED_SOURCES = frozenset({"check:climate.freeze"})
+DATED_LEGACY_S = 2 * 86400
+
+
+@_mutates
+def upkeep(now: float | None = None,
+           device_of: dict | None = None) -> dict:
+    """The list's own housekeeping, from the scheduler's tick; writes only
+    when something moved. Returns ``{"expired": [ids], "folded": [ids]}``.
+
+    * An item from a report about a moment that is over (#1824: "Near
+      freezing the night of …" a month later) is marked done, with
+      `PAST_NOTE`: past its `valid_until`, or — an item moved before it
+      kept one — from a `DATED_SOURCES` producer and `DATED_LEGACY_S` old.
+    * Two open items from reports about one device (``device_of``:
+      ``{entity id: device id}``, the panel's names map) are one: the newer
+      is folded into the older as an `also` row, keeping its settled key.
+
+    A person's own item (`origin` "hand") is never touched by either."""
+    now = time.time() if now is None else float(now)
+    device_of = device_of or {}
+    items = _load()
+    expired: list[int] = []
+    folded: list[int] = []
+    changed = False
+    for entry in items:
+        if entry.get("status", "open") != "open" or entry.get("origin") != "finding":
+            continue
+        until = int(entry.get("valid_until") or 0)
+        legacy = (not until and entry.get("source") in DATED_SOURCES
+                  and now - int(entry.get("added_at") or now) >= DATED_LEGACY_S)
+        if (until and until <= now) or legacy:
+            entry["status"] = "done"
+            entry["done_at"] = int(now)
+            entry["note"] = PAST_NOTE
+            expired.append(int(entry.get("id") or 0))
+            changed = True
+            continue
+        if not entry.get("device") and device_of.get(str(entry.get("entity_id") or "")):
+            entry["device"] = str(device_of[str(entry["entity_id"])])
+            changed = True
+    keep: dict[str, dict] = {}
+    out = []
+    for entry in sorted(items, key=lambda e: (int(e.get("added_at") or 0),
+                                              int(e.get("id") or 0))):
+        dev = str(entry.get("device") or "")
+        if (entry.get("status", "open") == "open" and entry.get("origin") == "finding"
+                and dev):
+            first = keep.get(dev)
+            if first is None:
+                keep[dev] = entry
+            else:
+                also = _also(first.get("also"))
+                rows = [{"text": entry.get("text") or "",
+                         "claim": entry.get("claim") or entry.get("text") or "",
+                         "finding_key": entry.get("finding_key") or "",
+                         "entity_id": entry.get("entity_id") or ""},
+                        *_also(entry.get("also"))]
+                rows = [row for row in rows if row["text"]]
+                if len(also) + len(rows) <= MAX_ALSO:
+                    # Folded only when every report it holds fits, so no
+                    # key is left that nothing would settle or release.
+                    first["also"] = also + rows
+                    until = int(entry.get("valid_until") or 0)
+                    if until and int(first.get("valid_until") or 0):
+                        first["valid_until"] = max(until, int(first["valid_until"]))
+                    else:
+                        first.pop("valid_until", None)
+                    folded.append(int(entry.get("id") or 0))
+                    changed = True
+                    continue
+                # A full item: this one gathers the device's next reports.
+                keep[dev] = entry
+        out.append(entry)
+    if changed:
+        order = {id(e): i for i, e in enumerate(items)}
+        out.sort(key=lambda e: order[id(e)])
+        _write(_pruned(out))
+    return {"expired": expired, "folded": folded}
 
 
 def _pruned(items: list[dict]) -> list[dict]:

@@ -2037,6 +2037,11 @@ body.modal-open {
 .diag .dk.dsub { padding-left: var(--sp-4); }
 .diag .dv { flex: 1 1 auto; min-width: 0; overflow-wrap: anywhere; }
 .diag .dbad { color: var(--critical-ink); }
+/* How right it's been: a row's presses take a line of their own under its
+   record, at the touch floor, never wedged into the sentence (#1868). */
+.diag .dv > .dpresses { display: flex; flex-wrap: wrap; gap: var(--sp-2); margin-top: var(--sp-1); }
+.diag .dv > .dpresses .btn { min-height: 44px; }
+.diag .diagheldnote { margin: 0 0 var(--sp-2); }
 /* What's new (`#whatsNewModal`): one section per release, newest first;
    a release this browser has not read yet carries the word "New" beside
    its number, and a restart still owed sits above them all. */

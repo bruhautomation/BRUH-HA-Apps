@@ -219,9 +219,9 @@ EVENT_WORDS = {
     "carbon_monoxide": ("found carbon monoxide", "clear"),
     "safety": ("unsafe", "safe"), "tamper": ("tampered with", "clear"),
     "heat": ("hot", "normal"), "cold": ("cold", "normal"),
-    "connectivity": ("connected", "disconnected"),
+    "connectivity": ("came online", "went offline"),
     "plug": ("plugged in", "unplugged"), "power": ("powered", "no power"),
-    "running": ("running", "stopped"), "battery": ("battery low", "battery fine"),
+    "running": ("running", "stopped"), "battery": ("reported low battery", "battery fine"),
     "battery_charging": ("charging", "not charging"),
     "lock": ("unlocked", "locked"), "light": ("light seen", "dark"),
     "update": ("update available", "up to date"),
@@ -229,22 +229,38 @@ EVENT_WORDS = {
 
 
 def said_words(entity_id: str, device_class: str, name: str,
-               first: str, last: str) -> dict:
+               first: str, last: str, own: str = "") -> dict:
     """``{"called", "said_first", "said_last"}`` for a classed
     `binary_sensor`'s row, or ``{}``: its on/off in the class's words, and
     its name without the class's own label when Home Assistant appended it
     ("Dryer Problem" is the dryer's problem sensor, so the row is "Dryer ·
     reported a problem"). Added beside `name`, `first` and `last`, which
-    stay what the filters and the grouping read."""
+    stay what the filters and the grouping read.
+
+    ``own`` is the entity's own name under its device, from the entity
+    registry (`original_name` of an entity with `has_entity_name`): a
+    `problem` sensor an integration named "Low battery" says what the
+    problem is, so its row is "Remote · reported low battery" rather than
+    "Remote Low battery · reported a problem" (#1822). Used only when the
+    shown name ends with it, so the device's name is what is left."""
     klass = str(device_class or "").strip().lower()
     words = EVENT_WORDS.get(klass)
     if domain_of(entity_id) != "binary_sensor" or not words:
         return {}
     said = {"on": words[0], "off": words[1]}
+    stem = str(name or "")
+    own = " ".join(str(own or "").split())
+    if (klass == "problem" and own and own.casefold() != "problem"
+            and stem.casefold().endswith(" " + own.casefold())
+            and stem[:-len(own)].strip()):
+        said["on"] = "reported " + own[:1].lower() + own[1:]
+        out = {"said_first": said.get(_norm(first), str(first or "")),
+               "said_last": said.get(_norm(last), str(last or "")),
+               "called": stem[:-len(own)].strip()}
+        return out
     out = {"said_first": said.get(_norm(first), str(first or "")),
            "said_last": said.get(_norm(last), str(last or ""))}
     label = klass.replace("_", " ")
-    stem = str(name or "")
     if stem.casefold().endswith(" " + label) and stem[:-len(label)].strip():
         out["called"] = stem[:-len(label)].strip()
     return out
@@ -355,7 +371,8 @@ def group(actions: list[dict], classes: dict[str, str] | None = None,
           live: dict[str, dict] | None = None,
           people_trackers: set[str] | frozenset[str] | None = None,
           platforms: dict[str, str] | None = None,
-          lifecycle: list[dict] | None = None) -> dict:
+          lifecycle: list[dict] | None = None,
+          own_names: dict[str, str] | None = None) -> dict:
     """Mined actions, oldest first, as episodes.
 
     Returns ``{"episodes": [...], "dropped": n, "kinds": {id: count}}`` —
@@ -374,7 +391,9 @@ def group(actions: list[dict], classes: dict[str, str] | None = None,
     * ``people_trackers`` — the `device_tracker` ids that may stand for a
       person (a phone's GPS tracker), or None for "not known";
     * ``platforms`` — ``{entity_id: integration}`` to name a collapsed row;
-    * ``lifecycle`` — `actions.lifecycle`'s starts and stops.
+    * ``lifecycle`` — `actions.lifecycle`'s starts and stops;
+    * ``own_names`` — ``{entity_id: its own name under its device}``, for
+      a `problem` sensor's words (`said_words`).
     """
     classes = classes or {}
     dropped = 0
@@ -482,7 +501,8 @@ def group(actions: list[dict], classes: dict[str, str] | None = None,
             ep.update(said_words(ep["entity_id"],
                                  classes.get(ep["entity_id"], ""),
                                  ep.get("name", ""), ep.get("first", ""),
-                                 ep.get("last", "")))
+                                 ep.get("last", ""),
+                                 (own_names or {}).get(ep["entity_id"], "")))
     return {"episodes": out, "dropped": dropped, "kinds": kinds}
 
 
