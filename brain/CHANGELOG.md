@@ -2,7 +2,7 @@
 
 All notable changes to **brAIn**, newest first. This project adheres to [Semantic Versioning](https://semver.org).
 
-## 5.5.108
+## 5.5.109
 
 ### Added
 
@@ -12,6 +12,8 @@ All notable changes to **brAIn**, newest first. This project adheres to [Semanti
 ### Security
 
 - Only BRUH Browser, with its own token, can ask brAIn to send that notification. The picture is kept in Home Assistant's media folder for a day at most.
+
+## 5.5.108
 
 ### Fixed
 
