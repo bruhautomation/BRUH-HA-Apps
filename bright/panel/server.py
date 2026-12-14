@@ -3125,6 +3125,115 @@ async def h_cal_adjust(request: web.Request) -> web.Response:
 
 
 _SPEAKER_NAMES: dict[str, str] = {}
+# Home Assistant's registries, for naming a speaker whose own name is a
+# model and an id: read at most every few minutes, the last answer kept.
+_SPEAKER_REGISTRY: dict = {"at": 0.0, "areas": [], "devices": [],
+                           "entities": []}
+_SPEAKER_REGISTRY_TTL_S = 300.0
+
+# A word that is an identifier rather than a name: a MAC or an IP address,
+# or a run of letters and digits (separators aside) that is hex of six or
+# more with two digits in it, or eight or more with three digits.
+_MAC_RE = re.compile(r"^[0-9a-f]{2}([:-][0-9a-f]{2}){3,}$", re.I)
+_IP_RE = re.compile(r"^\d{1,3}(\.\d{1,3}){3}(:\d+)?$")
+
+
+def _id_word(word: str) -> bool:
+    if _MAC_RE.match(word) or _IP_RE.match(word):
+        return True
+    bare = re.sub(r"[_:.\-]", "", word)
+    if not bare.isalnum() or not bare.isascii():
+        return False
+    digits = sum(ch.isdigit() for ch in bare)
+    hexish = all(ch in "0123456789abcdefABCDEF" for ch in bare)
+    return (len(bare) >= 6 and hexish and digits >= 2) or \
+        (len(bare) >= 8 and digits >= 3)
+
+
+def _name_words(name: str) -> list[str]:
+    return [w for w in re.split(r"[\s()\[\]{},;/]+", name or "") if w]
+
+
+def _is_technical(name: str) -> bool:
+    """True when a speaker's name carries an identifier (a serial, a MAC)."""
+    return any(_id_word(w) for w in _name_words(name))
+
+
+def _without_ids(name: str) -> str:
+    return " ".join(w for w in _name_words(name) if not _id_word(w)).strip()
+
+
+def _speaker_labels(profiles: list[dict], names: dict[str, str],
+                    areas: list, devices: list, entities: list) -> dict:
+    """entity id -> the name a person gave the speaker, or where it is.
+
+    A speaker Home Assistant names by its model and serial ("Speaker
+    RINCON_…") is named by what somebody gave it instead: the entity's or
+    the device's own name, another speaker entity on the same device (Music
+    Assistant's player for it), or the room it is in. Only a name that
+    carries an identifier is replaced; every other name is kept as given.
+    """
+    area_name = {a.get("area_id"): str(a.get("name") or "").strip()
+                 for a in areas}
+    device_by_id = {d.get("id"): d for d in devices}
+    entity_by_id = {e.get("entity_id"): e for e in entities}
+    on_device: dict = {}
+    for entity in entities:
+        eid = str(entity.get("entity_id") or "")
+        if eid.startswith("media_player.") and entity.get("device_id"):
+            on_device.setdefault(entity["device_id"], []).append(eid)
+    labels: dict[str, str] = {}
+    plain: dict[str, str] = {}
+    for profile in profiles:
+        eid = profile.get("entity_id") or ""
+        given = names.get(eid) or ""
+        if not given:
+            # No name from Home Assistant: the id after the dot, as words.
+            given = eid.split(".", 1)[-1].replace("_", " ").strip()
+            given = given[:1].upper() + given[1:]
+        if not _is_technical(given):
+            labels[eid] = given
+            continue
+        entity = entity_by_id.get(eid) or {}
+        device = device_by_id.get(entity.get("device_id")) or {}
+        candidates = [entity.get("name"), device.get("name_by_user")]
+        candidates += [names.get(other) for other in
+                       on_device.get(entity.get("device_id"), [])
+                       if other != eid]
+        chosen = next((str(c).strip() for c in candidates
+                       if c and str(c).strip() and not _is_technical(str(c))),
+                      "")
+        stripped = _without_ids(given)
+        if not chosen:
+            chosen = (area_name.get(entity.get("area_id"))
+                      or area_name.get(device.get("area_id")) or "")
+            if chosen:
+                plain[eid] = stripped
+        labels[eid] = chosen or stripped or given
+    # Two speakers in one room are told apart by what they are.
+    seen: dict[str, int] = {}
+    for label in labels.values():
+        seen[label] = seen.get(label, 0) + 1
+    for eid, model in plain.items():
+        if seen.get(labels[eid], 0) > 1 and model:
+            labels[eid] = f"{labels[eid]} ({model})"
+    return labels
+
+
+async def _speaker_registry() -> dict:
+    if time.monotonic() - _SPEAKER_REGISTRY["at"] < _SPEAKER_REGISTRY_TTL_S:
+        return _SPEAKER_REGISTRY
+    areas, devices, entities = await asyncio.gather(
+        ha_ws.command({"type": "config/area_registry/list"}, timeout=2.0),
+        ha_ws.command({"type": "config/device_registry/list"}, timeout=2.0),
+        ha_ws.command({"type": "config/entity_registry/list"}, timeout=2.0))
+    if not any("error" in r for r in (areas, devices, entities)):
+        _SPEAKER_REGISTRY.update({
+            "at": time.monotonic(),
+            "areas": areas.get("result") or [],
+            "devices": devices.get("result") or [],
+            "entities": entities.get("result") or []})
+    return _SPEAKER_REGISTRY
 
 
 async def h_cal_profiles(request: web.Request) -> web.Response:
@@ -3141,10 +3250,17 @@ async def h_cal_profiles(request: web.Request) -> web.Response:
             {s.get("entity_id"): (s.get("attributes") or {}).get("friendly_name")
              for s in states
              if (s.get("attributes") or {}).get("friendly_name")})
+    registry = _SPEAKER_REGISTRY
+    if any(_is_technical(_SPEAKER_NAMES.get(p.get("entity_id"))
+                         or str(p.get("entity_id") or ""))
+           for p in profiles):
+        registry = await _speaker_registry()
+    labels = _speaker_labels(profiles, _SPEAKER_NAMES, registry["areas"],
+                             registry["devices"], registry["entities"])
     for profile in profiles:
-        name = _SPEAKER_NAMES.get(profile.get("entity_id"))
-        if name:
-            profile["name"] = name
+        label = labels.get(profile.get("entity_id"))
+        if label:
+            profile["name"] = label
     return web.json_response({"profiles": profiles})
 
 

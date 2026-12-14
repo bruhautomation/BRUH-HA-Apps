@@ -589,20 +589,53 @@ export function nextSprayOpening(
 }
 
 /**
+ * Whole hours from now until the next forecast hour that is wet (more than
+ * 0.01″), or null when no hour ahead is. The hourly forecast starts at
+ * midnight and each hour's amount is what falls in the hour before its stamp,
+ * so an hour whose stamp is not after the current hour is already over: rain
+ * at 3 am is not "rain in ~0h" at noon. 0 means it is due within the hour.
+ * Every "how long until rain" from now reads this.
+ */
+export function hoursUntilRain(hourly: HourlyForecast[], now: Date = new Date()): number | null {
+  const hourStart = (stamp: string) => Date.parse(`${stamp.slice(0, 13)}:00:00Z`);
+  const nowHour = hourStart(localStamp(now));
+  for (const h of hourly) {
+    const ahead = Math.round((hourStart(h.time) - nowHour) / 3600000);
+    if (ahead >= 1 && h.precipitation > 0.01) return ahead - 1;
+  }
+  return null;
+}
+
+/**
+ * When the next rain is due, in words: "within the hour", "~5h" inside a day,
+ * then the day and the hour it starts ("tomorrow 3 pm", "Sat 9 am"); null when
+ * the forecast has no rain ahead.
+ */
+export function nextRainLabel(hourly: HourlyForecast[], now: Date = new Date()): string | null {
+  const n = hoursUntilRain(hourly, now);
+  if (n == null) return null;
+  if (n === 0) return 'within the hour';
+  if (n < 24) return `~${n}h`;
+  const start = new Date(Date.parse(`${localStamp(now).slice(0, 13)}:00:00Z`) + n * 3600000);
+  const stamp = start.toISOString();
+  const c = clock12(Number(stamp.slice(11, 13)));
+  return `${dayWord(stamp.slice(0, 10), now)} ${c.n} ${c.ap}`;
+}
+
+/**
  * Get current spray-ability rating.
  */
 export function getCurrentSprayRating(
   current: CurrentConditions,
-  hourly: HourlyForecast[]
+  hourly: HourlyForecast[],
+  now: Date = new Date()
 ): SprayRating {
-  let hoursUntilRain: number | null = null;
-  for (let i = 0; i < Math.min(24, hourly.length); i++) {
-    if (hourly[i].precipitation > 0.01) {
-      hoursUntilRain = i;
-      break;
-    }
-  }
-  return rateSprayWindow(current.temp, current.windSpeed, hoursUntilRain);
+  const until = hoursUntilRain(hourly, now);
+  return rateSprayWindow(
+    current.temp,
+    current.windSpeed,
+    until != null && until < 24 ? until : null
+  );
 }
 
 function weatherCodeToDescription(code: number): string {
