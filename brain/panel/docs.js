@@ -3620,6 +3620,20 @@ about entities it cannot see are left out of what \`brain_recall\` returns,
 and an exposure that cannot be checked is refused rather than answered. It
 is served by the voice worker pool, so it needs \`assist_fast_mode\` left on.
 
+A fourth, \`brain_conversations\`, reads what was said with brAIn in its chat
+and terminal (a short digest of each matching conversation). It reads only
+conversations a person had, and answers only a Home Assistant administrator.
+
+## brAIn's memory in Claude desktop and claude.ai
+
+Add Home Assistant's own **Model Context Protocol Server** integration and
+pick **brAIn measurements** as the API it serves; then add a custom connector
+in Claude with the address it shows (\`https://<your Home Assistant>/api/mcp\`)
+and sign in to Home Assistant. Ask "what does brAIn know about the garage
+heater?" (\`brain_recall\`) or "what did I talk about with brAIn this week?"
+(\`brain_conversations\`). It only reads: a desktop conversation is not filed
+into brAIn's memory.
+
 ## The events, in one place
 
 Every event brAIn fires carries the thing it is about, so an automation can
