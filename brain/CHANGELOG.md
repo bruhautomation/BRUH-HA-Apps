@@ -2,6 +2,14 @@
 
 All notable changes to **brAIn**, newest first. This project adheres to [Semantic Versioning](https://semver.org).
 
+## 5.5.94
+
+### Fixed
+
+- An automation failing every run because a step aims at something its action cannot reach (a device of another integration, or one Home Assistant no longer has) gets a specific fix: drop or turn off that step, or point it at the one stand-in brAIn found on the same device or in the same room, with how it was chosen; such a rule shows as open rather than held (1832).
+- When the household says a finding is wrong because of where a sensor sits or that a room is not heated, brAIn keeps that as a fact about the room even when the finding was a look or covered several rooms, and the heat-loss and humidity checks read it; the frost warning still warns, as it should for such a space (1833).
+- A finding that carries its own measurements (a fridge's temperature against its usual) is no longer set aside for want of a measurement because other findings of its kind were marked wrong (1836).
+
 ## 5.5.93
 
 ### Fixed
