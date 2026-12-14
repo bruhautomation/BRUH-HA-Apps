@@ -2,6 +2,14 @@
 
 All notable changes to **brAIn**, newest first. This project adheres to [Semantic Versioning](https://semver.org).
 
+## 5.5.82
+
+### Fixed
+
+- Morph's section rail runs from just under brAIn's header to just above the bottom bar, instead of leaving about a third of a phone's height empty for bars Morph no longer has, and it follows the header's slide smoothly rather than snapping while the page scrolls (1849, 1850).
+- Scrubbing the rail holds still under the finger: the notches and floor names stay put, brAIn's header neither hides nor returns during the scrub, the page moves once for each notch crossed, and each section gives a firm click, twice on a new floor (1847).
+- The brAIn button from a Lovelace dashboard no longer shows over brAIn's own page; its sheet follows Home Assistant's light or dark theme, and on a phone the text box and Send stay above the keyboard (1848).
+
 ## 5.5.81
 
 ### Removed
