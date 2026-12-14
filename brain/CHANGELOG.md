@@ -2,6 +2,16 @@
 
 All notable changes to **brAIn**, newest first. This project adheres to [Semantic Versioning](https://semver.org).
 
+## 5.5.83
+
+### Added
+
+- brAIn can make up a BRUH Twinkly look from a description: it lays the effect out as layers, shows it on the tree at once without saving anything, corrects it from the add-on's own answer when a setting is out of range, and saves it when the person keeps it. An older BRUH Twinkly answers with a plain request to update it (1846).
+
+### Fixed
+
+- The voice-assistant exposure check no longer lists a plug's or switch's status light, a snapshot scene made while a scene was running, or a script that needs details filled in as missing from Alexa, Google or HomeKit; these are listed as left out on purpose. A new list names exposed things that probably should not be, each with its reason: protected, unavailable, or a switch an automation or script drives (1851).
+
 ## 5.5.82
 
 ### Fixed
