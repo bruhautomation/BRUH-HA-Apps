@@ -43,6 +43,8 @@ every check against a hand-built house without the add-on runtime.
 """
 from __future__ import annotations
 
+import textclip
+
 # ``snapshot`` is imported here too, so ``checks.snapshot.collect`` resolves
 # off the package the way server.py calls it; its aiohttp import is lazy,
 # inside the collector, so this costs the test suite nothing.
@@ -206,15 +208,19 @@ def _watched_only(house: House, cid: str, found: list) -> list:
 CITE_CHARS = 160
 
 
-def _cite_owner(house: House, found: list) -> list:
+def _cite_owner(house: House, found: list, cid: str = "") -> list:
     """The rows of one check, each about a thing the owner already
     explained (#1675: "it sits inside a cabinet", said with a Wrong on
     another report about it) saying so in their detail: what they told
     brAIn, quoted, so the card is read beside it rather than as if nothing
     had been said. Read off structure (`House.owner_explained`: a rule or a
-    Wrong's reason stored against the entity or its device; else the
-    newest correction about the entity, `snap["owner_said"]`), never over a
-    report's own words echoed back, and never twice."""
+    Wrong's reason stored against the entity, or against another entity
+    of its device under this same check ``cid``; else the newest correction
+    about the entity, `snap["owner_said"]`), never over a report's own words
+    echoed back, and never twice. An answer about a sibling under another
+    check is not about this row (#1834: a phone's health sensors answered
+    on a report about its notifications), and a quote is whole or not given
+    (`textclip.whole_sentences`, #1852)."""
     try:
         import corrections  # noqa: PLC0415 — lazy: it imports the stores
         echo = corrections.is_report_echo
@@ -234,13 +240,16 @@ def _cite_owner(house: House, found: list) -> list:
             lead = ("You said this sensor may be broken"
                     if kept["kind"] == "broken"
                     else "You said this is no longer in use")
-            cite = f"{lead}: “{words[:CITE_CHARS]}”" if words else lead + "."
+            words = textclip.whole_sentences(words, CITE_CHARS)
+            cite = f"{lead}: “{words}”" if words else lead + "."
             detail = str(row.get("detail") or "")
             out.append(row if cite in detail else {
                 **row, "detail": (detail.rstrip() + " " if detail else "")
                 + cite})
             continue
         said = house.owner_explained(eid) if "." in eid else None
+        if said and said.get("via") != eid and said.get("check") != cid:
+            said = None
         text = " ".join(str((said or {}).get("text") or "").split())
         if not text or text.startswith("you said this is not"):
             # Or the newest correction they gave about it on any card (a
@@ -251,8 +260,10 @@ def _cite_owner(house: House, found: list) -> list:
                 or text in detail):
             out.append(row)
             continue
-        if len(text) > CITE_CHARS:
-            text = text[:CITE_CHARS].rsplit(" ", 1)[0] + "…"
+        text = textclip.whole_sentences(text, CITE_CHARS)
+        if not text:
+            out.append(row)
+            continue
         out.append({**row, "detail": (detail.rstrip() + " " if detail else "")
                     + f"You told brAIn: “{text}”"})
     return out
@@ -405,7 +416,7 @@ def run_all(snap: dict, now: float | None = None,
             errors[cid] = f"{type(exc).__name__}: {exc}"[:200]
             continue
         found = _own_evidence(house, cid, _cite_owner(
-            house, _watched_only(house, cid, found)), now)
+            house, _watched_only(house, cid, found), cid), now)
         ran.append(cid)
         per_check[cid] = len(found)
         into = hidden if is_shadow(cid) else out
