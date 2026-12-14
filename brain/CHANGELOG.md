@@ -2,6 +2,12 @@
 
 All notable changes to **brAIn**, newest first. This project adheres to [Semantic Versioning](https://semver.org).
 
+## 5.5.104
+
+### Fixed
+
+- When you have passed over most of brAIn's own reports, brAIn now raises one about a light, a speaker, an update or a power reading only when a measurement backs it, and every other report is raised as before. The scorecard fault now counts only the reports raised since then, so it stops coming back once those are wanted (#577).
+
 ## 5.5.103
 
 ### Fixed
