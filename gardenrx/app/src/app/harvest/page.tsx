@@ -107,7 +107,6 @@ export default async function HarvestPage() {
     const stages = cropStages(cropId, varieties, effectiveStages, groupStage(group));
     return !needsCoverageNow(stages.map((stage) => ({ stage })));
   };
-  const isResting = (cropId: number) => !pickedRecently.has(cropId) && restingByStage(cropId);
   const fmtShort = (d: Date | null) =>
     d ? d.toLocaleDateString('en-US', { month: 'short', day: 'numeric' }) : '';
   const inWindowNow = (m: number, r: { startMonth: number; endMonth: number }) =>
@@ -159,9 +158,13 @@ export default async function HarvestPage() {
       continue;
     }
     // A resting crop is neither ready nor developing: it is off season, and is
-    // counted once in the line under the cards instead.
-    if (isResting(crop.id)) {
-      if (w.hasWindow) offSeason++;
+    // counted once in the line under the cards instead. Off season is the
+    // Crops screen's own rule (every variety dormant or past harvest), whether
+    // or not the crop has a known harvest window, so the two screens count the
+    // same crops; the one exception is a crop still being picked, which stays
+    // in its card while it has a window to be shown in.
+    if (restingByStage(crop.id) && !(pickedRecently.has(crop.id) && w.hasWindow)) {
+      offSeason++;
       continue;
     }
     if (w.ready) ready.push({ id: crop.id, name: crop.name, group, note: w.phrase ?? 'In season' });
