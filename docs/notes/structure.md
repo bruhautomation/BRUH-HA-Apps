@@ -122,6 +122,7 @@ BRUH-HA-Apps/
 │   │   ├── chat_session.py      # …and the endings a discussion can offer as buttons
 │   │   ├── todo_store.py        # Work you accepted — a list that outlives the card
 │   │   ├── undo_store.py        # Short-lived, in-memory: what the toast's Undo reverses
+│   │   ├── notes_store.py       # brAIn's notes (the weekly report and others), read in Insights › Notes
 │   │   └── *_store.py           # settings, findings, knowledge, prompts, usage
 │   ├── ha-mcp-server/           # MCP server for HA API access
 │   │   └── ha_mcp_server.py     # Python MCP server (stdio-based)
