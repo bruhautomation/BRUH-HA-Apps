@@ -2,6 +2,14 @@
 
 All notable changes to **brAIn**, newest first. This project adheres to [Semantic Versioning](https://semver.org).
 
+## 5.5.96
+
+### Fixed
+
+- Saying a device is no longer used now also finds the scripts that mention it, not only automations, and the card offers to take it out of both, still through Fix it and the usual approval (1841).
+- A finding about a single sensor offers "Sensor is broken"; choosing it sets that sensor aside for the climate, unusual-reading, implausible and frozen checks, with Watch again in Memory; freeze, leak and safety findings are never set aside this way (1861).
+- Answering that something is already on your to-do list puts it on the To Do list instead of only snoozing it, and a battery on the list comes back as a finding only once it falls to 10% or lower; the panel's Wrong box now understands this the way the Repairs box already did (1864).
+
 ## 5.5.95
 
 ### Removed

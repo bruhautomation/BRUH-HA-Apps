@@ -18683,6 +18683,10 @@ async def run_checks(reason: str = "schedule") -> dict:
             # hidden by this on its own: a row only leaves `triaging` for
             # `held` when a run says so about that row, and every other
             # ending is `open`.
+            # A To Do item whose reading fell past its trigger stops holding
+            # its entity's reports before this pass files them (#1864).
+            if (snapshot.get("available") or {}).get("states"):
+                todo_store.wake_worse(snapshot.get("states") or {}, started)
             created = findings_store.add_many(triage.gate(result["findings"]))
             refreshed = findings_store.refresh_details(result["findings"])
             # A "for now" snooze whose thing reports again is over early
@@ -24334,6 +24338,41 @@ async def _json_body(request: web.Request) -> dict:
     return body if isinstance(body, dict) else {}
 
 
+# The producers whose row a Wrong's reason may turn into a To Do item: a
+# report about the house. A question brAIn asked, an offer, a clean-up card
+# and Morph's own suggestions are answered by their own endings.
+_NOT_TODO_SOURCES = frozenset({corrections.SOURCE, corrections.CLEANUP_SOURCE,
+                               findings_store.MORPH_SOURCE})
+
+
+async def _wrong_as_todo(finding: dict, note: str, body: dict) -> dict | None:
+    """A Wrong whose reason the interpreter reads as To Do: the item made
+    through `_move_finding_to_todo` and its payload, said as such; None
+    leaves the Wrong to `_end_finding`. Never over a press that chose its
+    own reach (Stop raising, Stop watching, the mute, a fixed reason) or a
+    row that is not a report about the house."""
+    if (body.get("mute") is True or _chosen_rules(finding)
+            or str(finding.get("kind") or "problem") != "problem"
+            or str(finding.get("source") or "") in _NOT_TODO_SOURCES
+            or corrections.is_offer(finding) or finding.get("asked") is True
+            or note in answers_mod.REASON_CHIPS):
+        return None
+    routes = await _interpret(note, "repairs", case=finding)
+    if not any(r.get("kind") == "case_ending" and r.get("ending") == "todo"
+               for r in routes or ()):
+        return None
+    try:
+        payload = await _move_finding_to_todo(finding, note)
+    except web.HTTPException:
+        return None   # a full list: the Wrong it was pressed as
+    payload["said"] = ("Added to your To Do list — brAIn holds this report "
+                       "there and raises it again only if it gets clearly "
+                       "worse" if _todo_worse(finding) else
+                       "Added to your To Do list — brAIn holds this report "
+                       "there while the item is open")
+    return payload
+
+
 async def h_finding_verb(request: web.Request) -> web.Response:
     verb = request.match_info["verb"]
     spec = FINDING_VERBS.get(verb)
@@ -24350,6 +24389,16 @@ async def h_finding_verb(request: web.Request) -> web.Response:
 
         return web.json_response(await asyncio.to_thread(move))
 
+    if verb in ("wrong", "ignore") and note:
+        # "It's already on my to-do list", "I'll do it later": a reason
+        # whose ending is To Do, read by the interpreter as the Repairs
+        # box's reason under "Not a problem" is (#1864). The item it makes
+        # holds this report until the reading gets clearly worse; with no
+        # reading (no credential, the day's cap, a failed run) the Wrong is
+        # what it always was.
+        moved = await _wrong_as_todo(finding, note, body or {})
+        if moved is not None:
+            return web.json_response(moved)
     payload, fact = await _end_finding(finding, spec, note)
     # Both endings delete the row, which is the point of them and also the
     # reason this exists: they sit next to each other and mean opposite
@@ -25100,10 +25149,12 @@ def _record_exception(finding: dict, note: str) -> list[str]:
             continue
         if row:
             ids.append(row["id"])
-    if (rule == "resident" and finding.get("entity_id")
+    if (finding.get("entity_id")
+            and answers_mod.BROKEN_CHIP in answers_mod.reason_chips(finding)
             and " ".join(str(note or "").split()) == answers_mod.BROKEN_CHIP):
         # The fixed reason "Sensor is broken" (`answers.REASON_CHIPS`): a
-        # choice the card offered, so its answer is typed (#1656).
+        # choice the card offered — a Resident case's, or a house check's
+        # about one sensor (#1861) — so its answer is typed (#1656).
         got = _record_device_state(finding, "broken", note)
         if got.get("ok"):
             ids.append(got["id"])
@@ -25530,6 +25581,25 @@ async def h_finding_todo(request: web.Request) -> web.Response:
     return web.json_response(await _move_finding_to_todo(finding, note, fix))
 
 
+def _todo_worse(finding: dict) -> dict | None:
+    """The reading that ends the hold a To Do item keeps on its entity's
+    reports (#1864), or None: a battery's level falling to the check's own
+    "clearly worse" line (`_WORSE_BELOW`), read off the producer (the
+    battery check) or the entity's class (a battery reading any producer
+    reported). Until then every report about it is the chore said again,
+    so it does not come back at a slightly lower reading; below it, it is
+    a card again (`todo_store.wake_worse`)."""
+    eid = str(finding.get("entity_id") or "")
+    if "." not in eid:
+        return None
+    source = str(finding.get("source") or "")
+    below = _WORSE_BELOW.get(source)
+    if below is None and str((_NAMES.get(eid) or {}).get("class") or "") \
+            == "battery":
+        below = _WORSE_BELOW["check:dev.battery_low"]
+    return {"entity": eid, "below": below} if below is not None else None
+
+
 async def _move_finding_to_todo(finding: dict, note: str = "",
                                 fix: str = "") -> dict:
     """Accept a finding as work, wherever the press came from.
@@ -25575,7 +25645,8 @@ async def _move_finding_to_todo(finding: dict, note: str = "",
             valid_until=findings_store.clean_valid_until(
                 finding.get("valid_until")),
             device=str((_NAMES.get(finding.get("entity_id") or "") or {})
-                       .get("device") or ""))
+                       .get("device") or ""),
+            worse=_todo_worse(finding))
 
     item = await asyncio.to_thread(place)
     if item is None:
@@ -27989,7 +28060,8 @@ async def _scope_correction(finding: dict, note: str,
                 "plan": None, "ids": [], "offer": offer,
                 "sentence": "Got it — brAIn will stop flagging this "
                             "one. It has put a question on your list "
-                            "with the automations that mention it, and "
+                            "with the automations and scripts that "
+                            "mention it, and "
                             "will only treat it as unused if you say "
                             "yes."}
     if overnight:
@@ -28080,8 +28152,10 @@ async def _scope_correction(finding: dict, note: str,
     state_said = ""
     cleanup = None
     if state:
+        # On the thing the answer was about (#1861): the row's entity, else
+        # the one its evidence names, the subject the placement takes too.
         got = await asyncio.to_thread(_record_device_state, finding, state,
-                                      note)
+                                      note, subject)
         if got.get("ok"):
             applied["ids"].append(got["id"])
             state_said = (f"now treats {got['name']} as no longer in use, "
@@ -28093,7 +28167,7 @@ async def _scope_correction(finding: dict, note: str,
                 cleanup, mentions = await _cleanup_question(
                     finding, note, False)
                 if cleanup is None and mentions == []:
-                    state_said += "; no automation mentions it"
+                    state_said += "; no automation or script mentions it"
             elif state == "retired":
                 cleanup = cleanup_result["offer"]
     offer = None
@@ -28116,14 +28190,15 @@ async def _scope_correction(finding: dict, note: str,
     if cleanup:
         offer = offer or cleanup
         sentence = (sentence.rstrip(".") + ". It has put a question on your "
-                    "list with the automations that mention it.")
+                    "list with the automations and scripts that mention it.")
     elif cleanup_result is not None:
         # The clean-up question was asked before the second look read the
         # words; it is the answer's question either way, and Yes on it is
         # what treats the device as unused.
         offer = offer or cleanup_result["offer"]
         sentence = (sentence.rstrip(".") + ". It has put a question on your "
-                    "list with the automations that mention it: Yes treats "
+                    "list with the automations and scripts that mention it: "
+                    "Yes treats "
                     "it as no longer in use.")
     log.info("correction on %s: %s%s%s", log_safe(eid or report[:40]),
              the_plan["scope"],
@@ -28136,8 +28211,9 @@ async def _scope_correction(finding: dict, note: str,
 async def _cleanup_question(finding: dict, note: str,
                             asked: bool) -> tuple[dict | None, list | None]:
     """The clean-up question for a device said to be out of use (#1264,
-    #1315, #1666): ``(the filed question or None, the automations that
-    mention the device, or None when they could not be read)``. Filed when
+    #1315, #1666, #1841): ``(the filed question or None, the automations
+    and scripts that mention the device, or None when they could not be
+    read)``. Filed when
     the reason asked for it (``asked``) or something mentions the device;
     Yes alone writes, and a Yes that lists automations files the card that
     takes the device out of them (`corrections.cleanup_edit_row`) — planned
@@ -28149,22 +28225,27 @@ async def _cleanup_question(finding: dict, note: str,
     mentions = None
     try:
         from checks import snapshot as _snapshot  # noqa: PLC0415
-        configs = (await asyncio.to_thread(
-            _snapshot.load_configs)).get("automations") or []
+        loaded = await asyncio.to_thread(_snapshot.load_configs)
+        ids = [*_finding_subjects(finding), *family]
         mentions = corrections.automations_referencing(
-            configs, [*_finding_subjects(finding), *family], [device])
+            loaded.get("automations") or [], ids, [device])
+        # And the scripts: a device set aside is as much in a script's
+        # steps as in an automation's (#1841).
+        scripts = corrections.scripts_referencing(
+            loaded.get("scripts") or {}, ids, [device])
         row = await asyncio.to_thread(
             corrections.cleanup_offer_row, finding, note,
             entity_name=str((_NAMES.get(eid) or {}).get("name") or ""),
-            automations=mentions,
+            automations=mentions, scripts=scripts,
             finding_key=findings_store.normalize(finding.get("text") or ""),
             about=str(finding.get("claim") or finding.get("text") or ""),
             device_classes=classes,
             protected=automation_writer.protected_patterns(),
             rule="" if source.startswith("check:") else source,
-        ) if (asked or mentions) else None
+        ) if (asked or mentions or scripts) else None
         offer = (await asyncio.to_thread(findings_store.add_case, row)
                  if row else None)
+        mentions = [*mentions, *scripts]
     except Exception as exc:  # noqa: BLE001 — an ending must not fail
         log.debug("could not ask about cleaning up: %s", exc)
         offer = None
