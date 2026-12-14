@@ -202,13 +202,13 @@ def normalize(look: dict) -> dict:
         value = look.get(key, out[key])
         try:
             value = int(round(float(value)))
-        except (TypeError, ValueError) as err:
+        except (TypeError, ValueError, OverflowError) as err:
             raise ValueError(f"{key} is a number from {low} to {high}.") from err
         out[key] = max(low, min(high, value))
     out["accent"] = rgb_to_hex(hex_to_rgb(look.get("accent") or out["accent"]))
     try:
         out["seed"] = int(look.get("seed", out["seed"])) % 1_000_000
-    except (TypeError, ValueError):
+    except (TypeError, ValueError, OverflowError):
         out["seed"] = DEFAULT_LOOK["seed"]
     return out
 
@@ -222,13 +222,14 @@ def _normalize_composed(look: dict, out: dict) -> dict:
     value = look.get("brightness", out["brightness"])
     try:
         out["brightness"] = max(5, min(100, int(round(float(value)))))
-    except (TypeError, ValueError) as err:
+    except (TypeError, ValueError, OverflowError) as err:
         raise ValueError("brightness is a number from 5 to 100.") from err
     try:
         out["seed"] = int(look.get("seed", out["seed"])) % 1_000_000
-    except (TypeError, ValueError):
-        out["seed"] = DEFAULT_LOOK["seed"]
+    except (TypeError, ValueError, OverflowError) as err:
+        raise ValueError("seed is a whole number, such as 7.") from err
     out.update(described)
+    compose.check_measured(out)
     return out
 
 
@@ -366,17 +367,18 @@ def plan(look: dict, budget: int | None = None) -> Plan:
     if style == compose.STYLE:
         if not compose.moves(look):
             return Plan(1, 1)
-        info = {"fps": compose.fps(look)}
+        # Never shortened to fit (that would speed it up past what was
+        # checked): fewer frames a second instead, as few as one.
         want = float(look["loop"])
+        fps = max(1, min(compose.fps(look), int(budget // want)))
+        return Plan(fps, max(2, int(round(fps * want))))
     else:
         info = STYLES[style]
     if style == "steady":
         return Plan(1, 1)
     p = period_seconds(look["speed"])
     n_colors = len(look["colors"])
-    if style == compose.STYLE:
-        pass
-    elif style == "drift":
+    if style == "drift":
         cycle = p * max(2, n_colors)
         want = cycle * max(1, round(20.0 / cycle)) if cycle < 20 else cycle
     elif style == "glow":

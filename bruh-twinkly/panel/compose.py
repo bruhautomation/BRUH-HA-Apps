@@ -16,11 +16,21 @@ Everything stays a seamless loop. Time is the loop's phase (0..1); a motion
 is a whole number of `cycles` per loop, a sparkle sits on a circle of time,
 and a flowing pattern is a sum of waves whose every term repeats a whole
 number of times. So the last frame flows into the first, however the
-layers are stacked, and however the frame budget shortens the loop.
+layers are stacked. A described loop is never shortened to fit a tree's
+memory (that would speed it up); its frame rate is lowered instead.
 
 And calm unless asked: the defaults are one slow cycle in a twenty-second
-loop, and no bulb may change faster than about twice a second
-(`MAX_HZ`), which keeps every description out of flashing territory.
+loop, and no bulb may turn from brightening to dimming (or back) more than
+twice a second (`MAX_REVERSALS_PER_S`: one whole swing a second, far below
+the three flashes a second where flashing light becomes a hazard). It is
+held twice. `_reversals` bounds each layer from its settings: the fastest
+part of its waveform, counted the way it is drawn (every colour of a moving
+palette, twinkle's quicker bulbs, flicker's quickest part), so a refusal
+names the layer and the setting to lower; and the layers' sum is held to
+the same cap. Then `_measured` draws the whole look on a test tree and
+counts the reversals on the frames, so whatever the bound misses (two
+layers multiplied, a palette that goes dark and light again) is still
+refused before it reaches a tree.
 """
 from __future__ import annotations
 
@@ -33,7 +43,13 @@ MAX_LAYERS = 6
 MAX_COLORS = 8
 LOOP_DEFAULT = 20
 LOOP_MIN, LOOP_MAX = 4, 60
-MAX_HZ = 2.0  # how often any one bulb may go round its change, at most
+# A bulb may turn from brightening to dimming, or back, at most this often.
+MAX_REVERSALS_PER_S = 2.0
+# A change smaller than this (of 0..1 light, as seen) is not counted.
+REVERSAL_DELTA = 0.02
+# Flicker's parts run at 1x, 2x and 3x its cycles, each bulb up to this much quicker.
+FLICKER_PARTS = ((0.55, 1.0), (0.3, 2.0), (0.15, 3.0))
+FLICKER_JITTER = 0.15
 
 AXES = ("height", "angle", "spiral", "radius", "index", "none")
 BLENDS = ("normal", "add", "screen", "multiply", "lighten")
@@ -90,7 +106,7 @@ LAYER_TYPES: dict[str, dict] = {
     "sparkle": {
         **_PAINT,
         "density": ("int", 0, 100, 30),      # how many glints
-        "fade": ("int", 2, 100, 20),         # how long each glint lasts, tenths of a second
+        "fade": ("int", 10, 100, 20),        # how long each glint lasts, tenths of a second
     },
     "pulse": {
         **_MODIFY,
@@ -102,7 +118,7 @@ LAYER_TYPES: dict[str, dict] = {
     "flicker": {
         **_MODIFY,
         "depth": ("int", 0, 100, 30),
-        "cycles": ("int", 1, 60, 8),         # the slowest flicker's count per loop
+        "cycles": ("int", 1, 20, 4),         # the slowest part's count per loop
     },
 }
 
@@ -130,7 +146,7 @@ def _int(value, low: int, high: int, field: str) -> int:
         raise ValueError(f"{field} is a number from {low} to {high}.")
     try:
         number = float(value)
-    except ValueError as err:
+    except (ValueError, OverflowError) as err:
         raise ValueError(f"{field} is a number from {low} to {high}.") from err
     if not math.isfinite(number):
         raise ValueError(f"{field} is a number from {low} to {high}.")
@@ -210,39 +226,63 @@ def normalize(look: dict) -> dict:
     if not any(layer["type"] not in ("pulse", "flicker") for layer in out):
         raise ValueError("layers needs at least one layer with colours; pulse and flicker "
                          "only change the brightness of what is under them.")
+    total = 0.0
     for i, layer in enumerate(out):
-        hz = _rate(layer) / loop
-        if hz > MAX_HZ:
-            raise ValueError(
-                f"layers[{i}] changes each bulb about {hz:.1f} times a second; the most is "
-                f"{MAX_HZ:g}. Lower its cycles{_rate_hint(layer)} or lengthen loop.")
+        rate = _reversals(layer) / loop
+        total += rate
+        if rate > MAX_REVERSALS_PER_S:
+            raise ValueError(_too_fast(f"layers[{i}]", rate, f"its {_rate_hint(layer)}"))
+    if total > MAX_REVERSALS_PER_S:
+        raise ValueError(_too_fast("These layers together", total, "a layer's cycles"))
     return {"layers": out, "loop": loop}
 
 
-def _rate(layer: dict) -> float:
-    """How many times per loop one bulb goes round its change, at most."""
+def _too_fast(who: str, rate: float, what: str) -> str:
+    return (f"{who} would make a bulb brighten and dim about {rate / 2:.1f} times a second; "
+            f"the most is {MAX_REVERSALS_PER_S / 2:g}, to stay calm and never flash. "
+            f"Lower {what}, or lengthen loop.")
+
+
+def _reversals(layer: dict) -> float:
+    """At most how often, per loop, one bulb turns from brightening to dimming
+    or back because of this layer. From how each layer is drawn (`_layer`):
+    a waveform whose quickest part repeats D times a loop turns at most 2·D
+    times, and every colour of a moving palette can be a turn of its own."""
     kind = layer["type"]
     cycles = abs(layer.get("cycles", 0))
-    if kind in ("gradient", "wave"):
-        return cycles * layer["repeat"] * (abs(layer["turns"]) if layer["axis"] == "spiral" else 1)
+    k = len(layer.get("colors", [])) or 1
+    if kind == "gradient":
+        return float(cycles * k) if k > 1 else 0.0
+    if kind == "wave":
+        return float(2 * cycles * (2 if k > 1 else 1))
     if kind == "noise":
-        return layer["flow"] + cycles * layer["scale"]
-    if kind == "pulse":
-        return cycles
-    if kind == "flicker":
-        return cycles / 3.0  # the quick parts are small; it is the base rate that reads
+        # A sum of waves, each repeating at most flow + scale·cycles times a
+        # loop, read through a palette of k colours and a coverage edge.
+        return float(2 * (layer["flow"] + layer["scale"] * cycles) * (k + 1))
     if kind == "twinkle":
-        return cycles
+        return float(2 * (cycles + 1))  # some bulbs run one cycle quicker
+    if kind == "pulse":
+        return float(2 * cycles)
+    if kind == "flicker":
+        return float(2 * flicker_top(layer["cycles"]))
+    # solid; sparkle: each bulb's glints are spaced far apart (see `_layer`)
+    # and a glint lasts at least a second, so one rise and one fall a second.
     return 0.0
+
+
+def flicker_top(cycles: int) -> int:
+    """The quickest part of a flicker, in repeats per loop, on any bulb."""
+    top = FLICKER_PARTS[-1][1]
+    return int(round(cycles * top * (1 + FLICKER_JITTER)))
 
 
 def _rate_hint(layer: dict) -> str:
     kind = layer["type"]
-    if kind in ("gradient", "wave"):
-        return ", repeat" + (" or turns" if layer["axis"] == "spiral" else "")
     if kind == "noise":
-        return ", flow or scale"
-    return ""
+        return "flow, scale or cycles"
+    if kind == "sparkle":
+        return "density"
+    return "cycles"
 
 
 def colors_of(layers: list[dict]) -> list[str]:
@@ -431,11 +471,21 @@ def _layer(layer: dict, shape, t: np.ndarray, seconds: float, rng) -> tuple[np.n
         pal = _rgb(layer["colors"])
         fade = layer["fade"] / 10.0
         rate = 0.004 + 0.06 * layer["density"] / 100.0          # glints per bulb per second
-        count = max(1, min(6000, int(round(rate * n * seconds))))
+        # Each bulb glints at most once per round of every bulb, in one
+        # shuffled order kept for the whole loop: a bulb's glints are then a
+        # whole round apart (over fifteen seconds at the most glints), across
+        # the seam too, so they never bunch into a flash.
+        per_bulb = rate * seconds
+        order = rng.permutation(n)
+        if per_bulb >= 1:
+            rounds = max(1, min(int(round(per_bulb)), 6000 // n))
+            bulbs = np.tile(order, rounds)
+        else:
+            bulbs = order[:max(1, int(round(per_bulb * n)))]
+        count = len(bulbs)
         attack = min(0.6, fade * 0.3)
         decay = max(0.1, fade - attack)
         times = (np.arange(count) + rng.random(count)) / count * seconds
-        bulbs = rng.integers(0, n, count)
         hue = rng.integers(0, len(pal), count)
         clock = t * seconds
         alpha = np.zeros((F, n))
@@ -459,8 +509,9 @@ def _layer(layer: dict, shape, t: np.ndarray, seconds: float, rng) -> tuple[np.n
 
     if kind == "flicker":
         flick = np.zeros((F, n))
-        for weight, mult in ((0.55, 1.0), (0.3, 3.0), (0.15, 7.0)):
-            cycles = np.maximum(1, np.round(layer["cycles"] * mult * (0.75 + 0.5 * rng.random(n))))
+        for weight, mult in FLICKER_PARTS:
+            jitter = 1.0 + FLICKER_JITTER * rng.random(n)
+            cycles = np.maximum(1, np.round(layer["cycles"] * mult * jitter))
             phase = rng.random(n)
             flick += weight * np.sin(2 * math.pi * (cycles[None, :] * tt + phase[None, :]))
         depth = layer["depth"] / 100.0
@@ -500,3 +551,64 @@ def render(look: dict, shape, frames: int, seconds: float, seed: int) -> np.ndar
             out = out * (1.0 - a) + col * a
         out = np.clip(out, 0.0, 1.0)
     return out
+
+
+# -- the measured check -------------------------------------------------------
+
+PROBE_LEDS = 64
+PROBE_FPS = 15  # the most frames a second a described look is ever drawn at
+_MEASURED: dict[str, float] = {}
+
+
+def reversals_per_window(lum: np.ndarray, window: int) -> int:
+    """The most times any bulb turns (brightening to dimming or back, by more
+    than `REVERSAL_DELTA`) within `window` frames, the loop read round its seam.
+    `lum` is (frames, bulbs) of light as seen, 0..1."""
+    frames, n = lum.shape
+    seq = np.concatenate([lum, lum, lum[:window]], axis=0)
+    ext = seq[0].copy()
+    direction = np.zeros(n, dtype=int)  # 1 rising, -1 falling, 0 not yet known
+    turns = np.zeros((len(seq), n), dtype=bool)
+    for i in range(1, len(seq)):
+        v = seq[i]
+        up = direction >= 0
+        down = direction <= 0
+        ext = np.where(up & (v > ext), v, np.where(down & (v < ext), v, ext))
+        start_up = (direction == 0) & (v - seq[0] > REVERSAL_DELTA)
+        start_down = (direction == 0) & (seq[0] - v > REVERSAL_DELTA)
+        direction = np.where(start_up, 1, np.where(start_down, -1, direction))
+        fell = (direction == 1) & (ext - v > REVERSAL_DELTA)
+        rose = (direction == -1) & (v - ext > REVERSAL_DELTA)
+        turned = fell | rose
+        turns[i] = turned
+        direction = np.where(fell, -1, np.where(rose, 1, direction))
+        ext = np.where(turned, v, ext)
+    counts = np.cumsum(turns, axis=0)
+    # Windows that start in the second pass, so the first turn is settled.
+    starts = np.arange(frames, 2 * frames)
+    inside = counts[starts + window - 1] - counts[starts - 1]
+    return int(inside.max()) if inside.size else 0
+
+
+def check_measured(look: dict) -> None:
+    """Draw the look on a test tree and refuse it if any bulb turns more than
+    `MAX_REVERSALS_PER_S` times in any one second. Remembered per look."""
+    if not moves(look):
+        return
+    import json
+
+    key = json.dumps([look["layers"], look["loop"], look["seed"]], sort_keys=True)
+    turns = _MEASURED.get(key)
+    if turns is None:
+        import effects  # here, not at the top: effects imports this module
+
+        shape = effects.Shape(PROBE_LEDS)
+        frames = int(PROBE_FPS * look["loop"])
+        out = render(look, shape, frames, float(look["loop"]), look["seed"])
+        lum = 0.2126 * out[..., 0] + 0.7152 * out[..., 1] + 0.0722 * out[..., 2]
+        turns = float(reversals_per_window(lum, PROBE_FPS))
+        if len(_MEASURED) > 256:
+            _MEASURED.clear()
+        _MEASURED[key] = turns
+    if turns > MAX_REVERSALS_PER_S:
+        raise ValueError(_too_fast("These layers together", turns, "a layer's cycles or flow"))
