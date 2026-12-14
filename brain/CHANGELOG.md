@@ -2,6 +2,15 @@
 
 All notable changes to **brAIn**, newest first. This project adheres to [Semantic Versioning](https://semver.org).
 
+## 5.5.93
+
+### Fixed
+
+- A finding about a card or automation that names something missing gives each possible replacement one plain name, says what brAIn checked for and against the match (its room, when it was added, whether it reports now), lists each card once, and offers Yes, use it or No, remove instead of asking the household to say whether (1838).
+- When a lock's own door sensor and a contact sensor on the same door disagree, the finding calls them the same two names throughout, says which reading brAIn goes by, and offers to ignore the lock's door sensor before suggesting its app (1844).
+- A finding's title, detail and step each say a different thing: the detail adds what the title leaves out and the step says only what to do; a sentence that only repeats an earlier one is dropped from new findings (1845).
+- A dashboard finding names each dashboard by its title, says each card's place once with every dashboard it is on, and does not repeat it in the step (1855).
+
 ## 5.5.92
 
 ### Fixed
