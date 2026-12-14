@@ -134,8 +134,16 @@ def in_house_unit(value, unit, *, delta: bool = False):
     """``(value, unit)`` in the house's temperature unit. Anything that is
     not a temperature, or a house whose unit is not known, comes back as
     it was; so does a value that is not a number."""
+    return in_unit(value, unit, house_unit() if temperature_unit(unit) else "",
+                   delta=delta)
+
+
+def in_unit(value, unit, want, *, delta: bool = False):
+    """``(value, unit)`` as a temperature in ``want`` ('°C' / '°F', however
+    spelled). Not a temperature, an unknown ``want``, the same unit, or not
+    a number: as it was."""
     have = temperature_unit(unit)
-    want = house_unit() if have else ""
+    want = temperature_unit(want) if have else ""
     if not have or not want or have == want:
         return value, unit
     try:
@@ -149,6 +157,28 @@ def in_house_unit(value, unit, *, delta: bool = False):
     else:
         x = x / 1.8 if delta else (x - 32.0) / 1.8
     return x, want
+
+
+def reading(value, unit, *, house: bool = True) -> str:
+    """A sensor's reading as a model is handed it (#1901): the number as
+    the sensor reported it, its own unit beside it, and — for a
+    temperature in a unit other than the house's — the house's figure in
+    brackets, so a °F probe is never read as °C (``house=False`` leaves
+    that out). A value that is not a number is its own text."""
+    text = (f"{value:g}" if isinstance(value, float)
+            else str(value if value is not None else "").strip())
+    try:
+        float(text)
+    except ValueError:
+        return text
+    own = str(unit or "").strip()
+    if not own:
+        return text
+    out = text + unit_text(own)
+    there, said = in_house_unit(text, own) if house else (text, own)
+    if said != own:
+        out += f" ({temperature(there, said)})"
+    return out
 
 
 def temperature(value, unit, *, delta: bool = False, whole: bool = False,
