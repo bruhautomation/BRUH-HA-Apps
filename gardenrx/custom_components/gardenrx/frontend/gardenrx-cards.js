@@ -105,9 +105,8 @@ const css = (morph) => `
   .list { display: grid; gap: 8px; }
   .row { display: flex; align-items: center; gap: 10px; justify-content: space-between; min-height: 32px; }
   .row .grow { flex: 1; min-width: 0; }
-  /* A name wraps between words; only a single word too long for the whole
-     line is broken inside it. */
-  .name { font-weight: 600; font-size: 14px; overflow-wrap: break-word; }
+  .name { font-weight: 600; font-size: 14px; overflow-wrap: anywhere; }
+  .amt { white-space: nowrap; flex-shrink: 0; }
   .bar { height: 6px; border-radius: 8px; background: var(--g-sunk); overflow: hidden; margin-top: 4px; }
   .bar > i { display: block; height: 100%; background: var(--g-accent); border-radius: 8px; }
   .bar.low > i { background: var(--g-bad); }
@@ -128,31 +127,12 @@ const css = (morph) => `
   button.icon:hover, button.icon:focus-visible { background: var(--g-sunk); color: var(--g-bad-text); }
   button.icon svg { width: 20px; height: 20px; }
   button:disabled { opacity: .55; cursor: default; }
-  /* A filled button that cannot be pressed yet is drawn as a plain grey
-     one, not as a faded fill, so it reads as off rather than as washed out. */
-  button.primary:disabled { opacity: 1; background: var(--g-sunk); border-color: var(--g-line); color: var(--g-muted); }
-  /* Fields drawn by the card, not the browser: the same box, border, radius
-     and colours for a list, a number and a date, and the list's arrow in
-     the card's own muted colour (the browser's is black on a dark theme). */
   select, input { min-height: 44px; padding: 0 12px; border-radius: 8px; border: 1px solid var(--g-line);
-    background: var(--g-surface); min-width: 0; width: 100%; box-sizing: border-box;
-    -webkit-appearance: none; appearance: none; }
-  select { padding-right: 36px; text-overflow: ellipsis; }
-  input::placeholder { color: var(--g-muted); opacity: 1; }
-  select:focus-visible, input:focus-visible { outline: 2px solid var(--g-accent); outline-offset: -1px; border-color: var(--g-accent); }
-  .field { position: relative; display: grid; min-width: 0; }
-  .field.pick::after { content: ''; position: absolute; right: 16px; top: 50%; width: 7px; height: 7px;
-    border-right: 2px solid var(--g-muted); border-bottom: 2px solid var(--g-muted);
-    transform: translateY(-70%) rotate(45deg); pointer-events: none; }
-  /* A field Log harvest still needs, marked while the button is off. */
-  .field.need > select, .field.need > input { border-color: var(--g-accent); }
+    background: var(--g-surface); min-width: 0; }
   @media (pointer: coarse) { select, input { font-size: 16px; } }
-  .form { display: grid; grid-template-columns: repeat(auto-fit, minmax(120px, 1fr)); gap: 8px; }
+  .form { display: grid; grid-template-columns: repeat(auto-fit, minmax(110px, 1fr)); gap: 8px; }
   .form .wide { grid-column: 1 / -1; }
   .actions { display: flex; gap: 8px; flex-wrap: wrap; align-items: center; }
-  /* The hint sits beside the button it explains, wrapping in its own column. */
-  .actions.log { flex-wrap: nowrap; }
-  .actions.log .hint { flex: 1; min-width: 0; font-size: 14px; }
   .err { color: var(--g-bad-text); font-size: 12px; }
   .ok { color: var(--g-accent-text); font-size: 12px; }
   .warn { color: var(--g-warn); font-size: 12px; }
@@ -283,8 +263,6 @@ class GardenHarvestCard extends GardenCard {
     const chosen = crops.find((c) => String(c.id) === String(f.crop));
     const varieties = chosen ? chosen.varieties || [] : [];
     const recent = (a.recent || []).slice(0, cfg.recent);
-    const needCrop = !f.crop;
-    const needWeight = !(Number(f.weight) > 0);
     // The default Lovelace heading already names the year.
     const yearInHeading = !morph && cfg.title == null && !!a.year;
 
@@ -299,14 +277,14 @@ class GardenHarvestCard extends GardenCard {
 
     const form = cfg.show_form && crops.length ? `<div class="section"><div class="label">Log a harvest</div>
       <div class="form">
-        <span class="field pick${needCrop ? ' need' : ''}" data-need="crop"><select data-f="crop" aria-label="Crop"><option value="">Crop…</option>
-          ${crops.map((c) => `<option value="${c.id}" ${String(c.id) === String(f.crop) ? 'selected' : ''}>${esc(c.name)}</option>`).join('')}</select></span>
-        ${varieties.length ? `<span class="field pick"><select data-f="variety" aria-label="Variety"><option value="">Any variety</option>
-          ${varieties.map((v) => `<option value="${v.id}" ${String(v.id) === String(f.variety) ? 'selected' : ''}>${esc(v.name)}</option>`).join('')}</select></span>` : ''}
-        <span class="field${needWeight ? ' need' : ''}" data-need="weight"><input data-f="weight" type="number" inputmode="decimal" min="0" step="any" placeholder="Amount" aria-label="Amount" value="${esc(f.weight)}"></span>
-        <span class="field pick"><select data-f="unit" aria-label="Unit">${(a.units || ['lb']).map((u) => `<option ${u === f.unit ? 'selected' : ''}>${esc(u)}</option>`).join('')}</select></span>
-        <span class="field"><input data-f="date" type="date" aria-label="Date" value="${esc(f.date)}"></span>
-        <div class="actions log wide"><button class="primary" data-act="log" ${this._busy || needCrop || needWeight ? 'disabled' : ''}>Log harvest</button>
+        <select data-f="crop" aria-label="Crop"><option value="">Crop…</option>
+          ${crops.map((c) => `<option value="${c.id}" ${String(c.id) === String(f.crop) ? 'selected' : ''}>${esc(c.name)}</option>`).join('')}</select>
+        ${varieties.length ? `<select data-f="variety" aria-label="Variety"><option value="">Any variety</option>
+          ${varieties.map((v) => `<option value="${v.id}" ${String(v.id) === String(f.variety) ? 'selected' : ''}>${esc(v.name)}</option>`).join('')}</select>` : ''}
+        <input data-f="weight" type="number" inputmode="decimal" min="0" step="any" placeholder="Amount" aria-label="Amount" value="${esc(f.weight)}">
+        <select data-f="unit" aria-label="Unit">${(a.units || ['lb']).map((u) => `<option ${u === f.unit ? 'selected' : ''}>${esc(u)}</option>`).join('')}</select>
+        <input data-f="date" type="date" aria-label="Date" value="${esc(f.date)}">
+        <div class="actions wide"><button class="primary" data-act="log" ${this._busy || !f.crop || !(Number(f.weight) > 0) ? 'disabled' : ''}>Log harvest</button>
           <span class="muted hint" data-hint>${esc(this._logHint())}</span></div>
       </div></div>` : '';
 
@@ -345,10 +323,7 @@ class GardenHarvestCard extends GardenCard {
         // per keystroke would be wasted work.
         if (el.dataset.f === 'weight') {
           const btn = root.querySelector('[data-act="log"]');
-          const needWeight = !(Number(this._form.weight) > 0);
-          if (btn) btn.disabled = this._busy || !this._form.crop || needWeight;
-          const box = root.querySelector('[data-need="weight"]');
-          if (box) box.classList.toggle('need', needWeight);
+          if (btn) btn.disabled = this._busy || !this._form.crop || !(Number(this._form.weight) > 0);
           const hint = root.querySelector('[data-hint]');
           if (hint) hint.textContent = this._logHint();
           return;
@@ -471,10 +446,8 @@ class GardenInventoryCard extends GardenCard {
       <span class="muted">running low (${lowPct}% or less)${all.length ? ` of ${all.length} in stock` : ''}</span></div>`;
     const rows = items.map((i) => {
       const cls = i.low ? 'low' : '';
-      // The name has the row to itself and the amount goes beneath it, so a
-      // long amount never squeezes the name into a sliver at phone width.
-      return `<div><div class="name">${esc(i.product)}</div>
-          <div class="muted">${esc(i.amount || `${num(i.quantity)} ${i.unit}`)}${i.pct != null ? ` · ${i.pct}%` : ''}</div>
+      return `<div><div class="row"><span class="name grow">${esc(i.product)}</span>
+          <span class="muted amt">${esc(i.amount || `${num(i.quantity)} ${i.unit}`)}${i.pct != null ? ` · ${i.pct}%` : ''}</span></div>
         ${i.pct != null ? `<div class="bar ${cls}"><i style="width:${Math.max(2, i.pct)}%"></i></div>` : ''}</div>`;
     }).join('');
     const list = items.length
