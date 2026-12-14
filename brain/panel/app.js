@@ -19027,40 +19027,76 @@ const SET_SCORE_MIN = 3;
 async function loadDiagAccuracy() {
   const host = $("#diagAccuracy");
   if (!host) return;
+  const quietHost = $("#diagQuiet");
   let data;
   try {
     data = await api("api/findings");
   } catch (e) {
     diagEmpty(host, "Could not read how right it's been: " + e.message);
+    if (quietHost) diagEmpty(quietHost, "Could not read which rules are quiet: " + e.message);
     return;
   }
   host.textContent = "";
   const muted = data.muted || [];
   const mutedIds = new Set(muted.map((m) => m.source));
-  const rows = (data.scorecard || []).filter(
-    (r) => r.total >= SET_SCORE_MIN && !mutedIds.has(r.source));
-  if (!rows.length && !muted.length) {
-    diagEmpty(host, "Not enough answers yet. A rule is scored once you have "
-      + `answered ${SET_SCORE_MIN} of its cards.`);
-    return;
-  }
-  // What holding a rule back means is said once, above the rows it is
-  // about; each held row says only that it is held, and its presses sit on
-  // their own row at the touch floor (#1868: the same paragraph under every
-  // row, a "Technical detail" on each, and Ignore wedged into the text).
-  if (rows.some((r) => r.held_by_record)) {
-    host.appendChild(el("p", "hint diagheldnote", "A rule held back is one you keep "
-      + "marking wrong. brAIn shows its new reports only when one carries fresh evidence "
-      + "or gets worse, raises each thing it names only once, and leaves the rest in "
-      + "History under Set aside by brAIn. Agreeing with one of its reports, or Let "
-      + "it report, lifts the hold."));
-  }
+  const scored = (data.scorecard || []).filter((r) => !mutedIds.has(r.source));
+  // Quiet rules (#1863): every rule brAIn itself holds back on its record,
+  // listed on their own from the first day one goes quiet (no minimum of
+  // answers: a rule can be held after two Wrongs), so a silent rule never
+  // looks like a healthy house. Listed here, they are not listed again below.
+  const quiet = scored.filter((r) => r.source && r.can_lift);
+  const quietIds = new Set(quiet.map((r) => r.source));
+  // A rule let report again stays listed whatever its count, with its way back.
+  const rows = scored.filter((r) => (r.total >= SET_SCORE_MIN || r.lifted_words) && !quietIds.has(r.source));
   const pressRow = (row) => {
     const v = row.querySelector(":scope > .dv");
     let bar = v.querySelector(":scope > .dpresses");
     if (!bar) { bar = el("div", "dpresses"); v.appendChild(bar); }
     return bar;
   };
+  const ignoreBtn = (r, row, name) => {
+    if (!r.source || scoreVerdict(r) !== "doubtful" || r.mutable === false) return;
+    const stop = el("button", "btn small", "Ignore");
+    stop.setAttribute("aria-label", `Ignore: stop raising ${name}`);
+    stop.addEventListener("click", () => setMute(r.source, true, stop));
+    pressRow(row).appendChild(stop);
+  };
+  if (quietHost) {
+    quietHost.textContent = "";
+    if (!quiet.length) {
+      quietHost.appendChild(el("p", "hint tight", "brAIn is not holding back any rule. "
+        + "A rule you keep marking wrong would be listed here, with a way to let it report again."));
+    } else {
+      // What holding a rule back means is said once, above the rows it is
+      // about (#1868); a hold with its own reason says it on its row.
+      quietHost.appendChild(el("p", "hint diagheldnote", "Rules you kept marking wrong. "
+        + "brAIn shows their new reports only when one carries fresh evidence or gets worse, "
+        + "and leaves the rest in History under Set aside by brAIn. Agreeing with one of "
+        + "their reports, or Let it report, lifts the hold."));
+      quiet.forEach((r) => {
+        const name = scoreName(r);
+        const row = el("div", "drow");
+        row.appendChild(el("div", "dk", name));
+        const v = el("div", "dv");
+        v.appendChild(el("span", "scoreverdict", "quiet"));
+        v.appendChild(document.createTextNode(" · " + scoreCount(r)));
+        if (r.held_back && !r.held_by_record) v.appendChild(el("span", "faultsay", r.held_back));
+        if (r.last_reason) v.appendChild(el("span", "faultsay", `Your last reason: \u201c${r.last_reason}\u201d`));
+        row.appendChild(v);
+        const lift = el("button", "btn small", "Let it report");
+        lift.setAttribute("aria-label", `Let it report: raise ${name} again`);
+        lift.addEventListener("click", () => setHold(r.source, false, lift));
+        pressRow(row).appendChild(lift);
+        ignoreBtn(r, row, name);
+        quietHost.appendChild(row);
+      });
+    }
+  }
+  if (!rows.length && !muted.length) {
+    diagEmpty(host, "Not enough answers yet. A rule is scored once you have "
+      + `answered ${SET_SCORE_MIN} of its cards.`);
+    return;
+  }
   rows.forEach((r) => {
     const name = scoreName(r);
     const doubtful = scoreVerdict(r) === "doubtful";
@@ -19068,25 +19104,15 @@ async function loadDiagAccuracy() {
     row.appendChild(el("div", "dk", name));
     const v = el("div", "dv" + (doubtful ? " dbad" : ""));
     v.appendChild(el("span", "scoreverdict", scoreVerdict(r)));
-    v.appendChild(document.createTextNode(" · " + scoreCount(r)
-      + (r.held_by_record ? " · held back" : "")));
-    if (r.held_back && !r.held_by_record) v.appendChild(el("span", "faultsay", r.held_back));
+    v.appendChild(document.createTextNode(" · " + scoreCount(r)));
+    // A hold brAIn's own reports carry (not a rule, so not a quiet rule).
+    if (r.held_back) v.appendChild(el("span", "faultsay", r.held_back));
     row.appendChild(v);
-    if (r.source && doubtful && r.mutable !== false) {
-      const stop = el("button", "btn small", "Ignore");
-      stop.setAttribute("aria-label", `Ignore: stop raising ${name}`);
-      stop.addEventListener("click", () => setMute(r.source, true, stop));
-      pressRow(row).appendChild(stop);
-    }
-    // The household's say over a rule held by its own record (1577): Let
-    // it report lifts the hold; a lifted rule says so and can be held again.
-    if (r.source && r.can_lift) {
-      const lift = el("button", "btn small", "Let it report");
-      lift.setAttribute("aria-label", `Let it report: stop holding back ${name}`);
-      lift.addEventListener("click", () => setHold(r.source, false, lift));
-      pressRow(row).appendChild(lift);
-    } else if (r.source && r.lifted_words) {
+    ignoreBtn(r, row, name);
+    // A rule the household let report again says so, and can be held again.
+    if (r.source && r.lifted_words) {
       v.appendChild(el("span", "faultsay", r.lifted_words));
+      if (r.last_reason) v.appendChild(el("span", "faultsay", `Your last reason: \u201c${r.last_reason}\u201d`));
       const back = el("button", "btn small", "Hold back again");
       back.setAttribute("aria-label", `Hold back again: ${name}`);
       back.addEventListener("click", () => setHold(r.source, true, back));

@@ -19,7 +19,7 @@
 // control is markup, not a new handler.
 
 import { STATUS } from './styles.js';
-import { esc, mix, clamp, lightColor, lightTone, fmt, since, clock, ago, icon, friendly, shortName, UNAVAILABLE, domainOf, outdoorStale, minecraftStatus, lastSeen, isMoisture, probeOffline, pastWhen, offlineWords } from './util.js';
+import { esc, mix, clamp, lightColor, lightTone, fmt, since, clock, ago, icon, friendly, shortName, UNAVAILABLE, domainOf, outdoorStale, minecraftStatus, lastSeen, isMoisture, probeOffline, pastWhen, offlineWords, safetyReading } from './util.js';
 import * as history from './history.js';
 
 const STRIP = { span: 1, grow: 2, dir: 'side', want: 3, hk: 's' };
@@ -895,15 +895,16 @@ const sensor = {
     const ic = icon(dc === 'humidity' ? 'humid' : dc === 'temperature' ? 'thermo' : dc === 'power' || dc === 'energy' ? 'bolt' : APPLIANCE.test(`${ctx.name} ${ctx.card.entity}`) ? 'appliance' : 'dot', { color: ctx.accent, size: 16 });
     if (st && !mc && UNAVAILABLE.includes(st.state)) return goneBox(ctx, '—', 'mid', ic);
     // An appliance off the network (#1825): quiet, with since when.
+    // A reading about harm keeps its own figure, the note beside it (#1885).
     const offl = st && !mc ? offlineWords(ctx.hass, ctx.card.entity) : '';
-    if (offl) return goneBox(ctx, 'Offline', 'mid', ic, offl.replace(/^Offline ?/, '') || 'not answering', true);
+    if (offl && !safetyReading(st)) return goneBox(ctx, 'Offline', 'mid', ic, offl.replace(/^Offline ?/, '') || 'not answering', true);
     const probe = deadProbe(ctx);
     if (probe) return goneBox(ctx, 'Offline', 'mid', ic, probe.replace(/^Sensor offline · /, ''));
     const val = !st ? 'Missing' : mc || (isNaN(parseFloat(st.state)) ? stateWord(st) : fmt(st.state, ''));
     const old = outdoorStale(ctx.hass, ctx.card.entity);
     // How recently it reported (household rule), beside the unit.
     const fresh = st ? ago(st.last_reported || st.last_updated) : '';
-    const tail = [mc || isNaN(parseFloat(st && st.state)) ? '' : unit, off(st) && st ? stateWord(st) : fresh].filter(Boolean).join(' · ');
+    const tail = [mc || isNaN(parseFloat(st && st.state)) ? '' : unit, off(st) && st ? stateWord(st) : offl || fresh].filter(Boolean).join(' · ');
     return `<div class="box" style="box-shadow:inset 0 0 0 1px var(--line)${old ? ';opacity:.6' : ''}"><div class="row">${ic}<b class="ttl" style="font-size:13px">${esc(ctx.name)}</b>${old ? `<span class="hint">${esc(old)}</span>` : ctx.hint ? `<span class="hint">${esc(ctx.hint)}</span>` : ''}</div><div class="rowb"><span class="mid"${mc ? ' style="font-size:18px;font-weight:500;letter-spacing:0"' : ''}>${esc(val)}</span><span class="sm">${esc(tail)}</span></div>${st ? sparkline(ctx.hass, ctx.card.entity, ctx.accent, unit) : ''}</div>`;
   },
   more: (ctx) => histBlock(ctx),
@@ -1293,10 +1294,14 @@ const entity = {
     const mc = st ? minecraftStatus(ctx.hass, ctx.card.entity) : null;
     // An appliance that dropped off the network says so, and since when,
     // drawn quiet rather than as a fault (#1825); so does one that is
-    // unavailable.
-    const gone = st && !mc && (off(st) ? stateWord(st, ctx.hass) + (lastSeen(st) ? ' \u00b7 ' + lastSeen(st) : '') : offlineWords(ctx.hass, ctx.card.entity));
-    const idle = st && !mc && !gone && IDLE.includes(st.state) && !unit;
-    const val = !st ? 'Missing' : mc || gone || (idle ? [stateWord(st, ctx.hass), since(st.last_changed)] : isNaN(parseFloat(st.state)) ? stateWord(st, ctx.hass) : fmt(st.state, unit));
+    // unavailable. A reading about harm (smoke, CO, gas, a leak) keeps its
+    // own state with the offline note beside it, never in its place (#1885).
+    const offl = st && !mc && !off(st) ? offlineWords(ctx.hass, ctx.card.entity) : '';
+    const keep = !!offl && safetyReading(st);
+    const gone = st && !mc && (off(st) ? stateWord(st, ctx.hass) + (lastSeen(st) ? ' \u00b7 ' + lastSeen(st) : '') : keep ? '' : offl);
+    const idle = st && !mc && !gone && !keep && IDLE.includes(st.state) && !unit;
+    const own = !st ? 'Missing' : mc || gone || (idle ? [stateWord(st, ctx.hass), since(st.last_changed)] : isNaN(parseFloat(st.state)) ? stateWord(st, ctx.hass) : fmt(st.state, unit));
+    const val = keep ? [own, offl] : own;
     return stripFace({ kind: 'none', sep: idle ? ' ' : ' \u00b7 ', icon: entityIcon(ctx), accent: ctx.accent, active: st && st.state === 'on' && !gone, offline: !!gone, name: ctx.name, val, valColor: gone ? 'var(--quiet)' : 'var(--muted)', hint: ctx.hint });
   },
   more: (ctx) => histBlock(ctx),
