@@ -126,3 +126,109 @@ def lend(path: str, *, other_sign_in: bool = False, renewal: str = "",
                      "error": EXPIRED_WHY.get(renewal, EXPIRED)}
     oauth = {k: v for k, v in (_oauth(path) or {}).items() if k not in WITHHELD}
     return 200, {"ok": True, "claudeAiOauth": oauth, "seconds_left": int(left)}
+
+
+# ---------------------------------------------------------------------------
+# A stuck errand's picture, on its way to a phone
+# ---------------------------------------------------------------------------
+# BRUH Browser has no Home Assistant access of its own, and brAIn already
+# holds the household's notifier, so when an errand stops to ask a person
+# (a sign-in, a CAPTCHA, a code, a question) BRUH Browser hands brAIn the
+# question and a picture of its screen (`POST /api/sibling/browser-help`,
+# the same token as the sign-in above) and brAIn sends it on. The picture is
+# of a browser signed in to the household's sites, so it is kept only as
+# long as a notification needs it: under /media, which Home Assistant serves
+# to signed-in users only, with a name nobody can guess, a day at most and
+# only the last few.
+
+HELP_DIR = os.environ.get("BRAIN_BROWSER_HELP_DIR", "/media/brain/browser-help")
+HELP_URL = os.environ.get("BRAIN_BROWSER_HELP_URL", "/media/local/brain/browser-help")
+HELP_KEEP = 12
+HELP_KEEP_S = 24 * 3600
+HELP_MAX_IMAGE = 3 * 1024 * 1024
+HELP_EVERY_S = 15            # at most one message in this many seconds
+HELP_KINDS = {
+    "sign_in": "It needs you to sign in.",
+    "captcha": "It hit an \"are you human\" check.",
+    "verification": "It needs a verification code or a confirmation from you.",
+    "dialog": "A pop-up is in its way.",
+    "extension": "The Claude extension is asking for permission.",
+    "choice": "It needs you to choose.",
+    "confirm": "It needs a yes or a no.",
+    "other": "It has a question for you.",
+}
+
+
+def _one_line(text, limit: int) -> str:
+    return " ".join("".join(c if c.isprintable() else " " for c in str(text or "")).split())[:limit]
+
+
+def help_message(body: dict) -> tuple[str, str]:
+    """(title, message) for the phone. The question is text an errand wrote
+    after reading web pages: one line, cut short, said as its question."""
+    kind = str(body.get("kind") or "other")
+    lead = HELP_KINDS.get(kind, HELP_KINDS["other"])
+    asked = _one_line(body.get("text"), 300)
+    options = [_one_line(o, 60) for o in body.get("options") or [] if _one_line(o, 60)][:4]
+    errand = _one_line(body.get("errand"), 80)
+    message = lead + (f" {asked}" if asked else "")
+    if options:
+        message += " Options: " + "; ".join(options) + "."
+    message += " Tap to open the browser."
+    return ("BRUH Browser is waiting for you" + (f": {errand}" if errand else ""))[:120], message
+
+
+def help_panel_path(slug) -> str:
+    """The Home Assistant route to BRUH Browser's page, from its slug."""
+    slug = str(slug or "")
+    ok = (0 < len(slug) <= 80 and all(c.isalnum() or c in "_-" for c in slug)
+          and slug.lower() == slug and (slug == "bruh-browser" or slug.endswith("_bruh-browser")))
+    return f"/hassio/ingress/{slug}" if ok else ""
+
+
+def help_image(encoded, directory: str = "", now: float | None = None) -> str:
+    """Store the picture → the path a companion app fetches it from, or ""
+    (no picture, not a JPEG, too big, or nowhere to keep it)."""
+    import base64
+    import binascii
+    import secrets
+    now = time.time() if now is None else now
+    directory = directory or HELP_DIR
+    if not isinstance(encoded, str) or not encoded or len(encoded) > HELP_MAX_IMAGE * 4 // 3 + 8:
+        return ""
+    try:
+        data = base64.b64decode(encoded, validate=True)
+    except (binascii.Error, ValueError):
+        return ""
+    if len(data) > HELP_MAX_IMAGE or data[:3] != b"\xff\xd8\xff":
+        return ""
+    try:
+        os.makedirs(directory, exist_ok=True)
+        help_prune(directory, now, keep=HELP_KEEP - 1)
+        name = f"{secrets.token_urlsafe(18)}.jpg"
+        path = os.path.join(directory, name)
+        with open(path, "wb") as fh:
+            fh.write(data)
+    except OSError:
+        return ""
+    return f"{HELP_URL}/{name}"
+
+
+def help_prune(directory: str = "", now: float | None = None, keep: int = HELP_KEEP) -> int:
+    """Drop pictures older than a day and all but the newest few → how many."""
+    now = time.time() if now is None else now
+    directory = directory or HELP_DIR
+    try:
+        rows = sorted(((os.path.getmtime(os.path.join(directory, n)), n)
+                       for n in os.listdir(directory) if n.endswith(".jpg")), reverse=True)
+    except OSError:
+        return 0
+    gone = 0
+    for index, (mtime, name) in enumerate(rows):
+        if index >= max(0, keep) or now - mtime > HELP_KEEP_S:
+            try:
+                os.unlink(os.path.join(directory, name))
+                gone += 1
+            except OSError:
+                pass
+    return gone

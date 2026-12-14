@@ -25,6 +25,22 @@ configuration:
       the order is placed (a price change, a fee) before BRUH Browser stops
       and tells you instead. 0 means the total must be exactly what you
       approved.
+  default_control:
+    name: How errands drive the browser
+    description: >-
+      Direct: Claude looks at the screen and uses the mouse and keyboard
+      like a person. It needs no extension and works on sites the extension
+      refuses (Amazon, LinkedIn, Reddit). Extension: the Claude in Chrome
+      extension, which needs setup steps 1 to 5. The page and brAIn can
+      choose either for a single errand; this is what is used when they do
+      not.
+  notify_when_stuck:
+    name: Send my phone a picture when an errand needs me
+    description: >-
+      When an errand stops for a sign-in, a CAPTCHA, a code or a question,
+      brAIn sends a notification with a picture of the browser's screen to
+      the phone it is set to notify. The picture shows whatever page is
+      open, signed in as you.
   screen_resolution:
     name: Screen size
     description: >-

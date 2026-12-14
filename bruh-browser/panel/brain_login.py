@@ -177,6 +177,36 @@ class BrainLogin:
                                 f"stopped or still starting ({getattr(exc, 'reason', exc)}). "
                                 "Start brAIn, or wait a minute, and try again."}
 
+    def tell(self, path: str, body: dict, timeout: float = 30) -> tuple[int, dict]:
+        """POST `body` to brAIn's panel at `path`, with this add-on's token:
+        (status, answer), status 0 when brAIn could not be asked. Used for
+        the picture sent to a phone when an errand stops to ask."""
+        self._host = self._host or self.find_host()
+        if not self._host:
+            return 0, {"error": "brAIn could not be found."}
+        try:
+            token = self.token_file.read_text(encoding="utf-8").strip()
+        except OSError:
+            return 0, {"error": "This app's token could not be read."}
+        req = urllib.request.Request(
+            f"http://{self._host}:{BRAIN_PORT}{path}", data=json.dumps(body).encode(),
+            method="POST", headers={"Authorization": f"Bearer {token}",
+                                    "Content-Type": "application/json",
+                                    "Accept": "application/json"})
+        try:
+            with urllib.request.urlopen(req, timeout=timeout) as res:  # noqa: S310
+                answer = json.loads(res.read().decode() or "{}")
+                return res.status, answer if isinstance(answer, dict) else {}
+        except urllib.error.HTTPError as exc:
+            try:
+                answer = json.loads(exc.read().decode() or "{}")
+            except ValueError:
+                answer = {}
+            return exc.code, answer if isinstance(answer, dict) else {}
+        except (OSError, ValueError) as exc:
+            self._host = None
+            return 0, {"error": f"brAIn did not answer ({getattr(exc, 'reason', exc)})."}
+
     # ------------------------------------------------------------ borrow
 
     def _borrow(self, need_s: float, renew: bool) -> str:

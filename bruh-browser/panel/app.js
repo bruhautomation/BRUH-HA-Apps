@@ -80,6 +80,8 @@ function lasted(seconds) {
 }
 
 // Who asked for an errand, in words: the page, or one of brAIn's faces.
+const WAYS = { direct: "like a person (screen, mouse, keyboard)", extension: "with the Claude extension" };
+
 function who(source) {
   const s = String(source || "brain");
   if (s === "panel") return "you, on this page";
@@ -106,7 +108,8 @@ async function stepAction(kind, page) {
     if (kind === "open") { await api("api/setup/open", { page }); toast("Opened in the browser below."); }
     if (kind === "terminal") { await api("api/setup/terminal", {}); toast("The sign-in window is open on the browser's screen below."); }
     if (kind === "test") { await api("api/setup/test", {}); toast("Testing…"); }
-    if (kind === "test") $("#errand").scrollIntoView({ behavior: "smooth", block: "start" });
+    if (kind === "test-direct") { await api("api/setup/test", { control: "direct" }); toast("Testing…"); }
+    if (kind === "test" || kind === "test-direct") $("#errand").scrollIntoView({ behavior: "smooth", block: "start" });
     else showScreen();
   } catch (err) {
     toast(err.message);
@@ -118,7 +121,19 @@ async function stepAction(kind, page) {
 
 function renderSetup(data) {
   const box = $("#setup");
-  if (state.setupOpen === null) state.setupOpen = !data.ready;
+  if (state.setupOpen === null) state.setupOpen = !(data.ready || (data.direct && data.direct.ready));
+  const direct = data.direct || { signed_in: false, sign_in_detail: "", test: { status: "not_yet", detail: "" } };
+  const row = (done, title, status, detail, buttons) => el("li", { class: `step${done ? " is-step-done" : ""}` },
+    el("span", { class: "num", "aria-hidden": "true", text: done ? "✓" : "•" }),
+    el("div", { class: "body" },
+      el("div", { class: "title" }, title, el("span", { class: `badge is-${status}`, text: STEP_WORDS[status] || status })),
+      el("p", { text: detail }),
+      el("div", { class: "actions" }, buttons || [])));
+  $("#directSteps").replaceChildren(
+    row(direct.signed_in, "Claude Code is signed in", direct.signed_in ? "done" : "not_yet", direct.sign_in_detail,
+      direct.signed_in ? [] : [el("button", { type: "button", class: "ghost", onclick: () => showStep(3) }, "Show step 3")]),
+    row(direct.test.status === "done", "Test", direct.test.status, direct.test.detail,
+      [el("button", { type: "button", class: direct.test.status === "done" ? "ghost" : "", onclick: () => stepAction("test-direct") }, "Run the Test")]));
   box.hidden = !state.setupOpen;
   $("#setupToggle").setAttribute("aria-expanded", String(state.setupOpen));
   $("#setupToggle").textContent = state.setupOpen ? "Hide setup" : "Setup";
@@ -351,7 +366,7 @@ function errandNodes(task) {
   const now = state.data?.now || Date.now() / 1000;
   const facts = [
     task.kind === "test" ? "Setup test" : task.purchase ? "Purchase (approved)" : task.history ? "Reads order history" : "Cart only, no purchase",
-    `asked by ${who(task.source)}`,
+    `asked by ${who(task.source)}`, WAYS[task.control] || "",
     task.browser_label ? `in ${task.browser_label}` : null,
     ago(task.created_at),
     task.state === "running" && task.run_started_at ? `working for ${lasted(now - task.run_started_at)}` : null,
@@ -433,7 +448,7 @@ async function startErrand(replace, words, history) {
   const busy = cur && (cur.state === "running" || cur.state === "queued");
   state.sending = true;
   try {
-    await api("api/tasks", { prompt: text, replace: replace === true,
+    await api("api/tasks", { prompt: text, replace: replace === true, control: chosenControl(state.data),
       history: typed ? $("#composeHistory").checked : history === true });
     if (typed) { box.value = ""; $("#composeHistory").checked = false; sizeCompose(); }
     toast(replace ? "Stopped what was there. Yours is next." : busy ? "Added. It starts when the current errand ends." : "Started.");
@@ -444,6 +459,14 @@ async function startErrand(replace, words, history) {
     state.sending = false;
   }
   refresh();
+}
+
+// Which way the next errand drives the browser: what was last picked here,
+// else the add-on's default.
+function chosenControl(data) {
+  let kept = "";
+  try { kept = localStorage.getItem("bruh-browser-control") || ""; } catch (_) { /* no storage */ }
+  return WAYS[kept] ? kept : (data && WAYS[data.default_control] ? data.default_control : "direct");
 }
 
 function sizeCompose() {
@@ -464,8 +487,13 @@ function renderCompose(data) {
   $("#composeStart").textContent = busy ? "Add to the line" : "Start";
   $("#composeMore").hidden = !typing;
   $("#composeActions").hidden = !taken;
-  $("#composeNote").textContent = !data.ready
-    ? "Setup is not finished, so an errand will probably stop and name a setup step. Press Setup at the top."
+  const way = chosenControl(data);
+  document.querySelectorAll("#composeControl input").forEach((input) => { input.checked = input.value === way; });
+  const set = way === "direct" ? Boolean(data.direct && data.direct.signed_in) : data.ready;
+  $("#composeNote").textContent = !set
+    ? (way === "direct"
+      ? "Claude Code is not signed in yet, so an errand will stop and say so. Press Setup at the top."
+      : "The extension's setup is not finished, so an errand will probably stop and name a setup step. Press Setup at the top, or choose Like a person.")
     : busy ? `An errand is ${cur.state === "running" ? "running" : "about to start"}${waiting > (cur.state === "queued" ? 1 : 0) ? `, with more waiting (at most ${data.max_waiting || 3})` : ""}. Add yours to the line, or stop the current one and start yours now.`
       : cur && cur.state === "needs_you" ? "The last errand is waiting for you. A new one starts straight away and leaves that one waiting, unless you stop it."
         : "It builds a cart at most. Buying is a separate step that you approve.";
@@ -752,6 +780,10 @@ $("#stopNow").addEventListener("click", () => {
   const id = $("#stopNow").dataset.task;
   if (id) errandAction("stop", id);
 });
+document.querySelectorAll("#composeControl input").forEach((input) => input.addEventListener("change", () => {
+  try { localStorage.setItem("bruh-browser-control", input.value); } catch (_) { /* no storage */ }
+  renderCompose(state.data);
+}));
 $("#composeStart").addEventListener("click", () => startErrand(false));
 $("#composeReplace").addEventListener("click", () => startErrand(true));
 $("#composeText").addEventListener("input", sizeCompose);

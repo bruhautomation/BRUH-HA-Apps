@@ -2,6 +2,17 @@
 
 All notable changes to **brAIn**, newest first. This project adheres to [Semantic Versioning](https://semver.org).
 
+## 5.5.110
+
+### Added
+
+- `browser_task` can choose how BRUH Browser (0.4.0 or later) drives the browser: `control: direct` uses the screen, mouse and keyboard like a person, for sites that refuse the Claude extension such as Amazon, LinkedIn and Reddit.
+- When a BRUH Browser errand stops to ask for you, brAIn sends your phone a notification with a picture of the browser's screen.
+
+### Security
+
+- Only BRUH Browser, with its own token, can ask brAIn to send that notification. The picture is kept in Home Assistant's media folder for a day at most.
+
 ## 5.5.109
 
 ### Added

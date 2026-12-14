@@ -124,6 +124,13 @@ cart and its exact total. The model's tools are the Claude in Chrome tools
 only, without JavaScript execution or file upload, and a hook refuses
 order-placing clicks in an errand without approval — best-effort text
 matching, which a coordinate click or an oddly labelled button can pass.
+An errand may instead drive the screen
+directly (pictures, mouse, keyboard through xdotool; no DevTools protocol, no
+shell, no files): the same approvals apply, and the hook then reads only the
+model's own description of what it clicks, which is weaker. When an errand
+stops to ask a person, a picture of the screen (a browser signed in to the
+household's sites) is handed to brAIn with the add-on's token, kept under
+`/media` for a day at most, and sent to the notifier brAIn uses.
 Chrome normally runs with `--no-sandbox` there, because an app container
 cannot give it user namespaces; its AppArmor profile and container are the
 boundary, and a compromised renderer would hold the shop sessions and the

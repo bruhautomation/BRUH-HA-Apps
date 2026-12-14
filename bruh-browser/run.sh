@@ -58,6 +58,9 @@ load_config() {
     BROWSER_TOLERANCE_PERCENT=$(bashio::config 'purchase_tolerance_percent' '0')
     SCREEN_RESOLUTION=$(bashio::config 'screen_resolution' '1366x900')
     BROWSER_LOG_LEVEL=$(bashio::config 'log_level' 'info')
+    BROWSER_DEFAULT_CONTROL=$(bashio::config 'default_control' 'direct')
+    BROWSER_NOTIFY_STUCK=$(bashio::config 'notify_when_stuck' 'true')
+    export BROWSER_DEFAULT_CONTROL BROWSER_NOTIFY_STUCK
     export BROWSER_MODEL BROWSER_MAX_TURNS BROWSER_TIMEOUT_MINUTES \
            BROWSER_TOLERANCE_PERCENT SCREEN_RESOLUTION BROWSER_LOG_LEVEL
 }

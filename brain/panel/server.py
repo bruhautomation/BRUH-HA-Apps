@@ -34230,6 +34230,73 @@ async def h_sibling_claude_login(request: web.Request) -> web.Response:
                              headers={"Cache-Control": "no-store"})
 
 
+_BROWSER_HELP_LAST = {"at": 0.0}
+
+
+async def h_sibling_browser_help(request: web.Request) -> web.Response:
+    """A BRUH Browser errand stopped to ask a person: tell their phone, with
+    a picture of the browser's screen (`sibling_login.help_*`).
+
+    Answers only BRUH Browser's own token. Goes to the notifier brAIn's
+    findings go to, at once (a person started the errand and it is waiting
+    on them), with the picture and a link to BRUH Browser's page only where
+    the notifier is the companion app, which is the one that reads them.
+    """
+    import ha_data
+    import sibling_login
+    quiet = {"Cache-Control": "no-store"}
+    if not sibling_login.caller_ok(request.headers.get("Authorization", "")):
+        return web.json_response(
+            {"ok": False, "error": "Only BRUH Browser, with its own token, may ask "
+                                   "brAIn to notify a phone for it."},
+            status=403, headers=quiet)
+    try:
+        body = await request.json()
+    except (ValueError, UnicodeDecodeError):
+        body = None
+    if not isinstance(body, dict):
+        return web.json_response({"ok": False, "error": "Send a JSON object."},
+                                 status=400, headers=quiet)
+    service, _severity = _findings_notify_target()
+    if not service:
+        return web.json_response(
+            {"ok": False, "reason": "no_notifier",
+             "error": "brAIn has no phone to notify. Choose one in brAIn, Settings, "
+                      "Notifications."}, status=409, headers=quiet)
+    now = time.time()
+    if now - _BROWSER_HELP_LAST["at"] < sibling_login.HELP_EVERY_S:
+        return web.json_response(
+            {"ok": False, "reason": "too_soon",
+             "error": "A message about BRUH Browser went out a moment ago."},
+            status=429, headers=quiet)
+    _BROWSER_HELP_LAST["at"] = now
+    title, message = sibling_login.help_message(body)
+    data: dict = {}
+    pictured = False
+    if notify_router.can_answer(service):
+        data.update(notify_router.open_link(
+            service, sibling_login.help_panel_path(body.get("slug")) or None))
+        image = await asyncio.to_thread(sibling_login.help_image, body.get("image"))
+        if image:
+            data["image"] = image
+            pictured = True
+        task = "".join(c for c in str(body.get("task") or "") if c.isalnum())[:24]
+        if task:
+            data["tag"] = f"bruh-browser-{task}"
+    try:
+        await ha_data.send_notification(service, title, message, data=data or None)
+    except Exception as exc:  # noqa: BLE001 — said back to BRUH Browser, not raised
+        log.warning("BRUH Browser's request for help could not be sent via %s: %s",
+                    service, exc)
+        return web.json_response(
+            {"ok": False, "reason": "send_failed",
+             "error": f"The notification could not be sent ({str(exc)[:160]})."},
+            status=502, headers=quiet)
+    log.info("told %s that a BRUH Browser errand is waiting%s", service,
+             " (with a picture)" if pictured else "")
+    return web.json_response({"ok": True, "picture": pictured}, headers=quiet)
+
+
 async def h_ready(request: web.Request) -> web.Response:
     """Whether the start has finished — what the starting page polls."""
     return web.json_response({"ready": startup_ready(),
@@ -34532,6 +34599,7 @@ def make_app() -> web.Application:
     app.router.add_post("/api/auth/setup/cancel", h_setup_cancel)
     app.router.add_get("/api/health", h_health)
     app.router.add_get("/api/sibling/claude-login", h_sibling_claude_login)
+    app.router.add_post("/api/sibling/browser-help", h_sibling_browser_help)
     app.router.add_get("/api/chat/stream", h_chat_stream)
     app.router.add_get("/api/chat/state", h_chat_state)
     app.router.add_post("/api/chat/send", h_chat_send)

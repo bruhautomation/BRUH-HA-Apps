@@ -80,7 +80,11 @@ def options() -> dict:
         except ValueError:
             return kind(default)
     model = os.environ.get("BROWSER_MODEL", "sonnet")
+    control = os.environ.get("BROWSER_DEFAULT_CONTROL", "direct")
     return {"model": model if model in ("sonnet", "opus", "haiku") else "sonnet",
+            "control": control if control in runner.CONTROLS else "direct",
+            "notify_when_stuck": os.environ.get(
+                "BROWSER_NOTIFY_STUCK", "true").strip().lower() not in ("false", "0", "no"),
             "max_turns": num("BROWSER_MAX_TURNS", "80"),
             "timeout_minutes": num("BROWSER_TIMEOUT_MINUTES", "30"),
             "tolerance_percent": num("BROWSER_TOLERANCE_PERCENT", "0", float)}
@@ -88,15 +92,19 @@ def options() -> dict:
 
 def run_config() -> runner.RunConfig:
     opts = options()
-    try:
-        prompt = (PANEL_DIR / "system_prompt.md").read_text(encoding="utf-8")
-    except OSError:
-        prompt = ""
+    def words(name: str) -> str:
+        try:
+            return (PANEL_DIR / name).read_text(encoding="utf-8")
+        except OSError:
+            return ""
+    prompt = words("system_prompt.md")
     return runner.RunConfig(
         claude_bin=os.environ.get("BROWSER_CLAUDE_BIN", "claude"),
         model=opts["model"], max_turns=opts["max_turns"],
         timeout_s=opts["timeout_minutes"] * 60, system_prompt=prompt,
         hook=str(PANEL_DIR / "purchase_hook.py"),
+        system_prompt_direct=words("system_prompt_direct.md"),
+        hands=str(PANEL_DIR / "hands_mcp.py"),
         run_dir=DATA / "run", cwd=Path(os.environ.get("HOME", "/data/home")) / "errands")
 
 
@@ -199,8 +207,9 @@ def _by_person(request) -> bool:
 async def h_state(request):
     errs = _errands(request)
     chrome = _chrome(request)
-    steps = await asyncio.to_thread(setup_state.steps, errs.last_test(),
+    steps = await asyncio.to_thread(setup_state.steps, errs.last_test("extension"),
                                     errs.last_blocked())
+    direct = setup_state.direct(steps, errs.last_test("direct"))
     picks = errs.browsers.view() if errs.browsers is not None else None
     return web.json_response({
         "browsers": picks,
@@ -209,6 +218,8 @@ async def h_state(request):
         "chrome": chrome.state(),
         "setup": steps,
         "ready": all(s["status"] == "done" for s in steps),
+        "direct": direct,
+        "default_control": errs.default_control(),
         "current": errs.current(),
         "waiting": errs.waiting(),
         "asking": errs.asking(),
@@ -250,7 +261,8 @@ async def h_task_create(request):
         str(body.get("prompt") or ""), purchase=purchase, source=source,
         approval=body.get("approval"), browser=target,
         history=body.get("history") is True, profile=str(body.get("profile") or "")[:12],
-        replace=body.get("replace") is True)
+        replace=body.get("replace") is True,
+        control=str(body.get("control") or "")[:20])
     if not task:
         return _err(why, 409)
     return web.json_response({"task": task}, status=201)
@@ -426,7 +438,10 @@ async def h_setup_terminal(request):
 
 
 async def h_setup_test(request):
-    task, why = _errands(request).create("", kind="test", source="panel")
+    body = await _body(request)
+    task, why = _errands(request).create(
+        "", kind="test", source="panel",
+        control="direct" if body.get("control") == "direct" else "extension")
     if not task:
         return _err(why, 409)
     return web.json_response({"task": task}, status=201)
@@ -454,6 +469,85 @@ class QuietAccessLogger(AbstractAccessLogger):
 
 
 LOGIN = brain_login.BrainLogin(TOKEN_FILE)
+
+
+class Helper:
+    """An errand stopped to ask a person: send their phone a picture of the
+    screen, through brAIn (owner: "send screenshots to my phone via brAIn if
+    you get stuck and need help").
+
+    brAIn holds the household's notifier and the companion app's manners
+    (`/api/sibling/browser-help` on its panel, answered only to this add-on's
+    token), so this add-on needs no Home Assistant access of its own. The
+    picture is of a Chrome signed in to the household's sites: it goes to
+    brAIn over the add-ons' network and from there to the phone brAIn is set
+    to notify, nowhere else. Off with the `notify_when_stuck` option. One
+    message per pause; a failure is a log line, never the errand's.
+    """
+
+    def __init__(self, login: brain_login.BrainLogin, capture=None, slug=None):
+        self.login = login
+        self.capture = capture
+        self.slug = slug or self._slug
+        self._own_slug = None
+
+    def _slug(self) -> str:
+        """This add-on's slug, for the link the notification opens."""
+        if self._own_slug is None:
+            token = os.environ.get("SUPERVISOR_TOKEN", "")
+            self._own_slug = ""
+            if token:
+                import json as _json
+                import urllib.request
+                req = urllib.request.Request(
+                    "http://supervisor/addons/self/info",
+                    headers={"Authorization": f"Bearer {token}"})
+                try:
+                    with urllib.request.urlopen(req, timeout=10) as res:  # noqa: S310
+                        data = _json.loads(res.read().decode()).get("data") or {}
+                    self._own_slug = str(data.get("slug") or "")
+                except (OSError, ValueError):
+                    self._own_slug = ""
+        return self._own_slug
+
+    def picture(self) -> str:
+        """The screen as base64 JPEG, or "" when it cannot be taken."""
+        import base64
+        try:
+            if self.capture is not None:
+                shot = self.capture()
+            else:
+                import hands_mcp
+                shot = hands_mcp.capture(pointer=False, max_edge=1280, quality=65)[0]
+            return base64.b64encode(shot).decode()
+        except Exception as exc:  # noqa: BLE001 — words still go without a picture
+            log.warning("No picture of the screen for the phone: %s", exc)
+            return ""
+
+    def send(self, task: dict) -> tuple[int, dict]:
+        question = task.get("question") or {}
+        body = {"task": str(task.get("id") or ""),
+                "kind": str(question.get("kind") or "other"),
+                "text": str(question.get("text") or task.get("needs_you") or "")[:600],
+                "options": [str(o)[:80] for o in question.get("options") or []][:4],
+                "errand": str(task.get("prompt") or "")[:200],
+                "slug": self.slug(), "image": self.picture()}
+        status, answer = self.login.tell("/api/sibling/browser-help", body)
+        if status != 200:
+            log.info("The phone was not told that errand %s is waiting: %s",
+                     body["task"], _for_log(answer.get("error") or status))
+        return status, answer
+
+    def paused(self, task: dict) -> None:
+        """`Errands.on_pause`: never blocks the queue."""
+        if not options()["notify_when_stuck"] or task.get("kind") == "test":
+            return
+        import threading
+        threading.Thread(target=self.send, args=(dict(task),), daemon=True,
+                         name="help").start()
+
+
+HELPER = Helper(LOGIN)
 
 
 async def _ticker(app):
@@ -500,6 +594,7 @@ def make_errands(chrome: Chrome, store: Path | None = None, run=None) -> errands
         DATA / "browsers.json", os.environ.get("BROWSER_CLAUDE_BIN", "claude"), claude_env)
     return errands.Errands(store or DATA / "tasks.json", run or default_run,
                            options, before_run=before_run, browsers=picks,
+                           on_pause=HELPER.paused,
                            profiles=shopping.Profiles(
                                (store.parent if store else DATA) / "profiles.json"))
 

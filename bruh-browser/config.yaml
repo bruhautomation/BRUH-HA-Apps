@@ -1,7 +1,7 @@
 ---
 name: "BRUH Browser"
 description: "brAIn's hands on the web: a real Google Chrome with Anthropic's Claude in Chrome extension, so brAIn can run errands on websites for you (a grocery cart first). Builds carts and stops for your approval before any purchase. Requires brAIn and a paid Claude plan."
-version: "0.3.2"
+version: "0.4.0"
 slug: "bruh-browser"
 init: false
 
@@ -60,6 +60,16 @@ options:
   # instead of placing it. 0 is exact.
   purchase_tolerance_percent: 0
 
+  # default_control: how an errand drives Chrome when nobody says.
+  # "direct" is the screen, mouse and keyboard (panel/hands_mcp.py), which
+  # needs only Claude Code's sign-in and works on sites the extension
+  # refuses; "extension" is Claude in Chrome (setup steps 1 to 5).
+  default_control: direct
+
+  # notify_when_stuck: when an errand stops to ask a person, send a picture
+  # of the screen to the phone brAIn notifies.
+  notify_when_stuck: true
+
   # screen_resolution: the size of the virtual screen Chrome draws on.
   screen_resolution: "1366x900"
 
@@ -70,6 +80,8 @@ schema:
   max_turns: "int(10,300)"
   task_timeout_minutes: "int(5,180)"
   purchase_tolerance_percent: "float(0,20)"
+  default_control: "list(direct|extension)"
+  notify_when_stuck: bool
   screen_resolution: "match(^[0-9]{3,4}x[0-9]{3,4}$)"
   log_level: "list(trace|debug|info|notice|warning|error|fatal)"
 
