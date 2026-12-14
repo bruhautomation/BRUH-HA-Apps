@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.5.10
+
+### Fixed
+
+- One blank camera picture no longer blames the lens: failure detection says the camera showed nothing usable, shows the frame it judged, and names the lens only after three blank looks in a row; Check now shows what the camera saw (1801).
+- On the card, a blank look is one short line that opens to the full explanation on a tap, and the time left and job name no longer wrap beside Pause (1802).
+
 ## 0.5.9
 
 ### Changed

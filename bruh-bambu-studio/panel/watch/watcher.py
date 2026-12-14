@@ -120,10 +120,26 @@ BLIND_ADVICE = {
     "aimed_away": ("The camera does not point at the plate. Until it is turned back, another "
                    "look would not see either.",
                    "The camera did not point at the plate. Turn it back before the next print."),
-    "lens": ("The lens looks dirty, fogged or covered: clean or uncover it, then check again.",
-             "The lens looked dirty, fogged or covered: clean or uncover it before the next "
-             "print."),
 }
+# brAIn's `lens` is a guess from one picture: a blank or grey frame looks the
+# same whether the lens is dirty or the camera sent a bad picture once. The
+# lens is named only once this many looks IN A ROW were blind for it
+# (`lens_run`); before that a person is told what was seen, and nothing else.
+LENS_AFTER = 3
+
+
+def lens_wait(run: int) -> str:
+    """Before LENS_AFTER: what was seen, and when the lens would be named."""
+    if run <= 1:
+        return (f"One blank picture does not mean the lens is dirty: if {LENS_AFTER} looks in a "
+                "row show nothing, check the lens.")
+    return (f"{run} looks in a row showed nothing usable; if {LENS_AFTER} do, check the lens.")
+
+
+LENS_REPEATED = (f"{LENS_AFTER} looks in a row showed nothing usable, so the lens may be dirty, "
+                 "fogged or covered: clean or uncover it, then check again.",
+                 f"{LENS_AFTER} looks in a row showed nothing usable, so the lens may be dirty, "
+                 "fogged or covered: clean or uncover it before the next print.")
 # Most looks blind with no cause a person can see to: the setup, not one look.
 BLIND_REPEATED = ("Most looks could not see: check that the camera points at the plate and "
                   "nothing is in front of it.",
@@ -133,14 +149,37 @@ BLIND_CALM = ("Nothing is needed.", "Nothing is needed.")
 BLIND_STAYS = ("blocked", "aimed_away")
 
 
+def lens_run(checks) -> int:
+    """How many of the newest looks, in a row, were blind with brAIn blaming the lens."""
+    run = 0
+    for c in reversed(list(checks or [])):
+        if c.get("decision") != "blind" or c.get("blind_cause") != "lens":
+            break
+        run += 1
+    return run
+
+
 def blind_advice(cause, *, printing: bool, repeated: bool = False,
-                 next_layer: int | None = None) -> dict:
-    """The one instruction for a look that could not see: {cause, advice, check_now}."""
-    words = BLIND_ADVICE.get(cause) or (BLIND_REPEATED if repeated else BLIND_CALM)
+                 next_layer: int | None = None, in_a_row: int = 1) -> dict:
+    """The one instruction for a look that could not see: {cause, advice, check_now}.
+
+    `in_a_row` is `lens_run`: a `lens` cause names the lens only at
+    LENS_AFTER, and its `cause` is withheld until then."""
+    lens = cause == "lens" and in_a_row >= LENS_AFTER
+    if lens:
+        words = LENS_REPEATED
+    elif cause in BLIND_ADVICE:
+        words = BLIND_ADVICE[cause]
+    elif repeated:
+        words = BLIND_REPEATED
+    elif cause == "lens":
+        words = (lens_wait(in_a_row),) * 2
+    else:
+        words = BLIND_CALM
     advice = words[0] if printing else words[1]
     if printing and next_layer:
         advice += f" The next look is at layer {next_layer}."
-    return {"cause": cause if cause in BLIND_ADVICE else None, "advice": advice,
+    return {"cause": cause if cause in BLIND_ADVICE or lens else None, "advice": advice,
             "check_now": cause not in BLIND_STAYS}
 
 
@@ -1055,7 +1094,8 @@ class PrinterWatch:
             done = [p for p in points if p.get("state") == "done"]
             repeated = bool(done) and 2 * sum(p.get("decision") == "blind" for p in done) > len(done)
             blind = (blind_advice(seen[-1].get("blind_cause"), printing=printer_state in ACTIVE,
-                                  repeated=repeated, next_layer=nxt["layer"] if nxt else None)
+                                  repeated=repeated, next_layer=nxt["layer"] if nxt else None,
+                                  in_a_row=lens_run(rec.get("checks")))
                      if seen and settings["enabled"] else None)
             return {
                 "enabled": settings["enabled"], "mode": settings["mode"],

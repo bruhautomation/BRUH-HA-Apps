@@ -1074,10 +1074,19 @@ function watchBlind(p, w, last, lastDecision, check) {
   // view changes, so Check now is not offered for it.
   const advice = (w.blind && w.blind.advice) || "Nothing is needed.";
   const again = !w.blind || w.blind.check_now !== false ? check : null;
+  // The frame brAIn judged, beside the words: a blank or grey picture is the
+  // evidence, and a person decides from it whether the lens needs a look.
+  const frame = lastDecision === "blind" && last.image_url
+    ? el("a", { class: "wblindpic", href: last.image_url, target: "_blank", rel: "noopener",
+      title: "Open the picture the camera sent" },
+      el("img", { src: last.image_url, alt: "The picture the camera sent at the last look", loading: "lazy" })) : null;
+  const box = (cls, ...kids) => el("div", { class: `wblind${cls}`, role: "status" },
+    frame ? el("div", { class: "wblindbody" }, frame, el("div", { class: "grow" }, ...kids.slice(0, -1))) : kids.slice(0, -1),
+    kids[kids.length - 1]);
   if (!p.printing) {
-    const what = mostly ? "Last print not watched" : "Last look saw nothing";
+    const what = mostly ? "Last print not watched" : "Last look saw nothing usable";
     const act = off ? light("Turn on the light for the next print") : again;
-    return el("div", { class: "wblind quiet", role: "status" },
+    return box(" quiet",
       el("p", {}, off ? `${what}: the light was off.` : `${what}. ${advice}`),
       act ? el("div", { class: "wblindacts" }, act) : null);
   }
@@ -1098,15 +1107,21 @@ function watchBlind(p, w, last, lastDecision, check) {
     headline = `The camera saw nothing at ${counts.blind} of ${counts.done} looks so far.`;
     why = advice;
   } else {
-    headline = "The camera couldn't see this print at the last look.";
+    // Said as what was seen, not why: one blank picture is not evidence of
+    // a dirty lens (watcher.LENS_AFTER), and a look asked for with Check now
+    // says it was that look.
+    headline = last.trigger === "manual" ? "Check now: the camera showed nothing usable."
+      : "The camera showed nothing usable at the last look.";
     // The watcher's own note says when it turned the light on for this.
     why = last.note ? `${last.note} brAIn looks again shortly.` : advice;
   }
   const said = [lastDecision === "blind" && last.summary ? last.summary : null, why,
     lastDecision === "blind" && last.at ? `Last look ${ago(last.at)}.` : null].filter(Boolean).join(" ");
   const acts = [light("Turn the light on", "primary"), off ? check : again].filter(Boolean);
-  return el("div", { class: "wblind", role: "status" },
-    el("b", {}, headline), el("p", {}, said),
+  // One blind look with nothing named to do is calm, like the card's line
+  // the light, most looks blind, or a cause the watcher names warn.
+  const calm = !off && !mostly && !(w.blind && w.blind.cause);
+  return box(calm ? " quiet" : "", el("b", {}, headline), el("p", {}, said),
     acts.length ? el("div", { class: "wblindacts" }, acts) : null);
 }
 

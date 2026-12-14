@@ -884,5 +884,11 @@ label[hidden], [hidden] { display: none !important; }
 /* The camera could not see: what, why, and Light and Check now on one row. */
 .wblind { display: grid; gap: var(--sp-1); padding: var(--sp-2) var(--sp-3); border-radius: var(--control-radius); background: var(--warn-bg); color: var(--warn-ink); }
 .wblind.quiet { background: var(--sunk); color: inherit; }
+.wblind.quiet button:not(.primary) { background: var(--surface); border-color: var(--line); }
 .wblind p { margin: 0; font-size: var(--fs-body); }
 .wblindacts { display: flex; flex-wrap: wrap; gap: var(--sp-2); margin-top: var(--sp-1); }
+/* The frame brAIn judged, beside what it said; a press opens it whole. */
+.wblindbody { display: flex; gap: var(--sp-3); align-items: flex-start; }
+.wblindbody > .grow { display: grid; gap: var(--sp-1); min-width: 0; }
+.wblindpic { flex: none; display: block; line-height: 0; }
+.wblindpic img { width: 96px; height: 72px; object-fit: cover; border-radius: var(--control-radius); background: var(--sunk); }
