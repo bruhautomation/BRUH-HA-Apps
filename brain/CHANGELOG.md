@@ -8,6 +8,13 @@ All notable changes to **brAIn**, newest first. This project adheres to [Semanti
 
 - When brAIn's Claude sign-in has run out and cannot be renewed for BRUH Browser, the message now says why (Anthropic is limiting renewals, or the sign-in has ended) and what to do. The reason is also written to brAIn's log.
 
+## 5.5.102
+
+### Fixed
+
+- When you have passed over most of brAIn's own reports, it now raises one only when a measurement backs it, whatever the report is about. Food, water, heat, safety and security reports are raised as always. The scorecard fault now counts only the reports raised since then, so it stops coming back once those are wanted (#577).
+- brAIn now reads each sensor in its own unit. A Fahrenheit freezer probe is no longer read as Celsius, a difference from usual is converted as a difference, and brAIn quotes the sensor's unit or your house's unit correctly (#1901).
+
 ## 5.5.101
 
 ### Removed
