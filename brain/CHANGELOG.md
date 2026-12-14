@@ -2,6 +2,18 @@
 
 All notable changes to **brAIn**, newest first. This project adheres to [Semantic Versioning](https://semver.org).
 
+## 5.5.107
+
+### Added
+
+- brAIn keeps its own list at the top of Insights › Notes: open suggestions and chat requests left unfinished. Once a night, while the house is quiet, it works the top suggestion it composed from the house's own record. With "Let brAIn act without asking" on, it applies the change through the protected list and your house rules, with Undo in History › Changes; off, it stays a suggestion and nothing changes. Chat requests are listed to pick up or drop, never worked on their own. The weekly note lists what brAIn did on its own (#1903).
+- Something you switch on by hand at about the same time on 4 of 7 days is offered as a step in the automation already running then, and applied overnight when brAIn may act without asking (#1907).
+- Morph's light cards list the light's effects, and select cards their options, read live so new ones appear as soon as the device reports them (#1907).
+
+### Fixed
+
+- History › Changes no longer misses an accepted change that was written in the same second it was settled.
+
 ## 5.5.106
 
 ### Added
