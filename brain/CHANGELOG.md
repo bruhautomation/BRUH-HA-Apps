@@ -2,6 +2,15 @@
 
 All notable changes to **brAIn**, newest first. This project adheres to [Semantic Versioning](https://semver.org).
 
+## 5.5.92
+
+### Fixed
+
+- A finding quotes what the household told brAIn only when it is about that finding's own device or the same check: an answer about one of a phone's health sensors no longer lands on its notification finding (1834).
+- A quoted answer is the whole remembered sentence with its closing quote, or it is left out; a long finding is shortened before the quote rather than through it (1852).
+- A finding is offered as something brAIn can fix only when brAIn has an action that makes the change; one whose fix is a step in another app reads as yours to do, with Add to To Do (1853).
+- A finding from a study a person asked for is labelled with a short topic, never with their typed request, and its fix leads with the change that fixes it (1854).
+
 ## 5.5.91
 
 ### Fixed
