@@ -559,6 +559,16 @@ Then use it in `dashboard.yaml` as `type: custom:morph-pets`. The contract:
   ("last on Tue 8:12 PM" reads as the coming Tuesday). Every last-ran, last-on,
   last-seen and since on one card uses the same style. Morph's own cards use
   `pastWhen` (`util.js`); a built card writes the same shapes.
+- **An appliance that is offline is drawn quiet, not as a fault, and says
+  since when it was last seen.** Offline is read from Home Assistant, never
+  from a name: the entity is `unavailable`, or a `connectivity` binary
+  sensor on its device (the entity registry's `device_id`) is off, or its
+  own state is a connection value (`offline`, `disconnected`,
+  `not_connected`). The tile says "Offline since 6:50 PM" (`pastWhen`, from
+  the `last_changed` of whichever said so), its words and icon in
+  `--secondary-text-color`, its edge dashed; never rose or amber, never a
+  bare "Not connected" with no time. A tile with no icon starts its text at
+  its left padding, never after an empty icon-sized gap.
 - **A machine that is off shows that it is off, not its empty readings, and
   a chart ends where its readings stop.** An
   oven, a dryer or a heater in off or standby does not draw its live chart

@@ -19,7 +19,7 @@
 // control is markup, not a new handler.
 
 import { STATUS } from './styles.js';
-import { esc, mix, clamp, lightColor, lightTone, fmt, since, clock, ago, icon, friendly, shortName, UNAVAILABLE, domainOf, outdoorStale, minecraftStatus, lastSeen, isMoisture, probeOffline, pastWhen } from './util.js';
+import { esc, mix, clamp, lightColor, lightTone, fmt, since, clock, ago, icon, friendly, shortName, UNAVAILABLE, domainOf, outdoorStale, minecraftStatus, lastSeen, isMoisture, probeOffline, pastWhen, offlineWords } from './util.js';
 import * as history from './history.js';
 
 const STRIP = { span: 1, grow: 2, dir: 'side', want: 3, hk: 's' };
@@ -149,7 +149,7 @@ export function stripFace(o) {
   const sw = isSwitch && !o.dead ? `<span aria-hidden="true" class="track" style="background:${active ? mix(accent, 30) : 'transparent'};box-shadow:inset 0 0 0 1px ${active ? 'transparent' : 'var(--line2)'}"><span class="knob" style="left:${active ? 15 : 3}px;background:${active ? accent : 'var(--quiet)'}"></span></span>` : '';
   const valColor = o.valColor || (isSwitch ? (active ? accent : 'var(--muted)') : active ? 'var(--text)' : 'var(--quiet)');
   const bg = o.stripBg || (isSwitch && active ? mix(accent, 10) : 'transparent');
-  return `<div class="strip" style="box-shadow:inset 0 0 0 1px ${active ? mix(accent, o.edgeMix || 30) : 'var(--line)'};background-color:${bg}">${layer}
+  return `<div class="strip${o.offline ? ' offline' : ''}" style="box-shadow:inset 0 0 0 1px ${active ? mix(accent, o.edgeMix || 30) : 'var(--line)'};background-color:${bg}">${layer}
 <div class="sline${o.action ? ' act' : ''}">${icon(o.icon, { color: o.iconColor || (active ? accent : 'var(--quiet)'), active: o.iconActive != null ? o.iconActive : active, dur: o.dur, transform: o.iconTransform, partOpacity: o.partOpacity })}
 <span class="nv"><b>${esc(o.name)}</b><span class="vs" style="color:${valColor}">${statusHtml(o.val, { sep: o.sep, action: !!o.action })}</span></span><span class="flex1"></span>${o.hint ? `<span class="hint">${esc(o.hint)}</span>` : ''}${o.action ? `<span class="actword${o.armed ? ' armed' : ''}${o.actIcon && !o.armed ? ' hasicon' : ''}" style="--ac:${o.actionColor || accent}" aria-hidden="true"${o.armed ? '' : ` data-name="${esc(o.action + (o.actNoun ? ' ' + o.actNoun : ''))}"`}>${o.actIcon && !o.armed ? ACT_ICONS[o.actIcon] : ''}<span class="acttext">${esc(o.armed || o.action)}${o.actNoun && !o.armed ? `<span class="actnoun"> ${esc(o.actNoun)}</span>` : ''}</span></span>` : sw}</div></div>`;
 }
@@ -862,9 +862,9 @@ function sparkline(hass, eid, color, unit) {
 // #764: the face of something that has stopped answering, for every card
 // that shows a figure: the last figure it had (or —) greyed, the state in
 // words where the live state would be, and when it was last heard from.
-function goneBox(ctx, figure, size, ic, more) {
+function goneBox(ctx, figure, size, ic, more, offline) {
   const said = more || `${stateWord(ctx.st, ctx.hass)} · ${lastSeen(ctx.st)}`;
-  return `<div class="box" style="box-shadow:inset 0 0 0 1px var(--line)"><div class="row">${ic || ''}<b class="ttl">${esc(ctx.name)}</b>${ctx.hint ? `<span class="hint">${esc(ctx.hint)}</span>` : ''}</div><div class="rowb gonerow"><span class="${size} gone">${esc(figure)}</span><span class="sm goneword">${esc(said)}</span></div></div>`;
+  return `<div class="box${offline ? ' offline' : ''}" style="box-shadow:inset 0 0 0 1px var(--line)"><div class="row">${ic || ''}<b class="ttl">${esc(ctx.name)}</b>${ctx.hint ? `<span class="hint">${esc(ctx.hint)}</span>` : ''}</div><div class="rowb gonerow"><span class="${size} gone">${esc(figure)}</span><span class="sm goneword">${esc(said)}</span></div></div>`;
 }
 
 // #787: a moisture sensor that reads 0 is checked against its last day: one
@@ -892,8 +892,11 @@ const sensor = {
     const st = ctx.st; const unit = (st && st.attributes.unit_of_measurement) || '';
     const dc = st && st.attributes.device_class;
     const mc = st ? minecraftStatus(ctx.hass, ctx.card.entity) : null;
-    const ic = icon(dc === 'humidity' ? 'humid' : dc === 'temperature' ? 'thermo' : dc === 'power' || dc === 'energy' ? 'bolt' : 'dot', { color: ctx.accent, size: 16 });
+    const ic = icon(dc === 'humidity' ? 'humid' : dc === 'temperature' ? 'thermo' : dc === 'power' || dc === 'energy' ? 'bolt' : APPLIANCE.test(`${ctx.name} ${ctx.card.entity}`) ? 'appliance' : 'dot', { color: ctx.accent, size: 16 });
     if (st && !mc && UNAVAILABLE.includes(st.state)) return goneBox(ctx, '—', 'mid', ic);
+    // An appliance off the network (#1825): quiet, with since when.
+    const offl = st && !mc ? offlineWords(ctx.hass, ctx.card.entity) : '';
+    if (offl) return goneBox(ctx, 'Offline', 'mid', ic, offl.replace(/^Offline ?/, '') || 'not answering', true);
     const probe = deadProbe(ctx);
     if (probe) return goneBox(ctx, 'Offline', 'mid', ic, probe.replace(/^Sensor offline · /, ''));
     const val = !st ? 'Missing' : mc || (isNaN(parseFloat(st.state)) ? stateWord(st) : fmt(st.state, ''));
@@ -1288,9 +1291,13 @@ const entity = {
   face: (ctx) => {
     const st = ctx.st; const unit = (st && st.attributes.unit_of_measurement) || '';
     const mc = st ? minecraftStatus(ctx.hass, ctx.card.entity) : null;
-    const idle = st && !mc && IDLE.includes(st.state) && !unit;
-    const val = !st ? 'Missing' : mc || (off(st) ? `${stateWord(st, ctx.hass)}${lastSeen(st) ? ' \u00b7 ' + lastSeen(st) : ''}` : idle ? [stateWord(st, ctx.hass), since(st.last_changed)] : isNaN(parseFloat(st.state)) ? stateWord(st, ctx.hass) : fmt(st.state, unit));
-    return stripFace({ kind: 'none', sep: idle ? ' ' : ' \u00b7 ', icon: entityIcon(ctx), accent: ctx.accent, active: st && st.state === 'on', name: ctx.name, val, valColor: 'var(--muted)', hint: ctx.hint });
+    // An appliance that dropped off the network says so, and since when,
+    // drawn quiet rather than as a fault (#1825); so does one that is
+    // unavailable.
+    const gone = st && !mc && (off(st) ? stateWord(st, ctx.hass) + (lastSeen(st) ? ' \u00b7 ' + lastSeen(st) : '') : offlineWords(ctx.hass, ctx.card.entity));
+    const idle = st && !mc && !gone && IDLE.includes(st.state) && !unit;
+    const val = !st ? 'Missing' : mc || gone || (idle ? [stateWord(st, ctx.hass), since(st.last_changed)] : isNaN(parseFloat(st.state)) ? stateWord(st, ctx.hass) : fmt(st.state, unit));
+    return stripFace({ kind: 'none', sep: idle ? ' ' : ' \u00b7 ', icon: entityIcon(ctx), accent: ctx.accent, active: st && st.state === 'on' && !gone, offline: !!gone, name: ctx.name, val, valColor: gone ? 'var(--quiet)' : 'var(--muted)', hint: ctx.hint });
   },
   more: (ctx) => histBlock(ctx),
   tap: () => null,
