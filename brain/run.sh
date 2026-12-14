@@ -2463,19 +2463,30 @@ get_claude_launch_command() {
     else
         export BRAIN_TMUX_SESSION="claude-picker"
     fi
+    # ...and on the tmux SERVER ttyd attaches to, named rather than left to
+    # each caller's defaults. ttyd runs as root, so its tmux was root's
+    # (/tmp/tmux-0/default), while the panel dropped to the claude user to
+    # run tmux and so talked to a second server (/tmp/tmux-1000/default)
+    # with its own session called "claude": Continue in the terminal opened
+    # every window in a terminal nobody was shown. One socket, said once
+    # here, passed with -S by both, and it is the path a bare `tmux` run as
+    # root uses anyway, so a person's own `tmux ls` agrees with both.
+    export BRAIN_TMUX_SOCKET="${TMUX_TMPDIR:-/tmp}/tmux-$(id -u)/default"
+    mkdir -p "$(dirname "$BRAIN_TMUX_SOCKET")"
+    chmod 700 "$(dirname "$BRAIN_TMUX_SOCKET")"
 
     if [ "$auto_launch_claude" = "true" ]; then
         # brain-terminal-start, not claude-run directly: it checks whether the
         # chat tab has handed a conversation over and resumes it if so, and it
         # reads the permission switch when the session STARTS — no flag is
         # baked in here, or a change would wait for the next add-on restart.
-        echo "tmux new-session -A -s claude -c '${CLAUDE_PROJECT_DIR}' '/usr/local/bin/brain-terminal-start'"
+        echo "tmux -S '${BRAIN_TMUX_SOCKET}' new-session -A -s claude -c '${CLAUDE_PROJECT_DIR}' '/usr/local/bin/brain-terminal-start'"
     else
         if [ -f /usr/local/bin/brain-menu ]; then
-            echo "tmux new-session -A -s claude-picker -c '${CLAUDE_PROJECT_DIR}' '/usr/local/bin/brain-menu'"
+            echo "tmux -S '${BRAIN_TMUX_SOCKET}' new-session -A -s claude-picker -c '${CLAUDE_PROJECT_DIR}' '/usr/local/bin/brain-menu'"
         else
             bashio::log.warning "Session picker not found, falling back to auto-launch"
-            echo "tmux new-session -A -s claude -c '${CLAUDE_PROJECT_DIR}' '/usr/local/bin/brain-terminal-start'"
+            echo "tmux -S '${BRAIN_TMUX_SOCKET}' new-session -A -s claude -c '${CLAUDE_PROJECT_DIR}' '/usr/local/bin/brain-terminal-start'"
         fi
     fi
 }

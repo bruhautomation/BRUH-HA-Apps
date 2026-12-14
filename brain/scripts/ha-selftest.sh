@@ -382,6 +382,33 @@ case "$ttyd_code" in
         ;;
 esac
 
+# One tmux server for the terminal. The panel opens "Continue in the
+# terminal" windows on a tmux server; ttyd shows one. When those were two
+# servers (ttyd's tmux as root, the panel's as the claude user), every window
+# opened where nobody looks. The panel answers, because only root can see
+# both: the socket it uses, whether the session ttyd shows is on it, and any
+# other server holding a session of the same name.
+if [ "$ttyd_code" = "401" ]; then
+    tmux_check=$(curl -s -m 10 "http://127.0.0.1:8099/api/terminal/tmux" 2>/dev/null)
+    tmux_ok=$(echo "$tmux_check" | jq -r '.ok // empty' 2>/dev/null)
+    tmux_sock=$(echo "$tmux_check" | jq -r '.socket // empty' 2>/dev/null)
+    tmux_sess=$(echo "$tmux_check" | jq -r '.session // empty' 2>/dev/null)
+    tmux_others=$(echo "$tmux_check" | jq -r '.others // [] | join(", ")' 2>/dev/null)
+    if [ "$tmux_ok" = "true" ]; then
+        pass "Panel and terminal share one tmux server (${tmux_sock}, session ${tmux_sess})"
+    elif [ "$tmux_ok" = "false" ]; then
+        if [ -n "$tmux_others" ]; then
+            fail "A second tmux server also holds a '${tmux_sess}' session (${tmux_others}): windows the panel opens may not show in the terminal tab"
+        elif [ -z "$tmux_sock" ]; then
+            fail "The panel was not told which tmux server the terminal uses (BRAIN_TMUX_SOCKET): restart the add-on"
+        else
+            info "No '${tmux_sess}' session on ${tmux_sock} yet (the terminal tab starts it when first opened)"
+        fi
+    else
+        info "The panel did not say which tmux server it uses (older add-on?)"
+    fi
+fi
+
 # --- 4. custom integration --------------------------------------------------
 hdr "Home Assistant custom integration"
 if [ -f "$INTEGRATION_DIR/manifest.json" ]; then
