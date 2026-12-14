@@ -135,6 +135,7 @@ import secrets
 import shutil
 import html as html_lib
 import subprocess
+import sys
 import tempfile
 import threading
 import traceback
@@ -33574,6 +33575,40 @@ async def starting_middleware(request: web.Request, handler):
         status=503, headers={"Retry-After": "2", "Cache-Control": "no-store"})
 
 
+async def h_sibling_claude_login(request: web.Request) -> web.Response:
+    """Lend brAIn's Claude account sign-in to BRUH Browser (`sibling_login`).
+
+    Answers only BRUH Browser's own token, never a refresh token, and never
+    a setup-token or an API key. When the token has less left than the
+    caller needs, the tracker's own renewal is run first.
+    """
+    import sibling_login
+    if not sibling_login.caller_ok(request.headers.get("Authorization", "")):
+        return web.json_response(
+            {"ok": False, "error": "Only BRUH Browser, with its own token, is lent "
+                                   "brAIn's Claude sign-in."},
+            status=403, headers={"Cache-Control": "no-store"})
+    path = engine._credentials_path()
+    need = sibling_login.need_seconds(request.query.get("need"))
+    left = sibling_login.seconds_left(path)
+    if left is not None and left < need:
+        script = os.path.join(os.environ.get("BRAIN_SCRIPTS_DIR", "/opt/scripts"),
+                              "usage-limits-tracker.py")
+        try:
+            proc = await asyncio.create_subprocess_exec(
+                sys.executable, script, "--renew-under", str(int(need)),
+                stdout=asyncio.subprocess.DEVNULL, stderr=asyncio.subprocess.DEVNULL)
+            await asyncio.wait_for(proc.wait(), timeout=40)
+        except (OSError, asyncio.TimeoutError) as exc:
+            log.warning("could not renew the account sign-in for BRUH Browser: %s", exc)
+    other = False
+    if sibling_login.seconds_left(path) is None:
+        other = bool(await asyncio.to_thread(engine.get_auth))
+    status, answer = sibling_login.lend(path, other_sign_in=other)
+    return web.json_response(answer, status=status,
+                             headers={"Cache-Control": "no-store"})
+
+
 async def h_ready(request: web.Request) -> web.Response:
     """Whether the start has finished — what the starting page polls."""
     return web.json_response({"ready": startup_ready(),
@@ -33870,6 +33905,7 @@ def make_app() -> web.Application:
     app.router.add_get("/api/auth/setup/status", h_setup_status)
     app.router.add_post("/api/auth/setup/cancel", h_setup_cancel)
     app.router.add_get("/api/health", h_health)
+    app.router.add_get("/api/sibling/claude-login", h_sibling_claude_login)
     app.router.add_get("/api/chat/stream", h_chat_stream)
     app.router.add_get("/api/chat/state", h_chat_state)
     app.router.add_post("/api/chat/send", h_chat_send)

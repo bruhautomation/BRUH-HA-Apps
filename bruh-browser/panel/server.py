@@ -40,6 +40,7 @@ from aiohttp.abc import AbstractAccessLogger
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
+import brain_login  # noqa: E402
 import browsers as browser_choice  # noqa: E402
 import profiles as shopping  # noqa: E402
 import runner  # noqa: E402
@@ -452,6 +453,9 @@ class QuietAccessLogger(AbstractAccessLogger):
                         status, time_taken * 1000)
 
 
+LOGIN = brain_login.BrainLogin(TOKEN_FILE)
+
+
 async def _ticker(app):
     chrome = app[STATE_KEY]["chrome"]
 
@@ -461,6 +465,10 @@ async def _ticker(app):
                 await asyncio.to_thread(chrome.tick)
             except Exception:  # noqa: BLE001 - the timer must outlive one bad tick
                 log.exception("Chrome tick failed")
+            try:
+                await asyncio.to_thread(LOGIN.peek)
+            except Exception:  # noqa: BLE001 - nor one bad look at brAIn
+                log.exception("Could not look at brAIn's sign-in")
             await asyncio.sleep(TICK_S)
 
     task = asyncio.create_task(loop())
@@ -474,7 +482,9 @@ def make_errands(chrome: Chrome, store: Path | None = None, run=None) -> errands
             log.info("Closed the sign-in window before an errand")
         for _ in range(20):
             if chrome.running():
-                return None
+                # The sign-in last: brAIn is asked for one that outlives the
+                # errand only once there is a Chrome for it to drive.
+                return LOGIN.ensure(options()["timeout_minutes"] * 60)
             time.sleep(1)
         tail = " ".join(chrome.state().get("log_tail") or [])[-300:]
         return ("Chrome is not running, so the errand could not start."

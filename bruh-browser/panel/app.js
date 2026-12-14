@@ -19,7 +19,7 @@ const STEP_ACTIONS = {
        buttons: [["Open the Web Store page", "open", "webstore"], ["Open Chrome's extensions page", "open", "extensions", true]] },
   2: { how: "Open claude.ai below and sign in, then click the puzzle-piece icon in Chrome's toolbar, open Claude, and sign in there too if it asks.",
        buttons: [["Open claude.ai", "open", "claude"]] },
-  3: { how: "A terminal opens on the browser's screen below, running Claude Code. Choose your Claude account (or type /login); its sign-in page opens in this Chrome. When it says you are signed in, press Test: the terminal closes by itself.",
+  3: { how: "If brAIn is signed in with your Claude account, this step does itself: this app borrows that sign-in, so you sign in once. Otherwise, or if you would rather sign in here: a terminal opens on the browser's screen below, running Claude Code. Choose your Claude account (or type /login); its sign-in page opens in this Chrome. When it says you are signed in, press Test: the terminal closes by itself.",
        buttons: [["Open the sign-in window", "terminal"]] },
   4: { how: "If the extension still asks before it acts: in the live browser below, click the Claude icon in Chrome's toolbar (or the puzzle-piece icon, then Claude) to open its side panel, and answer its question with Allow, choosing the answer that keeps allowing the site if it offers one. The extension's site permissions page lists the sites it may act on. Then press Run the Test.",
        buttons: [["Open the extension's site permissions", "open", "permissions"], ["Run the Test", "test", null, true]] },

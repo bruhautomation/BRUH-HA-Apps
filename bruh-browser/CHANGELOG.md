@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.3.1
+
+### Added
+
+- **One Claude sign-in.** When brAIn (5.5.100 or later) is signed in with your Claude account, BRUH Browser uses that sign-in by itself and setup step 3 is done without a second login. If brAIn is signed in with a token or an API key, step 3 says so and the sign-in window still works as before. A sign-in you made here is kept.
+
 ## 0.3.0
 
 ### Added

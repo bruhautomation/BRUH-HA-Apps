@@ -12,7 +12,8 @@ is done when the thing it asks for is there.
    is proved by the Test (step 4) and said to be unknown until then — never
    claimed.
 3. Claude Code is signed in with a Claude account: `~/.claude/.credentials.json`
-   carries a `claudeAiOauth` token. An API key (in `~/.claude.json` or the
+   carries a `claudeAiOauth` token, its own or the one borrowed from brAIn
+   (`brain_login`), and the step says which. An API key (in `~/.claude.json` or the
    environment) is called out, because it keeps the Chrome integration off.
 4. The extension acts without asking in this Chrome. Every errand tells it
    so (`runner.environment`: `CLAUDE_CHROME_PERMISSION_MODE`), but whether
@@ -29,6 +30,8 @@ from __future__ import annotations
 import json
 import os
 from pathlib import Path
+
+import brain_login
 
 EXTENSION_ID = "fcoeoabgfenejglbffodgkkbkcdhcgfn"
 MIN_EXTENSION = (1, 0, 36)
@@ -105,10 +108,21 @@ def claude_code() -> dict:
     config = _read_json(home / ".claude.json")
     api_key = bool(os.environ.get("ANTHROPIC_API_KEY")) or bool(
         isinstance(config, dict) and config.get("primaryApiKey"))
+    lent = brain_login.state()
     if isinstance(oauth, dict) and oauth.get("accessToken"):
         plan = str(oauth.get("subscriptionType") or "").strip()
-        detail = "Claude Code is signed in with a Claude account" + (
-            f" ({plan} plan)." if plan else ".")
+        if lent["mode"] == "brain":
+            left = lent["seconds_left"]
+            if left is not None and left <= 0 and lent["error"]:
+                # Borrowed, run out, and brAIn would not lend a new one.
+                return {"status": "not_yet", "plan": plan, "detail": (
+                    "The sign-in borrowed from brAIn has run out. " + lent["error"] +
+                    " Or sign in here instead.")}
+            detail = "Claude Code uses brAIn's Claude sign-in" + (
+                f" ({plan} plan)" if plan else "") + ": nothing to do here."
+        else:
+            detail = "Claude Code is signed in with a Claude account" + (
+                f" ({plan} plan)." if plan else ".")
         if api_key:
             detail += (" An API key is also set, and an API key keeps the Chrome "
                        "integration off: sign in again with /login and choose your "
@@ -120,7 +134,9 @@ def claude_code() -> dict:
             "Claude Code has an API key, which keeps the Chrome integration off. "
             "Open the sign-in window, type /login and choose your Claude account "
             "(a paid plan).")}
-    return {"status": "not_yet", "plan": "", "detail": "Claude Code is not signed in."}
+    return {"status": "not_yet", "plan": "", "detail": (
+        "Claude Code is not signed in. " + (lent["error"] + " Or sign in here instead."
+                                            if lent["error"] else "")).strip()}
 
 
 def acting(last_test: dict | None, last_blocked: dict | None) -> dict:
