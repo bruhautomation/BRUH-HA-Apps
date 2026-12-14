@@ -17,25 +17,29 @@
     <span class="brand-name">BRight</span>
     <span class="brand-sub">light show director</span>
   </div>
-  <div class="tabs-wrap" id="tabsWrap">
-  <button type="button" class="tabs-more start" id="tabsBack" aria-label="Earlier tabs" disabled>‹</button>
+  <!-- The page opens on Party, the screen for playing an evening; the
+       measuring tools (Lab) are last. On a phone the first three tabs are
+       always on the row and the rest are behind one More button that
+       opens them as a row of their own, so no tab is ever cut in half
+       (`.tab-extra`, `#tabsMore`). A link to #lab (or any tab's name)
+       opens that tab. -->
   <nav class="tabs" id="tabs">
-    <button class="tab active" data-tab="lab">Lab</button>
-    <button class="tab" data-tab="map">Light Map</button>
-    <button class="tab" data-tab="effects">Effects</button>
-    <button class="tab" data-tab="library">Library</button>
+    <button class="tab active" data-tab="party">Party</button>
     <button class="tab" data-tab="shows">Shows</button>
-    <button class="tab" data-tab="manual">Manual</button>
-    <button class="tab" data-tab="calibrate">Calibrate</button>
-    <button class="tab" data-tab="party">Party</button>
+    <button class="tab" data-tab="library">Library</button>
+    <button class="tab tab-extra" data-tab="map">Light Map</button>
+    <button class="tab tab-extra" data-tab="effects">Effects</button>
+    <button class="tab tab-extra" data-tab="manual">Manual</button>
+    <button class="tab tab-extra" data-tab="calibrate">Calibrate</button>
+    <button class="tab tab-extra" data-tab="lab">Lab</button>
+    <button type="button" class="tab tabs-toggle" id="tabsMore"
+            aria-expanded="false" aria-controls="tabs">5 more ▾</button>
   </nav>
-  <button type="button" class="tabs-more end" id="tabsOn" aria-label="More tabs" disabled>›</button>
-  </div>
  </div>
 </header>
 
 <main class="wrap">
-  <section class="pane active" id="pane-lab">
+  <section class="pane" id="pane-lab">
     <p class="muted tab-intro">Latency and feasibility, measured in
       <em>your</em> house — the numbers every show's cue timing is built
       from.</p>
@@ -140,6 +144,7 @@
           name for a group, usually a room: type the same word on several
           lights and they are one zone, so an effect can say "the kitchen"
           or a chase can travel room by room. Nothing needs a zone.</p>
+        <p class="muted" id="mapRoleMarks"></p>
       </details>
       <div id="mapSelection" class="map-selection"></div>
       <div id="mapFloor" class="map-floor"></div>
@@ -176,7 +181,9 @@
       </div>
       <p class="muted small">A zone groups lights, usually a room, so an
         effect can light just the kitchen or a chase can go room to room;
-        a light with no zone still plays in every show.</p>
+        a light with no zone still plays in every show. Pick a light's zone
+        on its row; tap the light itself to pick it out on the map above,
+        where you can move it, change its role or remove it.</p>
       <p id="mapListSummary" class="small"></p>
       <!-- Found bulbs the map does not have, with the press that adds them
            (`renderMapMissing`). -->
@@ -253,8 +260,7 @@
         <h3>Preview</h3>
         <span>
           <button id="btnFxPreview" class="btn primary">Preview</button>
-          <button id="btnFxPlay" class="btn small">▶ Play</button>
-          <button id="btnFxLive" class="btn">Run it on the lights</button>
+          <button id="btnFxPlay" class="btn small" disabled>▶ Play</button>
         </span>
       </div>
       <div class="demo-controls fx-keep">
@@ -262,12 +268,30 @@
                placeholder="Name to keep it under" aria-label="Name to keep this effect under">
         <button id="btnFxSave" class="btn primary">Keep</button>
       </div>
-      <div id="fxFloor" class="map-floor preview-floor"></div>
-      <canvas id="fxTimeline" class="fx-timeline" height="120"></canvas>
-      <input type="range" id="fxScrub" min="0" max="100" value="0"
-             class="fx-scrub">
+      <!-- Until there is a preview to show, the card says what it needs
+           in words instead of drawing an empty floor and a bare slider
+           (`fxEmptyState` in app.js). -->
+      <div id="fxEmpty" class="fx-empty">
+        <p id="fxEmptyText" class="muted"></p>
+        <button id="btnFxToMap" class="btn small" type="button" hidden>Open the Light Map</button>
+      </div>
+      <div id="fxFloor" class="map-floor preview-floor" hidden></div>
+      <canvas id="fxTimeline" class="fx-timeline" height="120" hidden></canvas>
+      <label class="fx-scrub-row" id="fxScrubRow" hidden>
+        <span class="fx-scrub-head"><span>Time in the preview</span>
+          <output id="fxScrubAt" for="fxScrub">0.0 s</output></span>
+        <input type="range" id="fxScrub" min="0" max="100" value="0"
+               class="fx-scrub">
+      </label>
       <div id="fxCost" class="cal-status"></div>
       <div id="fxStatus" class="cal-status"></div>
+      <!-- The one button here that reaches the real bulbs, set apart from
+           the preview-only ones above. -->
+      <div class="fx-live">
+        <button id="btnFxLive" class="btn live">💡 Run it on the lights</button>
+        <span class="muted small">Plays it on the real bulbs now; they go
+          back to how they were when it ends.</span>
+      </div>
     </div>
 
     <div class="card">
@@ -678,7 +702,7 @@
       <div id="calProfiles" class="list"><p class="muted">Nothing calibrated yet.</p></div>
     </div>
   </section>
-  <section class="pane" id="pane-party">
+  <section class="pane active" id="pane-party">
     <p class="muted tab-intro">A whole evening: every track gets its
       own show, the next one choreographs itself while this one plays.
       One track at a time — and building or testing a show — lives on the
@@ -763,8 +787,8 @@
         them. Nothing ticked plays every song in your music folders,
         leaving out the short clips listed last.
         A song with no show yet gets one written while the party runs.
-        A song keeps every show built for it; <em>Which show</em> picks the
-        one to play, and Latest is the newest.</p>
+        A song with more than one show has a picker on its line for which
+        one to play; Latest is the newest.</p>
       <div id="partySetCount" class="row-note muted" aria-live="polite"></div>
       <div id="partySet" class="list party-set"></div>
       <div class="party-save">
