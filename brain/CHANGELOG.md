@@ -2,6 +2,22 @@
 
 All notable changes to **brAIn**, newest first. This project adheres to [Semantic Versioning](https://semver.org).
 
+## 5.5.109
+
+### Added
+
+- A new chat or terminal conversation knows what you talked about lately, from short digests built without a model run, and brAIn can search your past conversations (chat and terminal only) (#1916).
+- Claude desktop and claude.ai can ask brAIn what it knows, and administrators can search past conversations, through Home Assistant's own Model Context Protocol Server; the setup is in the docs. Read-only (#1917).
+
+### Fixed
+
+- Continue in the terminal now opens the conversation in the terminal tab: the panel and the terminal use one tmux server, and the self-test checks they do (#1915).
+- The Chats list no longer loses your conversations after about a week, and conversations older than Claude Code's 30-day clean-up can still be opened and continued. The terminal's own `/resume` still lists brAIn's background runs too (#1919).
+
+### Security
+
+- The terminal's password is no longer on ttyd's command line, where any process in the add-on could read it. ttyd listens on a socket only the add-on can open, and the direct port asks for the same password (#1918).
+
 ## 5.5.108
 
 ### Fixed
