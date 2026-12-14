@@ -143,6 +143,21 @@ LOG_KEEP=200
 PROCESSED_PRUNE_DAYS=30
 
 VOICE_SEPARATOR="-----VOICE-----"
+# An optional third part: dated lines for the People profiles
+# (panel/people.py), one JSON object per line. Asked for only when the
+# house has people to file them on; a pass that leaves it out files none.
+PEOPLE_SEPARATOR="-----PEOPLE-----"
+PEOPLE_PY=""
+for _pp in "${BRAIN_PANEL_DIR:-/opt/panel}/people.py" \
+           "$(dirname "${BASH_SOURCE[0]}")/../panel/people.py"; do
+    if [ -r "$_pp" ]; then
+        PEOPLE_PY="$_pp"
+        break
+    fi
+done
+unset _pp
+PEOPLE_INTRO="Then print exactly this separator on its own line:"
+PEOPLE_RULES="Then, for each NEW candidate fact that says something about one of the people who live here, print one JSON object per line: {\"person\": \"<an id from the list below>\", \"section\": \"projects\" or \"values\" or \"routines\" or \"questions\" or \"notes\", \"line\": \"<one short plain sentence about that person>\"}. A fact's speaker field names who said it, so I or my in it is that person. Only what the facts say: what they are working on, what they care about, their routines, questions they are still working out. Never health, money, relationships, beliefs or where anybody was; never a judgement of a person; no entity ids. Print nothing after the separator when no fact is about a person. The people who live here:"
 
 # The two blocks a pass is told about provenance (plan 2.3). Constants, and
 # not written inline in the prompt's ${var:+...}: an apostrophe or a double
@@ -357,8 +372,14 @@ Then print exactly this separator on its own line:
 ${VOICE_SEPARATOR}
 
 Then print a voice.md distillate (${VOICE_MAX_BYTES} bytes maximum, hard): ONLY entity nicknames, the top preferences, and device caveats — what a voice assistant needs on every request. Short markdown bullets.
+${PROMPT_PEOPLE:+
+${PEOPLE_INTRO}
+${PEOPLE_SEPARATOR}
 
-Output ONLY the two files and the separator — no commentary, no code fences.
+${PEOPLE_RULES}
+${PROMPT_PEOPLE}
+}
+Output ONLY the files and the separators — no commentary, no code fences.
 ${retry_note}
 PROMPT
 }
@@ -646,7 +667,7 @@ consolidate_once() {
 
     local prompt output out_file attempt=1 retry_note=""
     local asked_to_shrink_memory=""
-    local new_memory new_voice old_content new_content shrink_floor
+    local new_memory new_voice new_people old_content new_content shrink_floor
     local over voice_over overshot
     local check_attempt=1 check_note="" check_out check_rc evict_args checked=""
     out_file=$(mktemp 2>/dev/null || echo "/tmp/brain-memory-out.$$")
@@ -657,6 +678,10 @@ consolidate_once() {
     # "(unverified)"). Globals, read by build_prompt.
     PROMPT_PROTECTED=""
     PROMPT_UNTRUSTED=""
+    PROMPT_PEOPLE=""
+    if [ -n "$PEOPLE_PY" ] && command -v python3 > /dev/null 2>&1; then
+        PROMPT_PEOPLE=$(python3 "$PEOPLE_PY" roster 2>/dev/null || true)
+    fi
     if mh_available; then
         PROMPT_PROTECTED=$(mh protected --memory "$MEMORY_FILE" 2>/dev/null || true)
         PROMPT_UNTRUSTED=$(mh untrusted --inbox-dir "$INBOX_DIR" 2>/dev/null || true)
@@ -693,6 +718,11 @@ consolidate_once() {
 
         new_memory=$(printf '%s\n' "$output" | sed "/^${VOICE_SEPARATOR}\$/,\$d")
         new_voice=$(printf '%s\n' "$output" | sed "1,/^${VOICE_SEPARATOR}\$/d")
+        new_people=""
+        if printf '%s\n' "$new_voice" | grep -qxF -- "$PEOPLE_SEPARATOR"; then
+            new_people=$(printf '%s\n' "$new_voice" | sed "1,/^${PEOPLE_SEPARATOR}\$/d")
+            new_voice=$(printf '%s\n' "$new_voice" | sed "/^${PEOPLE_SEPARATOR}\$/,\$d")
+        fi
 
         # Sanity checks: both parts non-empty, memory keeps its section
         # structure, and neither blows its size cap. On failure, keep the old
@@ -911,6 +941,15 @@ consolidate_once() {
         # memory.md already landed, so this pass DID happen — voice.md is a
         # derived distillate and the next pass rebuilds it.
         log "memory.md updated but voice.md could not be written — it will be rebuilt next pass"
+    fi
+
+    # The People profiles' dated lines, after the document landed: the
+    # panel's module checks each one (a person in the house, no sensitive
+    # subject, no judgement, no id) and files it with today's date.
+    if [ -n "$PROMPT_PEOPLE" ] && [ -n "$(printf '%s' "$new_people" | tr -d '[:space:]')" ]; then
+        local people_filed
+        people_filed=$(printf '%s\n' "$new_people" | python3 "$PEOPLE_PY" merge 2>/dev/null || echo 0)
+        log "filed ${people_filed:-0} line(s) on the People profiles"
     fi
 
     record_change "$current_memory" "$new_memory" "snapshots/$snapshot" "consolidation"

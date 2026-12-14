@@ -74,14 +74,15 @@ WEEK_S = 7 * 86400
 # panel still send this week's without ever sending two.
 MIN_GAP_S = 6 * 86400
 
-# Person-facing free text, read by everyone in the house as a
-# notification. The shared rules (no invented numbers, names, local time,
+# Person-facing free text, read by everyone in the house as a note in
+# Insights › Notes (#1902). The shared rules (no invented numbers, names, local time,
 # privacy) are prompt_kit's; what is left is this report's own shape. It
 # runs with reading tools, capped in words here because a report that goes
 # looking turns into next week's news.
 SYSTEM = prompt_kit.assemble(
-    "You write one short weekly message about one home, delivered as a "
-    "notification and read by everyone in the house.",
+    "You write one short weekly message about one home, kept as a note in "
+    "brAIn's panel (the phone is only told it is there) and read by "
+    "everyone in the house.",
     inputs=(
         "You are given the week's own numbers, already gathered: the "
         "energy, the problems found and answered, what was learned, and "
@@ -348,7 +349,7 @@ def worth_reporting(state: dict) -> bool:
         return True
     if (state.get("learned") or {}).get("total"):
         return True
-    if state.get("limit"):
+    if state.get("limit") or state.get("own_work"):
         return True
     power = state.get("energy") or {}
     return bool(power.get("available") and power.get("energy"))
@@ -402,6 +403,9 @@ def week_lines(state: dict) -> list[str]:
     lore = state.get("learned") or {}
     if lore.get("available") and lore.get("total"):
         out.append(f"{lore['total']} new thing(s) filed into memory")
+    if state.get("own_work"):
+        out.append(f"{len(state['own_work'])} change(s) made on its own "
+                   "overnight, listed under the report")
     return out
 
 

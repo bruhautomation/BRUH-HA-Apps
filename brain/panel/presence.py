@@ -1491,6 +1491,11 @@ SYSTEM = prompt_kit.assemble(
 - Never propose a kind of touch a person asked for less of, and fewer
   touches for anybody who left recent ones unanswered.
 - No entity ids, no emoji, no exclamation marks; under 160 characters.
+- Restraint is for interruptions (touches, messages), never for
+  initiative. A growth note or the paragraph may make touches fewer or
+  shorter; it never tells brAIn to ask fewer questions, study less,
+  propose less or stop learning about the household. When a kind of
+  question was unwanted, the note names that kind.
 - A growth note is about brAIn, never a rule for the household, and
   never about its voice or its name. Write it as a note to yourself
   ("Keep evening touches to one line"), never naming brAIn or its name.

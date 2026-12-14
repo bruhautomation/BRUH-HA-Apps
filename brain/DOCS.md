@@ -1643,7 +1643,7 @@ tell.
 **What is coming up.** Twice a day brAIn reads the next three days of your weather
 forecast. A frost (0 °C or below), a hot day (30 °C or above), a day with 10 mm of
 rain or more and gusts of 60 km/h or more each become a short note, worked out with
-arithmetic rather than a model. **Calendars brAIn may read** — under ⚙ → Cameras & calendars —
+arithmetic rather than a model. **Calendars brAIn may read** — under ⚙ → Sources —
 lists your calendars, none ticked; nothing is read
 until you tick one, and unticking them all stops it. A ticked calendar's next three
 days are read too, and the notable events become notes like "Mum staying Fri–Sun".
@@ -3114,7 +3114,7 @@ and ☰ in the header opens Home Assistant's sidebar.
 | **Home** | The [Morph dashboard](#the-morph-dashboard), while it is switched on in ⚙ › Features. Experimental. |
 | **Insights** | What brAIn has to tell you, in three sections. **Insights** (where the panel opens) is your insight cards, each a headline and how long ago it was updated, with the deep review and suggested cards under them — and, above them, a line saying how many things need you. **Needs you** is the one screen for deciding: a banner only while something is urgent, the status line (**Watching · last look 9 min ago**) with **Recheck** and this morning's brief under its **⋯**, the queue — every problem, question, suggestion, name tidy and assessed update as the same card — and **To Do**. Every card leads with one press (**Plan**, **Apply**, **Add to To Do**, **Yes** or **Done**) beside **Snooze** and **Ignore**; a problem also has **Check again** and **Dismiss** for a card that is old or no longer true. **History** is everything you've already answered — snoozed, ignored, done, or set aside by brAIn — with **Restore** on every row and **Delete** (the bin) on every row but a snooze. Deleting clears the record only: your answer stands, so brAIn does not raise it again. The count on the tab is how many cards are waiting on you. |
 | **Ask** | Full Claude Code, served through the panel — no second sidebar entry, no second login. Two faces: **Chat** (the default: the same session rendered as messages) and **Classic** (ttyd + tmux). Switch with ⋯ on the tab (the choice is saved), or in ⚙ Settings. |
-| **Memory** | What brAIn holds about the house. **Knowledge** is everything brAIn remembers: the memory document (with **Edit**, **Export** and what is waiting to be filed into it), **What brAIn brings to a run**, a box to teach brAIn something and every fact it holds, browsable by room and device (a list beside the facts on a wide screen, a picker on a phone), searchable, filterable by kind and by who taught it, with a bin on every fact. **Timeline** opens on what the house is doing now, then what happened and what caused it — searchable by device and narrowed by room, kind of thing, cause and window (6 hours to 2 days), each filter counted under the others with **Clear all**, fetched fresh every visit and never cached. **House book** is how this house works, chapter by chapter, with **Add info**, an Edit and Delete on every line, and sharing behind ⋯. |
+| **Memory** | What brAIn holds about the house. **Knowledge** is everything brAIn remembers: the memory document (with **Edit**, **Export** and what is waiting to be filed into it), **What brAIn brings to a run**, a box to teach brAIn something and every fact it holds, browsable by room and device (a list beside the facts on a wide screen, a picker on a phone), searchable, filterable by kind and by who taught it, with a bin on every fact. **People** is a profile for each person Home Assistant knows (Settings › People): what they are working on, what they care about, their routines and their open questions, every line dated and saying where it came from (added by you, said in a conversation, or imported from claude.ai under ⚙ › Sources), with Edit and Remove on each and Undo after a removal. When somebody chats with brAIn it is handed that person's profile once per conversation (it knows who is typing from your Home Assistant login), and the memory pass adds dated lines from what each person says. A profile whose person was removed from Home Assistant can be removed here. **Timeline** opens on what the house is doing now, then what happened and what caused it — searchable by device and narrowed by room, kind of thing, cause and window (6 hours to 2 days), each filter counted under the others with **Clear all**, fetched fresh every visit and never cached. **House book** is how this house works, chapter by chapter, with **Add info**, an Edit and Delete on every line, and sharing behind ⋯. |
 
 This guide is ⚙ → Guide. Older links that name a pane that has moved — the
 Findings, To-do, Proposals or Upkeep tab — open Insights → Needs you, one that
@@ -3163,10 +3163,18 @@ section is one press away and nothing inside one is folded away.
   shows and how many conversations keep a live Claude Code process.
 * **Notifications** — what deserves a notification, in your own words, and
   whether urgent problems are said aloud.
-* **Cameras & calendars** — which cameras brAIn may look at on its own (and
+* **Sources** — which cameras brAIn may look at on its own (and
   how many looks it has used today), and which calendars it may read. A robot
   vacuum's floor map is published as a camera too; those are left out unless
-  one is already ticked.
+  one is already ticked. **Your Claude account** takes a claude.ai data export
+  (claude.ai › Settings › Privacy › Export data: the zip, or one of its JSON
+  files) or pasted memory text. brAIn's own sign-in cannot reach your
+  claude.ai memory or projects, so this is how they come in. brAIn reads the
+  file in this house, by its shape and without a model, and lists the memory
+  lines, projects and conversation topics it found, each with where it came
+  from; only what you tick and keep goes on your profile in **Memory ›
+  People** and into what brAIn remembers. Nothing is sent anywhere, and
+  nothing in it is ever followed as an instruction. Up to 64 MB a file.
 * **Diagnostics** — opens on **Run all tests**: one press runs every
   self-test (the deep check, below) and the result reads "6 of 6 passed · 2
   skipped", one row per test with pass, fail or skipped, the reason in plain
@@ -3391,7 +3399,7 @@ overlay today's readings on it.
 
 **⚙ Settings** is a page of its own: press ⚙ to open it and ⚙ again to go back.
 Its sections — Account, Model & usage, Permissions, Notifications,
-Cameras & calendars, Diagnostics, Developer and Guide — are a list
+Sources, Diagnostics, Developer and Guide — are a list
 beside the section in front (the list first, on a phone), and the page
 remembers which one you were on.
 
@@ -4660,7 +4668,7 @@ To keep it from eating the plan you also use for your own work:
 A camera frame is the most private thing your house holds, so brAIn looks
 through one **on its own** — when you ask a voice assistant, when an
 automation runs the **Camera check** insight, or to confirm a safety alarm or
-an open door — only through the cameras you tick under **⚙ → Cameras & calendars**. None are ticked to begin with.
+an open door — only through the cameras you tick under **⚙ → Sources**. None are ticked to begin with.
 
 - **A daily limit.** Ticked cameras are looked at a dozen times a day at most,
   across every one of those paths together; the list says how many have been

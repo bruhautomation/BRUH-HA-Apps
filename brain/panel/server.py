@@ -151,6 +151,7 @@ import answers as answers_mod
 import appliances
 import atomic_write
 import automation_writer
+import backlog
 import baselines
 import brain_status
 import brief
@@ -210,6 +211,7 @@ import features
 import learning_report
 import fixer
 import morph_service
+import people
 import personality
 import presence
 import shell_link
@@ -237,6 +239,7 @@ import importance
 import plain_words
 import notify_learn
 import notify_router
+import notes_store
 import numfmt
 import override_ledger
 import onboarding
@@ -1837,7 +1840,7 @@ async def _send_notification(rows: list[dict], held: bool = False,
                              message: tuple[str, str] | None = None,
                              buttons: list[dict] | None = None, *,
                              kind: str = "", dispatched: bool = False,
-                             delivery: str = "") -> bool:
+                             delivery: str = "", link: str | None = None) -> bool:
     """Deliver one message. A failure is a log line, never an exception.
 
     The finding is already safe on the list before this is called, so a
@@ -1878,7 +1881,7 @@ async def _send_notification(rows: list[dict], held: bool = False,
     delivery = delivery or deliveries.new_id()
     kind = kind or _delivery_kind(rows, held, _sev)
     data = {**({"actions": buttons} if buttons else {}),
-            **notify_router.open_link(service, addon_options.panel_path()),
+            **notify_router.open_link(service, link or addon_options.panel_path()),
             **({"tag": deliveries.tag_for(delivery)}
                if notify_router.can_answer(service) else {})}
     import ha_data
@@ -2303,6 +2306,56 @@ def _rhythm_diagnostics() -> dict:
     }
 
 
+def _learning_diagnostics() -> dict:
+    """When each learning loop last PRODUCED something, for the health
+    verdict's stall rule (`health._learning_problems`): curiosity's last
+    answer that was filed, the newest built-in study topic studied, and the
+    consolidator's newest change to memory. `off` is the household's
+    switch (⚙ › Features › Learning loop; curiosity also has its own
+    option), and a loop switched off is never flagged. `since` is the
+    oldest memory version kept, so a loop that has never produced anything
+    is judged against how long brAIn has been learning. Never raises: a
+    store that cannot be read is a field left out."""
+    import memory_history  # noqa: PLC0415 — only this reader needs it
+    try:
+        learning = features.learning_on()
+    except Exception:  # noqa: BLE001 — unreadable is on, the visible way
+        learning = True
+    out: dict = {"curiosity": {"off": not (learning and _curiosity_enabled())},
+                 "study": {"off": not learning},
+                 "consolidator": {"off": not learning}}
+    try:
+        log_rows = curiosity.load().get("log") or []
+        filed = [int(r.get("ts") or 0) for r in log_rows
+                 if r.get("filed") or r.get("status") in ("explained", "guessed")]
+        if filed:
+            out["curiosity"]["last"] = max(filed)
+    except Exception as exc:  # noqa: BLE001
+        log.debug("learning: curiosity unreadable: %s", exc)
+    try:
+        topics = json.loads((MEMORY_DIR / "curriculum.json").read_text(
+            encoding="utf-8"))
+        stamps = [int((v or {}).get("ts") or 0) for v in topics.values()
+                  if isinstance(v, dict)]
+        if any(stamps):
+            out["study"]["last"] = max(stamps)
+    except (OSError, ValueError, AttributeError):
+        pass
+    try:
+        kept = memory_history.versions()
+        if kept:
+            since = int(kept[0].get("ts") or 0)
+            for row in out.values():
+                row["since"] = since
+        made = [int(v.get("ts") or 0) for v in kept
+                if v.get("kind") == "consolidation"]
+        if made:
+            out["consolidator"]["last"] = max(made)
+    except Exception as exc:  # noqa: BLE001
+        log.debug("learning: memory history unreadable: %s", exc)
+    return out
+
+
 def _curiosity_diagnostics() -> dict:
     """What brAIn is curious about, what it has asked, and what it learned.
 
@@ -2484,6 +2537,10 @@ async def _weekly_state(now: float) -> dict:
         limit=usage_pressure.report_lines(
             tally, await asyncio.to_thread(settings_store.load)))
     state["limit_tally"] = tally
+    # What the nightly step changed on its own this week, in code: the
+    # note's closing list (`backlog.shipped_section`), never paraphrased.
+    state["own_work"] = backlog.shipped(
+        (await asyncio.to_thread(backlog.load))["log"], since, now)
     return state
 
 
@@ -2620,18 +2677,44 @@ async def _send_weekly(now: float, *, pressed: bool = False) -> str:
         return ""
 
     body = weekly.tidy(result.get("text") or result.get("raw") or "")
-    if not body or not notify_router.compose_weekly(body)[1].strip():
+    if not body:
         WEEKLY_STATE["last_error"] = "the reply was too short to send"
         log.warning("weekly report: %s", WEEKLY_STATE["last_error"])
         return ""
+    body += backlog.shipped_section(state.get("own_work") or [],
+                                    personality.assistant_name())
 
     WEEKLY_STATE["last_error"] = ""
     WEEKLY_STATE["last_text"] = body
     schedule_store.set_text(WEEKLY_TEXT_KEY, body)
-    await _send_notification([{"text": body, "severity": "info"}],
-                             message=notify_router.compose_weekly(body),
-                             kind="weekly")
+    # The report is a note in Insights › Notes, and the phone is only told
+    # that it is there (#1902): a notification is a line on a lock screen,
+    # not somewhere to read a week.
+    note = await asyncio.to_thread(
+        notes_store.add, "Your week", body, kind="weekly", now=now)
+    if note is None:
+        WEEKLY_STATE["last_error"] = "the note could not be kept"
+        return ""
+    await _send_note_push(note, kind="weekly")
     return body
+
+
+def _notes_link() -> str | None:
+    """Where a tap on a note's push lands: the Notes pane. Only the
+    shell's own address carries the pane (`?open=notes`); the Supervisor's
+    ingress page does not pass a query on, so there it opens brAIn."""
+    path = addon_options.panel_path()
+    if path and not path.startswith("/hassio/"):
+        return f"{path}?open=notes"
+    return path
+
+
+async def _send_note_push(note: dict, *, kind: str = "note") -> bool:
+    """Tell the phone a note is there, by its title, and nothing more."""
+    return await _send_notification(
+        [{"text": note["title"], "severity": "info"}],
+        message=notify_router.compose_note(note["title"]),
+        kind=kind, link=_notes_link())
 
 
 async def _weekly_loop():
@@ -4994,7 +5077,337 @@ async def _heal_loop():
             raise
         except Exception as exc:  # noqa: BLE001 — the loop outlives a pass
             log.warning("healing loop failed: %s", exc)
+        # The same night, the same window: one item off brAIn's own list
+        # (`run_own_work`), whatever `self_healing` says.
+        try:
+            await _own_work_tick(time.time())
+        except asyncio.CancelledError:
+            raise
+        except Exception as exc:  # noqa: BLE001 — the loop outlives a step
+            log.warning("own list tick failed: %s", exc)
         await asyncio.sleep(HEAL_POLL_S)
+
+
+# -- brAIn's own list, worked one item a night (#1903; `backlog.py`) --------
+
+OWN_WORK_STATE: dict = {"running": False, "last": None}
+OWN_WORK_SOURCE = "own_work"
+
+
+# Keys a script step may carry that call nothing themselves (`_own_steps`).
+_OWN_QUIET_KEYS = frozenset({
+    "alias", "enabled", "continue_on_error", "delay", "wait_template",
+    "wait_for_trigger", "timeout", "condition", "conditions", "variables",
+    "stop", "error", "response_variable", "if", "data", "target",
+    "entity_id", "metadata"})
+_OWN_NESTED_KEYS = ("sequence", "default", "then", "else", "parallel")
+
+
+def _own_steps(config) -> tuple[list[dict], bool]:
+    """Every step of an automation that calls something, as the
+    `call_service` the gate's own consequence reader takes, nested steps
+    (`choose`, `if`, `repeat`, `sequence`, `parallel`) included — and
+    whether any step was one the floors cannot read (a device action, a
+    `scene:` shorthand, an event, a call with no domain). An unreadable
+    step is never allowed unattended: the floors cannot say it is safe."""
+    out: list[dict] = []
+    unreadable = False
+
+    def seq(node):
+        if node is None:
+            return
+        for item in node if isinstance(node, list) else [node]:
+            step(item)
+
+    def step(node):
+        nonlocal unreadable
+        if not isinstance(node, dict):
+            unreadable = True
+            return
+        call = node.get("action") or node.get("service")
+        if call:
+            call = str(call)
+            if "." not in call:
+                unreadable = True
+                return
+            domain, service = call.split(".", 1)
+            data = dict(node.get("data") or {}) \
+                if isinstance(node.get("data"), dict) else {}
+            for key in ("target", "entity_id"):
+                value = node.get(key)
+                if isinstance(value, dict):
+                    data.update(value)
+                elif value:
+                    data["entity_id"] = value
+            out.append({"domain": domain, "service": service, "data": data})
+            return
+        for key in _OWN_NESTED_KEYS:
+            seq(node.get(key))
+        choose = node.get("choose")
+        for option in choose if isinstance(choose, list) else (
+                [choose] if choose else []):
+            seq(option.get("sequence") if isinstance(option, dict) else option)
+        if isinstance(node.get("repeat"), dict):
+            seq(node["repeat"].get("sequence"))
+        known = _OWN_QUIET_KEYS | set(_OWN_NESTED_KEYS) | {"choose", "repeat"}
+        if set(node) - known:
+            unreadable = True
+
+    if isinstance(config, dict):
+        seq(config.get("actions") if "actions" in config
+            else config.get("action"))
+    return out, unreadable
+
+
+def _live_automation(entry_id: str) -> dict | None:
+    """The entry in automations.yaml with this id, read now, parsed the way
+    the checks snapshot parses it (Home Assistant's tags tolerated)."""
+    from checks._util import load_yaml_file  # noqa: PLC0415
+
+    data = load_yaml_file(os.path.join(automation_writer.CONFIG_DIR,
+                                       automation_writer.AUTOMATIONS_FILE))
+    found = [e for e in data or [] if isinstance(e, dict)
+             and str(e.get("id") or "") == entry_id] \
+        if isinstance(data, list) else []
+    return found[0] if len(found) == 1 else None
+
+
+def _own_rebase(row: dict) -> tuple[dict | None, str]:
+    """A proposal that edits somebody's automation, made true of the entry
+    as it is NOW, or `(None, why)`.
+
+    The row's config is the whole automation as it was when offered, and
+    the accept splices it over the live entry — so a hand edit since, or a
+    second change brAIn applied to the same routine, would be silently
+    undone. A routine addition (`adds`) is re-derived onto the live entry
+    (so a second habit on the same routine still lands beside the first);
+    anything else must find the entry exactly as it was built from
+    (`built_from`), or nothing is written."""
+    if not row.get("edits"):
+        return row, ""
+    live = _live_automation(str(row["edits"]))
+    if live is None:
+        return None, ("the automation it changes is no longer in "
+                      "automations.yaml as one entry, so brAIn did not write it")
+    adds = row.get("adds") if isinstance(row.get("adds"), dict) else None
+    if adds:
+        entity = str(adds.get("entity_id") or "")
+        if routines._mentions(live, entity):
+            return None, "the routine already does this"
+        config = routines.with_action(live, str(adds.get("service") or ""),
+                                      entity)
+        if config != row.get("config"):
+            row = proposals.rebase(int(row["ts"]), config) or row
+            if row.get("config") != config:
+                return None, "brAIn could not bring the offer up to date"
+        return row, ""
+    if not row.get("built_from") or \
+            proposals.config_digest(live) != row["built_from"]:
+        return None, ("the automation was changed after this was offered, so "
+                      "brAIn did not write over it")
+    return row, ""
+
+
+async def _own_work_verdict(row: dict) -> tuple[str, str, bool]:
+    """May the nightly step accept this proposal on its own?
+
+    `(verdict, why, held)`. Decided in code, never by a model, in the order
+    every other path keeps: the floors (the tripwire, the protected list)
+    over every step the automation would run, then the household's own
+    house rules at the minute it would run them, then "Let brAIn act
+    without asking" — off, it is a proposal and nothing changes. `allow`
+    is the only answer that writes anything. `held` marks an answer the
+    night cannot change (a house rule that says ask)."""
+    config = row.get("config")
+    steps, unreadable = _own_steps(config)
+    if not steps:
+        return "deny", "brAIn could not read what this change would do", True
+    if unreadable:
+        # A step the floors cannot read is never allowed unattended; the
+        # household can still accept it with the press.
+        return "ask", ("it has a step brAIn cannot check against your "
+                       "protected list and house rules, so it waits for you"), True
+    triggers = (config.get("triggers") or config.get("trigger") or []) \
+        if isinstance(config, dict) else []
+    triggers = triggers if isinstance(triggers, list) else [triggers]
+    minutes = sorted({m for t in triggers for m in routines._times_of(t)}) \
+        or [_local_minute()]
+    rules = (await asyncio.to_thread(house_rules.load))["rules"]
+    tool = consequence.MCP_PREFIX + "call_service"
+    worst: tuple[str, str] | None = None
+    for step in steps:
+        try:
+            view = await asyncio.wait_for(
+                _gate_view(tool, step, False, states=False), GATE_TIMEOUT_S)
+        except Exception as exc:  # noqa: BLE001 — unread is never allow
+            return "ask", f"could not read the house: {type(exc).__name__}", \
+                False
+        cons = consequence.resolve(tool, step, view)
+        floor = gate.floors(cons, OWN_WORK_SOURCE, False)
+        if floor:
+            gate.STATE["floor"] += 1
+            return "deny", floor[1], True
+        for minute in minutes:
+            rule = house_rules.check(cons, rules, minute)
+            if rule and (worst is None or rule[0] == "deny"):
+                worst = rule
+    if worst and worst[0] == "deny":
+        return "deny", worst[1], True
+    if not _acts_without_asking():
+        return "ask", ("\u201cLet brAIn act without asking\u201d is off, so it "
+                       "waits for your yes"), False
+    if worst:
+        return "ask", worst[1], True
+    return "allow", "\u201cLet brAIn act without asking\u201d is on", False
+
+
+def _chat_leftovers(now: float) -> list[dict]:
+    """Chat requests left unfinished, read from the kept transcripts."""
+    out = []
+    base = Path(chat_session.TRANSCRIPT_DIR)
+    try:
+        paths = sorted(base.glob("*.json"))
+    except OSError:
+        return []
+    for path in paths:
+        try:
+            if now - path.stat().st_mtime > backlog.CHAT_KEEP_S:
+                continue
+            data = json.loads(path.read_text("utf-8"))
+        except (OSError, ValueError):
+            continue
+        if not isinstance(data, dict):
+            continue
+        sid = str(data.get("session_id") or path.stem)
+        if not chat_session.safe_id(sid):
+            continue
+        meta = data.get("meta") if isinstance(data.get("meta"), dict) else {}
+        fts = int(meta.get("finding_ts") or 0)
+
+        def still_open(fts=fts) -> bool:
+            row = findings_store.get(fts) if fts else None
+            return bool(row) and row.get("status") == "open"
+
+        found = backlog.unfinished(data.get("events") or [], now, still_open)
+        if found:
+            out.append(backlog.chat_item(sid, found))
+    return out
+
+
+def _backlog_listing(now: float | None = None) -> dict:
+    """The list as the panel and the nightly step read it."""
+    now = time.time() if now is None else now
+    state = backlog.load()
+    acts = _acts_without_asking()
+    listed = backlog.items(
+        proposals.listing(), _chat_leftovers(now), state["dropped"],
+        backlog.refused_ids(state["log"]),
+        () if acts else backlog.offered_ids(state["log"]))
+    return {"items": listed, "state": state, "acts": acts, "now": now}
+
+
+def _backlog_payload() -> dict:
+    got = _backlog_listing()
+    nxt = backlog.next_item(got["items"])
+    due, why = False, ""
+    try:
+        due, why = _healing_window(got["now"])
+    except Exception as exc:  # noqa: BLE001 — a dev checkout has no rhythm
+        why = str(exc)[:120]
+    return {
+        "items": got["items"],
+        "next": nxt["id"] if nxt else "",
+        "done": backlog.done(got["state"]["log"], got["now"]),
+        "acts": got["acts"],
+        "on": features.on("learning_loop"),
+        "when": "" if due else why,
+        "name": personality.assistant_name(),
+    }
+
+
+async def run_own_work(now: float | None = None) -> dict:
+    """One night's step: the next item on brAIn's own list, and only that.
+
+    The night is marked before anything is tried, so a restart does not
+    work a second item. The item is a proposal a producer composed in code;
+    accepting it is `_decide_proposal`'s accept — write, reload, verify,
+    settle, Undo — the press a person makes, marked `by` this step so
+    History says who did it."""
+    if OWN_WORK_STATE["running"]:
+        return {"error": "already running"}
+    OWN_WORK_STATE["running"] = True
+    now = time.time() if now is None else now
+    night = healing.night_key(_local_now(now))
+    try:
+        got = await asyncio.to_thread(_backlog_listing, now)
+        await asyncio.to_thread(backlog.mark_night, night)
+        item = backlog.next_item(got["items"])
+        if item is None:
+            out = {"night": night, "outcome": "nothing"}
+            OWN_WORK_STATE["last"] = out
+            return out
+        row = await asyncio.to_thread(proposals.get, item["ts"])
+        if row is None or row.get("status") not in proposals.OPEN_STATUSES:
+            out = {"night": night, "outcome": "nothing"}
+            OWN_WORK_STATE["last"] = out
+            return out
+        rebased, stale = await asyncio.to_thread(_own_rebase, row)
+        if rebased is None:
+            verdict, why, held = "ask", stale, True
+        else:
+            row = rebased
+            verdict, why, held = await _own_work_verdict(row)
+        if verdict == "allow":
+            payload, code = await _decide_proposal(
+                int(row["ts"]), "accept", by=OWN_WORK_SOURCE)
+            outcome = backlog.APPLIED if code == 200 else backlog.FAILED
+            why = "" if code == 200 else str(payload.get("error") or "")
+        elif verdict == "deny":
+            outcome = backlog.REFUSED
+        else:
+            outcome = backlog.OFFERED
+        entry = await asyncio.to_thread(backlog.record, {
+            "at": time.time(), "item": item["id"], "title": item["title"],
+            "source": item.get("source"), "outcome": outcome,
+            "reason": why, "held": held}, night)
+        journal.record(OWN_WORK_SOURCE, outcome,
+                       ok=outcome in (backlog.APPLIED, backlog.OFFERED),
+                       error="" if outcome == backlog.APPLIED else why,
+                       extra={"item": item["id"]})
+        out = {"night": night, **entry}
+        OWN_WORK_STATE["last"] = out
+        log.info("own list: %s — %s", outcome, item["title"])
+        return out
+    except Exception as exc:  # noqa: BLE001 — a bad night must not take the loop
+        log.warning("own list step failed: %s", exc)
+        return {"error": str(exc)[:300], "night": night}
+    finally:
+        OWN_WORK_STATE["running"] = False
+
+
+async def _own_work_tick(now: float) -> None:
+    """Once a night, in the window `healing` measured (quiet hours, else an
+    hour past the settle time), while the Learning loop is on."""
+    if not features.on("learning_loop"):
+        return
+    due, _why = _healing_window(now)
+    if not due:
+        return
+    night = healing.night_key(_local_now(now))
+    if (await asyncio.to_thread(backlog.load))["night"] != night:
+        await run_own_work(now)
+
+
+async def h_backlog(request: web.Request) -> web.Response:
+    return web.json_response(await asyncio.to_thread(_backlog_payload))
+
+
+async def h_backlog_drop(request: web.Request) -> web.Response:
+    """The household takes a chat request off the list."""
+    body = await _json_body(request)
+    if not await asyncio.to_thread(backlog.drop, str(body.get("id") or "")):
+        raise web.HTTPBadRequest(text="only a chat request can be dropped")
+    return web.json_response(await asyncio.to_thread(_backlog_payload))
 
 
 def _healing_diagnostics() -> dict:
@@ -5745,8 +6158,10 @@ def _score_words(row: dict, muted: bool) -> dict:
     # The household's record standing brAIn's own reports down, said where
     # the record is shown (`rule_record.resident_stand_down`).
     source = str(row.get("source") or "")
-    if rule_record.resident_stand_down([row], time.time()):
-        row["held_back"] = rule_record.resident_stand_down_words(row)
+    standing = (_resident_standing(time.time())
+                if source == findings_store.RESIDENT_SOURCE else None)
+    if standing is not None:
+        row["held_back"] = rule_record.resident_stand_down_words(standing)
     elif not muted and source.startswith("check:"):
         # A house check is held back by `House.stand_down`, which is looser
         # than `holds` for some checks (a measured-only record, a silenced
@@ -14228,6 +14643,7 @@ def _measurement_signals(snapshot: dict, now: float) -> int:
                      f"{numfmt.number(abs(found['sigmas']))} spreads from "
                      f"its usual {numfmt.quantity(found['median'], unit)}"),
             "value": found["value"],
+            "unit": unit,
             "deviation": round(found["sigmas"], 2),
             "source": f"baseline:{found['source']}",
             "ts": now,
@@ -14733,6 +15149,11 @@ def _note_registry(snapshot: dict) -> None:
                      or reg.get("original_device_class") or "")
             if klass:
                 names[eid]["class"] = str(klass)
+            # What its number is measured in, so a reading handed to a run
+            # says its unit (#1901).
+            unit = str(attrs.get("unit_of_measurement") or "").strip()
+            if unit:
+                names[eid]["unit"] = unit[:16]
             # The labels somebody put on it ("always_on"): the one place
             # a homeowner has already said how a thing is MEANT to be,
             # and what the brief has to read before it tells them to
@@ -14923,7 +15344,7 @@ def _device_map(snapshot: dict) -> tuple[dict[str, str], dict[str, dict]]:
         what = eid.split(".", 1)[0] + (f" ({klass})" if klass else "")
         state = str(st.get("state") or "")
         unit = str(attrs.get("unit_of_measurement") or "")
-        entry["members"].append((eid, what, f"{state} {unit}".strip()
+        entry["members"].append((eid, what, numfmt.reading(state, unit)
                                  if state else ""))
     return device_of, devices
 
@@ -15074,6 +15495,14 @@ async def _usual_gate(case: dict, signal_subject: str,
             live, fresh = None, False
             if isinstance(state, dict):
                 live = _as_number(state)
+                # Judged in the band's own unit (#1901): a sensor whose
+                # unit was changed since the band was measured is read in
+                # the unit the band was built in.
+                if live is not None and entry.get("unit"):
+                    live, _unit = numfmt.in_unit(
+                        live, ((state.get("attributes") or {})
+                               .get("unit_of_measurement")),
+                        str(entry.get("unit")))
                 changed = checks._util.parse_ts(state.get("last_changed"))
                 fresh = (changed is not None
                          and now - changed <= resident.USUAL_FRESH_S)
@@ -15324,8 +15753,11 @@ def _controlled_by_rows(entities) -> list[str]:
                                 + (r.get("condition_bounds") or []))
                       if _LIVE_READINGS.get(b["entity"]) is not None})
         if now:
+            # In the sensor's own unit, and the house's for a temperature
+            # (#1901): the bound it is waiting on is in the sensor's.
             rows.append(f"{label}: what starts it reads now — " + ", ".join(
-                f"{e} {_LIVE_READINGS[e]:g}" for e in now[:4]))
+                f"{e} " + numfmt.reading(_LIVE_READINGS[e], (
+                    _NAMES.get(e) or {}).get("unit")) for e in now[:4]))
     return rows
 
 
@@ -16928,12 +17360,13 @@ async def _resident_investigate(signal: dict, now: float, thinking: str,
         return True
 
     # While the household's record stands brAIn's own reports down, a case
-    # no measurement backs is filed held, with the record as its reason.
-    stood_down = await asyncio.to_thread(
+    # no measurement backs is filed held, with the record as its reason;
+    # one shown meanwhile is marked as raised under the stand-down (#577).
+    stood_down, raised_under = await asyncio.to_thread(
         _resident_stand_down, signal, case, {run_id, case_run}, now)
     filed = await asyncio.to_thread(
         findings_store.add_case, case, run_id=case_run, when=now,
-        held=stood_down)
+        held=stood_down, raised_under=raised_under)
     if filed is not None and stood_down:
         RESIDENT_STATE["stood_down"] += 1
         log.info("the Resident set a case aside on its record: %s",
@@ -17033,32 +17466,110 @@ def _record_gate(signal: dict, run_ids) -> str:
     return rule_record.unconfirmed_reason(record)
 
 
-def _resident_stand_down(signal: dict, case: dict, run_ids, now: float) -> str:
-    """Why a case is set aside on brAIn's own record, or "" to file it.
+def _resident_standing(now: float) -> dict | None:
+    """The Resident's record over the reports it raised the ordinary way,
+    while that record stands it down across the house (#577), else None.
 
-    `rule_record.resident_stand_down` reads the Resident's scorecard row;
-    while it stands, a case is filed only when its run read a measurement
-    (`resident.read_a_measurement` over the transcript's tool calls; one
-    that cannot be read showed none). Never a signal the never-ignore
-    floors keep, a case the not-news floor keeps (safety, security, a
-    leak, smoke or gas sensor, a lock, an alarm, high stakes, critical) or
-    one `rule_record.never_held` keeps (a protected entity). Never raises:
-    a record that cannot be read holds nothing back.
+    The reports it showed while stood down are left out: they are what it
+    raises under the stand-down, and their answers are the fault's record
+    (`_resident_record`), never a reason to go on standing down or to lift.
+    Never raises: unread is None."""
+    try:
+        return rule_record.resident_stand_down(
+            findings_store.scorecard(keep=rule_record.raised_ordinarily), now)
+    except Exception as exc:  # noqa: BLE001 — a record unread holds nothing
+        log.debug("could not read brAIn's own record: %s", exc)
+        return None
+
+
+# What the house-wide record (#577) may hold back without a measurement:
+# only things whose failure harms nobody, by the registry's type, never
+# by a name. Anything else — an unknown domain, a bare switch, a sensor
+# with no class, a heat, motion or lock reading — is left to the record
+# about the same thing, exactly as before the house-wide record existed.
+#   light         a lamp on or off
+#   media_player  a speaker or a television
+#   update        a firmware or add-on update waiting
+#   button        a stateless press
+LOW_STAKES_DOMAINS = frozenset({"light", "media_player", "update", "button"})
+#   a sensor's power, energy, light level or signal strength: a reading of
+#   use, light or radio, never of heat, water, a door or a person.
+LOW_STAKES_SENSOR_CLASSES = frozenset({"power", "energy", "illuminance",
+                                       "signal_strength"})
+
+
+def _low_stakes_shape(eid: str) -> bool:
+    domain = str(eid or "").split(".", 1)[0]
+    if domain in LOW_STAKES_DOMAINS:
+        return True
+    return domain == "sensor" and _device_class(eid) in LOW_STAKES_SENSOR_CLASSES
+
+
+def _low_stakes(eid: str) -> bool:
+    """Whether a case about ``eid`` may be held by the house-wide record:
+    its own type is on the lists above, and so is every other entity on
+    its device — a power sensor on a plug whose switch could be a heater's
+    or a boiler's is not low stakes. Unknown is not low stakes."""
+    if not _low_stakes_shape(eid):
+        return False
+    dev = _DEVICES.get(_DEVICE_OF.get(str(eid or "")) or "") or {}
+    return all(_low_stakes_shape(str(m[0])) for m in dev.get("members") or ()
+               if m)
+
+
+def _resident_record(now: float) -> dict:
+    """brAIn's own record as the fault list reads it (#577): whether it
+    stands the Resident down, and the scorecard row counted over the
+    reports raised under the behaviour that holds now — while it stands,
+    the ones shown under it; otherwise the ordinary ones. None for a
+    behaviour no answer is about yet."""
+    standing = _resident_standing(now)
+    try:
+        rows = findings_store.scorecard(
+            keep=rule_record.raised_measured_only if standing is not None
+            else rule_record.raised_ordinarily)
+    except Exception as exc:  # noqa: BLE001 — a diagnostics read
+        log.debug("could not read brAIn's own record: %s", exc)
+        rows = []
+    current = next((r for r in rows if r.get("source")
+                    == findings_store.RESIDENT_SOURCE), None)
+    return {"stood_down": standing is not None, "current": current}
+
+
+def _resident_stand_down(signal: dict, case: dict, run_ids,
+                         now: float) -> tuple[str, str]:
+    """Why a case is set aside on brAIn's own record ("" to file it), and
+    what to mark a shown case as raised under.
+
+    While `_resident_standing` stands — the household passed over most of
+    brAIn's own reports, whatever they were about (#577) — a case is filed
+    only when its run read a measurement (`resident.read_a_measurement`
+    over the transcript's tool calls; one that cannot be read showed none),
+    and a case shown then is marked `MEASURED_ONLY`. Otherwise the record
+    counted over the reports about the same thing (#1320, #1478) holds the
+    same way. Never a signal the never-ignore floors keep, a case the
+    not-news floor keeps (safety, security, a leak, smoke or gas sensor, a
+    lock, an alarm, high stakes, critical), one `rule_record.never_held`
+    keeps (a protected entity) or one `corrections.record_floor` keeps
+    (food, water, heat, security). Never raises: a record that cannot be
+    read holds nothing back.
     """
+    standing = _resident_standing(now)
+    under = rule_record.MEASURED_ONLY if standing is not None else ""
     try:
         if resident.never_ignore(signal)[0]:
-            return ""
+            return "", under
         row = {**case, "source": findings_store.RESIDENT_SOURCE}
         if (findings_store.not_news_floor(row)
                 or rule_record.never_held(row)):
-            return ""
+            return "", under
         subjects = _case_subjects(signal, case)
         # A case whose evidence cites its own subject's history, statistics
         # or baseline (#1836) is measured, whichever tools the run called.
         own = findings_store.case_subject(case, str(signal.get("subject")
                                                     or ""))
         if own and rule_record.own_figures(case, own={own}):
-            return ""
+            return "", under
         # Food, water, heat or security is raised whatever the record says
         # (#1320): a fridge warming was set aside on Wrongs about humidity.
         # The case's own words are read too, only ever to keep it shown
@@ -17070,29 +17581,37 @@ def _resident_stand_down(signal: dict, case: dict, run_ids, now: float) -> str:
                for eid in subjects) or corrections.record_floor(
                    "", name=" ".join(str(case.get(k) or "") for k in (
                        "claim", "text", "detail"))):
-            return ""
-        # The record holds back only what shares an entity, a device or a
-        # kind of reading with a report the household marked Wrong.
-        about = _wrong_about_same(subjects)
-        if not about:
-            return ""
-        # And it is counted over those reports alone (#1478): three Wrongs
-        # about a pipe probe, a room's heat and a remote are no record about a
-        # freezer. The same arithmetic, over the answers about this case's
-        # entities, their devices and their kind of reading.
-        record = rule_record.resident_stand_down(
-            findings_store.scorecard(keep=lambda e: _report_shares_subject(
-                str(e.get("entity_id") or ""), subjects)), now)
+            return "", under
+        about = ""
+        record = standing
+        if record is not None and not (subjects and all(
+                _low_stakes(eid) for eid in subjects)):
+            # Held across the house only when every thing the case is about
+            # is of a low-stakes type; anything else is held only by the
+            # record about the same thing, as before (#577 review).
+            record = None
         if record is None:
-            return ""
+            # The record holds back only what shares an entity, a device or
+            # a kind of reading with a report the household marked Wrong.
+            about = _wrong_about_same(subjects)
+            if not about:
+                return "", under
+            # And it is counted over those reports alone (#1478): three
+            # Wrongs about a pipe probe, a room's heat and a remote are no
+            # record about a freezer.
+            record = rule_record.resident_stand_down(
+                findings_store.scorecard(keep=lambda e: _report_shares_subject(
+                    str(e.get("entity_id") or ""), subjects)), now)
+            if record is None:
+                return "", under
         for rid in sorted(r for r in run_ids or () if r):
             reads = conversations.tool_reads(engine.CLAUDE_HOME, rid)
             if reads and resident.read_a_measurement(reads.get("tools")):
-                return ""
-        return rule_record.resident_stand_down_reason(record, about)
+                return "", under
+        return rule_record.resident_stand_down_reason(record, about), ""
     except Exception as exc:  # noqa: BLE001 — never the filing's failure
         log.debug("could not read brAIn's own record for a case: %s", exc)
-        return ""
+        return "", under
 
 
 # How much of one remembered answer a case quotes (`_cite_corrections`).
@@ -17427,8 +17946,7 @@ def _outcome_examples(batch: list[dict], now: float, *,
                 outcomes.CALIBRATION_PREDICATE, now))
             # The household's record standing brAIn's own reports down
             # (`_resident_stand_down` holds what this asks for).
-            record = rule_record.resident_stand_down(
-                findings_store.scorecard(), now)
+            record = _resident_standing(now)
             stand = ([f"Your own record: {rule_record.resident_stand_down_words(record)} "
                       "Read what is normal for it, its room's physics or the "
                       "automation's trace before you claim anything."]
@@ -18139,6 +18657,9 @@ async def _offer_conditions(snapshot: dict, now: float) -> int:
             if await asyncio.to_thread(proposals.knows, obj):
                 continue
             before = obj.pop("before_config", None)
+            # What the edit was built from, so the nightly step can tell an
+            # automation changed since from the one it was offered against.
+            obj["built_from"] = proposals.config_digest(before) if before else ""
             window = (now - REPLAY_DAYS * 86400, now)
             if before:
                 obj["replay_before"] = await _replay_config(
@@ -18149,6 +18670,46 @@ async def _offer_conditions(snapshot: dict, now: float) -> int:
                 offered += 1
     if offered:
         log.info("proposed %d condition%s from what you keep undoing",
+                 offered, "" if offered == 1 else "s")
+    return offered
+
+
+async def _offer_routine_joins(snapshot: dict, now: float) -> int:
+    """Offer each week-long habit as a step added to the routine already
+    running at that time (`routines.joins`). Returns how many landed.
+
+    Always a proposal: whether brAIn may accept it on its own is the
+    nightly step's question (`run_own_work`), asked through the same
+    floors and house rules as everything else it does unattended."""
+    import aiohttp  # noqa: PLC0415 — as `_offer_routines` does
+
+    try:
+        tz, _name = await asyncio.to_thread(baselines.house_timezone)
+        protected = automation_writer.protected_patterns()
+        found = await asyncio.to_thread(routines.joins, snapshot, None, tz,
+                                        now, protected)
+    except Exception as exc:  # noqa: BLE001 — an offer is optional
+        log.warning("could not read habits for routines: %s", exc)
+        return 0
+    offered = 0
+    async with aiohttp.ClientSession() as session:
+        for obj in found:
+            if await asyncio.to_thread(proposals.knows, obj):
+                continue
+            before = obj.pop("before_config", None)
+            # What the edit was built from, so the nightly step can tell an
+            # automation changed since from the one it was offered against.
+            obj["built_from"] = proposals.config_digest(before) if before else ""
+            window = (now - REPLAY_DAYS * 86400, now)
+            if before:
+                obj["replay_before"] = await _replay_config(
+                    session, before, window[0], window[1], tz)
+            obj["replay"] = await _replay_config(
+                session, obj["config"], window[0], window[1], tz)
+            if await asyncio.to_thread(proposals.add, obj):
+                offered += 1
+    if offered:
+        log.info("proposed %d routine addition%s from what you do by hand",
                  offered, "" if offered == 1 else "s")
     return offered
 
@@ -18787,6 +19348,12 @@ async def run_checks(reason: str = "schedule") -> dict:
             proposed += await _offer_conditions(snapshot, started)
         except Exception as exc:  # noqa: BLE001
             log.warning("could not offer conditions: %s", exc)
+        # And the habit that belongs in a routine already running then
+        # (#1907): an edit of that automation, offered like a condition.
+        try:
+            proposed += await _offer_routine_joins(snapshot, started)
+        except Exception as exc:  # noqa: BLE001
+            log.warning("could not offer routine additions: %s", exc)
         # And the fourth: the schedule that walks a room through the four
         # scenes it now has. Only once they really exist — a schedule
         # naming a scene that is not there errors at 07:00 every morning.
@@ -19986,6 +20553,17 @@ async def h_weekly(request: web.Request) -> web.Response:
     })
 
 
+async def h_notes(request: web.Request) -> web.Response:
+    """brAIn's notes, newest first, and how many are new."""
+    return web.json_response(await asyncio.to_thread(notes_store.listing))
+
+
+async def h_notes_seen(request: web.Request) -> web.Response:
+    """The Notes pane was opened: what is there is no longer new."""
+    await asyncio.to_thread(notes_store.mark_seen)
+    return web.json_response(await asyncio.to_thread(notes_store.listing))
+
+
 async def h_weekly_run(request: web.Request) -> web.Response:
     """Send this week's report now.
 
@@ -20296,17 +20874,6 @@ def _brief_block() -> dict:
     }
 
 
-def _weekly_block() -> dict:
-    on, want_day = _weekly_enabled()
-    return {
-        "enabled": on,
-        "last_sent": int(WEEKLY_STATE["last_sent"]),
-        "text": WEEKLY_STATE["last_text"],
-        "error": WEEKLY_STATE["last_error"],
-        "day": weekly.DAYS[want_day],
-    }
-
-
 async def h_house(request: web.Request) -> web.Response:
     """Every measurement's own answer about how far along it is.
 
@@ -20322,7 +20889,7 @@ async def h_house(request: web.Request) -> web.Response:
     async with aiohttp.ClientSession() as session:
         week = await house.energy_week(session, now)
     payload = await asyncio.to_thread(house.snapshot, now, week,
-                                      _brief_block(), _weekly_block())
+                                      _brief_block())
     return web.json_response(payload)
 
 
@@ -21636,6 +22203,8 @@ def _diagnostics_payload() -> dict:
             "triage_runs_today": _triage_runs_today(time.time()),
             "triage_runs_per_day": triage.MAX_PER_DAY,
             "scorecard": _scorecard(),
+            # brAIn's own record as the fault list counts it (#577).
+            "resident_record": _resident_record(time.time()),
             # Rules a mute suggestion is waiting about on the queue: the
             # fault list points at the question instead of repeating it.
             "mute_offers_open": _mute_offers_open(),
@@ -21741,6 +22310,9 @@ def _diagnostics_payload() -> dict:
         # morning" and "the loop died in March" are three silences that
         # look identical from every other surface.
         "curiosity": _curiosity_diagnostics(),
+        # When each learning loop last produced something: a loop that
+        # has gone quiet for a fortnight is a health problem (#1906).
+        "learning": _learning_diagnostics(),
         "proposals": _proposals_diagnostics(),
         # Numbers, not the buckets: a bug report needs to know whether
         # the house has been watched and when, not 168 fractions for
@@ -26465,8 +27037,8 @@ async def h_proposal_decide(request: web.Request) -> web.Response:
     return web.json_response(payload, status=status_code)
 
 
-async def _decide_proposal(ts: int, verb: str,
-                           note: str = "") -> tuple[dict, int]:
+async def _decide_proposal(ts: int, verb: str, note: str = "",
+                           by: str = "") -> tuple[dict, int]:
     """Accept or decline, wherever the press came from. `(payload, status)`.
 
     `_end_finding`'s rule, one store over: the Proposals tab's two buttons
@@ -26486,6 +27058,14 @@ async def _decide_proposal(ts: int, verb: str,
         if pending is None or pending.get("status") not in \
                 proposals.OPEN_STATUSES:
             return {"error": "that proposal has already been answered"}, 409
+        if pending.get("adds"):
+            # A routine addition is written onto the routine as it is now,
+            # never over a step added (or a hand edit made) since it was
+            # offered (`_own_rebase`).
+            pending, stale = await asyncio.to_thread(_own_rebase, pending)
+            if pending is None:
+                return {"error": f"brAIn did not add it: {stale}",
+                        **await asyncio.to_thread(_proposals_payload)}, 409
         started = time.time()
         applied, why = await _apply_accepted(pending)
         journal.record("proposal", "applied" if applied else "error",
@@ -26497,10 +27077,12 @@ async def _decide_proposal(ts: int, verb: str,
                     **await asyncio.to_thread(_proposals_payload)}, 409
 
     row = await asyncio.to_thread(proposals.decide, ts, status, note,
-                                  None, applied)
+                                  None, applied, by)
     if row is None:
         return {"error": "that proposal has already been answered"}, 409
-    fact = proposals.memory_line(row, status)
+    # A yes nobody pressed (`by`, the nightly step) is not something the
+    # household said, so it is not filed as their words.
+    fact = "" if by else proposals.memory_line(row, status)
     if fact:
         # The record of a suggestion answered, kept apart from what brAIn
         # knows about the house on Knowledge (#1565).
@@ -26526,7 +27108,10 @@ async def _decide_proposal(ts: int, verb: str,
         payload["undo"] = undo_store.record(
             "automation", proposal=row, written=applied,
             fact=fact, fact_source="homeowner")
-        await _announce_accepted(row, applied)
+        if not by:
+            # The nightly step does not wake anyone: what it did is in
+            # History with its Undo, on its list and in the weekly note.
+            await _announce_accepted(row, applied)
     return payload, 200
 
 
@@ -32112,9 +32697,250 @@ async def h_chat_context(request: web.Request) -> web.Response:
     nothing and a message must never wait on this.
     """
     body = await _json_body(request)
+    session_id = str(body.get("session_id") or "")
     text = await asyncio.to_thread(_chat_context, str(body.get("prompt") or ""),
-                                   str(body.get("session_id") or ""))
+                                   session_id)
+    # Who this conversation is with, when the panel's send knew: their
+    # profile, once per conversation, ahead of the facts.
+    held = _chat_registry().get(session_id) if session_id else None
+    speaker = str(getattr(held, "speaker", "") or "")
+    profile = await asyncio.to_thread(_profile_for, session_id, speaker)
+    if profile:
+        text = profile + ("\n\n" + text if text else "")
     return web.json_response({"context": text})
+
+
+# ---- Memory › People and ⚙ › Sources ------------------------------------
+#
+# One profile per household member (`people.py`, /data/.brain/people.json). Who is
+# in it is Home Assistant's `person.*` list; who is typing in the chat is
+# the ingress request's own user (`X-Remote-User-Id`, which the Supervisor
+# sets and a browser cannot), matched to a person by its `user_id`. The
+# claude.ai import is read by structure and staged for review; only what
+# the person keeps lands, on their profile and in recall.
+
+_PEOPLE_LOCK = threading.Lock()
+# Conversations already handed their speaker's profile, so a profile is
+# said once per conversation and not on every message.
+_PROFILE_GIVEN: "collections.OrderedDict[str, bool]" = collections.OrderedDict()
+
+
+def _people_change(fn):
+    """Read, change and write the people store under one lock (the
+    process's, then the file's, which the consolidator takes too)."""
+    with _PEOPLE_LOCK:
+        return people.change(fn)
+
+
+def _viewer_person(request: web.Request) -> str:
+    """The person this request comes from, or "" when it cannot be told."""
+    uid = request.headers.get("X-Remote-User-Id", "")
+    if not uid:
+        return ""
+    try:
+        return people.person_for_user(people.load(), uid)
+    except Exception:  # noqa: BLE001 — unknown is an answer
+        return ""
+
+
+async def _people_sync() -> None:
+    """Bring the roster in line with Home Assistant's people. Never raises:
+    a house that cannot be read keeps the roster it has."""
+    house = await _presence_read_house()
+    persons = people.persons_from_states(house.get("states") or [])
+    if not persons:
+        return
+    if not people.sync(people.load(), persons):
+        return
+    try:
+        await asyncio.to_thread(_people_change,
+                                lambda d: people.sync(d, persons))
+    except OSError as exc:
+        log.info("people: could not save the roster: %s", exc)
+
+
+def _people_payload(request: web.Request | None = None) -> dict:
+    data = people.load()
+    staged = data.get("import") or {}
+    return {
+        "people": people.view(data),
+        "sections": [{"key": k, "label": label} for k, label in people.SECTIONS],
+        "viewer": _viewer_person(request) if request is not None else "",
+        "import": {"at": staged.get("at") or 0,
+                   "person": staged.get("person") or "",
+                   "items": staged.get("items") or []},
+        "limits": {"file_mb": people.IMPORT_MAX_BYTES // (1024 * 1024),
+                   "paste_chars": people.PASTE_MAX_CHARS},
+    }
+
+
+async def h_people(request: web.Request) -> web.Response:
+    await _people_sync()
+    return web.json_response(await asyncio.to_thread(_people_payload, request))
+
+
+async def h_people_line_add(request: web.Request) -> web.Response:
+    pid = request.match_info["pid"]
+    body = await _json_body(request)
+    try:
+        line = await asyncio.to_thread(_people_change, lambda d: people.add_line(
+            d, pid, str(body.get("section") or "notes"),
+            str(body.get("text") or ""), source="person",
+            origin="added in Memory › People"))
+    except ValueError as exc:
+        raise web.HTTPBadRequest(reason=_refusal(exc))
+    return web.json_response({"ok": True, "line": line})
+
+
+async def h_people_line_edit(request: web.Request) -> web.Response:
+    pid, lid = request.match_info["pid"], request.match_info["lid"]
+    body = await _json_body(request)
+    try:
+        line = await asyncio.to_thread(_people_change, lambda d: people.edit_line(
+            d, pid, lid,
+            text=body.get("text") if "text" in body else None,
+            section=body.get("section") if "section" in body else None))
+    except ValueError as exc:
+        raise web.HTTPBadRequest(reason=_refusal(exc))
+    return web.json_response({"ok": True, "line": line})
+
+
+async def h_people_line_delete(request: web.Request) -> web.Response:
+    pid, lid = request.match_info["pid"], request.match_info["lid"]
+    gone = await asyncio.to_thread(
+        _people_change, lambda d: people.remove_line(d, pid, lid))
+    if gone is None:
+        raise web.HTTPNotFound(reason="that line is no longer there")
+    return web.json_response({"ok": True, "line": gone})
+
+
+async def h_people_line_restore(request: web.Request) -> web.Response:
+    """Undo of a removal: the line as it was, back on the profile."""
+    pid = request.match_info["pid"]
+    body = await _json_body(request)
+    line = body.get("line") if isinstance(body.get("line"), dict) else {}
+
+    def put(data):
+        rec = (data.get("people") or {}).get(pid)
+        if rec is None or line.get("section") not in people.SECTION_KEYS \
+                or line.get("source") not in people.SOURCES:
+            raise ValueError("that line cannot be put back")
+        kept = {k: str(line.get(k) or "")[:people.LINE_CHARS]
+                for k in ("id", "section", "text", "date", "source", "from")}
+        if not kept["text"] or any(ln.get("id") == kept["id"]
+                                   for ln in rec.get("lines") or []):
+            return kept
+        rec.setdefault("lines", []).append(kept)
+        return kept
+
+    try:
+        out = await asyncio.to_thread(_people_change, put)
+    except ValueError as exc:
+        raise web.HTTPBadRequest(reason=_refusal(exc))
+    return web.json_response({"ok": True, "line": out})
+
+
+async def h_people_remove(request: web.Request) -> web.Response:
+    pid = request.match_info["pid"]
+    gone = await asyncio.to_thread(
+        _people_change, lambda d: people.remove_person(d, pid))
+    if gone is None:
+        raise web.HTTPNotFound(reason="there is no such person")
+    return web.json_response({"ok": True})
+
+
+async def h_sources_claude_import(request: web.Request) -> web.Response:
+    """A claude.ai export (the file itself as the body) or pasted memory
+    (JSON `{text}`), read by structure into candidates for review. The
+    body is read in chunks against the import's own cap, so the app's
+    1 MiB limit for everything else stands. Nothing leaves the house and
+    no model reads it."""
+    ctype = request.headers.get("Content-Type", "")
+    raw, text, name = b"", "", request.query.get("name", "")[:120]
+    if ctype.startswith("application/json"):
+        body = await _json_body(request)
+        text = str(body.get("text") or "")
+        pid = str(body.get("person") or "")
+    else:
+        pid = request.query.get("person", "")
+        chunks, size = [], 0
+        async for chunk in request.content.iter_chunked(1 << 16):
+            size += len(chunk)
+            if size > people.IMPORT_MAX_BYTES:
+                raise web.HTTPRequestEntityTooLarge(
+                    max_size=people.IMPORT_MAX_BYTES, actual_size=size)
+            chunks.append(chunk)
+        raw = b"".join(chunks)
+    if not text.strip() and not raw:
+        raise web.HTTPBadRequest(reason="choose the export file or paste memory text")
+    pid = pid or _viewer_person(request)
+    try:
+        items = await asyncio.to_thread(people.extract, raw, text, name)
+    except ValueError as exc:
+        raise web.HTTPBadRequest(reason=_refusal(exc))
+
+    def stage(data):
+        if pid not in (data.get("people") or {}):
+            raise ValueError("choose whose profile this is")
+        return people.stage_import(data, items, pid)
+
+    try:
+        staged = await asyncio.to_thread(_people_change, stage)
+    except ValueError as exc:
+        raise web.HTTPBadRequest(reason=_refusal(exc))
+    return web.json_response({"ok": True, "import": staged})
+
+
+async def h_sources_claude_keep(request: web.Request) -> web.Response:
+    """Keep the ticked candidates: on the person's profile, and in recall
+    as that person's own facts (the memory inbox, `person:` subject, so
+    the facts store and the consolidator take them like a line typed into
+    Knowledge). Everything not ticked is dropped."""
+    body = await _json_body(request)
+    ids = body.get("ids") if isinstance(body.get("ids"), list) else []
+    pid = str(body.get("person") or "")
+
+    def keep(data):
+        who = pid or (data.get("import") or {}).get("person") or ""
+        if who not in (data.get("people") or {}):
+            raise ValueError("choose whose profile this is")
+        return who, people.keep_import(data, ids, who)
+
+    try:
+        who, kept = await asyncio.to_thread(_people_change, keep)
+    except ValueError as exc:
+        raise web.HTTPBadRequest(reason=_refusal(exc))
+    subject = "person:" + who.split(".", 1)[1]
+    for line in kept:
+        await _submit_memory(line["text"], source="person", subject=subject)
+    return web.json_response({"ok": True, "kept": len(kept)})
+
+
+async def h_sources_claude_drop(request: web.Request) -> web.Response:
+    await asyncio.to_thread(_people_change,
+                            lambda d: d.update({"import": {}}))
+    return web.json_response({"ok": True})
+
+
+def _profile_for(session_id: str, speaker: str) -> str:
+    """The speaker's profile for this conversation, once, and the record
+    of who it is with (the memory extractor reads it). "" otherwise."""
+    if not session_id or not speaker:
+        return ""
+    data = people.load()
+    if (data.get("speakers") or {}).get(session_id) != speaker:
+        try:
+            _people_change(
+                lambda d: people.remember_speaker(d, session_id, speaker))
+            data = people.load()
+        except OSError as exc:
+            log.debug("people: could not record the speaker: %s", exc)
+    if session_id in _PROFILE_GIVEN:
+        return ""
+    _PROFILE_GIVEN[session_id] = True
+    while len(_PROFILE_GIVEN) > CHAT_CONTEXT_SESSIONS:
+        _PROFILE_GIVEN.popitem(last=False)
+    return people.prompt_block(data, speaker)
 
 
 # ---- Memory › Knowledge › What brAIn brings ---------------------------
@@ -32611,6 +33437,11 @@ async def h_chat_send(request: web.Request) -> web.Response:
         raise web.HTTPBadRequest(text="expected an object")
     session = await _chat_for(body)
     text = str(body.get("text") or "").strip()
+    # The person typing, from the ingress request's own user: their profile
+    # rides on this conversation's next context hook (`h_chat_context`).
+    speaker = await asyncio.to_thread(_viewer_person, request)
+    if speaker:
+        session.speaker = speaker
     try:
         if not text:
             raise ValueError("empty message")
@@ -33505,6 +34336,8 @@ def make_app() -> web.Application:
     app.router.add_get("/api/case/{id}/respond", h_case_respond_result)
     app.router.add_post("/api/case/{id}/{verb}", h_case_verb)
     app.router.add_get("/api/history", h_history)
+    app.router.add_get("/api/backlog", h_backlog)
+    app.router.add_post("/api/backlog/drop", h_backlog_drop)
     app.router.add_get("/api/changes", h_changes)
     app.router.add_post("/api/changes/edit/{ts}/undo", h_change_edit_undo)
     app.router.add_post("/api/changes/call/{ts}/undo", h_change_call_undo)
@@ -33584,6 +34417,8 @@ def make_app() -> web.Application:
                         h_knowledge_card_refresh)
     app.router.add_get("/api/weekly", h_weekly)
     app.router.add_post("/api/weekly/run", h_weekly_run)
+    app.router.add_get("/api/notes", h_notes)
+    app.router.add_post("/api/notes/seen", h_notes_seen)
     app.router.add_get("/api/deep-review", h_deep_review)
     app.router.add_post("/api/deep-review/run", h_deep_review_run)
     app.router.add_post("/api/camera/permit", h_camera_permit)
@@ -33741,6 +34576,15 @@ def make_app() -> web.Application:
     app.router.add_get("/api/presence", h_presence_get)
     app.router.add_post("/api/presence", h_presence_post)
     app.router.add_post("/api/presence/tuning", h_presence_tune)
+    app.router.add_get("/api/people", h_people)
+    app.router.add_post("/api/people/{pid}/lines", h_people_line_add)
+    app.router.add_post("/api/people/{pid}/lines/restore", h_people_line_restore)
+    app.router.add_put("/api/people/{pid}/lines/{lid}", h_people_line_edit)
+    app.router.add_delete("/api/people/{pid}/lines/{lid}", h_people_line_delete)
+    app.router.add_delete("/api/people/{pid}", h_people_remove)
+    app.router.add_post("/api/sources/claude/import", h_sources_claude_import)
+    app.router.add_post("/api/sources/claude/keep", h_sources_claude_keep)
+    app.router.add_post("/api/sources/claude/drop", h_sources_claude_drop)
     app.router.add_post("/api/presence/tuning/take-in", h_presence_take_in)
     app.router.add_get("/header-logo", h_header_logo_get)
     app.router.add_put("/api/header/logo", h_header_logo_put)

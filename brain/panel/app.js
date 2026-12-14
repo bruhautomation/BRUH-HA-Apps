@@ -2853,6 +2853,8 @@ function noteChatHandoffs() {
 // sign-in finishing.
 async function refreshStatus(fresh) {
   state.status = await api(fresh ? "api/status?fresh=1" : "api/status");
+  // A new note shows as a count on the Notes segment within a minute.
+  if (Date.now() - notesState.at > NOTES_POLL_MS) refreshNotes();
   noteChatHandoffs();
   renderIfChanged();
   // The dot reads the status line's own state, which the render key above
@@ -3669,7 +3671,7 @@ const SET_LOADERS = {
   features: () => loadFeatures(),
   dashboard: () => loadDashboard(),
   permissions: () => loadSetHouseRules(),
-  sources: () => { loadCameras(); loadSetCalendars(); },
+  sources: () => { loadCameras(); loadSetCalendars(); loadClaudeSource(); },
   personality: () => loadPersonality(),
   minecraft: () => loadMinecraft(),
   instructions: () => loadInstructions(),
@@ -11072,15 +11074,7 @@ function renderBrief(box, data) {
       "Nothing was worth saying this morning. The brief only goes out when "
       + "something has changed."));
   }
-  // The week's report rides under it when there is one: same kind of thing,
-  // a different window, and nowhere else to read it back.
-  const weekly = data.weekly || {};
-  const wtext = String(weekly.text || "").trim();
-  if (weekly.enabled && wtext) {
-    box.appendChild(el("div", "kbriefwhen",
-      weekly.last_sent ? `This week — ${dateAt(weekly.last_sent)}` : "This week"));
-    box.appendChild(el("p", "kbrieftext", wtext));
-  }
+  // The week's report is a note in Insights › Notes (#1902), not here.
 }
 
 // One drill-down at a time: two open at once turns a list of seven answers
@@ -13820,8 +13814,8 @@ let currentView = "insights";
 // The groups that navigate on the segmented control under the bar, and the
 // panes in each, in the order the control shows them.
 const SEG_GROUPS = {
-  insights: ["insights", "findings", "archive"],
-  memory: ["memory", "activity", "housebook"],
+  insights: ["insights", "findings", "notes", "archive"],
+  memory: ["memory", "people", "activity", "housebook"],
 };
 
 // Which of the three tabs a pane lives under: a tab is a group. Read off the
@@ -13897,6 +13891,200 @@ function syncSegNav(name = currentView) {
   });
   if (sel) sel.value = name;
 }
+// ---------------------------------------------------------------- notes
+// What brAIn has to say at length (#1902; `notes_store.py`): the weekly
+// report and any other note, newest first, each body drawn by the page's
+// own markdown renderer (everything escaped first). A phone is only told
+// that a note is here, and its tap opens this pane (`?open=notes`). The
+// Notes segment counts the notes that arrived since the pane was last
+// opened; those are open and marked New, the older ones folded to their
+// title and day.
+const notesState = { notes: null, unread: 0, seen: 0, error: "", shownSeen: null, at: 0 };
+const NOTES_POLL_MS = 60000;
+
+async function refreshNotes() {
+  notesState.at = Date.now();
+  try {
+    const d = await api("api/notes");
+    notesState.notes = Array.isArray(d.notes) ? d.notes : [];
+    notesState.unread = Number(d.unread) || 0;
+    notesState.seen = Number(d.seen) || 0;
+    notesState.error = "";
+  } catch (e) {
+    notesState.error = e.message;
+  }
+  if (currentView === "notes") {
+    // Opened: what was new stays marked New while the pane is up, and the
+    // count goes.
+    if (notesState.shownSeen === null) notesState.shownSeen = notesState.seen;
+    if (notesState.unread) {
+      notesState.unread = 0;
+      api("api/notes/seen", { method: "POST" }).catch(() => {});
+    }
+    renderNotes();
+  }
+  syncNotesCount();
+  refreshBacklog();
+}
+
+function syncNotesCount() {
+  const seg = $("#segNotesCount");
+  const n = notesState.unread;
+  if (seg) { seg.textContent = n ? String(n) : ""; seg.hidden = !n; }
+}
+
+function renderNotes() {
+  const list = $("#notesList");
+  if (!list) return;
+  list.textContent = "";
+  const notes = notesState.notes;
+  if (notes === null) {
+    list.appendChild(el("p", "archhint", notesState.error
+      ? `The notes could not be read: ${notesState.error}` : "Reading the notes…"));
+    return;
+  }
+  if (!notes.length) {
+    const empty = el("div", "emptystate");
+    empty.appendChild(el("p", null, "No notes yet. brAIn leaves one when it has "
+      + "something longer to say, like the weekly report."));
+    list.appendChild(empty);
+    return;
+  }
+  const seen = notesState.shownSeen === null ? notesState.seen : notesState.shownSeen;
+  notes.forEach((n, i) => {
+    const fresh = Number(n.at) > seen;
+    const item = document.createElement("details");
+    item.className = "note";
+    item.open = i === 0 || fresh;
+    const head = el("summary", "notehead");
+    head.appendChild(el("span", "notetitle", n.title));
+    const when = el("span", "notewhen", `${dateAt(n.at)}, ${clockAt(n.at)}`);
+    if (fresh) when.prepend(el("b", "notenew", "New"));
+    head.appendChild(when);
+    const body = document.createElement("article");
+    body.className = "notebody docsbody";
+    body.innerHTML = renderMarkdown(String(n.body || ""));
+    item.append(head, body);
+    list.appendChild(item);
+  });
+}
+
+// brAIn's own list (#1903; `backlog.py`, `/api/backlog`): what it works
+// next, one item a night while the house is quiet; what only the household
+// can pick up (a chat request left unfinished, found from the conversation's
+// shape); and what the nightly step did lately, each change undone from
+// History › Changes. Drawn above the notes because the weekly note lists
+// what shipped from it.
+const backlogState = { data: null, error: "" };
+
+async function refreshBacklog() {
+  try {
+    backlogState.data = await api("api/backlog");
+    backlogState.error = "";
+  } catch (e) {
+    backlogState.error = e.message;
+  }
+  if (currentView === "notes") renderBacklog();
+}
+
+const BACKLOG_DONE = {
+  applied: "Done on its own",
+  offered: "Offered to you",
+  refused: "Left for you",
+  failed: "Could not finish",
+};
+
+function backlogRow(title, lines, acts, cls) {
+  const li = el("li", "backlogrow" + (cls ? " " + cls : ""));
+  li.appendChild(el("div", "backlogwhat", title));
+  lines.filter(Boolean).forEach((line) => {
+    const p = el("p", "backlogline");
+    if (Array.isArray(line)) {
+      p.appendChild(el("b", null, line[0]));
+      p.appendChild(document.createTextNode(" " + line[1]));
+    } else {
+      p.textContent = line;
+    }
+    li.appendChild(p);
+  });
+  if (acts.length) {
+    const box = el("div", "backlogacts");
+    acts.forEach((a) => box.appendChild(a));
+    li.appendChild(box);
+  }
+  return li;
+}
+
+function backlogPress(label, cls, fn) {
+  const btn = el("button", "btn small" + (cls ? " " + cls : ""), label);
+  btn.type = "button";
+  btn.addEventListener("click", () => fn(btn));
+  return btn;
+}
+
+function renderBacklog() {
+  const box = $("#backlogBox");
+  if (!box) return;
+  const d = backlogState.data;
+  box.hidden = !d;
+  if (!d) return;
+  const name = d.name || "brAIn";
+  $("#backlogTitle").textContent = `${name}'s own list`;
+  const sub = !d.on
+    ? `The Learning loop is off in ⚙ › Features, so ${name} keeps this list but works none of it.`
+    : d.acts
+      ? `${name} works the top item one night at a time while the house is quiet, and every change can be undone from History.`
+      : `${name} works the top item one night at a time. “Let ${name} act without asking” is off, so each one is offered to you rather than done.`;
+  $("#backlogSub").textContent = d.when && d.on ? `${sub} Not tonight yet: ${d.when}.` : sub;
+  const list = $("#backlogList");
+  list.textContent = "";
+  const items = d.items || [];
+  if (!items.length) {
+    list.appendChild(el("li", "backlogline", "Nothing on it right now. Habits, routines and anything left unfinished in the chat land here."));
+  }
+  items.forEach((it) => {
+    const acts = [];
+    const lines = [];
+    if (it.kind === "chat") {
+      lines.push(["Left unfinished in the chat.", it.why]);
+      acts.push(backlogPress("Pick up in Ask", "primary", () => {
+        switchView("terminal");
+        resumeConversation({ id: it.session_id });
+      }));
+      acts.push(backlogPress("Drop it", "ghost", async (btn) => {
+        btn.disabled = true;
+        try {
+          backlogState.data = await api("api/backlog/drop", {
+            method: "POST", body: JSON.stringify({ id: it.id }) });
+          renderBacklog();
+        } catch (e) { toast(e.message); btn.disabled = false; }
+      }));
+    } else {
+      lines.push(it.id === d.next ? ["Next.", it.why] : it.why);
+      if (!it.workable && it.needs) lines.push(it.needs);
+      acts.push(backlogPress("See it", "ghost", () => switchView("findings")));
+    }
+    list.appendChild(backlogRow(it.title, lines, acts, it.id === d.next ? "next" : ""));
+  });
+  const done = d.done || [];
+  const doneBox = $("#backlogDoneBox");
+  doneBox.hidden = !done.length;
+  const dlist = $("#backlogDone");
+  dlist.textContent = "";
+  done.forEach((r) => {
+    const acts = r.outcome === "applied"
+      ? [backlogPress("Undo in History", "ghost", () => {
+        todayState.histFilter = "changes";
+        todayState.histPicked = true;
+        switchView("archive");
+      })] : [];
+    dlist.appendChild(backlogRow(r.title, [
+      [BACKLOG_DONE[r.outcome] || "Done", `${dateAt(r.at)}, ${clockAt(r.at)}.`],
+      r.outcome === "applied" ? "" : r.reason,
+    ], acts));
+  });
+}
+
 function switchView(name) {
   // Home is the Morph dashboard, drawn by brAIn's shell over this page.
   // Outside the shell (this page opened on its own) the press opens the
@@ -13990,7 +14178,9 @@ function switchView(name) {
         if (book && book.running) upWatch("book", "api/house_book");
       });
   }
+  if (name === "people") loadPeople();
   if (name === "docs") renderDocs();
+  if (name === "notes") { notesState.shownSeen = null; renderNotes(); refreshNotes(); }
   // Re-fetched on every entry rather than kept: the window ends "now", and
   // a timeline showing the state of the house when you last looked is the
   // one thing a timeline may not do.
@@ -14022,6 +14212,10 @@ $("#segNavSel")?.addEventListener("change", (ev) =>
   switchView(ev.currentTarget.value));
 syncTabs(currentView);
 syncSegNav(currentView);
+// A link to one pane (`?open=notes`: the push about a new note, through
+// the shell or this page on its own) opens on it, once the whole page has
+// been read (a pane switch reaches state declared further down).
+if (new URLSearchParams(location.search).get("open") === "notes") setTimeout(() => switchView("notes"), 0);
 
 // Add one by hand. Nothing here is required beyond the sentence: a to-do
 // list that made you pick a severity before it would take a note is a form,
@@ -14150,7 +14344,9 @@ function shellUrl() {
   return f.shell_url || "/brain";
 }
 
-function shellBars() {
+// `slide`: the header's slide as it starts; the shell is told when, on the
+// clock both pages share, so Home's slide starts that far in.
+function shellBars(slide) {
   if (!SHELL) return;
   const bar = document.querySelector(".topbar");
   const tabs = document.querySelector(".viewtabs");
@@ -14162,7 +14358,8 @@ function shellBars() {
   // ends above it.
   const fixed = tabs && getComputedStyle(tabs).position === "fixed";
   const bottom = fixed ? Math.round(tabs.getBoundingClientRect().height) : 0;
-  shellPost({ bars: { top, bottom, hidden: shellBar.hidden } });
+  const at = slide && typeof slide.startTime === "number" ? performance.timeOrigin + slide.startTime : 0;
+  shellPost({ bars: { top, bottom, hidden: shellBar.hidden, ...(at ? { at } : {}) } });
 }
 
 // A popover or a dialog opened while Home is in front has to come over the
@@ -14348,7 +14545,16 @@ function setBarHidden(hidden) {
   // starting point (`shellScrolled`), or the row fed itself in and out.
   shellBar.calm = performance.now() + 450;
   document.documentElement.classList.toggle("bar-hidden", hidden);
-  shellBars();
+  // Home slides with the header, so the shell hears of it only once the
+  // header's slide has really started (#1900). The browser starts that
+  // slide a frame or two after the class changes; told at once, Home led
+  // the header by up to 18px through the slide, under it going up and
+  // short of it coming back.
+  const bar = document.querySelector(".topbar");
+  const slide = bar && typeof bar.getAnimations === "function"
+    ? bar.getAnimations().find((a) => a.transitionProperty === "transform") : null;
+  if (slide && slide.ready) slide.ready.then(() => shellBars(slide), () => shellBars());
+  else shellBars();
 }
 
 // A scroll position, from this page or from Morph's: down past the header
@@ -18739,7 +18945,7 @@ $("#bookAddAsIs")?.addEventListener("click", async () => {
 // The words for what the house is doing (`/api/situation`, built by
 // `panel/situation.py`), read by House › What happened's top line. The
 // situation panel and calendar picker that sat over the old Findings feed
-// are gone: the line is What happened's, the calendars are ⚙ › Cameras & calendars'.
+// are gone: the line is What happened's, the calendars are ⚙ › Sources'.
 // The mode is a WORD and never a colour alone.
 const HOUSE_MODE_WORDS = {
   home: "Someone's home",
@@ -19495,7 +19701,7 @@ function openKnowledgeFold(id, run) {
 
 $("#chatBrings")?.addEventListener("click", () => openKnowledgeFold("kCtxFold", "conversation"));
 
-// ------------------------------------------------- ⚙ → Cameras & calendars: calendars
+// ------------------------------------------------- ⚙ → Sources: calendars
 // Which calendars brAIn may read for what is coming up. Off until somebody
 // ticks one: a calendar is the most personal thing a house holds. Its
 // safety note is on the page beside the list, never behind anything.
@@ -21432,3 +21638,345 @@ document.addEventListener("change", (ev) => {
   $("#mcPeople").innerHTML = mcReadPeople().map(mcPersonRow).join("");
 });
 setTimeout(syncMinecraftNav, 2500);
+
+
+// ---------------------------------------------------------------------------
+// Memory › People: one profile per household member (people.py). Every
+// line carries when it was written and where it came from, and the
+// household can edit or remove any of them; a removal has Undo.
+// ---------------------------------------------------------------------------
+const peopleState = { data: null };
+
+const PEOPLE_SOURCE_WORDS = {
+  person: "added by you",
+  conversation: "from a conversation",
+  import: "imported",
+};
+
+function peopleDay(iso) {
+  if (!iso) return "";
+  const d = new Date(iso + "T12:00:00");
+  if (isNaN(d)) return iso;
+  return d.toLocaleDateString(undefined, { day: "numeric", month: "short", year: "numeric" });
+}
+
+async function loadPeople() {
+  const box = $("#peopleBody");
+  if (!box) return null;
+  if (!peopleState.data) box.textContent = "Loading…";
+  try {
+    peopleState.data = await api("api/people");
+  } catch (e) {
+    if (!peopleState.data) box.textContent = "Could not read the profiles: " + e.message;
+    return null;
+  }
+  renderPeople();
+  return peopleState.data;
+}
+
+function peopleLineRow(person, line, sections) {
+  const row = el("li", "pline");
+  const body = el("div", "plinebody");
+  body.appendChild(el("p", "plinetext", line.text));
+  const meta = [peopleDay(line.date), line.from || PEOPLE_SOURCE_WORDS[line.source] || ""]
+    .filter(Boolean).join(" · ");
+  if (meta) body.appendChild(el("p", "plinemeta", meta));
+  row.appendChild(body);
+  const acts = el("div", "plineacts");
+  const edit = el("button", "btn", "Edit");
+  edit.type = "button";
+  edit.setAttribute("aria-label", "Edit this line");
+  edit.addEventListener("click", () => peopleEdit(row, person, line, sections));
+  const del = el("button", "btn", "Remove");
+  del.type = "button";
+  del.setAttribute("aria-label", "Remove this line");
+  del.addEventListener("click", () => peopleRemove(person, line, del));
+  acts.append(edit, del);
+  row.appendChild(acts);
+  return row;
+}
+
+function peopleSectionSelect(sections, value) {
+  const sel = el("select", "sel");
+  sel.setAttribute("aria-label", "Part of the profile");
+  for (const s of sections) {
+    const o = el("option", null, s.label);
+    o.value = s.key;
+    if (s.key === value) o.selected = true;
+    sel.appendChild(o);
+  }
+  return sel;
+}
+
+function peopleEdit(row, person, line, sections) {
+  row.textContent = "";
+  row.classList.add("editing");
+  const input = el("textarea", "pinput");
+  input.rows = 2;
+  input.value = line.text;
+  input.setAttribute("aria-label", "The line");
+  const sel = peopleSectionSelect(sections, line.section);
+  const save = el("button", "btn primary", "Save");
+  save.type = "button";
+  const cancel = el("button", "btn", "Cancel");
+  cancel.type = "button";
+  cancel.addEventListener("click", renderPeople);
+  save.addEventListener("click", async () => {
+    save.disabled = true;
+    try {
+      await api(`api/people/${encodeURIComponent(person.id)}/lines/${encodeURIComponent(line.id)}`,
+        { method: "PUT", body: JSON.stringify({ text: input.value, section: sel.value }) });
+      toast("Saved.");
+      loadPeople();
+    } catch (e) {
+      save.disabled = false;
+      toast(e.message);
+    }
+  });
+  const acts = el("div", "paddacts");
+  acts.append(sel, save, cancel);
+  row.append(input, acts);
+  input.focus();
+}
+
+async function peopleRemove(person, line, btn) {
+  btn.disabled = true;
+  try {
+    const out = await api(`api/people/${encodeURIComponent(person.id)}/lines/${encodeURIComponent(line.id)}`,
+      { method: "DELETE" });
+    await loadPeople();
+    toast("Removed from " + person.name + "'s profile.", null, {
+      label: "Undo",
+      run: async () => {
+        try {
+          await api(`api/people/${encodeURIComponent(person.id)}/lines/restore`,
+            { method: "POST", body: JSON.stringify({ line: out.line }) });
+          loadPeople();
+        } catch (e) { toast(e.message); }
+      },
+    });
+  } catch (e) {
+    btn.disabled = false;
+    toast(e.message);
+  }
+}
+
+function peopleAddForm(person, sections) {
+  const form = el("div", "padd");
+  const input = el("input", "pinput");
+  input.type = "text";
+  input.maxLength = 300;
+  input.placeholder = "Add something about " + person.name;
+  input.setAttribute("aria-label", "Add something about " + person.name);
+  const sel = peopleSectionSelect(sections, "projects");
+  const add = el("button", "btn primary", "Add");
+  add.type = "button";
+  const go = async () => {
+    if (!input.value.trim()) { input.focus(); return; }
+    add.disabled = true;
+    try {
+      await api(`api/people/${encodeURIComponent(person.id)}/lines`,
+        { method: "POST", body: JSON.stringify({ section: sel.value, text: input.value }) });
+      loadPeople();
+    } catch (e) {
+      add.disabled = false;
+      toast(e.message);
+    }
+  };
+  add.addEventListener("click", go);
+  input.addEventListener("keydown", (ev) => { if (ev.key === "Enter") go(); });
+  const acts = el("div", "paddacts");
+  acts.append(sel, add);
+  form.append(input, acts);
+  return form;
+}
+
+function renderPeople() {
+  const box = $("#peopleBody");
+  const data = peopleState.data;
+  if (!box || !data) return;
+  box.textContent = "";
+  const sections = data.sections || [];
+  const list = data.people || [];
+  if (!list.length) {
+    box.appendChild(el("p", "hint", "Nobody yet. brAIn makes a profile for each person in "
+      + "Home Assistant (Settings › People) the next time this page is opened."));
+    return;
+  }
+  for (const person of list) {
+    const card = el("article", "pcard");
+    const head = el("header", "pcardhead");
+    const title = el("h2", "pname", person.name);
+    head.appendChild(title);
+    if (person.id === data.viewer) head.appendChild(el("span", "ptag", "You"));
+    if (!person.in_house) {
+      head.appendChild(el("span", "ptag", "No longer in Home Assistant"));
+      const rm = el("button", "btn", "Remove profile");
+      rm.type = "button";
+      rm.addEventListener("click", async () => {
+        rm.disabled = true;
+        try {
+          await api(`api/people/${encodeURIComponent(person.id)}`, { method: "DELETE" });
+          toast("Removed " + person.name + "'s profile.");
+          loadPeople();
+        } catch (e) { rm.disabled = false; toast(e.message); }
+      });
+      head.appendChild(rm);
+    }
+    card.appendChild(head);
+    const lines = person.lines || [];
+    if (!lines.length) {
+      card.appendChild(el("p", "hint tight", person.in_house
+        ? "Nothing yet. brAIn adds what " + person.name
+          + " says in conversations, dated; you can add and edit here."
+        : "Nothing kept."));
+    }
+    for (const sec of sections) {
+      const rows = lines.filter((l) => l.section === sec.key);
+      if (!rows.length) continue;
+      card.appendChild(el("h3", "psec", sec.label));
+      const ul = el("ul", "plines");
+      for (const line of rows) ul.appendChild(peopleLineRow(person, line, sections));
+      card.appendChild(ul);
+    }
+    if (person.in_house) card.appendChild(peopleAddForm(person, sections));
+    box.appendChild(card);
+  }
+}
+
+// ---------------------------------------------------------------------------
+// ⚙ › Sources › Your Claude account: a claude.ai export or pasted memory,
+// read in this house by its structure, listed with where each line came
+// from, and kept only where the person ticks it.
+// ---------------------------------------------------------------------------
+const SRC_KIND_WORDS = { fact: "Memory", project: "Project", topic: "Conversation" };
+let srcWired = false;
+
+async function loadClaudeSource() {
+  const data = await loadPeople().catch(() => null) || peopleState.data;
+  const sel = $("#srcPerson");
+  if (!sel) return;
+  const keep = sel.value;
+  sel.textContent = "";
+  for (const p of (data && data.people) || []) {
+    if (!p.in_house) continue;
+    const o = el("option", null, p.name);
+    o.value = p.id;
+    sel.appendChild(o);
+  }
+  const staged = (data && data.import) || {};
+  sel.value = keep || staged.person || (data && data.viewer) || (sel.options[0] && sel.options[0].value) || "";
+  if (!srcWired) {
+    srcWired = true;
+    $("#srcFile").addEventListener("change", srcSendFile);
+    $("#srcPasteGo").addEventListener("click", srcSendPaste);
+  }
+  renderSrcReview(staged);
+}
+
+async function srcSendFile(ev) {
+  const file = ev.target.files && ev.target.files[0];
+  ev.target.value = "";
+  if (!file) return;
+  const person = $("#srcPerson").value;
+  if (!person) { toast("brAIn has no people yet: add them in Home Assistant first."); return; }
+  const limit = ((peopleState.data || {}).limits || {}).file_mb || 64;
+  if (file.size > limit * 1024 * 1024) {
+    toast(`That file is larger than brAIn takes (${limit} MB).`);
+    return;
+  }
+  srcBusy("Reading " + file.name + "…");
+  try {
+    const out = await api(`api/sources/claude/import?person=${encodeURIComponent(person)}`
+      + `&name=${encodeURIComponent(file.name)}`,
+      { method: "POST", headers: { "Content-Type": "application/octet-stream" }, body: file });
+    renderSrcReview(out.import);
+  } catch (e) {
+    renderSrcReview({});
+    toast(e.message);
+  }
+}
+
+async function srcSendPaste() {
+  const text = $("#srcPaste").value;
+  const person = $("#srcPerson").value;
+  if (!text.trim()) { $("#srcPaste").focus(); return; }
+  if (!person) { toast("brAIn has no people yet: add them in Home Assistant first."); return; }
+  srcBusy("Reading…");
+  try {
+    const out = await api("api/sources/claude/import",
+      { method: "POST", body: JSON.stringify({ text, person }) });
+    $("#srcPaste").value = "";
+    renderSrcReview(out.import);
+  } catch (e) {
+    renderSrcReview({});
+    toast(e.message);
+  }
+}
+
+function srcBusy(words) {
+  const box = $("#srcReview");
+  box.hidden = false;
+  box.textContent = "";
+  box.appendChild(el("p", "hint tight", words));
+}
+
+function renderSrcReview(staged) {
+  const box = $("#srcReview");
+  if (!box) return;
+  const items = (staged && staged.items) || [];
+  box.textContent = "";
+  box.hidden = !items.length;
+  if (!items.length) return;
+  const people = (peopleState.data && peopleState.data.people) || [];
+  const who = people.find((p) => p.id === staged.person);
+  box.appendChild(el("p", "srchead",
+    `brAIn found ${items.length} thing${items.length === 1 ? "" : "s"}`
+    + (who ? ` for ${who.name}'s profile` : "") + ". Tick what to keep."));
+  const ul = el("ul", "srclist");
+  for (const it of items) {
+    const li = el("li", "srcitem");
+    const lab = el("label", "check srccheck");
+    const cb = el("input");
+    cb.type = "checkbox";
+    cb.value = it.id;
+    // A conversation's title says what was talked about once, not what
+    // somebody is: offered, not ticked.
+    cb.checked = it.kind !== "topic";
+    const words = el("span");
+    words.appendChild(el("span", "srctext", it.text));
+    words.appendChild(el("span", "plinemeta", [SRC_KIND_WORDS[it.kind] || "", it.from]
+      .filter(Boolean).join(" · ")));
+    lab.append(cb, words);
+    li.appendChild(lab);
+    ul.appendChild(li);
+  }
+  box.appendChild(ul);
+  const acts = el("div", "srcacts");
+  const keep = el("button", "btn primary", "Keep ticked");
+  keep.type = "button";
+  const drop = el("button", "btn", "Drop all");
+  drop.type = "button";
+  keep.addEventListener("click", async () => {
+    const ids = [...ul.querySelectorAll("input:checked")].map((c) => c.value);
+    keep.disabled = true;
+    try {
+      const out = await api("api/sources/claude/keep", {
+        method: "POST", body: JSON.stringify({ ids, person: $("#srcPerson").value }) });
+      toast(`Kept ${out.kept}: on the profile in Memory › People, and in what brAIn remembers.`);
+      renderSrcReview({});
+      loadPeople();
+    } catch (e) {
+      keep.disabled = false;
+      toast(e.message);
+    }
+  });
+  drop.addEventListener("click", async () => {
+    try {
+      await api("api/sources/claude/drop", { method: "POST", body: "{}" });
+      renderSrcReview({});
+    } catch (e) { toast(e.message); }
+  });
+  acts.append(keep, drop);
+  box.appendChild(acts);
+}

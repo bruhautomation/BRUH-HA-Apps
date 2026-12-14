@@ -2,7 +2,7 @@
 
 All notable changes to **brAIn**, newest first. This project adheres to [Semantic Versioning](https://semver.org).
 
-## 5.5.103
+## 5.5.108
 
 ### Added
 
@@ -12,6 +12,52 @@ All notable changes to **brAIn**, newest first. This project adheres to [Semanti
 ### Security
 
 - Only BRUH Browser, with its own token, can ask brAIn to send that notification. The picture is kept in Home Assistant's media folder for a day at most.
+
+## 5.5.107
+
+### Added
+
+- brAIn keeps its own list at the top of Insights › Notes: open suggestions and chat requests left unfinished. Once a night, while the house is quiet, it works the top suggestion it composed from the house's own record. With "Let brAIn act without asking" on, it applies the change through the protected list and your house rules, with Undo in History › Changes; off, it stays a suggestion and nothing changes. Chat requests are listed to pick up or drop, never worked on their own. The weekly note lists what brAIn did on its own (#1903).
+- Something you switch on by hand at about the same time on 4 of 7 days is offered as a step in the automation already running then, and applied overnight when brAIn may act without asking (#1907).
+- Morph's light cards list the light's effects, and select cards their options, read live so new ones appear as soon as the device reports them (#1907).
+
+### Fixed
+
+- History › Changes no longer misses an accepted change that was written in the same second it was settled.
+
+## 5.5.106
+
+### Added
+
+- Memory › People keeps a profile for each person in Home Assistant (what they are working on, what they care about, their routines and open questions), every line dated and saying where it came from, with Edit, Remove and Undo. The chat is told who it is talking with, and the memory pass adds dated lines from what each person says (#1904).
+- ⚙ › Sources (formerly Cameras & calendars) takes a claude.ai data export or pasted memory, lists the memory, projects and conversation topics it found with where each came from, and puts only what you keep on your profile and into what brAIn remembers. It stays in the house, and nothing in it is followed as an instruction (#1905).
+
+### Fixed
+
+- brAIn's health now says when curiosity, study sessions or the memory pass has produced nothing for 14 days, and when it last did, unless you switched learning off. Every personality now keeps interruptions few without making brAIn ask, study or propose less (#1906).
+- `get_health` now carries each problem's sentence; it was dropped (#1906).
+
+## 5.5.105
+
+### Added
+
+- Insights has a Notes tab for brAIn's longer messages. The weekly report is now a note there, and your phone only says a new note is here and opens it (#1902).
+
+### Fixed
+
+- Morph's room rail starts right under brAIn's header and can be seen all the way down, even when the upper rooms are dark, and it no longer jumps while the page scrolls; it now moves with the header as the tab row slides (#1900).
+
+## 5.5.104
+
+### Fixed
+
+- When you have passed over most of brAIn's own reports, brAIn now raises one about a light, a speaker, an update or a power reading only when a measurement backs it, and every other report is raised as before. The scorecard fault now counts only the reports raised since then, so it stops coming back once those are wanted (#577).
+
+## 5.5.103
+
+### Fixed
+
+- brAIn now reads each sensor in its own unit. A Fahrenheit freezer probe is no longer read as Celsius, a difference from usual is converted as a difference, and brAIn quotes the sensor's unit or your house's unit correctly (#1901).
 
 ## 5.5.102
 

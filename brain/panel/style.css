@@ -6821,6 +6821,50 @@ p.qplanline { margin: 0; font-size: var(--fs-body); line-height: var(--lh-body);
 .archfoot { display: flex; justify-content: flex-end; margin-top: var(--sp-3); }
 .archfoot [hidden] { display: none; }
 .btn-tertiary.danger { color: var(--critical-ink); }
+/* Notes (#1902): one card per note, newest first. Each is a fold whose
+   head (the title and when it was left) is a 44px press; a new note and the
+   newest are open. The body is the Guide's markdown look at 16px, a page to
+   read rather than a line to scan, and anything wide scrolls in its own box. */
+#viewNotes .panesub { font-size: var(--fs-card); line-height: var(--lh-card); }
+.noteslist { display: grid; gap: var(--sp-3); max-width: 72ch; }
+.note { border: var(--card-border); border-radius: var(--card-radius); background: var(--card-bg);
+  min-width: 0; }
+.notehead { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: center;
+  gap: 0 var(--sp-3); min-height: 44px; padding: var(--sp-3) var(--sp-4); box-sizing: border-box;
+  cursor: pointer; list-style: none; }
+.notehead::-webkit-details-marker { display: none; }
+.notehead::after { content: "▾"; grid-column: 2; grid-row: 1 / span 2; color: var(--ink-3);
+  font-size: var(--fs-card); }
+.note[open] > .notehead::after { content: "▴"; }
+.notetitle { grid-column: 1; min-width: 0; overflow-wrap: anywhere; color: var(--ink);
+  font-size: var(--fs-card); line-height: var(--lh-card); font-weight: 600; }
+.notewhen { grid-column: 1; color: var(--ink-3); font-size: var(--fs-card); line-height: var(--lh-card); }
+.notenew { color: var(--accent-2); font-weight: 600; margin-right: var(--sp-2); }
+.notebody.docsbody { max-width: none; padding: 0 var(--sp-4) var(--sp-4); font-size: var(--fs-card);
+  overflow-wrap: anywhere; }
+.notebody.docsbody > :first-child { margin-top: 0; }
+.notebody.docsbody > :last-child { margin-bottom: 0; }
+
+/* brAIn's own list (#1903): rows of words and at most two presses, each a
+   44px target; nothing wider than the pane, so nothing scrolls sideways. */
+.backlog { display: grid; gap: var(--sp-2); max-width: 72ch; margin: 0 0 var(--sp-4); }
+.backlogtitle { margin: 0; font-size: var(--fs-card); line-height: var(--lh-card); color: var(--ink); }
+.backlogsub { margin: 0; color: var(--ink-3); font-size: var(--fs-card); line-height: var(--lh-card); }
+.backloglist { list-style: none; margin: 0; padding: 0; display: grid; gap: var(--sp-2); }
+.backlogrow { border: var(--card-border); border-radius: var(--card-radius); background: var(--card-bg);
+  padding: var(--sp-3) var(--sp-4); display: grid; gap: var(--sp-1); min-width: 0; }
+.backlogrow.next { border-color: var(--accent-2); }
+.backlogwhat { color: var(--ink); font-size: var(--fs-card); line-height: var(--lh-card);
+  font-weight: 600; overflow-wrap: anywhere; }
+.backlogline { margin: 0; color: var(--ink-3); font-size: var(--fs-card); line-height: var(--lh-card);
+  overflow-wrap: anywhere; }
+.backlogline b { color: var(--accent-2); font-weight: 600; }
+.backlogacts { display: flex; flex-wrap: wrap; gap: var(--sp-2); }
+.backlogacts .btn { min-height: 44px; padding-inline: var(--sp-4); font-size: var(--fs-card); }
+.backlogdonehead { min-height: 44px; display: flex; align-items: center; cursor: pointer;
+  color: var(--ink-2); font-size: var(--fs-card); }
+.backlogdone[open] > .backloglist { margin-top: var(--sp-2); }
+
 .emptystate { display: grid; justify-items: center; gap: var(--sp-2);
   padding: var(--sp-8) var(--sp-4); color: var(--ink-3); text-align: center; }
 .emptystate p { margin: 0; font-size: var(--fs-body); }
@@ -7623,8 +7667,11 @@ html.in-shell.bar-hidden .topbar > .shelledit { opacity: 0; visibility: hidden; 
      is not said again under it. */
   html.in-shell .segnav:not([hidden]) { display: block; margin-block: 0 var(--sp-3); }
   html.in-shell .segnav .segbtns { display: flex; width: 100%; }
+  /* Each segment as wide as its name and the rest shared out: four under
+     Insights (Notes, #1902) do not fit as equal quarters once Needs you
+     carries its count. */
   html.in-shell .segnav .segbtn {
-    flex: 1 1 0; min-width: 0; min-height: 44px; justify-content: center;
+    flex: 1 1 auto; min-width: 0; min-height: 44px; justify-content: center;
     padding: 0 var(--sp-2); font-size: 16px; white-space: nowrap;
   }
   html.in-shell .segnav .segsel { display: none; }
@@ -7825,4 +7872,61 @@ select.choicesrc { display: none; }
 @media (min-width: 1200px) {
   .qgroupbody { grid-template-columns: repeat(2, minmax(0, 1fr)); align-items: start; }
   .qgroupbody > :not(.qcard) { grid-column: 1 / -1; }
+}
+
+/* Memory › People (people.py): one card per person, a line per row with
+   its date and where it came from, Edit and Remove beside it. */
+.peoplewrap { max-width: calc(var(--page-read) + 2 * var(--gutter)); margin: 0 auto;
+  display: flex; flex-direction: column; gap: var(--section-gap); }
+.peoplebody { display: flex; flex-direction: column; gap: var(--card-gap); min-width: 0; }
+.pcard { background: var(--surface); border: 1px solid var(--hairline);
+  border-radius: var(--card-radius); padding: var(--card-pad); min-width: 0;
+  display: flex; flex-direction: column; gap: var(--sp-2); }
+.pcardhead { display: flex; flex-wrap: wrap; align-items: center; gap: var(--sp-2); }
+.pname { font-size: var(--fs-card); line-height: var(--lh-card); font-weight: var(--fw-card);
+  margin: 0; flex: 1 1 auto; min-width: 0; overflow-wrap: anywhere; }
+.ptag { font-size: var(--fs-meta); line-height: var(--lh-meta); color: var(--ink-2);
+  border: 1px solid var(--hairline); border-radius: var(--pill-radius); padding: 2px var(--sp-2); }
+.psec { font-size: var(--fs-body); line-height: var(--lh-body); font-weight: 600;
+  color: var(--ink-2); margin: var(--sp-2) 0 0; }
+.plines { list-style: none; margin: 0; padding: 0; }
+.pline { display: flex; flex-wrap: wrap; align-items: flex-start; gap: var(--sp-2);
+  padding: var(--sp-2) 0; border-top: 1px solid var(--hairline); }
+.pline:first-child { border-top: 0; }
+.pline.editing { flex-direction: column; align-items: stretch; }
+.plinebody { flex: 1 1 260px; min-width: 0; }
+.plinetext { margin: 0; overflow-wrap: anywhere; }
+.plinemeta { display: block; margin: 0; font-size: var(--fs-meta); line-height: var(--lh-meta);
+  color: var(--ink-3); overflow-wrap: anywhere; }
+.plineacts, .paddacts, .srcacts { display: flex; flex-wrap: wrap; gap: var(--sp-2); }
+.padd { display: flex; flex-direction: column; gap: var(--sp-2); padding-top: var(--sp-2);
+  border-top: 1px solid var(--hairline); }
+.pinput, .srcpaste { width: 100%; box-sizing: border-box; min-height: var(--btn-h);
+  font: inherit; font-size: var(--fs-control); color: var(--ink); background: var(--plane);
+  border: 1px solid var(--hairline); border-radius: var(--control-radius);
+  padding: var(--sp-2) var(--sp-3); }
+.paddacts .sel { flex: 1 1 160px; min-width: 0; }
+
+/* ⚙ › Sources › Your Claude account. */
+.srcform { display: flex; flex-direction: column; gap: var(--sp-2); margin-top: var(--sp-2); }
+.srcfield { display: flex; flex-wrap: wrap; align-items: center; gap: var(--sp-2); }
+.srcfield .sel { flex: 1 1 200px; min-width: 0; }
+.srcfile, #srcPasteGo { align-self: flex-start; }
+#setModal .srcfile { display: inline-flex; align-items: center; cursor: pointer; }
+.srcreview { margin-top: var(--sp-4); display: flex; flex-direction: column; gap: var(--sp-2); }
+.srchead { margin: 0; font-weight: 600; }
+.srclist { list-style: none; margin: 0; padding: 0; }
+.srcitem { padding: var(--sp-2) 0; border-top: 1px solid var(--hairline); }
+.srcitem:first-child { border-top: 0; }
+.srccheck { display: flex; align-items: flex-start; gap: var(--sp-3); min-height: 44px; }
+.srccheck input { flex: none; width: 20px; height: 20px; margin-top: 2px; }
+.srccheck > span { font-weight: var(--fw-body); }
+.srctext { display: block; overflow-wrap: anywhere; color: var(--ink); }
+@media (pointer: coarse) {
+  .peoplewrap .btn, .peoplewrap .sel, .srcform .btn, .srcform .sel,
+  .srcreview .btn { min-height: 44px; }
+}
+@media (max-width: 639.98px) {
+  .peoplewrap .btn, .peoplewrap .sel, .srcform .btn, .srcform .sel,
+  .srcreview .btn { min-height: 44px; }
 }
