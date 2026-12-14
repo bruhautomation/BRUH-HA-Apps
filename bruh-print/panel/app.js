@@ -3571,6 +3571,7 @@ function renderHistory() {
     list.append(el('p', 'lede', 'Nothing printed yet.'));
     return;
   }
+  const shown = new Map();
   for (const group of historyGroups(S.history)) {
     const entry = group[0];
     /* A repeat row prints the newest print once; a batch row every one. */
@@ -3612,6 +3613,17 @@ function renderHistory() {
     /* What the label was made from (#1281). */
     if (entry.template && entry.template !== text.firstChild.textContent)
       text.append(el('span', 'from', `${entry.template} template`));
+    /* Two rows that still read the same are two labels with the same words
+     * that are not the same label (#1803): a code's contents, the stock, or
+     * the layout differ, and prints from older releases stored the same
+     * label in another shape. A line under each says what differs; it is
+     * filled in once every row is drawn. */
+    const differs = el('span', 'from hdiff');
+    differs.hidden = true;
+    const said = text.textContent;
+    if (!shown.has(said)) shown.set(said, []);
+    shown.get(said).push({ entry, differs });
+    text.append(differs);
     const stock = stockById(entry.stock);
     const stockName = stock ? stock.name : entry.stock;
     const when = (e) => new Date(e.at * 1000).toLocaleString([],
@@ -3670,6 +3682,35 @@ function renderHistory() {
     row.append(historyThumb(group[group.length - 1]), text, buttons);
     list.append(row);
   }
+  for (const rows of shown.values())
+    if (rows.length > 1) for (const { entry, differs } of rows) {
+      differs.textContent = historyDifference(entry, rows.map((r) => r.entry));
+      differs.hidden = !differs.textContent;
+    }
+}
+
+/* What tells one label from others with the same words, in the order a
+ * person would check: what a code holds, then the roll's stock, then that
+ * only the drawing differs (its picture shows how). */
+const labelCodes = (label) => ((label && label.elements) || [])
+  .filter((e) => e.type === 'barcode' || e.type === 'qr')
+  .map((e) => `${e.type === 'qr' ? 'QR code' : 'Barcode'}: ${String((e.props || {}).data || '').trim()}`)
+  .join(' \u00b7 ');
+function historyDifference(entry, alike) {
+  const parts = [];
+  let left = alike;
+  const codes = (e) => labelCodes(e.label);
+  if (new Set(left.map(codes)).size > 1) {
+    parts.push(codes(entry) || 'No code');
+    left = left.filter((e) => codes(e) === codes(entry));
+  }
+  if (new Set(left.map((e) => e.stock)).size > 1) {
+    const stock = stockById(entry.stock);
+    parts.push(stock ? `On ${stock.name}, ${stock.label}` : 'On a stock since removed');
+    left = left.filter((e) => e.stock === entry.stock);
+  }
+  if (left.length > 1) parts.push(parts.length ? 'a different layout' : 'Same words, a different layout');
+  return parts.join(' \u00b7 ');
 }
 
 /* Prints made in one go are one row, but only where that is certain from
@@ -3700,7 +3741,13 @@ function batchKey(e) {
  * roll, never from the title, and such a row's Print again prints the
  * newest one once, so folding it spends nothing extra. A batch keeps its
  * own row, because its Print again prints every member. */
-const labelKey = (e) => `${e.stock}|${e.side}|${JSON.stringify(e.label)}`;
+/* Keys in one order, so the same label stored by two releases that wrote
+ * its fields in another order is one label (#1803). */
+const canonical = (value) => (Array.isArray(value) ? value.map(canonical)
+  : value && typeof value === 'object'
+    ? Object.fromEntries(Object.keys(value).sort().map((k) => [k, canonical(value[k])]))
+    : value);
+const labelKey = (e) => `${e.stock}|${e.side}|${JSON.stringify(canonical(e.label))}`;
 const sameLabel = (a, b) => labelKey(a) === labelKey(b);
 function historyGroups(entries) {
   const folded = [], home = new Map();
