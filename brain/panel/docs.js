@@ -3620,6 +3620,20 @@ about entities it cannot see are left out of what \`brain_recall\` returns,
 and an exposure that cannot be checked is refused rather than answered. It
 is served by the voice worker pool, so it needs \`assist_fast_mode\` left on.
 
+A fourth, \`brain_conversations\`, reads what was said with brAIn in its chat
+and terminal (a short digest of each matching conversation). It reads only
+conversations a person had, and answers only a Home Assistant administrator.
+
+## brAIn's memory in Claude desktop and claude.ai
+
+Add Home Assistant's own **Model Context Protocol Server** integration and
+pick **brAIn measurements** as the API it serves; then add a custom connector
+in Claude with the address it shows (\`https://<your Home Assistant>/api/mcp\`)
+and sign in to Home Assistant. Ask "what does brAIn know about the garage
+heater?" (\`brain_recall\`) or "what did I talk about with brAIn this week?"
+(\`brain_conversations\`). It only reads: a desktop conversation is not filed
+into brAIn's memory.
+
 ## The events, in one place
 
 Every event brAIn fires carries the thing it is about, so an automation can
@@ -4508,7 +4522,7 @@ edges.
 | Port | What | Needed? |
 | --- | --- | --- |
 | 8099 | The ingress panel. Also reverse-proxies \`/terminal/\`. | Internal; ingress handles it. |
-| 7681 | ttyd, direct access. | **Off by default.** Optional, for a kiosk or a bookmarked full-screen terminal. |
+| 7681 | The terminal, direct access (answered by the panel, which asks for the password and then relays to ttyd). | **Off by default.** Optional, for a kiosk or a bookmarked full-screen terminal. |
 | 8098 | The assist worker pool's internal API. | Internal only. |
 | 8096 | The Morph dashboard's service: its health check, on loopback only. | Internal only; never published. |
 
@@ -4518,7 +4532,9 @@ Before 1.19.0 this port was published on every install and ttyd ran without
 a password, so anyone on your network could open a root shell with \`/config\`
 read-write and your signed-in Claude. It is unpublished now, and the
 terminal you use in the panel does not need it — the panel proxies ttyd over
-loopback, which is what makes the terminal part of the Ask tab.
+a socket only the add-on's root can open, which is what makes the terminal
+part of the Ask tab. ttyd is never given the password on its command line
+(where any process could read it); the panel asks for it on this port.
 
 If you do want the direct port (a wall tablet, a bookmark), assign it under
 the add-on's **Network** settings. It asks for a password either way:

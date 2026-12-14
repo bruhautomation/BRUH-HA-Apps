@@ -184,6 +184,7 @@ import checks
 import cli_commands
 import conditions
 import context_map
+import conversation_digest
 import conversations
 import camera_policy
 import corrections
@@ -22503,6 +22504,14 @@ async def h_diagnostics(request: web.Request) -> web.Response:
     return web.json_response(await asyncio.to_thread(_diagnostics_payload))
 
 
+async def h_terminal_tmux(request: web.Request) -> web.Response:
+    """Whether the panel opens its terminal windows on the tmux server ttyd
+    shows (`chat_session.terminal_tmux_check`); `ha-selftest` asks it,
+    because only root can see both servers."""
+    return web.json_response(
+        await asyncio.to_thread(chat_session.terminal_tmux_check))
+
+
 DELIVERY_FIELDS = ("id", "at", "kind", "service", "title", "ok", "error",
                    "outcome", "action", "after_s")
 
@@ -32707,7 +32716,48 @@ async def h_chat_context(request: web.Request) -> web.Response:
     profile = await asyncio.to_thread(_profile_for, session_id, speaker)
     if profile:
         text = profile + ("\n\n" + text if text else "")
+    # What the household talked about lately in the chat and the terminal,
+    # once per conversation, after what this message is about.
+    recent = await asyncio.to_thread(_recent_conversations_for, session_id)
+    if recent:
+        text = (text + "\n\n" if text else "") + recent
     return web.json_response({"context": text})
+
+
+# Conversations already handed the recent digests, so they are said once.
+_RECENT_GIVEN: "collections.OrderedDict[str, bool]" = collections.OrderedDict()
+
+
+def _recent_conversations_for(session_id: str) -> str:
+    """The recent conversation digests for a conversation's first message
+    (`conversation_digest`), or "". Code-built from the transcripts: no
+    model run. Never raises — continuity is a nicety."""
+    if not session_id or session_id in _RECENT_GIVEN:
+        return ""
+    _RECENT_GIVEN[session_id] = True
+    while len(_RECENT_GIVEN) > CHAT_CONTEXT_SESSIONS:
+        _RECENT_GIVEN.popitem(last=False)
+    try:
+        return conversation_digest.block(conversation_digest.recent(
+            chat_session.WORK_DIR, exclude=session_id))
+    except Exception as exc:  # noqa: BLE001
+        log.debug("could not read the recent conversations: %s", exc)
+        return ""
+
+
+async def h_conversations_search(request: web.Request) -> web.Response:
+    """A person's past conversations by their words (`search_conversations`
+    and the LLM API's `brain_conversations`). Only conversations a person
+    had — never a background run's — and digests, never tool traffic."""
+    query = str(request.query.get("q") or "")[:200]
+    try:
+        limit = max(1, min(20, int(request.query.get("limit") or 8)))
+        days = max(0.0, min(400.0, float(request.query.get("days") or 0)))
+    except ValueError:
+        raise web.HTTPBadRequest(text="limit and days are numbers") from None
+    rows = await asyncio.to_thread(conversation_digest.search,
+                                   chat_session.WORK_DIR, query, limit, days)
+    return web.json_response({"conversations": rows})
 
 
 # ---- Memory › People and ⚙ › Sources ------------------------------------
@@ -34354,6 +34404,7 @@ def make_app() -> web.Application:
     app.router.add_post("/api/doctor/rehearse", h_rehearse_start)
     app.router.add_post("/api/doctor/rehearse/sweep", h_rehearse_sweep)
     app.router.add_get("/api/diagnostics", h_diagnostics)
+    app.router.add_get("/api/terminal/tmux", h_terminal_tmux)
     app.router.add_get("/api/deliveries", h_deliveries)
     app.router.add_get("/api/reports", h_reports_list)
     # The two fixed names before the {name} pattern, which would otherwise
@@ -34596,6 +34647,7 @@ def make_app() -> web.Application:
     app.router.add_get("/api/chat/conversations", h_chat_conversations)
     app.router.add_post("/api/chat/adopt", h_chat_adopt)
     app.router.add_post("/api/chat/context", h_chat_context)
+    app.router.add_get("/api/conversations/search", h_conversations_search)
     app.router.add_post("/api/own", h_own)
     app.router.add_post("/api/chat/resume", h_chat_resume)
     app.router.add_post("/api/chat/model", h_chat_model)

@@ -1476,6 +1476,9 @@ class ChatSession:
             # resume then does keep the conversation's model.
             argv += ["--model", self.model]
         if self.session_id:
+            # A conversation the CLI's clean-up deleted (over 30 days old)
+            # is put back from brAIn's archive first, so `--resume` finds it.
+            conversations.restore_archived(WORK_DIR, self.session_id)
             argv += ["--resume", self.session_id]
         return argv
 
@@ -2497,8 +2500,11 @@ def _error_text(event: dict) -> str:
 HANDOFF_FILE = os.environ.get("BRAIN_TERMINAL_HANDOFF",
                               "/data/terminal-handoff.json")
 TMUX_SESSION = os.environ.get("BRAIN_TMUX_SESSION", "claude")
-# The `claude` user run.sh creates (UID 1000), which is who the terminal —
-# and so the other end of the handoff — runs as.
+# The tmux server ttyd attaches to (run.sh names it and passes it to ttyd's
+# tmux with -S). Empty outside the add-on: tmux's own default then.
+TMUX_SOCKET = os.environ.get("BRAIN_TMUX_SOCKET", "")
+# The `claude` user run.sh creates (UID 1000), which is who Claude Code in
+# the terminal — and so the reader of a handoff file — runs as.
 CLAUDE_UID = int(os.environ.get("BRAIN_CLAUDE_UID", "1000"))
 CLAUDE_GID = int(os.environ.get("BRAIN_CLAUDE_GID", "1000"))
 TERMINAL_START = os.environ.get("BRAIN_TERMINAL_START",
@@ -2541,7 +2547,7 @@ _WINDOW_FIELDS = ("#{session_name}\t#{window_id}\t#{window_index}\t"
 
 
 def _tmux(args: list[str], timeout: float = 5) -> subprocess.CompletedProcess | None:
-    """One tmux command as the terminal's user; None when it could not run."""
+    """One tmux command on the terminal's server; None when it could not run."""
     try:
         return subprocess.run(_tmux_argv() + args, capture_output=True,
                               text=True, timeout=timeout)
@@ -2655,6 +2661,7 @@ def _open_in_terminal(session_id: str = "", prompt: str = "") -> bool:
             _LAST_HANDOFF.update({"session_id": session_id,
                                   "ts": int(time.time())})
             return select_terminal_window(held["window_id"])
+        conversations.restore_archived(WORK_DIR, session_id)
     stamp = int(time.time())
     nonce = uuid.uuid4().hex[:16]
     record = {"ts": stamp, "nonce": nonce}
@@ -2782,16 +2789,63 @@ def pick_adopted(rows: list[dict], handoff: dict,
 
 
 def _tmux_argv() -> list[str]:
-    """tmux, as the user whose server it is.
+    """tmux, on the server ttyd attaches to.
 
-    The terminal's tmux server belongs to the `claude` user; the panel is
-    root. Without the drop, root talks to its own (empty) server and the
-    window opens where nobody is looking.
+    ttyd runs as root and starts its tmux as root, on the socket run.sh
+    names (``BRAIN_TMUX_SOCKET``, root's default path); the panel is root
+    too and runs tmux as itself on that same socket. It used to drop to the
+    claude user first, on the belief that the terminal's server was that
+    user's: it never was, so every window "Continue in the terminal"
+    opened went to a second server (/tmp/tmux-1000/default) with its own
+    session called "claude", and the terminal tab never showed it. What
+    runs INSIDE a window is unchanged: brain-terminal-start runs claude-run,
+    which drops to the claude user itself, exactly as in ttyd's own window.
     """
     tmux = shutil.which("tmux") or "tmux"
-    if os.geteuid() == 0 and shutil.which("su-exec"):
-        return ["su-exec", "claude", tmux]
+    if TMUX_SOCKET:
+        return [tmux, "-S", TMUX_SOCKET]
     return [tmux]
+
+
+def terminal_tmux_check() -> dict:
+    """Whether the panel and ttyd share one tmux server, for the self-test.
+
+    ``socket`` is the server the panel opens windows on (run.sh hands the
+    same one to ttyd), ``session`` the session ttyd shows and ``found``
+    whether it is on that server. ``others`` lists any OTHER tmux server
+    in the usual places holding a session of that name — the split this
+    check exists for, where a window opened on one server is never seen on
+    the other. Read only; never raises.
+    """
+    out = {"socket": TMUX_SOCKET, "session": TMUX_SESSION,
+           "found": TMUX_SESSION in _tmux_sessions(), "others": []}
+    tmux = shutil.which("tmux") or "tmux"
+    mine = os.path.realpath(TMUX_SOCKET) if TMUX_SOCKET else ""
+    roots = {os.environ.get("TMUX_TMPDIR") or "/tmp", "/tmp"}
+    for root in sorted(roots):
+        try:
+            folders = [p for p in Path(root).glob("tmux-*") if p.is_dir()]
+        except OSError:
+            continue
+        for folder in folders:
+            try:
+                sockets = [p for p in folder.iterdir() if p.is_socket()]
+            except OSError:
+                continue
+            for sock in sockets:
+                if os.path.realpath(sock) == mine:
+                    continue
+                try:
+                    proc = subprocess.run(
+                        [tmux, "-S", str(sock), "has-session", "-t",
+                         f"={TMUX_SESSION}"],
+                        capture_output=True, text=True, timeout=3)
+                except (OSError, subprocess.SubprocessError):
+                    continue
+                if proc.returncode == 0:
+                    out["others"].append(str(sock))
+    out["ok"] = bool(TMUX_SOCKET) and out["found"] and not out["others"]
+    return out
 
 
 # ---------------------------------------------------------------------------

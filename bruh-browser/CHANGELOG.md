@@ -5,7 +5,7 @@
 ### Added
 
 - **A second way to drive the browser: like a person.** Claude looks at the screen and uses the mouse and keyboard, with no extension. It works on sites the Claude extension refuses (Amazon, LinkedIn, Reddit) and needs only Claude Code signed in. Choose it under New errand; brAIn can choose it per errand.
-- **A picture on your phone when an errand needs you.** When an errand stops for a sign-in, a CAPTCHA, a code or a question, brAIn (5.5.109 or later) sends a notification with a picture of the browser's screen; tap it to open the page.
+- **A picture on your phone when an errand needs you.** When an errand stops for a sign-in, a CAPTCHA, a code or a question, brAIn (5.5.110 or later) sends a notification with a picture of the browser's screen; tap it to open the page.
 - Options `default_control` and `notify_when_stuck`.
 - Setup shows what the new way needs (one thing) and has its own Test.
 
