@@ -75,6 +75,9 @@ WHERE = {
     "timed": "a timed action",
     "task": "an automation task",
     "card": "from a card",
+    # The nightly step working the assistant's own list (`backlog.py`),
+    # with the household's "Let … act without asking" on.
+    "own_work": "overnight, on its own",
     # A line typed in Minecraft's chat, or a job one opened: the game's own
     # scope, and a grown-up who can ask for anything (⚙ › Minecraft).
     "minecraft": "from Minecraft",
@@ -245,13 +248,19 @@ def build(*, journal: list[dict], ledger: list[dict], fixes: list[dict],
         title = edit_title(entry)
         if tool == automation_writer.TOOL:
             where = WHERE["card"]
+            # `settled_at` is whole seconds and the journal's stamp is not,
+            # so a settle in the same second as its write reads up to a
+            # second early.
             match = next((a for a in accepts
-                          if 0 <= float(a.get("settled_at") or 0) - ts
+                          if -1 <= float(a.get("settled_at") or 0) - ts
                           <= ACCEPT_MATCH_S), None)
             if match is not None:
                 if str(match.get("automation_id") or "") in intent_ids:
                     continue        # the one-off's own row says this
                 title = f"Added “{match.get('title') or 'a suggestion'}”"
+                if match.get("by") == "own_work":
+                    title = str(match.get("title") or "a change")
+                    where = WHERE["own_work"]
         later = newest_for.get(path)
         newest_for.setdefault(path, ts)
         reason = ""

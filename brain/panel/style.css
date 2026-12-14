@@ -6845,6 +6845,26 @@ p.qplanline { margin: 0; font-size: var(--fs-body); line-height: var(--lh-body);
 .notebody.docsbody > :first-child { margin-top: 0; }
 .notebody.docsbody > :last-child { margin-bottom: 0; }
 
+/* brAIn's own list (#1903): rows of words and at most two presses, each a
+   44px target; nothing wider than the pane, so nothing scrolls sideways. */
+.backlog { display: grid; gap: var(--sp-2); max-width: 72ch; margin: 0 0 var(--sp-4); }
+.backlogtitle { margin: 0; font-size: var(--fs-card); line-height: var(--lh-card); color: var(--ink); }
+.backlogsub { margin: 0; color: var(--ink-3); font-size: var(--fs-card); line-height: var(--lh-card); }
+.backloglist { list-style: none; margin: 0; padding: 0; display: grid; gap: var(--sp-2); }
+.backlogrow { border: var(--card-border); border-radius: var(--card-radius); background: var(--card-bg);
+  padding: var(--sp-3) var(--sp-4); display: grid; gap: var(--sp-1); min-width: 0; }
+.backlogrow.next { border-color: var(--accent-2); }
+.backlogwhat { color: var(--ink); font-size: var(--fs-card); line-height: var(--lh-card);
+  font-weight: 600; overflow-wrap: anywhere; }
+.backlogline { margin: 0; color: var(--ink-3); font-size: var(--fs-card); line-height: var(--lh-card);
+  overflow-wrap: anywhere; }
+.backlogline b { color: var(--accent-2); font-weight: 600; }
+.backlogacts { display: flex; flex-wrap: wrap; gap: var(--sp-2); }
+.backlogacts .btn { min-height: 44px; padding-inline: var(--sp-4); font-size: var(--fs-card); }
+.backlogdonehead { min-height: 44px; display: flex; align-items: center; cursor: pointer;
+  color: var(--ink-2); font-size: var(--fs-card); }
+.backlogdone[open] > .backloglist { margin-top: var(--sp-2); }
+
 .emptystate { display: grid; justify-items: center; gap: var(--sp-2);
   padding: var(--sp-8) var(--sp-4); color: var(--ink-3); text-align: center; }
 .emptystate p { margin: 0; font-size: var(--fs-body); }
