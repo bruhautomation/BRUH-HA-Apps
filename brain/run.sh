@@ -2544,6 +2544,17 @@ start_web_terminal() {
         return
     fi
 
+    # ttyd listens on a UNIX socket in a root-only directory, and the panel
+    # answers the direct port (the same 7681) and asks for the password
+    # there. ttyd's only way to take a password is `--credential` on its
+    # command line, which `ps` shows to every process in the container —
+    # every Claude run as the claude user included — so it takes none, and
+    # only root can reach its socket.
+    export BRAIN_TTYD_SOCKET="/run/brain-terminal/ttyd.sock"
+    mkdir -p "$(dirname "$BRAIN_TTYD_SOCKET")"
+    chown root:root "$(dirname "$BRAIN_TTYD_SOCKET")"
+    chmod 700 "$(dirname "$BRAIN_TTYD_SOCKET")"
+
     bashio::log.info "Starting the terminal on port ${port}..."
 
     bashio::log.info "Environment:"
@@ -2622,6 +2633,8 @@ start_web_terminal() {
         local delay=2 started code
         while true; do
             started=${SECONDS}
+            # A socket left by a ttyd that died is not reused: bind refuses it.
+            rm -f "${BRAIN_TTYD_SOCKET}"
             start_ttyd "${port}" "${ttyd_debug}" "${launch_command}" "${index_arg[@]}" &
             ttyd_pid=$!
             wait "${ttyd_pid}"
@@ -2636,18 +2649,18 @@ start_web_terminal() {
 
     TTYD_PID=$!
     bashio::log.info "  Terminal ready (proxied at /terminal/)"
-    bashio::log.info "  Direct access on :${port} needs a password — see the panel's Settings, or /data/terminal-credential"
+    bashio::log.info "  Direct access on :${port} (answered by the panel) needs a password — see the panel's Settings, or /data/terminal-credential"
 }
 
 # One ttyd, in the foreground of its caller: the supervisor above waits on it.
-# Arguments: port, debug mask, launch command, then any --index arguments.
+# Arguments: port (answered by the panel now, see BRAIN_TTYD_SOCKET), debug
+# mask, launch command, then any --index arguments. No --credential: the
+# socket is root's alone and the panel asks for the password on the port.
 start_ttyd() {
-    local port="$1" ttyd_debug="$2" launch_command="$3"
+    local ttyd_debug="$2" launch_command="$3"
     shift 3
     exec ttyd \
-        --port "${port}" \
-        --interface 0.0.0.0 \
-        --credential "${TTYD_CREDENTIAL}" \
+        --interface "${BRAIN_TTYD_SOCKET}" \
         --writable \
         --debug "${ttyd_debug}" \
         --ping-interval 30 \

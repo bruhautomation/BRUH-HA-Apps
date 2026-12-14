@@ -382,6 +382,24 @@ case "$ttyd_code" in
         ;;
 esac
 
+# No password on a command line. ttyd used to be started with
+# `--credential user:password`, which `ps` shows to every process here,
+# every Claude run included. It listens on a root-only socket now and the
+# panel asks for the password on :7681; a ttyd whose argv still carries a
+# credential is the old exposure back.
+ttyd_cred_argv=0
+for cmdline in /proc/[0-9]*/cmdline; do
+    if tr '\0' ' ' < "$cmdline" 2>/dev/null | grep -q '^ttyd .*--credential\|^ttyd .* -c '; then
+        ttyd_cred_argv=1
+        break
+    fi
+done
+if [ "$ttyd_cred_argv" = 1 ]; then
+    fail "ttyd was started with its password on the command line (anything that can run ps can read it): restart the add-on"
+elif [ "$ttyd_code" = "401" ]; then
+    pass "No terminal password on any command line"
+fi
+
 # One tmux server for the terminal. The panel opens "Continue in the
 # terminal" windows on a tmux server; ttyd shows one. When those were two
 # servers (ttyd's tmux as root, the panel's as the claude user), every window

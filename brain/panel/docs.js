@@ -4508,7 +4508,7 @@ edges.
 | Port | What | Needed? |
 | --- | --- | --- |
 | 8099 | The ingress panel. Also reverse-proxies \`/terminal/\`. | Internal; ingress handles it. |
-| 7681 | ttyd, direct access. | **Off by default.** Optional, for a kiosk or a bookmarked full-screen terminal. |
+| 7681 | The terminal, direct access (answered by the panel, which asks for the password and then relays to ttyd). | **Off by default.** Optional, for a kiosk or a bookmarked full-screen terminal. |
 | 8098 | The assist worker pool's internal API. | Internal only. |
 | 8096 | The Morph dashboard's service: its health check, on loopback only. | Internal only; never published. |
 
@@ -4518,7 +4518,9 @@ Before 1.19.0 this port was published on every install and ttyd ran without
 a password, so anyone on your network could open a root shell with \`/config\`
 read-write and your signed-in Claude. It is unpublished now, and the
 terminal you use in the panel does not need it — the panel proxies ttyd over
-loopback, which is what makes the terminal part of the Ask tab.
+a socket only the add-on's root can open, which is what makes the terminal
+part of the Ask tab. ttyd is never given the password on its command line
+(where any process could read it); the panel asks for it on this port.
 
 If you do want the direct port (a wall tablet, a bookmark), assign it under
 the add-on's **Network** settings. It asks for a password either way:
