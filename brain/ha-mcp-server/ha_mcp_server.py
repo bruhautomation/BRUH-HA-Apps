@@ -1361,11 +1361,13 @@ def _containers(domain, service, payload, extra=()):
     return _dedupe(out)
 
 
-def _related(item_id):
+def _related(item_id, item_type=None):
     """What Home Assistant says this script/scene/automation references, or
     None when it would not answer. Never cached: a guard that answered from
-    a minute ago would answer for the script as it was before the edit."""
-    kind = item_id.split(".", 1)[0]
+    a minute ago would answer for the script as it was before the edit.
+    Any other entity (a switch) is Core's item type "entity": its own
+    domain is not one search/related accepts."""
+    kind = item_type or item_id.split(".", 1)[0]
     try:
         result = _ws_command({"type": "search/related", "item_type": kind,
                               "item_id": item_id})
@@ -7632,14 +7634,17 @@ def _exposure_drivers(eid, cache):
     """The automations and scripts whose actions switch this entity, from
     Home Assistant's own search and each one's config. A config that cannot
     be read is named as such rather than dropped."""
-    related = _related(eid)
+    related = _related(eid, "entity")
     if not related:
         return []
     out = []
     for kind in ("automation", "script"):
         for item in related.get(kind, []):
             if item not in cache:
-                config = _ws_command({"type": f"{kind}/config", "entity_id": item})
+                try:
+                    config = _ws_command({"type": f"{kind}/config", "entity_id": item})
+                except Exception:  # noqa: BLE001 — "could not read" is named below
+                    config = None
                 config = config.get("config") if isinstance(config, dict) else None
                 cache[item] = _exposure_action_targets(config) if isinstance(config, dict) else None
             targets = cache[item]
@@ -7766,7 +7771,10 @@ def assistant_exposure():
     if registry is None or states is None:
         return {"error": "brAIn could not read the entity list, so it cannot "
                          "say what is missing."}
-    services = _ws_command({"type": "get_services"})
+    try:
+        services = _ws_command({"type": "get_services"})
+    except Exception:  # noqa: BLE001 — a note, never the whole read failing
+        services = None
     needs_fields = _exposure_script_fields(services)
     live, left_out = _exposure_live_controllable(states, registry, needs_fields)
     rows = listed.get("exposed_entities") or {}
