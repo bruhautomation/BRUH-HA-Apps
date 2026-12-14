@@ -2,6 +2,18 @@
 
 All notable changes to **brAIn**, newest first. This project adheres to [Semantic Versioning](https://semver.org).
 
+## 5.5.102
+
+### Fixed
+
+- When brAIn's Claude sign-in has run out and cannot be renewed for BRUH Browser, the message now says why (Anthropic is limiting renewals, or the sign-in has ended) and what to do. The reason is also written to brAIn's log.
+
+## 5.5.101
+
+### Removed
+
+- Reverted the 5.5.98 batch (#927): safety looks first under an estimated budget, alerts that stop arriving, put-backs in a fix's replay, and house topics on Today. The house's health check for 5.5.98 reported that an earlier fixed report came back (the Resident's reports being passed over) without naming which change brought it back, so the whole release is taken out until that report is fixed on its own.
+
 ## 5.5.100
 
 ### Added

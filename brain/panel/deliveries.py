@@ -357,51 +357,8 @@ def summary(now: float | None = None, path: Path | None = None) -> dict:
     }
 
 
-# Phone sends that failed in a row before brAIn says so somewhere the owner
-# will see without the phone (#1837). One failure is a blip; three in a
-# row is a phone nothing reaches.
-FAIL_STREAK = 3
-# What a failing run lists of what did not arrive.
-MISSED_MAX = 12
-
-
-def failing(path: Path | None = None) -> dict | None:
-    """The run of failed sends since the last one that worked, or None.
-
-    Read off the ledger, so a restart keeps it. Only messages for the
-    phone count: Home Assistant's own persistent notification (`notice`)
-    is a different route. ``{"count", "since", "last_at", "service",
-    "error", "missed": [titles, oldest first, deduped]}`` when the run is
-    `FAIL_STREAK` long or longer; None while the newest send worked, the
-    ledger is empty or unreadable."""
-    lines = _load(path)
-    if not lines:
-        return None
-    run: list[dict] = []
-    for line in reversed(lines):
-        if "ev" in line or line.get("kind") == "notice":
-            continue
-        if line.get("ok", True):
-            break
-        run.append(line)
-    if len(run) < FAIL_STREAK:
-        return None
-    run.reverse()
-    titles: list[str] = []
-    for line in run:
-        title = str(line.get("title") or "").strip()
-        if title and title not in titles:
-            titles.append(title)
-    return {"count": len(run), "since": int(run[0].get("at") or 0),
-            "last_at": int(run[-1].get("at") or 0),
-            "service": str(run[-1].get("service") or ""),
-            "error": str(run[-1].get("error") or ""),
-            "missed": titles[-MISSED_MAX:],
-            "missed_more": max(0, len(titles) - MISSED_MAX)}
-
-
 __all__ = [
-    "DELIVERIES_FILE", "FAIL_STREAK", "failing", "IGNORED_AFTER_S", "KINDS", "MAX_LINES", "OUTCOMES",
+    "DELIVERIES_FILE", "IGNORED_AFTER_S", "KINDS", "MAX_LINES", "OUTCOMES",
     "TAG_PREFIX", "fold", "new_id", "note_answer", "note_cleared", "recent",
     "record", "summary", "tag_for", "tag_of",
 ]

@@ -31,7 +31,6 @@ Part of the project notes (see `CLAUDE.md` › *Where the notes are*). Read this
   - An `edit_automation` op carries its preview:
     - the diff, cut with `automation_writer.locate` and re-indented with its own `_dump`, so the bytes shown are the bytes written;
     - `shadow.replay` of the old and new config over `typed_fix.REPLAY_DAYS`.
-    - What the household did about those runs (#1862; `typed_fix.put_backs` / `put_back_refusal`, `server._put_backs_for`): the override ledger's rows for this automation (matched by the entity Core registered for the config id, by alias when the registry will not answer; no recorder read), counted inside the replay window. `turned_back` is how many replayed runs as it is a put-back followed within `PUT_BACK_WINDOW_S` (the miner's 15 minutes), shown on the plan's replay line as "you turned it back N of them". A change that would still run just before every one of at least `MIN_PUT_BACKS` put-backs AND more often than now is refused at the plan (`_refuse_plan`), because the household has already answered those runs. A replay that could not run refuses nothing and says so, as before.
   - An edit that cannot be located is refused at the plan, not at Apply.
 - **The panel carries out the deterministic ops and stops at the first failure** (`typed_fix.execute`).
   - Edits and registry changes made before a failure are put back, newest first.
