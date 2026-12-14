@@ -7514,10 +7514,72 @@ def _exposure_security(eid, state):
     return False
 
 
-def _exposure_live_controllable(states, registry):
+# A light on a plug or a wall switch that only shows its status: nobody
+# asks an assistant for it. Told from the registry where it can be (a
+# settings entity, or a secondary entity beside the device's own switch or
+# light); only an entity on the old naming, which carries no primary or
+# secondary mark, falls back to its name.
+EXPOSURE_INDICATOR_NAME_RE = re.compile(r"(^|[\s_])(led|indicator|status[\s_]light)($|[\s_])", re.I)
+
+
+def _exposure_primary(row):
+    """The entity a device is named for (Core's naming: has_entity_name and
+    no name of its own), with no settings category."""
+    return (bool(row.get("has_entity_name")) and not row.get("original_name")
+            and not row.get("entity_category"))
+
+
+def _exposure_indicator(eid, row, by_device):
+    """True when this light only shows the status of its device's own
+    switch or light (#1851)."""
+    if eid.split(".", 1)[0] != "light" or not row or not row.get("device_id"):
+        return False
+    siblings = [(e, r) for e, r in by_device.get(row["device_id"], ())
+                if e != eid and e.split(".", 1)[0] in ("switch", "light")]
+    if not siblings:
+        return False
+    if row.get("entity_category") in ("config", "diagnostic"):
+        return True
+    if row.get("has_entity_name"):
+        return bool(row.get("original_name")) and any(_exposure_primary(r) for _e, r in siblings)
+    # The old naming has no primary/secondary mark: the name is all there is.
+    name = str(row.get("original_name") or row.get("name") or eid.split(".", 1)[1])
+    return bool(EXPOSURE_INDICATOR_NAME_RE.search(name))
+
+
+def _exposure_snapshot_scene(eid, state, row):
+    """A scene `scene.create` made while Home Assistant runs: no registry
+    entry and no id, so it is not one a person saved."""
+    return (eid.split(".", 1)[0] == "scene" and not row
+            and "id" not in ((state or {}).get("attributes") or {}))
+
+
+def _exposure_script_fields(services):
+    """Scripts that need a field filled in to run, from Core's own service
+    list (a script's fields schema), or None when it could not be read."""
+    scripts = services.get("script") if isinstance(services, dict) else None
+    if not isinstance(scripts, dict):
+        return None
+    out = set()
+    for name, spec in scripts.items():
+        fields = (spec or {}).get("fields") if isinstance(spec, dict) else None
+        if isinstance(fields, dict) and any(isinstance(f, dict) and f.get("required")
+                                            for f in fields.values()):
+            out.add(f"script.{name}")
+    return out
+
+
+def _exposure_live_controllable(states, registry, needs_fields=None):
     """Entities a person would expect to reach: a controllable domain, a
-    state that is not unavailable, not hidden, not a settings entity."""
+    state that is not unavailable, not hidden, not a settings entity, and
+    not a status light, a snapshot scene or a script that needs fields.
+    Returns (entities, what was left out and why)."""
+    by_device = {}
+    for eid, row in (registry or {}).items():
+        if isinstance(row, dict) and row.get("device_id") and not row.get("disabled_by"):
+            by_device.setdefault(row["device_id"], []).append((eid, row))
     out = []
+    left = {"indicator_lights": [], "snapshot_scenes": [], "scripts_needing_fields": []}
     for eid, state in sorted(states.items()):
         if eid.split(".", 1)[0] not in EXPOSURE_CONTROLLABLE:
             continue
@@ -7526,7 +7588,92 @@ def _exposure_live_controllable(states, registry):
         row = (registry or {}).get(eid) or {}
         if row.get("hidden_by") or row.get("disabled_by") or row.get("entity_category"):
             continue
-        out.append(eid)
+        if _exposure_indicator(eid, row, by_device):
+            left["indicator_lights"].append(eid)
+        elif _exposure_snapshot_scene(eid, state, (registry or {}).get(eid)):
+            left["snapshot_scenes"].append(eid)
+        elif eid in (needs_fields or ()):
+            left["scripts_needing_fields"].append(eid)
+        else:
+            out.append(eid)
+    return out, {k: v for k, v in left.items() if v}
+
+
+def _exposure_action_targets(config):
+    """Every entity id an automation's or script's ACTIONS act on (a step
+    with `action`/`service`), never its triggers or conditions."""
+    found = set()
+
+    def ids(value):
+        if isinstance(value, str):
+            return [v.strip().lower() for v in value.split(",") if "." in v]
+        if isinstance(value, list):
+            return [str(v).strip().lower() for v in value if isinstance(v, str)]
+        return []
+
+    def walk(node):
+        if isinstance(node, dict):
+            call = node.get("action") or node.get("service")
+            if isinstance(call, str) and "." in call:
+                for holder in (node, node.get("target"), node.get("data")):
+                    if isinstance(holder, dict):
+                        found.update(ids(holder.get("entity_id")))
+            for value in node.values():
+                walk(value)
+        elif isinstance(node, list):
+            for value in node:
+                walk(value)
+
+    walk(config)
+    return found
+
+
+def _exposure_drivers(eid, cache):
+    """The automations and scripts whose actions switch this entity, from
+    Home Assistant's own search and each one's config. A config that cannot
+    be read is named as such rather than dropped."""
+    related = _related(eid)
+    if not related:
+        return []
+    out = []
+    for kind in ("automation", "script"):
+        for item in related.get(kind, []):
+            if item not in cache:
+                config = _ws_command({"type": f"{kind}/config", "entity_id": item})
+                config = config.get("config") if isinstance(config, dict) else None
+                cache[item] = _exposure_action_targets(config) if isinstance(config, dict) else None
+            targets = cache[item]
+            if targets is None:
+                out.append((item, False))
+            elif eid in targets:
+                out.append((item, True))
+    return out
+
+
+def _exposure_questionable(ids, states, drivers):
+    """Exposed entities that should probably not be, each with one line why:
+    a protected one, an unavailable one, and a switch an automation or a
+    script drives (a compressor, a pump, something that must stay on)."""
+    out = []
+    for eid in sorted(ids):
+        state = str((states.get(eid) or {}).get("state"))
+        if _entity_protected(eid):
+            out.append({"entity_id": eid, "why": (
+                "it is on brAIn's protected list, and an assistant reaches it "
+                "without brAIn's checks")})
+        elif state == "unavailable":
+            out.append({"entity_id": eid, "why": "it is unavailable, so the assistant lists something that does not answer"})
+        elif eid.split(".", 1)[0] == "switch":
+            found = drivers(eid)
+            sure = [item for item, read in found if read]
+            if sure:
+                out.append({"entity_id": eid, "why": (
+                    f"{', '.join(sure[:3])} switches it, so switching it by "
+                    "voice or from a phone works against that")})
+            elif found:
+                out.append({"entity_id": eid, "why": (
+                    f"{found[0][0]} refers to it and its actions could not be "
+                    "read; check whether it switches it")})
     return out
 
 
@@ -7619,9 +7766,23 @@ def assistant_exposure():
     if registry is None or states is None:
         return {"error": "brAIn could not read the entity list, so it cannot "
                          "say what is missing."}
-    live = _exposure_live_controllable(states, registry)
+    services = _ws_command({"type": "get_services"})
+    needs_fields = _exposure_script_fields(services)
+    live, left_out = _exposure_live_controllable(states, registry, needs_fields)
     rows = listed.get("exposed_entities") or {}
     report = {"assistants": [], "homekit": [], "notes": []}
+    if needs_fields is None:
+        report["notes"].append("Home Assistant's service list could not be read, so "
+                               "scripts that need fields filled in are not told apart.")
+    if left_out:
+        report["left_out"] = {k: _cap(v)[0] for k, v in left_out.items()}
+    driver_cache, configs = {}, {}
+
+    def drivers(eid):
+        if eid not in driver_cache:
+            driver_cache[eid] = _exposure_drivers(eid, configs)
+        return driver_cache[eid]
+
     for assistant in _exposure_assistants(listed):
         new = _ws_command({"type": "homeassistant/expose_new_entities/get",
                            "assistant": assistant})
@@ -7640,8 +7801,8 @@ def assistant_exposure():
                 continue
             if eid not in states and eid not in registry:
                 stale.append({"entity_id": eid, "why": "no longer exists"})
-            elif str((states.get(eid) or {}).get("state")) == "unavailable":
-                stale.append({"entity_id": eid, "why": "unavailable"})
+        questionable = _exposure_questionable(
+            [e for e in states if exposed(e)], states, drivers)
         shown, count = _cap(missing)
         report["assistants"].append({
             "assistant": assistant, "name": EXPOSURE_ASSISTANTS[assistant],
@@ -7651,6 +7812,8 @@ def assistant_exposure():
                         for e in shown],
             "missing_count": count,
             "stale": sorted(stale, key=lambda r: r["entity_id"])[:EXPOSURE_LIST_CAP],
+            "questionable": questionable[:EXPOSURE_LIST_CAP],
+            "questionable_count": len(questionable),
         })
     bridges = _homekit_bridges()
     if bridges is None:
@@ -7693,9 +7856,10 @@ def assistant_exposure():
         for eid in flt.get("include_entities") or []:
             if eid not in states and eid not in registry:
                 stale.append({"entity_id": eid, "why": "no longer exists"})
-            elif str((states.get(eid) or {}).get("state")) == "unavailable":
-                stale.append({"entity_id": eid, "why": "unavailable"})
         entry["stale"] = stale[:EXPOSURE_LIST_CAP]
+        questionable = _exposure_questionable(included, states, drivers)
+        entry["questionable"] = questionable[:EXPOSURE_LIST_CAP]
+        entry["questionable_count"] = len(questionable)
         report["homekit"].append(entry)
     return report
 
@@ -9691,10 +9855,15 @@ TOOLS = [
         "description": (
             "What each voice assistant (Assist, and Alexa and Google "
             "Assistant through Home Assistant Cloud) and each HomeKit Bridge "
-            "can reach: how many entities each has, the lights, switches, "
+            "can reach: how many entities each has; the lights, switches, "
             "fans, covers, thermostats, locks, media players, scenes and "
-            "scripts in use that are missing from it, and entities it still "
-            "lists that are unavailable or no longer exist. Each bridge's "
+            "scripts in use that are missing from it (leaving out status "
+            "lights of plugs and switches, scenes made on the fly by "
+            "scene.create and scripts that need fields filled in, listed "
+            "under left_out); questionable: what it reaches that probably "
+            "should not be (a protected entity, an unavailable one, a switch "
+            "an automation or script drives), each with why; and entities it "
+            "still lists that no longer exist (stale). Each bridge's "
             "accessory count is given against HomeKit's 150 per bridge, with "
             "a warning within 10 of it. Read-only; change it with "
             "set_assistant_exposure."
