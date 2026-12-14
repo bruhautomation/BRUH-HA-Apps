@@ -10081,11 +10081,39 @@ function makeFactRow(f) {
   const nameOf = (s) => (s === String(f.subject || "house") ? factSubjectText(f)
     : (f.subject_names && f.subject_names[s]) || factSubjectLabel(s));
   const gone = new Set(Array.isArray(f.subject_gone) ? f.subject_gone : []);
-  const left = every.filter((s) => !picked.has(s));
+  // A chip whose words the fact already opens with ("Kitchen ceiling light:
+  // on a smart switch" over "Kitchen ceiling light") is a copy of its title,
+  // not a pointer (#1822): the fact's room is shown in its place, as a link
+  // to that room when the browser holds it, and nothing when there is none.
+  const shown = factShownText(f).toLocaleLowerCase().replace(/^the\s+/, "");
+  const repeats = (s) => {
+    const w = String(nameOf(s) || "").trim().toLocaleLowerCase().replace(/^the\s+/, "");
+    return w.length > 2 && shown.startsWith(w);
+  };
+  const roomId = (room) => {
+    const want = String(room || "").trim().toLocaleLowerCase();
+    const hit = ((factsView.facets && factsView.facets.subjects) || []).find((x) =>
+      x && x.kind === "area" && (x.name || factSubjectLabel(x.id)).toLocaleLowerCase() === want);
+    return hit ? hit.id : "";
+  };
+  const roomOf = {};
+  const swapped = every.map((s, i) => {
+    if (!repeats(s)) return s;
+    if (i !== 0 || !f.subject_room) return null;
+    const id = roomId(f.subject_room) || `room:${f.subject_room}`;
+    roomOf[id] = f.subject_room;
+    return every.includes(id) ? null : id;
+  }).filter(Boolean);
+  const left = swapped.filter((s) => !picked.has(s));
   if (left.length) {
     const line = el("div", "kfactsubs");
     left.slice(0, FACT_SUBJECTS_INLINE).forEach((s) => {
-      const text = nameOf(s);
+      if (s.startsWith("room:")) {
+        // A room the browser has no subject for: said, not a link.
+        line.appendChild(el("span", "kfactsubj named", roomOf[s]));
+        return;
+      }
+      const text = roomOf[s] || nameOf(s);
       const link = el("button", "kfactsubj" + (text !== s ? " named" : ""), text);
       link.type = "button";
       tip(link, `Show everything about ${text}`
@@ -13623,9 +13651,12 @@ function actSection(sec) {
     const cause = epCause(ep);
     const note = epNote(ep);
     // A safety problem is said in words on its row, apart from the routine
-    // ones, never by colour alone (#1566).
+    // ones, never by colour alone (#1566). A classed sensor's own words
+    // already say it ("reported low battery", "found water"), so the flag
+    // is for a row whose state alone does not (a siren "on"); both read
+    // "<device> — Safety problem — reported a problem" (#1822).
     row.innerHTML = `<span class="what"><b>${esc(ep.called || ep.name)}</b>`
-      + (ep.problem ? '<span class="actflag">Safety problem</span>' : "")
+      + (ep.problem && !ep.said_first ? '<span class="actflag">Safety problem</span>' : "")
       + `<span class="st">${esc(epStates(ep))}</span></span>`
       + `<span class="when">${esc(epWhen(ep, sec.reads))}</span>`
       + (cause ? `<span class="cause">${esc(cause)}</span>` : "")

@@ -21038,7 +21038,7 @@ async def _house_now() -> dict:
     import aiohttp
     import ha_data  # noqa: PLC0415 — deferred; see `_wait_for_entity`
     out: dict = {"classes": {}, "live": {}, "people_trackers": None,
-                 "platforms": {}}
+                 "platforms": {}, "own_names": {}}
     raw = None
     regs = None
     try:
@@ -21057,6 +21057,11 @@ async def _house_now() -> dict:
     for row in rows if isinstance(rows, list) else []:
         if isinstance(row, dict) and row.get("entity_id") and row.get("platform"):
             out["platforms"][str(row["entity_id"])] = str(row["platform"])
+        # The entity's own name under its device ("Low battery"), which a
+        # `problem` sensor's row says as what happened (`said_words`).
+        if (isinstance(row, dict) and row.get("entity_id")
+                and row.get("has_entity_name") and row.get("original_name")):
+            out["own_names"][str(row["entity_id"])] = str(row["original_name"])
     has_person = False
     gps: set[str] = set()
     for st in raw if isinstance(raw, list) else []:
@@ -21098,7 +21103,8 @@ def _group_activity(mined: dict, rows: list[dict], house: dict,
         rows, house.get("classes") or {}, now,
         live=live, people_trackers=house.get("people_trackers"),
         platforms=house.get("platforms") or {},
-        lifecycle=mined.get("lifecycle") or [])
+        lifecycle=mined.get("lifecycle") or [],
+        own_names=house.get("own_names") or {})
 
 
 async def h_activity(request: web.Request) -> web.Response:
