@@ -9262,6 +9262,8 @@ function todoStory(item, row) {
   say("", item.detail);
   say("", todoMeta(item).join(" \u00b7 "));
   say("Try", item.fix || item.line);
+  // Reports about the same device, folded into this one chore (#1824).
+  (item.also || []).forEach((a) => say("Also", a && a.text));
   if (item.seen_again_text) say("Last reported as", item.seen_again_text);
 
   const talk = todoUi.talk[id];
