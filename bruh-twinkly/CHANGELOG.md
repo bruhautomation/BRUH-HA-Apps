@@ -1,5 +1,17 @@
 # Changelog
 
+## 0.1.4
+
+### Added
+
+- A look can now be described rather than picked from the eight styles: up to six layers (solid, gradient, wave, flowing colour, twinkle, sparkle, pulse, flicker) laid along the tree's height, angle, spiral or distance from its middle, each with its own colours, blend and region, still drawn as a calm, seamless loop. A described look can be previewed on the lights at once without saving anything, or saved like any other; a wrong setting is refused with the field named. This is the add-on's half of describing any effect in words: brAIn will use it next (1846).
+- Looks opens with a row of section chips, My looks first, so any section is one tap from the top (1794).
+
+### Fixed
+
+- The brightness slider, switches, colour chips, the Keep on these lights rows and the Edit button are at least 44px on a touch screen, and the My look label is dark enough to read in the light theme (1793).
+- Cards in a row keep their Edit button on the same line at the bottom, whatever the length of their name and description (1795).
+
 ## 0.1.3
 
 ### Added
