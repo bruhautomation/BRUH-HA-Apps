@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.2.17
+
+### Fixed
+
+- The Log a harvest card's fields are drawn like the rest of the card instead of as plain browser controls, a Log harvest button that cannot be pressed yet is plainly grey rather than faded, and the fields still needed are marked beside a hint that sits by the button (1796).
+
 ## 0.2.16
 
 ### Fixed
