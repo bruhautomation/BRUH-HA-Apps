@@ -1168,9 +1168,30 @@ def _faults(diag) -> list[dict]:
     # in the home, which is exactly what a bug report is for.
     findings = diag.get("findings") or {}
     offered = set(findings.get("mute_offers_open") or [])
+    # brAIn's own record as its behaviour now reads it (#577,
+    # `server._resident_record`): while it stands the Resident down, only the
+    # reports shown under that are counted, so answers about what it raised
+    # before are not refiled as a fault about what it raises now. A payload
+    # from before this carries none and is read as it always was.
+    own = findings.get("resident_record")
+    own = own if isinstance(own, dict) else None
     for row in (findings.get("scorecard") or []):
         if not isinstance(row, dict):
             continue
+        stood_down = False
+        if own is not None and row.get("source") == rule_record.RESIDENT_SOURCE:
+            stood_down = bool(own.get("stood_down"))
+            current = own.get("current")
+            if not isinstance(current, dict):
+                continue  # nothing raised under this behaviour is answered
+            if not stood_down and current.get("last") != "wrong":
+                # The household's latest answer agreed: that is what lifted
+                # the stand-down, and the record behind it is history until
+                # the next Wrong (`rule_record.measured_only`'s rule).
+                continue
+            row = {**row, **{k: current[k] for k in (
+                "confirmed", "wrong", "total", "last", "last_wrong_ts",
+                "streak") if k in current}}
         total = int(row.get("total") or 0)
         wrong = int(row.get("wrong") or 0)
         last_wrong = float(row.get("last_wrong_ts") or 0)
@@ -1188,24 +1209,27 @@ def _faults(diag) -> list[dict]:
             record = plain_words.record_words(wrong, total)
             detail = ("this rule is firing on a healthy house, which is "
                       "worse than not having it")
-            stood_down = (source == rule_record.RESIDENT_SOURCE and stamp
-                          and rule_record.resident_stand_down([row], stamp))
+            if own is None:
+                stood_down = bool(
+                    source == rule_record.RESIDENT_SOURCE and stamp
+                    and rule_record.resident_stand_down([row], stamp))
             if stood_down:
-                # brAIn's own reports, stood down by their record: only a
-                # measured case is raised, the rest are set aside (#577).
-                detail = ("brAIn's own reports are often wrong here, so it "
-                          "now raises one only when a measurement backs it; "
-                          "safety reports are raised as always")
+                # brAIn's own reports, stood down by their record, and still
+                # passed over: the reports it showed since are counted here
+                # alone, measured or kept by a floor (#577).
+                detail = ("brAIn already raises its own reports only when a "
+                          "measurement backs it, and the ones it raised "
+                          "since are still mostly passed over; safety "
+                          "reports are raised as always")
                 sentence = _sentence(
-                    f"{record}. Where three or more of its reports about "
-                    "the same thing or kind of reading were wrong, brAIn "
-                    "raises another about it only when a measurement backs "
-                    "it: what is normal here, a room's physics or an "
+                    f"{record}, counted over the reports brAIn raised since "
+                    "it began raising one only when a measurement backs it: "
+                    "what is normal here, a room's physics or an "
                     "automation's trace. Food, water, heat, safety and "
                     "security reports are raised as always",
-                    "The rest are in History under Set aside by brAIn, "
-                    "where Restore puts one back",
-                    "Agreeing with a report like it lifts that hold")
+                    "When you press Ignore on one, say why in the box: the "
+                    "reason reaches brAIn's memory as a correction and its "
+                    "next looks read it")
             elif source in UNMUTABLE_SOURCES:
                 # Not a rule, and never mutable: say what was marked wrong
                 # and the one thing that does teach it.
