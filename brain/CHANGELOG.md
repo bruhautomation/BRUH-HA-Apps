@@ -13,6 +13,10 @@ All notable changes to **brAIn**, newest first. This project adheres to [Semanti
 
 - Only BRUH Browser, with its own token, can ask brAIn to send that notification. The picture is kept in Home Assistant's media folder for a day at most.
 
+### Fixed
+
+- The memory pass files what it learned about people wherever the model prints that part (before the voice part, after it, or first) instead of writing it into memory.md. The People store's lock is now one the panel and the memory pass can both take, so a write from each at the same time no longer loses a line. An imported file nested too deep to read gets the usual plain-words answer instead of an error (#1922).
+
 ## 5.5.107
 
 ### Added
