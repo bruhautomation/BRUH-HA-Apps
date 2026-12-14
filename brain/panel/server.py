@@ -5094,21 +5094,42 @@ OWN_WORK_STATE: dict = {"running": False, "last": None}
 OWN_WORK_SOURCE = "own_work"
 
 
-def _own_steps(config) -> list[dict]:
-    """Every step of an automation that calls something, as the
-    `call_service` the gate's own consequence reader takes: nested steps
-    (`choose`, `if`, `sequence`, `parallel`) included."""
-    out: list[dict] = []
+# Keys a script step may carry that call nothing themselves (`_own_steps`).
+_OWN_QUIET_KEYS = frozenset({
+    "alias", "enabled", "continue_on_error", "delay", "wait_template",
+    "wait_for_trigger", "timeout", "condition", "conditions", "variables",
+    "stop", "error", "response_variable", "if", "data", "target",
+    "entity_id", "metadata"})
+_OWN_NESTED_KEYS = ("sequence", "default", "then", "else", "parallel")
 
-    def walk(node):
-        if isinstance(node, list):
-            for item in node:
-                walk(item)
+
+def _own_steps(config) -> tuple[list[dict], bool]:
+    """Every step of an automation that calls something, as the
+    `call_service` the gate's own consequence reader takes, nested steps
+    (`choose`, `if`, `repeat`, `sequence`, `parallel`) included — and
+    whether any step was one the floors cannot read (a device action, a
+    `scene:` shorthand, an event, a call with no domain). An unreadable
+    step is never allowed unattended: the floors cannot say it is safe."""
+    out: list[dict] = []
+    unreadable = False
+
+    def seq(node):
+        if node is None:
             return
+        for item in node if isinstance(node, list) else [node]:
+            step(item)
+
+    def step(node):
+        nonlocal unreadable
         if not isinstance(node, dict):
+            unreadable = True
             return
-        call = str(node.get("action") or node.get("service") or "")
-        if "." in call:
+        call = node.get("action") or node.get("service")
+        if call:
+            call = str(call)
+            if "." not in call:
+                unreadable = True
+                return
             domain, service = call.split(".", 1)
             data = dict(node.get("data") or {}) \
                 if isinstance(node.get("data"), dict) else {}
@@ -5119,14 +5140,72 @@ def _own_steps(config) -> list[dict]:
                 elif value:
                     data["entity_id"] = value
             out.append({"domain": domain, "service": service, "data": data})
-        for key, value in node.items():
-            if key not in ("data", "target") and isinstance(value, (dict, list)):
-                walk(value)
+            return
+        for key in _OWN_NESTED_KEYS:
+            seq(node.get(key))
+        choose = node.get("choose")
+        for option in choose if isinstance(choose, list) else (
+                [choose] if choose else []):
+            seq(option.get("sequence") if isinstance(option, dict) else option)
+        if isinstance(node.get("repeat"), dict):
+            seq(node["repeat"].get("sequence"))
+        known = _OWN_QUIET_KEYS | set(_OWN_NESTED_KEYS) | {"choose", "repeat"}
+        if set(node) - known:
+            unreadable = True
 
     if isinstance(config, dict):
-        walk(config.get("actions") if "actions" in config
-             else config.get("action"))
-    return out
+        seq(config.get("actions") if "actions" in config
+            else config.get("action"))
+    return out, unreadable
+
+
+def _live_automation(entry_id: str) -> dict | None:
+    """The entry in automations.yaml with this id, read now, parsed the way
+    the checks snapshot parses it (Home Assistant's tags tolerated)."""
+    from checks._util import load_yaml_file  # noqa: PLC0415
+
+    data = load_yaml_file(os.path.join(automation_writer.CONFIG_DIR,
+                                       automation_writer.AUTOMATIONS_FILE))
+    found = [e for e in data or [] if isinstance(e, dict)
+             and str(e.get("id") or "") == entry_id] \
+        if isinstance(data, list) else []
+    return found[0] if len(found) == 1 else None
+
+
+def _own_rebase(row: dict) -> tuple[dict | None, str]:
+    """A proposal that edits somebody's automation, made true of the entry
+    as it is NOW, or `(None, why)`.
+
+    The row's config is the whole automation as it was when offered, and
+    the accept splices it over the live entry — so a hand edit since, or a
+    second change brAIn applied to the same routine, would be silently
+    undone. A routine addition (`adds`) is re-derived onto the live entry
+    (so a second habit on the same routine still lands beside the first);
+    anything else must find the entry exactly as it was built from
+    (`built_from`), or nothing is written."""
+    if not row.get("edits"):
+        return row, ""
+    live = _live_automation(str(row["edits"]))
+    if live is None:
+        return None, ("the automation it changes is no longer in "
+                      "automations.yaml as one entry, so brAIn did not write it")
+    adds = row.get("adds") if isinstance(row.get("adds"), dict) else None
+    if adds:
+        entity = str(adds.get("entity_id") or "")
+        if routines._mentions(live, entity):
+            return None, "the routine already does this"
+        config = routines.with_action(live, str(adds.get("service") or ""),
+                                      entity)
+        if config != row.get("config"):
+            row = proposals.rebase(int(row["ts"]), config) or row
+            if row.get("config") != config:
+                return None, "brAIn could not bring the offer up to date"
+        return row, ""
+    if not row.get("built_from") or \
+            proposals.config_digest(live) != row["built_from"]:
+        return None, ("the automation was changed after this was offered, so "
+                      "brAIn did not write over it")
+    return row, ""
 
 
 async def _own_work_verdict(row: dict) -> tuple[str, str, bool]:
@@ -5140,9 +5219,14 @@ async def _own_work_verdict(row: dict) -> tuple[str, str, bool]:
     is the only answer that writes anything. `held` marks an answer the
     night cannot change (a house rule that says ask)."""
     config = row.get("config")
-    steps = _own_steps(config)
+    steps, unreadable = _own_steps(config)
     if not steps:
         return "deny", "brAIn could not read what this change would do", True
+    if unreadable:
+        # A step the floors cannot read is never allowed unattended; the
+        # household can still accept it with the press.
+        return "ask", ("it has a step brAIn cannot check against your "
+                       "protected list and house rules, so it waits for you"), True
     triggers = (config.get("triggers") or config.get("trigger") or []) \
         if isinstance(config, dict) else []
     triggers = triggers if isinstance(triggers, list) else [triggers]
@@ -5267,7 +5351,12 @@ async def run_own_work(now: float | None = None) -> dict:
             out = {"night": night, "outcome": "nothing"}
             OWN_WORK_STATE["last"] = out
             return out
-        verdict, why, held = await _own_work_verdict(row)
+        rebased, stale = await asyncio.to_thread(_own_rebase, row)
+        if rebased is None:
+            verdict, why, held = "ask", stale, True
+        else:
+            row = rebased
+            verdict, why, held = await _own_work_verdict(row)
         if verdict == "allow":
             payload, code = await _decide_proposal(
                 int(row["ts"]), "accept", by=OWN_WORK_SOURCE)
@@ -18568,6 +18657,9 @@ async def _offer_conditions(snapshot: dict, now: float) -> int:
             if await asyncio.to_thread(proposals.knows, obj):
                 continue
             before = obj.pop("before_config", None)
+            # What the edit was built from, so the nightly step can tell an
+            # automation changed since from the one it was offered against.
+            obj["built_from"] = proposals.config_digest(before) if before else ""
             window = (now - REPLAY_DAYS * 86400, now)
             if before:
                 obj["replay_before"] = await _replay_config(
@@ -18605,6 +18697,9 @@ async def _offer_routine_joins(snapshot: dict, now: float) -> int:
             if await asyncio.to_thread(proposals.knows, obj):
                 continue
             before = obj.pop("before_config", None)
+            # What the edit was built from, so the nightly step can tell an
+            # automation changed since from the one it was offered against.
+            obj["built_from"] = proposals.config_digest(before) if before else ""
             window = (now - REPLAY_DAYS * 86400, now)
             if before:
                 obj["replay_before"] = await _replay_config(
@@ -26963,6 +27058,14 @@ async def _decide_proposal(ts: int, verb: str, note: str = "",
         if pending is None or pending.get("status") not in \
                 proposals.OPEN_STATUSES:
             return {"error": "that proposal has already been answered"}, 409
+        if pending.get("adds"):
+            # A routine addition is written onto the routine as it is now,
+            # never over a step added (or a hand edit made) since it was
+            # offered (`_own_rebase`).
+            pending, stale = await asyncio.to_thread(_own_rebase, pending)
+            if pending is None:
+                return {"error": f"brAIn did not add it: {stale}",
+                        **await asyncio.to_thread(_proposals_payload)}, 409
         started = time.time()
         applied, why = await _apply_accepted(pending)
         journal.record("proposal", "applied" if applied else "error",

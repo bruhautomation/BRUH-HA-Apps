@@ -323,6 +323,12 @@ def add(obj: dict) -> dict | None:
         # the reason a one-off carries `intent`: `key_for` hashes the
         # config and never this.
         "spoken": obj.get("spoken"),
+        # The digest of the automation an edit was built from, and for a
+        # routine addition the one step it adds: what the nightly step
+        # checks against the live entry before it writes anything
+        # (`server._own_rebase`). Never in `key_for`.
+        "built_from": str(obj.get("built_from") or "")[:64],
+        "adds": obj.get("adds") if isinstance(obj.get("adds"), dict) else None,
         "status": "proposed",
         "note": "",
     }
@@ -331,6 +337,25 @@ def add(obj: dict) -> dict | None:
     rows.append(row)
     _write(rows)
     return row
+
+
+def config_digest(config) -> str:
+    """One automation's config, as a digest stable across re-reads."""
+    return hashlib.sha256(json.dumps(config, sort_keys=True, default=str)
+                          .encode("utf-8")).hexdigest()[:32]
+
+
+def rebase(ts: int, config: dict) -> dict | None:
+    """Replace an open edit proposal's config with one built on the entry
+    as it is now (a routine addition re-derived by the nightly step). The
+    key is kept: it is still the same offer."""
+    rows = listing()
+    for row in rows:
+        if row.get("ts") == ts and row.get("status") in OPEN_STATUSES:
+            row["config"] = config
+            _write(rows)
+            return row
+    return None
 
 
 def get(ts: int) -> dict | None:

@@ -727,6 +727,7 @@ def joins(snap: dict, payload: dict | None = None, tz=None,
             "automation": {"entity_id": entity, "alias": alias,
                            "id": entry["id"]},
             "before_config": entry["config"],
+            "adds": {"service": service, "entity_id": habit["entity_id"]},
             "habit": {k: habit[k] for k in ("entity_id", "state", "at",
                                              "days", "window_days")},
         })
