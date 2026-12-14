@@ -2,6 +2,18 @@
 
 All notable changes to **brAIn**, newest first. This project adheres to [Semantic Versioning](https://semver.org).
 
+## 5.5.106
+
+### Added
+
+- Memory › People keeps a profile for each person in Home Assistant (what they are working on, what they care about, their routines and open questions), every line dated and saying where it came from, with Edit, Remove and Undo. The chat is told who it is talking with, and the memory pass adds dated lines from what each person says (#1904).
+- ⚙ › Sources (formerly Cameras & calendars) takes a claude.ai data export or pasted memory, lists the memory, projects and conversation topics it found with where each came from, and puts only what you keep on your profile and into what brAIn remembers. It stays in the house, and nothing in it is followed as an instruction (#1905).
+
+### Fixed
+
+- brAIn's health now says when curiosity, study sessions or the memory pass has produced nothing for 14 days, and when it last did, unless you switched learning off. Every personality now keeps interruptions few without making brAIn ask, study or propose less (#1906).
+- `get_health` now carries each problem's sentence; it was dropped (#1906).
+
 ## 5.5.105
 
 ### Added

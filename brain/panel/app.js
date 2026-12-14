@@ -3671,7 +3671,7 @@ const SET_LOADERS = {
   features: () => loadFeatures(),
   dashboard: () => loadDashboard(),
   permissions: () => loadSetHouseRules(),
-  sources: () => { loadCameras(); loadSetCalendars(); },
+  sources: () => { loadCameras(); loadSetCalendars(); loadClaudeSource(); },
   personality: () => loadPersonality(),
   minecraft: () => loadMinecraft(),
   instructions: () => loadInstructions(),
@@ -13815,7 +13815,7 @@ let currentView = "insights";
 // panes in each, in the order the control shows them.
 const SEG_GROUPS = {
   insights: ["insights", "findings", "notes", "archive"],
-  memory: ["memory", "activity", "housebook"],
+  memory: ["memory", "people", "activity", "housebook"],
 };
 
 // Which of the three tabs a pane lives under: a tab is a group. Read off the
@@ -14061,6 +14061,7 @@ function switchView(name) {
         if (book && book.running) upWatch("book", "api/house_book");
       });
   }
+  if (name === "people") loadPeople();
   if (name === "docs") renderDocs();
   if (name === "notes") { notesState.shownSeen = null; renderNotes(); refreshNotes(); }
   // Re-fetched on every entry rather than kept: the window ends "now", and
@@ -18827,7 +18828,7 @@ $("#bookAddAsIs")?.addEventListener("click", async () => {
 // The words for what the house is doing (`/api/situation`, built by
 // `panel/situation.py`), read by House › What happened's top line. The
 // situation panel and calendar picker that sat over the old Findings feed
-// are gone: the line is What happened's, the calendars are ⚙ › Cameras & calendars'.
+// are gone: the line is What happened's, the calendars are ⚙ › Sources'.
 // The mode is a WORD and never a colour alone.
 const HOUSE_MODE_WORDS = {
   home: "Someone's home",
@@ -19583,7 +19584,7 @@ function openKnowledgeFold(id, run) {
 
 $("#chatBrings")?.addEventListener("click", () => openKnowledgeFold("kCtxFold", "conversation"));
 
-// ------------------------------------------------- ⚙ → Cameras & calendars: calendars
+// ------------------------------------------------- ⚙ → Sources: calendars
 // Which calendars brAIn may read for what is coming up. Off until somebody
 // ticks one: a calendar is the most personal thing a house holds. Its
 // safety note is on the page beside the list, never behind anything.
@@ -21520,3 +21521,345 @@ document.addEventListener("change", (ev) => {
   $("#mcPeople").innerHTML = mcReadPeople().map(mcPersonRow).join("");
 });
 setTimeout(syncMinecraftNav, 2500);
+
+
+// ---------------------------------------------------------------------------
+// Memory › People: one profile per household member (people.py). Every
+// line carries when it was written and where it came from, and the
+// household can edit or remove any of them; a removal has Undo.
+// ---------------------------------------------------------------------------
+const peopleState = { data: null };
+
+const PEOPLE_SOURCE_WORDS = {
+  person: "added by you",
+  conversation: "from a conversation",
+  import: "imported",
+};
+
+function peopleDay(iso) {
+  if (!iso) return "";
+  const d = new Date(iso + "T12:00:00");
+  if (isNaN(d)) return iso;
+  return d.toLocaleDateString(undefined, { day: "numeric", month: "short", year: "numeric" });
+}
+
+async function loadPeople() {
+  const box = $("#peopleBody");
+  if (!box) return null;
+  if (!peopleState.data) box.textContent = "Loading…";
+  try {
+    peopleState.data = await api("api/people");
+  } catch (e) {
+    if (!peopleState.data) box.textContent = "Could not read the profiles: " + e.message;
+    return null;
+  }
+  renderPeople();
+  return peopleState.data;
+}
+
+function peopleLineRow(person, line, sections) {
+  const row = el("li", "pline");
+  const body = el("div", "plinebody");
+  body.appendChild(el("p", "plinetext", line.text));
+  const meta = [peopleDay(line.date), line.from || PEOPLE_SOURCE_WORDS[line.source] || ""]
+    .filter(Boolean).join(" · ");
+  if (meta) body.appendChild(el("p", "plinemeta", meta));
+  row.appendChild(body);
+  const acts = el("div", "plineacts");
+  const edit = el("button", "btn", "Edit");
+  edit.type = "button";
+  edit.setAttribute("aria-label", "Edit this line");
+  edit.addEventListener("click", () => peopleEdit(row, person, line, sections));
+  const del = el("button", "btn", "Remove");
+  del.type = "button";
+  del.setAttribute("aria-label", "Remove this line");
+  del.addEventListener("click", () => peopleRemove(person, line, del));
+  acts.append(edit, del);
+  row.appendChild(acts);
+  return row;
+}
+
+function peopleSectionSelect(sections, value) {
+  const sel = el("select", "sel");
+  sel.setAttribute("aria-label", "Part of the profile");
+  for (const s of sections) {
+    const o = el("option", null, s.label);
+    o.value = s.key;
+    if (s.key === value) o.selected = true;
+    sel.appendChild(o);
+  }
+  return sel;
+}
+
+function peopleEdit(row, person, line, sections) {
+  row.textContent = "";
+  row.classList.add("editing");
+  const input = el("textarea", "pinput");
+  input.rows = 2;
+  input.value = line.text;
+  input.setAttribute("aria-label", "The line");
+  const sel = peopleSectionSelect(sections, line.section);
+  const save = el("button", "btn primary", "Save");
+  save.type = "button";
+  const cancel = el("button", "btn", "Cancel");
+  cancel.type = "button";
+  cancel.addEventListener("click", renderPeople);
+  save.addEventListener("click", async () => {
+    save.disabled = true;
+    try {
+      await api(`api/people/${encodeURIComponent(person.id)}/lines/${encodeURIComponent(line.id)}`,
+        { method: "PUT", body: JSON.stringify({ text: input.value, section: sel.value }) });
+      toast("Saved.");
+      loadPeople();
+    } catch (e) {
+      save.disabled = false;
+      toast(e.message);
+    }
+  });
+  const acts = el("div", "paddacts");
+  acts.append(sel, save, cancel);
+  row.append(input, acts);
+  input.focus();
+}
+
+async function peopleRemove(person, line, btn) {
+  btn.disabled = true;
+  try {
+    const out = await api(`api/people/${encodeURIComponent(person.id)}/lines/${encodeURIComponent(line.id)}`,
+      { method: "DELETE" });
+    await loadPeople();
+    toast("Removed from " + person.name + "'s profile.", null, {
+      label: "Undo",
+      run: async () => {
+        try {
+          await api(`api/people/${encodeURIComponent(person.id)}/lines/restore`,
+            { method: "POST", body: JSON.stringify({ line: out.line }) });
+          loadPeople();
+        } catch (e) { toast(e.message); }
+      },
+    });
+  } catch (e) {
+    btn.disabled = false;
+    toast(e.message);
+  }
+}
+
+function peopleAddForm(person, sections) {
+  const form = el("div", "padd");
+  const input = el("input", "pinput");
+  input.type = "text";
+  input.maxLength = 300;
+  input.placeholder = "Add something about " + person.name;
+  input.setAttribute("aria-label", "Add something about " + person.name);
+  const sel = peopleSectionSelect(sections, "projects");
+  const add = el("button", "btn primary", "Add");
+  add.type = "button";
+  const go = async () => {
+    if (!input.value.trim()) { input.focus(); return; }
+    add.disabled = true;
+    try {
+      await api(`api/people/${encodeURIComponent(person.id)}/lines`,
+        { method: "POST", body: JSON.stringify({ section: sel.value, text: input.value }) });
+      loadPeople();
+    } catch (e) {
+      add.disabled = false;
+      toast(e.message);
+    }
+  };
+  add.addEventListener("click", go);
+  input.addEventListener("keydown", (ev) => { if (ev.key === "Enter") go(); });
+  const acts = el("div", "paddacts");
+  acts.append(sel, add);
+  form.append(input, acts);
+  return form;
+}
+
+function renderPeople() {
+  const box = $("#peopleBody");
+  const data = peopleState.data;
+  if (!box || !data) return;
+  box.textContent = "";
+  const sections = data.sections || [];
+  const list = data.people || [];
+  if (!list.length) {
+    box.appendChild(el("p", "hint", "Nobody yet. brAIn makes a profile for each person in "
+      + "Home Assistant (Settings › People) the next time this page is opened."));
+    return;
+  }
+  for (const person of list) {
+    const card = el("article", "pcard");
+    const head = el("header", "pcardhead");
+    const title = el("h2", "pname", person.name);
+    head.appendChild(title);
+    if (person.id === data.viewer) head.appendChild(el("span", "ptag", "You"));
+    if (!person.in_house) {
+      head.appendChild(el("span", "ptag", "No longer in Home Assistant"));
+      const rm = el("button", "btn", "Remove profile");
+      rm.type = "button";
+      rm.addEventListener("click", async () => {
+        rm.disabled = true;
+        try {
+          await api(`api/people/${encodeURIComponent(person.id)}`, { method: "DELETE" });
+          toast("Removed " + person.name + "'s profile.");
+          loadPeople();
+        } catch (e) { rm.disabled = false; toast(e.message); }
+      });
+      head.appendChild(rm);
+    }
+    card.appendChild(head);
+    const lines = person.lines || [];
+    if (!lines.length) {
+      card.appendChild(el("p", "hint tight", person.in_house
+        ? "Nothing yet. brAIn adds what " + person.name
+          + " says in conversations, dated; you can add and edit here."
+        : "Nothing kept."));
+    }
+    for (const sec of sections) {
+      const rows = lines.filter((l) => l.section === sec.key);
+      if (!rows.length) continue;
+      card.appendChild(el("h3", "psec", sec.label));
+      const ul = el("ul", "plines");
+      for (const line of rows) ul.appendChild(peopleLineRow(person, line, sections));
+      card.appendChild(ul);
+    }
+    if (person.in_house) card.appendChild(peopleAddForm(person, sections));
+    box.appendChild(card);
+  }
+}
+
+// ---------------------------------------------------------------------------
+// ⚙ › Sources › Your Claude account: a claude.ai export or pasted memory,
+// read in this house by its structure, listed with where each line came
+// from, and kept only where the person ticks it.
+// ---------------------------------------------------------------------------
+const SRC_KIND_WORDS = { fact: "Memory", project: "Project", topic: "Conversation" };
+let srcWired = false;
+
+async function loadClaudeSource() {
+  const data = await loadPeople().catch(() => null) || peopleState.data;
+  const sel = $("#srcPerson");
+  if (!sel) return;
+  const keep = sel.value;
+  sel.textContent = "";
+  for (const p of (data && data.people) || []) {
+    if (!p.in_house) continue;
+    const o = el("option", null, p.name);
+    o.value = p.id;
+    sel.appendChild(o);
+  }
+  const staged = (data && data.import) || {};
+  sel.value = keep || staged.person || (data && data.viewer) || (sel.options[0] && sel.options[0].value) || "";
+  if (!srcWired) {
+    srcWired = true;
+    $("#srcFile").addEventListener("change", srcSendFile);
+    $("#srcPasteGo").addEventListener("click", srcSendPaste);
+  }
+  renderSrcReview(staged);
+}
+
+async function srcSendFile(ev) {
+  const file = ev.target.files && ev.target.files[0];
+  ev.target.value = "";
+  if (!file) return;
+  const person = $("#srcPerson").value;
+  if (!person) { toast("brAIn has no people yet: add them in Home Assistant first."); return; }
+  const limit = ((peopleState.data || {}).limits || {}).file_mb || 64;
+  if (file.size > limit * 1024 * 1024) {
+    toast(`That file is larger than brAIn takes (${limit} MB).`);
+    return;
+  }
+  srcBusy("Reading " + file.name + "…");
+  try {
+    const out = await api(`api/sources/claude/import?person=${encodeURIComponent(person)}`
+      + `&name=${encodeURIComponent(file.name)}`,
+      { method: "POST", headers: { "Content-Type": "application/octet-stream" }, body: file });
+    renderSrcReview(out.import);
+  } catch (e) {
+    renderSrcReview({});
+    toast(e.message);
+  }
+}
+
+async function srcSendPaste() {
+  const text = $("#srcPaste").value;
+  const person = $("#srcPerson").value;
+  if (!text.trim()) { $("#srcPaste").focus(); return; }
+  if (!person) { toast("brAIn has no people yet: add them in Home Assistant first."); return; }
+  srcBusy("Reading…");
+  try {
+    const out = await api("api/sources/claude/import",
+      { method: "POST", body: JSON.stringify({ text, person }) });
+    $("#srcPaste").value = "";
+    renderSrcReview(out.import);
+  } catch (e) {
+    renderSrcReview({});
+    toast(e.message);
+  }
+}
+
+function srcBusy(words) {
+  const box = $("#srcReview");
+  box.hidden = false;
+  box.textContent = "";
+  box.appendChild(el("p", "hint tight", words));
+}
+
+function renderSrcReview(staged) {
+  const box = $("#srcReview");
+  if (!box) return;
+  const items = (staged && staged.items) || [];
+  box.textContent = "";
+  box.hidden = !items.length;
+  if (!items.length) return;
+  const people = (peopleState.data && peopleState.data.people) || [];
+  const who = people.find((p) => p.id === staged.person);
+  box.appendChild(el("p", "srchead",
+    `brAIn found ${items.length} thing${items.length === 1 ? "" : "s"}`
+    + (who ? ` for ${who.name}'s profile` : "") + ". Tick what to keep."));
+  const ul = el("ul", "srclist");
+  for (const it of items) {
+    const li = el("li", "srcitem");
+    const lab = el("label", "check srccheck");
+    const cb = el("input");
+    cb.type = "checkbox";
+    cb.value = it.id;
+    // A conversation's title says what was talked about once, not what
+    // somebody is: offered, not ticked.
+    cb.checked = it.kind !== "topic";
+    const words = el("span");
+    words.appendChild(el("span", "srctext", it.text));
+    words.appendChild(el("span", "plinemeta", [SRC_KIND_WORDS[it.kind] || "", it.from]
+      .filter(Boolean).join(" · ")));
+    lab.append(cb, words);
+    li.appendChild(lab);
+    ul.appendChild(li);
+  }
+  box.appendChild(ul);
+  const acts = el("div", "srcacts");
+  const keep = el("button", "btn primary", "Keep ticked");
+  keep.type = "button";
+  const drop = el("button", "btn", "Drop all");
+  drop.type = "button";
+  keep.addEventListener("click", async () => {
+    const ids = [...ul.querySelectorAll("input:checked")].map((c) => c.value);
+    keep.disabled = true;
+    try {
+      const out = await api("api/sources/claude/keep", {
+        method: "POST", body: JSON.stringify({ ids, person: $("#srcPerson").value }) });
+      toast(`Kept ${out.kept}: on the profile in Memory › People, and in what brAIn remembers.`);
+      renderSrcReview({});
+      loadPeople();
+    } catch (e) {
+      keep.disabled = false;
+      toast(e.message);
+    }
+  });
+  drop.addEventListener("click", async () => {
+    try {
+      await api("api/sources/claude/drop", { method: "POST", body: "{}" });
+      renderSrcReview({});
+    } catch (e) { toast(e.message); }
+  });
+  acts.append(keep, drop);
+  box.appendChild(acts);
+}

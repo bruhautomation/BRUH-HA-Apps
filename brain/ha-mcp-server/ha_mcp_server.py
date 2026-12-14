@@ -2409,7 +2409,12 @@ def get_health():
         "state": health.get("state"),
         "reason": health.get("reason"),
         "fix": health.get("fix"),
-        "problems": [{k: p.get(k) for k in ("id", "state", "reason", "fix")}
+        # A problem's sentence is its `what` (health._problem); asking
+        # for `reason` alone handed every problem but the first over
+        # with no words at all.
+        "problems": [{"id": p.get("id"), "state": p.get("state"),
+                      "reason": p.get("reason") or p.get("what"),
+                      "fix": p.get("fix")}
                      for p in (health.get("problems") or [])
                      if isinstance(p, dict)],
         "signed_in": (result.get("auth") or {}).get("state"),

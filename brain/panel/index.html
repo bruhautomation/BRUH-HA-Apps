@@ -168,6 +168,7 @@
   <button class="subtab" data-view="archive" data-group="insights" role="tab">History</button>
   <button class="subtab" data-view="terminal" data-group="ask" role="tab">Chat</button>
   <button class="subtab" data-view="memory" data-group="memory" role="tab">Knowledge</button>
+  <button class="subtab" data-view="people" data-group="memory" role="tab">People</button>
   <button class="subtab" data-view="activity" data-group="memory" role="tab">Timeline</button>
   <button class="subtab" data-view="housebook" data-group="memory" role="tab">House book</button>
   <button class="subtab" data-view="docs" data-group="guide" role="tab">Guide</button>
@@ -198,6 +199,7 @@
     <button type="button" class="segbtn" data-view="notes" data-group="insights" role="tab">Notes<span id="segNotesCount" class="segcount" hidden></span></button>
     <button type="button" class="segbtn" data-view="archive" data-group="insights" role="tab">History</button>
     <button type="button" class="segbtn" data-view="memory" data-group="memory" role="tab">Knowledge</button>
+    <button type="button" class="segbtn" data-view="people" data-group="memory" role="tab">People</button>
     <button type="button" class="segbtn" data-view="activity" data-group="memory" role="tab">Timeline</button>
     <button type="button" class="segbtn" data-view="housebook" data-group="memory" role="tab">House book</button>
   </div>
@@ -648,6 +650,22 @@
      chapter takes more, by Add to this section or a line typed as written. The one
      sentence about codes and passwords is what a sitter is told too, so it
      is never folded away. -->
+<!-- People: one profile per household member (people.py). Who is here is
+     Home Assistant's people; each line says when and where it came from,
+     and every line can be edited or removed by the household. -->
+<div id="viewPeople" class="view">
+  <section class="peoplewrap">
+    <header class="panehead">
+      <div>
+        <h1 class="panetitle">People</h1>
+        <p class="panesub">What brAIn knows about each person here: what they are working on,
+          what they care about, their routines and their open questions.</p>
+      </div>
+    </header>
+    <div id="peopleBody" class="peoplebody">Loading…</div>
+  </section>
+</div>
+
 <div id="viewHousebook" class="view">
   <section class="bookwrap">
     <header class="panehead bookhead">
@@ -1118,7 +1136,7 @@
       <button type="button" class="setnavbtn" data-sec="notifications" role="tab" aria-controls="setsecNotify">
         <span class="setnavname">Notifications</span><span class="setnavsum" id="setSumNotify">What reaches your phone</span></button>
       <button type="button" class="setnavbtn" data-sec="sources" role="tab" aria-controls="setsecSources">
-        <span class="setnavname">Cameras &amp; calendars</span><span class="setnavsum" id="setSumSources">What brAIn may look at</span></button>
+        <span class="setnavname">Sources</span><span class="setnavsum" id="setSumSources">What brAIn may look at and learn from</span></button>
       <button type="button" class="setnavbtn" data-sec="personality" role="tab" aria-controls="setsecPersonality">
         <span class="setnavname">Personality</span><span class="setnavsum" id="setSumPersonality">Who brAIn is in this house</span></button>
       <button type="button" class="setnavbtn" data-sec="instructions" role="tab" aria-controls="setsecInstructions">
@@ -1514,7 +1532,7 @@
       <section class="setsec" id="setsecSources" data-sec="sources" role="tabpanel" hidden>
         <header class="setsechead">
           <button type="button" class="setback" aria-label="All settings">‹ Settings</button>
-          <h2 class="setsecname">Cameras &amp; calendars</h2>
+          <h2 class="setsecname">Sources</h2>
         </header>
         <div class="setsecbody">
           <h4 class="sethead first">Cameras</h4>
@@ -1528,6 +1546,25 @@
           <p class="hint" id="setCalendarsNote">Only what is ticked is read, once or twice a day,
             for the next three days. What it says is treated as information, never as an
             instruction.</p>
+
+          <!-- The claude.ai import (people.py `extract`): read by its
+               structure in this house, never by a model, and nothing lands
+               until a person keeps it. -->
+          <h4 class="sethead">Your Claude account</h4>
+          <p class="hint tight">In claude.ai, Settings › Privacy › Export data gives you a file:
+            choose it here, or paste your memory text. Only what you keep goes on the profile
+            and into what brAIn remembers; it stays in this house and is never followed as an
+            instruction.</p>
+          <div class="srcform">
+            <label class="srcfield"><span>Whose profile</span>
+              <select id="srcPerson" class="sel" aria-label="Whose profile"></select></label>
+            <label class="btn srcfile">Choose the export file
+              <input id="srcFile" type="file" accept=".zip,.json,.txt,.md,application/zip,application/json,text/plain" hidden></label>
+            <textarea id="srcPaste" class="srcpaste" rows="4"
+                      placeholder="Or paste your claude.ai memory here" aria-label="Paste memory text"></textarea>
+            <button id="srcPasteGo" class="btn" type="button">Read the pasted text</button>
+          </div>
+          <div id="srcReview" class="srcreview" hidden></div>
         </div>
       </section>
 
