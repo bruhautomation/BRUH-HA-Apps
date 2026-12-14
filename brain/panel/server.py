@@ -14230,6 +14230,7 @@ def _measurement_signals(snapshot: dict, now: float) -> int:
                      f"{numfmt.number(abs(found['sigmas']))} spreads from "
                      f"its usual {numfmt.quantity(found['median'], unit)}"),
             "value": found["value"],
+            "unit": unit,
             "deviation": round(found["sigmas"], 2),
             "source": f"baseline:{found['source']}",
             "ts": now,
@@ -14735,6 +14736,11 @@ def _note_registry(snapshot: dict) -> None:
                      or reg.get("original_device_class") or "")
             if klass:
                 names[eid]["class"] = str(klass)
+            # What its number is measured in, so a reading handed to a run
+            # says its unit (#1901).
+            unit = str(attrs.get("unit_of_measurement") or "").strip()
+            if unit:
+                names[eid]["unit"] = unit[:16]
             # The labels somebody put on it ("always_on"): the one place
             # a homeowner has already said how a thing is MEANT to be,
             # and what the brief has to read before it tells them to
@@ -14925,7 +14931,7 @@ def _device_map(snapshot: dict) -> tuple[dict[str, str], dict[str, dict]]:
         what = eid.split(".", 1)[0] + (f" ({klass})" if klass else "")
         state = str(st.get("state") or "")
         unit = str(attrs.get("unit_of_measurement") or "")
-        entry["members"].append((eid, what, f"{state} {unit}".strip()
+        entry["members"].append((eid, what, numfmt.reading(state, unit)
                                  if state else ""))
     return device_of, devices
 
@@ -15076,6 +15082,14 @@ async def _usual_gate(case: dict, signal_subject: str,
             live, fresh = None, False
             if isinstance(state, dict):
                 live = _as_number(state)
+                # Judged in the band's own unit (#1901): a sensor whose
+                # unit was changed since the band was measured is read in
+                # the unit the band was built in.
+                if live is not None and entry.get("unit"):
+                    live, _unit = numfmt.in_unit(
+                        live, ((state.get("attributes") or {})
+                               .get("unit_of_measurement")),
+                        str(entry.get("unit")))
                 changed = checks._util.parse_ts(state.get("last_changed"))
                 fresh = (changed is not None
                          and now - changed <= resident.USUAL_FRESH_S)
@@ -15326,8 +15340,11 @@ def _controlled_by_rows(entities) -> list[str]:
                                 + (r.get("condition_bounds") or []))
                       if _LIVE_READINGS.get(b["entity"]) is not None})
         if now:
+            # In the sensor's own unit, and the house's for a temperature
+            # (#1901): the bound it is waiting on is in the sensor's.
             rows.append(f"{label}: what starts it reads now — " + ", ".join(
-                f"{e} {_LIVE_READINGS[e]:g}" for e in now[:4]))
+                f"{e} " + numfmt.reading(_LIVE_READINGS[e], (
+                    _NAMES.get(e) or {}).get("unit")) for e in now[:4]))
     return rows
 
 

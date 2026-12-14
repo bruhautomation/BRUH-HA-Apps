@@ -1093,6 +1093,10 @@ Rules that matter more than anything about style:
   its own entity. A reading inside its own usual range is normal for it (a
   probe by a freezer's door always reads warmer than one at the back) and
   is not filed whatever a generic figure says; outside it, say how far.
+- A reading is in the unit its tool or row gives (`unit`), never the one
+  its name or a generic target suggests: a °F probe's -4 is -20 °C. Compare
+  a temperature with a target in the same unit (`in_house_unit` when the
+  tool gives it), and quote every figure with its unit.
 - """ + CLAIM_RULE + """
 - """ + prompt_kit.PRIVACY + """ If the only account you can give is
   about a person rather than about the house, make no claim.
@@ -1748,7 +1752,10 @@ def against_usual(case: dict, judged: list[dict], tz, now: float
             refusable = False
             worst, when = max(outside, key=lambda vw: abs(vw[0]["sigmas"]))
             side = "above" if worst["sigmas"] > 0 else "below"
-            far = numfmt.quantity(abs(worst["value"] - centre), unit)
+            # A difference: converted without the offset (#1901), or 5 °F
+            # off its usual read as −15 °C in a °C house.
+            far = numfmt.quantity(abs(worst["value"] - centre), unit,
+                                  delta=True)
             rows.append({"entity": entity,
                          "value": (f"{numfmt.quantity(worst['value'], unit)}, "
                                    f"{far} {side} its usual "
