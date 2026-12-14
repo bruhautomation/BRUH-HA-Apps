@@ -290,10 +290,7 @@ UNMUTABLE_SOURCES = frozenset({"resident", "safety", "security",
                                "check:safety.tripped",
                                # The development loop's "is this fixed?"
                                # question: a press, not a rule.
-                               "devloop_verify",
-                               # Alerts not reaching the phone: a fact
-                               # about delivery, cleared by the next send.
-                               "notify_failing"})
+                               "devloop_verify"})
 
 
 # ---------------------------------------------------------------------------

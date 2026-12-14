@@ -102,9 +102,6 @@ ESCALATION_FILE = os.environ.get("BRAIN_NOTIFY_ESCALATION",
 # sets it back to `serious`.
 DEFAULT_MIN_SEVERITY = "critical"
 
-# The row saying alerts stopped reaching the phone (`server`'s producer).
-PUSH_FAILING_SOURCE = "notify_failing"
-
 # How loud a row is allowed to be. Ordered quietest first, the way
 # URGENCY and `findings_store.SEVERITIES` are.
 TIERS = ("quiet", "notify", "escalate")
@@ -234,11 +231,6 @@ def tier_of(finding: dict, min_severity: str | None = None) -> str:
     filed promised "sent straight through, whatever the hour" and was held
     until morning, because `resident` had no entry in the table above.
     """
-    # A row saying alerts are not reaching the phone is never sent to it
-    # (#1837): it is on Today, in Repairs and in Home Assistant's own
-    # notification instead.
-    if str((finding or {}).get("source") or "") == PUSH_FAILING_SOURCE:
-        return "quiet"
     sev = str((finding or {}).get("severity") or "warning")
     kept = worth_sending([finding or {}],
                          min_severity or DEFAULT_MIN_SEVERITY)
