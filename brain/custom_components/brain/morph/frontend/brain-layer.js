@@ -64,10 +64,21 @@ export function mirrorOf(config) {
   return m && typeof m === 'object' ? { tabs: m.tabs === 'section' ? 'section' : 'floor', rail: m.rail !== false } : null;
 }
 
+// Only the dashboard the address is on (#1848): Home Assistant keeps the
+// last dashboard's panel in its page while the next panel loads, so after a
+// dashboard, brAIn's own sidebar page (or any other) still held one, and the
+// brAIn button was drawn over a page that is not a dashboard. At the bare
+// root Home Assistant is about to open its default dashboard.
 export function findPanel(doc = document) {
   const root = doc.querySelector('home-assistant');
   if (!root) return null;
-  return deepFind(root, (el) => el.localName === 'ha-panel-lovelace');
+  const loc = (doc.defaultView || window).location;
+  const here = String((loc && loc.pathname) || '').split('/').filter(Boolean)[0] || '';
+  return deepFind(root, (el) => {
+    if (el.localName !== 'ha-panel-lovelace') return false;
+    const url = urlPathOf(el);
+    return url == null || !here || url === here;
+  });
 }
 
 export function urlPathOf(panel) {
@@ -141,23 +152,31 @@ export function cardLabel(c) {
 // ------------------------------------------------------------- the layer
 
 const CSS = `
-:host{all:initial}
+/* Home Assistant's own light or dark mode (#1848): its theme variables
+   first, and where a theme leaves one out, a stand-in for the mode it is in
+   (hass.themes.darkMode, the host's [dark]), never one fixed colour. */
+:host{all:initial;color-scheme:light;--bl-card:#fff;--bl-ink:#212121;--bl-quiet:#727272;--bl-field:#f2f2f2;--bl-line:rgba(0,0,0,.18)}
+:host([dark]){color-scheme:dark;--bl-card:#1c1c1c;--bl-ink:#e1e1e1;--bl-quiet:#9b9b9b;--bl-field:#2a2a2a;--bl-line:rgba(255,255,255,.2)}
 *{box-sizing:border-box}
 .fab{position:fixed;right:20px;bottom:calc(20px + env(safe-area-inset-bottom,0px));z-index:7;width:52px;height:52px;border-radius:16px;border:0;cursor:pointer;display:flex;align-items:center;justify-content:center;
   background:var(--primary-color,#03a9f4);color:var(--text-primary-color,#fff);box-shadow:var(--ha-card-box-shadow,0 2px 6px rgba(0,0,0,.25))}
 .fab:focus-visible{outline:2px solid var(--primary-text-color);outline-offset:2px}
-.sheet{position:fixed;right:20px;bottom:calc(84px + env(safe-area-inset-bottom,0px));z-index:7;width:min(420px,calc(100vw - 32px));max-height:min(70vh,640px);overflow:auto;
-  background:var(--card-background-color,#fff);color:var(--primary-text-color,#212121);border-radius:var(--ha-card-border-radius,12px);
+/* With a phone's keyboard up (--kb, from visualViewport) the sheet sits on
+   top of it and fits what is left of the screen, so the text box and Send
+   stay in sight. */
+.sheet{position:fixed;right:20px;bottom:max(calc(84px + env(safe-area-inset-bottom,0px)),calc(var(--kb,0px) + 12px));z-index:7;width:min(420px,calc(100vw - 32px));max-height:min(70vh,640px,calc(var(--vvh,100vh) - 24px));overflow:auto;overscroll-behavior:contain;
+  background:var(--ha-card-background,var(--card-background-color,var(--bl-card)));color:var(--primary-text-color,var(--bl-ink));border-radius:var(--ha-card-border-radius,12px);
   box-shadow:0 8px 28px rgba(0,0,0,.28);font-family:var(--ha-font-family-body,Roboto,sans-serif);font-size:15px;line-height:1.45;padding:14px 16px 16px}
 .sheet h2{font-size:16px;font-weight:600;margin:0 0 6px}
-.sm{font-size:14px;color:var(--secondary-text-color,#727272);margin:0 0 8px}
+.sm{font-size:14px;color:var(--secondary-text-color,var(--bl-quiet));margin:0 0 8px}
 .row{display:flex;gap:8px;flex-wrap:wrap;align-items:center;margin-top:10px}
 button.b{font:inherit;font-size:15px;min-height:40px;padding:0 14px;border-radius:10px;border:1px solid var(--divider-color,rgba(0,0,0,.12));background:transparent;color:inherit;cursor:pointer}
 button.b.go{background:var(--primary-color,#03a9f4);border-color:transparent;color:var(--text-primary-color,#fff)}
 button.b[aria-pressed="true"]{border-color:var(--primary-color,#03a9f4);box-shadow:inset 0 0 0 1px var(--primary-color,#03a9f4)}
 button.menu{display:block;width:100%;text-align:left;font:inherit;font-size:15px;min-height:44px;padding:8px 10px;border:0;border-radius:8px;background:transparent;color:inherit;cursor:pointer}
 button.menu:hover{background:color-mix(in srgb,var(--primary-text-color,#000) 6%,transparent)}
-textarea{width:100%;min-height:84px;font:inherit;font-size:16px;padding:10px;border-radius:10px;border:1px solid var(--divider-color,rgba(0,0,0,.2));background:var(--secondary-background-color,transparent);color:inherit;resize:vertical}
+textarea{width:100%;min-height:84px;font:inherit;font-size:16px;padding:10px;border-radius:10px;border:1px solid var(--input-outlined-idle-border-color,var(--divider-color,var(--bl-line)));background:var(--input-fill-color,var(--secondary-background-color,var(--bl-field)));color:var(--input-ink-color,var(--primary-text-color,var(--bl-ink)));caret-color:var(--primary-color,currentColor);resize:vertical}
+textarea::placeholder{color:var(--secondary-text-color,var(--bl-quiet));opacity:1}
 .shot{max-width:100%;max-height:160px;border-radius:8px;display:block;margin:6px 0;border:1px solid var(--divider-color,rgba(0,0,0,.12))}
 .steps{margin:8px 0 0;padding:0;list-style:none;font-size:14px}
 .steps li{padding:2px 0;color:var(--secondary-text-color)}
@@ -514,7 +533,10 @@ ${sw('rail', 'Room rail', 'On a phone or tablet: pull the strip at the right edg
 
   render() {
     const row = this.s.row;
+    this.watchKeyboard(!!(row && this.s.open));
     if (!row) { this.shadowRoot.innerHTML = ''; return; }
+    const themes = (this.hass && this.hass.themes) || {};
+    this.toggleAttribute('dark', !!themes.darkMode);
     const keepDraft = this.shadowRoot.querySelector('textarea');
     const draft = keepDraft ? keepDraft.value : '';
     let sheet = '';
@@ -532,6 +554,48 @@ ${sw('rail', 'Room rail', 'On a phone or tablet: pull the strip at the right edg
     if (ring) this.shadowRoot.appendChild(ring);
     const ta = this.shadowRoot.querySelector('textarea');
     if (ta && draft) ta.value = draft;
+  }
+
+  // A phone's keyboard covers the bottom of the screen without moving a
+  // fixed sheet (iOS does not shrink the page for it): while the sheet is
+  // open, how much of the page the keyboard covers is read from
+  // visualViewport and the sheet is lifted above it (#1848).
+  watchKeyboard(on) {
+    const vv = window.visualViewport;
+    if (!vv) return;
+    if (on && !this._kb) {
+      this._kb = () => this.fitKeyboard();
+      vv.addEventListener('resize', this._kb);
+      vv.addEventListener('scroll', this._kb);
+      this.shadowRoot.addEventListener('focusin', this._kb);
+    } else if (!on && this._kb) {
+      vv.removeEventListener('resize', this._kb);
+      vv.removeEventListener('scroll', this._kb);
+      this.shadowRoot.removeEventListener('focusin', this._kb);
+      this._kb = null;
+      this.style.removeProperty('--kb');
+      this.style.removeProperty('--vvh');
+    }
+  }
+
+  fitKeyboard() {
+    const vv = window.visualViewport;
+    if (!vv) return;
+    const kb = Math.max(0, Math.round(window.innerHeight - vv.height - vv.offsetTop));
+    this.style.setProperty('--kb', `${kb}px`);
+    this.style.setProperty('--vvh', `${Math.round(vv.height)}px`);
+    // The text box and the row under it (Send) in sight inside the sheet.
+    const ta = this.shadowRoot.activeElement;
+    const sheet = this.shadowRoot.querySelector('.sheet');
+    if (!kb || !sheet || !ta || ta.localName !== 'textarea') return;
+    requestAnimationFrame(() => {
+      const row = ta.nextElementSibling && ta.nextElementSibling.classList.contains('row') ? ta.nextElementSibling : ta;
+      const sr = sheet.getBoundingClientRect();
+      const below = row.getBoundingClientRect().bottom - sr.bottom + 8;
+      if (below > 0) sheet.scrollTop += below;
+      const above = sr.top - ta.getBoundingClientRect().top + 8;
+      if (above > 0) sheet.scrollTop -= above;
+    });
   }
 
   // A dashboard kept in step with the Morph dashboard says so, and can stop.
@@ -613,8 +677,11 @@ if (typeof window !== 'undefined' && window.customElements && !customElements.ge
   const mount = () => { if (!layer.isConnected) document.body.appendChild(layer); layer.refresh(); };
   if (document.body) mount(); else document.addEventListener('DOMContentLoaded', mount);
   // Home Assistant navigates without reloading: it fires location-changed.
-  window.addEventListener('location-changed', () => setTimeout(() => layer.refresh(), 60));
-  window.addEventListener('popstate', () => setTimeout(() => layer.refresh(), 60));
+  // Asked again a moment later: the next dashboard's panel may still be
+  // loading at the first ask (findPanel answers only for the address).
+  const again = () => { setTimeout(() => layer.refresh(), 60); setTimeout(() => { if (!layer.panel) layer.refresh(); }, 900); };
+  window.addEventListener('location-changed', again);
+  window.addEventListener('popstate', again);
   // The panel is created after this module runs on a cold load.
   let tries = 0;
   const early = setInterval(() => { tries += 1; layer.refresh(); if (layer.panel || tries > 20) clearInterval(early); }, 500);
