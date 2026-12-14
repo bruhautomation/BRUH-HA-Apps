@@ -96,6 +96,16 @@ class TestVoiceMayShopButNeverBuy(unittest.TestCase):
                 self.assertIn("error", answer)
         self.assertEqual(self.calls, [])
 
+    def test_voice_cannot_stop_an_errand_by_starting_one_in_its_place(self):
+        answer = ha_mcp_server.handle_tool_call(
+            "browser_task", {"errand": "add oat milk", "replace": True})
+        self.assertIn("error", answer)
+        self.assertEqual(self.calls, [])
+
+    def test_a_status_by_voice_never_holds_the_call_open(self):
+        ha_mcp_server.handle_tool_call("browser_status", {"task": "abc123", "wait": 45})
+        self.assertEqual(self.calls[0][1], "/api/tasks/abc123")
+
     def test_a_cart_errand_and_its_status_reach_the_add_on(self):
         ha_mcp_server.handle_tool_call("browser_task", {"errand": "add oat milk"})
         ha_mcp_server.handle_tool_call("browser_status", {})

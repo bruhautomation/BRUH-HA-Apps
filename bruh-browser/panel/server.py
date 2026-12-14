@@ -4,8 +4,11 @@
 * It is the SIDEBAR: Chrome runs on a virtual screen (Xvfb), x11vnc reads it
   on loopback, and this serves noVNC and bridges its websocket (`vnc_bridge`)
   — with the setup steps and the errand in progress above it.
-* It is brAIn's ERRAND API: `POST /api/tasks`, `GET /api/tasks/<id>`,
+* It is brAIn's ERRAND API: `POST /api/tasks` (with `replace` to stop what
+  is there first), `GET /api/tasks/<id>` (with `?wait=<seconds>` to be
+  answered when the errand stops working rather than poll),
   `POST /api/tasks/<id>/stop`, `POST /api/tasks/<id>/answer`,
+  `POST /api/tasks/<id>/follow_up`,
   `GET /api/browsers`, `POST /api/browsers/default`, with the bearer token run.sh writes to
   `/config/.bruh_browser/api_token`. Errands run one at a time
   (`tasks.Errands`) through the runner seam (`runner.run_task`).
@@ -54,6 +57,7 @@ TOKEN_FILE = Path(os.environ.get("BROWSER_TOKEN_FILE", "/config/.bruh_browser/ap
 BIND_HOST = "0.0.0.0"
 PORT = int(os.environ.get("BROWSER_PANEL_PORT", "8105"))
 TICK_S = 3
+MAX_WAIT_S = 50    # the longest a status call is held open; under ingress's own cut-off
 # The Supervisor's ingress proxy, and this container itself.
 INGRESS_PEERS = frozenset(
     p.strip() for p in os.environ.get(
@@ -205,7 +209,11 @@ async def h_state(request):
         "setup": steps,
         "ready": all(s["status"] == "done" for s in steps),
         "current": errs.current(),
-        "history": errs.listing(12),
+        "waiting": errs.waiting(),
+        "asking": errs.asking(),
+        "max_waiting": errands.MAX_WAITING,
+        "history": errs.listing(20),
+        "now": time.time(),
         "options": options(),
         "approval_window_minutes": errands.APPROVAL_WINDOW_S // 60,
     })
@@ -222,7 +230,10 @@ async def _body(request) -> dict:
 async def h_task_create(request):
     body = await _body(request)
     purchase = body.get("purchase") is True
-    source = str(body.get("source") or ("panel" if _by_person(request) else "brain"))
+    by_person = _by_person(request)
+    source = "panel" if by_person else str(body.get("source") or "brain")
+    if not by_person and source == "panel":
+        source = "api"     # only the page is the page
     target = None
     picks = _browsers(request)
     wanted = str(body.get("browser") or "").strip()
@@ -237,7 +248,8 @@ async def h_task_create(request):
     task, why = _errands(request).create(
         str(body.get("prompt") or ""), purchase=purchase, source=source,
         approval=body.get("approval"), browser=target,
-        history=body.get("history") is True, profile=str(body.get("profile") or "")[:12])
+        history=body.get("history") is True, profile=str(body.get("profile") or "")[:12],
+        replace=body.get("replace") is True)
     if not task:
         return _err(why, 409)
     return web.json_response({"task": task}, status=201)
@@ -247,12 +259,37 @@ async def h_task_list(request):
     return web.json_response({"tasks": _errands(request).listing(20)})
 
 
+async def _settled(request, read):
+    """`read()` now, or with `?wait=<seconds>` once the errand it names has
+    stopped working (done, failed, stopped, or waiting for a person), or the
+    seconds are up: a caller is told when to look instead of polling."""
+    try:
+        wait = min(float(request.query.get("wait") or 0), MAX_WAIT_S)
+    except ValueError:
+        wait = 0
+    deadline = time.monotonic() + max(0.0, wait)
+    task = read()
+    while task and task.get("state") in errands.ACTIVE and time.monotonic() < deadline:
+        await asyncio.sleep(0.5)
+        task = read()
+    return task
+
+
 async def h_task_current(request):
-    return web.json_response({"task": _errands(request).current()})
+    errs = _errands(request)
+    first = errs.current()
+    if first and first.get("state") in errands.ACTIVE and request.query.get("wait"):
+        # Wait on the errand that was current when asked, not on whichever
+        # one is current later.
+        return web.json_response({"task": await _settled(
+            request, lambda: errs.get(first["id"]))})
+    return web.json_response({"task": first, "waiting": len(errs.waiting())})
 
 
 async def h_task_get(request):
-    task = _errands(request).get(request.match_info["id"])
+    errs = _errands(request)
+    ident = request.match_info["id"]
+    task = await _settled(request, lambda: errs.get(ident))
     if not task:
         return _err("There is no such errand.", 404)
     return web.json_response({"task": task})
@@ -283,6 +320,19 @@ async def h_task_answer(request):
                     "in the live browser.", 403)
     task, why = _errands(request).answer(
         request.match_info["id"], str(body.get("answer") or ""), carry_on=carry_on,
+        by="panel" if _by_person(request) else "brain")
+    if not task:
+        return _err(why, 409)
+    return web.json_response({"task": task})
+
+
+async def h_task_follow_up(request):
+    """More to do on a finished errand, in the same session and tab. From the
+    page or from brAIn: it is the same trust as a new errand, and like one it
+    never buys."""
+    body = await _body(request)
+    task, why = _errands(request).follow_up(
+        request.match_info["id"], str(body.get("words") or body.get("prompt") or ""),
         by="panel" if _by_person(request) else "brain")
     if not task:
         return _err(why, 409)
@@ -470,6 +520,7 @@ def build_app(chrome: Chrome | None = None, errs: errands.Errands | None = None,
     r.add_post("/api/tasks/{id}/stop", h_task_stop)
     r.add_post("/api/tasks/{id}/continue", h_task_continue)
     r.add_post("/api/tasks/{id}/answer", h_task_answer)
+    r.add_post("/api/tasks/{id}/follow_up", h_task_follow_up)
     r.add_post("/api/tasks/{id}/buy", h_task_buy)
     r.add_post("/api/tasks/{id}/decline", h_task_decline)
     r.add_get("/api/browsers", h_browsers)

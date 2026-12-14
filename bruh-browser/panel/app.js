@@ -1,10 +1,13 @@
 "use strict";
-// BRUH Browser's page: the setup steps, the errand in progress, the live
-// browser and a short history. Everything an errand reports came from a
-// web page, so it is drawn with textContent, never as HTML.
+// BRUH Browser's page: a box to start an errand, the errand in progress with
+// every step it took, what is waiting, the setup steps, the live browser and
+// a history that opens. Everything an errand reports came from a web page,
+// so it is drawn with textContent, never as HTML.
 
 const $ = (sel) => document.querySelector(sel);
-const state = { data: null, setupOpen: null, busy: false, drafts: {}, confirmBuy: null, sending: false };
+const state = { data: null, setupOpen: null, busy: false, drafts: {}, confirmBuy: null, sending: false,
+  logOpen: {}, logFree: {}, openHistory: null, openTask: null };
+const ACTIVE = ["queued", "running", "needs_you"];
 
 const STATE_WORDS = {
   queued: "Waiting", running: "Working", needs_you: "Waiting for you",
@@ -66,6 +69,30 @@ function ago(ts) {
   return new Date(ts * 1000).toLocaleString();
 }
 
+function clock(ts) {
+  return ts ? new Date(ts * 1000).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit", second: "2-digit" }) : "";
+}
+
+function lasted(seconds) {
+  const s = Math.max(0, Math.round(seconds));
+  if (s < 60) return `${s} s`;
+  return s < 3600 ? `${Math.floor(s / 60)} min ${s % 60} s` : `${Math.floor(s / 3600)} h ${Math.floor((s % 3600) / 60)} min`;
+}
+
+// Who asked for an errand, in words: the page, or one of brAIn's faces.
+function who(source) {
+  const s = String(source || "brain");
+  if (s === "panel") return "you, on this page";
+  if (s === "api") return "another app, with this app's token";
+  if (s === "brain") return "brAIn";
+  if (s.startsWith("brain:")) {
+    const face = s.slice(6);
+    return { chat: "brAIn's chat", voice: "brAIn, by voice", terminal: "Claude Code in brAIn's terminal",
+      task: "a brAIn task" }[face] || `brAIn (${face})`;
+  }
+  return s;
+}
+
 function money(value, currency) {
   if (value === null || value === undefined) return "";
   return `${Number(value).toFixed(2)}${currency ? " " + currency : ""}`;
@@ -79,7 +106,8 @@ async function stepAction(kind, page) {
     if (kind === "open") { await api("api/setup/open", { page }); toast("Opened in the browser below."); }
     if (kind === "terminal") { await api("api/setup/terminal", {}); toast("The sign-in window is open on the browser's screen below."); }
     if (kind === "test") { await api("api/setup/test", {}); toast("Testing…"); }
-    $("#screen").scrollIntoView({ behavior: "smooth", block: kind === "test" ? "nearest" : "start" });
+    if (kind === "test") $("#errand").scrollIntoView({ behavior: "smooth", block: "start" });
+    else showScreen();
   } catch (err) {
     toast(err.message);
   } finally {
@@ -123,6 +151,7 @@ async function errandAction(kind, id, body, said) {
     await api(`api/tasks/${encodeURIComponent(id)}/${kind}`, body || {});
     toast(said || (kind === "stop" ? "Stopping the errand." : "Carrying on."));
     if (kind === "answer") delete state.drafts[id];
+    if (kind === "follow_up") delete state.drafts[`fu-${id}`];
   } catch (err) {
     toast(err.message);
   } finally {
@@ -135,6 +164,12 @@ function showStep(n) {
   state.setupOpen = true;
   refresh();
   setTimeout(() => $(`#step${n}`)?.scrollIntoView({ behavior: "smooth" }), 50);
+}
+
+function showScreen() {
+  const card = $("#screenCard");
+  card.open = true;
+  card.scrollIntoView({ behavior: "smooth", block: "start" });
 }
 
 const IN_BROWSER = {
@@ -183,7 +218,7 @@ function questionBox(task) {
   if (inBrowser || kind === "other") row.push(el("button", { type: "button", class: inBrowser ? "" : "ghost",
     onclick: () => errandAction("answer", id, { carry_on: true }, "Carrying on.") }, "I've done it, carry on"));
   if (inBrowser) row.push(el("button", { type: "button", class: "ghost",
-    onclick: () => $("#screen").scrollIntoView({ behavior: "smooth", block: "start" }) }, "Go to the live browser"));
+    onclick: showScreen }, "Go to the live browser"));
   if (kind === "extension") row.push(el("button", { type: "button", class: "ghost", onclick: () => showStep(4) }, "Show setup step 4"));
   row.push(el("button", { type: "button", class: "ghost danger-ink", onclick: () => errandAction("stop", id) }, "Stop this errand"));
   kids.push(el("div", { class: "actions" }, row));
@@ -214,8 +249,8 @@ function cartChoice(task) {
       if (!armed) {
         state.confirmBuy = task.id;
         clearTimeout(cartChoice.timer);
-        cartChoice.timer = setTimeout(() => { state.confirmBuy = null; refresh(); }, 10000);
-        renderErrand(state.data.current);
+        cartChoice.timer = setTimeout(() => { state.confirmBuy = null; redraw(); }, 10000);
+        redraw();
         return;
       }
       state.confirmBuy = null;
@@ -227,7 +262,7 @@ function cartChoice(task) {
     el("div", { class: "actions" }, buy,
       armed ? el("button", { type: "button", class: "ghost", onclick: () => {
         state.confirmBuy = null;
-        renderErrand(state.data.current);
+        redraw();
       } }, "Not now")
         : el("button", { type: "button", class: "ghost", onclick: () => {
           state.confirmBuy = null;
@@ -256,27 +291,78 @@ function cartTable(cart) {
     (cart.left_out || []).length ? el("p", { text: `Left out: ${cart.left_out.join("; ")}` }) : null);
 }
 
-function renderErrand(task) {
-  const body = $("#errandBody");
-  const badge = $("#errandState");
-  if (!task) {
-    badge.hidden = true;
-    body.replaceChildren(el("p", { class: "muted",
-      text: "No errands yet. Ask brAIn, for example: “add my usual groceries plus oat milk to the cart”." }));
-    return;
+// Every step the errand took, newest last. It is open while the errand
+// works and stays where the person scrolled it.
+function activityBox(task, live) {
+  const rows = task.activity || [];
+  if (!rows.length) return null;
+  const id = task.id;
+  const open = id in state.logOpen ? state.logOpen[id] : live;
+  const list = el("ol", { class: "log", id: `log-${id}`, tabindex: "0", "aria-label": "Steps, oldest first" },
+    rows.map((r) => el("li", { class: `log-${r.kind || "step"}` },
+      el("time", { text: clock(r.at) }),
+      el("span", { text: `${r.kind === "says" ? "“" : ""}${r.text}${r.kind === "says" ? "”" : ""}${r.times > 1 ? ` (× ${r.times})` : ""}` }))));
+  list.addEventListener("scroll", () => {
+    state.logFree[id] = list.scrollHeight - list.scrollTop - list.clientHeight > 24 ? list.scrollTop : null;
+  });
+  const box = el("details", { class: "logbox", open },
+    el("summary", {}, el("span", { text: "What it did" }),
+      el("span", { class: "count", text: `${rows.length} line${rows.length === 1 ? "" : "s"}` })),
+    list);
+  box.addEventListener("toggle", () => { state.logOpen[id] = box.open; if (box.open) placeLog(id); });
+  return box;
+}
+
+function placeLog(id) {
+  const list = document.getElementById(`log-${id}`);
+  if (!list) return;
+  const free = state.logFree[id];
+  list.scrollTop = free === null || free === undefined ? list.scrollHeight : free;
+}
+
+// What a finished errand offers next: more in the same tab, or the same again.
+function afterBox(task) {
+  if (ACTIVE.includes(task.state) || task.kind !== "errand" || task.purchase) return null;
+  const id = task.id;
+  const kids = [];
+  if (task.can_follow_up && !boughtFrom(id)) {
+    const key = `fu-${id}`;
+    const area = el("textarea", { id: key, rows: "1", maxlength: "2000",
+      placeholder: "Follow up, for example: also add bananas",
+      oninput: (e) => { state.drafts[key] = e.target.value; } });
+    area.value = state.drafts[key] || "";
+    const send = () => {
+      const text = (state.drafts[key] || "").trim();
+      if (!text) { toast("Type what it should do next first."); return; }
+      errandAction("follow_up", id, { words: text }, "Sent. It carries on in the same tab.");
+    };
+    area.addEventListener("keydown", (e) => { if (e.key === "Enter" && (e.ctrlKey || e.metaKey)) { e.preventDefault(); send(); } });
+    kids.push(el("label", { class: "answer-label", for: key, text: "Follow up in the same tab" }),
+      el("div", { class: "answer-row" }, area, el("button", { type: "button", onclick: send }, "Send")));
   }
-  badge.hidden = false;
-  badge.className = `badge is-${task.state}`;
-  badge.textContent = STATE_WORDS[task.state] || task.state;
+  kids.push(el("div", { class: "actions" },
+    el("button", { type: "button", class: "ghost", onclick: () => startErrand(false, task.prompt, task.history === true) }, "Run it again"),
+    el("button", { type: "button", class: "ghost", onclick: () => { $("#composeText").focus(); $("#compose").scrollIntoView({ behavior: "smooth", block: "start" }); } }, "New errand")));
+  return el("div", { class: "after" }, kids);
+}
+
+function errandNodes(task) {
   const live = task.state === "running" || task.state === "queued";
+  const now = state.data?.now || Date.now() / 1000;
+  const facts = [
+    task.kind === "test" ? "Setup test" : task.purchase ? "Purchase (approved)" : task.history ? "Reads order history" : "Cart only, no purchase",
+    `asked by ${who(task.source)}`,
+    task.browser_label ? `in ${task.browser_label}` : null,
+    ago(task.created_at),
+    task.state === "running" && task.run_started_at ? `working for ${lasted(now - task.run_started_at)}` : null,
+    task.state === "queued" && task.queue_position ? `${task.queue_position} ahead of it` : null,
+    task.steps ? `${task.steps} steps` : null,
+  ];
   const kids = [
     el("p", { class: "errand-prompt", text: task.prompt }),
-    el("div", { class: "meta" },
-      el("span", { text: task.kind === "test" ? "Setup test" : task.purchase ? "Purchase (approved)" : "Cart only — no purchase" }),
-      el("span", { text: `from ${task.source || "brAIn"}` }),
-      task.browser_label ? el("span", { text: `in ${task.browser_label}` }) : null,
-      el("span", { text: ago(task.created_at) }),
-      task.steps ? el("span", { text: `${task.steps} steps` }) : null),
+    (task.follow_ups || []).length ? el("ul", { class: "followups" }, task.follow_ups.map((f) =>
+      el("li", { text: `Then: ${f.words}` }))) : null,
+    el("div", { class: "meta" }, facts.filter(Boolean).map((text) => el("span", { text }))),
   ];
   if (live) kids.push(el("p", { class: "progress" }, el("span", { class: "spinner", "aria-hidden": "true" }),
     el("span", { text: task.progress || "Working" })));
@@ -289,21 +375,127 @@ function renderErrand(task) {
         onclick: () => showStep(step) }, `Show setup step ${step}`)) : null));
   }
   if (task.order_placed) kids.push(el("div", { class: "callout good" },
-    el("strong", { text: `Order placed${task.order_number ? ` — ${task.order_number}` : ""}` })));
-  if (task.answer) kids.push(el("p", { class: "report", text: task.answer }));
-  const cart = cartTable(task.cart);
+    el("strong", { text: `Order placed${task.order_number ? ` (${task.order_number})` : ""}` })));
+  if (task.answer && !live) kids.push(el("p", { class: "report", text: task.answer }));
+  const cart = live ? null : cartTable(task.cart);
   if (cart) kids.push(cart);
   if (cart && !task.purchase && task.state === "done") kids.push(cartChoice(task));
+  kids.push(activityBox(task, live || task.state === "needs_you"));
   if (live) kids.push(el("div", { class: "actions" },
-    el("button", { type: "button", class: "danger", onclick: () => errandAction("stop", task.id) }, "Stop")));
-  // A refresh redraws the errand; keep the person's place in the answer box.
+    el("button", { type: "button", class: "danger", disabled: task.progress === "Stopping…",
+      onclick: () => errandAction("stop", task.id) }, task.progress === "Stopping…" ? "Stopping…" : task.state === "queued" ? "Cancel this errand" : "Stop this errand"),
+    el("button", { type: "button", class: "ghost", onclick: showScreen }, "Watch it in the live browser")));
+  kids.push(afterBox(task));
+  return kids.filter(Boolean);
+}
+
+// Redraw `body` and keep the person's place: the box they are typing in,
+// and where they scrolled the steps.
+function fill(body, kids, ids) {
   const active = document.activeElement;
   const keep = active && active.id && body.contains(active) ? [active.id, active.selectionStart, active.selectionEnd] : null;
-  body.replaceChildren(...kids.filter(Boolean));
+  body.replaceChildren(...kids);
+  for (const id of ids) placeLog(id);
   if (keep) {
     const again = document.getElementById(keep[0]);
     if (again) { again.focus(); try { again.setSelectionRange(keep[1], keep[2]); } catch (_) { /* not a text box */ } }
   }
+}
+
+const ERRAND_TITLES = { running: "Working on it now", queued: "Waiting to start", needs_you: "Waiting for you" };
+
+function renderErrand(task) {
+  const body = $("#errandBody");
+  const badge = $("#errandState");
+  $("#errandTitle").textContent = task ? ERRAND_TITLES[task.state] || "Last errand" : "Errand";
+  if (!task) {
+    badge.hidden = true;
+    body.replaceChildren(el("p", { class: "muted",
+      text: "No errands yet. Type one above or ask brAIn, for example: “add my usual Walmart order plus oat milk to the cart”." }));
+    return;
+  }
+  badge.hidden = false;
+  badge.className = `badge is-${task.state}`;
+  badge.textContent = STATE_WORDS[task.state] || task.state;
+  fill(body, errandNodes(task), [task.id]);
+}
+
+// ----------------------------------------------------------- compose ---
+// Start an errand from the page. One runs at a time: a second one waits,
+// or takes the place of what is there.
+async function startErrand(replace, words, history) {
+  if (state.sending) return;
+  const box = $("#composeText");
+  const typed = words === undefined;
+  const text = (typed ? box.value : words).trim();
+  if (!text) { toast("Type what it should do first."); box.focus(); return; }
+  const cur = state.data && state.data.current;
+  const busy = cur && (cur.state === "running" || cur.state === "queued");
+  state.sending = true;
+  try {
+    await api("api/tasks", { prompt: text, replace: replace === true,
+      history: typed ? $("#composeHistory").checked : history === true });
+    if (typed) { box.value = ""; $("#composeHistory").checked = false; sizeCompose(); }
+    toast(replace ? "Stopped what was there. Yours is next." : busy ? "Added. It starts when the current errand ends." : "Started.");
+    $("#errand").scrollIntoView({ behavior: "smooth", block: "start" });
+  } catch (err) {
+    toast(err.message);
+  } finally {
+    state.sending = false;
+  }
+  refresh();
+}
+
+function sizeCompose() {
+  const box = $("#composeText");
+  box.style.height = "auto";
+  box.style.height = `${Math.min(box.scrollHeight + 2, 200)}px`;
+  renderCompose(state.data);
+}
+
+function renderCompose(data) {
+  if (!data) return;
+  const cur = data.current;
+  const busy = cur && (cur.state === "running" || cur.state === "queued");
+  const taken = cur && ACTIVE.includes(cur.state);
+  const waiting = (data.waiting || []).length;
+  const typing = $("#composeText").value.trim() !== "" || document.activeElement === $("#composeText");
+  $("#composeHint").textContent = busy ? "One runs at a time; yours waits its turn" : "";
+  $("#composeStart").textContent = busy ? "Add to the line" : "Start";
+  $("#composeMore").hidden = !typing;
+  $("#composeActions").hidden = !taken;
+  $("#composeNote").textContent = !data.ready
+    ? "Setup is not finished, so an errand will probably stop and name a setup step. Press Setup at the top."
+    : busy ? `An errand is ${cur.state === "running" ? "running" : "about to start"}${waiting > (cur.state === "queued" ? 1 : 0) ? `, with more waiting (at most ${data.max_waiting || 3})` : ""}. Add yours to the line, or stop the current one and start yours now.`
+      : cur && cur.state === "needs_you" ? "The last errand is waiting for you. A new one starts straight away and leaves that one waiting, unless you stop it."
+        : "It builds a cart at most. Buying is a separate step that you approve.";
+}
+
+// Errands stopped on a question while another one is the current errand:
+// each still shows its question and its answers.
+function others(data) {
+  const cur = data.current;
+  return (data.asking || []).filter((t) => !cur || t.id !== cur.id);
+}
+
+function renderAsking(data) {
+  const rows = others(data);
+  $("#asking").hidden = !rows.length;
+  $("#askingCount").textContent = rows.length > 1 ? `${rows.length} errands` : "";
+  if (!rows.length) { $("#askingBody").replaceChildren(); return; }
+  fill($("#askingBody"), rows.map((t) => el("div", { class: "asked" }, errandNodes(t))), rows.map((t) => t.id));
+}
+
+function renderWaiting(data) {
+  const cur = data.current;
+  const rows = (data.waiting || []).filter((t) => !cur || t.id !== cur.id);
+  $("#waiting").hidden = !rows.length;
+  $("#waitingCount").textContent = `${rows.length} waiting`;
+  $("#waitingList").replaceChildren(...rows.map((t, i) => el("li", {},
+    el("div", { class: "what" }, el("span", { text: t.prompt }),
+      el("span", { class: "sub", text: `${i === 0 ? "Next" : `Then, number ${i + 1}`} · asked by ${who(t.source)}${t.started_at ? " · carries on" : ""}` })),
+    el("button", { type: "button", class: "ghost danger-ink", "aria-label": `Cancel: ${t.prompt}`,
+      onclick: () => errandAction("stop", t.id, {}, "Taken out of the line.") }, "Cancel"))));
 }
 
 // ---------------------------------------------------------- browsers ---
@@ -410,6 +602,36 @@ function renderProfiles(rows) {
   }));
 }
 
+// Recent errands. A row opens to the whole errand: its report, cart, steps,
+// and a way to follow it up or run it again.
+async function openHistory(id) {
+  const shown = state.data?.current?.id === id ? "#errand"
+    : state.data && others(state.data).some((t) => t.id === id) ? "#asking" : "";
+  if (shown) {
+    $(shown).scrollIntoView({ behavior: "smooth", block: "start" });
+    return;
+  }
+  state.openHistory = state.openHistory === id ? null : id;
+  state.openTask = null;
+  renderHistory(state.data?.history || []);
+  await loadOpen();
+}
+
+async function loadOpen() {
+  const id = state.openHistory;
+  if (!id) return;
+  try {
+    const data = await api(`api/tasks/${encodeURIComponent(id)}`);
+    if (state.openHistory !== id) return;
+    state.openTask = data.task;
+  } catch (err) {
+    if (state.openHistory !== id) return;
+    state.openHistory = null;
+    toast(err.message);
+  }
+  renderHistory(state.data?.history || []);
+}
+
 function renderHistory(rows) {
   const list = $("#history");
   $("#historyCount").textContent = rows.length ? `${rows.length} errand${rows.length === 1 ? "" : "s"}` : "Nothing yet";
@@ -417,10 +639,34 @@ function renderHistory(rows) {
     list.replaceChildren(el("li", { class: "muted", text: "Nothing yet." }));
     return;
   }
-  list.replaceChildren(...rows.map((t) => el("li", {},
-    el("span", { class: `badge is-${t.state}`, text: STATE_WORDS[t.state] || t.state }),
-    el("span", { class: "what", text: t.prompt }),
-    el("span", { class: "when", text: `${ago(t.created_at)}${t.cart && t.cart.total != null ? ` · ${money(t.cart.total, t.cart.currency)}` : ""}${t.order_placed ? " · ordered" : ""}` }))));
+  const currentId = state.data?.current?.id;
+  const above = new Set([currentId, ...(state.data ? others(state.data).map((t) => t.id) : [])]);
+  const kids = rows.map((t) => {
+    const open = state.openHistory === t.id && !above.has(t.id);
+    const detail = open ? el("div", { class: "detail", id: `detail-${t.id}` }) : null;
+    return el("li", { class: open ? "is-open" : "" },
+      el("button", { type: "button", class: "rowbtn", "aria-expanded": String(open), onclick: () => openHistory(t.id) },
+        el("span", { class: `badge is-${t.state}`, text: STATE_WORDS[t.state] || t.state }),
+        el("span", { class: "what" }, el("span", { text: t.prompt }),
+          el("span", { class: "sub", text: [above.has(t.id) ? "shown above" : "", ago(t.created_at), `asked by ${who(t.source)}`,
+            t.cart && t.cart.total != null ? money(t.cart.total, t.cart.currency) : "", t.order_placed ? "ordered" : ""].filter(Boolean).join(" · ") }))),
+      detail);
+  });
+  // Keep the open errand's drawn detail (and the box being typed in) in place.
+  const old = state.openHistory ? document.getElementById(`detail-${state.openHistory}`) : null;
+  const active = document.activeElement;
+  const typing = old && active && old.contains(active);
+  if (typing) {
+    for (const li of kids) {
+      const fresh = li.querySelector(".detail");
+      if (fresh) fresh.replaceWith(old);
+    }
+  }
+  list.replaceChildren(...kids);
+  const slot = state.openHistory ? document.getElementById(`detail-${state.openHistory}`) : null;
+  if (!slot) return;
+  if (!state.openTask) { if (!typing) slot.replaceChildren(el("p", { class: "muted", text: "Loading…" })); return; }
+  fill(slot, errandNodes(state.openTask), [state.openTask.id]);
 }
 
 // ------------------------------------------------------------ screen ---
@@ -433,10 +679,15 @@ function screenUrl() {
   return `novnc/vnc.html?${q}`;
 }
 
+// The live picture is only fetched while its fold is open: shut, a phone on
+// mobile data is not streaming a screen nobody is looking at.
 function renderScreen(data) {
   const frame = $("#screen");
   const note = $("#screenNote");
-  if (!frame.getAttribute("src")) frame.src = screenUrl();
+  const open = $("#screenCard").open;
+  if (open && !frame.getAttribute("src")) frame.src = screenUrl();
+  if (!open && frame.getAttribute("src")) frame.removeAttribute("src");
+  $("#screenCount").textContent = open ? "" : "Hidden: open to watch";
   $("#fullLink").href = screenUrl();
   const c = data.chrome;
   const words = [];
@@ -452,9 +703,16 @@ function renderPill(data) {
   let text = data.ready ? "Ready" : "Setup needed";
   let cls = data.ready ? "is-done" : "is-not_yet";
   if (cur && (cur.state === "running" || cur.state === "queued")) { text = "Working"; cls = "is-running"; }
-  else if (cur && cur.state === "needs_you") { text = "Needs you"; cls = "is-needs_you"; }
+  if ((cur && cur.state === "needs_you") || others(data).length) { text = "Needs you"; cls = "is-needs_you"; }
   pill.textContent = text;
   pill.className = `pill ${cls}`;
+  // Stop is always in the same place while there is something to stop.
+  const stop = $("#stopNow");
+  const stoppable = cur && ACTIVE.includes(cur.state);
+  stop.hidden = !stoppable;
+  stop.disabled = Boolean(cur && cur.progress === "Stopping…");
+  stop.textContent = stop.disabled ? "Stopping…" : "Stop";
+  stop.dataset.task = stoppable ? cur.id : "";
 }
 
 // ----------------------------------------------------------- refresh ---
@@ -463,23 +721,53 @@ async function refresh() {
   try {
     const data = await api("api/state");
     state.data = data;
-    renderPill(data);
-    renderSetup(data);
-    renderErrand(data.current);
+    redraw();
     renderBrowsers(data.browsers);
     renderProfiles(data.profiles || []);
-    renderScreen(data);
-    renderHistory(data.history || []);
+    if (state.openHistory) loadOpen();
   } catch (err) {
     $("#pill").textContent = "Not answering";
+    $("#pill").className = "pill is-failed";
   }
   const cur = state.data && state.data.current;
   const busy = cur && (cur.state === "running" || cur.state === "queued");
   refresh.timer = setTimeout(refresh, busy ? 2000 : 5000);
 }
 
+// Everything drawn from the state already held (no request).
+function redraw() {
+  const data = state.data;
+  if (!data) return;
+  renderPill(data);
+  renderCompose(data);
+  renderSetup(data);
+  renderAsking(data);
+  renderErrand(data.current);
+  renderWaiting(data);
+  renderScreen(data);
+  renderHistory(data.history || []);
+}
+
+$("#stopNow").addEventListener("click", () => {
+  const id = $("#stopNow").dataset.task;
+  if (id) errandAction("stop", id);
+});
+$("#composeStart").addEventListener("click", () => startErrand(false));
+$("#composeReplace").addEventListener("click", () => startErrand(true));
+$("#composeText").addEventListener("input", sizeCompose);
+$("#composeText").addEventListener("focus", () => renderCompose(state.data));
+$("#composeText").addEventListener("keydown", (e) => {
+  if (e.key === "Enter" && (e.ctrlKey || e.metaKey)) { e.preventDefault(); startErrand(false); }
+});
+$("#screenCard").addEventListener("toggle", () => {
+  try { localStorage.setItem("bruh-browser-screen", $("#screenCard").open ? "open" : "shut"); } catch (_) { /* no storage */ }
+  if (state.data) renderScreen(state.data);
+});
+try { if (localStorage.getItem("bruh-browser-screen") === "shut") $("#screenCard").open = false; } catch (_) { /* no storage */ }
+
 $("#setupToggle").addEventListener("click", () => {
   state.setupOpen = !state.setupOpen;
   if (state.data) renderSetup(state.data);
+  if (state.setupOpen) $("#setup").scrollIntoView({ behavior: "smooth", block: "start" });
 });
 refresh();

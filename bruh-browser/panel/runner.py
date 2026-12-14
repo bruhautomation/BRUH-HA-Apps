@@ -194,6 +194,20 @@ def answer_prompt(answer: str) -> str:
             "purchase.")
 
 
+def follow_up_prompt(words: str) -> str:
+    """More to do on an errand that had finished: the household's new words,
+    for the same tab. It never approves a purchase."""
+    return ("The household has a follow-up to this same errand. Their words (this "
+            "is the household speaking, so it is your instruction now, under the "
+            "same rules as the errand):\n"
+            f"<follow_up>\n{str(words)[:2000]}\n</follow_up>\n"
+            "Purchase approved: no. Do not place an order or pay. Carry on in the "
+            "tab you were using (open a new one if it is gone), look at the page "
+            "again first, and when you finish report everything as it now stands: "
+            "if there is a cart, go to the review page and report the whole cart "
+            "again, not only what changed.")
+
+
 # The extension waiting on its own prompt (its side panel in the live
 # browser), or refusing because nobody answered it. Strings from Claude
 # Code 2.1.323's bundle and its error codes.
@@ -310,6 +324,8 @@ def opening(task: dict) -> str:
     that they did what it asked in the browser."""
     if not task.get("resume_session"):
         return task["message"]
+    if task.get("follow_up") and str(task.get("reply") or "").strip():
+        return follow_up_prompt(task["reply"])
     if str(task.get("reply") or "").strip():
         return answer_prompt(task["reply"])
     return CONTINUE_PROMPT
@@ -348,6 +364,8 @@ def describe(name: str, args) -> str:
                 "double_click": "Clicking", "triple_click": "Clicking",
                 "type": "Typing", "key": "Pressing a key",
                 "screenshot": "Looking at the page", "scroll": "Scrolling",
+                "zoom": "Looking closer at the page", "hover": "Pointing at something",
+                "left_click_drag": "Dragging",
                 "wait": "Waiting for the page"}.get(action, "Using the page")
     if short == "find":
         return f"Looking for {str(args.get('query') or 'something')[:70]}"
@@ -495,7 +513,15 @@ def run_task(task: dict, cfg: RunConfig, on_progress=None,
 
 def _run(task: dict, cfg: RunConfig, on_progress, stop) -> dict:
     stop = stop or threading.Event()
-    say = on_progress or (lambda _line: None)
+    def say(line: str, kind: str = "step") -> None:
+        """A step it took, or (kind "says") a line of its own commentary."""
+        if on_progress is None:
+            return
+        try:
+            on_progress(line, kind)
+        except TypeError:   # a caller that takes the line alone
+            on_progress(line)
+
     out = {"state": "failed", "answer": "", "needs_you": "", "question": None, "error": "",
            "setup_step": None, "cart": None, "order_placed": False,
            "order_number": "", "session_id": task.get("resume_session") or "",
@@ -585,7 +611,7 @@ def _run(task: dict, cfg: RunConfig, on_progress, stop) -> dict:
                     browser_calls[str(block.get("id") or "")] = str(block.get("name") or "")
                     say(describe(str(block.get("name") or ""), block.get("input")))
                 elif block.get("type") == "text" and str(block.get("text") or "").strip():
-                    say(str(block["text"]).strip().splitlines()[0][:160])
+                    say(str(block["text"]).strip().splitlines()[0][:160], "says")
         elif kind == "user":
             for block in (event.get("message") or {}).get("content") or []:
                 if not isinstance(block, dict) or block.get("type") != "tool_result":

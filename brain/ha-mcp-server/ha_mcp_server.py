@@ -5097,8 +5097,14 @@ def _browser_next(task):
     state = task.get("state")
     cart = task.get("cart") or {}
     if state in ("queued", "running"):
-        return ("It is working on it in BRUH Browser; an errand takes minutes. Tell the "
-                "person it has started, and ask browser_status with this task later.")
+        ahead = task.get("queue_position")
+        return (("It is waiting its turn behind another errand (one runs at a time). "
+                 if state == "queued" and ahead else
+                 "It is working on it in BRUH Browser; an errand takes minutes. ")
+                + "Tell the person it has started. To be told when it finishes or asks "
+                "something, call browser_status with this task and wait (up to 45 "
+                "seconds a call) instead of asking again and again; recent_steps "
+                "says what it has done so far.")
     if state == "needs_you":
         question = task.get("question") or {}
         kind = question.get("kind") or "other"
@@ -5140,6 +5146,11 @@ def _browser_next(task):
     if state == "failed" and task.get("setup_step"):
         return (f"Tell the person the problem: it is setup step {task['setup_step']} on "
                 "the BRUH Browser page in the sidebar.")
+    if state in ("done", "failed", "stopped") and task.get("can_follow_up"):
+        return ("Tell the person what it reported. If they want more done in the same "
+                "place (\"also add bananas\", \"try the other store page\"), pass their "
+                "words to browser_task with continue_task set to this task's id: it "
+                "carries on in the same tab instead of starting over.")
     return "Tell the person what it reported."
 
 
@@ -5250,6 +5261,17 @@ def _browser_view(task, offset=0):
         # (build_tool_response), and a failed errand is a call that worked.
         out["problem"] = task["error"]
     out["errand"] = task.get("prompt")
+    if task.get("source"):
+        out["asked_by"] = str(task["source"])[:40]
+    if isinstance(task.get("queue_position"), int) and task.get("state") == "queued":
+        out["queue_position"] = task["queue_position"]
+    if task.get("can_follow_up"):
+        out["can_follow_up"] = True
+    # What it did, newest last: the errand's own words about web pages.
+    steps = [r for r in task.get("activity") or [] if isinstance(r, dict) and r.get("text")]
+    if steps:
+        out["recent_steps"] = [untrusted(str(r["text"])[:200]) for r in steps[-BROWSER_STEPS:]]
+        out["steps_logged"] = len(steps)
     if task.get("needs_you"):
         out["needs_you"] = untrusted(task["needs_you"])
     if task.get("answer"):
@@ -5287,6 +5309,16 @@ def _browser_view(task, offset=0):
     return out
 
 
+BROWSER_STEPS = 8          # how many of an errand's latest steps brAIn is handed
+BROWSER_WAIT_S = 45        # the longest one browser_status call waits for an errand
+
+
+def _browser_source():
+    """Which face of brAIn asked, for BRUH Browser's page: "from brAIn (voice)"."""
+    channel = _channel()
+    return f"brain:{channel}" if channel else "brain"
+
+
 BROWSER_MONEY = re.compile(
     r"[$£€¥]|\b(?:pay|paid|buy|bought|purchas\w*|order\w*|checkout|price\w*|cost\w*|"
     r"total|charge\w*|fee|fees|tip|dearer|cheaper|spend\w*|card)\b", re.I)
@@ -5315,16 +5347,32 @@ def _browser_choices(view):
     return out
 
 
-def browser_task(errand, browser="", make_default=False, history=False, profile=""):
+def browser_task(errand, browser="", make_default=False, history=False, profile="",
+                 replace=False, continue_task=""):
     """Start an errand on the web in BRUH Browser. It builds a cart at most.
     history: the person asked it to read their past orders (only such an
     errand saves a shopping profile). profile: the id of the shopping profile
     the person agreed to use (from browser_status profiles), for an errand
-    whose words name no store."""
+    whose words name no store. replace: stop whatever is running or waiting
+    first, so this errand is next (stopping is not voice's to do).
+    continue_task: the id of a finished errand to carry on with these words,
+    in the same tab, instead of starting a new one."""
     words = str(errand or "").strip()
     if not words:
         return {"error": "Say what the errand is, in the person's words."}
-    body = {"prompt": words[:4000], "purchase": False, "source": "brain"}
+    follow = re.sub(r"[^0-9a-f]", "", str(continue_task or "").lower())[:24]
+    if follow:
+        answer = _browser_request("POST", f"/api/tasks/{follow}/follow_up",
+                                  {"words": words[:2000]})
+        if answer.get("error"):
+            return answer
+        return _browser_view(answer.get("task"))
+    body = {"prompt": words[:4000], "purchase": False, "source": _browser_source()}
+    if replace is True:
+        refusal = _voice_admin_refusal("Stopping an errand on the web")
+        if refusal:
+            return refusal
+        body["replace"] = True
     if history is True:
         body["history"] = True
     if str(profile or "").strip():
@@ -5343,9 +5391,10 @@ def browser_task(errand, browser="", make_default=False, history=False, profile=
     return _browser_view(answer.get("task"))
 
 
-def browser_status(task="", browsers=False, offset=0, profiles=False):
+def browser_status(task="", browsers=False, offset=0, profiles=False, wait=0):
     """One errand by id, or the current one; with browsers, the connected Chromes;
-    with profiles, what BRUH Browser knows the household usually buys."""
+    with profiles, what BRUH Browser knows the household usually buys. wait:
+    seconds to hold the call until the errand finishes or asks something."""
     if profiles is True and not str(task or "").strip():
         view = _browser_request("GET", "/api/profiles")
         if view.get("error"):
@@ -5371,7 +5420,15 @@ def browser_status(task="", browsers=False, offset=0, profiles=False):
             out["current_errand"] = _browser_view(current.get("task"))
         return out
     ident = re.sub(r"[^0-9a-f]", "", str(task or "").lower())[:24]
-    answer = _browser_request("GET", f"/api/tasks/{ident}" if ident else "/api/tasks/current")
+    try:
+        hold = max(0, min(int(wait or 0), BROWSER_WAIT_S))
+    except (TypeError, ValueError):
+        hold = 0
+    if _is_voice():
+        hold = 0           # a spoken answer does not wait on a web page
+    path = f"/api/tasks/{ident}" if ident else "/api/tasks/current"
+    answer = _browser_request("GET", f"{path}?wait={hold}" if hold else path,
+                              timeout=20 + hold)
     if answer.get("error"):
         return answer
     out = _browser_view(answer.get("task"), offset)
@@ -5480,7 +5537,7 @@ def browser_purchase(cart_task, total, items, store="", delivery=""):
                           "person this cart (items, quantities and total exactly as "
                           "below) and ask again before buying.")}
     answer = _browser_request("POST", "/api/tasks", {
-        "purchase": True, "source": "brain",
+        "purchase": True, "source": _browser_source(),
         "approval": {"cart_task": ident, "total": float(cart["total"])}})
     if answer.get("error"):
         return answer
@@ -9294,14 +9351,23 @@ TOOLS = [
             "a profile gets it by itself; for one that names no store, check "
             "browser_status profiles first and, if there is one, ask (\"your "
             "usual Walmart order?\") and pass its id on a yes. Pass none when "
-            "the person names another store or says no."
+            "the person names another store or says no. One errand runs at a "
+            "time and up to three wait their turn. replace: true stops "
+            "whatever is running or waiting first so this one is next: only "
+            "when the person says to drop the other errand. continue_task: "
+            "the id of a finished errand (can_follow_up in browser_status) to "
+            "carry on with these words in the same tab (\"also add bananas\") "
+            "instead of starting over; it still never buys, and it reports "
+            "the whole cart again."
         ),
         "inputSchema": {"type": "object", "properties": {
             "errand": {"type": "string"},
             "browser": {"type": "string"},
             "make_default": {"type": "boolean"},
             "history": {"type": "boolean"},
-            "profile": {"type": "string"}},
+            "profile": {"type": "string"},
+            "replace": {"type": "boolean"},
+            "continue_task": {"type": "string"}},
             "required": ["errand"]},
     },
     {
@@ -9323,13 +9389,19 @@ TOOLS = [
             "(with no task) returns the household's shopping profile per store "
             "(usual items, brands, things to avoid) that an order-history "
             "errand saved; say what you know of it and ask what changes before "
-            "a cart errand for that store. Read-only."
+            "a cart errand for that store. recent_steps is what the errand "
+            "did last, in its own words (the person sees every step on BRUH "
+            "Browser's page); asked_by is who started it. wait: seconds (up "
+            "to 45) to hold this call until the errand finishes or asks "
+            "something, so one call replaces many: use it after starting an "
+            "errand in the chat or the terminal. Read-only."
         ),
         "inputSchema": {"type": "object", "properties": {
             "task": {"type": "string"},
             "browsers": {"type": "boolean"},
             "offset": {"type": "integer"},
-            "profiles": {"type": "boolean"}}},
+            "profiles": {"type": "boolean"},
+            "wait": {"type": "integer"}}},
     },
     {
         "name": "browser_answer",

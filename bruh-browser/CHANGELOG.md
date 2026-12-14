@@ -1,5 +1,32 @@
 # Changelog
 
+## 0.3.0
+
+### Added
+
+- **New errand** at the top of the page: type what it should do and press Start. Until now only brAIn could start one.
+- **Stop** in the top bar, always in the same place while an errand is running, waiting or asking you something.
+- **Stop the current errand and start this**: swap straight to a new errand instead of waiting for the one that is running.
+- **Up next** lists the errands waiting their turn, each with Cancel.
+- **What it did**: every step an errand takes, with its time, as it happens: the pages it opened, what it looked for, what it said to itself, the question it stopped on and the answer it got. It stays with the errand afterwards.
+- **Follow up in the same tab**: when an errand has finished, tell it what to do next ("also add bananas") and it carries on where it was instead of starting over. A follow-up never buys, and the cart is reported again in full before it can be approved.
+- **Run it again** on a finished errand.
+- Every errand says who asked for it: you on this page, brAIn's chat, brAIn by voice, or Claude Code in brAIn's terminal.
+- **Recent errands** open: press one to see its whole report, cart and steps.
+- **How this works**, on the page: who can start an errand, what happens then, and how to stop one and start another.
+- **Waiting for you** shows an errand that stopped to ask you something even while another one is running. It used to be hidden behind the running one.
+- For brAIn and other callers of the errand API: `replace` on a new errand, `POST /api/tasks/<id>/follow_up`, and `?wait=<seconds>` on an errand's status, which answers when the errand finishes or asks something instead of being polled.
+
+### Changed
+
+- The live browser folds away. Shut, the page stops streaming the screen, which matters on a phone.
+- On a phone the New errand box and its button stack, rows of recent errands fit the width, and the step list uses the full line.
+
+### Fixed
+
+- The message that pops up at the bottom of the page no longer blocks taps on the buttons under it.
+- A purchase that is refused no longer counts against the errands waiting.
+
 ## 0.2.0
 
 ### Changed

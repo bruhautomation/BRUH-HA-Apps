@@ -28,6 +28,22 @@ browser re-queues the errand on the one picked.
 panel or from brAIn. A cart built in another computer's Chrome is never
 approved at all: purchases happen only in this add-on's own Chrome.
 
+**What it did is kept, step by step** (`activity`): every progress line
+the runner says, the question it paused on, the answer it got and each
+follow-up, with a time, so the page and brAIn can say what an errand
+actually did instead of only how it ended. It is the model's own words
+about web pages: text to show, never an instruction.
+
+**A finished errand can be followed up** (`follow_up`): the same Claude Code
+session is resumed with the person's new words, in the same tab, so "also
+add bananas" does not start from nothing. Never a purchase, never a cart
+already approved or declined, and its old cart is dropped first: only a cart
+reported after the follow-up can be approved.
+
+**A new errand can take the place of what is there** (`create` with
+`replace`): the running errand is stopped, the waiting ones are stopped, and
+the new one is next.
+
 The store is `/data/tasks.json`, the last `KEEP` errands. An errand that was
 queued or running when the add-on stopped is failed on the next start with
 a sentence: re-running it unasked after a restart would be a surprise.
@@ -51,6 +67,8 @@ KEEP = 40
 APPROVAL_WINDOW_S = 30 * 60
 MAX_PROMPT = 4000
 MAX_ANSWER = 500
+MAX_FOLLOW_UP = 2000
+ACTIVITY_KEEP = 200
 ACTIVE = ("queued", "running")
 FINAL = ("done", "failed", "stopped", "needs_you")
 
@@ -61,8 +79,10 @@ TEST_MESSAGE = (
 
 
 def cart_message(task_id: str, words: str, profile: str = "",
-                 history: bool = False) -> str:
-    return (f"Errand from brAIn (task {task_id}).\n"
+                 history: bool = False, source: str = "") -> str:
+    sender = ("the household, typed on BRUH Browser's own page" if source == "panel"
+              else "brAIn")
+    return (f"Errand from {sender} (task {task_id}).\n"
             "Purchase approved: no. Do not place an order or pay. Build the cart and "
             "stop on the review or checkout page that shows the total, then report "
             "the cart.\n"
@@ -206,7 +226,7 @@ class Errands:
             self.tasks[str(row["id"])] = row
 
     def _save(self) -> None:
-        rows = sorted(self.tasks.values(), key=lambda t: t.get("created_at") or 0)[-KEEP:]
+        rows = sorted(self.tasks.values(), key=self._recent)[-KEEP:]
         self.tasks = {t["id"]: t for t in rows}
         try:
             browser_atomic.write_json(self.store, rows)
@@ -216,11 +236,36 @@ class Errands:
     # ------------------------------------------------------------ views
 
     @staticmethod
+    def _recent(task: dict) -> float:
+        """When this errand was last asked for: a follow-up or an answer makes
+        an old errand recent again."""
+        return float(task.get("queued_at") or task.get("created_at") or 0)
+
+    @staticmethod
     def public(task: dict | None) -> dict | None:
         if not task:
             return None
         hidden = ("message", "resume_session", "browser_device")
-        return {k: v for k, v in task.items() if k not in hidden}
+        row = {k: v for k, v in task.items() if k not in hidden}
+        row["can_follow_up"] = Errands._followable(task) == ""
+        return row
+
+    @staticmethod
+    def _followable(task: dict) -> str:
+        """"" when this errand can take a follow-up, else the sentence why not
+        (the cart-already-approved check needs the other errands: `follow_up`)."""
+        if task.get("kind") != "errand" or task.get("purchase"):
+            return ("Only an ordinary errand takes a follow-up; a purchase and the "
+                    "setup test do not. Start a new errand.")
+        if task.get("state") not in ("done", "failed", "stopped"):
+            return "That errand has not finished; answer or stop it first."
+        if task.get("declined"):
+            return ("That cart was declined, so the errand is closed. Start a new "
+                    "errand for a new cart.")
+        if not task.get("resume_session"):
+            return ("That errand's session was not kept, so it cannot be picked up "
+                    "again. Start a new errand.")
+        return ""
 
     @staticmethod
     def brief(task: dict) -> dict:
@@ -230,26 +275,69 @@ class Errands:
         if row and row.get("answer"):
             row["answer_chars"] = len(row["answer"])
             row["answer"] = ""
+        if row:
+            row["activity_count"] = len(row.pop("activity", None) or [])
+        return row
+
+    def _note(self, task: dict, text: str, kind: str = "step") -> None:
+        """One line of what the errand did (call with the lock held). The same
+        line twice in a row is counted, not repeated."""
+        text = " ".join(str(text or "").split())[:200]
+        if not text:
+            return
+        rows = task.setdefault("activity", [])
+        if rows and rows[-1].get("text") == text and rows[-1].get("kind") == kind:
+            rows[-1]["times"] = int(rows[-1].get("times") or 1) + 1
+            rows[-1]["at"] = self.now()
+        else:
+            rows.append({"at": self.now(), "kind": kind, "text": text})
+            del rows[:-ACTIVITY_KEEP]
+        task["updated_at"] = self.now()
+
+    def _placed(self, task: dict | None) -> dict | None:
+        """`public`, plus how many errands are ahead of a waiting one (call
+        with the lock held)."""
+        row = self.public(task)
+        if row and row["state"] == "queued":
+            mine = self._recent(task)
+            row["queue_position"] = sum(
+                1 for t in self.tasks.values()
+                if t["state"] == "running"
+                or (t["state"] == "queued" and t is not task and self._recent(t) <= mine))
         return row
 
     def get(self, task_id: str) -> dict | None:
         with self.lock:
-            return self.public(self.tasks.get(str(task_id)))
+            return self._placed(self.tasks.get(str(task_id)))
 
     def listing(self, limit: int = 12) -> list[dict]:
         with self.lock:
-            rows = sorted(self.tasks.values(), key=lambda t: t.get("created_at") or 0,
-                          reverse=True)
+            rows = sorted(self.tasks.values(), key=self._recent, reverse=True)
             return [self.brief(t) for t in rows[:limit]]
 
     def current(self) -> dict | None:
         with self.lock:
-            rows = sorted(self.tasks.values(), key=lambda t: t.get("created_at") or 0)
+            rows = sorted(self.tasks.values(), key=self._recent)
             running = [t for t in rows if t["state"] == "running"]
             queued = [t for t in rows if t["state"] == "queued"]
             if running or queued:
-                return self.public((running or queued)[0])
+                return self._placed((running or queued)[0])
             return self.public(rows[-1]) if rows else None
+
+    def waiting(self) -> list[dict]:
+        """The errands waiting their turn, next first."""
+        with self.lock:
+            rows = sorted((t for t in self.tasks.values() if t["state"] == "queued"),
+                          key=self._recent)
+            return [self.brief(t) for t in rows]
+
+    def asking(self, limit: int = 3) -> list[dict]:
+        """The errands stopped on a question for a person, newest first: one
+        that paused is still owed an answer while another one runs."""
+        with self.lock:
+            rows = sorted((t for t in self.tasks.values() if t["state"] == "needs_you"),
+                          key=lambda t: t.get("finished_at") or 0, reverse=True)
+            return [self.public(t) for t in rows[:limit]]
 
     def busy(self) -> bool:
         with self.lock:
@@ -273,7 +361,7 @@ class Errands:
     def create(self, prompt: str, *, purchase: bool = False, source: str = "",
                approval=None, kind: str = "errand",
                browser: str | None = None, history: bool = False,
-               profile: str = "") -> tuple[dict | None, str]:
+               profile: str = "", replace: bool = False) -> tuple[dict | None, str]:
         """(the new errand, "") or (None, the sentence that refuses it).
 
         `history` marks an errand created to read the household's order
@@ -281,7 +369,8 @@ class Errands:
         `profile` is a profile's id (`p1`) that brAIn passes after asking the
         person, for an errand whose words name no store; otherwise only the
         profile of a store the words name is carried. A purchase carries
-        neither."""
+        neither. `replace` stops the running errand and everything waiting
+        first, so this one is next."""
         words = str(prompt or "").strip()
         profile = str(profile or "").strip()
         if purchase and (history or profile):
@@ -299,10 +388,21 @@ class Errands:
             if len(words) > MAX_PROMPT:
                 return None, f"The errand is too long; keep it under {MAX_PROMPT} characters."
         with self.lock:
+            if purchase:
+                # Checked before anything is stopped: a refused purchase must
+                # not have cleared the queue on its way to being refused.
+                cart_task, why = check_approval(self.tasks, approval, self.now())
+                if not cart_task:
+                    return None, why
+            if replace:
+                for other in list(self.tasks.values()):
+                    if other["state"] in ("queued", "running", "needs_you"):
+                        self._stop_locked(other, "Stopped to make way for a new errand.")
             waiting = [t for t in self.tasks.values() if t["state"] == "queued"]
             if len(waiting) >= MAX_WAITING:
                 return None, (f"BRUH Browser already has {len(waiting)} errands waiting "
-                              "behind the one running. Try again when one has finished.")
+                              "behind the one running. Try again when one has finished, "
+                              "or stop one first.")
             task_id = secrets.token_hex(6)
             task = {"id": task_id, "kind": kind, "purchase": bool(purchase),
                     "purchase_approved": False, "source": str(source or "")[:40],
@@ -315,14 +415,12 @@ class Errands:
                     "reply": "", "answers": [], "declined": False,
                     "browser": browser or None, "browser_own": None,
                     "history": bool(history) and kind == "errand" and not purchase,
-                    "browser_label": ""}
+                    "browser_label": "", "activity": [], "follow_ups": []}
+            task["queued_at"] = task["created_at"]
             if kind == "test":
                 task["prompt"] = "Setup test: open example.com and read its heading"
                 task["message"] = TEST_MESSAGE
             elif purchase:
-                cart_task, why = check_approval(self.tasks, approval, self.now())
-                if not cart_task:
-                    return None, why
                 tolerance = float(self.settings().get("tolerance_percent") or 0)
                 cart = cart_task["cart"]
                 task.update(purchase_approved=True, approved_from=cart_task["id"],
@@ -334,31 +432,83 @@ class Errands:
                     self.profiles.for_words(words) if self.profiles is not None else [])
                 task["profiles_used"] = [p["id"] for p in carried]
                 known = shopping.message_block(carried)
-                task["message"] = cart_message(task_id, words, known, task["history"])
+                task["message"] = cart_message(task_id, words, known, task["history"],
+                                               task["source"])
+            self._note(task, "Received, waiting its turn" if any(
+                t["state"] in ("queued", "running") for t in self.tasks.values())
+                else "Received", "event")
             self.tasks[task_id] = task
             self._save()
+            row = self._placed(task)
         self.wake.set()
-        return self.public(task), ""
+        return row, ""
 
     def stop(self, task_id: str) -> tuple[dict | None, str]:
         with self.lock:
             task = self.tasks.get(str(task_id))
             if not task:
                 return None, "There is no such errand."
-            if task["state"] == "queued":
-                task.update(state="stopped", finished_at=self.now(), error="Stopped before it started.",
-                            progress="Stopped")
-                self._save()
-            elif task["state"] == "running":
-                task["progress"] = "Stopping…"
-                event = self.stops.get(task["id"])
-                if event:
-                    event.set()
-            elif task["state"] == "needs_you":
-                task.update(state="stopped", error="Stopped while it waited for a person.",
-                            progress="Stopped", finished_at=self.now())
-                self._save()
+            self._stop_locked(task)
             return self.public(task), ""
+
+    def _stop_locked(self, task: dict, why: str = "") -> None:
+        """Stop one errand, whatever it is doing (call with the lock held). A
+        running one ends when its process has been killed, a moment later."""
+        if task["state"] == "queued":
+            task.update(state="stopped", finished_at=self.now(), progress="Stopped",
+                        error=why or ("Stopped before it carried on." if task.get("started_at")
+                                      else "Stopped before it started."))
+            self._note(task, "Stopped", "event")
+            self._save()
+        elif task["state"] == "running":
+            task["progress"] = "Stopping…"
+            if why:
+                task["stop_reason"] = why
+            self._note(task, "Stop asked for", "event")
+            event = self.stops.get(task["id"])
+            if event:
+                event.set()
+        elif task["state"] == "needs_you":
+            task.update(state="stopped", progress="Stopped", finished_at=self.now(),
+                        error=why or "Stopped while it waited for a person.")
+            self._note(task, "Stopped", "event")
+            self._save()
+
+    def follow_up(self, task_id: str, words: str, *,
+                  by: str = "panel") -> tuple[dict | None, str]:
+        """More to do on a finished errand: the same session and tab carry on
+        with the person's new words. The old cart and report are dropped, so
+        only a cart reported after this can be approved."""
+        words = str(words or "").strip()
+        if not words:
+            return None, "Say what it should do next."
+        if len(words) > MAX_FOLLOW_UP:
+            return None, f"Keep the follow-up under {MAX_FOLLOW_UP} characters."
+        with self.lock:
+            task = self.tasks.get(str(task_id))
+            if not task:
+                return None, "There is no such errand."
+            why = self._followable(task)
+            if why:
+                return None, why
+            if any(t.get("approved_from") == task["id"] for t in self.tasks.values()):
+                return None, ("That cart was already approved for a purchase, so the "
+                              "errand is closed. Start a new errand.")
+            waiting = [t for t in self.tasks.values() if t["state"] == "queued"]
+            if len(waiting) >= MAX_WAITING:
+                return None, "Too many errands are waiting; try again shortly."
+            task["follow_ups"] = (list(task.get("follow_ups") or []) + [{
+                "words": words, "by": str(by)[:20], "at": self.now()}])[-10:]
+            task.update(state="queued", progress="Waiting to carry on", needs_you="",
+                        question=None, reply=words, follow_up=True, error="",
+                        setup_step=None, cart=None, finished_at=None, answer="",
+                        queued_at=self.now(),
+                        continued=int(task.get("continued") or 0) + 1)
+            task.pop("stop_reason", None)
+            self._note(task, f"Follow-up: {words}", "event")
+            self._save()
+        self.wake.set()
+        return self.public(task), ""
 
     def decline(self, task_id: str) -> tuple[dict | None, str]:
         """The household says no to a finished cart: it is never bought."""
@@ -417,8 +567,11 @@ class Errands:
                 "question": question.get("text") or task.get("needs_you") or "",
                 "answer": words or "Done it", "by": str(by)[:20], "at": self.now()}])[-10:]
             task.update(state="queued", progress="Waiting to carry on", needs_you="",
-                        question=None, reply=words,
+                        question=None, reply=words, queued_at=self.now(),
                         continued=int(task.get("continued") or 0) + 1)
+            task.pop("follow_up", None)
+            self._note(task, f"Answered: {words}" if words else "A person did it in the browser",
+                       "event")
             self._save()
         self.wake.set()
         return self.public(task), ""
@@ -436,8 +589,10 @@ class Errands:
             "question": question.get("text") or "", "answer": pick["label"],
             "at": self.now()}])[-10:]
         task.update(state="queued", progress="Waiting to start", needs_you="",
-                    question=None, reply="", browser=pick.get("browser") or "own")
+                    question=None, reply="", browser=pick.get("browser") or "own",
+                    queued_at=self.now())
         task.pop("resume_session", None)
+        self._note(task, f"Browser chosen: {pick['label']}", "event")
         self._save()
         self.wake.set()
         return self.public(task), ""
@@ -455,8 +610,10 @@ class Errands:
             if len(waiting) >= MAX_WAITING:
                 return None, "Too many errands are waiting; try again shortly."
             task.update(state="queued", progress="Waiting to carry on", needs_you="",
-                        question=None, reply="",
+                        question=None, reply="", queued_at=self.now(),
                         continued=int(task.get("continued") or 0) + 1)
+            task.pop("follow_up", None)
+            self._note(task, "A person did it in the browser", "event")
             self._save()
         self.wake.set()
         return self.public(task), ""
@@ -468,12 +625,14 @@ class Errands:
             if any(t["state"] == "running" for t in self.tasks.values()):
                 return None
             queued = sorted((t for t in self.tasks.values() if t["state"] == "queued"),
-                            key=lambda t: t.get("created_at") or 0)
+                            key=self._recent)
             if not queued:
                 return None
             task = queued[0]
             task.update(state="running", started_at=task.get("started_at") or self.now(),
-                        progress="Starting")
+                        progress="Starting", run_started_at=self.now())
+            self._note(task, "Carrying on" if task.get("resume_session") else "Started",
+                       "event")
             self.stops[task["id"]] = threading.Event()
             self._save()
             return dict(task)
@@ -486,11 +645,13 @@ class Errands:
         stop = self.stops[task["id"]]
         problem = self.before_run() if self.before_run else None
 
-        def progress(line: str) -> None:
+        def progress(line: str, kind: str = "step") -> None:
             with self.lock:
                 live = self.tasks.get(task["id"])
                 if live and live["state"] == "running":
-                    live["progress"] = str(line)[:200]
+                    if not stop.is_set():
+                        live["progress"] = str(line)[:200]
+                    self._note(live, line, kind if kind in ("step", "says") else "step")
 
         pick = None
         if not problem and self.browsers is not None and not task.get("resume_session"):
@@ -562,6 +723,10 @@ class Errands:
                     if saved:
                         live["profile_saved"] = saved
                 live["reply"] = ""
+                live.pop("follow_up", None)
+                reason = live.pop("stop_reason", None)
+                if reason and live["state"] == "stopped":
+                    live["error"] = reason
                 if live["state"] != "needs_you":
                     live["question"] = None
                 question = live.get("question") or {}
@@ -580,6 +745,10 @@ class Errands:
                 live["finished_at"] = self.now()
                 live["progress"] = {"done": "Finished", "needs_you": "Waiting for you",
                                     "stopped": "Stopped"}.get(live["state"], "Failed")
+                asked = (live.get("question") or {}).get("text") or live.get("needs_you")
+                self._note(live, {"done": "Finished", "stopped": "Stopped",
+                                  "needs_you": f"Stopped to ask: {asked}"}.get(
+                                      live["state"], "Failed"), "event")
             self.stops.pop(task["id"], None)
             self._save()
         return True
