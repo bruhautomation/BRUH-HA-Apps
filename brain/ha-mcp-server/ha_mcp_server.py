@@ -1241,10 +1241,14 @@ VOICE_UNTARGETED = {
     "bruh_cooking": frozenset({"get_status", "get_presets", "start", "stop",
                                "continue_cook"}),
     # The owner asked for the Twinkly lights by voice: put a look on, turn
-    # them on or off, dim them, and make a look ("a slow warm twinkle").
+    # them on or off, dim them, and make a look ("a slow warm twinkle", or
+    # any effect described in words, tried on the lights first).
     # Deleting a look is typed.
+    # Trying a described look over the live preview is playing a look that
+    # goes back by itself, so voice has it too (#1846).
     "bruh_twinkly": frozenset({"get_status", "play_look", "turn_on", "turn_off",
-                               "set_brightness", "save_look"}),
+                               "set_brightness", "save_look", "preview_look",
+                               "stop_preview"}),
 }
 VOICE_CROSS_DOMAIN = {
     "homeassistant": frozenset({"turn_on", "turn_off", "toggle", "update_entity"}),
@@ -4813,11 +4817,40 @@ TWINKLY_HEX_RE = re.compile(r"^#?[0-9A-Fa-f]{6}$")
 # Playing a look not stored yet renders it and writes it into the lights'
 # memory; with the memory managed it writes back the kept looks too.
 TWINKLY_WRITE_TIMEOUT_S = 300
+# A described look (BRUH Twinkly 0.1.4): up to six layers, checked field by
+# field by the add-on, which refuses with a sentence naming the field. brAIn
+# checks only the shape (a list of objects) and passes that sentence back,
+# so the add-on holds the one copy of the schema and the flash limit.
+TWINKLY_MAX_LAYERS = 6
+TWINKLY_TOO_OLD = (
+    "This BRUH Twinkly is older than described looks and previews (they came "
+    "in BRUH Twinkly 0.1.4). Tell the person to update the BRUH Twinkly "
+    "add-on; until then a look is one of the built-in styles ("
+    + ", ".join(TWINKLY_STYLES) + ") saved with twinkly_design save.")
 
 
 def _twinkly_tree(tree):
     name = str(tree or "").strip()
     return {"tree": name[:80]} if name else {}
+
+
+def _twinkly_call(service, data, timeout=TWINKLY_WRITE_TIMEOUT_S):
+    """One BRUH Twinkly action. Its refusal comes back as the add-on's own
+    sentence ("layers[1].width is a number from 2 to 100, not 500."), so the
+    model can correct the field and try again. An add-on from before
+    described looks lacks the services or the fields (Core refuses the extra
+    key, or the add-on does not know the action): that is "update BRUH
+    Twinkly", never the raw error."""
+    result = _addon_call("bruh_twinkly", service, data, timeout=timeout)
+    if not (isinstance(result, dict) and result.get("error")):
+        return result
+    _code, text = _ws_error_parts(result["error"])
+    described = service in ("preview_look", "stop_preview") or "layers" in data or "loop" in data
+    if described and (ADDON_TOO_OLD in text or text.startswith("Unknown action")
+                      or ("extra keys not allowed" in text
+                          and re.search(r"\b(layers|loop|hold)\b", text))):
+        return {"error": TWINKLY_TOO_OLD, "update_needed": True}
+    return {**result, "error": text}
 
 
 def twinkly_status():
@@ -4834,9 +4867,9 @@ def twinkly_control(action, tree="", look="", brightness=None):
         if not name:
             return {"error": "Name the look to play (twinkly_status lists them)."}
         data["look"] = name[:80]
-        return _addon_call("bruh_twinkly", "play_look", data, timeout=TWINKLY_WRITE_TIMEOUT_S)
+        return _twinkly_call("play_look", data)
     if action in ("on", "off"):
-        return _addon_call("bruh_twinkly", f"turn_{action}", data, timeout=TWINKLY_WRITE_TIMEOUT_S)
+        return _twinkly_call(f"turn_{action}", data)
     if action == "brightness":
         try:
             value = int(round(float(brightness)))
@@ -4845,15 +4878,82 @@ def twinkly_control(action, tree="", look="", brightness=None):
         if not 0 <= value <= 100:
             return {"error": "brightness is a percent, 0 to 100."}
         data["brightness"] = value
-        return _addon_call("bruh_twinkly", "set_brightness", data)
+        return _twinkly_call("set_brightness", data, timeout=None)
     return {"error": "Use play, on, off or brightness."}
+
+
+def _twinkly_layers(layers):
+    """A described look's layers as a list of objects, or (None, why). A
+    JSON string is read, because a model sometimes sends one; every field
+    inside is the add-on's to check."""
+    if isinstance(layers, str):
+        try:
+            layers = json.loads(layers)
+        except ValueError:
+            return None, "layers is a list of layer objects (JSON), bottom first."
+    if isinstance(layers, dict):
+        layers = [layers]
+    if (not isinstance(layers, list) or not 1 <= len(layers) <= TWINKLY_MAX_LAYERS
+            or not all(isinstance(layer, dict) for layer in layers)):
+        return None, (f"layers is a list of 1 to {TWINKLY_MAX_LAYERS} layer objects, "
+                      "bottom first, each with a type.")
+    return layers, None
+
+
+def _twinkly_look_fields(data, style, colors, kelvin, arrange, speed, strength,
+                         density, accent, brightness, seed, layers, loop):
+    """What a look draws, into `data`; a sentence when a field is wrong."""
+    if str(style or "").strip():
+        word = str(style).strip().lower()
+        if word not in TWINKLY_STYLES:
+            return "style is one of " + ", ".join(TWINKLY_STYLES) + " (or describe it with layers)."
+        data["style"] = word
+    if str(arrange or "").strip():
+        word = str(arrange).strip().lower()
+        if word not in TWINKLY_ARRANGEMENTS:
+            return "arrange is one of " + ", ".join(TWINKLY_ARRANGEMENTS) + "."
+        data["arrange"] = word
+    if colors not in (None, "", []):
+        items = colors if isinstance(colors, list) else str(colors).replace(";", ",").split(",")
+        items = [str(c).strip() for c in items if str(c).strip()]
+        if not 1 <= len(items) <= 8 or not all(TWINKLY_HEX_RE.match(c) for c in items):
+            return "colors is one to eight hex colors, such as #FFA055."
+        data["colors"] = [c if c.startswith("#") else "#" + c for c in items]
+    if str(accent or "").strip():
+        if not TWINKLY_HEX_RE.match(str(accent).strip()):
+            return "accent is a hex color, such as #FFFFFF."
+        data["accent"] = "#" + str(accent).strip().lstrip("#")
+    for field, value, low, high in (("kelvin", kelvin, 1500, 9000), ("speed", speed, 1, 10),
+                                    ("strength", strength, 0, 100), ("density", density, 0, 100),
+                                    ("brightness", brightness, 5, 100), ("seed", seed, 0, 999999),
+                                    ("loop", loop, 4, 60)):
+        if value in (None, ""):
+            continue
+        try:
+            number = int(round(float(value)))
+        except (TypeError, ValueError):
+            return f"{field} is a number from {low} to {high}."
+        if not low <= number <= high:
+            return f"{field} is a number from {low} to {high}."
+        data[field] = number
+    if layers not in (None, "", []):
+        if data.get("style"):
+            return ("Give either a built-in style or layers, not both: a look "
+                    "with a style ignores its layers.")
+        found, why = _twinkly_layers(layers)
+        if why:
+            return why
+        data["layers"] = found
+    elif "loop" in data and not (data.get("style") or data.get("look") or data.get("based_on")):
+        return "loop is the length of a described look; give its layers too."
+    return None
 
 
 def twinkly_design(action, name="", look="", based_on="", style="", colors=None,
                    kelvin=None, arrange="", speed=None, strength=None, density=None,
                    accent="", brightness=None, seed=None, blurb="", play=False,
-                   tree=""):
-    """Make, change or delete a look in BRUH Twinkly."""
+                   tree="", layers=None, loop=None, hold=None):
+    """Make, preview, change or delete a look in BRUH Twinkly."""
     action = str(action or "").strip().lower()
     if action == "delete":
         refusal = _voice_admin_refusal("Deleting a BRUH Twinkly look")
@@ -4863,51 +4963,41 @@ def twinkly_design(action, name="", look="", based_on="", style="", colors=None,
         if not ref:
             return {"error": "Name the look to delete."}
         return _addon_call("bruh_twinkly", "delete_look", {"look": ref[:80]})
-    if action != "save":
-        return {"error": "Use save or delete."}
+    if action == "stop_preview":
+        return _twinkly_call("stop_preview", _twinkly_tree(tree))
+    if action not in ("save", "preview"):
+        return {"error": "Use save, preview, stop_preview or delete."}
     name = str(name or "").strip()
-    if not name:
+    if action == "save" and not name:
         return {"error": "Give the look a name."}
-    data = {"name": name[:40]}
-    for field, value in (("look", look), ("based_on", based_on), ("blurb", blurb)):
+    data = {"name": name[:40]} if name else {}
+    fields = ("look", "based_on", "blurb") if action == "save" else ("look",)
+    for field in fields:
+        value = {"look": look, "based_on": based_on, "blurb": blurb}[field]
         if str(value or "").strip():
             data[field] = str(value).strip()[:140 if field == "blurb" else 80]
-    if str(style or "").strip():
-        word = str(style).strip().lower()
-        if word not in TWINKLY_STYLES:
-            return {"error": "style is one of " + ", ".join(TWINKLY_STYLES) + "."}
-        data["style"] = word
-    if str(arrange or "").strip():
-        word = str(arrange).strip().lower()
-        if word not in TWINKLY_ARRANGEMENTS:
-            return {"error": "arrange is one of " + ", ".join(TWINKLY_ARRANGEMENTS) + "."}
-        data["arrange"] = word
-    if colors not in (None, "", []):
-        items = colors if isinstance(colors, list) else str(colors).replace(";", ",").split(",")
-        items = [str(c).strip() for c in items if str(c).strip()]
-        if not 1 <= len(items) <= 8 or not all(TWINKLY_HEX_RE.match(c) for c in items):
-            return {"error": "colors is one to eight hex colors, such as #FFA055."}
-        data["colors"] = [c if c.startswith("#") else "#" + c for c in items]
-    if str(accent or "").strip():
-        if not TWINKLY_HEX_RE.match(str(accent).strip()):
-            return {"error": "accent is a hex color, such as #FFFFFF."}
-        data["accent"] = "#" + str(accent).strip().lstrip("#")
-    for field, value, low, high in (("kelvin", kelvin, 1500, 9000), ("speed", speed, 1, 10),
-                                    ("strength", strength, 0, 100), ("density", density, 0, 100),
-                                    ("brightness", brightness, 5, 100), ("seed", seed, 0, 999999)):
-        if value in (None, ""):
-            continue
-        try:
-            number = int(round(float(value)))
-        except (TypeError, ValueError):
-            return {"error": f"{field} is a number from {low} to {high}."}
-        if not low <= number <= high:
-            return {"error": f"{field} is a number from {low} to {high}."}
-        data[field] = number
+    why = _twinkly_look_fields(data, style, colors, kelvin, arrange, speed, strength,
+                               density, accent, brightness, seed, layers, loop)
+    if why:
+        return {"error": why}
+    if action == "preview":
+        if not data.get("look") and not data.get("layers") and not data.get("style"):
+            return {"error": ("Describe the look to preview (layers, or a style and "
+                              "its colors), or name a saved look.")}
+        if hold not in (None, ""):
+            try:
+                seconds = int(round(float(hold)))
+            except (TypeError, ValueError):
+                seconds = 0
+            if not 10 <= seconds <= 900:
+                return {"error": "hold is seconds from 10 to 900."}
+            data["hold"] = seconds
+        data.update(_twinkly_tree(tree))
+        return _twinkly_call("preview_look", data)
     if play:
         data["play"] = True
         data.update(_twinkly_tree(tree))
-    return _addon_call("bruh_twinkly", "save_look", data, timeout=TWINKLY_WRITE_TIMEOUT_S)
+    return _twinkly_call("save_look", data)
 
 
 # -- BRUH Browser -------------------------------------------------------------
@@ -8929,26 +9019,62 @@ TOOLS = [
     {
         "name": "twinkly_design",
         "description": (
-            "Make or change a look for Twinkly lights in BRUH Twinkly, the "
-            "same as its Create tab, or delete one of the household's own. "
-            "action save: name (required); look to change one of the "
-            "household's own looks instead of making a new one; based_on to "
-            "start from any look and change only what you give. style: "
-            "steady, twinkle (bulbs gently dim and return), sparkle (a few "
-            "bulbs flash softly), breathe (the whole tree slowly brightens and "
-            "dims), drift (bulbs move slowly between the colors), candle (a "
-            "warm flicker), snowfall (flakes drift down the tree), glow (a "
-            "slow wave rises). colors: 1-8 hex colors, or kelvin for one white "
-            "(2200 candle, 2700 warm, 4000 neutral, 6500 cool). arrange with "
-            "several colors: mixed, sequence, bands. speed 1 (very slow) to 10 "
-            "(lively); keep it low, the point of BRUH Twinkly is calm. "
-            "strength 0-100 (subtle to bold), density 0-100 (how many bulbs "
-            "take part), accent (the sparkle's color), brightness 5-100, seed "
-            "(a different arrangement). play=true puts it on the lights "
-            "(tree). action delete: look. Answers with a sentence; repeat it."
+            "Make, try or change a look for Twinkly lights in BRUH Twinkly, "
+            "the same as its Create tab, or delete one of the household's own. "
+            "Any effect a person describes is made as layers (below); a "
+            "built-in style is the quick way to a simple one. When a person "
+            "describes an effect, preview it first (it shows on the lights "
+            "within a second, nothing is saved), say what they are seeing, "
+            "adjust on what they say, and save it only when they keep it. "
+            "action preview: layers (and loop), or a style and its settings, "
+            "or look (a saved look's name); hold 10-900 seconds (default "
+            "120), tree. action stop_preview: tree. action save: name "
+            "(required); look to change one of the household's own looks "
+            "instead of making a new one; based_on to start from any look and "
+            "change only what you give; play=true puts it on the lights "
+            "(tree), written into their memory. "
+            "BUILT-IN style: steady, twinkle (bulbs gently dim and return), "
+            "sparkle (a few bulbs flash softly), breathe (the whole tree "
+            "slowly brightens and dims), drift (bulbs move slowly between the "
+            "colors), candle (a warm flicker), snowfall (flakes drift down the "
+            "tree), glow (a slow wave rises); colors: 1-8 hex colors, or "
+            "kelvin for one white (2200 candle, 2700 warm, 4000 neutral, 6500 "
+            "cool); arrange with several colors: mixed, sequence, bands; "
+            "speed 1 (very slow) to 10 (lively), keep it low; strength 0-100, "
+            "density 0-100, accent (the sparkle's color), seed. "
+            "DESCRIBED look (no style): layers, 1-6 objects bottom first, and "
+            "loop (seconds, 4-60, default 20; every motion repeats a whole "
+            "number of times per loop, so it is seamless). Every colour "
+            "layer: type, colors (1-8 hex, required), blend (normal, add, "
+            "screen, multiply, lighten), opacity 0-100, region {axis, from, "
+            "to} in % (from > to wraps). Axes: height (0 bottom, 1 top), "
+            "angle (around the trunk), spiral (height x turns + angle), "
+            "radius, index (along the string), none. Positive cycles move "
+            "up, around, outward. Types: solid; gradient (axis, turns -8-8, "
+            "repeat 1-12, sharpness 0 melts-100 stripes, cycles -30-30); wave "
+            "(bands or a chase: axis, turns, repeat 1-40, width 2-100, "
+            "sharpness, cycles); noise (flowing colour, aurora: scale 1-10, "
+            "flow 0-12, axis + cycles -6-6 drift, contrast, coverage 0-100); "
+            "twinkle (density, cycles 1-30); sparkle (glints, fireflies: "
+            "density, fade 10-100 tenths of a second). Modifiers dim what is "
+            "under them and take no colors: pulse (depth, cycles, axis + "
+            "repeat to roll), flicker (depth, cycles 1-20; a calm candle is "
+            "about cycles 4 in 20 s). At least one layer paints colour. "
+            "Examples: candy-cane spiral [{\"type\":\"gradient\",\"axis\":"
+            "\"spiral\",\"turns\":3,\"repeat\":2,\"sharpness\":85,"
+            "\"colors\":[\"#E5262B\",\"#FFE4CE\"],\"cycles\":1}]; fireflies "
+            "over deep blue [{\"type\":\"solid\",\"colors\":[\"#0B1E4D\"]},"
+            "{\"type\":\"sparkle\",\"colors\":[\"#D8F25C\",\"#FFD27A\"],"
+            "\"density\":25,\"fade\":30,\"blend\":\"add\"}] with loop 30. "
+            "BRUH Twinkly keeps every bulb to at most two brightness turns a "
+            "second, so nothing strobes. A look it cannot make is refused "
+            "with a sentence naming the field: fix that field and try again; "
+            "if it says BRUH Twinkly needs updating, tell the person. "
+            "action delete: look. Answers with a sentence; repeat it."
         ),
         "inputSchema": {"type": "object", "properties": {
-            "action": {"type": "string", "enum": ["save", "delete"]},
+            "action": {"type": "string",
+                       "enum": ["preview", "stop_preview", "save", "delete"]},
             "name": {"type": "string"},
             "look": {"type": "string"},
             "based_on": {"type": "string"},
@@ -8962,6 +9088,10 @@ TOOLS = [
             "accent": {"type": "string"},
             "brightness": {"type": "number"},
             "seed": {"type": "number"},
+            "layers": {"type": "array", "maxItems": TWINKLY_MAX_LAYERS,
+                       "items": {"type": "object"}},
+            "loop": {"type": "number"},
+            "hold": {"type": "number"},
             "blurb": {"type": "string"},
             "play": {"type": "boolean"},
             "tree": {"type": "string"}},
