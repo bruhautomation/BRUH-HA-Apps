@@ -322,18 +322,37 @@ def _folded(name: str, rows: list[dict]) -> list[dict]:
     return out
 
 
+def held_why(row: dict, records: dict | None = None) -> str:
+    """Why a held row was set aside when its record shows no reason: the
+    rule's record, from the scorecard's counts (`by_record`, whose stored
+    sentence is not shown, #1420), else that brAIn judged it not worth
+    raising. Read off the triage block's fields, never its words."""
+    triage = row.get("triage") if isinstance(row.get("triage"), dict) else {}
+    if triage.get("by_record") or row.get("record_hold"):
+        rec = (records or {}).get(str(row.get("source") or "")) or {}
+        wrong, total = int(rec.get("wrong") or 0), int(rec.get("total") or 0)
+        if wrong and total:
+            return (f"You marked {wrong} of this rule's {total} answered "
+                    "reports wrong.")
+        return "You marked this rule's earlier reports wrong."
+    return "brAIn judged this not worth raising."
+
+
 def history(*, findings: list[dict], settled: list[dict], muted: list[dict],
             snoozed_cases: list[dict], todo_done: list[dict],
             tidy_batches: list[dict], hidden_rows: dict | None = None,
             cleared: dict | None = None,
-            now: float | None = None, stand_down=None) -> dict:
+            now: float | None = None, stand_down=None,
+            records: dict | None = None) -> dict:
     """The drawer's four filters, each a list of grouped one-line rows.
 
     Every argument is a list the panel already serves somewhere: the
     findings store's rows (for the held ones), the settled ledger, the
     muted producers, the snoozed cases (`cases.list_cases("snoozed")` over
     every store), the finished chores, the tidy batches still undoable and
-    this module's own hidden cards.
+    this module's own hidden cards. ``records`` is the scorecard by
+    producer (`findings_store.scorecard`), which says why a row held by its
+    rule's record was set aside.
     """
     now = time.time() if now is None else now
     cleared = _read_cleared() if cleared is None else cleared
@@ -433,6 +452,8 @@ def history(*, findings: list[dict], settled: list[dict], muted: list[dict],
         reason = str(((f.get("triage") or {}).get("reason")) or "").strip()
         when = int(((f.get("triage") or {}).get("at")) or f.get("ts") or 0)
         meta = f"Set aside {_day(when)}".strip()
+        # Every held row says why, in one line (#1860).
+        reason = reason or held_why(f, records)
         if reason:
             # A reason stored before the stores clipped on a word boundary
             # was a bare slice ("Every sensor it builds t"). Saying it was
