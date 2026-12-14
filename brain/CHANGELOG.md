@@ -2,6 +2,18 @@
 
 All notable changes to **brAIn**, newest first. This project adheres to [Semantic Versioning](https://semver.org).
 
+## 5.5.88
+
+### Changed
+
+- Home Assistant's restart after an update is asked for once, on Needs you's status line, outside the count of things that need you; Diagnostics shows it once and Settings no longer marks the version in red on every page (1819).
+- A fix brAIn already applied reads "Fixed: …" with Done as its button and Undo beside it, instead of sitting among problems with Respond (1821).
+- A problem card has one expander, named More when its text is cut, 44px tall on a phone (1866).
+
+### Fixed
+
+- While automatic insights are paused for the usage budget, the Cards tab says so, with when they resume and a way to Model & usage; the Model & usage line reads plainly (1820).
+
 ## 5.5.87
 
 ### Fixed
