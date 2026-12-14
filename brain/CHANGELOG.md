@@ -2,6 +2,12 @@
 
 All notable changes to **brAIn**, newest first. This project adheres to [Semantic Versioning](https://semver.org).
 
+## 5.5.79
+
+### Removed
+
+- 5.5.78's change (#895) is taken back out: after this house installed 5.5.78, brAIn restarted repeatedly or did not finish starting, and the release check could not tie that to one change, so the whole release comes out. The habit suggestions beside routines and the offline-device "what uses it" lines go back to how they were in 5.5.77 (1782, 1783).
+
 ## 5.5.78
 
 ### Fixed
