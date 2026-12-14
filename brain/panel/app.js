@@ -10049,6 +10049,9 @@ const FACT_CHIPS = ["", "area", "entity", "house", "rule", "unwatched", "records
 // Every other row is listed as it was written (#1565).
 const FACT_CONFIRMED_LEAD = "Confirmed by the homeowner: ";
 function factShownText(f) {
+  // The server's display words where it has them (`facts_store.shown_text`,
+  // #1870): a few exact shapes of brAIn's own scaffolding said plainly.
+  if (f && f.shown) return String(f.shown);
   const text = String((f && f.text) || "");
   if (f && f.source === "homeowner" && text.startsWith(FACT_CONFIRMED_LEAD)) {
     const rest = text.slice(FACT_CONFIRMED_LEAD.length).trim();
