@@ -2835,10 +2835,10 @@ async function refreshStatus(fresh) {
 // The version under the logo (`#versionChip`): one link to this release's
 // entry in the changelog. GitHub's anchor for "## 2.18.5" is "2185", the
 // heading with its dots dropped; a version that is not a number ("dev")
-// links to the top of the file. A pending restart is said in words beside
-// the number, in the restart signal's own sentence — the status line's
-// `needs_restart` can be outranked by a sign-in problem, so the chip reads
-// `integration` off the poll rather than the status state.
+// links to the top of the file. It says the number and nothing else: a
+// pending restart is Today's status line and one Diagnostics row, and a red
+// "restart needed" beside the number repeated it on every ⚙ screen (#1819).
+// What's new still says which changes wait for the restart.
 const CHANGELOG_URL = "https://github.com/bruhautomation/BRUH-HA-Apps/blob/main/brain/CHANGELOG.md";
 
 function paintVersion() {
@@ -2849,23 +2849,14 @@ function paintVersion() {
   let v = String(s.version || "").trim();
   if (!v) v = text.textContent.trim().replace(/^v/, "").replace(/ ·.*$/, "");
   if (!v || v.includes("{{")) return;
-  const integ = s.integration || {};
-  const pending = integ.restart_pending === true;
-  const restart = pending
-    ? "Restart Home Assistant to finish updating brAIn"
-      + (integ.loaded ? ` (Home Assistant is still running ${integ.loaded})` : "") + "."
-    : "";
-  text.textContent = "v" + v + (pending ? " · restart needed" : "");
+  text.textContent = "v" + v;
   a.href = CHANGELOG_URL + (/^\d+(\.\d+)*$/.test(v) ? "#" + v.replace(/\./g, "") : "");
-  a.classList.toggle("pending", pending);
-  a.title = pending ? restart : `What changed in brAIn ${v}`;
-  a.setAttribute("aria-label", `brAIn ${v}: what's new (the changelog)`
-    + (pending ? `. ${restart}` : ""));
+  a.title = `What changed in brAIn ${v}`;
+  a.setAttribute("aria-label", `brAIn ${v}: what's new (the changelog)`);
   const bar = $("#barVersion");
   if (bar) {
     bar.querySelector(".vertext").textContent = "v" + v;
     bar.href = a.href;
-    bar.classList.toggle("pending", pending);
     bar.title = a.title;
     bar.setAttribute("aria-label", a.getAttribute("aria-label"));
   }
@@ -4255,7 +4246,17 @@ function renderDiagnostics(d) {
     return faultLine(r.title || r.where || "Something", said,
       r.technical ? `<p class="hint">${esc(r.technical)}</p>` : "");
   });
-  const healthOk = !((d.health || {}).state && d.health.state !== "ok");
+  // A pending restart is a fault row of its own ("Home Assistant
+  // integration", `reports.faults`), so the health verdict's copy of it is
+  // left out of the brAIn row: one item, not two (#1819).
+  const h = Object.assign({}, d.health || {});
+  const restartRow = faults.some((r) => r.where === "Home Assistant integration");
+  if (restartRow && (h.problems || []).some((p) => p.id === "restart")) {
+    h.problems = h.problems.filter((p) => p.id !== "restart");
+    if (!h.problems.length) { h.state = "ok"; h.reason = ""; h.fix = ""; }
+    else { h.reason = h.problems[0].what; h.fix = h.problems[0].fix; }
+  }
+  const healthOk = !(h.state && h.state !== "ok");
   // The screen opens with one sentence: does everything work, and when was
   // that looked at. Everything under it is the evidence, in one fold.
   const lead = faults.length || !healthOk
@@ -4272,7 +4273,6 @@ function renderDiagnostics(d) {
     + esc(leadWords + when) + `</p>`;
   // The verdict first, because it is the one line somebody who is not
   // debugging should have to read. Everything below it is the evidence.
-  const h = d.health || {};
   const more = (h.problems || []).slice(1, 5).map(
     (p) => `<li>${esc(p.what)} &mdash; ${esc(p.fix)}</li>`);
   const healthMore = (h.fix ? `<p><b>What to do:</b> ${esc(h.fix)}</p>` : "")
@@ -8745,9 +8745,10 @@ function waitingNote(n) {
 }
 
 // The first thing the queue says: how many of the cards are for the owner
-// now (problems and questions) and that the chores come after them. A
-// pending restart is the one thing here that is not a card, so it is its own
-// row with a press that goes to where Home Assistant restarts.
+// now (problems and questions) and that the chores come after them. It
+// counts the cards below it and nothing else: a pending restart is said once,
+// by the status line above (`renderTodayStatus`), whose ⋯ goes to where Home
+// Assistant restarts (#1819: it was said there, here and on every ⚙ screen).
 function todayLead(groups, chores = 0) {
   const box = el("div", "qlead");
   const counted = GROUP_ORDER.filter((g) => g !== "waiting")
@@ -8765,17 +8766,6 @@ function todayLead(groups, chores = 0) {
     text = needsSummary().words + ".";
   }
   box.appendChild(el("p", "qleadline" + (!counted ? " empty-line tight" : ""), text));
-  const integ = (state.status || {}).integration || {};
-  if (integ.restart_pending === true) {
-    const row = el("div", "qleadrow");
-    row.appendChild(el("span", "qleadtext",
-      "Home Assistant needs a restart to finish updating brAIn."));
-    const go = el("a", "btn small", "Open System settings");
-    go.href = "/config/system";
-    go.target = "_top";
-    row.appendChild(go);
-    box.appendChild(row);
-  }
   return box;
 }
 
@@ -8953,6 +8943,11 @@ function todayStatusItems() {
   const s = state.status || {};
   const items = [["", "Recheck", "Run the house checks now. Nothing changes in the "
     + "house; new problems land in the queue.", () => todayRecheck()]];
+  // The restart the line is saying, one press from where it is said.
+  if ((s.status || {}).state === "needs_restart") {
+    items.unshift(["", "Open System settings", "Where Home Assistant restarts.",
+      () => window.open("/config/system", "_top")]);
+  }
   if (s.brief && s.brief.text) {
     items.push(["", "Read this morning's brief", "What brAIn sent at "
       + fmtClock(s.brief.sent_at), () => {
