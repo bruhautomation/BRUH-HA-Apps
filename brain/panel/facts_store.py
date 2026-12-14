@@ -617,6 +617,74 @@ _NOTED_WRONG_RE = re.compile(
     r"here, because:\s*(.*)$", re.S)
 
 
+# What Knowledge shows for a stored fact (`shown_text`, #1870). The stored
+# text is never changed — it is the fact's key, and memory.md's reader
+# reads it whole — and only these shapes, each one brAIn's own or Home
+# Assistant's own and identified exactly, are said differently on screen;
+# every other sentence is shown as written.
+#
+# 1. The two endings' templates (`server.FINDING_VERBS["wrong"]["noted"]`,
+#    and the hypothesis Wrong / `brain-memory.sh`'s guessed line): the claim
+#    and the household's reason, without the scaffolding round them.
+_TEMPLATE_RE = re.compile(
+    r'^brAIn (?P<how>reported|guessed): "(?P<claim>.+)"\. The homeowner says '
+    r"that is (?:not a problem here|wrong), because:\s*(?P<why>.+)$", re.S)
+# 2. A sentence that carries one of brAIn's own commands in backticks
+#    (`brain undo`, `ha reload`): it is about brAIn's tooling, not the house,
+#    and is left out when the fact has another sentence to show.
+_COMMAND_RE = re.compile(r"`(?:brain|ha)\s+[a-z][\w-]*[^`]*`")
+_SENTENCE_RE = re.compile(r"(?<=[.!?;])\s+")
+# 3. Home Assistant's own configuration files by name, said as what they
+#    hold ("the automations file"). Any other file name is left as written.
+_HA_FILES = {"automations": "the automations file", "scripts": "the scripts file",
+             "scenes": "the scenes file", "configuration": "Home Assistant's configuration",
+             "customize": "the customisation file", "groups": "the groups file",
+             "secrets": "the secrets file"}
+_HA_FILE_RE = re.compile(
+    r"(?:\b(?:the|in|from|to)\s+)?`?(?:/config/)?\b(" + "|".join(_HA_FILES)
+    + r")\.ya?ml\b`?(?:\s+file\b)?", re.I)
+
+
+def shown_text(text) -> str:
+    """A stored fact as Knowledge says it (see the shapes above): one of
+    the endings' templates as the claim and the reason, a sentence holding
+    a backticked brAIn command dropped when another remains, and Home
+    Assistant's own configuration files by what they hold. Anything else
+    is returned exactly as stored."""
+    raw = str(text or "")
+    body = raw.strip()
+    found = _TEMPLATE_RE.match(body)
+    if found:
+        claim = found.group("claim").strip().rstrip(".")
+        why = found.group("why").strip()
+        lead = ("Not a problem in this home" if found.group("how") == "reported"
+                else "Not true here")
+        why = why[:1].upper() + why[1:]
+        return f"{lead}: {claim}. You said: {why}" + (
+            "" if why.endswith((".", "!", "?")) else ".")
+    out = body
+    if _COMMAND_RE.search(out):
+        parts = [p for p in _SENTENCE_RE.split(out) if p.strip()]
+        keep = [p for p in parts if not _COMMAND_RE.search(p)]
+        if keep:
+            out = " ".join(keep).rstrip(";,")
+            if out and out[-1] not in ".!?":
+                out += "."
+    if _HA_FILE_RE.search(out):
+        def said(m: re.Match) -> str:
+            lead = m.group(0)[:len(m.group(0)) - len(m.group(0).lstrip())]
+            pre = re.match(r"(?i)(the|in|from|to)\s+", m.group(0).strip())
+            word = _HA_FILES[m.group(1).lower()]
+            if pre and pre.group(1).lower() != "the":
+                return f"{lead}{pre.group(1)} {word}"
+            return lead + word
+        opens = _HA_FILE_RE.match(out) is not None
+        out = _HA_FILE_RE.sub(said, out)
+        if opens:
+            out = out[:1].upper() + out[1:]
+    return out if out != body else raw
+
+
 def acknowledged_correction(text) -> bool:
     """A filed Wrong whose whole reason was an acknowledgement."""
     found = _NOTED_WRONG_RE.match(str(text or "").strip())
@@ -1626,6 +1694,11 @@ def browse(*, query: str = "", kind: str = "", source: str = "",
     for row in rows[offset:offset + limit]:
         out = dict(row)
         out["kind"] = _kind_of(row)
+        # What Knowledge says for it, where that differs from the stored
+        # text (`shown_text`); `text` stays the key.
+        said = shown_text(row.get("text"))
+        if said != row.get("text"):
+            out["shown"] = said
         if group_of.get(id(row)) == "records":
             out["record"] = True
         subj = str(row.get("subject") or "house")

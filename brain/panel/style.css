@@ -2037,6 +2037,11 @@ body.modal-open {
 .diag .dk.dsub { padding-left: var(--sp-4); }
 .diag .dv { flex: 1 1 auto; min-width: 0; overflow-wrap: anywhere; }
 .diag .dbad { color: var(--critical-ink); }
+/* How right it's been: a row's presses take a line of their own under its
+   record, at the touch floor, never wedged into the sentence (#1868). */
+.diag .dv > .dpresses { display: flex; flex-wrap: wrap; gap: var(--sp-2); margin-top: var(--sp-1); }
+.diag .dv > .dpresses .btn { min-height: 44px; }
+.diag .diagheldnote { margin: 0 0 var(--sp-2); }
 /* What's new (`#whatsNewModal`): one section per release, newest first;
    a release this browser has not read yet carries the word "New" beside
    its number, and a restart still owed sits above them all. */
@@ -2449,9 +2454,7 @@ body.modal-open {
 /* The name in the header (`#brandMark`): the wordmark, or the household's
    name. The version is not here any more; it is a quiet link in ⚙'s
    heading (`#versionChip`), the panel's smallest muted text, because it is
-   a reference and not a status. A pending restart is the one thing it ever
-   says beyond the number, in the warning colour, and the words carry it
-   rather than the colour alone. */
+   a reference and not a status: it says the number and nothing else. */
 .brandlink {
   display: inline-flex; flex-direction: column; align-items: flex-start;
   justify-content: center; gap: 1px; min-width: 44px; min-height: 44px;
@@ -2474,7 +2477,6 @@ body.modal-open {
   font-size: var(--fs-meta); line-height: 14px; font-weight: 500;
   white-space: nowrap; font-variant-numeric: tabular-nums;
 }
-.verlink.pending .vertext { color: var(--serious-ink); font-weight: 600; }
 
 /* Personality on (`applyName`): the household's name stands where the
    wordmark was, at the wordmark's height. */
@@ -6419,9 +6421,7 @@ input[type="range"]:focus-visible { outline: 2px solid var(--accent); outline-of
 /* The step is never clamped: it is what a person agrees to, and at 390 it
    was cut behind More (#1739). Opening Details opens the card: the account
    clamped above is read whole there, so no field is only ever seen cut (#560). */
-.qcard.qexpanded > .card-body,
 .qcard:has(> details.qdetails[open]) > .card-body { -webkit-line-clamp: unset; display: block; }
-.qcard > .qmore { justify-self: start; min-height: 44px; }
 .qplan .findsteps { margin: 0; padding-left: var(--sp-5); font-size: var(--fs-body); line-height: var(--lh-body); }
 .qplan .findrisk, .qcard > .findrisk, .qcard .qundoline {
   margin: 0; font-size: var(--fs-body); line-height: var(--lh-body); color: var(--ink-2);
@@ -6429,6 +6429,12 @@ input[type="range"]:focus-visible { outline: 2px solid var(--accent); outline-of
 p.qplanline { margin: 0; font-size: var(--fs-body); line-height: var(--lh-body); color: var(--ink-2); }
 .qdetails[open] { display: grid; gap: var(--sp-2); }
 .qdetails > summary { min-height: 24px; display: flex; align-items: center; }
+/* The card's one expander is a thumb target on a phone-width screen too,
+   whatever the pointer (#1866). */
+@media (max-width: 639.98px) { .qdetails > summary { min-height: 44px; } }
+/* "More": the body above is cut and this is where it goes on, so it reads
+   as the way on, in the body's size, not as a quiet label. */
+.qdetails > summary.qcontinued { font-size: var(--fs-body); color: var(--accent-ink); }
 .qdline { margin: 0; font-size: var(--fs-body); line-height: var(--lh-body); color: var(--ink-2); }
 .qdlabel { font-size: var(--fs-meta); font-weight: 600; color: var(--ink-3); margin-right: var(--sp-2); }
 .qdid { font-size: var(--fs-meta); color: var(--ink-3); overflow-wrap: anywhere; }
@@ -7803,9 +7809,6 @@ select.choicesrc { display: none; }
 .qlead { margin: 0 0 var(--sp-3); }
 .qleadline { margin: 0; font-size: var(--fs-body); line-height: var(--lh-body);
   font-weight: 600; color: var(--ink); }
-.qleadrow { display: flex; flex-wrap: wrap; align-items: center; gap: var(--sp-2) var(--sp-3);
-  margin-top: var(--sp-2); font-size: var(--fs-body); color: var(--ink); }
-.qleadrow .btn { min-height: 44px; display: inline-flex; align-items: center; text-decoration: none; }
 
 /* Knowledge: the browser, the Teach form and the folded lines are sections,
    so they are a section gap apart rather than each setting its own margin. */

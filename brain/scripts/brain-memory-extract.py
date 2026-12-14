@@ -189,6 +189,8 @@ EXTRACT_PROMPT = (
     '{"fact": "...", "confidence": "high|medium|low", '
     '"subject": "<entity id | area:name | person:me | house>", '
     '"kind": "fact|correction|intent"}\n'
+    "Write each fact as one plain sentence the household would say: "
+    "no file names, no commands, no device parameter numbers.\n"
     "Use kind \"correction\" when the person is telling the assistant it "
     "read the house wrong, and \"intent\" when they stated something they "
     "mean to do. At most 3 lines. If there is nothing durable, output the "
