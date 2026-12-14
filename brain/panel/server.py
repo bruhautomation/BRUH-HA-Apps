@@ -17072,23 +17072,29 @@ def _resident_stand_down(signal: dict, case: dict, run_ids, now: float) -> str:
         return ""
 
 
+# How much of one remembered answer a case quotes (`_cite_corrections`).
+CITE_QUOTE_CHARS = 160
+
+
 def _cite_corrections(case: dict, entities) -> dict:
-    """``case`` with the owner's corrections about its entities, their
-    devices and their rooms quoted at the end of its detail
-    (`corrections.owner_words`, #1665). The words are the household's;
-    never raises."""
+    """``case`` with the owner's corrections about its own entities quoted
+    at the end of its detail (`corrections.owner_words`, #1665). The words
+    are the household's; never raises.
+
+    Only the entities the case names, never the rest of their device or
+    their room (#1834): a phone's report about its notifications quoted two
+    answers about the phone's health sensors, which bore on nothing it said.
+    A quote is the whole remembered sentence or none
+    (`textclip.whole_sentences`, #1852)."""
     try:
-        names = [str(e) for e in entities or () if e]
-        family = []
-        for eid in names:
-            family += [e for e in _device_family(eid)[0] if e not in family]
-        areas = [f"area:{a}" for a in _areas_of(family) if a]
-        said = corrections.owner_words([*family, *areas])
+        names = list(dict.fromkeys(str(e) for e in entities or () if e))
+        said = corrections.owner_words(names)
     except Exception as exc:  # noqa: BLE001 — a citation never costs a case
         log.debug("could not read the corrections for a case: %s", exc)
         return case
     detail = str(case.get("detail") or "")
-    quotes = [textclip.clip(t, 160) for _s, t in said if t not in detail]
+    quotes = [q for q in (textclip.whole_sentences(t, CITE_QUOTE_CHARS)
+                          for _s, t in said if t not in detail) if q]
     if not quotes:
         return case
     return {**case, "detail": (detail.rstrip() + " " if detail else "")

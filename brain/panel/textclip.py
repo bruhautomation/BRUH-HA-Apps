@@ -126,8 +126,36 @@ def shorten(text, limit: int) -> str:
     stop = max(head.rfind(e) for e in _FULL_STOPS)
     whole = s[:stop + 1].rstrip() if stop >= 0 else ""
     listed = _listed(s, stop + 1 if stop >= 0 else 0, limit)
-    best = max(whole, listed, key=len)
+    best = _quote_closed(s, max(whole, listed, key=len))
     return best if best else finished(clip(s, limit))
+
+
+def _quote_closed(s: str, cut: str) -> str:
+    """``cut`` (a prefix of ``s``), or — when it ends inside a quote it
+    opened (more “ than ”) — the whole sentences of ``s`` before that quote
+    began, so the quote and the words that introduced it go together
+    (#1852: 'You told brAIn: “In the 7:30 automation, and 2 others.' was a
+    remembered sentence cut as a list, and read as nothing). "" when no
+    whole sentence comes before it."""
+    if cut.count("“") <= cut.count("”"):
+        return cut
+    head = s[:cut.rfind("“")]
+    stop = max(head.rfind(e) for e in _FULL_STOPS)
+    return head[:stop + 1].rstrip() if stop >= 0 else ""
+
+
+def whole_sentences(text, limit: int) -> str:
+    """``text`` when it fits in ``limit``, else its leading WHOLE sentences
+    that do, else "" — for quoting what somebody said (#1852): a remembered
+    sentence is quoted whole or not at all, never cut to a word and "…"."""
+    s = " ".join(str(text or "").split())
+    if limit <= 0 or not s:
+        return ""
+    if len(s) <= limit:
+        return s
+    head = s[:limit + 1]
+    stop = max(head.rfind(e) for e in _FULL_STOPS)
+    return head[:stop + 1].rstrip() if stop >= 0 else ""
 
 
 _TRAILING_MORE = re.compile(r"(?:\s*\u2026)?\s+and (\d+) more\.?$")
