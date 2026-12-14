@@ -392,7 +392,10 @@ class MorphPanel extends HTMLElement {
       if (this.rail && !this._railF) this._railF = requestAnimationFrame(() => { this._railF = 0; this.rail.paint(); });
       // `max` is how far it can scroll, so the header can tell the bottom's
       // bounce (and the pane growing as the header goes) from a scroll up.
-      if (this._shell) { const sc = ev.currentTarget; this.dispatchEvent(new CustomEvent('morph-scroll', { bubbles: true, composed: true, detail: { y: sc.scrollTop, max: Math.max(0, sc.scrollHeight - sc.clientHeight) } })); }
+      // `hold` while the section rail moves the page (#1847): the header
+      // stays as it is for the whole scrub, or the page under the finger
+      // and the rail itself would slide with it.
+      if (this._shell) { const sc = ev.currentTarget; this.dispatchEvent(new CustomEvent('morph-scroll', { bubbles: true, composed: true, detail: { y: sc.scrollTop, max: Math.max(0, sc.scrollHeight - sc.clientHeight), hold: !!(this.rail && this.rail.steering()) } })); }
     }, { passive: true });
     this.ro = new ResizeObserver((ents) => { const r = ents[0] && ents[0].contentRect; if (r) this._boardW = r.width; cancelAnimationFrame(this._ro); this._ro = requestAnimationFrame(() => this.engine.layout(false, true)); });
     this.ro.observe(this.$('[data-board]'));
