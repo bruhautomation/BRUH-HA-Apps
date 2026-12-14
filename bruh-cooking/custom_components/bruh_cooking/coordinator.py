@@ -194,6 +194,22 @@ def _ago(seconds: float) -> str:
     return f"{hours // 24} days"
 
 
+def _clock(moment: datetime, now: datetime) -> str:
+    """When, for a sentence read now: "at 17:37", "yesterday at 17:37", "on 12 Dec at 17:37".
+
+    The house's zone, and the day said whenever it is not today, so the time
+    cannot point at the wrong day. Only for text worked out as it is read
+    (`offline_report(live=True)`); a state attribute keeps a timestamp instead.
+    """
+    local, today = dt_util.as_local(moment), dt_util.as_local(now).date()
+    clock = f"at {local:%H:%M}"
+    if local.date() == today:
+        return clock
+    if (today - local.date()).days == 1:
+        return f"yesterday {clock}"
+    return f"on {local.day} {local:%b} {clock}"
+
+
 def listed(names: list[str]) -> str:
     """Names in a sentence: "A", "A and B", "A, B and C"."""
     if len(names) < 2:
@@ -524,10 +540,12 @@ class BrevilleCoordinator(DataUpdateCoordinator[dict[str, Appliance]]):
         reports itself offline. `since` is `out_of_contact_since` (the last
         contact, which a restart of Home Assistant keeps, or for an appliance
         not heard from in this run, when this run began watching), as a
-        timestamp in the house's zone: the text names no clock time, which
-        would be frozen in one zone and one day. `live` text (an answer read
-        now) also says how long, worked out as it is read; a state attribute
-        is written once and read later, so its text carries no duration.
+        timestamp in the house's zone. `live` text (an answer read now) also
+        says how long and which clock that is from (last seen at, or since
+        BRUH Cooking started, with the day when it is not today), worked out
+        as it is read; a state attribute is written once and read later, so
+        its text carries no duration and no time, which would be frozen in one
+        zone and one day.
         `to_try` is its own field, so an entity shows it on its own line.
         """
         since = self.out_of_contact_since(appliance)
@@ -549,15 +567,17 @@ class BrevilleCoordinator(DataUpdateCoordinator[dict[str, Appliance]]):
             why = "Breville's cloud is reachable and the sign-in works, so it is the appliance that is not connected"
             fix = f"Check that the appliance is plugged in and on Wi-Fi, and that the {self.brand} app shows it online."
         if live:
-            seconds = max(0.0, (dt_util.utcnow() - since).total_seconds())
+            # Read now, so a clock time in the house's zone is right as it is
+            # read. Which clock it is, said plainly: the last time it was seen,
+            # or, with no contact on record, when BRUH Cooking started watching.
+            now = dt_util.utcnow()
+            seconds = max(0.0, (now - since).total_seconds())
             if appliance.last_contact is not None:
-                lead += f" and has not been heard from for {_ago(seconds)}"
+                lead += f" and has not been heard from for {_ago(seconds)}: it was last seen {_clock(since, now)}"
             else:
-                # No contact on record: all that is known is how long it has
-                # been watched without an answer, so at least that long.
-                lead += " and has not been heard from at all yet"
+                lead += f" and has not been seen since BRUH Cooking started {_clock(since, now)}"
                 if seconds >= 60:
-                    lead += f", for at least {_ago(seconds)}"
+                    lead += f", {_ago(seconds)} ago"
         text = f"{lead}. {why}."
         cook = appliance.last_cook
         if cook is not None and not cook.get("ended_at"):
