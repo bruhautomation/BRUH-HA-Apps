@@ -141,15 +141,25 @@ export async function fetchPhenologyCalendar() {
 
 // ── Harvests ──
 
-/** The most recent pick, or null when nothing has been picked. */
-export async function fetchLastHarvest(): Promise<Harvest | null> {
+/**
+ * Every pick from the last day anything was picked, newest first: the newest
+ * pick, then everything logged in the two days before it (more than any
+ * garden day, whatever its time zone), which `lastPickDay` narrows to that
+ * day on the garden's clock. Empty when nothing has been picked.
+ */
+export async function fetchLastPickDay(): Promise<Harvest[]> {
   const supabase = await createClient();
+  const newest = rows<Harvest>(
+    await supabase.from('harvests').select('*').order('harvested_at', { ascending: false }).limit(1)
+  )[0];
+  const t = newest ? Date.parse(newest.harvested_at) : NaN;
+  if (!newest || !Number.isFinite(t)) return newest ? [newest] : [];
   const res = await supabase
     .from('harvests')
     .select('*')
-    .order('harvested_at', { ascending: false })
-    .limit(1);
-  return rows<Harvest>(res)[0] ?? null;
+    .gte('harvested_at', new Date(t - 2 * 86400000).toISOString())
+    .order('harvested_at', { ascending: false });
+  return rows<Harvest>(res);
 }
 
 // ── Inventory ──

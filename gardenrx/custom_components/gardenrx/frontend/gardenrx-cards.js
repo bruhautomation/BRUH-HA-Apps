@@ -105,8 +105,9 @@ const css = (morph) => `
   .list { display: grid; gap: 8px; }
   .row { display: flex; align-items: center; gap: 10px; justify-content: space-between; min-height: 32px; }
   .row .grow { flex: 1; min-width: 0; }
-  .name { font-weight: 600; font-size: 14px; overflow-wrap: anywhere; }
-  .amt { white-space: nowrap; flex-shrink: 0; }
+  /* A name wraps between words; only a single word too long for the whole
+     line is broken inside it. */
+  .name { font-weight: 600; font-size: 14px; overflow-wrap: break-word; }
   .bar { height: 6px; border-radius: 8px; background: var(--g-sunk); overflow: hidden; margin-top: 4px; }
   .bar > i { display: block; height: 100%; background: var(--g-accent); border-radius: 8px; }
   .bar.low > i { background: var(--g-bad); }
@@ -446,8 +447,10 @@ class GardenInventoryCard extends GardenCard {
       <span class="muted">running low (${lowPct}% or less)${all.length ? ` of ${all.length} in stock` : ''}</span></div>`;
     const rows = items.map((i) => {
       const cls = i.low ? 'low' : '';
-      return `<div><div class="row"><span class="name grow">${esc(i.product)}</span>
-          <span class="muted amt">${esc(i.amount || `${num(i.quantity)} ${i.unit}`)}${i.pct != null ? ` · ${i.pct}%` : ''}</span></div>
+      // The name has the row to itself and the amount goes beneath it, so a
+      // long amount never squeezes the name into a sliver at phone width.
+      return `<div><div class="name">${esc(i.product)}</div>
+          <div class="muted">${esc(i.amount || `${num(i.quantity)} ${i.unit}`)}${i.pct != null ? ` · ${i.pct}%` : ''}</div>
         ${i.pct != null ? `<div class="bar ${cls}"><i style="width:${Math.max(2, i.pct)}%"></i></div>` : ''}</div>`;
     }).join('');
     const list = items.length
