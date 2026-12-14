@@ -2,6 +2,12 @@
 
 All notable changes to **brAIn**, newest first. This project adheres to [Semantic Versioning](https://semver.org).
 
+## 5.5.103
+
+### Fixed
+
+- brAIn now reads each sensor in its own unit. A Fahrenheit freezer probe is no longer read as Celsius, a difference from usual is converted as a difference, and brAIn quotes the sensor's unit or your house's unit correctly (#1901).
+
 ## 5.5.102
 
 ### Fixed
