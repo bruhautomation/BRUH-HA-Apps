@@ -22,7 +22,7 @@ import finding_words
 import house_words
 import step_edit
 
-from ._util import (DAY, House, age_days, domain_of, entity_list,
+from ._util import (_DOMAIN_NOUN, DAY, House, age_days, domain_of, entity_list,
                     evidence_for, join_names, listify, merged_names,
                     target_offline_error,
                     parse_ts, spell_integration, state_words, walk,
@@ -1122,18 +1122,207 @@ def _registry_maps(house: House) -> dict:
     return maps
 
 
-def _not_its_devices(house: House, node) -> list[str]:
-    """The targets of a step calling an integration's own action that are
-    not that integration's devices ("refresh value" of Z-Wave sent to a
-    button another hub provides): read off the registries
-    (`step_edit.strangers`, the one rule a drafted automation is held to
-    as well). [] otherwise."""
-    return list(step_edit.strangers(node, _registry_maps(house))
-                .get("entities") or [])
+def _error_targets(house: House, node, error: str) -> dict:
+    """The targets a failed step's error names that the registries say the
+    step's integration cannot act on (#1832): ``{"service", "integration",
+    "foreign", "gone", "devices", "targets", "all"}``, or {}.
+
+    Read from structure: the step's own targets against the entity and
+    device registries (`step_edit.strangers`, one rule for the trace and a
+    drafted automation), and the entity ids Core wrote into the error,
+    each looked up — ``foreign`` is one the registry files under another
+    integration, ``gone`` one Home Assistant has no record of (no state and
+    no registry row) or, for an integration's own action, one that has a
+    state and no registry row (no integration owns it). The error's words
+    are never read for what they say, only for the ids in them."""
+    if not isinstance(node, dict):
+        return {}
+    service = str(node.get("action") or node.get("service") or "").strip().lower()
+    integration = service.partition(".")[0]
+    if "." not in service or "{" in service \
+            or integration in step_edit.ANY_ENTITY_DOMAINS:
+        return {}
+    maps = _registry_maps(house)
+    found = step_edit.strangers(node, maps)
+    foreign = list(found.get("entities") or [])
+    devices = list(found.get("devices") or [])
+    ids, _templates = _target_ids(node)
+    services = set(house.snap.get("services") or ())
+    named = [f"{m.group(1)}.{m.group(2)}" for m in _ERROR_ID_RE.finditer(
+        house_words.without_links(str(error or "")))]
+    owners = set((maps.get("platform") or {}).values()) | {
+        d for doms in (maps.get("device_integrations") or {}).values()
+        for d in doms} | step_edit.HUB_DOMAINS
+    gone: list[str] = []
+    for eid in dict.fromkeys(named):
+        if eid in services or eid in foreign or eid in gone:
+            continue
+        if eid not in ids and domain_of(eid) not in house.known_domains:
+            continue
+        if eid in house.registry:
+            # Filed under another integration: the trace's own test, asked
+            # of an entity the step reached through a device or an area.
+            if step_edit.strangers({"action": service,
+                                    "target": {"entity_id": eid}}, maps):
+                foreign.append(eid)
+            continue
+        if eid not in house.states:
+            gone.append(eid)
+        elif integration in owners and domain_of(eid) != integration:
+            # A state and no registry row: no integration's config entry
+            # holds it, so the integration's own action cannot reach it.
+            gone.append(eid)
+    if not foreign and not gone and not devices:
+        return {}
+    bad = set(foreign) | set(gone)
+    return {"service": service, "integration": integration,
+            "foreign": foreign, "gone": gone, "devices": devices,
+            "targets": ids,
+            "all": (bool(ids) and set(ids) <= bad
+                    and len(devices) == len(_ids_of(node, "device_id")))}
+
+
+def _ids_of(node: dict, key: str) -> list[str]:
+    out: list[str] = []
+    for holder in (node.get("target"), node.get("data"), node):
+        if isinstance(holder, dict):
+            out += [str(x) for x in listify(holder.get(key))
+                    if isinstance(x, str)]
+    return list(dict.fromkeys(out))
+
+
+def _stand_in(house: House, eid: str, integration: str,
+              own_domain: bool) -> tuple[str, str]:
+    """(the one entity a failed step could call instead of ``eid``, why),
+    or ("", "") (#1832). The same domain as ``eid``, one the action can
+    reach (the action's integration's own, or any for an action of the
+    entity's own domain), and in this order: the only such entity on
+    ``eid``'s device, the only one in its room, or — for an entity Home
+    Assistant no longer has — the one `dashboards.replacement` reads off
+    structure. Never a guess between two."""
+    from .dashboards import replacement  # noqa: PLC0415 — sibling check
+
+    domain = domain_of(eid)
+
+    def reachable(cand: str) -> bool:
+        if cand == eid or domain_of(cand) != domain:
+            return False
+        if cand not in house.states:
+            return False
+        reg = house.registry.get(cand) or {}
+        if reg.get("disabled_by"):
+            return False
+        return own_domain or str(reg.get("platform") or "") == integration
+
+    pool = [e for e in house.registry if reachable(e)]
+    noun = _DOMAIN_NOUN.get(domain, domain.replace("_", " "))
+    hub = "" if own_domain else spell_integration(integration) + " "
+    device = house.device_of(eid)
+    if device:
+        mine = [e for e in pool
+                if (house.registry.get(e) or {}).get("device_id")
+                == device.get("id")]
+        if len(mine) == 1:
+            return mine[0], (f"the only {hub}{noun} on "
+                             f"{house.device_name(device)}")
+    area = house.area_id_of(eid)
+    if area:
+        here = [e for e in pool if house.area_id_of(e) == area]
+        if len(here) == 1:
+            return here[0], (f"the only {hub}{noun} in the "
+                             f"{house.areas.get(area) or area}")
+    if eid not in house.states and eid not in house.registry:
+        cand, why = replacement(house, eid)
+        if cand and reachable(cand):
+            return cand, why
+    return "", ""
+
+
+def _error_target_change(house: House, item: dict, path: str,
+                         node: dict, found: dict) -> dict:
+    """The change a step whose targets its action cannot reach offers
+    (#1832): take them out of the step (`drop`, the step goes when none is
+    left), or switch the step off when they are reached through a device
+    or nothing else would be left (`disable`); and, beside it, the one
+    entity that could stand in for each, with what it was chosen by."""
+    ident = str(item.get("key") or "").partition(".")[2]
+    service, integration = found["service"], found["integration"]
+    hub = spell_integration(integration)
+    own_domain = all(domain_of(e) == integration
+                     for e in found["foreign"] + found["gone"])
+    bad = found["foreign"] + found["gone"]
+    in_step = [e for e in bad if e in found["targets"]]
+    cfg = _config_for(house, item) or {}
+    doing = _doing(house, node) or "do its job"
+    names = join_names([house.label(e) for e in bad]
+                       + [house.device_name(house.devices[d])
+                          for d in found["devices"] if d in house.devices],
+                       limit=3)
+    why = []
+    for e in found["foreign"]:
+        plat = _platform(house, e)
+        why.append(f"{house.label(e)} is "
+                   + (f"connected through {spell_integration(plat)}, not "
+                      f"{hub}" if plat else f"not a {hub} device"))
+    for e in found["gone"]:
+        why.append(f"Home Assistant no longer has {house.label(e)}"
+                   if e not in house.states else
+                   f"{house.label(e)} belongs to no integration in Home "
+                   f"Assistant's registry, {hub} included")
+    for d in found["devices"]:
+        if d in house.devices:
+            why.append(f"{house.device_name(house.devices[d])} is not a "
+                       f"{hub} device")
+    base = {"id": ident, "path": path, "service": service,
+            "targets": found["targets"]}
+    nested = path.count("/") > 1
+    if (in_step and len(in_step) == len(bad) and not found["devices"]
+            and (not found["all"] or (not nested
+                                      and step_edit.top_level_steps(cfg) > 1))):
+        short = house.label(in_step[0]) if len(in_step) == 1 else ""
+        edit = {**base, "do": "drop", "drop": in_step}
+        if found["gone"]:
+            edit["gone"] = [e for e in found["gone"] if e in in_step]
+        label = (f"Take out {short}" if short and len(short) <= 24
+                 else "Fix the step")
+        edit_said = (f"Take {names} out of the step that would {doing}"
+                     + (": nothing else is left in it, so the step goes and "
+                        "the rest of the automation runs as before."
+                        if found["all"] else
+                        "; the step still does the rest."))
+    else:
+        edit = {**base, "do": "disable"}
+        if found["gone"]:
+            edit["gone"] = list(found["gone"])
+        label = "Switch the step off"
+        edit_said = (f"Switch off the step that would {doing}. It stays in "
+                     "the automation, switched off, so you can still see "
+                     "what it was for.")
+    stand_ins = []
+    evidence = []
+    for e in bad:
+        cand, chosen = _stand_in(house, e, integration, own_domain)
+        if cand:
+            stand_ins.append(f"{house.label(cand)} for {house.label(e)} "
+                             f"({chosen})")
+            evidence += evidence_for([cand], f"could stand in for "
+                                     f"{house.label(e)}: {chosen}")
+    said = "; ".join(why)
+    said = (said[:1].upper() + said[1:] + ", so that step fails every "
+            "time. " + edit_said)
+    if stand_ins:
+        said += (" Or point the step at " + join_names(stand_ins, limit=3)
+                 + " instead.")
+    else:
+        said += (" brAIn found nothing of the same kind "
+                 + (f"on {hub} " if not own_domain else "")
+                 + "next to it to point the step at instead.")
+    return {"edit": edit, "who": names, "label": label, "said": said,
+            "evidence": evidence}
 
 
 def _step_change(house: House, item: dict, path: str, stopped: dict,
-                 later: list) -> dict:
+                 later: list, error: str = "") -> dict:
     """The one change a failed step's card can offer as an edit, or {}:
     ``{"edit", "said", "label", "who"}``. Only for an automation in
     automations.yaml (the writer edits that file), and only a change the
@@ -1165,24 +1354,12 @@ def _step_change(house: House, item: dict, path: str, stopped: dict,
                          "never runs"
                          + (f", or change it to call {words['replacement']}."
                             if words["replacement"] else "."))}
-    strangers = _not_its_devices(house, node)
-    if strangers:
-        names = join_names([house.label(e) for e in strangers], limit=3)
-        hub = spell_integration(service.partition(".")[0])
-        ids = _target_ids(node)[0]
-        kept = [house.label(e) for e in ids if e not in strangers]
-        edit = {"id": ident, "path": path, "do": "drop", "drop": strangers,
-                "service": service, "targets": ids}
-        short = house.label(strangers[0]) if len(strangers) == 1 else ""
-        return {"edit": edit, "who": names,
-                "label": (f"Take out {short}" if short and len(short) <= 24
-                          else "Fix the step"),
-                "said": (f"Take {names} out of that step: "
-                         + (f"it is not a {hub} device" if len(strangers) == 1
-                            else f"they are not {hub} devices")
-                         + ", so the step fails every time."
-                         + (f" {join_names(kept, limit=3)} still "
-                            "gets it." if kept else ""))}
+    # A target its action cannot reach — another integration's, or one Home
+    # Assistant has no record of — named off the registries and the ids in
+    # the error, with what could stand in for it (#1832).
+    found = _error_targets(house, node, error)
+    if found:
+        return _error_target_change(house, item, path, node, found)
     if stopped and later:
         edit = {"id": ident, "path": path, "do": "carry_on",
                 "service": service, "targets": _target_ids(node)[0]}
@@ -1394,8 +1571,8 @@ def _failed_row(house: House, item: dict, rows: list[dict], last: dict,
     meaning = house_words.known_log_meaning(error)
     later = _steps_after(_config_for(house, item), path)
     blip = failed == 1 and len(rows) > 1
-    change = {} if blip or player else _step_change(house, item, path,
-                                                    stopped, later)
+    change = {} if blip or player else _step_change(
+        house, item, path, stopped, later, str(last.get("error") or ""))
     tally = (f" {failed} of its last {len(rows)} runs ended in an error."
              if len(rows) > 1 else
              " It is the only run Home Assistant still keeps.")
@@ -1457,6 +1634,14 @@ def _failed_row(house: House, item: dict, rows: list[dict], last: dict,
         row["technical"] = [f"Home Assistant said: {error[:180]}"]
     if ids:
         row["evidence"] = evidence_for(ids, "named in the error")
+    if change.get("evidence"):
+        row["evidence"] = row.get("evidence", []) + change["evidence"]
+    if len(rows) > 1 and failed == len(rows) and not down:
+        # Every run Home Assistant keeps failed: the automation's own trace
+        # is the measurement, so a rule's record of Wrongs about OTHER
+        # reports does not hold this one back (`triage._record_held`).
+        row["_evidence"] = (f"its own runs back it: all {failed} of its "
+                            "last runs failed")
     return row
 
 

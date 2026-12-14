@@ -59,6 +59,8 @@ A leaf: the standard library only.
 """
 from __future__ import annotations
 
+import re
+
 # A record worth reading: at least this many Wrongs, and Wrong at least
 # this share of the answers. The LATEST answer has to be a Wrong too — a
 # rule somebody last agreed with has changed or been fixed since, the
@@ -179,6 +181,46 @@ def unconfirmed_reason(row: dict) -> str:
             "worse. This one had neither, so brAIn set it aside. Restore in "
             "History puts it back; Let it report in Settings › Diagnostics "
             "lifts the hold.")
+
+
+# A figure in an evidence row's value: "7.9", "-2", "14", "3,600".
+_FIGURE_RE = re.compile(r"(?<![\w.])-?\d+(?:[.,]\d+)?")
+_ENTITY_RE = re.compile(r"^[a-z_][a-z0-9_]*\.[a-z0-9_]+$")
+# How many figures about its own entity make a row measurement-backed: a
+# reading and what it is compared with (its usual, a mean, a limit), or
+# two readings over time. One figure is a reading, not a history.
+OWN_FIGURES_MIN = 2
+
+
+def own_figures(row, own=None) -> str:
+    """Why a row is backed by a measurement of its own entity, or "" (#1836).
+
+    Read from the row's typed `evidence` (``[{entity, value, when}]``), never
+    its prose: the rows that name the row's own entity (``own``, else its
+    `entity_id` and the entity ids in its `items`, else the one entity its
+    evidence names) and carry at least `OWN_FIGURES_MIN` figures between
+    them — history, statistics or a baseline beside the reading. Numbers in
+    `when` are dates and are not counted. Such a row is not held on a
+    rule's record of Wrongs, which was given about other reports."""
+    if not isinstance(row, dict):
+        return ""
+    evidence = [ev for ev in row.get("evidence") or ()
+                if isinstance(ev, dict)
+                and _ENTITY_RE.match(str(ev.get("entity") or ""))]
+    if own is None:
+        own = {str(row.get("entity_id") or "")} | {
+            str(x) for x in row.get("items") or () if isinstance(x, str)}
+        own = {e for e in own if _ENTITY_RE.match(e)}
+        if not own:
+            named = {str(ev["entity"]) for ev in evidence}
+            own = named if len(named) == 1 else set()
+    own = {str(e) for e in own or () if e}
+    figures = sum(len(_FIGURE_RE.findall(str(ev.get("value") or "")))
+                  for ev in evidence if str(ev.get("entity")) in own)
+    if figures < OWN_FIGURES_MIN:
+        return ""
+    return ("its own readings back it: the report cites the history of the "
+            "thing it is about")
 
 
 def held_rules(scorecard) -> dict[str, dict]:

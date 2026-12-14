@@ -82,6 +82,13 @@ def clean(value) -> dict:
         if not drop:
             return {}
         out["drop"] = drop
+    if do in ("drop", "disable"):
+        # Targets the registry had no row for when the check wrote the edit
+        # (#1832): re-read at plan time by `still_foreign`.
+        gone = [str(e) for e in value.get("gone") or []
+                if isinstance(e, str) and _ENTITY_RE.match(e)][:MAX_DROP]
+        if gone:
+            out["gone"] = gone
     return out
 
 
@@ -394,11 +401,22 @@ def still_foreign(edit: dict, config: dict, maps) -> bool:
     if parent is None:
         return False
     found = strangers(parent[i], maps)
-    if not found:
+    # A target the check found with no registry row (#1832) is still one
+    # while the registry has none for it now; one that came back is not.
+    registered = set(maps.get("names") or ())
+    gone = {e for e in edit.get("gone") or () if e not in registered}
+    foreign = set(found.get("entities") or ()) | gone
+    if not foreign and not found:
         return False
     if edit["do"] == "drop":
-        return set(edit["drop"]) <= set(found["entities"])
-    return bool(found["all"])
+        return set(edit["drop"]) <= foreign
+    if found.get("all"):
+        return True
+    targets = _targets(parent[i]) if isinstance(parent[i], dict) else set()
+    return bool(gone) and bool(targets) and targets <= foreign and not any(
+        _ids(holder.get("device_id")) for holder in (
+            parent[i].get("target"), parent[i].get("data"), parent[i])
+        if isinstance(holder, dict))
 
 
 def plan(edit: dict, config: dict, said: str, services=None,

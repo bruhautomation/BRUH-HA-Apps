@@ -171,6 +171,10 @@ def _record_held(row, held):
     # (`checks._own_evidence`), and the look still sees the row.
     if filed.get("_evidence") or filed.get("_floor"):
         return filed
+    # A row whose typed evidence cites its own entity's history, statistics
+    # or baseline (#1836): measured, whatever the rule's other reports were.
+    if rule_record.own_figures(filed):
+        return filed
     return {**filed, "record_hold": rule_record.held_reason(record)}
 
 

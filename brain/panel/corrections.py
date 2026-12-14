@@ -1308,7 +1308,8 @@ def quoted_from(quote: str, note: str) -> bool:
 
 def plan(reply: dict | None, finding: dict, *, today: dt.date | None = None,
          area_id: str = "", device_class: str = "", protected=(),
-         southern: bool = False, note: str = "") -> dict:
+         southern: bool = False, note: str = "",
+         subject: str = "") -> dict:
     """What a reply may do to this finding's rule. Never raises.
 
     ``{"scope", "resume", "expires", "until", "reason", "check",
@@ -1316,6 +1317,12 @@ def plan(reply: dict | None, finding: dict, *, today: dt.date | None = None,
     scope only a Yes may write, and `clamped` names why a wider scope was
     brought back to the press's own (a safety device, a non-check row, a
     room nobody knows).
+
+    ``subject`` is the entity the answer is about when the row carries no
+    `entity_id` of its own (a Resident case's `case_subject`), and
+    ``area_id`` the room the row is about, read from its entity or its one
+    `area:` item (#1833): a placement is kept on what the FINDING names,
+    never on a room or sensor read out of the words.
     """
     today = today or dt.date.today()
     reply = reply if isinstance(reply, dict) else {}
@@ -1348,7 +1355,10 @@ def plan(reply: dict | None, finding: dict, *, today: dt.date | None = None,
     reason = " ".join(str(reply.get("reason") or "").split())[:MAX_REASON]
     placement = str(reply.get("placement") or "")
     quote = " ".join(str(reply.get("placement_quote") or "").split())
-    if (placement not in PLACEMENTS or not entity_id
+    placed_on = entity_id or str(subject or "")
+    target = (area_id or placed_on) if placement == "unheated_room" \
+        else placed_on
+    if (placement not in PLACEMENTS or not target
             or not quoted_from(quote, note)):
         # A placement stands only on the household's own words, found in
         # what they wrote (#1476): the model may not infer one.
@@ -1366,6 +1376,7 @@ def plan(reply: dict | None, finding: dict, *, today: dt.date | None = None,
         "state_quote": state_quote,
         "placement": placement,
         "placement_quote": quote,
+        "placement_entity": placed_on if placement else "",
         "scope": scope,
         "resume": resume.isoformat() if resume else "",
         "expires": expires_for(resume),
