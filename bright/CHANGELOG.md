@@ -5,6 +5,21 @@ All notable changes to the **BRight** add-on are documented here.
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and this
 project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## 0.24.10
+
+### Changed
+
+- BRight opens on Party instead of Lab; Lab, with its probe and latency tools, is the last tab, and a link to a tab by name still opens it (1869).
+- On a phone the tab row shows the first three tabs and a More button that opens the rest, instead of a strip that scrolled sideways and cut labels in half (1809).
+- Each Party set row is one line, and the show choice appears only for a song with more than one show (1810).
+
+### Fixed
+
+- A short cut in the drops folder that matches a full song by name, length and tempo is listed as a clip of that song, so Library, Shows and Party no longer count it as a second song (1806).
+- The speaker picker names a speaker the way the house does, by its own name, its Music Assistant entity or its room, instead of a model and serial number (1807).
+- An empty Effects preview says what to press, or that the Light Map is empty with a link to it; the time slider says what it is with a readout; Run it on the lights stands apart from the preview buttons (1808).
+- Every light on the Light Map's list shows its role and a zone picker, and the help explains the map marks (1811).
+
 ## 0.24.9
 
 ### Changed
