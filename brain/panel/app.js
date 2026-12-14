@@ -7555,8 +7555,10 @@ function makeCase(row) {
   // A fix brAIn already applied is headed by what changed, not by the
   // problem it ended, and its row is Done and Undo with Ask behind the ⋯:
   // read as a problem with Respond beside Undo, it looked like one still
-  // open (#1821).
-  const applied = row.kind === "change" || row.finding_status === "fixed";
+  // open (#1821). Applied is the server's own reading (`answers.situation`
+  // says "change" only for a fix it made): an informational note is filed
+  // as `kind: change` too, and is "acknowledge", never "Fixed".
+  const applied = row.situation === "change";
   const title = applied && !/^fixed\b/i.test(said.title || "")
     ? `Fixed: ${said.title}` : said.title;
   const card = qCard({
@@ -7628,6 +7630,11 @@ function makeCase(row) {
   if (menu) { btns.push(menu); actions.appendChild(menu); }
   card.appendChild(actions);
   if (!gap && !applied) addRespond(card, row.id, row.thread, btns);
+  else if (applied) {
+    // No Respond on an applied fix, but what was already said stays read.
+    const said = respondThread(row.thread);
+    if (said) card.appendChild(said);
+  }
   return card;
 }
 
