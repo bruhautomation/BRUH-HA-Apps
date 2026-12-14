@@ -2,6 +2,18 @@
 
 All notable changes to **brAIn**, newest first. This project adheres to [Semantic Versioning](https://semver.org).
 
+## 5.5.98
+
+### Added
+
+- When alerts stop reaching the phone (three failed sends in a row, counted across restarts), brAIn says so where you will see it without the phone: a finding that is never pushed, one Home Assistant notification and a banner on Today, each naming the phone and what did not arrive; the next send that works clears all three (1837).
+- Each card on Today names the part of the house it is about (Safety, Doors and locks, Climate, Water, Energy, Devices, Network, Automations and so on) instead of nothing (1856).
+
+### Fixed
+
+- When the usage budget is spent only by brAIn's own estimate, closer looks at a tripped detector, a fridge or freezer, a door or lock, water and heating still run first; when the account's own figure or the usage limit says spent, nothing runs. One daily notice names every look that waits and says whether the safety looks ran (1835).
+- An automation fix's replay counts the runs you turned back, and a fix that would still run just before every one of at least two put-backs, and more often than now, is not offered (1862).
+
 ## 5.5.97
 
 ### Added
