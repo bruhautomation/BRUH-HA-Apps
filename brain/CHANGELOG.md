@@ -2,6 +2,12 @@
 
 All notable changes to **brAIn**, newest first. This project adheres to [Semantic Versioning](https://semver.org).
 
+## 5.5.102
+
+### Fixed
+
+- When brAIn's Claude sign-in has run out and cannot be renewed for BRUH Browser, the message now says why (Anthropic is limiting renewals, or the sign-in has ended) and what to do. The reason is also written to brAIn's log.
+
 ## 5.5.101
 
 ### Removed
