@@ -3284,15 +3284,23 @@ def quotes_other_counts(sentence, detail) -> bool:
 REMINDER_MISREAD_X = 2
 _UNIT = (r"(miles?|mi|km|kilomet(?:er|re)s?|days?|weeks?|months?|hours?|"
          r"hrs?)")
-_NUMBER = r"(\d[\d,]*(?:\.\d+)?)"
-_HEDGE = r"(?:(?:about|around|roughly|nearly|almost|over|some|more than)\s+)?"
+# A figure, with a "k" for thousands ("19.8k miles", #1858).
+_NUMBER = r"(\d[\d,]*(?:\.\d+)?(?:k(?=[\s-]))?)"
+# A hedge before the figure, in words or a tilde ("~19,766 miles", "overdue
+# by approximately 19,766 miles", #1858): read past, so a hedged figure is
+# judged like a plain one and the question's wording drops it with the
+# figure.
+_HEDGE = (r"(?:\b(?:about|around|roughly|nearly|almost|over|some|more than|"
+          r"approximately|approx\.?|an estimated|close to|just over|"
+          r"well over)\s+|~\s*)?")
 _LATE_WORD = r"(?:overdue|past due|late|past (?:its|the|their) (?:due )?(?:date|time))"
 _OVERDUE_RES = (
     # "19,766 miles overdue", "19,766 miles past its date"
-    re.compile(_NUMBER + r"\s*" + _UNIT + r"\s+" + _LATE_WORD + r"\b", re.I),
-    # "overdue by 19,766 miles"
-    re.compile(r"\b(?:overdue|past due)\s+by\s+" + _NUMBER + r"\s*" + _UNIT
+    re.compile(_HEDGE + _NUMBER + r"\s*" + _UNIT + r"\s+" + _LATE_WORD
                + r"\b", re.I),
+    # "overdue by 19,766 miles"
+    re.compile(r"\b(?:overdue|past due)\s+by\s+" + _HEDGE + _NUMBER
+               + r"\s*" + _UNIT + r"\b", re.I),
     # "due 12,000 miles ago"
     re.compile(r"\bdue\s+" + _NUMBER + r"\s*" + _UNIT + r"\s+ago\b", re.I),
     # A counter of what is left that has run past zero: "-12,000 miles",
@@ -3348,7 +3356,10 @@ REMINDER_FIX = ("If the reminder's interval or its last-done date is wrong, "
 
 
 def _figure(text: str) -> float:
-    return float(text.replace(",", ""))
+    text = text.replace(",", "")
+    if text[-1:] in "kK":
+        return float(text[:-1]) * 1000
+    return float(text)
 
 
 def _overdue(words: str):
@@ -3653,8 +3664,18 @@ def odometer_counter(row: dict) -> bool:
     # with no interval beside it was neither asked nor dropped, and was
     # filed as a service overdue by a figure no reminder could reach.
     late = _overdue(words)
-    return bool(late and _UNIT_KEY.get(late.group(2).lower(), "")
-                in _DISTANCE_UNITS)
+    unit = _UNIT_KEY.get(late.group(2).lower(), "") if late else ""
+    if unit not in _DISTANCE_UNITS:
+        return False
+    # A figure measured against an interval (stated in its own unit, or the
+    # sensor's own) is a real overdue service when `misread_reminder` did
+    # not ask about it, and is shown, not dropped (#1858).
+    if ((reminder_reading(row) or {}).get("interval")
+            or any(_UNIT_KEY.get(m.group(2).lower(), "") == unit
+                   for pattern in _INTERVAL_RES
+                   for m in pattern.finditer(words))):
+        return False
+    return True
 
 
 def _asks_about_own_setup(row: dict) -> bool:

@@ -67,7 +67,8 @@ and so cannot clear anything):
     zigbee_history {hours, entities: {entity_id: [history rows]}} — two days
                     of each plugged-in Zigbee device's entity, for
                     `net.zigbee_weak`. Unavailable when the recorder would
-                    not answer (the check then goes on the live reading).
+                    not answer (the check then files nothing: a weak link
+                    is a finding only with the drops it caused).
     wifi_history   {days, entities: {entity_id: [history rows]}} — a week
                     of the UniFi trackers and one entity of each device they
                     track (`network.wifi_history_candidates`), bounded the

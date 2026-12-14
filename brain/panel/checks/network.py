@@ -580,6 +580,13 @@ def zwave_link(snap: dict, now: float) -> list[dict]:
         sent = num(stats.get("commands_tx"))
         if sent is not None and sent < ZWAVE_MIN_COMMANDS:
             continue
+        # What a weak link cost (#1865): commands Z-Wave JS dropped or that
+        # got no answer. A weak signal with none lost breaks nothing.
+        lost = sum(int(num(stats.get(k)) or 0) for k in
+                   ("commands_dropped_tx", "commands_dropped_rx",
+                    "timeout_response"))
+        if lost <= 0:
+            continue
         rssi = num(stats.get("rssi"))
         rtt = num(stats.get("rtt"))
         # Z-Wave JS reports 125-127 for "no reading"; a signal is negative.
@@ -600,7 +607,9 @@ def zwave_link(snap: dict, now: float) -> list[dict]:
             "text": f"{_named(house.device_name(dev), 'A Z-Wave device')} "
                     "has a weak Z-Wave link",
             "detail": "Z-Wave JS says " + " and ".join(said)
-                      + ". Commands to it are retried and can be lost.",
+                      + f", and {lost} command{'' if lost == 1 else 's'} "
+                      "to or from it were dropped or got no answer, so "
+                      "what it is told to do does not always happen.",
             "fix": ("Move it or the controller closer, or add a plugged-in "
                     "Z-Wave device between them (a smart plug works), then "
                     "rebuild its routes from its device page."),
@@ -715,23 +724,24 @@ def zigbee_weak(snap: dict, now: float) -> list[dict]:
             continue
         if entity and not house.should_report(entity, "net.zigbee_weak"):
             continue
-        # A router that has held its link for two days is not a router with
-        # a problem, whatever its quality number says now.
+        # A weak number is not a consequence (#1865): a router is a finding
+        # only when it dropped out in the window, which is what breaks the
+        # devices behind it. One that held its link, or whose history could
+        # not be read, files nothing.
         drops = _dropouts(snap, entity, now) if entity else None
-        if drops is not None and not drops:
+        if not drops:
             continue
         # The name and the entity both come from this one device record.
         name = zigbee_name(dev, reg, house)
-        seen = ("" if drops is None else
-                f" It dropped out {len(drops)} time"
-                f"{'' if len(drops) == 1 else 's'} in the past "
-                f"{ZIGBEE_DROPOUT_HOURS} hours, last {when(drops[-1])}.")
         rows.append({
             "text": f"{name} is a Zigbee router with a weak link",
             "detail": (f"{name}'s link quality is {lqi:g} out of 255 (under "
-                       f"{ZIGBEE_WEAK_LQI} is weak)." + seen +
-                       " Other Zigbee devices route through a plugged-in "
-                       "one, so a weak router weakens everything behind it."),
+                       f"{ZIGBEE_WEAK_LQI} is weak), and it dropped out "
+                       f"{len(drops)} time{'' if len(drops) == 1 else 's'} "
+                       f"in the past {ZIGBEE_DROPOUT_HOURS} hours, last "
+                       f"{when(drops[-1])}. Other Zigbee devices route "
+                       "through a plugged-in one, so each drop cuts off the "
+                       "devices behind it too."),
             "fix": ("Move it or the coordinator closer, put the coordinator "
                     "on a USB extension cable away from USB 3 ports and the "
                     "Wi-Fi router, or add another plugged-in Zigbee device "
@@ -776,6 +786,10 @@ CONNECTIVITY = "net.connectivity"
 # The checks this one replaced. A Wrong given to one of them still stands
 # down the device it was given about; their rows are cleared by this one
 # (`checks.sources_ran`).
+# Checks removed outright, whose rows the connectivity card's pass clears
+# (`checks.sources_ran`): `net.matter_empty` said Matter was set up with
+# nothing paired, which breaks nothing (#1865).
+RETIRED = ("net.matter_empty",)
 REPLACED = ("net.wifi_hung", "net.wifi_flapping", "net.unifi_dropped",
             "net.zwave_silent", "net.zigbee_silent")
 # Repeated drops are listed only while the last one is this recent: a
@@ -1261,12 +1275,9 @@ def connectivity(snap: dict, now: float) -> list[dict]:
 
 
 # ---------------------------------------------------------------------------
-# net.matter_empty — Matter set up with nothing on it
 # net.bluetooth_faint — a Bluetooth device heard only faintly
 # ---------------------------------------------------------------------------
 
-MATTER_GRACE_DAYS = 7
-MATTER_EMPTY_TEXT = "Matter is set up with nothing on it"
 # Below this a BLE advertisement is barely heard: one wall more, or a
 # fridge door, and the device drops out between readings.
 BLUETOOTH_FAINT_DBM = -90
@@ -1296,44 +1307,6 @@ def _loaded(snap: dict, domain: str) -> list[dict]:
     return [e for e in snap.get("config_entries") or ()
             if isinstance(e, dict) and e.get("domain") == domain
             and e.get("state") == "loaded"]
-
-
-def matter_absent(snap: dict) -> str | None:
-    return None if _loaded(snap, "matter") else "Matter is not set up"
-
-
-def matter_empty(snap: dict, now: float) -> list[dict]:
-    rows = []
-    for entry in _loaded(snap, "matter"):
-        eid = str(entry.get("entry_id") or "")
-        on_it = [d for d in snap.get("devices") or ()
-                 if isinstance(d, dict) and eid in (d.get("config_entries") or ())]
-        if on_it:
-            continue
-        # A fabric set up this week is somebody about to pair the first
-        # device. An entry that does not say when it was made is judged
-        # anyway: it is an info row about a controller with nothing on it.
-        made = parse_ts(entry.get("created_at"))
-        if made is not None and now - made < MATTER_GRACE_DAYS * 86400:
-            continue
-        rows.append({
-            "text": MATTER_EMPTY_TEXT,
-            "detail": ("The Matter integration is running with no device "
-                       "paired to it, so it and the Matter server it talks "
-                       "to do nothing in this house."),
-            # The stored `detail` keeps its words; a card shows these.
-            "shown_detail": ("Matter is set up in Home Assistant with no "
-                             "device paired to it, so it and the Matter "
-                             "server it talks to do nothing in this house."),
-            "fix": ("Pair a Matter device under Settings > Devices & "
-                    "services > Matter, or delete Matter there (and the "
-                    "Matter Server add-on) if nothing here uses Matter."),
-            "severity": "info",
-            "fixable": False,
-            "entity_id": "",
-        })
-        break
-    return rows
 
 
 def bluetooth_absent(snap: dict) -> str | None:
@@ -1612,7 +1585,6 @@ def _and_names(names: list[str]) -> str:
 WIFI = "Network (Wi-Fi)"
 ZWAVE = "Network (Z-Wave)"
 ZIGBEE = "Network (Zigbee)"
-MATTER = "Network (Matter)"
 BLUETOOTH = "Network (Bluetooth)"
 
 CHECKS = [
@@ -1620,7 +1592,7 @@ CHECKS = [
     # (`connectivity`); it replaced the per-device checks in `REPLACED`.
     {"id": "net.connectivity", "area": "networks",
      "title": "Devices dropping off the network", "source_title": "Network",
-     "needs": ("states", "registry"), "replaces": REPLACED,
+     "needs": ("states", "registry"), "replaces": REPLACED + RETIRED,
      "run": connectivity},
     {"id": "net.zwave_link", "area": "networks", "title": "Z-Wave nodes with a weak link",
      "source_title": ZWAVE, "needs": ("states", "registry", "zwave_nodes"),
@@ -1628,10 +1600,6 @@ CHECKS = [
     {"id": "net.zigbee_weak", "area": "networks", "title": "Zigbee routers with a weak link",
      "source_title": ZIGBEE, "needs": ("registry", "zha_devices"),
      "run": zigbee_weak},
-    {"id": "net.matter_empty", "area": "networks",
-     "title": "Matter set up with nothing on it",
-     "source_title": MATTER, "needs": ("registry", "config_entries"),
-     "absent": matter_absent, "run": matter_empty},
     {"id": "net.bluetooth_faint", "area": "networks",
      "title": "Bluetooth devices heard only faintly",
      "source_title": BLUETOOTH,
