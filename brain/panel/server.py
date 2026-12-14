@@ -33323,20 +33323,28 @@ async def h_sibling_claude_login(request: web.Request) -> web.Response:
     path = engine._credentials_path()
     need = sibling_login.need_seconds(request.query.get("need"))
     left = sibling_login.seconds_left(path)
+    renewal = ""
     if left is not None and left < need:
         script = os.path.join(os.environ.get("BRAIN_SCRIPTS_DIR", "/opt/scripts"),
                               "usage-limits-tracker.py")
         try:
             proc = await asyncio.create_subprocess_exec(
                 sys.executable, script, "--renew-under", str(int(need)),
-                stdout=asyncio.subprocess.DEVNULL, stderr=asyncio.subprocess.DEVNULL)
-            await asyncio.wait_for(proc.wait(), timeout=40)
+                stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.PIPE)
+            out, err = await asyncio.wait_for(proc.communicate(), timeout=40)
+            # The tracker's one word (renewed, rate_limited, rejected, …),
+            # so the refusal can say which, and its reason in the log.
+            renewal = (out.decode(errors="replace").strip().splitlines() or [""])[-1][:40]
+            log.info("renewing the account sign-in for BRUH Browser: %s%s",
+                     renewal or f"no answer (exit {proc.returncode})",
+                     (" — " + err.decode(errors="replace").strip()[-400:]) if err.strip() else "")
         except (OSError, asyncio.TimeoutError) as exc:
+            renewal = "failed"
             log.warning("could not renew the account sign-in for BRUH Browser: %s", exc)
     other = False
     if sibling_login.seconds_left(path) is None:
         other = bool(await asyncio.to_thread(engine.get_auth))
-    status, answer = sibling_login.lend(path, other_sign_in=other)
+    status, answer = sibling_login.lend(path, other_sign_in=other, renewal=renewal)
     return web.json_response(answer, status=status,
                              headers={"Cache-Control": "no-store"})
 
