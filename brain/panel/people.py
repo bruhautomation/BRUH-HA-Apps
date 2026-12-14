@@ -41,9 +41,7 @@ they press Keep.
 """
 from __future__ import annotations
 
-import contextlib
 import datetime as dt
-import fcntl
 import hashlib
 import io
 import json
@@ -100,7 +98,9 @@ def load(path: str | None = None) -> dict:
     try:
         with open(path or STORE, "r", encoding="utf-8") as fh:
             data = json.load(fh)
-    except (OSError, ValueError):
+    except (OSError, ValueError, RecursionError):
+        # RecursionError: JSON nested deeper than the parser goes is a file
+        # that cannot be read, like any other.
         return _empty()
     if not isinstance(data, dict):
         return _empty()
@@ -132,28 +132,17 @@ def save(data: dict, path: str | None = None) -> None:
     atomic_write.write_json(path or STORE, data, indent=1)
 
 
-@contextlib.contextmanager
-def _locked(path: str | None = None):
-    """An flock beside the store: the panel (root) and the consolidator
-    (claude) both read-change-write it, and a lost update is a lost line."""
-    target = (path or STORE) + ".lock"
-    try:
-        os.makedirs(os.path.dirname(target) or ".", exist_ok=True)
-        handle = open(target, "a")
-    except OSError:
-        yield
-        return
-    try:
-        fcntl.flock(handle, fcntl.LOCK_EX)
-        yield
-    finally:
-        handle.close()
-
-
 def change(fn, path: str | None = None):
     """Read, change and write the store under the lock; `fn(data)`'s
-    answer is returned. A ValueError from `fn` writes nothing."""
-    with _locked(path):
+    answer is returned. A ValueError from `fn` writes nothing.
+
+    The lock is `atomic_write.locked`'s, not an `open(…, "a")` of our
+    own: the panel (root) and the consolidator (claude) both write the
+    store, and a lock root created 0644 was one the consolidator could not
+    open, so it wrote unlocked and a concurrent write lost a line. The
+    shared helper opens it read-only and hands a lock root creates to the
+    claude user, so both halves hold the same one."""
+    with atomic_write.locked(path or STORE):
         data = load(path)
         out = fn(data)
         save(data, path)
@@ -416,7 +405,7 @@ def merge_consolidated(data: dict, raw: str, date: str = "") -> list[dict]:
             continue
         try:
             item = json.loads(row)
-        except ValueError:
+        except (ValueError, RecursionError):
             continue
         if not isinstance(item, dict):
             continue
@@ -544,9 +533,17 @@ def _candidates_from(obj, label: str) -> list[dict]:
     return out
 
 
+# JSON nested deeper than the parser goes. It is not memory text either,
+# so it is read as nothing, and an import of only that ends at the same
+# plain-words refusal as any file with nothing in it — never a 500.
+_TOO_DEEP = object()
+
+
 def _json_or_none(raw: bytes):
     try:
         return json.loads(raw.decode("utf-8", "replace"))
+    except RecursionError:
+        return _TOO_DEEP
     except ValueError:
         return None
 
@@ -563,7 +560,9 @@ def extract(raw: bytes | None = None, text: str = "",
                              "paste the memory part only")
         parsed = _json_or_none(text.encode("utf-8")) \
             if text.lstrip()[:1] in "[{" else None
-        if parsed is not None:
+        if parsed is _TOO_DEEP:
+            pass
+        elif parsed is not None:
             found += _candidates_from(parsed, "pasted text")
         else:
             found += [{"kind": "fact", "section": "notes", "text": line,
@@ -584,11 +583,13 @@ def extract(raw: bytes | None = None, text: str = "",
                 if info.file_size > IMPORT_MEMBER_MAX_BYTES:
                     continue
                 parsed = _json_or_none(archive.read(info))
-                if parsed is not None:
+                if parsed is not None and parsed is not _TOO_DEEP:
                     found += _candidates_from(parsed, info.filename)
         else:
             parsed = _json_or_none(raw)
-            if parsed is None:
+            if parsed is _TOO_DEEP:
+                pass
+            elif parsed is None:
                 found += [{"kind": "fact", "section": "notes", "text": line,
                            "from": f"claude.ai memory ({name or 'a file'})"}
                           for line in _memory_lines(
