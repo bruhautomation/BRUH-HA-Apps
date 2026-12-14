@@ -1565,25 +1565,12 @@ def _no_ids(text: str, names: dict) -> str:
 
 
 def _device_name(entity_id: str, names: dict) -> str:
-    """What a To Do calls its device: the device's own name (the names
-    map's `device_name`) where the entity has no name of its own (none, or
-    its id) or its name is that device's name with the entity's part after
-    it ("Remote Battery" on "Remote"); else the friendly name, else the id
-    in words; shortened on a word past `TODO_NAME_MAX`. "" for no entity.
-    A headline opened "Button 7: …" off an entity's id-ish name where the
-    household calls the thing by its device's name (#1824)."""
+    """What a To Do calls its device: the friendly name, else the id in
+    words; shortened on a word past `TODO_NAME_MAX`. "" for no entity."""
     eid = str(entity_id or "").strip()
     if not eid:
         return ""
     name = " ".join(_display_name(eid, names).split())
-    row = names.get(eid) if isinstance(names, dict) else None
-    device = " ".join(str((row or {}).get("device_name") or "").split()) \
-        if isinstance(row, dict) else ""
-    if device and (not name or name == eid
-                   or name.casefold().startswith(device.casefold() + " ")):
-        return textclip.clip(device, TODO_NAME_MAX)
-    if name == eid:
-        name = ""
     if not name:
         from checks._util import spoken_id  # noqa: PLC0415 — leaf, lazy
         name = spoken_id(eid) if "." in eid else eid
@@ -1810,7 +1797,6 @@ def todo_item_parts(item: dict) -> tuple[str, str]:
         return text, ""
     names = _names_now()
     name = _device_name(item.get("entity_id"), names)
-    text = _renamed(text, item.get("entity_id"), name, names)
     fix = _no_ids(str(item.get("fix") or ""), names)
     if "todo_line" in item:
         return (clean_todo_text(_no_ids(text, names)),
@@ -1831,24 +1817,6 @@ def todo_item_parts(item: dict) -> tuple[str, str]:
         own = claim
     return _parts(own, [claim, detail], fix, name,
                   label=str(item.get("source_title") or ""))
-
-
-def _renamed(text: str, entity_id, name: str, names: dict) -> str:
-    """A stored headline whose name in front (`_headline`'s "<name>: …") is
-    one this list no longer calls the device — the entity's own name, its
-    id or its id in words, from before `_device_name` named the device —
-    with today's name in its place. Only that prefix, only when it is one
-    of those exact names; every other headline is returned as stored."""
-    eid = str(entity_id or "").strip()
-    if not eid or not name:
-        return text
-    from checks._util import spoken_id  # noqa: PLC0415 — leaf, lazy
-    old = {" ".join(_display_name(eid, names).split()), eid,
-           spoken_id(eid) if "." in eid else ""}
-    for was in sorted((w for w in old if w and w != name), key=len, reverse=True):
-        if text.startswith(was + ": ") and text[len(was) + 2:].strip():
-            return f"{name}: {text[len(was) + 2:]}"
-    return text
 
 
 def todo_item_text(item: dict) -> str:
