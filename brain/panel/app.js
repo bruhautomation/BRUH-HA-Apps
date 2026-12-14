@@ -7546,9 +7546,16 @@ function bookQuestionWords(r, title, body) {
 
 function makeCase(row) {
   const said = bookQuestionWords(row, row.claim, row.detail);
+  // A fix brAIn already applied is headed by what changed, not by the
+  // problem it ended, and its row is Done and Undo with Ask behind the ⋯:
+  // read as a problem with Respond beside Undo, it looked like one still
+  // open (#1821).
+  const applied = row.kind === "change" || row.finding_status === "fixed";
+  const title = applied && !/^fixed\b/i.test(said.title || "")
+    ? `Fixed: ${said.title}` : said.title;
   const card = qCard({
     id: row.id, chip: row.chip || (row.urgent ? "urgent" : "problem"),
-    meta: caseMeta(row), title: said.title, body: said.body, who: row.who,
+    meta: caseMeta(row), title, body: said.body, who: row.who,
     counted: !isBookRow(row),
   });
   card.dataset.situation = row.situation || "";
@@ -7614,7 +7621,7 @@ function makeCase(row) {
   const menu = caseOverflow(row, btns, folded);
   if (menu) { btns.push(menu); actions.appendChild(menu); }
   card.appendChild(actions);
-  if (!gap) addRespond(card, row.id, row.thread, btns);
+  if (!gap && !applied) addRespond(card, row.id, row.thread, btns);
   return card;
 }
 
