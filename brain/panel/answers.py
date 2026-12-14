@@ -96,6 +96,9 @@ SITUATIONS = (
     "person_check",
     # An add-on stopped or crashed (#1688): Start now, or Leave stopped.
     "addon",
+    # A lock's door sensor that disagrees with the door's contact sensor
+    # (#1844): go by the contact sensor, or calibrate the lock's sensor.
+    "door_sensors",
 )
 
 # How a question the Resident filed is answered (`resident.CASE_SCHEMA`'s
@@ -134,6 +137,7 @@ CHECK_SITUATIONS = {
     "reg.no_area": "tidy",
     "sys.addon_down": "addon",
     "addon.needed_stopped": "addon",
+    "dev.door_disagree": "door_sensors",
 }
 # The house book files its gap questions under this source; their answer is
 # typed, never a bare Yes.
@@ -549,14 +553,19 @@ def _dismiss(key) -> dict:
         route=f"/api/finding/{key}", method="DELETE", done="Dismissed")
 
 
-def _problem_row(case: dict, lead: dict, prefill: str = "") -> list[dict]:
+def _problem_row(case: dict, lead: dict, prefill: str = "",
+                 second: dict | None = None) -> list[dict]:
     """A problem's row: the primary, then *Check again* (a check's row —
     it is free and answers "is this still true" on the spot), *Dismiss*
-    (old or no longer relevant), then *Snooze · Ignore*."""
+    (old or no longer relevant), then *Snooze · Ignore*. A ``second``
+    answer to the same question (*No, remove* beside *Yes, use it*) takes
+    Check again's place, which `more` then puts behind the ⋯."""
     cid = str(case.get("id") or "")
     key = _finding_key(case)
     out = [lead]
-    if str(case.get("source") or "").startswith("check:"):
+    if second:
+        out.append(second)
+    elif str(case.get("source") or "").startswith("check:"):
         out.append(_recheck(key))
     out += [_dismiss(key), _snooze(cid), _wrong(cid, prefill=prefill)]
     return out[:MAX_VISIBLE]
@@ -617,6 +626,21 @@ def answers(case: dict) -> list[dict]:
                    hint="It stays stopped, and brAIn stops raising it and "
                         "the integration that needs it."),
             _snooze(cid)]
+
+    if sit == "door_sensors":
+        # The answer the house can give on the spot comes first, the errand
+        # in the lock's own app second (#1844). It is the Ignore, worded as
+        # what it means here: brAIn already goes by the contact sensor, and
+        # the press stops the report (a hold, on a lock's device, until it
+        # changes: the correction floors decide that, not this row).
+        return [
+            _wrong(cid, label="Ignore the lock's door sensor",
+                   prefill="The lock's door sensor is off; the contact "
+                           "sensor is right.",
+                   hint="brAIn keeps going by the contact sensor and stops "
+                        "raising this. Say why if you like.") | {
+                "primary": True},
+            _todo(cid), _dismiss(key), _snooze(cid)]
 
     if sit == "change":
         out = [_answer(
@@ -759,11 +783,33 @@ def answers(case: dict) -> list[dict]:
             and not plan_refused(plan)):
         # The button names the change where the check worked one out
         # ("Remove the step", #1640); otherwise Go ahead.
+        offered = _fix_choices(case)
+        if offered:
+            # A replacement the check found is a yes/no on the card (#1838):
+            # each press opens the Fix box holding its own change.
+            first, other = offered
+            return _problem_row(
+                case, _plan(key, primary=True, fix=first["change"],
+                            label=first["label"]),
+                prefill=PREFILL.get(sit, ""),
+                second=_plan(key, fix=other["change"], label=other["label"]))
         lead = _plan(key, primary=True, fix=case.get("fix"),
                      label=str(case.get("fix_label") or "") or GO_AHEAD)
     else:
         lead = _todo(cid, primary=True)
     return _problem_row(case, lead, prefill=PREFILL.get(sit, ""))
+
+
+def _fix_choices(case: dict) -> list[dict]:
+    """A check's two answers to a change it found (`fix_choices`, #1838),
+    each with words and a change, or []."""
+    offered = case.get("fix_choices")
+    if not isinstance(offered, list) or len(offered) != 2:
+        return []
+    if not all(isinstance(c, dict) and c.get("label") and c.get("change")
+               for c in offered):
+        return []
+    return offered
 
 
 # ---------------------------------------------------------------------------

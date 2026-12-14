@@ -651,6 +651,10 @@ def _plain_row(row: dict, keys=("claim", "detail", "fix", "todo_text")) -> dict:
     technical = clean_technical(technical)
     if technical:
         out["technical"] = technical
+    # Each fact once across title, detail and step (#1845): a sentence that
+    # only restates an earlier field is not filed.
+    if "detail" in keys or "fix" in keys:
+        out = finding_words.said_once(out)
     return out
 
 
@@ -2056,6 +2060,28 @@ def _case_fields(entry: dict) -> dict:
         touched = clean_items(entry.get("touches"))
         if touched:
             out["touches"] = touched[:MAX_TOUCHES]
+        offered = clean_fix_choices(entry.get("fix_choices"))
+        if offered:
+            out["fix_choices"] = offered
+    return out
+
+
+def clean_fix_choices(value) -> list[dict]:
+    """A check's two answers to a change it found (#1838: "Yes, use it" /
+    "No, remove"), each a button's words and the change its press puts in
+    the Fix box: exactly two well-formed ones, or []."""
+    if not isinstance(value, list) or len(value) != 2:
+        return []
+    out = []
+    for item in value:
+        if not isinstance(item, dict):
+            return []
+        label = " ".join(str(item.get("label") or "").split())
+        change = " ".join(str(item.get("change") or "").split())
+        if not label or not change:
+            return []
+        out.append({"label": textclip.clip(label, MAX_FIX_LABEL),
+                    "change": textclip.shorten(change, MAX_FIX)})
     return out
 
 
@@ -5960,6 +5986,15 @@ def refresh_details(objs: list[dict]) -> int:
                 if entry.get(key) and cur.get(key) != entry[key]:
                     cur[key] = entry[key]
                     changed += 1
+            # The two answers to a replacement the check found (#1838)
+            # follow the check too, and go when it no longer finds one.
+            if not cur.get("plan") and cur.get("fix_choices") != entry.get(
+                    "fix_choices"):
+                if entry.get("fix_choices"):
+                    cur["fix_choices"] = entry["fix_choices"]
+                else:
+                    cur.pop("fix_choices", None)
+                changed += 1
             # And whether brAIn can make the change, with the edit and its
             # button: a rule that now knows the edit (or no longer does)
             # says so on the rows it already filed (#1686). Never under a

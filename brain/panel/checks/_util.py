@@ -580,6 +580,23 @@ class House:
         name = self.name(entity_id)
         return name if name and name != entity_id else spoken_id(entity_id)
 
+    def shown_name(self, entity_id: str) -> str:
+        """`label`, with a device's name said once where Home Assistant
+        put it twice: an entity whose own name already starts with its
+        device's gets a friendly name of "Plug Plug power". Read off the
+        registry's device name, never off the words. For a display field
+        only — `label` stays what a row's `text`, its key, is built from."""
+        name = self.label(entity_id)
+        dev = self.device_of(entity_id)
+        device = " ".join(self.device_name(dev).split()) if dev else ""
+        if not device:
+            return name
+        twice = f"{device} {device}"
+        if name.casefold() == twice.casefold() or name.casefold().startswith(
+                twice.casefold() + " "):
+            return name[len(device) + 1:]
+        return name
+
     def device_of(self, entity_id: str) -> dict | None:
         reg = self.registry.get(entity_id) or {}
         return self.devices.get(reg.get("device_id") or "")

@@ -134,9 +134,8 @@ ONE_STEP = (
 # by tests/test_finding_voice.py in the investigation and the refine, and by
 # `resident.unfinished` where a reply that broke the last two is stored.
 FINDING_VOICE = (
-    "WHAT A FINDING OWES THE READER: (1) The title and the first sentence "
-    "of \"detail\" are ONE plain sentence on what is affected or at risk "
-    "NOW, as you would tell a neighbour (\"The hall sensor has not reported "
+    "WHAT A FINDING OWES THE READER: (1) The title is ONE plain sentence "
+    "on what is affected or at risk NOW, as you would tell a neighbour (\"The hall sensor has not reported "
     "for 9 days\", never \"Z-Stack 20210708 shows 34 remembered children "
     "and 8 failed routes\"). No log line, build or firmware number, "
     "integration domain name (\"Zigbee\", \"the Hue app\"), table count, "
@@ -161,7 +160,10 @@ FINDING_VOICE = (
     "\"let me know\". When nothing is needed, make no claim; a claim ends "
     "in one step, or in the one question only the reader can answer. "
     "Housekeeping on brAIn's own instruction or personality files is "
-    "brAIn's: never a finding. (7) Each name once across title, detail and "
+    "brAIn's: never a finding. (7) Each field has one job and says each "
+    "fact once: \"detail\" adds the evidence the title lacks (figures, "
+    "times, what you read), never the title again; \"fix\" says only what "
+    "to do, never the problem again. Each name once across title, detail and "
     "step (after that, \"it\" or \"them\"); a list whole, or its count, "
     "never cut with \"…\"; no voice id, service id, file path or file "
     "line, and never the words \"integration\" or \"registry\" (name the "

@@ -214,6 +214,34 @@ def _pairs(house: House) -> dict:
 DISAGREE_SETTLE_S = 15 * 60
 
 
+# The fixed role each sensor of a disagreeing pair is called by, everywhere
+# the household reads the row (#1844).
+ROLE_LOCK = "the lock's door sensor"
+ROLE_CONTACT = "the contact sensor"
+
+
+def _disagree_detail(house: House, sensor: str, contact: str, lock: str,
+                     lock_reads: str, since: str, lock_word: str) -> str:
+    """Since when, which sensor is which (by name, once), the lock's state
+    and the reading brAIn goes by meanwhile (`closures.outvoted` /
+    `disputed`), in the roles the title used."""
+    locked = lock_word == "locked"
+    if lock_reads == "on" and locked:
+        using = (f"brAIn goes by {ROLE_CONTACT}: it takes the door as shut "
+                 "while the lock is locked.")
+    elif lock_reads == "on":
+        using = ("While the lock is unlocked brAIn goes by neither: it says "
+                 "the door is unlocked, never that it is open.")
+    else:
+        using = f"brAIn goes by {ROLE_CONTACT}: it takes the door as open."
+    lock_said = lock_word or "in an unknown state"
+    return (f"The two have disagreed since {since}, with "
+            f"{house.shown_name(lock)} {lock_said}. "
+            f"{ROLE_LOCK[:1].upper()}{ROLE_LOCK[1:]} is "
+            f"{house.shown_name(sensor)} and {ROLE_CONTACT} is "
+            f"{house.shown_name(contact)}. {using}")
+
+
 def door_disagree(snap: dict, now: float) -> list[dict]:
     """A lock's own door sensor that contradicts the door's contact sensor.
 
@@ -256,13 +284,23 @@ def door_disagree(snap: dict, now: float) -> list[dict]:
         out.append({
             "text": (f"{house.label(sensor)} disagrees with "
                      f"{house.label(contact)} about the same door"),
+            # What the household reads (#1844, #1845): each sensor by one
+            # fixed role, the same in the title, the detail and the step;
+            # the title the disagreement, the detail what it adds (since
+            # when, which sensor is which, the lock, the reading brAIn
+            # goes by), the step only what to do. `text` and `detail`
+            # stay the row's key and what it is compared by.
+            "headline": (f"{house.shown_name(contact)}: {ROLE_LOCK} reads "
+                         + ("open" if a == "on" else "closed")
+                         + f" and {ROLE_CONTACT} "
+                         + ("closed" if a == "on" else "open")),
+            "shown_detail": _disagree_detail(house, sensor, contact, lock,
+                                             a, since, lock_word),
             "detail": (f"Since {since}, {said_open} has read open and "
                        f"{said_shut} closed, with "
                        f"{house.label(lock)} {lock_word or 'in an unknown state'}. "
                        f"{believed}"),
-            "fix": ("Check how the lock's door sensor is fitted: most locks "
-                    "need it calibrated again after the lock or the door is "
-                    "adjusted, in the lock's own app."),
+            "fix": (f"Calibrate {ROLE_LOCK} again in the lock's own app."),
             "severity": "warning",
             "fixable": False,
             "entity_id": sensor,
