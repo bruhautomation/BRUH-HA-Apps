@@ -172,27 +172,41 @@ def _created_scenes(config) -> set[str]:
     return made
 
 
-def _dead_ref_fix(house: House, dead: list[str], refs) -> str:
-    """The change for an automation naming missing entities: the entity
-    that replaced each one, named, with how it was chosen
-    (`dashboards.replacement`), or that nothing did and the reference
-    goes — never "point it at the entity that replaced it" left for the
-    owner to work out (#1668)."""
-    from .dashboards import replacement  # noqa: PLC0415 — a sibling check
+def _dead_ref_fix(house: House, dead: list[str], refs
+                  ) -> tuple[str, str, list[dict]]:
+    """(the change for an automation naming missing entities, the sentences
+    of what brAIn read about each replacement, the two answers when one was
+    found). The entity that replaced each one is named (`dashboards.
+    replacement`) with the evidence for and against it in the detail
+    (`dashboards.match_words`), or that nothing did and the reference goes
+    — never "point it at the entity that replaced it" left for the owner
+    to work out (#1668), and never the guess handed back (#1838). The
+    change says only what to do (#1845)."""
+    from .dashboards import choices, match_words, replacement  # noqa: PLC0415 — a sibling check
 
     found = {ref: replacement(house, ref, refs) for ref in dead}
-    swap = [f"{house.label(found[r][0])} instead of {house.label(r)} "
-            f"({found[r][1]})" for r in dead if found[r][0]]
+    swap = [(r, *found[r]) for r in dead if found[r][0]]
     gone = [house.label(r) for r in dead if not found[r][0]]
     steps = []
     if swap:
-        steps.append("Point it at " + join_names(swap, limit=3, budget=300))
+        steps.append("Use " + join_names(
+            [f"{house.shown_name(new)} in place of {house.label(r)}"
+             for r, new, _ in swap], limit=3, budget=300))
     if gone:
         steps.append(("and take out " if steps else "Take out ")
-                     + join_names(gone, limit=4)
-                     + (": nothing in the house replaced "
-                        + ("them" if len(gone) > 1 else "it")))
-    return ", ".join(steps) + "."
+                     + join_names(gone, limit=4))
+    fix = ", ".join(steps) + "."
+    only = len(dead) == 1
+    found_words = [match_words(house, r, new, how, only)
+                   for r, new, how in swap[:3]]
+    if gone:
+        found_words.append("Nothing in the house replaced "
+                           + ("it" if only else join_names(gone, limit=4))
+                           + ".")
+    offered = (choices(fix, "Take out " + join_names(
+        [house.label(r) for r in dead], limit=4) + ".", len(swap) > 1)
+        if swap else [])
+    return fix, " ".join(found_words), offered
 
 
 def dead_ref(snap: dict, now: float) -> list[dict]:
@@ -216,19 +230,28 @@ def dead_ref(snap: dict, now: float) -> list[dict]:
             subject = item["entity_id"] or dead[0]
             if not house.should_report(subject, "auto.dead_ref"):
                 continue
-            out.append({
+            fix, found, offered = _dead_ref_fix(house, dead, refs)
+            detail = ("Missing: " + entity_list(house, dead) + ". "
+                      + ("It cannot work as written." if kind != "Scene"
+                         else "Those parts of the scene do nothing."))
+            row = {
                 "text": f"{_label(kind, item)} refers to entities that do "
                         "not exist",
-                "detail": "Missing: " + entity_list(house, dead) + ". "
-                          + ("It cannot work as written." if kind != "Scene"
-                             else "Those parts of the scene do nothing."),
-                "fix": _dead_ref_fix(house, dead, refs),
+                # Compared from pass to pass (`names_moved`): as it was.
+                "detail": detail,
+                # What the household reads: the same, then what brAIn read
+                # about each replacement (#1838).
+                "shown_detail": f"{detail} {found}".strip(),
+                "fix": fix,
                 "severity": "serious" if kind != "Scene" else "warning",
                 "fixable": True,
                 "entity_id": subject,
                 "evidence": evidence_for(dead, "no longer exists"),
                 "items": dead,
-            })
+            }
+            if offered:
+                row["fix_choices"] = offered
+            out.append(row)
     return out
 
 

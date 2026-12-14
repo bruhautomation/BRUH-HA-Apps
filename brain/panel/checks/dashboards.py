@@ -15,7 +15,7 @@ import re
 
 from ._registry_facts import FEATURE_PLATFORMS
 from ._util import (_DOMAIN_NOUN, House, _kind_of, entity_list, evidence_for,
-                    join_names, walk)
+                    _and_words, join_names, parse_ts, walk, when)
 
 # What a person carries: a phone or tablet through the companion app. The
 # same platforms whose entities are features of the device
@@ -147,19 +147,14 @@ def _personal_owner(house: House, dead: list[str]) -> str:
     return groups[0]["name"]
 
 
-def _removal_fix(dead: list[str], titles, personal_name: str) -> str:
-    """The change the row proposes, naming the dashboard and every entity
-    whose card goes (as many as fit; the rest are on the card's list)."""
-    where = ("the " + join_names([f"'{t}'" for t in titles], 8, budget=150)
-             + (" dashboard" if len(list(titles)) == 1 else " dashboards"))
-    ids = join_names(dead, limit=len(dead), budget=360)
-    if personal_name:
-        return (f"Remove the cards showing {ids} from {where}: they are "
-                f"{personal_name}'s own readings and nothing in the house "
-                "uses them. Leave every other card as it is.")
-    return (f"Edit {where}: point the cards showing {ids} at the entities "
-            "that replaced them, or remove those cards. Leave every other "
-            "card as it is.")
+def _removal_fix(house: House, dead: list[str]) -> str:
+    """The change for a personal device's own readings: take exactly those
+    cards off. Where they are and why is the detail's (#1845, #1855)."""
+    labels = [house.label(r) for r in dead]
+    listed = (_and_words(labels) if len(labels) <= 4 else
+              join_names(labels, limit=3))
+    return (f"Take the {'card' if len(dead) == 1 else 'cards'} for {listed}"
+            " off. Every other card stays as it is.")
 
 
 def _device_words(group: dict) -> str:
@@ -171,9 +166,7 @@ def _device_words(group: dict) -> str:
 def _on_dashboards(titles) -> str:
     titles = list(titles)
     if len(titles) == 1:
-        title = titles[0]
-        return (f"the {title}" if title.casefold().endswith("dashboard")
-                else f"the {title} dashboard")
+        return _board(titles[0])
     return f"{len(titles)} dashboards"
 
 
@@ -299,6 +292,56 @@ def replacement(house: House, dead: str, taken=()) -> tuple[str, str]:
     return "", ""
 
 
+_GONE_STATES = ("unavailable", "unknown")
+
+
+def match_words(house: House, dead: str, new: str, how: str,
+                only: bool = False) -> str:
+    """One sentence on why ``new`` looks like what replaced ``dead``, with
+    what brAIn read for and against it in the registry and the states (the
+    room against the room of the device the missing one was on, when it
+    was added, whether it reports now), so the household is handed the
+    evidence rather than the guess (#1838). The candidate is said by one
+    name (`House.shown_name`); ``only`` says the missing one as "it", the
+    sentence before having named it."""
+    group = by_device(house, [dead])[0]
+    device = group.get("device") if group["present"] else None
+    was_in = house.areas.get(str((device or {}).get("area_id") or ""), "")
+    is_in = house.area_of(new)
+    pro, con = [], []
+    if is_in and was_in and is_in == was_in:
+        pro.append(f"in the {is_in} like the device the missing one was on")
+    elif is_in and was_in:
+        con.append(f"it is in the {is_in} while the missing one's device "
+                   f"is in the {was_in}")
+    elif is_in:
+        pro.append(f"in the {is_in}")
+    made = parse_ts((house.registry.get(new) or {}).get("created_at"))
+    if made:
+        pro.append(f"added {when(made)}")
+    state = str((house.states.get(new) or {}).get("state") or "")
+    if state and state not in _GONE_STATES:
+        pro.append("reporting now")
+    else:
+        con.append("it is not reporting now")
+    said = (f"{house.shown_name(new)} looks like what replaced "
+            f"{'it' if only else house.label(dead)}: {how}")
+    if pro:
+        said += ", " + _and_words(pro)
+    if con:
+        said += "; but " + ", and ".join(con)
+    return said + "."
+
+
+def choices(swap_change: str, remove_change: str, several: bool) -> list[dict]:
+    """The two answers a found replacement is given on the card (#1838):
+    use it, or take the card's reference out. Each is the change its press
+    puts in the Fix box, so the plan run is told which one was chosen."""
+    return [{"label": "Yes, use them" if several else "Yes, use it",
+             "change": swap_change},
+            {"label": "No, remove", "change": remove_change}]
+
+
 _ORDINALS = ("first", "second", "third", "fourth", "fifth", "sixth",
              "seventh", "eighth", "ninth", "tenth")
 
@@ -323,7 +366,9 @@ def _card_name(card: dict) -> str:
     kind = str(card.get("type") or "").removeprefix("custom:")
     kind = re.sub(r"[-_]+", " ", kind).strip()
     kind = re.sub(r"\s*card$", "", kind)
-    return f"a {kind} card" if kind else "a card"
+    if not kind:
+        return "a card"
+    return f"{'an' if kind[0] in 'aeiou' else 'a'} {kind} card"
 
 
 def card_places(house: House, config: dict) -> dict[str, list[str]]:
@@ -354,68 +399,100 @@ def card_places(house: House, config: dict) -> dict[str, list[str]]:
 
 
 def _board(title: str) -> str:
+    """A dashboard as a sentence names it: "the Kitchen dashboard", or a
+    phrase `_board_names` already wrote ("the second dashboard")."""
+    if title.casefold().startswith("the "):
+        return title
     return (f"the {title}" if title.casefold().endswith("dashboard")
             else f"the {title} dashboard")
 
 
-def _where_shown(dead: list[str], places: dict[str, list[str]],
-                 titles) -> str:
-    """"the “Power” card on the Energy tab of the Kitchen dashboard" for
-    every place the missing entities are shown, as many as fit."""
-    spots = []
+def _board_names(boards: list[dict]) -> dict[str, str]:
+    """``{title: what the household calls that dashboard}``. A dashboard is
+    its own title; one whose title is only its address (the snapshot falls
+    back to `url_path` when Home Assistant gives none) is said by where it
+    is in the sidebar's list, "the second dashboard", never by the address
+    (#1855)."""
+    out: dict[str, str] = {}
+    for i, dash in enumerate(boards):
+        title = str(dash.get("title") or dash.get("url_path") or "Overview")
+        if title in out:
+            continue
+        path = str(dash.get("url_path") or "")
+        if path and title == path and path != "lovelace":
+            out[title] = (f"the {_ORDINALS[i]} dashboard"
+                          if i < len(_ORDINALS) else f"dashboard {i + 1}")
+        else:
+            out[title] = title
+    return out
+
+
+def _where_shown(dead: list[str], places: dict, titles,
+                 names: dict[str, str] | None = None) -> str:
+    """Every place the missing entities are shown, each card and tab once
+    with the dashboards it is on: "an entities card on the Lights tab, on
+    the Overview dashboard and on the second dashboard" (#1855)."""
+    names = names or {}
+    boards_at: dict[str, list[str]] = {}
     for title in titles:
         for ref in dead:
             for where in places.get((title, ref)) or ():
-                spot = f"{where} of {_board(title)}"
-                if spot not in spots:
-                    spots.append(spot)
+                board = _board(names.get(title, title))
+                on = boards_at.setdefault(where, [])
+                if board not in on:
+                    on.append(board)
+    spots = [f"{where} of {on[0]}" if len(on) == 1 else
+             f"{where}, on " + _and_words([f"on {b}" for b in on])[3:]
+             for where, on in boards_at.items()]
     listed = join_names(spots, limit=4, budget=220)
-    if ", " in listed and " more" not in listed:
-        head, _, last = listed.rpartition(", ")
-        listed = f"{head} and {last}"
+    if len(spots) > 1 and " more" not in listed:
+        listed = "; ".join(spots[:-1]) + "; and " + spots[-1]
     return listed
 
 
-def _repair(house: House, dead: list[str], places, titles,
-            shown: set[str]) -> tuple[str, str, list[dict]]:
-    """(the one change the card proposes, the sentence of what replaced
-    each missing entity, the evidence naming each replacement by id for
-    whoever plans the edit). A replacement is named only when one is found
-    (`replacement`), with how it was chosen; otherwise the card says
-    nothing replaced it and the change is taking the card off."""
+def _repair(house: House, dead: list[str], shown: set[str]
+            ) -> tuple[str, str, list[dict], list[dict]]:
+    """(the one change the card proposes, the sentences of what replaced
+    each missing entity with the evidence for and against, the evidence
+    naming each replacement by id for whoever plans the edit, and the two
+    answers when something was found). A replacement is named only when
+    one is found (`replacement`); otherwise the card says nothing replaced
+    it and the change is taking the card off. The change never says where
+    the cards are: the detail said that once (#1845, #1855)."""
     found = {ref: replacement(house, ref, shown) for ref in dead}
     swap = [(ref, *found[ref]) for ref in dead if found[ref][0]]
     gone = [ref for ref in dead if not found[ref][0]]
-    found_words = []
-    for ref, new, how in swap[:4]:
-        found_words.append(f"{house.label(new)} looks like what replaced "
-                           f"{house.label(ref)}: {how}.")
+    only = len(dead) == 1
+    found_words = [match_words(house, ref, new, how, only)
+                   for ref, new, how in swap[:4]]
     if gone:
         found_words.append(
-            f"Nothing in the house replaced "
-            f"{join_names([house.label(r) for r in gone], limit=3)}.")
+            "Nothing in the house replaced "
+            + ("it" if only else
+               join_names([house.label(r) for r in gone], limit=3)) + ".")
+    take_out = join_names([house.label(r) for r in gone], limit=3)
     steps = []
     if swap:
-        pairs = join_names([f"{house.label(new)} instead of "
-                            f"{house.label(ref)}" for ref, new, _ in swap],
-                           limit=4, budget=220)
-        where = _where_shown([r for r, _, _ in swap], places, titles)
-        steps.append(f"Point {where} at {pairs}" if len(swap) == 1 else
-                     f"Point the cards at {pairs} ({where})")
+        steps.append("Use " + join_names(
+            [f"{house.shown_name(new)} in place of {house.label(ref)}"
+             for ref, new, _ in swap], limit=4, budget=220))
     if gone:
-        where = _where_shown(gone, places, titles)
-        verb = "and remove" if steps else "Remove"
-        steps.append(f"{verb} {where}" if where else
-                     f"{verb} the cards showing "
-                     + join_names([house.label(r) for r in gone], limit=3))
-    fix = ", ".join(steps) + ". Every other card stays as it is."
+        steps.append(("and take the " if steps else "Take the ")
+                      + ("card" if len(gone) == 1 else "cards")
+                      + f" for {take_out} off")
+    fix = ". ".join([", ".join(steps), "Every other card stays as it is."])
+    removal = _removal_fix(house, dead)
     evidence = [row for ref, new, _ in swap
                 for row in evidence_for([new], f"replaces {ref}")]
-    return fix[:1].upper() + fix[1:], " ".join(found_words), evidence
+    offered = choices(fix, removal, len(swap) > 1) if swap else []
+    return fix, " ".join(found_words), evidence, offered
 
 
 def dead_ref(snap: dict, now: float) -> list[dict]:
     house = House(snap)
+    boards = [d for d in snap.get("dashboards") or []
+              if isinstance(d, dict) and isinstance(d.get("config"), dict)]
+    names = _board_names(boards)
     # Which dashboards show each missing entity, in the order they are listed.
     shown_on: dict[str, list[str]] = {}
     # Where on each dashboard, by (title, entity): the card and the tab.
@@ -423,9 +500,7 @@ def dead_ref(snap: dict, now: float) -> list[dict]:
     # Everything each dashboard shows, so a replacement already on it is
     # not offered as the card's new entity.
     on_board: dict[str, set[str]] = {}
-    for dash in snap.get("dashboards") or []:
-        if not isinstance(dash, dict) or not isinstance(dash.get("config"), dict):
-            continue
+    for dash in boards:
         title = str(dash.get("title") or dash.get("url_path") or "Overview")
         refs = _dashboard_refs(house, dash["config"])
         on_board.setdefault(title, set()).update(refs)
@@ -453,37 +528,40 @@ def dead_ref(snap: dict, now: float) -> list[dict]:
                 if len(dead) == 1 else
                 f"{first} and other entities on a dashboard no longer exist")
         quoted = [f"'{t}'" for t in titles]
+        said = [names.get(t, t) for t in titles]
         # Only a personal device's own readings (a phone's health sensors):
         # nothing in the house is touched, so it is a tidy-up, not a
         # warning, and the proposal is the removal of exactly those cards.
         owner = _personal_owner(house, dead)
         shown = set().union(*(on_board.get(t, set()) for t in titles))
-        fix, found, replaced = (("", "", []) if owner else
-                                _repair(house, dead, places, titles, shown))
-        where = _where_shown(dead, places, titles)
-        out.append({
+        fix, found, replaced, offered = (("", "", [], []) if owner else
+                                         _repair(house, dead, shown))
+        where = _where_shown(dead, places, titles, names)
+        boards_said = _and_words([_board(t) for t in said])
+        row = {
             "text": text[:1].upper() + text[1:],
-            # One label a device, numbered copies merged, every one said
-            # while they fit (#1334).
+            # What the row is compared by from pass to pass
+            # (`names_moved`): left as it was, the dashboards by title.
+            # The household reads `shown_detail`.
             "detail": ("Missing: " + entity_list(house, dead, budget=240)
                        + ". Shown on "
                        + ("the dashboard " if len(titles) == 1 else "the dashboards ")
                        + join_names(quoted, 8, budget=150) + ", where "
                        + ("it renders" if len(dead) == 1 else "each one renders")
                        + " as a red 'entity not available' tile."),
-            "fix": fix or _removal_fix(dead, titles, owner),
+            "fix": fix or _removal_fix(house, dead),
             # What the card shows (#1326): the dashboard and the device in
             # household words, over `text` and `detail`, which stay what
             # the row is keyed and compared by.
-            "headline": headline(house, dead, titles),
+            "headline": headline(house, dead, said),
+            # Where the cards are, said once (#1855), then what brAIn read
+            # about each replacement; the step says only the change.
             "shown_detail": ((missing_line(house, dead) + " Each shows"
                               if len(dead) > 1 else "It shows")
                              + " as a red "
                              "'entity not available' tile"
                              + (f" on {where}." if where else
-                                "." if len(titles) == 1 else
-                                ", on " + join_names(quoted, 8, budget=150)
-                                + ".")
+                                f" on {boards_said}.")
                              + (f" They are {owner}'s own readings; nothing "
                                 "in the house uses them." if owner else "")
                              + (f" {found}" if found else "")),
@@ -494,7 +572,10 @@ def dead_ref(snap: dict, now: float) -> list[dict]:
             # Every missing entity, for the card's Show all and so a Wrong
             # answers each (the sentence names only what fits).
             "items": dead,
-        })
+        }
+        if offered:
+            row["fix_choices"] = offered
+        out.append(row)
     return out
 
 

@@ -582,6 +582,8 @@ def _from_finding(row: dict, snoozes: dict[str, int]) -> dict:
         "fix_label": (str(row.get("fix_label") or "")
                       if row.get("step_edit") else ""),
         "step_edit": dict(row.get("step_edit") or {}),
+        # A check's two answers to a replacement it found (#1838).
+        "fix_choices": list(row.get("fix_choices") or []),
         # What an automation's row watches and acts on (`importance`).
         "touches": list(row.get("touches") or []),
         # A note brAIn filed about itself (`triage.is_note`): one press.
