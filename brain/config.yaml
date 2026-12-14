@@ -1,7 +1,7 @@
 ---
 name: "brAIn"
 description: "Give your smart home a mind — Claude with full run of Home Assistant: every entity, device, area, dashboard and automation, plus insights, findings, memory, voice and a terminal"
-version: "5.5.106"
+version: "5.5.107"
 slug: "brain"
 init: false
 
@@ -51,12 +51,10 @@ panel_admin: true
 # reverse-proxies /terminal/ to ttyd over loopback), so the default is off
 # and a user who wants a kiosk assigns a port in the Network panel.
 #
-# The port asks for HTTP Basic auth either way: run.sh generates the
-# password into /data/terminal-credential, ttyd itself listens only on a
-# root-only UNIX socket (so the password is never on its command line,
-# where `ps` showed it to every process), and the panel answers 7681 and
-# asks for the password before relaying anything to ttyd. Turning the port
-# on is not the same as turning authentication off.
+# ttyd requires HTTP Basic auth either way now: run.sh generates the
+# password into /data/terminal-credential and the panel presents it
+# upstream, so turning the port on is no longer the same as turning
+# authentication off.
 ports:
   7681/tcp: null
 ports_description:
