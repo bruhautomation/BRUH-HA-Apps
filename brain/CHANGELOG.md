@@ -2,6 +2,12 @@
 
 All notable changes to **brAIn**, newest first. This project adheres to [Semantic Versioning](https://semver.org).
 
+## 5.5.81
+
+### Removed
+
+- 5.5.76's change (#892) is taken back out, the last of the three changes behind 5.5.78 (brAIn restarted repeatedly or did not finish starting on this house after 5.5.78, and that could not be tied to one change). Routines go back to not taking in what is turned on by hand after them, and cards go back to not taking in a device's new choices, as in 5.5.75 (1762).
+
 ## 5.5.80
 
 ### Removed
