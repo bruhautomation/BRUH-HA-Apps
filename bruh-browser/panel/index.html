@@ -29,6 +29,13 @@
         placeholder="What should it do on the web?"></textarea>
       <button type="button" id="composeStart">Start</button>
     </div>
+    <fieldset id="composeControl" class="ways">
+      <legend>How it drives the browser</legend>
+      <label class="check"><input type="radio" name="control" value="direct">
+        <span><strong>Like a person</strong>: it looks at the screen and uses the mouse and keyboard. Works on any site, including Amazon, LinkedIn and Reddit.</span></label>
+      <label class="check"><input type="radio" name="control" value="extension">
+        <span><strong>Claude extension</strong>: the Claude in Chrome extension. Needs setup steps 1 to 5; some sites refuse it.</span></label>
+    </fieldset>
     <div id="composeMore" class="compose-more" hidden>
       <label class="check"><input type="checkbox" id="composeHistory">
         <span>This reads my past orders (saves what I usually buy as a shopping profile)</span></label>
@@ -65,6 +72,10 @@
 
   <section id="setup" class="card" hidden aria-labelledby="setupTitle">
     <h2 id="setupTitle">Set up, once</h2>
+    <h3>Like a person (screen, mouse and keyboard)</h3>
+    <p class="muted">Needs one thing: Claude Code signed in, which is step 3 below and happens by itself when brAIn is signed in with your Claude account. No extension.</p>
+    <ol id="directSteps" class="steps"></ol>
+    <h3>Claude extension</h3>
     <p class="note"><strong>Both sign-ins must be the same Claude account</strong>: the
       extension in step 2 and Claude Code in step 3. A paid Claude plan (Pro, Max,
       Team or Enterprise) is needed; an API key does not work here.</p>
@@ -96,6 +107,8 @@
         <ul>
           <li><strong>One errand runs at a time</strong>, because there is one Chrome. Up to three more wait under Up next.</li>
           <li>A separate Claude runs inside this app for that one errand and works the Chrome you see under Live browser. It has the browser and nothing else: no files, no Home Assistant.</li>
+          <li><strong>Two ways to drive it.</strong> <em>Like a person</em>: it looks at pictures of the screen and uses the mouse and keyboard, so it works on any site a person can use. <em>Claude extension</em>: the Claude in Chrome extension reads pages directly, which is quicker where it is allowed. You choose under New errand; brAIn chooses for the errands it starts.</li>
+          <li><strong>When it needs you</strong> (a sign-in, a CAPTCHA, a code, a question) brAIn sends your phone a picture of the screen. Tap it to come here and help.</li>
           <li><strong>What it did</strong> lists each step as it happens: the pages it opened, what it looked for, and what it said to itself.</li>
           <li>When it cannot go on (a sign-in, a choice only you can make) it stops and asks, on this page and through brAIn.</li>
           <li>When it finishes you get its report, and the cart if it built one. <strong>Follow up</strong> carries on in the same tab (“also add bananas”).</li>

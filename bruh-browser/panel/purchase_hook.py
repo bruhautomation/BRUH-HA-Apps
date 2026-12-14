@@ -3,7 +3,8 @@
 
 Wired by `runner.settings_file` into every errand's `--settings`, as a
 PreToolUse hook (`pre`) and a PostToolUse hook (`post`) on
-`mcp__claude-in-chrome__.*`. The runner tells it whether THIS errand may buy
+`mcp__claude-in-chrome__.*` and on the direct-control tools
+`mcp__desktop__.*`. The runner tells it whether THIS errand may buy
 (`BROWSER_PURCHASE_APPROVED=1`, set only for a purchase task the panel
 approved: `tasks.check_approval`) and where its notes live
 (`BROWSER_TASK_STATE`). The model cannot change either: it has no shell.
@@ -20,6 +21,13 @@ places an order or pays**, with the reason handed back to the model:
   remembers the references (`ref_12`) of elements whose line carries one of
   those labels, so a later click by reference is refused even though the
   click's own input says nothing but `ref_12`.
+
+**Direct control is guarded by what the model says it is pressing.** A
+click there is a point on a picture, so `hands_mcp.py` refuses a click that
+does not carry `target`, the control's label in words, and `pre` reads it
+like any other input: a click whose target is "the Place your order button"
+is refused. A model that mislabels what it presses passes, so in that mode
+the net is thinner still.
 
 **This is a net, not a guarantee, and every page that documents it says
 so.** A click by screen coordinates names no element, a keyboard Enter on a
@@ -43,6 +51,9 @@ import re
 import sys
 
 CHROME_PREFIX = "mcp__claude-in-chrome__"
+# Direct control (`hands_mcp.py`): the same guard on the screen tools.
+DESKTOP_PREFIX = "mcp__desktop__"
+GUARDED = (CHROME_PREFIX, DESKTOP_PREFIX)
 
 # Order-placing and paying controls, as their words run together once case,
 # spaces and punctuation are folded away.
@@ -137,10 +148,17 @@ def refusal(what: str) -> str:
 
 def pre(payload: dict) -> int:
     tool = str(payload.get("tool_name") or "")
-    if not tool.startswith(CHROME_PREFIX):
+    if not tool.startswith(GUARDED):
         return 0
     tool_input = payload.get("tool_input")
-    texts = _strings(tool_input, [])
+    if tool.startswith(DESKTOP_PREFIX):
+        # What it says it is pressing. Not what it types: words typed into a
+        # search box or a message press nothing ("buy now pay later" is a
+        # thing people search for).
+        target = tool_input.get("target") if isinstance(tool_input, dict) else None
+        texts = [target] if isinstance(target, str) else []
+    else:
+        texts = _strings(tool_input, [])
     for text in texts:
         found = order_words(text)
         if found:
@@ -157,7 +175,7 @@ def pre(payload: dict) -> int:
 
 def post(payload: dict) -> int:
     tool = str(payload.get("tool_name") or "")
-    if not tool.startswith(CHROME_PREFIX):
+    if not tool.startswith(GUARDED):
         return 0
     found: set[str] = set()
     for text in _strings(payload.get("tool_response"), []):

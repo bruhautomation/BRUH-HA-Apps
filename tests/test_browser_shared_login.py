@@ -107,6 +107,104 @@ class TestBrainLendsOnlyToBruhBrowser(PanelCase):
         self.assertEqual(json.loads(text)["reason"], "not_account")
 
 
+class TestAStuckErrandsPictureGoesOnlyWhereBrainSendsIt(PanelCase):
+    """BRUH Browser asks brAIn to tell a phone, with a picture of a browser
+    signed in to the household's sites."""
+    JPEG = "/9j/4AAQSkZJRgABAQ=="
+
+    def setUp(self):
+        super().setUp()
+        import ha_data
+        import sibling_login
+        tmp = Path(self.tmp.name)
+        self.token_file = tmp / "api_token"
+        self.token_file.write_text(TOKEN)
+        self.pictures = tmp / "media"
+        self.sent = []
+
+        async def send(service, title, message, timeout=15, data=None):
+            self.sent.append({"service": service, "title": title, "message": message,
+                              "data": data or {}})
+
+        self.service = "mobile_app_phone"
+        self._patches = [
+            patch.object(sibling_login, "BROWSER_TOKEN_FILE", str(self.token_file)),
+            patch.object(sibling_login, "HELP_DIR", str(self.pictures)),
+            patch.object(ha_data, "send_notification", send),
+            patch.object(self.server, "_findings_notify_target",
+                         lambda: (self.service, "warning")),
+        ]
+        for p in self._patches:
+            p.start()
+        self.server._BROWSER_HELP_LAST["at"] = 0.0
+
+    def tearDown(self):
+        for p in self._patches:
+            p.stop()
+        super().tearDown()
+
+    def ask(self, body, header="Bearer " + TOKEN):
+        from aiohttp import web
+        from aiohttp.test_utils import TestClient, TestServer
+
+        async def go():
+            app = web.Application()
+            app.router.add_post("/api/sibling/browser-help",
+                                self.server.h_sibling_browser_help)
+            async with TestClient(TestServer(app)) as client:
+                res = await client.post("/api/sibling/browser-help", json=body,
+                                        headers={"Authorization": header} if header else {})
+                return res.status, await res.json()
+        self.server._BROWSER_HELP_LAST["at"] = 0.0
+        return asyncio.run(go())
+
+    def body(self, **more):
+        return {"task": "abc123", "kind": "captcha", "text": "Tick the box",
+                "slug": "a0d7b954_bruh-browser", "image": self.JPEG, **more}
+
+    def test_nobody_without_bruh_browsers_token_reaches_a_phone(self):
+        for header in (None, "Bearer wrong" + "x" * 40, TOKEN):
+            status, _ = self.ask(self.body(), header)
+            self.assertEqual(status, 403)
+        self.assertEqual(self.sent, [])
+        self.assertFalse(self.pictures.exists())
+
+    def test_the_companion_app_gets_the_picture_and_the_link(self):
+        status, answer = self.ask(self.body())
+        self.assertEqual((status, answer["picture"]), (200, True))
+        data = self.sent[0]["data"]
+        self.assertTrue(data["image"].startswith("/media/local/"))
+        self.assertEqual(data["url"], "/hassio/ingress/a0d7b954_bruh-browser")
+        self.assertEqual(len(list(self.pictures.iterdir())), 1)
+
+    def test_another_notifier_gets_words_and_no_picture_is_kept(self):
+        self.service = "telegram_family"
+        status, answer = self.ask(self.body())
+        self.assertEqual((status, answer["picture"]), (200, False))
+        self.assertEqual(self.sent[0]["data"], {})
+        self.assertFalse(self.pictures.exists())
+
+    def test_what_is_not_a_picture_or_names_another_page_is_dropped(self):
+        status, answer = self.ask(self.body(image="aGVsbG8gd29ybGQ=",
+                                            slug="../../config/www"))
+        self.assertEqual((status, answer["picture"]), (200, False))
+        self.assertNotIn("image", self.sent[0]["data"])
+        self.assertNotIn("url", self.sent[0]["data"])
+
+    def test_old_pictures_do_not_pile_up(self):
+        import sibling_login
+        self.pictures.mkdir()
+        for i in range(30):
+            (self.pictures / f"old{i}.jpg").write_bytes(b"x")
+        old = self.pictures / "ancient.jpg"
+        old.write_bytes(b"x")
+        os.utime(old, (1, 1))
+        self.ask(self.body())
+        names = [p.name for p in self.pictures.iterdir()]
+        self.assertLessEqual(len(names), sibling_login.HELP_KEEP)
+        self.assertNotIn("ancient.jpg", names)
+
+
 def _browser_login():
     sys.path.insert(0, str(BROWSER_PANEL))
     try:

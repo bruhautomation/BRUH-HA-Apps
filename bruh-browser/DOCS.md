@@ -31,9 +31,42 @@ does not cover. It is built to fail loudly and say which setup step to redo,
 but the first real run on your box may still find something that needs a
 fix. If it does, brAIn's development loop can report it.
 
+## Two ways to drive the browser
+
+Every errand runs one of two ways. You choose under **New errand**; brAIn
+chooses for the errands it starts; the `default_control` option decides when
+nobody does.
+
+- **Like a person** (direct control). Claude looks at pictures of the screen
+  and uses the mouse and keyboard: it clicks, types, scrolls, switches tabs
+  and uses the address bar, as you would. It works on any site a person can
+  use, including the ones the extension refuses (Amazon, LinkedIn, Reddit),
+  and needs only Claude Code signed in (step 3 below, which happens by
+  itself when brAIn is signed in with your Claude account). No extension.
+  It is slower than the extension, because each step is a look and a move.
+- **Claude extension.** Anthropic's Claude in Chrome extension reads pages
+  directly. It is quicker where it is allowed, needs all five setup steps,
+  and can also drive a Chrome on another computer.
+
+Both run in the same queue, stop and ask the same way, and are under the
+same rule about buying.
+
+**When an errand needs you** (a sign-in, a CAPTCHA, a verification code, a
+question), brAIn sends a notification to the phone it is set to notify, with
+a picture of the browser's screen where the notifier is the Home Assistant
+app. Tap it to open this page and help. An errand never solves a CAPTCHA or
+types a password or a code itself. Turn this off with `notify_when_stuck`.
+
+Some sites' terms do not allow automated use of an account. What you ask an
+errand to do on a site is yours to decide.
+
 ## Setting it up
 
-Open **Browser** in the sidebar. The page shows five steps, each with its
+**Like a person** needs no setup beyond Claude Code's sign-in: open
+**Setup**, check "Claude Code is signed in", and press **Run the Test**
+under it.
+
+**Claude extension:** the page shows five steps, each with its
 real state (done, or not yet), above the live browser:
 
 1. **Install the Claude extension.** Chrome installs it by itself through
@@ -154,6 +187,8 @@ approval.
 | `max_turns` | `80` | The most steps one errand takes before it stops and asks you to continue it. |
 | `task_timeout_minutes` | `30` | An errand still running after this long is stopped and reported. |
 | `purchase_tolerance_percent` | `0` | How far an approved cart's total may move before the order is placed (a price change). `0` means exactly the approved total; anything else and the errand stops and tells you. |
+| `default_control` | `direct` | How an errand drives the browser when nobody says: `direct` (like a person: screen, mouse and keyboard) or `extension` (Claude in Chrome). |
+| `notify_when_stuck` | `true` | When an errand stops to ask you something, brAIn sends your phone a notification with a picture of the browser's screen. |
 | `screen_resolution` | `1366x900` | The virtual screen Chrome draws on. |
 | `log_level` | `info` | How much the app writes to its log. |
 
@@ -170,6 +205,14 @@ approval.
   only when this app asks with its own token. brAIn keeps the part that
   renews the sign-in, so this app asks again before each errand. The copy
   is kept with the profile, outside backups.
+- **A picture of the screen goes to your phone when an errand needs you.**
+  It shows whatever page is open, signed in as you. This app hands it to
+  brAIn over the apps' own network with its token; brAIn keeps it in Home
+  Assistant's media folder (served only to signed-in users, under a name
+  nobody can guess, for a day at most) and sends it to the phone it is set
+  to notify. Other notifiers get the words without the picture.
+- **Like a person sees the whole screen**, not one tab: every tab's title
+  and anything else open in this Chrome is in the pictures Claude is shown.
 - **Only you can see the browser.** The page is admin-only in the sidebar,
   and the screen is reachable through Home Assistant's sidebar and nothing
   else. brAIn reaches only the errand API, with a token this app writes to
@@ -182,7 +225,10 @@ approval.
   every errand runs with a check that refuses a click on anything labelled
   "Place order", "Buy now", "Pay" and the like when the errand has no
   approved purchase. A site can label its button any way it likes, and a
-  click at a screen position names nothing, so the guard is a second line;
+  click at a screen position names nothing. Driving the browser like a
+  person is all clicks at screen positions, so there the guard reads what
+  Claude says it is clicking, which is thinner still. The guard is a second
+  line;
   the first is that no errand is ever told it may buy without your yes.
 
 ## Your shopping profile

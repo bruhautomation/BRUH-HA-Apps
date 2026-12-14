@@ -21,6 +21,7 @@ ENV ADDON_VERSION=${ADDON_VERSION} \
 RUN apt-get update && apt-get install -y --no-install-recommends \
       ca-certificates curl jq gnupg \
       xvfb x11vnc openbox x11-utils xdotool dbus-x11 xterm xdg-utils \
+      scrot xclip python3-pil \
       novnc \
       fonts-dejavu-core fonts-liberation2 fonts-noto-color-emoji \
       python3 python3-aiohttp \

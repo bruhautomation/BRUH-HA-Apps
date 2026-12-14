@@ -189,18 +189,20 @@ def check_approval(tasks: dict, approval, now: float,
 
 class Errands:
     def __init__(self, store: Path, run, settings, *, before_run=None, browsers=None,
-                 profiles=None, now=time.time):
+                 profiles=None, on_pause=None, now=time.time):
         """`run(task, on_progress, stop_event) -> outcome` is the runner seam;
         `settings()` answers {tolerance_percent}; `before_run()` readies the
         screen (closes the sign-in window) and may answer a sentence that
         fails the errand; `browsers` (a `browsers.Browsers`, or None in a
-        test) chooses the browser each errand drives."""
+        test) chooses the browser each errand drives; `on_pause(task)` is told
+        when an errand stops to ask a person (the picture sent to a phone)."""
         self.store = Path(store)
         self.run = run
         self.settings = settings
         self.before_run = before_run
         self.browsers = browsers
         self.profiles = profiles
+        self.on_pause = on_pause
         self.now = now
         self.lock = threading.Lock()
         self.wake = threading.Event()
@@ -350,9 +352,21 @@ class Errands:
             rows.sort(key=lambda t: t.get("finished_at") or 0)
             return self.public(rows[-1]) if rows else None
 
-    def last_test(self) -> dict | None:
+    def default_control(self) -> str:
+        """Which way an errand runs when nobody said: the `default_control`
+        option, else the extension (what every stored errand was)."""
+        try:
+            chosen = self.settings().get("control")
+        except Exception:  # noqa: BLE001 — a settings fault must not pick for it
+            chosen = None
+        return chosen if chosen in runner.CONTROLS else "extension"
+
+    def last_test(self, control: str = "extension") -> dict | None:
+        """The latest setup Test of that kind: the extension's five steps and
+        direct control each have their own."""
         with self.lock:
-            tests = sorted((t for t in self.tasks.values() if t.get("kind") == "test"),
+            tests = sorted((t for t in self.tasks.values() if t.get("kind") == "test"
+                            and (t.get("control") or "extension") == control),
                            key=lambda t: t.get("created_at") or 0)
             return self.public(tests[-1]) if tests else None
 
@@ -361,7 +375,8 @@ class Errands:
     def create(self, prompt: str, *, purchase: bool = False, source: str = "",
                approval=None, kind: str = "errand",
                browser: str | None = None, history: bool = False,
-               profile: str = "", replace: bool = False) -> tuple[dict | None, str]:
+               profile: str = "", replace: bool = False,
+               control: str = "") -> tuple[dict | None, str]:
         """(the new errand, "") or (None, the sentence that refuses it).
 
         `history` marks an errand created to read the household's order
@@ -370,8 +385,16 @@ class Errands:
         person, for an errand whose words name no store; otherwise only the
         profile of a store the words name is carried. A purchase carries
         neither. `replace` stops the running errand and everything waiting
-        first, so this one is next."""
+        first, so this one is next. `control` is how the errand drives the
+        browser: "extension" (Claude in Chrome) or "direct" (the screen,
+        mouse and keyboard, `hands_mcp.py`); unsaid, the add-on's default. A
+        purchase runs the way its cart was built."""
         words = str(prompt or "").strip()
+        control = str(control or "").strip().lower()
+        if control and control not in runner.CONTROLS:
+            return None, ("`control` is \"extension\" (the Claude in Chrome extension) "
+                          "or \"direct\" (the screen, mouse and keyboard).")
+        control = control or self.default_control()
         profile = str(profile or "").strip()
         if purchase and (history or profile):
             return None, ("A purchase never reads order history or carries a shopping "
@@ -413,18 +436,21 @@ class Errands:
                     "approved_from": None, "approved_total": None, "turns": None,
                     "cost_usd": None, "prompt": words[:MAX_PROMPT], "question": None,
                     "reply": "", "answers": [], "declined": False,
+                    "control": control,
                     "browser": browser or None, "browser_own": None,
                     "history": bool(history) and kind == "errand" and not purchase,
                     "browser_label": "", "activity": [], "follow_ups": []}
             task["queued_at"] = task["created_at"]
             if kind == "test":
-                task["prompt"] = "Setup test: open example.com and read its heading"
+                task["prompt"] = ("Setup test: open example.com and read its heading"
+                                  + (" (direct control)" if control == "direct" else ""))
                 task["message"] = TEST_MESSAGE
             elif purchase:
                 tolerance = float(self.settings().get("tolerance_percent") or 0)
                 cart = cart_task["cart"]
                 task.update(purchase_approved=True, approved_from=cart_task["id"],
                             approved_total=cart["total"], browser="own",
+                            control=cart_task.get("control") or "extension",
                             prompt=f"Place the order for the cart in errand {cart_task['id']}",
                             message=purchase_message(task_id, cart_task, tolerance))
             else:
@@ -654,7 +680,11 @@ class Errands:
                     self._note(live, line, kind if kind in ("step", "says") else "step")
 
         pick = None
-        if not problem and self.browsers is not None and not task.get("resume_session"):
+        if runner.is_direct(task):
+            # Direct control is this add-on's own screen: no extension, so no
+            # browser to choose or pin.
+            pick = {"device": None, "own": True, "name": "This add-on's screen"}
+        elif not problem and self.browsers is not None and not task.get("resume_session"):
             try:
                 pick = self.browsers.preflight(task.get("browser"))
             except Exception as exc:  # noqa: BLE001 — choosing must not crash the worker
@@ -751,6 +781,14 @@ class Errands:
                                       live["state"], "Failed"), "event")
             self.stops.pop(task["id"], None)
             self._save()
+            paused = self.public(live) if live is not None \
+                and live["state"] == "needs_you" else None
+        if paused and self.on_pause is not None:
+            try:
+                self.on_pause(paused)
+            except Exception:  # noqa: BLE001 — telling a phone never fails an errand
+                log.exception("Could not tell anyone that errand %s is waiting",
+                              task["id"])
         return True
 
     def loop(self) -> None:

@@ -45,6 +45,12 @@ What it guarantees the caller:
   extension under `bypassPermissions`), and a tool result that says the
   extension is still waiting on its own prompt stops the run with a pause of
   kind `extension` (`EXTENSION_SIGNS`).
+* **Or no extension at all** (`control: "direct"` on the task): the same
+  errand, queue, structured answer and spending guard, with `--chrome`
+  replaced by `--mcp-config` naming one server, `hands_mcp.py`, whose tools
+  are a picture of the screen, the mouse and the keyboard. It drives this
+  add-on's own Chrome only, needs neither the extension nor its sign-in,
+  and is given three times the steps (a step is one click).
 * **The browser it drives is the one `browsers.preflight` chose**, pinned
   by device id, and a `list_connected_browsers` answer that shows another
   browser in use, or Claude Code saying several are connected and none is
@@ -66,6 +72,14 @@ import profiles
 
 CHROME_PREFIX = "mcp__claude-in-chrome__"
 ALLOWED = ("mcp__claude-in-chrome", "StructuredOutput")
+# Direct control (`hands_mcp.py`): the screen, the mouse and the keyboard,
+# and nothing of the extension. A task's `control` says which way it runs.
+DESKTOP_PREFIX = "mcp__desktop__"
+ALLOWED_DIRECT = ("mcp__desktop", "StructuredOutput")
+CONTROLS = ("extension", "direct")
+# A step by screenshot is smaller than a step through the extension (one
+# click, one picture), so the same errand takes more of them.
+DIRECT_TURNS_FACTOR = 3
 DENIED = (
     "Bash", "Read", "Write", "Edit", "MultiEdit", "NotebookEdit", "Glob",
     "Grep", "LS", "WebFetch", "WebSearch", "Task", "Agent", "TodoWrite",
@@ -278,42 +292,79 @@ class RunConfig:
     timeout_s: int = 1800
     system_prompt: str = ""
     hook: str = ""
+    system_prompt_direct: str = ""
+    hands: str = ""          # hands_mcp.py, the direct-control tools
     run_dir: Path = Path("/data/run")
     cwd: Path = Path("/data/home/errands")
     env: dict = field(default_factory=dict)
 
 
-def settings_file(cfg: RunConfig) -> Path:
+def is_direct(task: dict) -> bool:
+    return task.get("control") == "direct"
+
+
+def tool_prefix(task: dict) -> str:
+    return DESKTOP_PREFIX if is_direct(task) else CHROME_PREFIX
+
+
+def max_turns(task: dict, cfg: RunConfig) -> int:
+    return min(cfg.max_turns * DIRECT_TURNS_FACTOR, 900) if is_direct(task) \
+        else cfg.max_turns
+
+
+def settings_file(cfg: RunConfig, direct: bool = False) -> Path:
     """The run's own settings: the spending guard, and the same allow and
-    deny lists as the flags, so a CLI that ignored one still meets the other."""
+    deny lists as the flags, so a CLI that ignored one still meets the other.
+    The guard is on both sets of tools whichever way the errand runs."""
     hook = f"python3 {cfg.hook}"
+    matcher = f"({CHROME_PREFIX}|{DESKTOP_PREFIX}).*"
     doc = {
         "hooks": {
-            "PreToolUse": [{"matcher": f"{CHROME_PREFIX}.*", "hooks": [
+            "PreToolUse": [{"matcher": matcher, "hooks": [
                 {"type": "command", "command": f"{hook} pre", "timeout": 10}]}],
-            "PostToolUse": [{"matcher": f"{CHROME_PREFIX}.*", "hooks": [
+            "PostToolUse": [{"matcher": matcher, "hooks": [
                 {"type": "command", "command": f"{hook} post", "timeout": 10}]}],
         },
-        "permissions": {"allow": list(ALLOWED), "deny": list(DENIED)},
+        "permissions": {"allow": list(ALLOWED_DIRECT if direct else ALLOWED),
+                        "deny": list(DENIED)},
         "autoMemoryEnabled": False,
     }
     cfg.run_dir.mkdir(parents=True, exist_ok=True)
-    path = cfg.run_dir / "settings.json"
+    path = cfg.run_dir / ("settings-direct.json" if direct else "settings.json")
+    path.write_text(json.dumps(doc, indent=1), encoding="utf-8")
+    return path
+
+
+def mcp_config(cfg: RunConfig) -> Path:
+    """The one MCP server a direct errand has: the screen tools."""
+    doc = {"mcpServers": {"desktop": {"command": "python3", "args": [cfg.hands]}}}
+    cfg.run_dir.mkdir(parents=True, exist_ok=True)
+    path = cfg.run_dir / "desktop-mcp.json"
     path.write_text(json.dumps(doc, indent=1), encoding="utf-8")
     return path
 
 
 def command(task: dict, cfg: RunConfig, settings: Path) -> list[str]:
-    argv = [cfg.claude_bin, "--chrome", "-p",
-            "--output-format", "stream-json", "--verbose",
-            "--model", cfg.model, "--max-turns", str(cfg.max_turns),
-            "--append-system-prompt", cfg.system_prompt,
-            "--tools", "",
-            "--allowedTools", ",".join(ALLOWED),
-            "--disallowedTools", ",".join(DENIED),
-            "--permission-mode", "dontAsk",
-            "--settings", str(settings),
-            "--json-schema", json.dumps(SCHEMA, separators=(",", ":"))]
+    direct = is_direct(task)
+    argv = [cfg.claude_bin]
+    if direct:
+        # No --chrome: the extension has no part in it. --strict-mcp-config
+        # so nothing but the screen tools is loaded, whatever the home holds.
+        argv += ["--mcp-config", str(mcp_config(cfg)), "--strict-mcp-config"]
+    else:
+        argv.append("--chrome")
+    argv += ["-p",
+             "--output-format", "stream-json", "--verbose",
+             "--model", cfg.model, "--max-turns", str(max_turns(task, cfg)),
+             "--append-system-prompt",
+             (cfg.system_prompt_direct or cfg.system_prompt) if direct
+             else cfg.system_prompt,
+             "--tools", "",
+             "--allowedTools", ",".join(ALLOWED_DIRECT if direct else ALLOWED),
+             "--disallowedTools", ",".join(DENIED),
+             "--permission-mode", "dontAsk",
+             "--settings", str(settings),
+             "--json-schema", json.dumps(SCHEMA, separators=(",", ":"))]
     if task.get("resume_session"):
         argv += ["--resume", str(task["resume_session"])]
     return argv
@@ -354,8 +405,10 @@ def environment(task: dict, cfg: RunConfig, state_path: Path) -> dict:
 
 def describe(name: str, args) -> str:
     """A tool call as a progress line a person can read."""
-    short = name[len(CHROME_PREFIX):] if name.startswith(CHROME_PREFIX) else name
     args = args if isinstance(args, dict) else {}
+    if name.startswith(DESKTOP_PREFIX):
+        return describe_direct(name[len(DESKTOP_PREFIX):], args)
+    short = name[len(CHROME_PREFIX):] if name.startswith(CHROME_PREFIX) else name
     if short == "navigate":
         return f"Opening {str(args.get('url') or 'a page')[:90]}"
     if short == "computer":
@@ -383,6 +436,26 @@ def describe(name: str, args) -> str:
     if short == "StructuredOutput":
         return "Writing the report"
     return short.replace("_", " ").capitalize()
+
+
+def describe_direct(short: str, args: dict) -> str:
+    """A direct-control call as a progress line: what it pressed, in the
+    model's own word for it (`target`), which is page-derived text and is
+    drawn as text wherever it is shown."""
+    if short == "open_url":
+        return f"Opening {str(args.get('url') or 'a page')[:90]}"
+    if short == "page_text":
+        return "Reading the page's text"
+    action = str(args.get("action") or "")
+    target = " ".join(str(args.get("target") or "").split())[:80]
+    if action.endswith("_click"):
+        return f"Clicking {target}" if target else "Clicking"
+    return {"screenshot": "Looking at the screen", "type": "Typing",
+            "key": f"Pressing {str(args.get('text') or 'a key')[:30]}",
+            "scroll": f"Scrolling {str(args.get('scroll_direction') or 'down')[:5]}",
+            "mouse_move": "Pointing at something", "left_click_drag": "Dragging",
+            "wait": "Waiting for the page",
+            "zoom": "Looking closer at the screen"}.get(action, "Using the screen")
 
 
 def _texts(content) -> list[str]:
@@ -527,7 +600,7 @@ def _run(task: dict, cfg: RunConfig, on_progress, stop) -> dict:
            "order_number": "", "session_id": task.get("resume_session") or "",
            "turns": None, "cost_usd": None, "steps": 0}
     try:
-        settings = settings_file(cfg)
+        settings = settings_file(cfg, is_direct(task))
         cfg.cwd.mkdir(parents=True, exist_ok=True)
         state_path = cfg.run_dir / f"task-{task['id']}.json"
         prompt = opening(task)
@@ -591,10 +664,17 @@ def _run(task: dict, cfg: RunConfig, on_progress, stop) -> dict:
         if kind == "system" and event.get("subtype") == "init":
             out["session_id"] = str(event.get("session_id") or out["session_id"])
             tools = [str(t) for t in event.get("tools") or []]
-            if not any(t.startswith(CHROME_PREFIX) for t in tools):
-                servers = ", ".join(f"{s.get('name')}: {s.get('status')}"
-                                    for s in event.get("mcp_servers") or []
-                                    if isinstance(s, dict)) or "none"
+            servers = ", ".join(f"{s.get('name')}: {s.get('status')}"
+                                for s in event.get("mcp_servers") or []
+                                if isinstance(s, dict)) or "none"
+            if is_direct(task) and not any(t.startswith(DESKTOP_PREFIX) for t in tools):
+                fatal = (None, "Claude Code started without the screen tools that "
+                               "direct control uses (MCP servers: " + servers +
+                               "). Restart BRUH Browser; if it happens again, this "
+                               "is a fault in the add-on.")
+                ended_by = "fatal"
+                break
+            if not is_direct(task) and not any(t.startswith(CHROME_PREFIX) for t in tools):
                 fatal = (3, "Claude Code started without its Chrome tools, so the "
                             "Chrome integration is off (MCP servers: " + servers +
                             "). It needs a paid Claude plan signed in with /login, "
@@ -687,7 +767,7 @@ def _run(task: dict, cfg: RunConfig, on_progress, stop) -> dict:
     subtype = str(result.get("subtype") or "")
     text = str(result.get("result") or "")
     if subtype == "error_max_turns":
-        out["error"] = (f"The errand used all {cfg.max_turns} steps (the max_turns "
+        out["error"] = (f"The errand used all {max_turns(task, cfg)} steps (the max_turns "
                         "option) before it finished. It can be continued, or asked "
                         "again with less to do.")
         out["state"] = "needs_you"

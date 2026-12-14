@@ -103,6 +103,8 @@ main {
   outline: 2px solid var(--accent); outline-offset: 2px;
 }
 .compose-more { display: grid; gap: var(--sp-3); }
+.ways { border: 0; margin: 0; padding: 0; display: grid; gap: var(--sp-2); min-width: 0; }
+.ways legend { padding: 0; margin-bottom: var(--sp-2); color: var(--muted); font-size: var(--fs-small); }
 .check { display: flex; gap: var(--sp-2); align-items: flex-start; cursor: pointer; }
 .check input { width: 20px; height: 20px; margin: 0; flex: none; accent-color: var(--accent); }
 

@@ -768,6 +768,14 @@ asked.
   \`browser_answer\`. A sign-in, CAPTCHA, code, dialog or the extension's own
   prompt is done by a person in the live browser on BRUH Browser's page, then
   "I've done it, carry on" there.
+  **Two ways to drive it** (\`control\` on \`browser_task\`): \`direct\` looks
+  at the screen and uses the mouse and keyboard like a person, with no
+  extension, in BRUH Browser's own Chrome; \`extension\` is Claude in Chrome.
+  Left out, BRUH Browser's default applies. Use \`direct\` for Amazon,
+  LinkedIn, Reddit and other sites that refuse the extension, and retry with
+  \`direct\` when an extension errand fails on a site or on its setup. When an
+  errand stops to ask, BRUH Browser sends the household's phone a picture of
+  its screen; say so ("I've sent the screen to your phone").
   **Which browser**: errands use BRUH Browser's own Chrome unless the person
   picks another. \`browser_status\` with \`browsers: true\` lists every Claude
   in Chrome on the account; when more than one is connected and the person

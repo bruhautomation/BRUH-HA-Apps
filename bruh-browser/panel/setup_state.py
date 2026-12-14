@@ -191,3 +191,24 @@ def steps(last_test: dict | None, last_blocked: dict | None = None) -> list[dict
         {"n": 4, "title": "Let it act without asking", **acting(last_test, last_blocked)},
         {"n": 5, "title": "Test", **tested},
     ]
+
+
+def direct(steps_now: list[dict], last_test: dict | None) -> dict:
+    """Direct control (the screen, mouse and keyboard) needs one thing of the
+    five: Claude Code signed in, with any plan sign-in. It has its own Test."""
+    code = next((s for s in steps_now if s.get("n") == 3), {})
+    test = last_test or {}
+    state = test.get("state")
+    if state == "done":
+        tested = {"status": "done", "detail": test.get("answer") or "The Test passed."}
+    elif state in ("queued", "running"):
+        tested = {"status": "running", "detail": test.get("progress") or "Testing…"}
+    elif state:
+        tested = {"status": "not_yet", "detail": test.get("error") or test.get("needs_you")
+                  or "The last Test did not finish."}
+    else:
+        tested = {"status": "not_yet", "detail": "Not tested yet."}
+    return {"signed_in": code.get("status") == "done",
+            "sign_in_detail": code.get("detail") or "",
+            "test": tested,
+            "ready": code.get("status") == "done" and tested["status"] == "done"}
