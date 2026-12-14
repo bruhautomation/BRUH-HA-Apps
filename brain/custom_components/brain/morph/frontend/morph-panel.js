@@ -41,7 +41,7 @@ import * as upc from './upcoming.js';
 import * as sal from './salience.js';
 import { morph } from './morph-dom.js';
 import { caseFace, caseColor, placeCase } from './cases.js';
-import { icon as mIcon, speakHtml, esc, mix, hue, HUES, clock, ago, friendly, shortName, lightColor, SPARK, MARK, domainOf, UNAVAILABLE, fmt, climateDoing, importWithRetry, cardPage, guardDefine, loadCard, cardUrl, cardFailure, isDashChange, ASK_CONTEXT, own, checkDoorClaims, situationCurrent, unlockedLocks } from './util.js';
+import { icon as mIcon, speakHtml, esc, mix, hue, HUES, clock, ago, friendly, shortName, lightColor, SPARK, MARK, domainOf, UNAVAILABLE, fmt, climateDoing, importWithRetry, cardPage, guardDefine, loadCard, cardUrl, cardFailure, isDashChange, ASK_CONTEXT, own, checkDoorClaims, situationCurrent, unlockedLocks, fitWords } from './util.js';
 import { Scrub, SCRUB_CSS, SCRUB_PAGE_CSS } from './scrub.js';
 import { haptic } from './haptics.js';
 import { attachPull, PULL_CSS } from './pull.js';
@@ -551,6 +551,9 @@ class MorphPanel extends HTMLElement {
     if (this.rail) { clearTimeout(this._railT); this._railT = setTimeout(() => { try { this.rail.paint(); } catch (e) { /* the rail waits for the next render */ } }, 700); }
     if (Object.keys(this.s.confirm).some((k) => k.startsWith('btn:'))) this.applyConfirms();
     try { this.placeThumbs(); } catch (e) { /* the plain pressed word */ }
+    // Once now, and again when the layout's springs have set the widths.
+    try { fitWords(this.shadowRoot); } catch (e) { /* the whole words, clipped */ }
+    clearTimeout(this._fitT); this._fitT = setTimeout(() => { try { fitWords(this.shadowRoot); } catch (e) { /* the whole words, clipped */ } }, 700);
     try { this.pageIn(); } catch (e) { /* no motion */ }
     this.tickSince();
   }
@@ -2046,7 +2049,7 @@ ${asks.map((a) => this.answerHtml(a)).join('')}</div>`;
     const name = edit ? `<h2>${ric}${esc(sec.title)}</h2>` : `<h2 style="position:relative">${ric}${esc(sec.title)}</h2>`;
     // Nothing rides at the right of a room's title line: no door or motion
     // chips and no marks. The scenes sit under it as one segmented control.
-    return `${grip}<div class="secline" style="position:relative">${name}<span class="secmeta">${esc(meta)}</span>${needs ? `<span class="needs">${needs} need${needs === 1 ? 's' : ''} you</span>` : ''}${scenes}${toggle}</div>${edit ? '' : this.sleepAskHtml(sec)}${because}${edit ? `<button type="button" class="go barw" data-act="sec-edit" data-v="${esc(sec.id)}" aria-expanded="${open}">${open ? 'Close' : 'Edit'}</button>` : ''}${this.tellBox('section', sec.id)}${editor}`;
+    return `${grip}<div class="secline" style="position:relative">${name}<span class="secmeta">${esc(meta)}</span>${needs ? `<span class="needs">${needs} need${needs === 1 ? 's' : ''} you</span>` : ''}${scenes ? `<span class="sclab" aria-hidden="true" style="color:${mix(hue(sec.color), 55, 'var(--text)')}">Scenes</span>` : ''}${scenes}${toggle}</div>${edit ? '' : this.sleepAskHtml(sec)}${because}${edit ? `<button type="button" class="go barw" data-act="sec-edit" data-v="${esc(sec.id)}" aria-expanded="${open}">${open ? 'Close' : 'Edit'}</button>` : ''}${this.tellBox('section', sec.id)}${editor}`;
   }
 
   // The scene highlight is one thumb that glides to the scene in use; its
@@ -2082,9 +2085,9 @@ ${asks.map((a) => this.answerHtml(a)).join('')}</div>`;
     const cur = currentScene(H, ids);
     // One rule with the scenes card: the prefix they all share goes; scenes
     // from different areas keep the area that tells them apart.
-    // The section's own name never repeats in its scenes ("Downstairs - Bright" under Downstairs).
-    const own = new RegExp('^' + String(sec.title || '').replace(/[.*+?^${}()|[\]\\]/g, '\\$&') + '\\s+[-–]\\s+', 'i');
-    const full = (e) => { const st = H.states[e]; const n = String((st && st.attributes.friendly_name) || e.split('.').pop().replace(/_/g, ' ')); return sec.title ? n.replace(own, '') : n; };
+    // The section's own name never repeats in its scenes ("Downstairs - Bright"
+    // or "Kitchen Bright" in the Kitchen reads Bright), the tiles' rule.
+    const full = (e) => { const st = H.states[e]; const n = String((st && st.attributes.friendly_name) || e.split('.').pop().replace(/_/g, ' ')); return sec.title ? shortName(n, sec.title) : n; };
     const words = sceneWords(ids.map(full)).map((w, i) => (w === full(ids[i]) && ids.length === 1 ? sceneWord(H, ids[i]) : w));
     const sp = (this._segPos || {})[sec.title] || null;
     return `<span class="secscenes"${cardId ? ` data-card="${esc(cardId)}"` : ''} role="group" aria-label="${esc(sec.title)} scenes" style="--n:${ids.length}${sp ? `;--tx:${sp[0]}px;--tw:${sp[1]}px` : ''}"><i class="segthumb${sp ? ' on' : ''}" aria-hidden="true"></i>${ids.map((e, i) => `<button type="button" class="wd" data-act="scene" data-v="${esc(e)}" aria-pressed="${cur === e}">${esc(words[i])}</button>`).join('')}</span>`;
@@ -3834,7 +3837,7 @@ ${st.payload ? `<details class="payload"><summary>What ${esc(this.who())} receiv
   paintOverlay(ch, at) {
     if (!at) return;
     const key = ch.dataset.chart; const box = ch.closest('.ov') || ch.parentElement;
-    const labs = box.querySelector(`[data-ovlabels="${key}"]`); if (labs) labs.innerHTML = at.labels;
+    const labs = box.querySelector(`[data-ovlabels="${key}"]`); if (labs) { labs.innerHTML = at.labels; fitWords(labs); }
     const dots = box.querySelector(`[data-ovdots="${key}"]`); if (dots) dots.innerHTML = at.dots;
     const sub = box.querySelector('[data-ovsub]'); if (sub) sub.textContent = at.sub;
   }

@@ -24,7 +24,7 @@
 // it — which is what a drag needs, sixty times a second. The panel owns the
 // pointer and the state; nothing here touches it.
 
-import { esc, clock, friendly, domainOf } from './util.js';
+import { esc, clock, friendly, domainOf, fitWords } from './util.js';
 
 export const PAST_MIN = 0;           // the strip stops at now: there is no past view
 export const AHEAD_MIN = 24 * 60;    // and ahead
@@ -585,7 +585,7 @@ function swell(m, t, c, small) {
 function readoutHtml(r) {
   const dot = r.color ? `<span class="cu-dot" style="border:2px ${r.solid ? 'solid' : 'dashed'} ${r.color}"></span>` : '';
   // Whatever is at the line opens in place when its name is tapped (house change).
-  const name = r.hit ? `<button type="button" class="cu-name go" data-act="upc-open" aria-expanded="${!!r.open}"><span class="cu-nt">${esc(r.name)}</span></button>` : `<span class="cu-name quiet"><span class="cu-nt">${esc(r.name)}</span></span>`;
+  const name = r.hit ? `<button type="button" class="cu-name go" data-act="upc-open" aria-expanded="${!!r.open}"><span class="cu-nt" data-fit="…" data-full="${esc(r.name)}">${esc(r.name)}</span></button>` : `<span class="cu-name quiet"><span class="cu-nt" data-fit="…" data-full="${esc(r.name)}">${esc(r.name)}</span></span>`;
   const day = r.when.day;
   return {
     when: `<b>${day ? `<span class="cu-day">${esc(day)} </span>` : ''}${esc(r.when.time)}</b><span>${day ? `<span class="cu-day2">${esc(day.toLowerCase() === 'tomorrow' ? 'tomorrow' : day)} · </span>` : ''}${esc(r.rel)}</span>`,
@@ -751,7 +751,10 @@ export function paint(root, m, c) {
   const r = reading(m, c); const ro = readoutHtml(r);
   const lens = q('[data-cu-lens]'); if (lens) { lens.classList.toggle('hit', r.hit); lens.style.setProperty('--c', r.color || 'var(--line2)'); }
   const w = q('[data-cu-when]'); if (w && w.innerHTML !== ro.when) w.innerHTML = ro.when;
-  const wt = q('[data-cu-what]'); if (wt && wt.innerHTML !== ro.what) wt.innerHTML = ro.what;
+  // The name is shortened by whole words to fit (fitWords), so what was
+  // drawn is compared with what was last asked for, not with the DOM.
+  const wt = q('[data-cu-what]'); if (wt && wt._src !== ro.what) { wt.innerHTML = ro.what; wt._src = ro.what; }
+  fitWords(wt);
   const vp = q('[data-upc-vp]'); if (vp) { vp.setAttribute('aria-valuenow', String(Math.round(c))); vp.setAttribute('aria-valuetext', spoken(r)); }
   const atNow = Math.abs(c) < 1;
   const back = q('.cu-back'); if (back) back.hidden = atNow;
