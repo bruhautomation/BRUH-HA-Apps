@@ -544,6 +544,18 @@
         <p class="panesub">What brAIn has to say at length, like the weekly report. Your phone only says when a new one is here.</p>
       </div>
     </header>
+    <!-- brAIn's own list (#1903; `backlog.py`): what it will work next, one
+         a night while the house is quiet, what only you can pick up (a chat
+         request left unfinished), and what it did lately. -->
+    <section id="backlogBox" class="backlog" aria-labelledby="backlogTitle" hidden>
+      <h2 id="backlogTitle" class="backlogtitle">Its own list</h2>
+      <p id="backlogSub" class="backlogsub"></p>
+      <ol id="backlogList" class="backloglist"></ol>
+      <details id="backlogDoneBox" class="backlogdone" hidden>
+        <summary class="backlogdonehead">Done lately</summary>
+        <ol id="backlogDone" class="backloglist"></ol>
+      </details>
+    </section>
     <div id="notesList" class="noteslist"></div>
   </section>
 </div>

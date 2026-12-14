@@ -386,7 +386,7 @@ def record_trial(ts: int, result: dict) -> dict | None:
 
 
 def _settle(row: dict, status: str, note: str, now: float,
-            applied: dict | None = None) -> None:
+            applied: dict | None = None, by: str = "") -> None:
     entry = {
         "key": row.get("key"),
         "kind": row.get("kind"),
@@ -396,6 +396,10 @@ def _settle(row: dict, status: str, note: str, now: float,
         "source": row.get("source"),
         "settled_at": int(now),
     }
+    if by:
+        # Who said yes when it was not a person's press: the nightly step
+        # working brAIn's own list (`backlog.py`). History says so.
+        entry["by"] = by
     if playbook_class(row):
         entry["playbook_class"] = playbook_class(row)
         entry["playbook_sensors"] = sorted(playbook_sensors(row))
@@ -413,7 +417,7 @@ def _settle(row: dict, status: str, note: str, now: float,
 
 def decide(ts: int, status: str, note: str = "",
            now: float | None = None,
-           applied: dict | None = None) -> dict | None:
+           applied: dict | None = None, by: str = "") -> dict | None:
     """Accept or decline. The row leaves the list and the key is remembered.
 
     `note` is optional by design — "not for me" needs no essay, and a
@@ -435,7 +439,9 @@ def decide(ts: int, status: str, note: str = "",
         if applied:
             row["automation_id"] = applied.get("automation_id")
             row["entity_id"] = applied.get("entity_id")
-        _settle(row, status, note, now, applied)
+        if by:
+            row["by"] = by
+        _settle(row, status, note, now, applied, by)
         rows.pop(i)
         _write(rows)
         return row

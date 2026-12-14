@@ -151,6 +151,7 @@ import answers as answers_mod
 import appliances
 import atomic_write
 import automation_writer
+import backlog
 import baselines
 import brain_status
 import brief
@@ -2485,6 +2486,10 @@ async def _weekly_state(now: float) -> dict:
         limit=usage_pressure.report_lines(
             tally, await asyncio.to_thread(settings_store.load)))
     state["limit_tally"] = tally
+    # What the nightly step changed on its own this week, in code: the
+    # note's closing list (`backlog.shipped_section`), never paraphrased.
+    state["own_work"] = backlog.shipped(
+        (await asyncio.to_thread(backlog.load))["log"], since, now)
     return state
 
 
@@ -2625,6 +2630,8 @@ async def _send_weekly(now: float, *, pressed: bool = False) -> str:
         WEEKLY_STATE["last_error"] = "the reply was too short to send"
         log.warning("weekly report: %s", WEEKLY_STATE["last_error"])
         return ""
+    body += backlog.shipped_section(state.get("own_work") or [],
+                                    personality.assistant_name())
 
     WEEKLY_STATE["last_error"] = ""
     WEEKLY_STATE["last_text"] = body
@@ -5019,7 +5026,248 @@ async def _heal_loop():
             raise
         except Exception as exc:  # noqa: BLE001 — the loop outlives a pass
             log.warning("healing loop failed: %s", exc)
+        # The same night, the same window: one item off brAIn's own list
+        # (`run_own_work`), whatever `self_healing` says.
+        try:
+            await _own_work_tick(time.time())
+        except asyncio.CancelledError:
+            raise
+        except Exception as exc:  # noqa: BLE001 — the loop outlives a step
+            log.warning("own list tick failed: %s", exc)
         await asyncio.sleep(HEAL_POLL_S)
+
+
+# -- brAIn's own list, worked one item a night (#1903; `backlog.py`) --------
+
+OWN_WORK_STATE: dict = {"running": False, "last": None}
+OWN_WORK_SOURCE = "own_work"
+
+
+def _own_steps(config) -> list[dict]:
+    """Every step of an automation that calls something, as the
+    `call_service` the gate's own consequence reader takes: nested steps
+    (`choose`, `if`, `sequence`, `parallel`) included."""
+    out: list[dict] = []
+
+    def walk(node):
+        if isinstance(node, list):
+            for item in node:
+                walk(item)
+            return
+        if not isinstance(node, dict):
+            return
+        call = str(node.get("action") or node.get("service") or "")
+        if "." in call:
+            domain, service = call.split(".", 1)
+            data = dict(node.get("data") or {}) \
+                if isinstance(node.get("data"), dict) else {}
+            for key in ("target", "entity_id"):
+                value = node.get(key)
+                if isinstance(value, dict):
+                    data.update(value)
+                elif value:
+                    data["entity_id"] = value
+            out.append({"domain": domain, "service": service, "data": data})
+        for key, value in node.items():
+            if key not in ("data", "target") and isinstance(value, (dict, list)):
+                walk(value)
+
+    if isinstance(config, dict):
+        walk(config.get("actions") if "actions" in config
+             else config.get("action"))
+    return out
+
+
+async def _own_work_verdict(row: dict) -> tuple[str, str, bool]:
+    """May the nightly step accept this proposal on its own?
+
+    `(verdict, why, held)`. Decided in code, never by a model, in the order
+    every other path keeps: the floors (the tripwire, the protected list)
+    over every step the automation would run, then the household's own
+    house rules at the minute it would run them, then "Let brAIn act
+    without asking" — off, it is a proposal and nothing changes. `allow`
+    is the only answer that writes anything. `held` marks an answer the
+    night cannot change (a house rule that says ask)."""
+    config = row.get("config")
+    steps = _own_steps(config)
+    if not steps:
+        return "deny", "brAIn could not read what this change would do", True
+    triggers = (config.get("triggers") or config.get("trigger") or []) \
+        if isinstance(config, dict) else []
+    triggers = triggers if isinstance(triggers, list) else [triggers]
+    minutes = sorted({m for t in triggers for m in routines._times_of(t)}) \
+        or [_local_minute()]
+    rules = (await asyncio.to_thread(house_rules.load))["rules"]
+    tool = consequence.MCP_PREFIX + "call_service"
+    worst: tuple[str, str] | None = None
+    for step in steps:
+        try:
+            view = await asyncio.wait_for(
+                _gate_view(tool, step, False, states=False), GATE_TIMEOUT_S)
+        except Exception as exc:  # noqa: BLE001 — unread is never allow
+            return "ask", f"could not read the house: {type(exc).__name__}", \
+                False
+        cons = consequence.resolve(tool, step, view)
+        floor = gate.floors(cons, OWN_WORK_SOURCE, False)
+        if floor:
+            gate.STATE["floor"] += 1
+            return "deny", floor[1], True
+        for minute in minutes:
+            rule = house_rules.check(cons, rules, minute)
+            if rule and (worst is None or rule[0] == "deny"):
+                worst = rule
+    if worst and worst[0] == "deny":
+        return "deny", worst[1], True
+    if not _acts_without_asking():
+        return "ask", ("\u201cLet brAIn act without asking\u201d is off, so it "
+                       "waits for your yes"), False
+    if worst:
+        return "ask", worst[1], True
+    return "allow", "\u201cLet brAIn act without asking\u201d is on", False
+
+
+def _chat_leftovers(now: float) -> list[dict]:
+    """Chat requests left unfinished, read from the kept transcripts."""
+    out = []
+    base = Path(chat_session.TRANSCRIPT_DIR)
+    try:
+        paths = sorted(base.glob("*.json"))
+    except OSError:
+        return []
+    for path in paths:
+        try:
+            if now - path.stat().st_mtime > backlog.CHAT_KEEP_S:
+                continue
+            data = json.loads(path.read_text("utf-8"))
+        except (OSError, ValueError):
+            continue
+        if not isinstance(data, dict):
+            continue
+        sid = str(data.get("session_id") or path.stem)
+        if not chat_session.safe_id(sid):
+            continue
+        meta = data.get("meta") if isinstance(data.get("meta"), dict) else {}
+        fts = int(meta.get("finding_ts") or 0)
+
+        def still_open(fts=fts) -> bool:
+            row = findings_store.get(fts) if fts else None
+            return bool(row) and row.get("status") == "open"
+
+        found = backlog.unfinished(data.get("events") or [], now, still_open)
+        if found:
+            out.append(backlog.chat_item(sid, found))
+    return out
+
+
+def _backlog_listing(now: float | None = None) -> dict:
+    """The list as the panel and the nightly step read it."""
+    now = time.time() if now is None else now
+    state = backlog.load()
+    acts = _acts_without_asking()
+    listed = backlog.items(
+        proposals.listing(), _chat_leftovers(now), state["dropped"],
+        backlog.refused_ids(state["log"]),
+        () if acts else backlog.offered_ids(state["log"]))
+    return {"items": listed, "state": state, "acts": acts, "now": now}
+
+
+def _backlog_payload() -> dict:
+    got = _backlog_listing()
+    nxt = backlog.next_item(got["items"])
+    due, why = False, ""
+    try:
+        due, why = _healing_window(got["now"])
+    except Exception as exc:  # noqa: BLE001 — a dev checkout has no rhythm
+        why = str(exc)[:120]
+    return {
+        "items": got["items"],
+        "next": nxt["id"] if nxt else "",
+        "done": backlog.done(got["state"]["log"], got["now"]),
+        "acts": got["acts"],
+        "on": features.on("learning_loop"),
+        "when": "" if due else why,
+        "name": personality.assistant_name(),
+    }
+
+
+async def run_own_work(now: float | None = None) -> dict:
+    """One night's step: the next item on brAIn's own list, and only that.
+
+    The night is marked before anything is tried, so a restart does not
+    work a second item. The item is a proposal a producer composed in code;
+    accepting it is `_decide_proposal`'s accept — write, reload, verify,
+    settle, Undo — the press a person makes, marked `by` this step so
+    History says who did it."""
+    if OWN_WORK_STATE["running"]:
+        return {"error": "already running"}
+    OWN_WORK_STATE["running"] = True
+    now = time.time() if now is None else now
+    night = healing.night_key(_local_now(now))
+    try:
+        got = await asyncio.to_thread(_backlog_listing, now)
+        await asyncio.to_thread(backlog.mark_night, night)
+        item = backlog.next_item(got["items"])
+        if item is None:
+            out = {"night": night, "outcome": "nothing"}
+            OWN_WORK_STATE["last"] = out
+            return out
+        row = await asyncio.to_thread(proposals.get, item["ts"])
+        if row is None or row.get("status") not in proposals.OPEN_STATUSES:
+            out = {"night": night, "outcome": "nothing"}
+            OWN_WORK_STATE["last"] = out
+            return out
+        verdict, why, held = await _own_work_verdict(row)
+        if verdict == "allow":
+            payload, code = await _decide_proposal(
+                int(row["ts"]), "accept", by=OWN_WORK_SOURCE)
+            outcome = backlog.APPLIED if code == 200 else backlog.FAILED
+            why = "" if code == 200 else str(payload.get("error") or "")
+        elif verdict == "deny":
+            outcome = backlog.REFUSED
+        else:
+            outcome = backlog.OFFERED
+        entry = await asyncio.to_thread(backlog.record, {
+            "at": time.time(), "item": item["id"], "title": item["title"],
+            "source": item.get("source"), "outcome": outcome,
+            "reason": why, "held": held}, night)
+        journal.record(OWN_WORK_SOURCE, outcome,
+                       ok=outcome in (backlog.APPLIED, backlog.OFFERED),
+                       error="" if outcome == backlog.APPLIED else why,
+                       extra={"item": item["id"]})
+        out = {"night": night, **entry}
+        OWN_WORK_STATE["last"] = out
+        log.info("own list: %s — %s", outcome, item["title"])
+        return out
+    except Exception as exc:  # noqa: BLE001 — a bad night must not take the loop
+        log.warning("own list step failed: %s", exc)
+        return {"error": str(exc)[:300], "night": night}
+    finally:
+        OWN_WORK_STATE["running"] = False
+
+
+async def _own_work_tick(now: float) -> None:
+    """Once a night, in the window `healing` measured (quiet hours, else an
+    hour past the settle time), while the Learning loop is on."""
+    if not features.on("learning_loop"):
+        return
+    due, _why = _healing_window(now)
+    if not due:
+        return
+    night = healing.night_key(_local_now(now))
+    if (await asyncio.to_thread(backlog.load))["night"] != night:
+        await run_own_work(now)
+
+
+async def h_backlog(request: web.Request) -> web.Response:
+    return web.json_response(await asyncio.to_thread(_backlog_payload))
+
+
+async def h_backlog_drop(request: web.Request) -> web.Response:
+    """The household takes a chat request off the list."""
+    body = await _json_body(request)
+    if not await asyncio.to_thread(backlog.drop, str(body.get("id") or "")):
+        raise web.HTTPBadRequest(text="only a chat request can be dropped")
+    return web.json_response(await asyncio.to_thread(_backlog_payload))
 
 
 def _healing_diagnostics() -> dict:
@@ -18283,6 +18531,43 @@ async def _offer_conditions(snapshot: dict, now: float) -> int:
     return offered
 
 
+async def _offer_routine_joins(snapshot: dict, now: float) -> int:
+    """Offer each week-long habit as a step added to the routine already
+    running at that time (`routines.joins`). Returns how many landed.
+
+    Always a proposal: whether brAIn may accept it on its own is the
+    nightly step's question (`run_own_work`), asked through the same
+    floors and house rules as everything else it does unattended."""
+    import aiohttp  # noqa: PLC0415 — as `_offer_routines` does
+
+    try:
+        tz, _name = await asyncio.to_thread(baselines.house_timezone)
+        protected = automation_writer.protected_patterns()
+        found = await asyncio.to_thread(routines.joins, snapshot, None, tz,
+                                        now, protected)
+    except Exception as exc:  # noqa: BLE001 — an offer is optional
+        log.warning("could not read habits for routines: %s", exc)
+        return 0
+    offered = 0
+    async with aiohttp.ClientSession() as session:
+        for obj in found:
+            if await asyncio.to_thread(proposals.knows, obj):
+                continue
+            before = obj.pop("before_config", None)
+            window = (now - REPLAY_DAYS * 86400, now)
+            if before:
+                obj["replay_before"] = await _replay_config(
+                    session, before, window[0], window[1], tz)
+            obj["replay"] = await _replay_config(
+                session, obj["config"], window[0], window[1], tz)
+            if await asyncio.to_thread(proposals.add, obj):
+                offered += 1
+    if offered:
+        log.info("proposed %d routine addition%s from what you do by hand",
+                 offered, "" if offered == 1 else "s")
+    return offered
+
+
 # The last thing the ask bar can start, and the only producer a person
 # addresses by name. It is kept here beside the others because it files
 # through the same store and answers to the same rules; what is different
@@ -18917,6 +19202,12 @@ async def run_checks(reason: str = "schedule") -> dict:
             proposed += await _offer_conditions(snapshot, started)
         except Exception as exc:  # noqa: BLE001
             log.warning("could not offer conditions: %s", exc)
+        # And the habit that belongs in a routine already running then
+        # (#1907): an edit of that automation, offered like a condition.
+        try:
+            proposed += await _offer_routine_joins(snapshot, started)
+        except Exception as exc:  # noqa: BLE001
+            log.warning("could not offer routine additions: %s", exc)
         # And the fourth: the schedule that walks a room through the four
         # scenes it now has. Only once they really exist — a schedule
         # naming a scene that is not there errors at 07:00 every morning.
@@ -26597,8 +26888,8 @@ async def h_proposal_decide(request: web.Request) -> web.Response:
     return web.json_response(payload, status=status_code)
 
 
-async def _decide_proposal(ts: int, verb: str,
-                           note: str = "") -> tuple[dict, int]:
+async def _decide_proposal(ts: int, verb: str, note: str = "",
+                           by: str = "") -> tuple[dict, int]:
     """Accept or decline, wherever the press came from. `(payload, status)`.
 
     `_end_finding`'s rule, one store over: the Proposals tab's two buttons
@@ -26629,10 +26920,12 @@ async def _decide_proposal(ts: int, verb: str,
                     **await asyncio.to_thread(_proposals_payload)}, 409
 
     row = await asyncio.to_thread(proposals.decide, ts, status, note,
-                                  None, applied)
+                                  None, applied, by)
     if row is None:
         return {"error": "that proposal has already been answered"}, 409
-    fact = proposals.memory_line(row, status)
+    # A yes nobody pressed (`by`, the nightly step) is not something the
+    # household said, so it is not filed as their words.
+    fact = "" if by else proposals.memory_line(row, status)
     if fact:
         # The record of a suggestion answered, kept apart from what brAIn
         # knows about the house on Knowledge (#1565).
@@ -26658,7 +26951,10 @@ async def _decide_proposal(ts: int, verb: str,
         payload["undo"] = undo_store.record(
             "automation", proposal=row, written=applied,
             fact=fact, fact_source="homeowner")
-        await _announce_accepted(row, applied)
+        if not by:
+            # The nightly step does not wake anyone: what it did is in
+            # History with its Undo, on its list and in the weekly note.
+            await _announce_accepted(row, applied)
     return payload, 200
 
 
@@ -33570,6 +33866,8 @@ def make_app() -> web.Application:
     app.router.add_get("/api/case/{id}/respond", h_case_respond_result)
     app.router.add_post("/api/case/{id}/{verb}", h_case_verb)
     app.router.add_get("/api/history", h_history)
+    app.router.add_get("/api/backlog", h_backlog)
+    app.router.add_post("/api/backlog/drop", h_backlog_drop)
     app.router.add_get("/api/changes", h_changes)
     app.router.add_post("/api/changes/edit/{ts}/undo", h_change_edit_undo)
     app.router.add_post("/api/changes/call/{ts}/undo", h_change_call_undo)
