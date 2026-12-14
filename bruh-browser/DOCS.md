@@ -44,10 +44,18 @@ real state (done, or not yet), above the live browser:
    toolbar, open Claude and sign in there if it asks. Nothing outside the
    extension can read whether it is signed in, so this step turns *done*
    when the Test passes.
-3. **Sign Claude Code in.** Press **Open the sign-in window**: a terminal
-   opens on the browser's screen running Claude Code. Choose your Claude
-   account (or type `/login`); the sign-in page opens in the same Chrome.
-   Use the **same Claude account** as in step 2.
+3. **Sign Claude Code in.** If brAIn is signed in with your **Claude
+   account**, there is nothing to do: this app borrows brAIn's sign-in
+   (brAIn 5.5.100 or later) and the step says "uses brAIn's Claude sign-in".
+   You sign in once, in brAIn. A brAIn signed in with a token or an API key
+   cannot lend one, because those keep Claude in Chrome switched off; the
+   step then says so, and you can either sign brAIn in with your account
+   (brAIn, Settings, Claude account) or sign in here: press **Open the
+   sign-in window**, and a terminal opens on the browser's screen running
+   Claude Code. Choose your Claude account (or type `/login`); the sign-in
+   page opens in the same Chrome. A sign-in made here is kept and used
+   instead of brAIn's. Either way, use the **same Claude account** as in
+   step 2.
 4. **Let it act without asking.** Every errand tells the Claude extension in
    this Chrome to act without asking first, because nobody is there to answer
    it. If the extension still asks (an errand stops with "The Claude extension
@@ -157,6 +165,11 @@ approval.
   sign-ins.** It lives in this app's own storage and is **left out of Home
   Assistant backups** on purpose (backups are unencrypted unless you opt
   in): after restoring a backup, sign in again.
+- **A sign-in borrowed from brAIn is a short-lived copy.** brAIn hands this
+  app the access token of its account sign-in, good for a few hours, and
+  only when this app asks with its own token. brAIn keeps the part that
+  renews the sign-in, so this app asks again before each errand. The copy
+  is kept with the profile, outside backups.
 - **Only you can see the browser.** The page is admin-only in the sidebar,
   and the screen is reachable through Home Assistant's sidebar and nothing
   else. brAIn reaches only the errand API, with a token this app writes to

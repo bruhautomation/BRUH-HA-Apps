@@ -2,6 +2,16 @@
 
 All notable changes to **brAIn**, newest first. This project adheres to [Semantic Versioning](https://semver.org).
 
+## 5.5.100
+
+### Added
+
+- BRUH Browser (0.3.1 or later) now uses brAIn's Claude sign-in, so you sign in once. This needs brAIn signed in with your Claude account, not a token or an API key: those cannot drive Chrome.
+
+### Security
+
+- The sign-in is lent only to BRUH Browser, which must present its own token, and only as a copy that lasts a few hours. The part that renews the sign-in never leaves brAIn.
+
 ## 5.5.99
 
 ### Added

@@ -1918,5 +1918,35 @@ def main():
             _restate_next_attempt(0, rate_limit_strikes)
 
 
+def renew_under(seconds):
+    """`--renew-under N`: renew the account credential now if its access
+    token has under N seconds left, and say what happened in one word.
+
+    For the panel lending the sign-in to BRUH Browser (`sibling_login.py`):
+    an errand needs a token that outlives it, and this process is the one
+    place that performs the refresh grant. Same code, same compare-and-swap,
+    same rate-limit ladder as a pass; nothing else of a pass is done.
+    """
+    for path in CREDENTIAL_PATHS:
+        oauth = _load_oauth(path)
+        if not oauth or not str(oauth.get("refreshToken") or "").strip():
+            continue
+        expires = oauth.get("expiresAt")
+        left = (expires / 1000.0 - time.time()
+                if isinstance(expires, (int, float)) and not isinstance(expires, bool)
+                and expires > 0 else None)
+        if left is not None and left >= seconds:
+            return "fresh"
+        _token, outcome = _renew(path, {})
+        return str(outcome)
+    return "no_account_credential"
+
+
 if __name__ == "__main__":
+    if len(sys.argv) == 3 and sys.argv[1] == "--renew-under":
+        try:
+            print(renew_under(float(sys.argv[2])))
+        except ValueError:
+            print("bad_seconds")
+        sys.exit(0)
     main()
