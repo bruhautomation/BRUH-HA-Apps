@@ -1476,6 +1476,9 @@ class ChatSession:
             # resume then does keep the conversation's model.
             argv += ["--model", self.model]
         if self.session_id:
+            # A conversation the CLI's clean-up deleted (over 30 days old)
+            # is put back from brAIn's archive first, so `--resume` finds it.
+            conversations.restore_archived(WORK_DIR, self.session_id)
             argv += ["--resume", self.session_id]
         return argv
 
@@ -2658,6 +2661,7 @@ def _open_in_terminal(session_id: str = "", prompt: str = "") -> bool:
             _LAST_HANDOFF.update({"session_id": session_id,
                                   "ts": int(time.time())})
             return select_terminal_window(held["window_id"])
+        conversations.restore_archived(WORK_DIR, session_id)
     stamp = int(time.time())
     nonce = uuid.uuid4().hex[:16]
     record = {"ts": stamp, "nonce": nonce}
