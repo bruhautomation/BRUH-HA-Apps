@@ -5152,8 +5152,12 @@ def _remember_settled(shaped: dict, kind: str, when: int = 0,
         **({"causes": causes} if causes else {}),
         # Shown while brAIn's own record stood it down (#577): the record
         # and the fault count the two behaviours apart.
+        # An answer written for a row that is gone (`remember_answer`, a
+        # chore finished on To Do) keeps the mark its earlier entry had.
         **({"raised_under": RAISED_MEASURED_ONLY}
-           if shaped.get("raised_under") == RAISED_MEASURED_ONLY else {}),
+           if RAISED_MEASURED_ONLY in (shaped.get("raised_under"),
+                                       (prior or {}).get("raised_under"))
+           else {}),
     })
     # A row that names config entries (`entry:<id>`) keeps one text however
     # many entries it is about, and each answer replaces the entry above:

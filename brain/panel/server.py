@@ -17069,6 +17069,31 @@ def _resident_standing(now: float) -> dict | None:
         return None
 
 
+# What the house-wide record (#577) never holds by itself: a heat or cold
+# alarm, and a motion, occupancy or presence sensor, which can be the only
+# sign of an intruder. They keep the per-subject record they always had.
+# By the registry's device class only.
+HOUSE_WIDE_EXEMPT_CLASSES = frozenset({"heat", "cold", "motion", "occupancy",
+                                       "presence"})
+# A device carrying one of these is heating or hot water: every entity on
+# it (a boiler's pump switch, its pressure sensor) is about heat.
+HEATING_DOMAINS = frozenset({"climate", "water_heater"})
+
+
+def _kept_from_house_wide(eid: str) -> bool:
+    """Whether a case about ``eid`` is held only by the record about the
+    same thing, never by the house-wide one: its device class says heat,
+    cold, motion, occupancy or presence, or its device also carries a
+    climate or water heater entity. Read off the registries only."""
+    if _device_class(eid) in HOUSE_WIDE_EXEMPT_CLASSES:
+        return True
+    if eid.split(".", 1)[0] in HEATING_DOMAINS:
+        return True
+    dev = _DEVICES.get(_DEVICE_OF.get(str(eid or "")) or "") or {}
+    return any(str(m[0]).split(".", 1)[0] in HEATING_DOMAINS
+               for m in dev.get("members") or () if m)
+
+
 def _resident_record(now: float) -> dict:
     """brAIn's own record as the fault list reads it (#577): whether it
     stands the Resident down, and the scorecard row counted over the
@@ -17136,6 +17161,12 @@ def _resident_stand_down(signal: dict, case: dict, run_ids,
             return "", under
         about = ""
         record = standing
+        if record is not None and any(_kept_from_house_wide(eid)
+                                      for eid in subjects):
+            # Heat, cold, a heating device, motion or occupancy: held only
+            # by the record about the same thing, as before the house-wide
+            # record existed (#577 review).
+            record = None
         if record is None:
             # The record holds back only what shares an entity, a device or
             # a kind of reading with a report the household marked Wrong.
