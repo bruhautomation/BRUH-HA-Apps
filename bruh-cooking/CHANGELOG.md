@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.2.15
+
+### Fixed
+
+- When brAIn asks about an appliance that is not answering, the answer says which it is: "last seen at 04:33" for one heard from before, or "not seen since BRUH Cooking started at 04:33" for one never heard from, instead of both at once; the time carries the day when it is not today (1818).
+
 ## 0.2.14
 
 ### Added
