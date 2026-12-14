@@ -135,9 +135,20 @@ backup_worlds_git() {
         log "No changes to commit"
         return 0
     fi
-    if ! git -C "${repo}" commit -q -m "backup ${TIMESTAMP}" \
-            -m "Kind: ${BACKUP_KIND:-manual}
-Players online at backup: $(get_player_count)"; then
+    # What the Backups tab shows beside each snapshot: who was on (when the
+    # server answered) and how big the world was.
+    local list_reply count names size details
+    list_reply=$(python3 "${SCRIPTS_DIR}/rcon.py" "list" 2>/dev/null || echo "")
+    count=$(player_count_of "${list_reply}")
+    names=$(player_names_of "${list_reply}")
+    size=$(cd "${MC_SERVER_DIR}" && du -scb -- "${worlds[@]}" 2>/dev/null | tail -n1 | cut -f1)
+    details="Kind: ${BACKUP_KIND:-manual}
+Players online at backup: ${count}"
+    [ -n "${count}" ] && [ "${count}" != "0" ] && [ -n "${names}" ] && details="${details}
+Players online names: ${names}"
+    [ -n "${size}" ] && details="${details}
+World size: ${size}"
+    if ! git -C "${repo}" commit -q -m "backup ${TIMESTAMP}" -m "${details}"; then
         log "ERROR: could not commit the snapshot to the backup repository"
         return 1
     fi
@@ -188,10 +199,16 @@ backup_worlds_tar() {
     fi
 }
 
-get_player_count() {
-    local reply
-    reply=$(python3 "${SCRIPTS_DIR}/rcon.py" "list" 2>/dev/null || echo "")
-    echo "${reply}" | grep -oE 'There are [0-9]+' | awk '{print $3}' | head -n1
+# The server's `list` reply: "There are 2 of a max of 20 players online: A, B".
+player_count_of() {
+    echo "$1" | grep -oE 'There are [0-9]+' | awk '{print $3}' | head -n1
+}
+# The names after "online:", each a plain player name (a Bedrock one starts
+# with "."), comma separated; anything else in the reply is left out.
+player_names_of() {
+    echo "$1" | head -n1 | sed -n 's/^.*online:[[:space:]]*//p' | tr ',' '\n' \
+        | sed 's/^[[:space:]]*//; s/[[:space:]]*$//' | grep -E '^[A-Za-z0-9_.*]{1,16}$' \
+        | head -n 100 | paste -sd ',' - | sed 's/,/, /g'
 }
 
 main() {

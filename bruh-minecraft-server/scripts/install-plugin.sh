@@ -56,6 +56,13 @@ fi
 DEST="${PLUGINS_DIR}/${NAME}"
 TMP="${DEST}.tmp"
 
+# Turned off from the panel's Add-ons list (renamed to NAME.disabled): it stays
+# off, so a restart never brings back a plugin the owner switched off.
+if [ -f "${DEST}.disabled" ]; then
+    echo "[install-plugin] ${NAME} is turned off in the panel; leaving it off"
+    exit 0
+fi
+
 echo "[install-plugin] fetching ${NAME} from ${URL}"
 
 # --max-time caps total wall-clock at 60s so a dead URL can't hang startup.

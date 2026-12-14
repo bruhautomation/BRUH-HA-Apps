@@ -840,6 +840,22 @@ def _played_uuids() -> set[str] | None:
     return found
 
 
+def _last_saved() -> dict[str, float]:
+    """When each player's data was last written, by UUID: the server saves
+    it as they leave (and while they play), so for someone offline it is when
+    they were last on. Newest across the worlds here."""
+    out: dict[str, float] = {}
+    for pattern in ("*/playerdata/*.dat", "*/players/data/*.dat"):
+        for path in MC_SERVER_DIR.glob(pattern):
+            try:
+                t = path.stat().st_mtime
+            except OSError:
+                continue
+            key = path.stem.lower()
+            out[key] = max(out.get(key, 0.0), t)
+    return out
+
+
 def _known_players(online: list) -> list[dict]:
     """Everyone the server's own files know: who has played here, is
     whitelisted or an operator, or is banned, each with their current roles.
@@ -866,9 +882,14 @@ def _known_players(online: list) -> list[dict]:
             if played is None or str(e.get("uuid") or "").lower() in played} | _joined_in_log()
     on_file = seen | ops | white | banned
     online_set = {str(n) for n in online} & on_file
+    # Last on: by the UUID the server's own name cache gives; a name it has
+    # no UUID or player data for has no time (None, not a guess).
+    saved = _last_saved()
+    uuid_of = {str(e["name"]): str(e.get("uuid") or "").lower() for e in entries("usercache.json")}
     out = [{
         "name": n, "op": n in ops, "whitelisted": n in white,
         "banned": n in banned, "online": n in online_set,
+        "last_seen": int(saved[uuid_of[n]]) if uuid_of.get(n) in saved else None,
     } for n in on_file if VALID_PLAYER_NAME.match(n)]
     out.sort(key=lambda p: (not p["online"], p["name"].lower()))
     return out
@@ -1470,10 +1491,23 @@ async def api_backups_list(_: web.Request) -> web.Response:
                 # world change" (older snapshots have none: kind stays "").
                 kind = re.search(r"^Kind: (.{1,40})$", parts[3], re.M)
                 on = re.search(r"^Players online at backup: (\d{1,4})$", parts[3], re.M)
+                # Who was on and the world's size are written from 2026-12
+                # on; an older snapshot has neither (None: not recorded).
+                who = re.search(r"^Players online names: (.{1,2000})$", parts[3], re.M)
+                size = re.search(r"^World size: (\d{1,15})$", parts[3], re.M)
+                players = int(on.group(1)) if on else None
+                names = None
+                if players == 0:
+                    names = []
+                elif who:
+                    names = [n.strip() for n in who.group(1).split(",")
+                             if VALID_PLAYER_NAME.match(n.strip())]
                 result["git"].append({
                     "sha": parts[0], "ts": int(parts[1]), "subject": parts[2],
                     "kind": kind.group(1) if kind else "",
-                    "players": int(on.group(1)) if on else None,
+                    "players": players,
+                    "online": names,
+                    "size": int(size.group(1)) if size else None,
                 })
 
     archives_dir = MC_BACKUP_DIR / "archives"
@@ -1486,18 +1520,53 @@ async def api_backups_list(_: web.Request) -> web.Response:
     return web.json_response(result)
 
 
+async def _backup_before_restore() -> str:
+    """Save the world as it is now, so a restore can itself be undone.
+
+    Returns '' when the backup finished (or there was no change to keep:
+    the newest snapshot already holds this state), else the reason, and
+    then nothing is restored.
+    """
+    # One more than the usual number kept, so this backup's pruning never
+    # takes the archive that is about to be restored.
+    try:
+        keep = int(os.environ.get("BACKUP_KEEP_COUNT", "48")) + 1
+    except ValueError:
+        keep = 49
+    proc = await asyncio.create_subprocess_exec(
+        str(SCRIPTS_DIR / "backup.sh"),
+        stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.STDOUT,
+        env={**os.environ, "BACKUP_KIND": "before a restore", "BACKUP_KEEP_COUNT": str(keep)})
+    out_b, _ = await proc.communicate()
+    if proc.returncode == 0:
+        return ""
+    lines = [ln.strip() for ln in out_b.decode("utf-8", "replace").splitlines() if ln.strip()]
+    if len(lines) > 1 and lines[-1].endswith("FAILED"):
+        lines.pop()
+    why = re.sub(r"^\[backup [^\]]*\]\s*(ERROR:\s*)?", "", lines[-1]) if lines else ""
+    return f"The world as it is now could not be saved first, so nothing was restored. {why}".strip()
+
+
 async def api_restore(request: web.Request) -> web.Response:
     ref = request.match_info["ref"]
     # Accept either a git SHA (40 hex) or an archive basename
-    if re.fullmatch(r"[0-9a-f]{7,40}", ref):
-        return await _restore_from_git(ref)
+    is_git = bool(re.fullmatch(r"[0-9a-f]{7,40}", ref))
     # Bounded repetition, not `+`: the name is a URL segment a caller picks,
     # and an unbounded run of word characters in front of a literal suffix
     # is what makes a failed match cost more than the string is long. No
     # archive this writes comes close to 64 characters.
-    if re.fullmatch(r"world-[\w-]{1,64}\.tar\.gz", ref):
-        return await _restore_from_archive(ref)
-    return web.json_response({"error": "unrecognised backup ref"}, status=400)
+    if not is_git and not re.fullmatch(r"world-[\w-]{1,64}\.tar\.gz", ref):
+        return web.json_response({"error": "unrecognised backup ref"}, status=400)
+    if not is_git and not _under(MC_BACKUP_DIR, "archives", ref).is_file():
+        return web.json_response({"error": "archive not found"}, status=404)
+    # The Backups tab promises the present is kept (#1813): a backup first,
+    # and no restore when it fails.
+    why = await _backup_before_restore()
+    if why:
+        return web.json_response({"error": why}, status=409)
+    if is_git:
+        return await _restore_from_git(ref)
+    return await _restore_from_archive(ref)
 
 
 async def _restore_from_git(sha: str) -> web.Response:
@@ -1708,6 +1777,18 @@ def _read_world_props(name: str) -> dict[str, str]:
     return out
 
 
+def _world_last_played(name: str, settings: dict) -> int | None:
+    """When the world was last saved by a running server: its level.dat is
+    written on every save and when the server stops. None when the world
+    has never run (no level.dat yet)."""
+    level = settings.get("level-name") or "world"
+    try:
+        path = _under(MC_WORLDS_DIR, name, level, "level.dat")
+        return int(path.stat().st_mtime)
+    except (OSError, ValueError):
+        return None
+
+
 async def api_worlds_list(_: web.Request) -> web.Response:
     rc, out = await _run_world_manager("list")
     worlds: list[dict] = []
@@ -1718,11 +1799,13 @@ async def api_worlds_list(_: web.Request) -> web.Response:
         try:
             name = parts[0]
             marker = _read_world_curated(name)
+            settings = _read_world_props(name)
             worlds.append({
                 "name": name,
                 "size_bytes": int(parts[1]),
                 "active": parts[2] == "true",
-                "settings": _read_world_props(name),
+                "settings": settings,
+                "last_played": _world_last_played(name, settings),
                 "curated": (
                     {"id": marker.get("id"), "name": marker.get("name"),
                      "version": marker.get("version")}
@@ -2678,6 +2761,33 @@ async def api_addons_remove_file(request: web.Request) -> web.Response:
     elif row["status"] != "unused":
         _note_change("removed", kind, row["title"])
     return web.json_response({"ok": True, "removed": row["title"],
+                              "world": _world_contents(_addon_context())})
+
+
+async def api_addons_turn(request: web.Request) -> web.Response:
+    """Turn one plugin or mod in this world off, or on again; nothing is deleted.
+
+    The row is chosen from this world's own listing, as for a removal, and
+    the change takes effect when the server next starts.
+    """
+    try:
+        body = await request.json()
+    except ValueError:
+        body = {}
+    kind = str(body.get("kind") or "")
+    name = os.path.basename(str(body.get("file") or ""))
+    on = body.get("on") is True
+    ctx = _addon_context()
+    row = next((it for it in _world_contents(ctx)["items"]
+                if it["kind"] == kind and it["file"] == name), None)
+    if row is None:
+        return web.json_response({"error": "That is not in this world any more."}, status=404)
+    try:
+        addons.set_enabled(ctx, kind, row["file"], on)
+    except addons.AddonError as exc:
+        return web.json_response({"error": str(exc)}, status=409)
+    _note_change("turned on" if on else "turned off", kind, row["title"])
+    return web.json_response({"ok": True, "title": row["title"], "on": on,
                               "world": _world_contents(_addon_context())})
 
 
@@ -4516,6 +4626,7 @@ def build_app() -> web.Application:
     app.router.add_post("/api/server/software/update", api_server_software_update)
     app.router.add_post("/api/addons/remove-file", api_addons_remove_file)
     app.router.add_post("/api/addons/use-pack", api_addons_use_pack)
+    app.router.add_post("/api/addons/turn", api_addons_turn)
     app.router.add_delete("/api/addons/{id}", api_addons_remove)
 
     # The world-activity layer and the build log (mcworld.py)

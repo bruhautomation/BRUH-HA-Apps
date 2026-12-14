@@ -95,6 +95,10 @@ REACH = {
 }
 
 SAFE_FILE = re.compile(r"^[A-Za-z0-9._+-]{1,128}\.(jar|zip)$")
+# A plugin or mod turned off from the list keeps its file under this suffix:
+# the server loads only `*.jar`, so the file stays in the world, unloaded,
+# and turning it on again is the same rename back.
+OFF_SUFFIX = ".disabled"
 PROJECT_ID = re.compile(r"^[A-Za-z0-9]{2,64}$")
 VERSION_RE = re.compile(r"(\d+\.\d+(?:\.\d+)?)")
 
@@ -637,12 +641,12 @@ def _manual_target(ctx: Context, kind: str, name: str) -> Path:
     if (not name or name != os.path.basename(name) or "\\" in name or name.startswith(".")
             or name in (".", "..")):
         raise AddonError("That is not a file name in this world.")
-    if kind != "datapack" and not SAFE_FILE.match(name):
+    if kind != "datapack" and not SAFE_FILE.match(_on_name(kind, name)):
         raise AddonError("That is not a file name in this world.")
     if _bundled(kind, name):
         raise AddonError("That plugin is what lets Bedrock, iPad and console players join, "
                          "so it is not removed from here.")
-    if _owned_by_row(read_manifest(ctx.server_dir), kind, name):
+    if _owned_by_row(read_manifest(ctx.server_dir), kind, _on_name(kind, name)):
         raise AddonError("The browser installed that one; it is removed by its project id.")
     folder = destination(kind, ctx.server_dir, ctx.level_name, ctx.packs_dir)
     path = folder / name
@@ -665,7 +669,7 @@ def remove_manual(ctx: Context, kind: str, name: str) -> dict:
         shutil.rmtree(path)
     else:
         path.unlink()
-    return {"id": f"{kind}:{name}", "title": _title_from_file(name), "kind": kind,
+    return {"id": f"{kind}:{name}", "title": _title_from_file(_on_name(kind, name)), "kind": kind,
             "file": name, "file_removed": True, "source": "manual"}
 
 
@@ -697,7 +701,7 @@ def remove(ctx: Context, ref: str, force: bool = False) -> dict:
     project_id = ref
     if project_id not in items:
         kind, name = _find_manual(ctx, ref)
-        project_id = _owned_by_row(items, kind, name)
+        project_id = _owned_by_row(items, kind, _on_name(kind, name))
         if not project_id:
             return remove_manual(ctx, kind, name)
     row = items[project_id]
@@ -708,10 +712,10 @@ def remove(ctx: Context, ref: str, force: bool = False) -> dict:
     name = os.path.basename(str(row.get("file") or ""))
     removed = False
     if name and SAFE_FILE.match(name):
-        path = dest / name
-        if path.is_file():
-            path.unlink()
-            removed = True
+        for path in (dest / name, dest / (name + OFF_SUFFIX)):
+            if path.is_file() and not path.is_symlink():
+                path.unlink()
+                removed = True
     items.pop(project_id, None)
     write_manifest(ctx.server_dir, items)
     return {"id": project_id, "title": row.get("title"), "kind": row.get("kind"),
@@ -746,13 +750,56 @@ STATUS_TEXT = {
     "restart": "Restart the server to turn it on",
     "next_start": "Turns on when the server starts",
     "unused": "Not in use",
+    "off": "Turned off",
 }
+
+
+def _on_name(kind: str, name: str) -> str:
+    """The file name a plugin or mod has when it is on (`X.jar` for `X.jar.disabled`)."""
+    if kind in ("plugin", "mod") and name.endswith(".jar" + OFF_SUFFIX):
+        return name[: -len(OFF_SUFFIX)]
+    return name
+
+
+def set_enabled(ctx: Context, kind: str, name: str, on: bool) -> dict:
+    """Turn one plugin or mod off (rename `X.jar` to `X.jar.disabled`) or on again.
+
+    Nothing is deleted. The name only picks an entry in the kind's own
+    folder, and the same proofs as a removal hold: a plain file name, a
+    regular file and never a link, inside that folder, and never one of
+    the crossplay plugins the add-on installs.
+    """
+    if kind not in ("plugin", "mod"):
+        raise AddonError("Only a plugin or a mod can be turned off.")
+    if (not name or name != os.path.basename(name) or "\\" in name or name.startswith(".")
+            or not SAFE_FILE.match(_on_name(kind, name))):
+        raise AddonError("That is not a file name in this world.")
+    if _bundled(kind, name):
+        raise AddonError("That plugin is what lets Bedrock, iPad and console players join, "
+                         "so it is not turned off from here.")
+    is_off = name.endswith(".jar" + OFF_SUFFIX)
+    if not is_off and not name.endswith(".jar"):
+        raise AddonError("That is not a plugin file.")
+    if is_off == (not on):
+        raise AddonError("It is already turned off." if is_off else "It is already on.")
+    folder = destination(kind, ctx.server_dir, ctx.level_name, ctx.packs_dir)
+    path = folder / name
+    if path.is_symlink() or not path.is_file():
+        raise AddonError("That is not in this world any more.")
+    if path.resolve().parent != folder.resolve():
+        raise AddonError("That is not inside this world's folder.")
+    target = folder / (_on_name(kind, name) if on else name + OFF_SUFFIX)
+    if target.exists():
+        raise AddonError(f"There is already a file called {target.name} beside it.")
+    os.replace(path, target)
+    return {"kind": kind, "file": target.name, "on": on}
 
 
 # Plugins that break each other when both load, as (remove, keep) by the name
 # each declares, lower case, letters and digits only. The kept one already
-# does the other's job. The list warns on both rows; nothing is removed for
-# the owner.
+# does the other's job. The panel names both in one notice at the top of the
+# list (turn the first off, or keep both); nothing is changed for the owner,
+# and a pair with one of them turned off is no conflict.
 CONFLICTS: tuple[tuple[str, str], ...] = (
     # FastAsyncWorldEdit carries WorldEdit's commands and API itself.
     ("worldedit", "fastasyncworldedit"),
@@ -769,7 +816,7 @@ def mark_conflicts(items: list[dict]) -> None:
     conflicts with a mod of the same name."""
     for remove, keep in CONFLICTS:
         for kind in ("plugin", "mod"):
-            rows = [it for it in items if it["kind"] == kind]
+            rows = [it for it in items if it["kind"] == kind and it["status"] != "off"]
             gone = [it for it in rows if it.get("name_key") == remove]
             kept = [it for it in rows if it.get("name_key") == keep]
             if not (gone and kept):
@@ -830,6 +877,8 @@ def world_contents(ctx: Context, *, running: bool, started_at: float | None,
     items: list[dict] = []
 
     def status_for(kind: str, path: Path) -> str:
+        if kind in ("plugin", "mod") and path.name.endswith(OFF_SUFFIX):
+            return "off"
         if kind == "resourcepack":
             if path.name != active_pack:
                 return "unused"
@@ -849,8 +898,10 @@ def world_contents(ctx: Context, *, running: bool, started_at: float | None,
     sources: list[tuple[str, Path, str]] = []
     if "plugin" in kinds_for(ctx.server_type) or (ctx.server_dir / "plugins").is_dir():
         sources.append(("plugin", ctx.server_dir / "plugins", "*.jar"))
+        sources.append(("plugin", ctx.server_dir / "plugins", "*.jar" + OFF_SUFFIX))
     if "mod" in kinds_for(ctx.server_type) or (ctx.server_dir / "mods").is_dir():
         sources.append(("mod", ctx.server_dir / "mods", "*.jar"))
+        sources.append(("mod", ctx.server_dir / "mods", "*.jar" + OFF_SUFFIX))
     sources.append(("datapack",
                     destination("datapack", ctx.server_dir, ctx.level_name, ctx.packs_dir), "*"))
     sources.append(("resourcepack", ctx.packs_dir, "*.zip"))
@@ -866,7 +917,7 @@ def world_contents(ctx: Context, *, running: bool, started_at: float | None,
                 continue  # the server's own folders are not add-ons anybody chose
             if kind != "datapack" and not path.is_file():
                 continue
-            pid, row = by_file.get((kind, path.name), ("", {}))
+            pid, row = by_file.get((kind, _on_name(kind, path.name)), ("", {}))
             if not row and _bundled(kind, path.name):
                 continue  # listed under Server software, with its version
             declared = ({} if row or kind not in ("plugin", "mod")
@@ -878,7 +929,8 @@ def world_contents(ctx: Context, *, running: bool, started_at: float | None,
                 "kind_label": KIND_SINGULAR[kind].split(" ", 1)[1].capitalize(),
                 "file": path.name,
                 "id": pid,
-                "title": row.get("title") or declared.get("name") or _title_from_file(path.name),
+                "title": (row.get("title") or declared.get("name")
+                          or _title_from_file(_on_name(kind, path.name))),
                 "version": row.get("version") or declared.get("version") or "",
                 "icon": row.get("icon") or "",
                 "source": "browser" if row else "manual",
@@ -887,13 +939,14 @@ def world_contents(ctx: Context, *, running: bool, started_at: float | None,
                 "status": status,
                 "status_text": STATUS_TEXT[status],
                 "removable": bool(row) or _removable(ctx, kind, path.name),
-                "updatable": bool(pid),
+                "updatable": bool(pid) and status != "off",
+                "can_turn_off": kind in ("plugin", "mod") and not _bundled(kind, path.name),
                 "reach": REACH[kind],
                 "name_key": _ident(declared.get("name") or row.get("title") or ""),
             })
 
     mark_conflicts(items)
-    order = {"restart": 0, "next_start": 1, "active": 2, "unused": 3}
+    order = {"restart": 0, "next_start": 1, "active": 2, "unused": 3, "off": 4}
     kind_order = {k: i for i, k in enumerate(KINDS)}
     items.sort(key=lambda it: (kind_order[it["kind"]], order[it["status"]],
                                it["title"].lower()))

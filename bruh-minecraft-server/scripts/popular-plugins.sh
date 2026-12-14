@@ -98,14 +98,15 @@ declare -A PLUGIN_PATTERNS=(
 PLUGINS_DIR="${PLUGINS_DIR:-${MC_SERVER_DIR:-/config/minecraft}/plugins}"
 
 # Returns 0 if a jar matching any of `$2`-listed patterns already exists in
-# PLUGINS_DIR (so the user supplied this plugin via the `plugins:` URL list).
+# PLUGINS_DIR (so the user supplied this plugin via the `plugins:` URL list), or
+# one the panel turned off (`.jar.disabled`), which stays off.
 user_supplied_already() {
     local patterns="$1" pat
     [ -d "${PLUGINS_DIR}" ] || return 1
     for pat in ${patterns}; do
         # shellcheck disable=SC2010
         ls "${PLUGINS_DIR}" 2>/dev/null \
-            | grep -i -E "^${pat}.*\.jar$" -q && return 0
+            | grep -i -E "^${pat}.*\.jar(\.disabled)?$" -q && return 0
     done
     return 1
 }

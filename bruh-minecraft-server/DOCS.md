@@ -491,7 +491,7 @@ world (`.bruh-addons.json` in the world folder), like everything else in
 
 - Git snapshots with short SHA, timestamp, and subject.
 - Archive backups with filename, size, and timestamp.
-- One-click **Restore** on any row — the server is stopped, worlds are restored, and the add-on restarts the JVM automatically.
+- One-click **Restore** on any row — the world as it is now is backed up first (nothing is restored if that backup fails), then the server is stopped, worlds are restored, and the add-on restarts the JVM automatically. Each snapshot row shows its time, the world's size and who was online, where the snapshot recorded them.
 - Backups shown are scoped to the **currently-active world profile**. Switch worlds from the Worlds tab to browse another profile's history.
 
 ### Worlds

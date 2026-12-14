@@ -5,6 +5,21 @@ All notable changes to the **BRUH Minecraft Server** add-on are documented here.
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and this
 project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## 1.20.9
+
+### Added
+
+- A plugin that clashes with another can be turned off and back on from Add-ons, without removing it; a turned-off plugin stays off across restarts (1812).
+- Restoring a backup first saves the current world as a backup, and refuses to restore if that save fails (1813).
+
+### Changed
+
+- A plugin clash is one short notice at the top of Add-ons naming both plugins, with Turn off and Keep both; removing one is behind Other choices and still asks first. Plugins, Data packs and Resource packs fold and can be jumped to (1812).
+- Every backup row shows its time, size and who was online (or says they were not recorded) with its own Restore, which names the time it goes back to (1813).
+- Each player has Whitelist and Op buttons and a More menu for Kick and Ban, says what happened, and shows when the player was last on (1814).
+- Every world card has the same buttons, with Delete in a menu that asks first, and shows when it was last played (1815).
+- Quick chat fits on one line at phone width with Send beside it, and says when nobody is online (1816).
+
 ## 1.20.8
 
 ### Changed

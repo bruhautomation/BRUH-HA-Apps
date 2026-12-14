@@ -129,6 +129,10 @@
     });
   }
   $('#confirm-dialog')?.addEventListener('click', (ev) => { if (ev.target === ev.currentTarget) ev.currentTarget.close(); });
+  // A row's More menu (Players, Worlds) closes on a press anywhere else, or Escape.
+  const closeRowMenus = (except) => document.querySelectorAll('details.row-menu[open]').forEach((d) => { if (d !== except) d.removeAttribute('open'); });
+  document.addEventListener('click', (ev) => closeRowMenus(ev.target.closest && ev.target.closest('details.row-menu')));
+  document.addEventListener('keydown', (ev) => { if (ev.key === 'Escape') closeRowMenus(null); });
 
   // ------------------------------------------------------------------
   // The header on a phone (#1457): the server actions fold behind one
@@ -216,6 +220,9 @@
     while (v >= 1024 && i < units.length - 1) { v /= 1024; i++; }
     return `${v.toFixed(i ? 1 : 0)} ${units[i]}`;
   };
+
+  // How many are online, for the chat box's answer (refreshStatus keeps it).
+  let sayOnline = 0;
 
   async function refreshStatus() {
     try {
@@ -308,6 +315,10 @@
       }
       const online = stats.online ?? 0;
       const max = stats.max_players ?? state.max_players;
+      // The chat box says when nobody would read a message (#1816).
+      $('#say-input').placeholder = !running ? 'The server is stopped'
+        : online ? 'Message everyone' : 'Nobody is online right now';
+      sayOnline = running ? online : 0;
       $('#m-online-text').textContent = !running ? '—'
         : `${online}${max ? ` of ${max}` : ''} online`;
 
@@ -564,7 +575,18 @@
     const input = $('#say-input');
     const msg = input.value.trim();
     if (!msg) return;
-    await api('api/say', { method: 'POST', body: JSON.stringify({ message: msg }) });
+    let data;
+    try { data = await api('api/say', { method: 'POST', body: JSON.stringify({ message: msg }) }); } catch { data = { error: 'the panel could not reach the server' }; }
+    const reply = $('#say-reply');
+    if (data && data.error) {
+      reply.textContent = `Not sent: ${data.error}`;
+      reply.classList.add('bad');
+      return;
+    }
+    reply.classList.remove('bad');
+    reply.textContent = sayOnline
+      ? `Sent to ${sayOnline === 1 ? 'the 1 player' : `all ${sayOnline} players`} online.`
+      : 'Sent, but nobody is online to read it.';
     input.value = '';
   });
 
@@ -753,28 +775,53 @@
   // ------------------------------------------------------------------
   // Players tab
   // ------------------------------------------------------------------
-  // Each row's menu offers only what makes sense for that person's roles.
-  const PLAYER_CHOICES = (p) => [
-    p.op ? ['deop', 'Remove operator'] : ['op', 'Make operator'],
-    p.whitelisted ? ['whitelist_remove', 'Remove from whitelist'] : ['whitelist_add', 'Add to whitelist'],
+  // Each row shows its two everyday actions, whitelist and operator, as
+  // buttons; the rest (Kick, Ban or Pardon) are in its More menu (#1814).
+  // Each offers only what makes sense for that person's roles.
+  const PLAYER_MAIN = (p) => [
+    p.whitelisted ? ['whitelist_remove', 'Unwhitelist'] : ['whitelist_add', 'Whitelist'],
+    p.op ? ['deop', 'Remove op'] : ['op', 'Make op'],
+  ];
+  const PLAYER_MORE = (p) => [
     ...(p.online ? [['kick', 'Kick']] : []),
-    p.banned ? ['pardon', 'Pardon (unban)'] : ['ban', 'Ban'],
+    p.banned ? ['pardon', 'Pardon (unban)'] : ['ban', 'Ban…'],
   ];
   const PLAYER_ASK = {
-    op: (n) => `Make ${n} an operator? Operators can run any command.`,
-    ban: (n) => `Ban ${n}? They will not be able to join until pardoned.`,
-    kick: (n) => `Kick ${n} off the server now?`,
+    op: (n) => ({ title: `Make ${n} an operator?`, body: ['Operators can run any command on the server.'], ok: `Make ${n} an operator` }),
+    ban: (n) => ({ title: `Ban ${n}?`, body: [`${n} will not be able to join until pardoned.`], ok: `Ban ${n}` }),
+    kick: (n) => ({ title: `Kick ${n}?`, body: [`${n} is disconnected now and can join again.`], ok: `Kick ${n}` }),
+  };
+  // What each action did, when the server's own reply says nothing.
+  const PLAYER_DONE = {
+    op: (n) => `${n} is now an operator.`,
+    deop: (n) => `${n} is no longer an operator.`,
+    whitelist_add: (n) => `${n} is on the whitelist.`,
+    whitelist_remove: (n) => `${n} is off the whitelist.`,
+    kick: (n) => `${n} was kicked.`,
+    ban: (n) => `${n} is banned.`,
+    pardon: (n) => `${n} is pardoned.`,
+  };
+  // The last thing done to each person, shown on their row for a while; the
+  // list refreshes every few seconds, so it is kept here, not in the row.
+  const playerSaid = new Map();
+  const lastOn = (t) => {
+    if (!t) return '';
+    const d = new Date(t * 1000);
+    const today = new Date();
+    if (d.toDateString() === today.toDateString()) return `Last on today, ${d.toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' })}`;
+    return `Last on ${d.toLocaleDateString([], { month: 'short', day: 'numeric', ...(d.getFullYear() !== today.getFullYear() ? { year: 'numeric' } : {}) })}`;
   };
 
   async function refreshPlayersTab() {
     const data = await api('api/players');
     const list = $('#players-list');
-    // Don't rebuild under a finger that has the menu open.
-    if (list.contains(document.activeElement) && document.activeElement.tagName === 'SELECT') return;
+    // Don't rebuild under a finger that has a menu open or a confirm up.
+    if (list.querySelector('details[open]') || $('#confirm-dialog')?.open) return;
     const known = data.known || (data.players || []).map((name) => ({ name, online: true }));
     $('#players-empty').hidden = known.length > 0;
     list.hidden = known.length === 0;
     $('#players-bedrock').hidden = !known.some((p) => p.name.startsWith('.'));
+    const now = Date.now();
     list.innerHTML = known.map((p) => {
       // A name on no list still gets a word: with the whitelist on it cannot
       // join, otherwise it is an ordinary player.
@@ -787,27 +834,40 @@
         role,
       ].join('');
       const state = p.online ? 'Online' : 'Offline';
-      const opts = PLAYER_CHOICES(p).map(([v, t]) => `<option value="${v}">${t}</option>`).join('');
-      return `<li class="player-row"><div class="player-who"><span class="pdot${p.online ? ' on' : ''}" role="img" aria-label="${state}" title="${state}"></span><strong>${esc(p.name)}</strong><span class="pstate${p.online ? ' on' : ''}">${state}</span>${tags}</div>
-        <select class="player-pick" data-name="${esc(p.name)}" aria-label="Change ${esc(p.name)}">
-          <option value="" selected disabled>Choose…</option>${opts}</select></li>`;
+      const seen = p.online ? 'Online' : (lastOn(p.last_seen) || 'Offline');
+      const nm = esc(p.name);
+      const btn = ([v, t], cls) => `<button type="button" class="btn ${cls}" data-player="${nm}" data-act="${v}">${t}</button>`;
+      const said = playerSaid.get(p.name);
+      const note = said && now - said.at < 20000 ? said : null;
+      return `<li class="player-row"><div class="player-who"><span class="pdot${p.online ? ' on' : ''}" role="img" aria-label="${state}" title="${state}"></span><strong>${nm}</strong><span class="pstate${p.online ? ' on' : ''}">${esc(seen)}</span>${tags}</div>
+        <div class="player-actions">${PLAYER_MAIN(p).map((a) => btn(a, 'btn-ghost')).join('')}
+          <details class="row-menu"><summary class="btn btn-ghost" aria-label="More for ${nm}">More</summary>
+            <div class="row-menu-list" role="menu">${PLAYER_MORE(p).map((a) => btn(a, `btn-ghost${a[0] === 'ban' ? ' row-menu-danger' : ''}`)).join('')}</div></details></div>
+        <p class="player-said${note && note.bad ? ' bad' : ''}" aria-live="polite">${note ? esc(note.text) : ''}</p></li>`;
     }).join('');
-    list.querySelectorAll('select.player-pick').forEach((sel) => {
-      sel.addEventListener('change', async () => {
-        const name = sel.dataset.name;
-        const action = sel.value;
+    list.querySelectorAll('button[data-act]').forEach((b) => {
+      b.addEventListener('click', async () => {
+        const name = b.dataset.player;
+        const action = b.dataset.act;
+        b.closest('details')?.removeAttribute('open');
         const ask = PLAYER_ASK[action];
-        if (ask && !confirm(ask(name))) { sel.value = ''; return; }
+        if (ask && !(await askConfirm(ask(name)))) return;
+        b.disabled = true;
         await runPlayerAction(name, action);
       });
     });
   }
 
   async function runPlayerAction(name, action) {
-    const data = await api(`api/player/${encodeURIComponent(name)}/${encodeURIComponent(action)}`, {
-      method: 'POST',
-    });
-    $('#player-reply').textContent = data.reply ?? data.error ?? '';
+    let data;
+    try {
+      data = await api(`api/player/${encodeURIComponent(name)}/${encodeURIComponent(action)}`, { method: 'POST' });
+    } catch {
+      data = { error: 'The panel could not reach the server.' };
+    }
+    const text = data.error ? `That did not work: ${data.error}` : (String(data.reply || '').trim() || PLAYER_DONE[action](name));
+    playerSaid.set(name, { text, bad: !!data.error, at: Date.now() });
+    $('#player-reply').textContent = text;
     refreshPlayersTab();
   }
 
@@ -818,7 +878,7 @@
     if (!name) return;
     if (!action) { $('#player-reply').textContent = 'Choose what to do first.'; return; }
     const ask = PLAYER_ASK[action];
-    if (ask && !confirm(ask(name))) return;
+    if (ask && !(await askConfirm(ask(name)))) return;
     await runPlayerAction(name, action);
   });
   setInterval(() => {
@@ -986,18 +1046,29 @@
         s['white-list'] === 'true' ? 'Whitelist on' : '',
         s['online-mode'] === 'false' ? 'Offline mode' : '',
       ].filter(Boolean);
-      const settingsCell = meta.length
+      // When it was last played, from its save (#1815); a world that has
+      // never run says so.
+      const played = w.last_played
+        ? `Last played ${new Date(w.last_played * 1000).toLocaleDateString([], { month: 'short', day: 'numeric', year: 'numeric' })}`
+        : 'Not played yet';
+      const settingsCell = `${meta.length
         ? `<span class="world-settings">${esc(meta.join(' · '))}</span>`
-        : '<span class="muted">(no settings yet)</span>';
-      // Export (download .zip) is available for every world — including the
-      // active one. Switching/deleting is only meaningful for non-active.
-      // The everyday buttons sit in one even grid; Delete is apart, under a rule.
+        : '<span class="muted">(no settings yet)</span>'}<span class="muted world-played">${esc(played)}</span>`;
+      // Every card has the same button row (#1815): Switch to (greyed on the
+      // running world), Rename and Download, and Delete only inside "…",
+      // which asks before anything is deleted. The running world cannot be
+      // deleted, and its menu says why.
+      const nm = esc(w.name);
+      const switchBtn = w.active
+        ? '<button class="btn btn-primary" type="button" disabled title="This world is running now">Switch to</button>'
+        : `<button class="btn btn-primary" type="button" data-switch="${nm}">Switch to</button>`;
       const exportBtn = `<a class="btn btn-ghost" href="api/worlds/${encodeURIComponent(w.name)}/export" download title="Download this world's save as a .zip for sharing or off-host backup">Download</a>`;
-      const renameBtn = `<button class="btn btn-ghost" data-rename="${esc(w.name)}" data-active="${w.active ? '1' : ''}" title="Give this world a new name">Rename</button>`;
-      const actions = w.active
-        ? `<div class="world-actions">${renameBtn}${exportBtn}</div>`
-        : `<div class="world-actions"><button class="btn btn-primary" data-switch="${esc(w.name)}">Switch</button>${renameBtn}${exportBtn}</div>
-          <div class="world-danger"><button class="btn btn-danger" data-delete="${esc(w.name)}">Delete</button></div>`;
+      const renameBtn = `<button class="btn btn-ghost" type="button" data-rename="${nm}" data-active="${w.active ? '1' : ''}" title="Give this world a new name">Rename</button>`;
+      const menu = `<details class="row-menu"><summary class="btn btn-ghost" aria-label="More for ${nm}" title="More">…</summary>
+        <div class="row-menu-list" role="menu">${w.active
+          ? '<button class="btn btn-ghost" type="button" disabled>Delete…</button><p class="muted row-menu-why">Switch to another world to delete this one.</p>'
+          : `<button class="btn btn-ghost row-menu-danger" type="button" data-delete="${nm}">Delete…</button>`}</div></details>`;
+      const actions = `<div class="world-actions">${switchBtn}${renameBtn}${exportBtn}${menu}</div>`;
       const curatedBadge = w.curated
         ? ` <span class="curated-badge" title="Installed from the Featured Worlds catalog">${esc(w.curated.name || w.curated.id)}${w.curated.version ? ' v' + esc(w.curated.version) : ''}</span>`
         : '';
@@ -1039,7 +1110,13 @@
     tbody.querySelectorAll('button[data-delete]').forEach((b) => {
       b.addEventListener('click', async () => {
         const name = b.dataset.delete;
-        if (!confirm(`DELETE the world "${name}" permanently? This removes its world files, plugins, and backup history. This cannot be undone.`)) return;
+        b.closest('details')?.removeAttribute('open');
+        const ok = await askConfirm({
+          title: `Delete the world ${name}?`,
+          body: ['Its world files, plugins and backup history are removed for good. This cannot be undone.'],
+          ok: `Delete ${name}`,
+        });
+        if (!ok) return;
         const resp = await api(`api/worlds/${encodeURIComponent(name)}`, { method: 'DELETE' });
         if (resp.error) alert(resp.error);
         loadWorlds();
@@ -1291,50 +1368,42 @@
     });
     const clock = (ts) => new Date(ts * 1000).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' });
     const dayOf = (ts) => new Date(ts * 1000).toLocaleDateString([], { weekday: 'long', month: 'short', day: 'numeric' });
-    // Every row is the same two parts: the time over what it is, and on the
-    // right the one thing to do with it (Restore, or open a folded run).
-    // A backup someone asked for (and one taken before a world change) says
-    // so in a tag beside its time and a bar down its edge, from the kind the
-    // add-on writes into the commit; a scheduled one has neither (1732).
-    const TAGS = { manual: ['Manual', 'manual'], 'before a world change': ['Before a world change', 'change'] };
+    // Every row is the same two parts (#1813): the time over what it holds
+    // (the world's size and who was online, or that the snapshot did not
+    // record them), and on the right its own Restore.
+    // A backup someone asked for (and one taken before a world change or a
+    // restore) says so in a tag beside its time and a bar down its edge,
+    // from the kind the add-on writes into the commit; a scheduled one has
+    // neither (1732).
+    const TAGS = {
+      manual: ['Manual', 'manual'],
+      'before a world change': ['Before a world change', 'change'],
+      'before a restore': ['Before a restore', 'change'],
+    };
     const tagOf = (kind) => TAGS[kind] || null;
     const snapText = (head, sub, tag) => `<div class="snap-text"><span class="snap-head"><strong>${esc(head)}</strong>${tag ? `<span class="snap-tag snap-tag-${tag[1]}">${esc(tag[0])}</span>` : ''}</span><span class="muted">${esc(sub)}</span></div>`;
     const chevron = '<svg class="chev" viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M9 6l6 6-6 6"/></svg>';
     // Every Restore names the time it goes back to (#1459), so a button is
     // never read as belonging to the row above or below it.
-    const row = (ts, label, ref, short, extra, tag) => `
+    const row = (ts, sub, ref, short, tag) => `
       <li class="snap${tag ? ` snap-${tag[1]}` : ''}">
-        ${snapText(short ? clock(ts) : when(ts), [label, extra].filter(Boolean).join(' · '), tag)}
+        ${snapText(short ? clock(ts) : when(ts), sub, tag)}
         <button class="btn btn-ghost snap-restore" data-restore="${esc(ref)}" data-when="${esc(when(ts))}" data-clock="${esc(clock(ts))}">Restore ${esc(clock(ts))}</button>
       </li>`;
-    const KINDS = { scheduled: 'Scheduled backup' };
-    const gitLabel = (c) => (tagOf(c.kind) ? '' : (KINDS[c.kind] || 'Backup'));
-    // A snapshot is only kept when the world changed since the one before it.
-    const gitExtra = (c) => ['world changed', c.players == null ? '' : (c.players === 0 ? 'nobody online' : `${c.players} online`)].filter(Boolean).join(' · ');
-    // Within a day, a run of snapshots that read the same (same kind, same
-    // players) folds into one line (#1292) that says how many it holds and
-    // the newest one's time (#1459); opening it lists every one with its
-    // time and its own Restore. Nothing is dropped.
-    const sameRun = (a, b) => a.kind === b.kind && gitExtra(a) === gitExtra(b);
-    const clump = (items) => {
-      const out = [];
-      items.forEach((c) => {
-        const last = out[out.length - 1];
-        if (last && sameRun(last[0], c)) last.push(c);
-        else out.push([c]);
-      });
-      return out;
+    // What a snapshot holds, as far as it recorded it; never a guess.
+    const whoOf = (c) => {
+      if (Array.isArray(c.online)) return c.online.length ? `${c.online.join(', ')} online` : 'Nobody online';
+      if (c.players) return `${c.players} online, names not recorded`;
+      if (c.players === 0) return 'Nobody online';
+      return null;
     };
-    const rows = (items) => clump(items).map((g) => {
-      if (g.length === 1) return row(g[0].ts, gitLabel(g[0]), g[0].sha, true, gitExtra(g[0]), tagOf(g[0].kind));
-      const head = `${g.length} similar snapshots, latest ${clock(g[0].ts)}`;
-      const sub = [`earliest ${clock(g[g.length - 1].ts)}`, gitLabel(g[0]), gitExtra(g[0])].filter(Boolean).join(' · ');
-      // The rows inside share the group's description, so each says only its time.
-      const tag = tagOf(g[0].kind);
-      return `<li class="snap-clump"><details><summary class="snap${tag ? ` snap-${tag[1]}` : ''}">${snapText(head, sub, tag)}
-        <span class="btn btn-ghost snap-open">${chevron}<span class="snap-show">Show</span><span class="snap-hide">Hide</span></span></summary>
-        <ul class="snap-list snap-inner">${g.map((c) => row(c.ts, '', c.sha, true, '')).join('')}</ul></details></li>`;
-    }).join('');
+    const holds = (size, who) => {
+      if (size == null && who == null) return 'Size and who was online not recorded';
+      return [size == null ? 'Size not recorded' : `World ${fmtSize(size)}`,
+        who == null ? 'who was online not recorded' : who].join(' · ');
+    };
+    const gitSub = (c) => holds(c.size, whoOf(c));
+    const rows = (items) => items.map((c) => row(c.ts, gitSub(c), c.sha, true, tagOf(c.kind))).join('');
     const plural = (n, w) => `${n} ${w}${n === 1 ? '' : 's'}`;
     const shortDay = (ts) => new Date(ts * 1000).toLocaleDateString([], { month: 'short', day: 'numeric', year: 'numeric' });
     // How many there are and how far back they go, above the list.
@@ -1356,7 +1425,7 @@
 
     const renderArchives = () => {
       if (!arc.length) return '<p class="muted">No archive backups yet.</p>';
-      return `${countLine(arc, 'archive', false)}<ul class="snap-list">${arc.map((a) => row(a.ts, `Archive · ${fmtSize(a.size)}`, a.name)).join('')}</ul>`;
+      return `${countLine(arc, 'archive', false)}<ul class="snap-list">${arc.map((a) => row(a.ts, `Archive ${fmtSize(a.size)} · who was online not recorded`, a.name)).join('')}</ul>`;
     };
 
     host.innerHTML = `
@@ -1367,16 +1436,22 @@
       b.addEventListener('click', async () => {
         const ref = b.dataset.restore;
         const ok = await askConfirm({
-          title: `Restore the world to ${b.dataset.when}?`,
+          title: `Go back to ${b.dataset.when}?`,
           body: [
-            `Everything built or changed since ${b.dataset.when} is lost, in the nether and the end too.`,
-            'The server restarts to put the world back as it was then. Players are disconnected while it does.',
+            `The world goes back to how it was at ${b.dataset.when}, the nether and the end too.`,
+            'The world as it is now is saved as a backup first, so it can be brought back from this list.',
+            'The server restarts to load it. Players are disconnected while it does.',
           ],
           ok: `Restore ${b.dataset.clock}`,
         });
         if (!ok) return;
+        b.disabled = true;
+        b.textContent = 'Saving, then restoring…';
         const data = await api(`api/restore/${encodeURIComponent(ref)}`, { method: 'POST' });
-        alert(data.ok ? 'Restore staged; server restarting.' : `Restore failed:\n${data.output || data.error}`);
+        alert(data.ok
+          ? `The world as it was is saved as a backup, and the world is going back to ${b.dataset.when}. The server is restarting.`
+          : `Nothing was restored:\n${data.error || data.output || 'the restore did not finish.'}`);
+        loadBackups();
       });
     });
   }
@@ -1732,7 +1807,17 @@
   // ------------------------------------------------------------------
   // updates: per project id, whether Modrinth has a newer build (null until
   // asked; asked when the pane opens, never on the 5-second refresh).
-  const addonState = { kind: 'all', q: '', offset: 0, info: null, world: null, restarting: false, updates: null, updatesError: '' };
+  const addonState = { kind: 'all', q: '', offset: 0, info: null, world: null, restarting: false, updates: null, updatesError: '', closed: new Set(), moreOpen: new Set() };
+  // A conflicting pair the owner chose to keep (#1812): this browser's
+  // memory, keyed by the two names; a browser that keeps none asks again.
+  const KEPT_PAIRS = 'bruh-minecraft.conflicts.kept';
+  const keptPairs = () => { try { return new Set(JSON.parse(localStorage.getItem(KEPT_PAIRS) || '[]')); } catch { return new Set(); } };
+  const keepPair = (key) => {
+    const all = keptPairs();
+    all.add(key);
+    try { localStorage.setItem(KEPT_PAIRS, JSON.stringify([...all])); } catch { /* private window */ }
+  };
+  const pairKey = (c) => `${c.remove}|${c.keep}`;
   // What has been picked for "Add all to world", across searches and kinds:
   // key `${kind}:${id}` -> { id, kind, title }.
   const addonPicked = new Map();
@@ -1770,6 +1855,9 @@
     if (item.status === 'unused') {
       actions.push(`<button class="btn btn-primary" data-world-use="${esc(item.file)}">Use in this world</button>`);
     }
+    if (item.status === 'off') {
+      actions.push(`<button class="btn" data-world-turn="${esc(item.file)}" data-kind="${esc(item.kind)}" data-on="1">Turn on</button>`);
+    }
     // The row says when Modrinth has a newer build than this one; the
     // updates themselves are one "Update N" above the list (#1456).
     let updateLine = '';
@@ -1789,15 +1877,14 @@
         updateLine = '<span class="addon-update">Checking for updates…</span>';
       }
     }
-    // The one of a conflicting pair to remove carries the pair's notice and
-    // the one emphasised (red) Remove, inside it; its ordinary Remove goes.
-    // Every other row's Remove is a plain outlined button of full control
-    // height, at the row's end and apart from the status and Use in this
-    // world: a small text link beside them was a 20px-tall target for
-    // deleting the file (1731), and a red one on every row hid the one
-    // Remove that was a recommendation (1634).
-    const removeThis = !!(item.conflict && item.conflict.remove_this);
-    const remove = item.removable && !removeThis
+    // Every row's Remove is a plain outlined button of full control height,
+    // at the row's end and apart from the status and Use in this world: a
+    // small text link beside them was a 20px-tall target for deleting the
+    // file (1731). A conflicting pair is said once, at the top of the list
+    // (conflictBanner); each of its rows only names the other.
+    const clash = item.conflict && !keptPairs().has(pairKey(item.conflict))
+      ? `<span class="addon-update is-bad">Clashes with ${esc(item.conflict.with)}</span>` : '';
+    const remove = item.removable
       ? `<div class="addon-row-end"><button type="button" class="btn btn-ghost addon-row-remove" data-world-remove="${esc(item.file)}" data-kind="${esc(item.kind)}" data-title="${esc(item.title)}" aria-label="Remove ${esc(item.title)}">Remove</button></div>`
       : '';
     row.innerHTML = `
@@ -1805,27 +1892,36 @@
       <div class="addon-row-main">
         <strong>${esc(item.title)}</strong>
         <span class="muted">${meta.filter(Boolean).map(esc).join(' · ')}</span>
-        ${updateLine}
+        ${updateLine}${clash}
       </div>
       <span class="addon-status addon-status-${esc(item.status)}">${esc(item.status_text)}</span>
       <div class="addon-row-actions">${actions.join('')}</div>
       ${remove}
-      ${conflictHtml(item)}
       <div class="addon-note" aria-live="polite"></div>`;
     return row;
   }
 
-  // A known-conflicting pair (addons.CONFLICTS) gets one notice, on the row
-  // addons.py marks to remove (remove_this: the other already does its
-  // job): it names both and holds the recommended Remove. The kept row says
-  // nothing about it. Nothing is removed for the owner.
-  function conflictHtml(item) {
+  // A known-conflicting pair (addons.CONFLICTS) is one short notice at the
+  // top of the list (#1812): it names both, offers turning off the one that
+  // addons.py marks (the other already does its job) or keeping both, and
+  // only behind "Other choices" the red Remove, which still asks first.
+  // Nothing is changed for the owner.
+  function conflictBanner(item) {
     const c = item.conflict;
-    if (!c || !c.remove_this) return '';
+    const key = pairKey(c);
+    const turnOff = item.can_turn_off
+      ? `<button class="btn btn-primary" type="button" data-world-turn="${esc(item.file)}" data-kind="${esc(item.kind)}">Turn off ${esc(c.remove)}</button>` : '';
     const remove = item.removable
-      ? `<button class="btn btn-danger addon-remove" data-world-remove="${esc(item.file)}" data-kind="${esc(item.kind)}" data-title="${esc(item.title)}">Remove ${esc(item.title)}</button>`
-      : '';
-    return `<div class="addon-conflict" role="note"><p>${esc(`${c.remove} and ${c.keep} conflict: ${c.keep} already does everything ${c.remove} does. Keep ${c.keep} and remove ${c.remove}.`)}</p>${remove}</div>`;
+      ? `<details class="addon-conflict-more" data-pair="${esc(key)}"${addonState.moreOpen.has(key) ? ' open' : ''}><summary>Other choices</summary>
+          <button class="btn btn-danger" type="button" data-world-remove="${esc(item.file)}" data-kind="${esc(item.kind)}" data-title="${esc(item.title)}">Remove ${esc(item.title)}</button></details>` : '';
+    const box = document.createElement('div');
+    box.className = 'addon-conflict';
+    box.setAttribute('role', 'note');
+    box.innerHTML = `<p><strong>${esc(`${c.remove} and ${c.keep} clash.`)}</strong> ${esc(`${c.keep} already does what ${c.remove} does, so only one should run.`)}</p>
+      <div class="addon-conflict-actions">${turnOff}<button class="btn" type="button" data-keep-pair="${esc(key)}">Keep both</button></div>
+      ${remove}
+      <p class="addon-note" aria-live="polite"></p>`;
+    return box;
   }
 
   // Every update Modrinth has for this world, as one action (#1456).
@@ -1896,17 +1992,35 @@
         <p class="addon-note" aria-live="polite"></p>`;
       box.appendChild(bar);
     }
+    const kept = keptPairs();
+    items.filter((it) => it.conflict && it.conflict.remove_this && !kept.has(pairKey(it.conflict)))
+      .forEach((it) => box.appendChild(conflictBanner(it)));
     const groups = {};
     items.forEach((it) => { (groups[it.kind] = groups[it.kind] || []).push(it); });
-    Object.keys(KIND_HEADINGS).forEach((kind) => {
+    const kinds = Object.keys(KIND_HEADINGS).filter((kind) => groups[kind]);
+    // With more than one kind, a row of links to each (#1812); every kind
+    // folds, and stays as it was left while the list refreshes.
+    if (kinds.length > 1) {
+      const jump = document.createElement('nav');
+      jump.className = 'addon-jump';
+      jump.setAttribute('aria-label', 'Go to');
+      jump.innerHTML = kinds.map((kind) => `<button type="button" class="chip" data-jump="${kind}">${KIND_HEADINGS[kind]} <span class="muted">${groups[kind].length}</span></button>`).join('');
+      box.appendChild(jump);
+    }
+    kinds.forEach((kind) => {
       const rows = groups[kind];
-      if (!rows) return;
-      const group = document.createElement('div');
+      const group = document.createElement('details');
       group.className = 'addon-group';
+      group.id = `addon-group-${kind}`;
+      group.dataset.kind = kind;
+      group.open = !addonState.closed.has(kind);
       // One card per kind, its rows divided by hairlines (1634).
-      group.innerHTML = `<h3>${KIND_HEADINGS[kind]} <span class="muted">${rows.length}</span></h3><div class="addon-group-rows"></div>`;
+      group.innerHTML = `<summary><h3>${KIND_HEADINGS[kind]} <span class="muted">${rows.length}</span></h3><span class="addon-fold muted" aria-hidden="true"></span></summary><div class="addon-group-rows"></div>`;
       const list = group.querySelector('.addon-group-rows');
       rows.forEach((it) => list.appendChild(worldRow(it)));
+      group.addEventListener('toggle', () => {
+        if (group.open) addonState.closed.delete(kind); else addonState.closed.add(kind);
+      });
       box.appendChild(group);
     });
     $('#addon-world-empty').hidden = items.length > 0;
@@ -1914,7 +2028,7 @@
   }
 
   function rowNote(btn, text, bad) {
-    const note = btn.closest('.addon-row').querySelector('.addon-note');
+    const note = btn.closest('.addon-row, .addon-conflict').querySelector('.addon-note');
     note.textContent = text;
     note.classList.toggle('bad', !!bad);
   }
@@ -1947,6 +2061,37 @@
           rowNote(b, resp.error || 'That did not remove.', true);
           b.disabled = false;
         }
+      });
+    });
+    root.querySelectorAll('button[data-world-turn]').forEach((b) => {
+      b.addEventListener('click', async () => {
+        b.disabled = true;
+        const on = !!b.dataset.on;
+        const resp = await api('api/addons/turn', {
+          method: 'POST', body: JSON.stringify({ kind: b.dataset.kind, file: b.dataset.worldTurn, on }),
+        });
+        if (resp.ok) renderWorld(resp.world);
+        else { rowNote(b, resp.error || (on ? 'That did not turn on.' : 'That did not turn off.'), true); b.disabled = false; }
+      });
+    });
+    root.querySelectorAll('button[data-keep-pair]').forEach((b) => {
+      b.addEventListener('click', () => {
+        keepPair(b.dataset.keepPair);
+        renderWorld(addonState.world || {});
+      });
+    });
+    root.querySelectorAll('details[data-pair]').forEach((d) => {
+      d.addEventListener('toggle', () => {
+        if (d.open) addonState.moreOpen.add(d.dataset.pair); else addonState.moreOpen.delete(d.dataset.pair);
+      });
+    });
+    root.querySelectorAll('button[data-jump]').forEach((b) => {
+      b.addEventListener('click', () => {
+        const g = root.querySelector(`#addon-group-${b.dataset.jump}`);
+        if (!g) return;
+        g.open = true;
+        g.scrollIntoView({ block: 'start', behavior: 'smooth' });
+        g.querySelector('summary')?.focus({ preventScroll: true });
       });
     });
     root.querySelectorAll('button[data-world-use]').forEach((b) => {
