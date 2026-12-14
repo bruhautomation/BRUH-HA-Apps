@@ -16374,6 +16374,15 @@ async def _resident_apply(batch: list[dict], verdicts: dict[int, dict],
             "surfaced": surfaced + len(shown)}
 
 
+# Why a row the first look said can wait was held after its investigation
+# (`_settle_looked_into`'s `hold`), said as what brAIn did, never as the
+# look's argument (#1420, #1860).
+HELD_NOTHING_FOUND = ("brAIn judged this could wait, and looking closer "
+                      "found nothing that needs you yet.")
+HELD_PARKED = ("brAIn judged this could wait, and today's allowance for a "
+               "closer look was spent.")
+
+
 async def _settle_looked_into(looked_into: dict[int, str], run_id: str,
                               now: float, *,
                               hold: set[int] | None = None,
@@ -16413,9 +16422,13 @@ async def _settle_looked_into(looked_into: dict[int, str], run_id: str,
     # A row from a rule nobody here has agreed with whose investigation
     # wrote nothing is held with that record, as silence holds it (1577):
     # the look keeping it was no fresh evidence (`rule_record.unconfirmed`).
+    # Every held row carries one line saying why (#1860): the look's
+    # sentence stays on the trail, and the row says only what brAIn did.
+    parked = {int(t or 0) for _, _, t in RESIDENT_PARKED}
     waiting = {ts: (("held", (by_record or {})[ts]) if ts in (by_record or {})
-                    else ("held", "", True) if ts in (hold or ()) else
-                    ("elevated", why))
+                    else ("held", HELD_PARKED if ts in parked
+                          else HELD_NOTHING_FOUND, True)
+                    if ts in (hold or ()) else ("elevated", why))
                for ts, why in looked_into.items()
                if statuses.get(ts) == "triaging"}
     moved = await asyncio.to_thread(
@@ -23984,7 +23997,9 @@ def _history_payload(now: float | None = None) -> dict:
         tidy_batches=safe(lambda: tidy.undoable(
             tidy_data.get("batches") or [], now), []),
         hidden_rows=safe(lambda: today_mod.hidden(now), {}),
-        now=now, stand_down=safe(_count_stands_down, None))
+        now=now, stand_down=safe(_count_stands_down, None),
+        records=safe(lambda: {str(r.get("source") or ""): r for r in
+                              findings_store.scorecard()}, {}))
 
 
 def _count_stands_down():

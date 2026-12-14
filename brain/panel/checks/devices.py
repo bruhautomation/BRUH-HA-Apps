@@ -1064,8 +1064,8 @@ def _runs_on_mains(house: House, eid: str, now: float) -> bool:
 
 def _battery_outlook(snap: dict, eid: str, level: float, now: float) -> str:
     """"It usually loses about 0.8% a day, so it should run out around 3
-    Dec." from the sixty days of daily means the snapshot keeps, or "" when
-    there are too few days or no steady fall to say it from. A low-battery
+    Dec." from the sixty days of daily means the snapshot keeps; with too
+    few days or no steady fall it says brAIn does not know. A low-battery
     finding owes its reader the level, the usual drain and a rough date
     (#829); this is the second and third, read rather than guessed."""
     rows = (snap.get("battery_stats") or {}).get(eid)
@@ -1076,16 +1076,25 @@ def _battery_outlook(snap: dict, eid: str, level: float, now: float) -> str:
         start, mean = num(r.get("start")), num(r.get("mean"))
         if start is not None and mean is not None:
             points.append(((start - now) / 86400.0, mean))
-    if len(points) < 7 or level <= 0:
+    if level <= 0:
         return ""
+    # Too few days to read a drain from is said, never guessed (#1865): a
+    # level alone does not say how long a battery lasts.
+    unknown = (" brAIn has not measured how fast this battery drains yet, "
+               "so it does not know how long it will last.")
+    if len(points) < 7:
+        return unknown
     import baselines  # noqa: PLC0415 — as checks/forecasts.py does
     fit = baselines.least_squares(points)
     if fit is None or fit[0] > -0.05:
-        return ""
+        span = round(-min(p[0] for p in points))
+        return (f" It has held about level over the last {span} days, so "
+                "brAIn cannot say when it will run out.")
     import datetime as dt  # noqa: PLC0415
     days = level / -fit[0]
     if days > 400:
-        return ""
+        return (f" It loses about {-fit[0]:.2f}% a day, so it should last "
+                "more than a year.")
     date = dt.datetime.fromtimestamp(now + days * 86400.0)
     return (f" It usually loses about {-fit[0]:.1f}% a day, so it should run "
             f"out around {date.day} {date:%b}.")

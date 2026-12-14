@@ -1959,10 +1959,63 @@ def _rare_trigger(house: House, trig: dict) -> bool:
     return False
 
 
+# What a failsafe waits on (#1859): an alarm panel (an escalation), the
+# weather (a weather entity, or a reading of wind or rain), or a state held
+# for a while by something the same automation then switches back (an
+# auto-stop). Each is designed to go months without happening, so "has
+# never fired" about one is the check asking somebody to delete a safety
+# net. Decided from the trigger's kind, the watched entity's domain and
+# device class, and what the actions act on, never the alias; and never
+# for a trigger whose entity is missing, which is a real fault.
+ESCALATION_DOMAINS = frozenset({"alarm_control_panel"})
+WEATHER_DOMAINS = frozenset({"weather"})
+WEATHER_CLASSES = frozenset({"wind_speed", "precipitation",
+                             "precipitation_intensity"})
+
+
+def _missing(house: House, eid: str) -> bool:
+    return eid not in house.states and eid not in house.registry
+
+
+def _failsafe_class(house: House, eid: str) -> str:
+    attrs = (house.states.get(eid) or {}).get("attributes") or {}
+    reg = house.registry.get(eid) or {}
+    return str(attrs.get("device_class") or reg.get("device_class")
+               or reg.get("original_device_class") or "")
+
+
+def _failsafe_trigger(house: House, trig: dict, acts_on: set[str]) -> bool:
+    """Whether one trigger is a failsafe's (above), by its structure."""
+    kind = _trigger_kind(trig)
+    if kind.split(".", 1)[0] in ESCALATION_DOMAINS:
+        # HA 2026's purpose-built `alarm_control_panel.triggered`, whatever
+        # its target names (an area reads as no entity here).
+        watched = _watched(house, trig)
+        return not any(_missing(house, e) for e in watched)
+    if kind not in ("state", "numeric_state"):
+        return False
+    watched = _watched(house, trig)
+    if not watched or any(_missing(house, e) for e in watched):
+        return False
+    if all(domain_of(e) in ESCALATION_DOMAINS | WEATHER_DOMAINS
+           or _failsafe_class(house, e) in WEATHER_CLASSES for e in watched):
+        return True
+    # An auto-stop: held in a state for a while, and the automation acts on
+    # the very thing it watched.
+    return bool(trig.get("for")) and any(e in acts_on for e in watched)
+
+
 def _waits_on_rare_things(house: House, config) -> bool:
-    """Every trigger of this automation is a rare one (`_rare_trigger`)."""
+    """Every trigger of this automation is a rare one (`_rare_trigger`) or
+    a failsafe's (`_failsafe_trigger`)."""
     triggers = _triggers(config) if isinstance(config, dict) else []
-    return bool(triggers) and all(_rare_trigger(house, t) for t in triggers)
+    if not triggers:
+        return False
+    actions = config.get("actions")
+    acts_on = house.entity_refs(config.get("action") if actions is None
+                                else actions)
+    return all(_rare_trigger(house, t) or _failsafe_trigger(house, t, acts_on)
+               for t in triggers)
 
 
 def _needs_a_year(config) -> bool:
