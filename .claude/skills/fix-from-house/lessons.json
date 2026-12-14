@@ -1,7 +1,7 @@
 {
   "version": 1,
-  "last_retro": "2026-12-02",
-  "last_ux_audit": "2026-12-02",
+  "last_retro": "2026-12-14",
+  "last_ux_audit": "2026-12-14",
   "lessons": [
     {
       "id": "2026-10-07-notes-are-the-record",
@@ -36,20 +36,12 @@
       "last_relevant": "2026-10-27"
     },
     {
-      "id": "2026-10-12-severity-is-not-category",
-      "rule": "A severity is not a category: a chip that sorts rows asks the source too, never the severity alone.",
-      "evidence": "`sec.*` checks file at info and answers.chip read every info row as Tidy-up, folding security findings away.",
-      "enforced_by": "prose",
-      "first_seen": "2026-10-12",
-      "last_relevant": "2026-10-12"
-    },
-    {
       "id": "2026-10-13-guard-after-commit",
       "rule": "Run `devloop_guard.py` after committing: it reads committed changes only, so a dirty tree reads as ok.",
       "evidence": "A guard run on a dirty tree said ok while the commit broke a rule CI's devloop-guard then caught.",
       "enforced_by": "prose",
       "first_seen": "2026-10-13",
-      "last_relevant": "2026-10-13"
+      "last_relevant": "2026-12-14"
     },
     {
       "id": "2026-10-13-morph-old-static",
@@ -57,7 +49,7 @@
       "evidence": "Reports against /morph_static/0.1.0/.",
       "enforced_by": "prose",
       "first_seen": "2026-10-13",
-      "last_relevant": "2026-10-13"
+      "last_relevant": "2026-12-14"
     },
     {
       "id": "2026-10-18-squash-commit-message",
@@ -249,7 +241,7 @@
       "evidence": "Canary #817 (brAIn 5.1.27) regressed on #577 coming back; no file of BRUH-HA-Apps #631 explained it, so #637 reverted #631 although the owner had confirmed #809 fixed on 5.1.27.",
       "enforced_by": "prose",
       "first_seen": "2026-11-12",
-      "last_relevant": "2026-11-12"
+      "last_relevant": "2026-12-14"
     },
     {
       "id": "2026-11-12-revert-after-suite-cut",
@@ -466,6 +458,22 @@
       "enforced_by": "prose",
       "first_seen": "2026-12-02",
       "last_relevant": "2026-12-02"
+    },
+    {
+      "id": "2026-12-14-revert-newest-first",
+      "rule": "Revert an unattributed release's PRs newest first: in merge order the first revert conflicts on files the later PRs changed, newest first each applies cleanly.",
+      "evidence": "Canary 1787 (brAIn 5.5.78 start crash): reverting #892 first conflicted on four files; #895, #893, #892 in that order applied cleanly as #897, #898, #899.",
+      "enforced_by": "prose",
+      "first_seen": "2026-12-14",
+      "last_relevant": "2026-12-14"
+    },
+    {
+      "id": "2026-12-14-dev-deps-first",
+      "rule": "If check.py's tests stage fails at collection with a missing module, install tests/requirements-dev.txt first: a scheduled session may start without the SessionStart hook having run.",
+      "evidence": "2026-12-14 run: check.py stopped on 'No module named aiohttp' in two test files until the dev requirements were installed; nothing was wrong with the branch.",
+      "enforced_by": "prose",
+      "first_seen": "2026-12-14",
+      "last_relevant": "2026-12-14"
     }
   ],
   "retired": [
@@ -611,6 +619,18 @@
       "retired": {
         "on": "2026-11-12",
         "why": "The November 2026 suite cut (8c61f55) removed the test machinery it names; the loop no longer runs or writes it."
+      }
+    },
+    {
+      "id": "2026-10-12-severity-is-not-category",
+      "rule": "A severity is not a category: a chip that sorts rows asks the source too, never the severity alone.",
+      "evidence": "`sec.*` checks file at info and answers.chip read every info row as Tidy-up, folding security findings away.",
+      "enforced_by": "prose",
+      "first_seen": "2026-10-12",
+      "last_relevant": "2026-10-12",
+      "retired": {
+        "on": "2026-12-14",
+        "why": "Not relevant for 60 days; the chip sorting it describes has not been touched since."
       }
     }
   ],

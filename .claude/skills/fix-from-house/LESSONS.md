@@ -3,8 +3,8 @@
 <!-- Rendered from lessons.json by scripts/lessons.py. Do not edit:
      change lessons.json, then run `python3 scripts/lessons.py render --write`. -->
 
-Last retro: 2026-12-02
-Last UX audit: 2026-12-02
+Last retro: 2026-12-14
+Last UX audit: 2026-12-14
 Last ablation: 2026-12-02
 
 The fixer reads this index at the start of every run. Each line is one
@@ -21,7 +21,6 @@ repository (`scripts/runs_record.py render`), not this file.
 - `2026-10-09-producer-ignored-reads-all-time` (prose): A `[Producer …] ignored N of M` fault drops out once nobody marked the rule Wrong for 14 days (`reports.SCORE_RECENT_S`); only a Wrong count above what the fixed cause explains is new evidence.
 - `2026-10-10-local-only-failure` (prose): Check a local-only failure against `main` (and run the file alone) before chasing it: stray files under `/config/.brain` or `/data` from an earlier test break later ones.
 - `2026-10-12-pkill-kills-the-shell` (prose): Never `pkill -f <pattern>` in the same Bash command as anything else, and never kill a process you did not start.
-- `2026-10-12-severity-is-not-category` (prose): A severity is not a category: a chip that sorts rows asks the source too, never the severity alone.
 - `2026-10-13-guard-after-commit` (prose): Run `devloop_guard.py` after committing: it reads committed changes only, so a dirty tree reads as ok.
 - `2026-10-13-morph-old-static` (prose): A Morph panel serving `/morph_static/<older version>/` is Home Assistant still running the old integration: a restart is pending, not a Morph bug.
 - `2026-10-18-node-down` (prose): A hung or cancelled CI job is read from its log for a runner shutdown and re-run once before looking for a code cause.
@@ -73,5 +72,7 @@ repository (`scripts/runs_record.py render`), not this file.
 - `2026-12-02-error-words-first` (prose): Read an error's own words before the log lines around it: a fault whose text is a Python exception is a code bug until shown otherwise, whatever the neighbouring lines say about the network.
 - `2026-12-02-reviewer-premise` (prose): Check a reviewer's 'worse than main' against main itself (git show origin/main:<path>), not against an earlier round of the same branch.
 - `2026-12-02-rewrite-whitelist` (prose): A rewrite of free text shown to the household (durations, clock times, restated sentences) whitelists the one shape it means to change and leaves everything else as written; probe it with rates, ratios, durations and one-word verdicts before review.
+- `2026-12-14-dev-deps-first` (prose): If check.py's tests stage fails at collection with a missing module, install tests/requirements-dev.txt first: a scheduled session may start without the SessionStart hook having run.
+- `2026-12-14-revert-newest-first` (prose): Revert an unattributed release's PRs newest first: in merge order the first revert conflicts on files the later PRs changed, newest first each applies cleanly.
 
-12 retired lesson(s) are kept in `lessons.json`.
+13 retired lesson(s) are kept in `lessons.json`.
