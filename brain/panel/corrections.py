@@ -1646,10 +1646,10 @@ def asks_cleanup(note: str) -> bool:
     return asked
 
 
-def automations_referencing(configs, entity_ids, device_ids=()) -> list[str]:
-    """The names of the automations whose config mentions any of
-    ``entity_ids`` or ``device_ids`` (exact ids; a device trigger or action
-    names the device, not the entity), in file order, without repeats."""
+def _referencing(named, entity_ids, device_ids=()) -> list[str]:
+    """The names of the ``(name, config)`` pairs whose config mentions any
+    of ``entity_ids`` or ``device_ids`` (exact ids; a device trigger or
+    action names the device, not the entity), in order, without repeats."""
     wanted = list(dict.fromkeys(
         str(x) for x in [*(entity_ids or ()), *(device_ids or ())] if x))
     if not wanted:
@@ -1657,22 +1657,70 @@ def automations_referencing(configs, entity_ids, device_ids=()) -> list[str]:
     pattern = re.compile(r"(?<![\w.])(?:" + "|".join(
         re.escape(e) for e in wanted) + r")(?![\w])")
     names: list[str] = []
-    for cfg in configs or ():
+    for name, cfg in named:
         if not isinstance(cfg, dict):
             continue
         if pattern.search(json.dumps(cfg, default=str)):
-            name = " ".join(str(cfg.get("alias") or cfg.get("id")
-                                or "an automation").split())
-            if name not in names:
+            name = " ".join(str(name).split())
+            if name and name not in names:
                 names.append(name)
     return names
+
+
+def automations_referencing(configs, entity_ids, device_ids=()) -> list[str]:
+    """The names of the automations whose config mentions any of
+    ``entity_ids`` or ``device_ids``, in file order, without repeats."""
+    return _referencing(
+        ((cfg.get("alias") or cfg.get("id") or "an automation", cfg)
+         for cfg in configs or () if isinstance(cfg, dict)),
+        entity_ids, device_ids)
+
+
+def scripts_referencing(scripts, entity_ids, device_ids=()) -> list[str]:
+    """The names of the scripts (``scripts.yaml``'s mapping of key to
+    config) that mention any of ``entity_ids`` or ``device_ids``: a device
+    set aside is as much in a script's steps as in an automation's
+    (#1841)."""
+    if not isinstance(scripts, dict):
+        return []
+    return _referencing(
+        ((cfg.get("alias") or key, cfg) for key, cfg in scripts.items()
+         if isinstance(cfg, dict)),
+        entity_ids, device_ids)
+
+
+def _quoted(names) -> str:
+    """At most eight names in quotes, and how many more."""
+    names = list(names)
+    shown = ", ".join(f"“{a}”" for a in names[:8])
+    more = f" and {len(names) - 8} more" if len(names) > 8 else ""
+    return shown + more
+
+
+def _mentioned_by(automations, scripts) -> str:
+    """"These automations mention it: … These scripts mention it: …",
+    or "" when nothing does."""
+    said = []
+    if automations:
+        said.append(f"These automations mention it: {_quoted(automations)}.")
+    if scripts:
+        said.append(f"These scripts mention it: {_quoted(scripts)}.")
+    return " ".join(said)
+
+
+def _what_mentions(automations, scripts) -> str:
+    """"those automations", "those scripts" or "those automations and
+    scripts"."""
+    kinds = [w for w, have in (("automations", automations),
+                               ("scripts", scripts)) if have]
+    return "those " + " and ".join(kinds)
 
 
 def cleanup_offer_row(finding: dict, note: str, *, entity_name: str = "",
                       automations=(), finding_key: str = "",
                       about: str = "", now: float | None = None,
                       device_classes=(), protected=(),
-                      rule: str = "") -> dict | None:
+                      rule: str = "", scripts=()) -> dict | None:
     """The question asked when a Wrong says to remove the device or stop
     caring about it: it lists the automations that mention the device and
     asks whether to treat it as expected-unused, which stands every check
@@ -1693,15 +1741,15 @@ def cleanup_offer_row(finding: dict, note: str, *, entity_name: str = "",
     name = entity_name or "this device"
     text = f"Treat {name} as no longer in use?"
     listed = list(automations)
-    if listed:
-        shown = ", ".join(f"“{a}”" for a in listed[:8])
-        more = f" and {len(listed) - 8} more" if len(listed) > 8 else ""
-        used = f"These automations mention it: {shown}{more}. "
+    in_scripts = list(scripts or ())
+    if listed or in_scripts:
+        used = _mentioned_by(listed, in_scripts) + " "
         then = ("Yes stops every check raising it and puts a card on your "
-                "list to take it out of those automations: brAIn shows the "
+                "list to take it out of "
+                + _what_mentions(listed, in_scripts) + ": brAIn shows the "
                 "change first and makes it only when you approve it. ")
     else:
-        used = "No automation mentions it. "
+        used = "No automation or script mentions it. "
         then = "Yes stops every check raising it. "
     offer = {
         # Keyed by the device, not the question: two devices with one name
@@ -1714,6 +1762,7 @@ def cleanup_offer_row(finding: dict, note: str, *, entity_name: str = "",
         "classes": sorted({str(c) for c in device_classes or () if c}),
         "name": name if entity_name else "",
         "automations": [str(a) for a in listed[:MAX_CLEANUP_AUTOMATIONS]],
+        "scripts": [str(a) for a in in_scripts[:MAX_CLEANUP_AUTOMATIONS]],
     }
     _save_offer(offer, now)
     return {
@@ -1740,35 +1789,47 @@ CLEANUP_TITLE = "Clean-up you asked for"
 
 
 def cleanup_edit_row(offer: dict) -> dict | None:
-    """The card a Yes to a clean-up question files when automations mention
-    the device: take it out of them. A finding like any other: Fix it asks
-    for the plan (read-only, the changes shown on the card), and only Apply
-    on that plan changes an automation, through the action gate. None when
-    no automation was listed or the offer names no device."""
+    """The card a Yes to a clean-up question files when automations or
+    scripts mention the device: take it out of them. A finding like any
+    other: Fix it asks for the plan (read-only, the changes shown on the
+    card), and only Apply on that plan changes an automation or a script,
+    through the action gate. None when nothing was listed or the offer
+    names no device."""
     entity_id = str((offer or {}).get("entity_id") or "")
     listed = [str(a) for a in (offer or {}).get("automations") or () if a]
-    if not entity_id or not listed:
+    in_scripts = [str(a) for a in (offer or {}).get("scripts") or () if a]
+    if not entity_id or not (listed or in_scripts):
         return None
     name = str(offer.get("name") or "") or "this device"
-    shown = ", ".join(f"“{a}”" for a in listed[:8])
-    more = f" and {len(listed) - 8} more" if len(listed) > 8 else ""
-    many = shown if len(listed) == 1 else f"{len(listed)} automations"
+    if len(listed) + len(in_scripts) == 1:
+        many = _quoted(listed or in_scripts)
+    else:
+        many = " and ".join(
+            f"{n} {word}{'' if n == 1 else 's'}"
+            for n, word in ((len(listed), "automation"),
+                            (len(in_scripts), "script")) if n)
     text = f"Take {name} out of {many}"
+    targets = " and ".join(
+        f"{word} {_quoted(names)}"
+        for word, names in (("automations" if len(listed) > 1 else
+                             "automation", listed),
+                            ("scripts" if len(in_scripts) > 1 else
+                             "script", in_scripts)) if names)
     return {
         "text": text,
         "claim": textclip.clip(
-            f"You said {name} is no longer in use. {shown}{more} still "
-            "mention it.", 240),
+            f"You said {name} is no longer in use. "
+            + _mentioned_by(listed, in_scripts).replace(
+                " mention it: ", " still mention it: "), 240),
         "detail": (f"Your words: “{textclip.clip(str(offer.get('text') or ''), MAX_REASON)}”. "
                    "Fix it shows exactly what brAIn would change in each "
-                   "automation; nothing changes until you press Apply on "
-                   "that plan."),
+                   "one; nothing changes until you press Apply on that "
+                   "plan."),
         "fix": textclip.clip(
-            f"Remove {name} ({entity_id}) from {shown}{more}: delete the "
-            "triggers, conditions and actions that only use it and keep "
-            "the rest of each automation as it is. Where an automation "
-            "does nothing without it, say so rather than deleting the "
-            "automation.", 600),
+            f"Remove {name} ({entity_id}) from {targets}: delete the "
+            "triggers, conditions and steps that only use it and keep "
+            "the rest of each as it is. Where one does nothing without "
+            "it, say so rather than deleting it.", 600),
         "kind": "problem", "severity": "info", "stakes": "low",
         "source": CLEANUP_SOURCE, "source_title": CLEANUP_TITLE,
         "fixable": True, "entity_id": entity_id,

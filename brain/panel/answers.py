@@ -994,21 +994,36 @@ CHIP_NEVER_WORDS = frozenset({
     "safety", "protected", "lock", "locks", "unlocked", "alarm", "siren",
     "burglar", "tamper"})
 CHIP_NEVER_DOMAINS = frozenset({"lock", "alarm_control_panel", "siren"})
+# The domains "Sensor is broken" is offered for on a house check's report:
+# a thing that measures, never one that acts.
+SENSOR_DOMAINS = frozenset({"sensor", "binary_sensor"})
 _CHIP_WORD_RE = re.compile(r"[a-z0-9]+")
 
 
 def reason_chips(case: dict, urgent: bool = False) -> list[str]:
     """The reason chips Ignore offers on this card, or [].
 
-    Only on the Resident's own reports — a check's Ignore already has its
+    On the Resident's own reports — a check's Ignore already has its
     rule's mute beside it, and the Resident's had nothing — and never on a
     report about safety or security, an urgent or critical one, or a
     protected entity: the never-ignore floors stand, and a chip must not
     make waving one of those off easier than typing it.
+
+    And "Sensor is broken" alone on a house check's report about one
+    sensor, where "Stop watching" may be offered (#1861): the typed answer
+    every check reads (`exception:broken`), so a broken sensor stops
+    feeding the climate, baseline and reading checks, chosen by a tap
+    rather than read off typed words. The other two chips say what a
+    check's own Wrong and mute already say.
     """
     if not isinstance(case, dict):
         return []
-    if str(case.get("source") or "") != RESIDENT_SOURCE:
+    source = str(case.get("source") or "")
+    if source.startswith("check:"):
+        entity = str(case.get("entity_id") or "")
+        return ([BROKEN_CHIP] if entity.split(".", 1)[0] in SENSOR_DOMAINS
+                and can_stop_watching(case, urgent) else [])
+    if source != RESIDENT_SOURCE:
         return []
     if (urgent or case.get("urgent") or case.get("protected")
             or case.get("safety") or is_security(case)

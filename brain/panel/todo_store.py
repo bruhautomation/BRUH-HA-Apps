@@ -219,10 +219,44 @@ def _shape(entry: dict) -> dict:
         # item's own (`keys_of`).
         **({"also": _also(entry.get("also"))}
            if entry.get("also") else {}),
+        # The reading that ends the hold this item keeps on its entity's
+        # reports (#1864): `below` the level a battery must fall to, `from`
+        # where it stood. Until then a report about the entity is the chore
+        # said again (`open_entities`); once it falls there, `worse_at` is
+        # stamped and the next report is filed as a card.
+        **({"worse": _worse(entry.get("worse"))}
+           if _worse(entry.get("worse")) else {}),
+        **({"worse_at": int(entry.get("worse_at") or 0),
+            "worse_text": _clean(entry.get("worse_text"), MAX_TEXT)}
+           if int(entry.get("worse_at") or 0) > 0 else {}),
     }
 
 
+def _worse(value) -> dict:
+    """A stored worse trigger, cleaned: ``{"entity", "below", "from"}``, or
+    {} when there is none."""
+    if not isinstance(value, dict):
+        return {}
+    eid = _clean(value.get("entity"), 120)
+    try:
+        below = float(value.get("below"))
+    except (TypeError, ValueError):
+        return {}
+    if "." not in eid:
+        return {}
+    out = {"entity": eid, "below": below}
+    try:
+        out["from"] = float(value["from"])
+    except (KeyError, TypeError, ValueError):
+        pass
+    return out
+
+
 MAX_ALSO = 5
+# How far under where it stood when the item was made a reading must fall
+# before the trigger counts it (`findings_store.WORSE_DROP`'s rule: a
+# reading that wobbles a point or two is the same battery).
+WORSE_DROP = 3
 
 
 def _also(rows) -> list[dict]:
@@ -308,9 +342,61 @@ def open_entities() -> dict[str, int]:
     out: dict[str, int] = {}
     for entry in _load():
         item = _shape(entry)
-        if item["status"] == "open" and item["entity_id"]:
+        # An item whose reading fell past its trigger holds nothing: the
+        # thing got worse, and that is a card again (#1864).
+        if item["status"] == "open" and item["entity_id"] \
+                and not item.get("worse_at"):
             out.setdefault(item["entity_id"], item["id"])
     return out
+
+
+@_mutates
+def wake_worse(states, now: float | None = None) -> list[dict]:
+    """Stamp the open items whose reading fell to their trigger (#1864).
+
+    ``states`` is the snapshot a checks pass already read. An item with a
+    `worse` trigger is woken when its entity reads at or under ``below``;
+    then `open_entities` stops holding its entity, so the next report is
+    filed as a card and says it got worse. The item stays on the list: the
+    chore is still the chore. A reading that wobbles above the level, or an
+    entity that does not report a number, wakes nothing. Returns the items
+    woken."""
+    if not isinstance(states, dict) or not states:
+        return []
+    stamp = int(now if now is not None else time.time())
+    items = _load()
+    woken = []
+    changed = False
+    for entry in items:
+        trigger = _worse(entry.get("worse"))
+        if (not trigger or entry.get("status", "open") != "open"
+                or int(entry.get("worse_at") or 0) > 0):
+            continue
+        st = states.get(trigger["entity"])
+        raw = str(st.get("state") or "") if isinstance(st, dict) else ""
+        try:
+            level = float(raw.strip().rstrip("%"))
+        except ValueError:
+            continue
+        if "from" not in trigger:
+            # Where it stood on the first pass after the item was made: an
+            # item made already under the level wakes only when it falls
+            # further (`WORSE_DROP`), the battery check's own rule.
+            entry["worse"] = {**trigger, "from": level}
+            changed = True
+            trigger = entry["worse"]
+        if level > trigger["below"] or level > trigger["from"] - WORSE_DROP:
+            continue
+        unit = str(((st.get("attributes") or {}).get("unit_of_measurement"))
+                   or "") if isinstance(st, dict) else ""
+        entry["worse_at"] = stamp
+        entry["worse_text"] = (f"It got worse: it now reads {level:g}"
+                               f"{unit if unit == '%' else ' ' + unit if unit else ''}"
+                               ", so brAIn raises it again.")
+        woken.append(_shape(entry))
+    if woken or changed:
+        _write(items)
+    return woken
 
 
 @_mutates
@@ -358,8 +444,13 @@ def add(text: str, *, detail: str = "", fix: str = "", entity_id: str = "",
         source_title: str = "", finding_key: str = "", run_id: str = "",
         now: float | None = None, claim: str = "",
         from_case: str = "", todo_line: str = "",
-        valid_until: int = 0, device: str = "") -> dict | None:
+        valid_until: int = 0, device: str = "",
+        worse: dict | None = None) -> dict | None:
     """Put something on the list. Returns the item, or None if it is not one.
+
+    ``worse`` (`{"entity", "below", "from"}`) is the reading that ends the
+    hold the item keeps on its entity's reports (#1864): a battery that
+    falls to ``below`` is news again, a few points lower is the same chore.
 
     A blank line is not a chore, and neither is one past the cap: the add
     is refused rather than making room, because the room would be made by
@@ -423,6 +514,7 @@ def add(text: str, *, detail: str = "", fix: str = "", entity_id: str = "",
         "todo_line": todo_line,
         "valid_until": valid_until,
         "device": device,
+        "worse": worse or {},
     })
     items.append(entry)
     _write(_pruned(items))
