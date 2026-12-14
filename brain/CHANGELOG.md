@@ -2,6 +2,18 @@
 
 All notable changes to **brAIn**, newest first. This project adheres to [Semantic Versioning](https://semver.org).
 
+## 5.5.89
+
+### Changed
+
+- Diagnostics explains once why checks are held back, without a technical disclosure on every row, and puts Ignore and Let it report on their own line (1868).
+
+### Fixed
+
+- Memory's Timeline says what happened ("came online", "reported low battery") and Knowledge's chips name the room instead of repeating the fact (1822).
+- To Do items about a night or a day that has passed are marked done by themselves, a second item about the same device joins the first without losing either report, and items name devices the way the house does; a person's own items are left alone (1824).
+- Knowledge shows facts in plain words, without file names, brAIn commands or the "brAIn reported … the homeowner says" template; what is stored is unchanged (1870).
+
 ## 5.5.88
 
 ### Changed
