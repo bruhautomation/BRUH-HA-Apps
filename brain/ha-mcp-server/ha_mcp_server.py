@@ -1241,10 +1241,14 @@ VOICE_UNTARGETED = {
     "bruh_cooking": frozenset({"get_status", "get_presets", "start", "stop",
                                "continue_cook"}),
     # The owner asked for the Twinkly lights by voice: put a look on, turn
-    # them on or off, dim them, and make a look ("a slow warm twinkle").
+    # them on or off, dim them, and make a look ("a slow warm twinkle", or
+    # any effect described in words, tried on the lights first).
     # Deleting a look is typed.
+    # Trying a described look over the live preview is playing a look that
+    # goes back by itself, so voice has it too (#1846).
     "bruh_twinkly": frozenset({"get_status", "play_look", "turn_on", "turn_off",
-                               "set_brightness", "save_look"}),
+                               "set_brightness", "save_look", "preview_look",
+                               "stop_preview"}),
 }
 VOICE_CROSS_DOMAIN = {
     "homeassistant": frozenset({"turn_on", "turn_off", "toggle", "update_entity"}),
@@ -1357,11 +1361,13 @@ def _containers(domain, service, payload, extra=()):
     return _dedupe(out)
 
 
-def _related(item_id):
+def _related(item_id, item_type=None):
     """What Home Assistant says this script/scene/automation references, or
     None when it would not answer. Never cached: a guard that answered from
-    a minute ago would answer for the script as it was before the edit."""
-    kind = item_id.split(".", 1)[0]
+    a minute ago would answer for the script as it was before the edit.
+    Any other entity (a switch) is Core's item type "entity": its own
+    domain is not one search/related accepts."""
+    kind = item_type or item_id.split(".", 1)[0]
     try:
         result = _ws_command({"type": "search/related", "item_type": kind,
                               "item_id": item_id})
@@ -4813,11 +4819,40 @@ TWINKLY_HEX_RE = re.compile(r"^#?[0-9A-Fa-f]{6}$")
 # Playing a look not stored yet renders it and writes it into the lights'
 # memory; with the memory managed it writes back the kept looks too.
 TWINKLY_WRITE_TIMEOUT_S = 300
+# A described look (BRUH Twinkly 0.1.4): up to six layers, checked field by
+# field by the add-on, which refuses with a sentence naming the field. brAIn
+# checks only the shape (a list of objects) and passes that sentence back,
+# so the add-on holds the one copy of the schema and the flash limit.
+TWINKLY_MAX_LAYERS = 6
+TWINKLY_TOO_OLD = (
+    "This BRUH Twinkly is older than described looks and previews (they came "
+    "in BRUH Twinkly 0.1.4). Tell the person to update the BRUH Twinkly "
+    "add-on; until then a look is one of the built-in styles ("
+    + ", ".join(TWINKLY_STYLES) + ") saved with twinkly_design save.")
 
 
 def _twinkly_tree(tree):
     name = str(tree or "").strip()
     return {"tree": name[:80]} if name else {}
+
+
+def _twinkly_call(service, data, timeout=TWINKLY_WRITE_TIMEOUT_S):
+    """One BRUH Twinkly action. Its refusal comes back as the add-on's own
+    sentence ("layers[1].width is a number from 2 to 100, not 500."), so the
+    model can correct the field and try again. An add-on from before
+    described looks lacks the services or the fields (Core refuses the extra
+    key, or the add-on does not know the action): that is "update BRUH
+    Twinkly", never the raw error."""
+    result = _addon_call("bruh_twinkly", service, data, timeout=timeout)
+    if not (isinstance(result, dict) and result.get("error")):
+        return result
+    _code, text = _ws_error_parts(result["error"])
+    described = service in ("preview_look", "stop_preview") or "layers" in data or "loop" in data
+    if described and (ADDON_TOO_OLD in text or text.startswith("Unknown action")
+                      or ("extra keys not allowed" in text
+                          and re.search(r"\b(layers|loop|hold)\b", text))):
+        return {"error": TWINKLY_TOO_OLD, "update_needed": True}
+    return {**result, "error": text}
 
 
 def twinkly_status():
@@ -4834,9 +4869,9 @@ def twinkly_control(action, tree="", look="", brightness=None):
         if not name:
             return {"error": "Name the look to play (twinkly_status lists them)."}
         data["look"] = name[:80]
-        return _addon_call("bruh_twinkly", "play_look", data, timeout=TWINKLY_WRITE_TIMEOUT_S)
+        return _twinkly_call("play_look", data)
     if action in ("on", "off"):
-        return _addon_call("bruh_twinkly", f"turn_{action}", data, timeout=TWINKLY_WRITE_TIMEOUT_S)
+        return _twinkly_call(f"turn_{action}", data)
     if action == "brightness":
         try:
             value = int(round(float(brightness)))
@@ -4845,15 +4880,82 @@ def twinkly_control(action, tree="", look="", brightness=None):
         if not 0 <= value <= 100:
             return {"error": "brightness is a percent, 0 to 100."}
         data["brightness"] = value
-        return _addon_call("bruh_twinkly", "set_brightness", data)
+        return _twinkly_call("set_brightness", data, timeout=None)
     return {"error": "Use play, on, off or brightness."}
+
+
+def _twinkly_layers(layers):
+    """A described look's layers as a list of objects, or (None, why). A
+    JSON string is read, because a model sometimes sends one; every field
+    inside is the add-on's to check."""
+    if isinstance(layers, str):
+        try:
+            layers = json.loads(layers)
+        except ValueError:
+            return None, "layers is a list of layer objects (JSON), bottom first."
+    if isinstance(layers, dict):
+        layers = [layers]
+    if (not isinstance(layers, list) or not 1 <= len(layers) <= TWINKLY_MAX_LAYERS
+            or not all(isinstance(layer, dict) for layer in layers)):
+        return None, (f"layers is a list of 1 to {TWINKLY_MAX_LAYERS} layer objects, "
+                      "bottom first, each with a type.")
+    return layers, None
+
+
+def _twinkly_look_fields(data, style, colors, kelvin, arrange, speed, strength,
+                         density, accent, brightness, seed, layers, loop):
+    """What a look draws, into `data`; a sentence when a field is wrong."""
+    if str(style or "").strip():
+        word = str(style).strip().lower()
+        if word not in TWINKLY_STYLES:
+            return "style is one of " + ", ".join(TWINKLY_STYLES) + " (or describe it with layers)."
+        data["style"] = word
+    if str(arrange or "").strip():
+        word = str(arrange).strip().lower()
+        if word not in TWINKLY_ARRANGEMENTS:
+            return "arrange is one of " + ", ".join(TWINKLY_ARRANGEMENTS) + "."
+        data["arrange"] = word
+    if colors not in (None, "", []):
+        items = colors if isinstance(colors, list) else str(colors).replace(";", ",").split(",")
+        items = [str(c).strip() for c in items if str(c).strip()]
+        if not 1 <= len(items) <= 8 or not all(TWINKLY_HEX_RE.match(c) for c in items):
+            return "colors is one to eight hex colors, such as #FFA055."
+        data["colors"] = [c if c.startswith("#") else "#" + c for c in items]
+    if str(accent or "").strip():
+        if not TWINKLY_HEX_RE.match(str(accent).strip()):
+            return "accent is a hex color, such as #FFFFFF."
+        data["accent"] = "#" + str(accent).strip().lstrip("#")
+    for field, value, low, high in (("kelvin", kelvin, 1500, 9000), ("speed", speed, 1, 10),
+                                    ("strength", strength, 0, 100), ("density", density, 0, 100),
+                                    ("brightness", brightness, 5, 100), ("seed", seed, 0, 999999),
+                                    ("loop", loop, 4, 60)):
+        if value in (None, ""):
+            continue
+        try:
+            number = int(round(float(value)))
+        except (TypeError, ValueError):
+            return f"{field} is a number from {low} to {high}."
+        if not low <= number <= high:
+            return f"{field} is a number from {low} to {high}."
+        data[field] = number
+    if layers not in (None, "", []):
+        if data.get("style"):
+            return ("Give either a built-in style or layers, not both: a look "
+                    "with a style ignores its layers.")
+        found, why = _twinkly_layers(layers)
+        if why:
+            return why
+        data["layers"] = found
+    elif "loop" in data and not (data.get("style") or data.get("look") or data.get("based_on")):
+        return "loop is the length of a described look; give its layers too."
+    return None
 
 
 def twinkly_design(action, name="", look="", based_on="", style="", colors=None,
                    kelvin=None, arrange="", speed=None, strength=None, density=None,
                    accent="", brightness=None, seed=None, blurb="", play=False,
-                   tree=""):
-    """Make, change or delete a look in BRUH Twinkly."""
+                   tree="", layers=None, loop=None, hold=None):
+    """Make, preview, change or delete a look in BRUH Twinkly."""
     action = str(action or "").strip().lower()
     if action == "delete":
         refusal = _voice_admin_refusal("Deleting a BRUH Twinkly look")
@@ -4863,51 +4965,41 @@ def twinkly_design(action, name="", look="", based_on="", style="", colors=None,
         if not ref:
             return {"error": "Name the look to delete."}
         return _addon_call("bruh_twinkly", "delete_look", {"look": ref[:80]})
-    if action != "save":
-        return {"error": "Use save or delete."}
+    if action == "stop_preview":
+        return _twinkly_call("stop_preview", _twinkly_tree(tree))
+    if action not in ("save", "preview"):
+        return {"error": "Use save, preview, stop_preview or delete."}
     name = str(name or "").strip()
-    if not name:
+    if action == "save" and not name:
         return {"error": "Give the look a name."}
-    data = {"name": name[:40]}
-    for field, value in (("look", look), ("based_on", based_on), ("blurb", blurb)):
+    data = {"name": name[:40]} if name else {}
+    fields = ("look", "based_on", "blurb") if action == "save" else ("look",)
+    for field in fields:
+        value = {"look": look, "based_on": based_on, "blurb": blurb}[field]
         if str(value or "").strip():
             data[field] = str(value).strip()[:140 if field == "blurb" else 80]
-    if str(style or "").strip():
-        word = str(style).strip().lower()
-        if word not in TWINKLY_STYLES:
-            return {"error": "style is one of " + ", ".join(TWINKLY_STYLES) + "."}
-        data["style"] = word
-    if str(arrange or "").strip():
-        word = str(arrange).strip().lower()
-        if word not in TWINKLY_ARRANGEMENTS:
-            return {"error": "arrange is one of " + ", ".join(TWINKLY_ARRANGEMENTS) + "."}
-        data["arrange"] = word
-    if colors not in (None, "", []):
-        items = colors if isinstance(colors, list) else str(colors).replace(";", ",").split(",")
-        items = [str(c).strip() for c in items if str(c).strip()]
-        if not 1 <= len(items) <= 8 or not all(TWINKLY_HEX_RE.match(c) for c in items):
-            return {"error": "colors is one to eight hex colors, such as #FFA055."}
-        data["colors"] = [c if c.startswith("#") else "#" + c for c in items]
-    if str(accent or "").strip():
-        if not TWINKLY_HEX_RE.match(str(accent).strip()):
-            return {"error": "accent is a hex color, such as #FFFFFF."}
-        data["accent"] = "#" + str(accent).strip().lstrip("#")
-    for field, value, low, high in (("kelvin", kelvin, 1500, 9000), ("speed", speed, 1, 10),
-                                    ("strength", strength, 0, 100), ("density", density, 0, 100),
-                                    ("brightness", brightness, 5, 100), ("seed", seed, 0, 999999)):
-        if value in (None, ""):
-            continue
-        try:
-            number = int(round(float(value)))
-        except (TypeError, ValueError):
-            return {"error": f"{field} is a number from {low} to {high}."}
-        if not low <= number <= high:
-            return {"error": f"{field} is a number from {low} to {high}."}
-        data[field] = number
+    why = _twinkly_look_fields(data, style, colors, kelvin, arrange, speed, strength,
+                               density, accent, brightness, seed, layers, loop)
+    if why:
+        return {"error": why}
+    if action == "preview":
+        if not data.get("look") and not data.get("layers") and not data.get("style"):
+            return {"error": ("Describe the look to preview (layers, or a style and "
+                              "its colors), or name a saved look.")}
+        if hold not in (None, ""):
+            try:
+                seconds = int(round(float(hold)))
+            except (TypeError, ValueError):
+                seconds = 0
+            if not 10 <= seconds <= 900:
+                return {"error": "hold is seconds from 10 to 900."}
+            data["hold"] = seconds
+        data.update(_twinkly_tree(tree))
+        return _twinkly_call("preview_look", data)
     if play:
         data["play"] = True
         data.update(_twinkly_tree(tree))
-    return _addon_call("bruh_twinkly", "save_look", data, timeout=TWINKLY_WRITE_TIMEOUT_S)
+    return _twinkly_call("save_look", data)
 
 
 # -- BRUH Browser -------------------------------------------------------------
@@ -7424,10 +7516,72 @@ def _exposure_security(eid, state):
     return False
 
 
-def _exposure_live_controllable(states, registry):
+# A light on a plug or a wall switch that only shows its status: nobody
+# asks an assistant for it. Told from the registry where it can be (a
+# settings entity, or a secondary entity beside the device's own switch or
+# light); only an entity on the old naming, which carries no primary or
+# secondary mark, falls back to its name.
+EXPOSURE_INDICATOR_NAME_RE = re.compile(r"(^|[\s_])(led|indicator|status[\s_]light)($|[\s_])", re.I)
+
+
+def _exposure_primary(row):
+    """The entity a device is named for (Core's naming: has_entity_name and
+    no name of its own), with no settings category."""
+    return (bool(row.get("has_entity_name")) and not row.get("original_name")
+            and not row.get("entity_category"))
+
+
+def _exposure_indicator(eid, row, by_device):
+    """True when this light only shows the status of its device's own
+    switch or light (#1851)."""
+    if eid.split(".", 1)[0] != "light" or not row or not row.get("device_id"):
+        return False
+    siblings = [(e, r) for e, r in by_device.get(row["device_id"], ())
+                if e != eid and e.split(".", 1)[0] in ("switch", "light")]
+    if not siblings:
+        return False
+    if row.get("entity_category") in ("config", "diagnostic"):
+        return True
+    if row.get("has_entity_name"):
+        return bool(row.get("original_name")) and any(_exposure_primary(r) for _e, r in siblings)
+    # The old naming has no primary/secondary mark: the name is all there is.
+    name = str(row.get("original_name") or row.get("name") or eid.split(".", 1)[1])
+    return bool(EXPOSURE_INDICATOR_NAME_RE.search(name))
+
+
+def _exposure_snapshot_scene(eid, state, row):
+    """A scene `scene.create` made while Home Assistant runs: no registry
+    entry and no id, so it is not one a person saved."""
+    return (eid.split(".", 1)[0] == "scene" and not row
+            and "id" not in ((state or {}).get("attributes") or {}))
+
+
+def _exposure_script_fields(services):
+    """Scripts that need a field filled in to run, from Core's own service
+    list (a script's fields schema), or None when it could not be read."""
+    scripts = services.get("script") if isinstance(services, dict) else None
+    if not isinstance(scripts, dict):
+        return None
+    out = set()
+    for name, spec in scripts.items():
+        fields = (spec or {}).get("fields") if isinstance(spec, dict) else None
+        if isinstance(fields, dict) and any(isinstance(f, dict) and f.get("required")
+                                            for f in fields.values()):
+            out.add(f"script.{name}")
+    return out
+
+
+def _exposure_live_controllable(states, registry, needs_fields=None):
     """Entities a person would expect to reach: a controllable domain, a
-    state that is not unavailable, not hidden, not a settings entity."""
+    state that is not unavailable, not hidden, not a settings entity, and
+    not a status light, a snapshot scene or a script that needs fields.
+    Returns (entities, what was left out and why)."""
+    by_device = {}
+    for eid, row in (registry or {}).items():
+        if isinstance(row, dict) and row.get("device_id") and not row.get("disabled_by"):
+            by_device.setdefault(row["device_id"], []).append((eid, row))
     out = []
+    left = {"indicator_lights": [], "snapshot_scenes": [], "scripts_needing_fields": []}
     for eid, state in sorted(states.items()):
         if eid.split(".", 1)[0] not in EXPOSURE_CONTROLLABLE:
             continue
@@ -7436,7 +7590,95 @@ def _exposure_live_controllable(states, registry):
         row = (registry or {}).get(eid) or {}
         if row.get("hidden_by") or row.get("disabled_by") or row.get("entity_category"):
             continue
-        out.append(eid)
+        if _exposure_indicator(eid, row, by_device):
+            left["indicator_lights"].append(eid)
+        elif _exposure_snapshot_scene(eid, state, (registry or {}).get(eid)):
+            left["snapshot_scenes"].append(eid)
+        elif eid in (needs_fields or ()):
+            left["scripts_needing_fields"].append(eid)
+        else:
+            out.append(eid)
+    return out, {k: v for k, v in left.items() if v}
+
+
+def _exposure_action_targets(config):
+    """Every entity id an automation's or script's ACTIONS act on (a step
+    with `action`/`service`), never its triggers or conditions."""
+    found = set()
+
+    def ids(value):
+        if isinstance(value, str):
+            return [v.strip().lower() for v in value.split(",") if "." in v]
+        if isinstance(value, list):
+            return [str(v).strip().lower() for v in value if isinstance(v, str)]
+        return []
+
+    def walk(node):
+        if isinstance(node, dict):
+            call = node.get("action") or node.get("service")
+            if isinstance(call, str) and "." in call:
+                for holder in (node, node.get("target"), node.get("data")):
+                    if isinstance(holder, dict):
+                        found.update(ids(holder.get("entity_id")))
+            for value in node.values():
+                walk(value)
+        elif isinstance(node, list):
+            for value in node:
+                walk(value)
+
+    walk(config)
+    return found
+
+
+def _exposure_drivers(eid, cache):
+    """The automations and scripts whose actions switch this entity, from
+    Home Assistant's own search and each one's config. A config that cannot
+    be read is named as such rather than dropped."""
+    related = _related(eid, "entity")
+    if not related:
+        return []
+    out = []
+    for kind in ("automation", "script"):
+        for item in related.get(kind, []):
+            if item not in cache:
+                try:
+                    config = _ws_command({"type": f"{kind}/config", "entity_id": item})
+                except Exception:  # noqa: BLE001 — "could not read" is named below
+                    config = None
+                config = config.get("config") if isinstance(config, dict) else None
+                cache[item] = _exposure_action_targets(config) if isinstance(config, dict) else None
+            targets = cache[item]
+            if targets is None:
+                out.append((item, False))
+            elif eid in targets:
+                out.append((item, True))
+    return out
+
+
+def _exposure_questionable(ids, states, drivers):
+    """Exposed entities that should probably not be, each with one line why:
+    a protected one, an unavailable one, and a switch an automation or a
+    script drives (a compressor, a pump, something that must stay on)."""
+    out = []
+    for eid in sorted(ids):
+        state = str((states.get(eid) or {}).get("state"))
+        if _entity_protected(eid):
+            out.append({"entity_id": eid, "why": (
+                "it is on brAIn's protected list, and an assistant reaches it "
+                "without brAIn's checks")})
+        elif state == "unavailable":
+            out.append({"entity_id": eid, "why": "it is unavailable, so the assistant lists something that does not answer"})
+        elif eid.split(".", 1)[0] == "switch":
+            found = drivers(eid)
+            sure = [item for item, read in found if read]
+            if sure:
+                out.append({"entity_id": eid, "why": (
+                    f"{', '.join(sure[:3])} switches it, so switching it by "
+                    "voice or from a phone works against that")})
+            elif found:
+                out.append({"entity_id": eid, "why": (
+                    f"{found[0][0]} refers to it and its actions could not be "
+                    "read; check whether it switches it")})
     return out
 
 
@@ -7529,9 +7771,26 @@ def assistant_exposure():
     if registry is None or states is None:
         return {"error": "brAIn could not read the entity list, so it cannot "
                          "say what is missing."}
-    live = _exposure_live_controllable(states, registry)
+    try:
+        services = _ws_command({"type": "get_services"})
+    except Exception:  # noqa: BLE001 — a note, never the whole read failing
+        services = None
+    needs_fields = _exposure_script_fields(services)
+    live, left_out = _exposure_live_controllable(states, registry, needs_fields)
     rows = listed.get("exposed_entities") or {}
     report = {"assistants": [], "homekit": [], "notes": []}
+    if needs_fields is None:
+        report["notes"].append("Home Assistant's service list could not be read, so "
+                               "scripts that need fields filled in are not told apart.")
+    if left_out:
+        report["left_out"] = {k: _cap(v)[0] for k, v in left_out.items()}
+    driver_cache, configs = {}, {}
+
+    def drivers(eid):
+        if eid not in driver_cache:
+            driver_cache[eid] = _exposure_drivers(eid, configs)
+        return driver_cache[eid]
+
     for assistant in _exposure_assistants(listed):
         new = _ws_command({"type": "homeassistant/expose_new_entities/get",
                            "assistant": assistant})
@@ -7550,8 +7809,8 @@ def assistant_exposure():
                 continue
             if eid not in states and eid not in registry:
                 stale.append({"entity_id": eid, "why": "no longer exists"})
-            elif str((states.get(eid) or {}).get("state")) == "unavailable":
-                stale.append({"entity_id": eid, "why": "unavailable"})
+        questionable = _exposure_questionable(
+            [e for e in states if exposed(e)], states, drivers)
         shown, count = _cap(missing)
         report["assistants"].append({
             "assistant": assistant, "name": EXPOSURE_ASSISTANTS[assistant],
@@ -7561,6 +7820,8 @@ def assistant_exposure():
                         for e in shown],
             "missing_count": count,
             "stale": sorted(stale, key=lambda r: r["entity_id"])[:EXPOSURE_LIST_CAP],
+            "questionable": questionable[:EXPOSURE_LIST_CAP],
+            "questionable_count": len(questionable),
         })
     bridges = _homekit_bridges()
     if bridges is None:
@@ -7603,9 +7864,10 @@ def assistant_exposure():
         for eid in flt.get("include_entities") or []:
             if eid not in states and eid not in registry:
                 stale.append({"entity_id": eid, "why": "no longer exists"})
-            elif str((states.get(eid) or {}).get("state")) == "unavailable":
-                stale.append({"entity_id": eid, "why": "unavailable"})
         entry["stale"] = stale[:EXPOSURE_LIST_CAP]
+        questionable = _exposure_questionable(included, states, drivers)
+        entry["questionable"] = questionable[:EXPOSURE_LIST_CAP]
+        entry["questionable_count"] = len(questionable)
         report["homekit"].append(entry)
     return report
 
@@ -8929,26 +9191,62 @@ TOOLS = [
     {
         "name": "twinkly_design",
         "description": (
-            "Make or change a look for Twinkly lights in BRUH Twinkly, the "
-            "same as its Create tab, or delete one of the household's own. "
-            "action save: name (required); look to change one of the "
-            "household's own looks instead of making a new one; based_on to "
-            "start from any look and change only what you give. style: "
-            "steady, twinkle (bulbs gently dim and return), sparkle (a few "
-            "bulbs flash softly), breathe (the whole tree slowly brightens and "
-            "dims), drift (bulbs move slowly between the colors), candle (a "
-            "warm flicker), snowfall (flakes drift down the tree), glow (a "
-            "slow wave rises). colors: 1-8 hex colors, or kelvin for one white "
-            "(2200 candle, 2700 warm, 4000 neutral, 6500 cool). arrange with "
-            "several colors: mixed, sequence, bands. speed 1 (very slow) to 10 "
-            "(lively); keep it low, the point of BRUH Twinkly is calm. "
-            "strength 0-100 (subtle to bold), density 0-100 (how many bulbs "
-            "take part), accent (the sparkle's color), brightness 5-100, seed "
-            "(a different arrangement). play=true puts it on the lights "
-            "(tree). action delete: look. Answers with a sentence; repeat it."
+            "Make, try or change a look for Twinkly lights in BRUH Twinkly, "
+            "the same as its Create tab, or delete one of the household's own. "
+            "Any effect a person describes is made as layers (below); a "
+            "built-in style is the quick way to a simple one. When a person "
+            "describes an effect, preview it first (it shows on the lights "
+            "within a second, nothing is saved), say what they are seeing, "
+            "adjust on what they say, and save it only when they keep it. "
+            "action preview: layers (and loop), or a style and its settings, "
+            "or look (a saved look's name); hold 10-900 seconds (default "
+            "120), tree. action stop_preview: tree. action save: name "
+            "(required); look to change one of the household's own looks "
+            "instead of making a new one; based_on to start from any look and "
+            "change only what you give; play=true puts it on the lights "
+            "(tree), written into their memory. "
+            "BUILT-IN style: steady, twinkle (bulbs gently dim and return), "
+            "sparkle (a few bulbs flash softly), breathe (the whole tree "
+            "slowly brightens and dims), drift (bulbs move slowly between the "
+            "colors), candle (a warm flicker), snowfall (flakes drift down the "
+            "tree), glow (a slow wave rises); colors: 1-8 hex colors, or "
+            "kelvin for one white (2200 candle, 2700 warm, 4000 neutral, 6500 "
+            "cool); arrange with several colors: mixed, sequence, bands; "
+            "speed 1 (very slow) to 10 (lively), keep it low; strength 0-100, "
+            "density 0-100, accent (the sparkle's color), seed. "
+            "DESCRIBED look (no style): layers, 1-6 objects bottom first, and "
+            "loop (seconds, 4-60, default 20; every motion repeats a whole "
+            "number of times per loop, so it is seamless). Every colour "
+            "layer: type, colors (1-8 hex, required), blend (normal, add, "
+            "screen, multiply, lighten), opacity 0-100, region {axis, from, "
+            "to} in % (from > to wraps). Axes: height (0 bottom, 1 top), "
+            "angle (around the trunk), spiral (height x turns + angle), "
+            "radius, index (along the string), none. Positive cycles move "
+            "up, around, outward. Types: solid; gradient (axis, turns -8-8, "
+            "repeat 1-12, sharpness 0 melts-100 stripes, cycles -30-30); wave "
+            "(bands or a chase: axis, turns, repeat 1-40, width 2-100, "
+            "sharpness, cycles); noise (flowing colour, aurora: scale 1-10, "
+            "flow 0-12, axis + cycles -6-6 drift, contrast, coverage 0-100); "
+            "twinkle (density, cycles 1-30); sparkle (glints, fireflies: "
+            "density, fade 10-100 tenths of a second). Modifiers dim what is "
+            "under them and take no colors: pulse (depth, cycles, axis + "
+            "repeat to roll), flicker (depth, cycles 1-20; a calm candle is "
+            "about cycles 4 in 20 s). At least one layer paints colour. "
+            "Examples: candy-cane spiral [{\"type\":\"gradient\",\"axis\":"
+            "\"spiral\",\"turns\":3,\"repeat\":2,\"sharpness\":85,"
+            "\"colors\":[\"#E5262B\",\"#FFE4CE\"],\"cycles\":1}]; fireflies "
+            "over deep blue [{\"type\":\"solid\",\"colors\":[\"#0B1E4D\"]},"
+            "{\"type\":\"sparkle\",\"colors\":[\"#D8F25C\",\"#FFD27A\"],"
+            "\"density\":25,\"fade\":30,\"blend\":\"add\"}] with loop 30. "
+            "BRUH Twinkly keeps every bulb to at most two brightness turns a "
+            "second, so nothing strobes. A look it cannot make is refused "
+            "with a sentence naming the field: fix that field and try again; "
+            "if it says BRUH Twinkly needs updating, tell the person. "
+            "action delete: look. Answers with a sentence; repeat it."
         ),
         "inputSchema": {"type": "object", "properties": {
-            "action": {"type": "string", "enum": ["save", "delete"]},
+            "action": {"type": "string",
+                       "enum": ["preview", "stop_preview", "save", "delete"]},
             "name": {"type": "string"},
             "look": {"type": "string"},
             "based_on": {"type": "string"},
@@ -8962,6 +9260,10 @@ TOOLS = [
             "accent": {"type": "string"},
             "brightness": {"type": "number"},
             "seed": {"type": "number"},
+            "layers": {"type": "array", "maxItems": TWINKLY_MAX_LAYERS,
+                       "items": {"type": "object"}},
+            "loop": {"type": "number"},
+            "hold": {"type": "number"},
             "blurb": {"type": "string"},
             "play": {"type": "boolean"},
             "tree": {"type": "string"}},
@@ -9561,10 +9863,15 @@ TOOLS = [
         "description": (
             "What each voice assistant (Assist, and Alexa and Google "
             "Assistant through Home Assistant Cloud) and each HomeKit Bridge "
-            "can reach: how many entities each has, the lights, switches, "
+            "can reach: how many entities each has; the lights, switches, "
             "fans, covers, thermostats, locks, media players, scenes and "
-            "scripts in use that are missing from it, and entities it still "
-            "lists that are unavailable or no longer exist. Each bridge's "
+            "scripts in use that are missing from it (leaving out status "
+            "lights of plugs and switches, scenes made on the fly by "
+            "scene.create and scripts that need fields filled in, listed "
+            "under left_out); questionable: what it reaches that probably "
+            "should not be (a protected entity, an unavailable one, a switch "
+            "an automation or script drives), each with why; and entities it "
+            "still lists that no longer exist (stale). Each bridge's "
             "accessory count is given against HomeKit's 150 per bridge, with "
             "a warning within 10 of it. Read-only; change it with "
             "set_assistant_exposure."

@@ -669,8 +669,10 @@ The Home Assistant MCP server is active. You can use it to:
 - Render Jinja2 templates
 - Reload configurations after YAML edits
 - See which entities reach Assist, Alexa, Google Assistant and each HomeKit
-  Bridge with \`assistant_exposure\` (what in use is missing, what is stale, and
-  each bridge's accessories against HomeKit's 150), and change them in bulk
+  Bridge with \`assistant_exposure\` (what in use is missing, what is
+  questionable — protected, unavailable, or a switch an automation drives —,
+  what is stale, and each bridge's accessories against HomeKit's 150), and
+  change them in bulk
   with \`set_assistant_exposure\`. Expose a lock, an alarm or a garage door
   only when the homeowner names it.
 
@@ -748,8 +750,11 @@ asked.
   \`twinkly_control\` (\`play\` a look by name, \`on\`, \`off\`,
   \`brightness\`) and \`twinkly_design\` (\`save\` a look: style, colors
   or kelvin, speed 1-10 kept low, strength, density; \`based_on\` to start
-  from one; \`play: true\` to put it on; \`delete\`). A look is written
-  into the lights' own memory the first time it plays. When the memory is
+  from one; \`play: true\` to put it on; \`delete\`). Any effect a person
+  describes is written as \`layers\` (the tool lists the types), tried with
+  \`preview\` (on the lights at once, nothing saved, \`stop_preview\` ends
+  it) and saved when they keep it; a refusal names the field to fix. A look
+  is written into the lights' own memory the first time it plays. When the memory is
   full the answer says so: tell the person, never clear it any other way.
   Listed only when BRUH Twinkly's integration is in Home Assistant.
 - BRUH Browser is how brAIn does things on websites for the household (a
