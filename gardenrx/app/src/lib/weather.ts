@@ -589,20 +589,77 @@ export function nextSprayOpening(
 }
 
 /**
+ * The next forecast hour that is wet (more than 0.01″) and still ahead, or
+ * null when none is. The hourly forecast starts at midnight and each hour's
+ * amount is what falls in the hour before its stamp, so an hour whose stamp is
+ * not after the current hour is already over: rain at 3 am is not "rain in
+ * ~0h" at noon. `ahead` counts forecast hours from the current one, which are
+ * real hours even across a clock change, and `hours` is the whole hours from
+ * now until the wet hour begins; `start` is when it begins, on the garden's
+ * clock, read from the forecast's own stamp.
+ */
+function nextWetHour(hourly: HourlyForecast[], now: Date): { hours: number; start: string } | null {
+  const nowStamp = localStamp(now);
+  const nowHour = nowStamp.slice(0, 13);
+  const minutes = Number(nowStamp.slice(14, 16));
+  const current = hourly.findIndex((h) => h.time.slice(0, 13) === nowHour);
+  const wallHours = (stamp: string) =>
+    Math.round(
+      (Date.parse(`${stamp.slice(0, 13)}:00:00Z`) - Date.parse(`${nowHour}:00:00Z`)) / 3600000
+    );
+  for (let i = 0; i < hourly.length; i++) {
+    const h = hourly[i];
+    const ahead = current >= 0 ? i - current : wallHours(h.time);
+    if (ahead >= 1 && h.precipitation > 0.01) {
+      // The wet hour starts `ahead - 1` hours after the current one began,
+      // and part of the current hour has gone already.
+      return {
+        hours: Math.max(0, Math.floor(ahead - 1 - minutes / 60)),
+        start: addMinutes(`${h.time.slice(0, 13)}:00`, -60),
+      };
+    }
+  }
+  return null;
+}
+
+/**
+ * Whole hours from now until the next wet forecast hour begins, or null when
+ * no hour ahead is wet. 0 means it is due within the hour. Every "how long
+ * until rain" from now reads this.
+ */
+export function hoursUntilRain(hourly: HourlyForecast[], now: Date = new Date()): number | null {
+  return nextWetHour(hourly, now)?.hours ?? null;
+}
+
+/**
+ * When the next rain is due, in words: "within the hour", "~5h" inside a day,
+ * then the day and the hour it starts ("tomorrow 3 pm", "Sat 9 am"); null when
+ * the forecast has no rain ahead.
+ */
+export function nextRainLabel(hourly: HourlyForecast[], now: Date = new Date()): string | null {
+  const wet = nextWetHour(hourly, now);
+  if (!wet) return null;
+  const n = wet.hours;
+  if (n === 0) return 'within the hour';
+  if (n < 24) return `~${n}h`;
+  const c = clock12(Number(wet.start.slice(11, 13)));
+  return `${dayWord(wet.start.slice(0, 10), now)} ${c.n} ${c.ap}`;
+}
+
+/**
  * Get current spray-ability rating.
  */
 export function getCurrentSprayRating(
   current: CurrentConditions,
-  hourly: HourlyForecast[]
+  hourly: HourlyForecast[],
+  now: Date = new Date()
 ): SprayRating {
-  let hoursUntilRain: number | null = null;
-  for (let i = 0; i < Math.min(24, hourly.length); i++) {
-    if (hourly[i].precipitation > 0.01) {
-      hoursUntilRain = i;
-      break;
-    }
-  }
-  return rateSprayWindow(current.temp, current.windSpeed, hoursUntilRain);
+  const until = hoursUntilRain(hourly, now);
+  return rateSprayWindow(
+    current.temp,
+    current.windSpeed,
+    until != null && until < 24 ? until : null
+  );
 }
 
 function weatherCodeToDescription(code: number): string {
