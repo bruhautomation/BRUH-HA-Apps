@@ -177,6 +177,26 @@ RESIDENT_QUEUE_FULL = 0.8
 RESIDENT_TIMEOUTS_DEGRADED = 2
 
 
+# The learning loops (`server._learning_diagnostics`): a loop that has
+# produced nothing for this long is stalled, whatever its process says.
+LEARNING_STALL_DAYS = 14
+LEARNING_LOOPS = {
+    "curiosity": ("brAIn's curiosity questions",
+                  "answer it worked out",
+                  "It asks once it sees something done by hand often enough "
+                  "to wonder why. Memory › Knowledge says what it is curious "
+                  "about and what is holding it."),
+    "study": ("brAIn's study sessions",
+              "study of a built-in topic",
+              "Ask brAIn to study something (in a chat, or 'brain learn' "
+              "in the terminal); the stalest built-in topic goes first."),
+    "consolidator": ("the memory consolidator",
+                     "change it made to memory",
+                     "Nothing it was handed was worth keeping, or every pass "
+                     "is failing; the add-on log says which."),
+}
+
+
 def _problem(state: str, what: str, fix: str, key: str) -> dict:
     return {"state": state, "what": what, "fix": fix, "id": key}
 
@@ -221,6 +241,51 @@ def _loop_problems(diag: dict) -> list[dict]:
                 "That is longer than any card or fix is allowed to take, so "
                 "everything queued behind it is waiting. Restart the add-on.",
                 f"loop:{name}:busy"))
+    return found
+
+
+def _day(ts: float) -> str:
+    """A date a person reads ("3 Dec 2026"); no clock, so no time zone."""
+    t = time.gmtime(ts)
+    return f"{t.tm_mday} {time.strftime('%b', t)} {t.tm_year}"
+
+
+def _learning_problems(diag: dict, now: float) -> list[dict]:
+    """A learning loop that has produced nothing for `LEARNING_STALL_DAYS`.
+
+    Each row of `learning` says when the loop last produced something
+    (`last`), whether the household switched it off (`off`, never
+    flagged), and since when brAIn has been learning at all (`since`), so
+    a loop that never produced anything is flagged only once it has had
+    the fortnight. No `learning` block is "I could not look"."""
+    found: list[dict] = []
+    rows = diag.get("learning")
+    if not isinstance(rows, dict):
+        return found
+    limit = LEARNING_STALL_DAYS * 86400
+    for name, (what, unit, fix) in LEARNING_LOOPS.items():
+        row = rows.get(name)
+        if not isinstance(row, dict) or row.get("off"):
+            continue
+        last, since = _num(row.get("last")), _num(row.get("since"))
+        if last:
+            if now - last <= limit:
+                continue
+            days = int((now - last) // 86400)
+            said = (f"{what} have produced nothing in {days} days"
+                    if what.endswith(("questions", "sessions")) else
+                    f"{what} has produced nothing in {days} days")
+            reason = f"The last {unit} was on {_day(last)}. "
+        elif since and now - since > limit:
+            said = (f"{what} have never produced anything"
+                    if what.endswith(("questions", "sessions")) else
+                    f"{what} has never produced anything")
+            reason = (f"brAIn has been learning since {_day(since)}, and "
+                      "nothing has come of this yet. ")
+        else:
+            continue
+        found.append(_problem("degraded", said, reason + fix,
+                              f"learning:{name}"))
     return found
 
 
@@ -495,6 +560,7 @@ def problems(diag: dict, options: dict | None = None,
     found.extend(_loop_problems(diag))
     found.extend(_resident_problems(diag, now))
     found.extend(_restart_owed(diag))
+    found.extend(_learning_problems(diag, now))
 
     consol = (daemons.get("memory_consolidator") or {})
     age = consol.get("last_pass_hours_ago")

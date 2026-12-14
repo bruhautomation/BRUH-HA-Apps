@@ -804,7 +804,24 @@ def grounded(fact: str, person_words: str) -> bool:
     return len(mine & theirs) / len(mine) >= GROUNDED_SHARE
 
 
-def file_facts(facts: list[dict], source: str, run_id: str) -> Path | None:
+# Who a chat conversation is with: the panel records it from the ingress
+# request's own user (`panel/people.py`'s `speakers`), so a fact filed from
+# it can say who said it and the consolidator can put it on that person's
+# profile. Absent for the terminal and for anybody the panel could not tell.
+PEOPLE_STORE = Path(os.environ.get("BRAIN_PEOPLE_STORE", "/data/.brain/people.json"))
+
+
+def speaker_of(session_id: str) -> str:
+    try:
+        data = json.loads(PEOPLE_STORE.read_text(encoding="utf-8"))
+        pid = (data.get("speakers") or {}).get(str(session_id or ""))
+    except (OSError, ValueError, AttributeError):
+        return ""
+    return pid if isinstance(pid, str) and pid.startswith("person.") else ""
+
+
+def file_facts(facts: list[dict], source: str, run_id: str,
+               speaker: str = "") -> Path | None:
     """One file per call, appended, in the shape every inbox writer uses.
 
     A correction is filed under the source word the consolidator already
@@ -829,6 +846,8 @@ def file_facts(facts: list[dict], source: str, run_id: str) -> Path | None:
                     "subject": item["subject"],
                     "run_id": run_id,
                 }
+                if speaker and not item.get("ungrounded"):
+                    record["speaker"] = speaker
                 fh.write(json.dumps(record) + "\n")
     except OSError:
         return None
@@ -870,7 +889,8 @@ def extract(session_id: str, transcript: str, cwd: str) -> int:
     for item in facts:
         if not grounded(item["fact"], window.get("person") or window["said"]):
             item["ungrounded"] = True
-    path = file_facts(facts, turn_source(session_id), run_id)
+    path = file_facts(facts, turn_source(session_id), run_id,
+                      speaker_of(session_id))
     if path is not None:
         _log(f"queued {len(facts)} candidate fact(s) from a "
              f"{turn_source(session_id)} turn")

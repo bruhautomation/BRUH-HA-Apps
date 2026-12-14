@@ -211,6 +211,7 @@ import features
 import learning_report
 import fixer
 import morph_service
+import people
 import personality
 import presence
 import shell_link
@@ -2303,6 +2304,56 @@ def _rhythm_diagnostics() -> dict:
         "brief_last_reasons": len(BRIEF_STATE["last_reasons"]),
         "brief_last_error": BRIEF_STATE["last_error"],
     }
+
+
+def _learning_diagnostics() -> dict:
+    """When each learning loop last PRODUCED something, for the health
+    verdict's stall rule (`health._learning_problems`): curiosity's last
+    answer that was filed, the newest built-in study topic studied, and the
+    consolidator's newest change to memory. `off` is the household's
+    switch (⚙ › Features › Learning loop; curiosity also has its own
+    option), and a loop switched off is never flagged. `since` is the
+    oldest memory version kept, so a loop that has never produced anything
+    is judged against how long brAIn has been learning. Never raises: a
+    store that cannot be read is a field left out."""
+    import memory_history  # noqa: PLC0415 — only this reader needs it
+    try:
+        learning = features.learning_on()
+    except Exception:  # noqa: BLE001 — unreadable is on, the visible way
+        learning = True
+    out: dict = {"curiosity": {"off": not (learning and _curiosity_enabled())},
+                 "study": {"off": not learning},
+                 "consolidator": {"off": not learning}}
+    try:
+        log_rows = curiosity.load().get("log") or []
+        filed = [int(r.get("ts") or 0) for r in log_rows
+                 if r.get("filed") or r.get("status") in ("explained", "guessed")]
+        if filed:
+            out["curiosity"]["last"] = max(filed)
+    except Exception as exc:  # noqa: BLE001
+        log.debug("learning: curiosity unreadable: %s", exc)
+    try:
+        topics = json.loads((MEMORY_DIR / "curriculum.json").read_text(
+            encoding="utf-8"))
+        stamps = [int((v or {}).get("ts") or 0) for v in topics.values()
+                  if isinstance(v, dict)]
+        if any(stamps):
+            out["study"]["last"] = max(stamps)
+    except (OSError, ValueError, AttributeError):
+        pass
+    try:
+        kept = memory_history.versions()
+        if kept:
+            since = int(kept[0].get("ts") or 0)
+            for row in out.values():
+                row["since"] = since
+        made = [int(v.get("ts") or 0) for v in kept
+                if v.get("kind") == "consolidation"]
+        if made:
+            out["consolidator"]["last"] = max(made)
+    except Exception as exc:  # noqa: BLE001
+        log.debug("learning: memory history unreadable: %s", exc)
+    return out
 
 
 def _curiosity_diagnostics() -> dict:
@@ -22164,6 +22215,9 @@ def _diagnostics_payload() -> dict:
         # morning" and "the loop died in March" are three silences that
         # look identical from every other surface.
         "curiosity": _curiosity_diagnostics(),
+        # When each learning loop last produced something: a loop that
+        # has gone quiet for a fortnight is a health problem (#1906).
+        "learning": _learning_diagnostics(),
         "proposals": _proposals_diagnostics(),
         # Numbers, not the buckets: a bug report needs to know whether
         # the house has been watched and when, not 168 fractions for
@@ -32540,9 +32594,250 @@ async def h_chat_context(request: web.Request) -> web.Response:
     nothing and a message must never wait on this.
     """
     body = await _json_body(request)
+    session_id = str(body.get("session_id") or "")
     text = await asyncio.to_thread(_chat_context, str(body.get("prompt") or ""),
-                                   str(body.get("session_id") or ""))
+                                   session_id)
+    # Who this conversation is with, when the panel's send knew: their
+    # profile, once per conversation, ahead of the facts.
+    held = _chat_registry().get(session_id) if session_id else None
+    speaker = str(getattr(held, "speaker", "") or "")
+    profile = await asyncio.to_thread(_profile_for, session_id, speaker)
+    if profile:
+        text = profile + ("\n\n" + text if text else "")
     return web.json_response({"context": text})
+
+
+# ---- Memory › People and ⚙ › Sources ------------------------------------
+#
+# One profile per household member (`people.py`, /data/.brain/people.json). Who is
+# in it is Home Assistant's `person.*` list; who is typing in the chat is
+# the ingress request's own user (`X-Remote-User-Id`, which the Supervisor
+# sets and a browser cannot), matched to a person by its `user_id`. The
+# claude.ai import is read by structure and staged for review; only what
+# the person keeps lands, on their profile and in recall.
+
+_PEOPLE_LOCK = threading.Lock()
+# Conversations already handed their speaker's profile, so a profile is
+# said once per conversation and not on every message.
+_PROFILE_GIVEN: "collections.OrderedDict[str, bool]" = collections.OrderedDict()
+
+
+def _people_change(fn):
+    """Read, change and write the people store under one lock (the
+    process's, then the file's, which the consolidator takes too)."""
+    with _PEOPLE_LOCK:
+        return people.change(fn)
+
+
+def _viewer_person(request: web.Request) -> str:
+    """The person this request comes from, or "" when it cannot be told."""
+    uid = request.headers.get("X-Remote-User-Id", "")
+    if not uid:
+        return ""
+    try:
+        return people.person_for_user(people.load(), uid)
+    except Exception:  # noqa: BLE001 — unknown is an answer
+        return ""
+
+
+async def _people_sync() -> None:
+    """Bring the roster in line with Home Assistant's people. Never raises:
+    a house that cannot be read keeps the roster it has."""
+    house = await _presence_read_house()
+    persons = people.persons_from_states(house.get("states") or [])
+    if not persons:
+        return
+    if not people.sync(people.load(), persons):
+        return
+    try:
+        await asyncio.to_thread(_people_change,
+                                lambda d: people.sync(d, persons))
+    except OSError as exc:
+        log.info("people: could not save the roster: %s", exc)
+
+
+def _people_payload(request: web.Request | None = None) -> dict:
+    data = people.load()
+    staged = data.get("import") or {}
+    return {
+        "people": people.view(data),
+        "sections": [{"key": k, "label": label} for k, label in people.SECTIONS],
+        "viewer": _viewer_person(request) if request is not None else "",
+        "import": {"at": staged.get("at") or 0,
+                   "person": staged.get("person") or "",
+                   "items": staged.get("items") or []},
+        "limits": {"file_mb": people.IMPORT_MAX_BYTES // (1024 * 1024),
+                   "paste_chars": people.PASTE_MAX_CHARS},
+    }
+
+
+async def h_people(request: web.Request) -> web.Response:
+    await _people_sync()
+    return web.json_response(await asyncio.to_thread(_people_payload, request))
+
+
+async def h_people_line_add(request: web.Request) -> web.Response:
+    pid = request.match_info["pid"]
+    body = await _json_body(request)
+    try:
+        line = await asyncio.to_thread(_people_change, lambda d: people.add_line(
+            d, pid, str(body.get("section") or "notes"),
+            str(body.get("text") or ""), source="person",
+            origin="added in Memory › People"))
+    except ValueError as exc:
+        raise web.HTTPBadRequest(reason=_refusal(exc))
+    return web.json_response({"ok": True, "line": line})
+
+
+async def h_people_line_edit(request: web.Request) -> web.Response:
+    pid, lid = request.match_info["pid"], request.match_info["lid"]
+    body = await _json_body(request)
+    try:
+        line = await asyncio.to_thread(_people_change, lambda d: people.edit_line(
+            d, pid, lid,
+            text=body.get("text") if "text" in body else None,
+            section=body.get("section") if "section" in body else None))
+    except ValueError as exc:
+        raise web.HTTPBadRequest(reason=_refusal(exc))
+    return web.json_response({"ok": True, "line": line})
+
+
+async def h_people_line_delete(request: web.Request) -> web.Response:
+    pid, lid = request.match_info["pid"], request.match_info["lid"]
+    gone = await asyncio.to_thread(
+        _people_change, lambda d: people.remove_line(d, pid, lid))
+    if gone is None:
+        raise web.HTTPNotFound(reason="that line is no longer there")
+    return web.json_response({"ok": True, "line": gone})
+
+
+async def h_people_line_restore(request: web.Request) -> web.Response:
+    """Undo of a removal: the line as it was, back on the profile."""
+    pid = request.match_info["pid"]
+    body = await _json_body(request)
+    line = body.get("line") if isinstance(body.get("line"), dict) else {}
+
+    def put(data):
+        rec = (data.get("people") or {}).get(pid)
+        if rec is None or line.get("section") not in people.SECTION_KEYS \
+                or line.get("source") not in people.SOURCES:
+            raise ValueError("that line cannot be put back")
+        kept = {k: str(line.get(k) or "")[:people.LINE_CHARS]
+                for k in ("id", "section", "text", "date", "source", "from")}
+        if not kept["text"] or any(ln.get("id") == kept["id"]
+                                   for ln in rec.get("lines") or []):
+            return kept
+        rec.setdefault("lines", []).append(kept)
+        return kept
+
+    try:
+        out = await asyncio.to_thread(_people_change, put)
+    except ValueError as exc:
+        raise web.HTTPBadRequest(reason=_refusal(exc))
+    return web.json_response({"ok": True, "line": out})
+
+
+async def h_people_remove(request: web.Request) -> web.Response:
+    pid = request.match_info["pid"]
+    gone = await asyncio.to_thread(
+        _people_change, lambda d: people.remove_person(d, pid))
+    if gone is None:
+        raise web.HTTPNotFound(reason="there is no such person")
+    return web.json_response({"ok": True})
+
+
+async def h_sources_claude_import(request: web.Request) -> web.Response:
+    """A claude.ai export (the file itself as the body) or pasted memory
+    (JSON `{text}`), read by structure into candidates for review. The
+    body is read in chunks against the import's own cap, so the app's
+    1 MiB limit for everything else stands. Nothing leaves the house and
+    no model reads it."""
+    ctype = request.headers.get("Content-Type", "")
+    raw, text, name = b"", "", request.query.get("name", "")[:120]
+    if ctype.startswith("application/json"):
+        body = await _json_body(request)
+        text = str(body.get("text") or "")
+        pid = str(body.get("person") or "")
+    else:
+        pid = request.query.get("person", "")
+        chunks, size = [], 0
+        async for chunk in request.content.iter_chunked(1 << 16):
+            size += len(chunk)
+            if size > people.IMPORT_MAX_BYTES:
+                raise web.HTTPRequestEntityTooLarge(
+                    max_size=people.IMPORT_MAX_BYTES, actual_size=size)
+            chunks.append(chunk)
+        raw = b"".join(chunks)
+    if not text.strip() and not raw:
+        raise web.HTTPBadRequest(reason="choose the export file or paste memory text")
+    pid = pid or _viewer_person(request)
+    try:
+        items = await asyncio.to_thread(people.extract, raw, text, name)
+    except ValueError as exc:
+        raise web.HTTPBadRequest(reason=_refusal(exc))
+
+    def stage(data):
+        if pid not in (data.get("people") or {}):
+            raise ValueError("choose whose profile this is")
+        return people.stage_import(data, items, pid)
+
+    try:
+        staged = await asyncio.to_thread(_people_change, stage)
+    except ValueError as exc:
+        raise web.HTTPBadRequest(reason=_refusal(exc))
+    return web.json_response({"ok": True, "import": staged})
+
+
+async def h_sources_claude_keep(request: web.Request) -> web.Response:
+    """Keep the ticked candidates: on the person's profile, and in recall
+    as that person's own facts (the memory inbox, `person:` subject, so
+    the facts store and the consolidator take them like a line typed into
+    Knowledge). Everything not ticked is dropped."""
+    body = await _json_body(request)
+    ids = body.get("ids") if isinstance(body.get("ids"), list) else []
+    pid = str(body.get("person") or "")
+
+    def keep(data):
+        who = pid or (data.get("import") or {}).get("person") or ""
+        if who not in (data.get("people") or {}):
+            raise ValueError("choose whose profile this is")
+        return who, people.keep_import(data, ids, who)
+
+    try:
+        who, kept = await asyncio.to_thread(_people_change, keep)
+    except ValueError as exc:
+        raise web.HTTPBadRequest(reason=_refusal(exc))
+    subject = "person:" + who.split(".", 1)[1]
+    for line in kept:
+        await _submit_memory(line["text"], source="person", subject=subject)
+    return web.json_response({"ok": True, "kept": len(kept)})
+
+
+async def h_sources_claude_drop(request: web.Request) -> web.Response:
+    await asyncio.to_thread(_people_change,
+                            lambda d: d.update({"import": {}}))
+    return web.json_response({"ok": True})
+
+
+def _profile_for(session_id: str, speaker: str) -> str:
+    """The speaker's profile for this conversation, once, and the record
+    of who it is with (the memory extractor reads it). "" otherwise."""
+    if not session_id or not speaker:
+        return ""
+    data = people.load()
+    if (data.get("speakers") or {}).get(session_id) != speaker:
+        try:
+            _people_change(
+                lambda d: people.remember_speaker(d, session_id, speaker))
+            data = people.load()
+        except OSError as exc:
+            log.debug("people: could not record the speaker: %s", exc)
+    if session_id in _PROFILE_GIVEN:
+        return ""
+    _PROFILE_GIVEN[session_id] = True
+    while len(_PROFILE_GIVEN) > CHAT_CONTEXT_SESSIONS:
+        _PROFILE_GIVEN.popitem(last=False)
+    return people.prompt_block(data, speaker)
 
 
 # ---- Memory › Knowledge › What brAIn brings ---------------------------
@@ -33039,6 +33334,11 @@ async def h_chat_send(request: web.Request) -> web.Response:
         raise web.HTTPBadRequest(text="expected an object")
     session = await _chat_for(body)
     text = str(body.get("text") or "").strip()
+    # The person typing, from the ingress request's own user: their profile
+    # rides on this conversation's next context hook (`h_chat_context`).
+    speaker = await asyncio.to_thread(_viewer_person, request)
+    if speaker:
+        session.speaker = speaker
     try:
         if not text:
             raise ValueError("empty message")
@@ -34105,6 +34405,15 @@ def make_app() -> web.Application:
     app.router.add_get("/api/presence", h_presence_get)
     app.router.add_post("/api/presence", h_presence_post)
     app.router.add_post("/api/presence/tuning", h_presence_tune)
+    app.router.add_get("/api/people", h_people)
+    app.router.add_post("/api/people/{pid}/lines", h_people_line_add)
+    app.router.add_post("/api/people/{pid}/lines/restore", h_people_line_restore)
+    app.router.add_put("/api/people/{pid}/lines/{lid}", h_people_line_edit)
+    app.router.add_delete("/api/people/{pid}/lines/{lid}", h_people_line_delete)
+    app.router.add_delete("/api/people/{pid}", h_people_remove)
+    app.router.add_post("/api/sources/claude/import", h_sources_claude_import)
+    app.router.add_post("/api/sources/claude/keep", h_sources_claude_keep)
+    app.router.add_post("/api/sources/claude/drop", h_sources_claude_drop)
     app.router.add_post("/api/presence/tuning/take-in", h_presence_take_in)
     app.router.add_get("/header-logo", h_header_logo_get)
     app.router.add_put("/api/header/logo", h_header_logo_put)
