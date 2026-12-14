@@ -173,7 +173,9 @@ class BrainLogin:
             return exc.code, body if isinstance(body, dict) else {}
         except (OSError, ValueError) as exc:
             self._host = None
-            return 0, {"error": f"brAIn did not answer when asked for its Claude sign-in ({exc})."}
+            return 0, {"error": "brAIn did not answer when asked for its Claude sign-in: it is "
+                                f"stopped or still starting ({getattr(exc, 'reason', exc)}). "
+                                "Start brAIn, or wait a minute, and try again."}
 
     # ------------------------------------------------------------ borrow
 

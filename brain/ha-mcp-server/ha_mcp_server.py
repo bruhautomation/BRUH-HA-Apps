@@ -1832,12 +1832,14 @@ def get_baseline(entity_id):
             "history, so it has no spread to measure oddness against. Any "
             "change at all is worth looking at on its own terms."
         )}
-    return {
+    overall = baseline.get("overall") if isinstance(
+        baseline.get("overall"), dict) else {}
+    return _with_unit({
         "entity_id": entity_id,
         "measured_over_days": (result or {}).get("days"),
         "timezone": (result or {}).get("tz"),
         "stale": (result or {}).get("stale"),
-        "unit": baseline.get("unit"),
+    }, baseline.get("unit"), {"usual_median": overall.get("median")}) | {
         "overall": baseline.get("overall"),
         "samples": baseline.get("samples"),
         "by_hour_of_week": baseline.get("buckets"),
@@ -1987,6 +1989,8 @@ def what_is_normal(entity_id):
     }
     median = overall.get("median")
     spread = overall.get("spread")
+    unit = out.pop("unit", None)
+    _with_unit(out, unit, {"reading_now": reading, "usual_median": median})
     if reading is not None and median is not None and spread:
         out["spreads_from_usual"] = round((reading - median) / spread, 2)
         out["note"] = ("`spreads_from_usual` is how far outside its own "
@@ -6629,6 +6633,77 @@ def _local_time(value):
     return when.astimezone().isoformat(timespec="seconds")
 
 
+# The house's temperature unit, as run.sh caches it off Home Assistant's
+# /api/config (`numfmt.TEMPERATURE_UNIT_FILE`, spelled again because this
+# process cannot import the panel). Absent: nothing is converted.
+TEMPERATURE_UNIT_FILE = os.environ.get(
+    "BRAIN_TEMPERATURE_UNIT_FILE",
+    "/config/.brain/cache/ha_temperature_unit")
+
+
+def _temperature_unit(unit):
+    """'°C' / '°F' for a temperature unit however it is spelled, else ''
+    (`numfmt.temperature_unit`)."""
+    u = str(unit or "").strip().lower().replace(" ", "")
+    if u in ("°c", "c", "℃", "celsius", "degc"):
+        return "°C"
+    if u in ("°f", "f", "℉", "fahrenheit", "degf"):
+        return "°F"
+    return ""
+
+
+def _house_temperature_unit():
+    try:
+        with open(TEMPERATURE_UNIT_FILE, "r", encoding="utf-8") as fh:
+            return _temperature_unit(fh.read())
+    except OSError:
+        return ""
+
+
+def _entity_unit(entity_id):
+    """The unit an entity's state is reported in, or '' (one state read)."""
+    quoted = urllib.parse.quote(str(entity_id), safe="")
+    state = ha_api_request(f"/api/states/{quoted}")
+    attrs = (state or {}).get("attributes") if isinstance(state, dict) else {}
+    return str((attrs or {}).get("unit_of_measurement") or "").strip()
+
+
+def _with_unit(out, unit, figures):
+    """``out`` saying what its numbers are measured in (#1901).
+
+    A bare number is read in whatever unit the reader assumes: a °F freezer
+    probe's week was handed over as a bare minimum and read as °C, which
+    made a cold freezer a warm one. The unit rides whenever the entity has one; a temperature in a
+    unit other than the house's also carries ``figures`` converted to the
+    house's, and a note saying which is which."""
+    unit = str(unit or "").strip()
+    if not unit:
+        return out
+    out["unit"] = unit
+    have, want = _temperature_unit(unit), _house_temperature_unit()
+    if not have or not want or have == want:
+        return out
+    converted = {}
+    for key, value in (figures or {}).items():
+        try:
+            x = float(value)
+        except (TypeError, ValueError):
+            continue
+        if math.isnan(x) or math.isinf(x):
+            continue
+        x = x * 1.8 + 32.0 if want == "°F" else (x - 32.0) / 1.8
+        converted[key] = round(x, 1)
+    out["house_unit"] = want
+    if converted:
+        out["in_house_unit"] = converted
+    out["unit_note"] = (
+        f"Every reading here is in {unit}, this sensor's own unit. The house "
+        f"reads temperatures in {want}: compare and quote them in {want} "
+        f"(`in_house_unit`), or in {unit} with its unit — never a {unit} "
+        f"number as {want}.")
+    return out
+
+
 def get_history(entity_id, hours=24):
     """Get recent state history for one entity (recorder, detailed)."""
     from datetime import datetime, timedelta, timezone
@@ -6671,6 +6746,8 @@ def get_history(entity_id, hours=24):
         summary["max"] = max(numeric)
         summary["first"] = points[0]["state"]
         summary["last"] = points[-1]["state"]
+        _with_unit(summary, _entity_unit(entity_id),
+                   {k: summary[k] for k in ("min", "max", "first", "last")})
 
     # Downsample long histories so the tool result stays small
     if len(points) > 100:
@@ -6804,6 +6881,11 @@ def get_statistics(entity_id, period="hour", days=7):
         for r in rows
     ]
     out = {"entity_id": entity_id, "period": period, "days": days}
+    lows = [r["min"] for r in stats if isinstance(r.get("min"), (int, float))]
+    highs = [r["max"] for r in stats if isinstance(r.get("max"), (int, float))]
+    _with_unit(out, _entity_unit(entity_id),
+               {**({"lowest": min(lows)} if lows else {}),
+                **({"highest": max(highs)} if highs else {})})
     if len(stats) > MAX_STAT_ROWS:
         # Said, never silent: a week of hourly rows is 168 and a month is
         # 720, and the last 200 of a month reported as the month is the
