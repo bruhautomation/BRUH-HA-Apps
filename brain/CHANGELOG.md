@@ -2,6 +2,19 @@
 
 All notable changes to **brAIn**, newest first. This project adheres to [Semantic Versioning](https://semver.org).
 
+## 5.5.95
+
+### Removed
+
+- The check that said Matter was set up with nothing on it is gone; it raised a finding with no consequence, and an old one clears itself (1865).
+
+### Fixed
+
+- A car's service reminder whose overdue distance is many times its service interval, or written as an estimate, asks whether the reminder was ever reset instead of stating the figure; a real overdue reminder with a stated interval is no longer dropped (1858).
+- An automation that has never run is not flagged when it waits for something rare by design (an alarm, a weather event, wind or rain, or an auto-stop after its own action), unless what it waits for is missing (1859).
+- Every finding brAIn set aside says why in History, either what brAIn found when it looked or how the household's answers stand (1860).
+- A weak Zigbee or Z-Wave link is raised only when something dropped out or went unanswered, saying what; a low battery says how long it should last from its own measured drain, or that brAIn has not measured it yet (1865).
+
 ## 5.5.94
 
 ### Fixed
