@@ -90,6 +90,71 @@ class Hooks:
 
 
 # ---------------------------------------------------------------------------
+# The replay against what the household did (#1862)
+# ---------------------------------------------------------------------------
+
+# A put-back belongs to a replayed run when it came within this long after
+# it: the override miner's own window (`actions.OVERRIDE_WINDOW_S`).
+PUT_BACK_WINDOW_S = 900.0
+# A fix that would still run before every one of at least this many
+# recorded put-backs, and more often than the automation does now, is not
+# offered: the household has already said what it thinks of those runs.
+MIN_PUT_BACKS = 2
+
+
+def _runs(replay) -> list[float] | None:
+    if not isinstance(replay, dict) or replay.get("refused") \
+            or replay.get("error"):
+        return None
+    return [float(t) for t in replay.get("at") or ()
+            if isinstance(t, (int, float))]
+
+
+def put_backs(before: dict | None, after: dict | None,
+              overrides: list[dict], start: float, end: float,
+              window_s: float = PUT_BACK_WINDOW_S) -> dict:
+    """The replays read against the override ledger.
+
+    ``before``/``after`` are `shadow.replay` answers for the config as it
+    is and as the fix would write it; ``overrides`` the ledger's rows for
+    this automation (`override_ledger`, any age: only those inside
+    ``start``..``end`` count). Returns ``{"put_backs": n in the window,
+    "turned_back": replayed runs as it is that a put-back followed (None
+    when that replay could not run), "still_before": put-backs the new
+    config would still have run just before (None when it could not run),
+    "refuse": bool}``. Pure.
+    """
+    backs = sorted(float(r.get("ts") or 0) for r in overrides or ()
+                   if isinstance(r, dict)
+                   and start <= float(r.get("ts") or 0) <= end)
+    was, now = _runs(before), _runs(after)
+
+    def preceded(at: float, runs: list[float]) -> bool:
+        return any(0 <= at - t <= window_s for t in runs)
+
+    turned = (None if was is None else
+              sum(1 for t in was if any(0 <= b - t <= window_s
+                                        for b in backs)))
+    still = (None if now is None else
+             sum(1 for b in backs if preceded(b, now)))
+    refuse = bool(
+        len(backs) >= MIN_PUT_BACKS and still == len(backs)
+        and was is not None and now is not None and len(now) > len(was))
+    return {"put_backs": len(backs), "turned_back": turned,
+            "still_before": still, "refuse": refuse}
+
+
+def put_back_refusal(found: dict, days: int) -> str:
+    """Why a fix is not offered, in a person's words ("" when it is)."""
+    if not found.get("refuse"):
+        return ""
+    n = int(found["put_backs"])
+    return (f"in the last {days} days you put back what this automation did "
+            f"{n} times, and with this change it would still have run just "
+            "before every one of them, and more often than it does now")
+
+
+# ---------------------------------------------------------------------------
 # The preview — shown before Apply, never written
 # ---------------------------------------------------------------------------
 
@@ -408,5 +473,6 @@ async def execute(ops: list[dict], hooks: Hooks, *, intervention: str = "",
     return out
 
 
-__all__ = ["BEFORE_ATTRS", "Hooks", "REPLAY_DAYS", "append_ledger",
+__all__ = ["BEFORE_ATTRS", "Hooks", "MIN_PUT_BACKS", "PUT_BACK_WINDOW_S",
+           "REPLAY_DAYS", "append_ledger", "put_back_refusal", "put_backs",
            "before_of", "edit_preview", "execute", "ledger_row", "undo_one"]

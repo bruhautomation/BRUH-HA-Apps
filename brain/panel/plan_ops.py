@@ -548,6 +548,13 @@ def _clean_preview(value) -> dict:
                                             "blocked_by_conditions", "days",
                                             "error", "refused")
                         if k in rep}
+    backs = value.get("put_backs")
+    if isinstance(backs, dict):
+        # What the household did about the replayed runs (#1862).
+        out["put_backs"] = {
+            k: (int(backs[k]) if isinstance(backs.get(k), int)
+                and not isinstance(backs.get(k), bool) else None)
+            for k in ("put_backs", "turned_back", "still_before")}
     if isinstance(value.get("entity_id"), str):
         out["entity_id"] = value["entity_id"][:255]
     return out

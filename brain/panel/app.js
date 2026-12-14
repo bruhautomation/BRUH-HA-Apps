@@ -7381,14 +7381,23 @@ function importanceWord(row) {
   return IMPORTANCE_WORDS[(row || {}).importance] || "";
 }
 
+// The part of the house a card is about (`house_topics.label_of`, #1856),
+// first on the meta line over the title: "Doors and locks", "Climate",
+// "brAIn itself". One fixed set from one table on the server, never the
+// producer's name. When it and the importance word say the same thing
+// ("Safety" twice), it is said once.
+function placeWords(row) {
+  const part = String((row || {}).house_part || "");
+  const weight = importanceWord(row);
+  return weight && weight === part ? [part] : [part, weight].filter(Boolean);
+}
+
 // The producer's name ("Automations sending an integration's action to
 // another's device") is not on the face of a finding's card: as a line over
 // the title it read as a rule-check ticket (#1739). It is the card's Source
 // in Details.
 function caseMeta(row) {
-  const out = [];
-  const weight = importanceWord(row);
-  if (weight) out.push(weight);
+  const out = placeWords(row);
   const act = actWords(row);
   if (act) out.push(act);
   const fs = row.finding_status;
@@ -8122,7 +8131,7 @@ function makeLooseFinding(f) {
     id: `f:${f.ts}`, chip: f.source === "house_book" ? "question" : asked ? "question"
       : f.severity === "critical" ? "urgent"
       : f.severity === "info" && !looseAtStake(f) ? "tidy" : "problem",
-    meta: [importanceWord(f), f.severity === "critical" ? "" : actWords(f), f.waiting_look || !(f.triage || {}).verdict
+    meta: [...placeWords(f), f.severity === "critical" ? "" : actWords(f), f.waiting_look || !(f.triage || {}).verdict
       || (f.triage || {}).verdict === "untriaged" ? "Unchecked" : ""],
     title: bookQuestionWords(f, f.text, f.detail).title,
     body: bookQuestionWords(f, f.text, f.detail).body, who: f.who,
@@ -8936,6 +8945,7 @@ function renderFindings() {
 // nothing in them holds a half-typed reason the way a card can.
 function renderTodayChrome() {
   renderTodayBanner();
+  renderPushBanner();
   renderTodayStatus();
   renderTodaySetup();
 }
@@ -8972,6 +8982,32 @@ function renderTodayBanner() {
     todayState.groupOpen.problems = true;
     renderFindings();
     const node = document.querySelector(`[data-case-id="${CSS.escape(first.id)}"]`);
+    if (node) node.scrollIntoView({ block: "center", behavior: "smooth" });
+  });
+  box.appendChild(go);
+}
+
+// Alerts that stopped reaching the phone (#1837): `push_failing` on the
+// status poll, null once a send works again. The finding beside it carries
+// what did not arrive; this says it where nobody has to scroll for it.
+function renderPushBanner() {
+  const box = $("#todayPushBanner");
+  if (!box) return;
+  const pf = (state.status || {}).push_failing;
+  box.textContent = "";
+  box.hidden = !(pf && pf.sentence);
+  if (box.hidden) return;
+  box.appendChild(statusChip("problem"));
+  box.appendChild(el("span", "pushsaid", pf.sentence));
+  const card = (state.cases || []).find((c) => c.source === "notify_failing");
+  if (!card) return;
+  const go = el("button", "btn small ghost", "Show");
+  go.type = "button";
+  go.addEventListener("click", () => {
+    todayState.showAll = true;
+    todayState.groupOpen.problems = true;
+    renderFindings();
+    const node = document.querySelector(`[data-case-id="${CSS.escape(card.id)}"]`);
     if (node) node.scrollIntoView({ block: "center", behavior: "smooth" });
   });
   box.appendChild(go);
@@ -18898,9 +18934,14 @@ function planReplayLine(p) {
   const after = r.would_run ?? 0;
   const was = p.replay_before;
   const times = (n) => `${n} ${n === 1 ? "time" : "times"}`;
+  // What the household did about those runs (#1862), from the override
+  // ledger: "you turned it back 2 of them".
+  const pb = p.put_backs || {};
+  const back = (pb.put_backs > 0 && pb.turned_back != null)
+    ? `; you turned it back ${pb.turned_back} of them` : "";
   if (was && !was.refused && !was.error) {
     return `Over the last ${days} days it ran ${times(was.would_run ?? 0)} as it `
-      + `is; with this change it would have run ${times(after)}.`;
+      + `is${back}; with this change it would have run ${times(after)}.`;
   }
   return `Over the last ${days} days the changed automation would have run ${times(after)}.`;
 }
