@@ -24446,6 +24446,21 @@ def _findings_payload() -> dict:
     # exactly one place — a line under the filter chips — and a number
     # about the list belongs with the list.
     payload["scorecard"] = _scorecard()
+    # ⚙ › Diagnostics' Quiet rules (#1863): the reason the household gave
+    # with its newest Wrong, beside each rule brAIn holds back or was let
+    # report. Here, not on `_scorecard`'s rows, which `/api/health` also
+    # carries: the household's own words stay on the panel.
+    quiet = [r for r in payload["scorecard"]
+             if r.get("can_lift") or r.get("lifted_words")]
+    if quiet:
+        try:
+            said = findings_store.last_wrong_reasons(
+                r.get("source") for r in quiet)
+        except Exception:  # noqa: BLE001 — a line beside a row, never the read
+            said = {}
+        for row in quiet:
+            if said.get(row.get("source")):
+                row["last_reason"] = said[row["source"]]
     # The producers the homeowner has muted, named. It rides here for the
     # scorecard's reason: the one place it is read is a line under the
     # filters, beside the scorecard rows that argue for each mute.

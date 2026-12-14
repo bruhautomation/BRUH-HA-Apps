@@ -5501,6 +5501,27 @@ def _holds_lifted() -> dict[str, int]:
         return {}
 
 
+def last_wrong_reasons(sources=None) -> dict[str, str]:
+    """``{source: the reason the household gave with its newest Wrong}``,
+    for each producer whose Wrongs carry one (#1863: ⚙ › Diagnostics' Quiet
+    rules say it beside the rule). A Wrong given without a reason is passed
+    over for an older one that has one. Only the ``sources`` asked for, when
+    given. Read for the panel only: the scorecard itself carries no free
+    text, so nothing that reads it sends a household's words out."""
+    want = None if sources is None else {str(s) for s in sources}
+    best: dict[str, tuple[int, str]] = {}
+    for e in _load_settled():
+        src = str(e.get("source") or "")
+        if not src or (want is not None and src not in want):
+            continue
+        at = _wrong_at(e)
+        note = str(e.get("note") or "").strip()
+        if not at or not note or at < best.get(src, (-1, ""))[0]:
+            continue
+        best[src] = (at, note[:MAX_NOTE])
+    return {src: note for src, (_at, note) in best.items()}
+
+
 # `triage.gate` reads the scorecard for a rule's record (`rule_record.holds`)
 # without importing this module, which imports it.
 triage.SCORECARD = scorecard

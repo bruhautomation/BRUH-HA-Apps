@@ -711,11 +711,15 @@ export function fitWords(root) {
 // connected", which reads the same whether that is a fault or just the
 // machine switched off at the wall. When it went offline, in ms, or 0. Read
 // from structure, never from a name: the entity itself is a connectivity
-// binary sensor that is off, or the device it belongs to (the entity
-// registry) has one that is off, or its own state is one of the connection
-// values an integration's enum reports. `unavailable` is `lastSeen`'s.
+// binary sensor that is off, or its own state is one of the connection
+// values an integration's enum reports, or the device it belongs to (the
+// entity registry) has exactly ONE connectivity sensor and that one is off.
+// #1885: a device with several (a router's WAN beside its LAN, a hub's
+// radios) has none that speaks for the whole device, so none of them decides
+// for its siblings. `unavailable` is `lastSeen`'s.
 const OFFLINE_STATES = ['offline', 'disconnected', 'not_connected'];
-const connOff = (st) => !!st && domainOf(st.entity_id || '') === 'binary_sensor' && (st.attributes || {}).device_class === 'connectivity' && st.state === 'off';
+const isConn = (st) => !!st && domainOf(st.entity_id || '') === 'binary_sensor' && (st.attributes || {}).device_class === 'connectivity';
+const connOff = (st) => isConn(st) && st.state === 'off';
 export function offlineSince(hass, eid) {
   const S = (hass && hass.states) || {}; const st = S[eid];
   if (!st) return 0;
@@ -723,8 +727,20 @@ export function offlineSince(hass, eid) {
   if (connOff(st) || OFFLINE_STATES.includes(String(st.state).toLowerCase())) return at(st) || 1;
   const reg = (hass && hass.entities) || {}; const own = reg[eid];
   if (!own || !own.device_id) return 0;
-  const link = Object.keys(reg).find((e) => e !== eid && reg[e].device_id === own.device_id && connOff(S[e]));
-  return link ? at(S[link]) || 1 : 0;
+  const links = Object.keys(reg).filter((e) => e !== eid && reg[e].device_id === own.device_id && isConn(S[e]));
+  // Offline only when every link the device has is off: one link of several
+  // (a router's WAN while its LAN is up) does not speak for the device.
+  if (!links.length || !links.every((e) => connOff(S[e]))) return 0;
+  return Math.max(...links.map((e) => at(S[e]))) || 1;
+}
+// #1885: a reading about harm (smoke, carbon monoxide, gas, a leak) keeps
+// showing its own state when its device is offline, with the offline note
+// beside it: "Offline" in its place hid a detector's Clear or Detected.
+const SAFETY_CLASSES = ['smoke', 'carbon_monoxide', 'gas', 'moisture'];
+export function safetyReading(st) {
+  const dc = st && (st.attributes || {}).device_class;
+  const d = st ? domainOf(st.entity_id || '') : '';
+  return (d === 'binary_sensor' && SAFETY_CLASSES.includes(dc)) || (d === 'sensor' && dc === 'carbon_monoxide');
 }
 // "Offline since 6:50 PM", "Offline since yesterday 9:10 PM" (pastWhen), or ''.
 export function offlineWords(hass, eid) {
