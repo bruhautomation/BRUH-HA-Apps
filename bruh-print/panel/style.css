@@ -197,7 +197,7 @@ p { margin: 0; }
  * tooltip and on the Printer tab. */
 .chip .side { color: var(--ink-3); font-weight: 700; flex: none; }
 .chip .rname { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
-.chip .rtag { color: var(--accent); font-weight: 600; flex: none; }
+.chip .rtag { color: var(--ink-2); font-weight: 600; flex: none; }
 /* A roll running low says so where the rolls are always on screen. */
 .chip .rlow, .chip .rcount { flex: none; }
 .chip .rlow { color: var(--warn); font-weight: 600; }
@@ -213,11 +213,12 @@ p { margin: 0; }
   line-height: var(--lh-body); }
 .roll-chip .rname:first-child { grid-row: 1; }
 .roll-chip .rtag::before { content: "\00b7\00a0"; color: var(--ink-3); font-weight: 400; }
-/* The phone's one chip: a line per bay — "Left: name · prints text" — so
- * both names fit a 390px row. */
+/* The phone's one chip: one line, "Text prints on: Left roll · 995 left"
+ * (#1804), so the bar is one row at 390px. */
 .chip-one #statusText { display: grid; min-width: 0; text-align: left; }
 .chip-one .bayline { display: flex; gap: var(--sp-1); align-items: baseline; min-width: 0;
-  line-height: var(--lh-body); }
+  line-height: var(--lh-body); white-space: nowrap; }
+.chip-one .bayline .side { font-weight: 400; color: var(--ink-2); }
 .chip-one .bayline .side::after { content: ":"; }
 .chip-one .bayline .rtag::before { content: "\00b7\00a0"; color: var(--ink-3); font-weight: 400; }
 /* One chip or three, never both. All three press through to the Printer
@@ -939,8 +940,12 @@ input[type="checkbox"] { width: 20px; height: 20px; min-height: 0; }
 /* The bay's own block. It is under the roll picker and the remaining gauge
    because it is about the roll in this bay, and there is one of these per
    bay for exactly the reason there is one calibration per roll. */
-.calbay { display: grid; gap: var(--sp-2); margin-top: var(--sp-3);
-  padding-top: var(--sp-3); border-top: 1px solid var(--line-2); }
+.calbay { display: block; margin-top: var(--sp-3);
+  padding-top: var(--sp-1); border-top: 1px solid var(--line-2); }
+.calbay > :not(summary) + :not(summary) { margin-top: var(--sp-2); }
+.printask { margin-top: var(--sp-2); }
+.printask > .btnline + .btnline { margin-top: var(--sp-2); }
+.heldline { margin-top: var(--sp-2); }
 .calstate { margin: 0; font-size: var(--fs-meta); line-height: var(--lh-meta); color: var(--ink-2); }
 .calstate p { margin: 0; }
 .calverdict.good { font-size: var(--fs-body); font-weight: 600; color: var(--good); }
@@ -951,6 +956,8 @@ input[type="checkbox"] { width: 20px; height: 20px; min-height: 0; }
 .caldetail > summary::before { content: "\25b8"; font-size: var(--fs-meta); color: var(--ink-3); }
 .caldetail[open] > summary::before { content: "\25be"; }
 .caldetail > p { padding-bottom: var(--sp-2); }
+/* The two folds that hold a whole section's controls read at body size. */
+.calbay > summary, .printask > summary { font-size: var(--fs-body); }
 /* A roll's actions are one row, the main one first; on a phone that is too
    narrow for them they wrap as equal halves rather than as a full-width
    button over two small ones. */
