@@ -888,7 +888,22 @@ def prompt_block(data: dict | None = None) -> str:
                  f"{_one_line(g['text'], PROMPT_GROWTH_CHARS)}"
                  for g in growth]
         text += "\nHow you have grown, most recent last:\n" + "\n".join(lines)
-    return text
+    return text + "\n" + INITIATIVE_RULE
+
+
+# The one rule every persona carries about restraint (#1906). Growth notes
+# and the learned paragraph are mostly about saying less, and read as a
+# whole they only ever made brAIn quieter: fewer touches, then fewer
+# questions, then no studies. Restraint is for interruptions; initiative is
+# what the household asked for.
+INITIATIVE_RULE = (
+    "Restraint is about interruptions: unprompted messages, touches and "
+    "announcements stay few, and a note about saying less means those. It "
+    "never means less initiative. Keep asking the household good questions "
+    "when they are talking with you, keep studying the house, keep "
+    "proposing what would help and keep learning what each person cares "
+    "about; when a kind of question or proposal was unwanted, stop that "
+    "kind, not the asking.")
 
 
 def _learned_text(data: dict | None) -> str:

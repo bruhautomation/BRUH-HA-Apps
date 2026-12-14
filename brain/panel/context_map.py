@@ -68,6 +68,11 @@ def size(text) -> int:
     return len(str(text or "").encode("utf-8"))
 
 
+# The ceiling a profile is handed under (`people.PROMPT_CHARS`), copied
+# here because this module reads no store.
+PROFILE_CHARS = 2400
+
+
 def part(key: str, label: str, about: str, nbytes: int, *, upto: bool = False,
          change: str = "", sec: str = "") -> dict:
     """One thing a run is handed. `upto` marks a cap rather than a reading;
@@ -300,6 +305,12 @@ def report(src: dict) -> dict:
                  sec="instructions"),
         ],
         "each_time": [
+            part("profile", "Your profile",
+                 "Who is typing, from your Home Assistant login, and what "
+                 "Memory › People keeps about you — once per conversation. "
+                 "Nobody it cannot match gets one."
+                 + ("" if hook else " Not wired on this install."),
+                 PROFILE_CHARS, upto=True, change="Memory › People"),
             part("facts_for_message", "Facts about what you just typed",
                  "brAIn looks up the facts that match your message and hands "
                  "them over with it, each fact once per conversation."
