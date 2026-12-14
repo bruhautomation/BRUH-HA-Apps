@@ -2,6 +2,16 @@
 
 All notable changes to **brAIn**, newest first. This project adheres to [Semantic Versioning](https://semver.org).
 
+## 5.5.105
+
+### Added
+
+- Insights has a Notes tab for brAIn's longer messages. The weekly report is now a note there, and your phone only says a new note is here and opens it (#1902).
+
+### Fixed
+
+- Morph's room rail starts right under brAIn's header and can be seen all the way down, even when the upper rooms are dark, and it no longer jumps while the page scrolls; it now moves with the header as the tab row slides (#1900).
+
 ## 5.5.104
 
 ### Fixed
