@@ -2965,8 +2965,8 @@ async def _apply_todo_request(req: dict) -> dict:
     elif action == "drop":
         def drop() -> bool:
             removed = todo_store.remove(req["id"])
-            if removed and removed.get("finding_key"):
-                findings_store.unsettle(removed["finding_key"])
+            for key, _claim in todo_store.keys_of(removed) if removed else []:
+                findings_store.unsettle(key)
             return removed is not None
 
         result["ok"] = await asyncio.to_thread(drop)
@@ -5757,11 +5757,16 @@ def _score_words(row: dict, muted: bool) -> dict:
             row["held_back"] = reason[:1].upper() + reason[1:] + "."
         elif stood:
             row["held_back"] = rule_record.held_words(row)
+            row["held_by_record"] = True
     elif not muted and rule_record.holds(row):
         # Every rule held back by its own record says so here, not only
         # brAIn's own reports (#1477): the same arithmetic `triage.gate`
         # reads.
         row["held_back"] = rule_record.held_words(row)
+        row["held_by_record"] = True
+    # `held_by_record`: the hold is `held_words`' one rule, the same for
+    # every rule it holds, so the panel says it once above the list rather
+    # than under each row (#1868); any other hold says its own reason.
     # The household's say over the hold (1577): Let it report on a held
     # rule, and the line that says a lifted one is reporting at their word.
     row["can_lift"] = bool(row.get("held_back")) and rule_record.quietable(
@@ -9771,6 +9776,15 @@ async def _scheduler() -> None:
         # and a snooze starts and lapses without the to-do store being
         # written, so the tick republishes it; it writes only when what it
         # would say moved.
+        # And its own housekeeping first: a chore about a night that is
+        # over is done, and two about one device are one (#1824).
+        try:
+            device_of = {eid: str(row.get("device"))
+                         for eid, row in _NAMES.items()
+                         if isinstance(row, dict) and row.get("device")}
+            await asyncio.to_thread(todo_store.upkeep, None, device_of)
+        except Exception as exc:  # noqa: BLE001 — a tidy, never the tick
+            log.debug("to-do upkeep failed: %s", exc)
         try:
             await asyncio.to_thread(todo_store.publish_state, True)
         except Exception as exc:  # noqa: BLE001 — a mirror, never the tick
@@ -14704,6 +14718,11 @@ def _note_registry(snapshot: dict) -> None:
             # are told apart from two cards about two (`_card_subject`).
             if device_of.get(eid):
                 names[eid]["device"] = device_of[eid]
+            # And what the household calls that device, which a To Do
+            # names it by (`findings_store._device_name`, #1824).
+            dev = house.device_of(eid)
+            if dev and (dev.get("name_by_user") or dev.get("name")):
+                names[eid]["device_name"] = house.device_name(dev)
             # What kind of thing it is, for the one reader that has to
             # refuse a safety device before it asks anybody anything
             # (`corrections.never_covered`). Only where it says.
@@ -21033,7 +21052,7 @@ async def _house_now() -> dict:
     import aiohttp
     import ha_data  # noqa: PLC0415 — deferred; see `_wait_for_entity`
     out: dict = {"classes": {}, "live": {}, "people_trackers": None,
-                 "platforms": {}}
+                 "platforms": {}, "own_names": {}}
     raw = None
     regs = None
     try:
@@ -21052,6 +21071,11 @@ async def _house_now() -> dict:
     for row in rows if isinstance(rows, list) else []:
         if isinstance(row, dict) and row.get("entity_id") and row.get("platform"):
             out["platforms"][str(row["entity_id"])] = str(row["platform"])
+        # The entity's own name under its device ("Low battery"), which a
+        # `problem` sensor's row says as what happened (`said_words`).
+        if (isinstance(row, dict) and row.get("entity_id")
+                and row.get("has_entity_name") and row.get("original_name")):
+            out["own_names"][str(row["entity_id"])] = str(row["original_name"])
     has_person = False
     gps: set[str] = set()
     for st in raw if isinstance(raw, list) else []:
@@ -21093,7 +21117,8 @@ def _group_activity(mined: dict, rows: list[dict], house: dict,
         rows, house.get("classes") or {}, now,
         live=live, people_trackers=house.get("people_trackers"),
         platforms=house.get("platforms") or {},
-        lifecycle=mined.get("lifecycle") or [])
+        lifecycle=mined.get("lifecycle") or [],
+        own_names=house.get("own_names") or {})
 
 
 async def h_activity(request: web.Request) -> web.Response:
@@ -25510,7 +25535,13 @@ async def _move_finding_to_todo(finding: dict, note: str = "",
             source=finding.get("source") or "",
             source_title=finding.get("source_title") or "",
             finding_key=key,
-            run_id=finding.get("run_id") or "")
+            run_id=finding.get("run_id") or "",
+            # A report about a moment lapses with it, and one about a
+            # device that already has a chore joins that chore (#1824).
+            valid_until=findings_store.clean_valid_until(
+                finding.get("valid_until")),
+            device=str((_NAMES.get(finding.get("entity_id") or "") or {})
+                       .get("device") or ""))
 
     item = await asyncio.to_thread(place)
     if item is None:
@@ -25578,11 +25609,12 @@ async def _complete_todo(item: dict, note: str) -> tuple[dict | None, str]:
     """
     def finish() -> dict | None:
         closed = todo_store.complete(item["id"], note=note)
-        if closed and item.get("finding_key"):
-            findings_store.remember_answer(
-                item["finding_key"], item.get("claim") or item["text"], "fixed", note=note,
-                source=item.get("source", ""),
-                source_title=item.get("source_title", ""))
+        if closed:
+            for key, claim in todo_store.keys_of(item):
+                findings_store.remember_answer(
+                    key, claim, "fixed", note=note,
+                    source=item.get("source", ""),
+                    source_title=item.get("source_title", ""))
         return closed
 
     done = await asyncio.to_thread(finish)
@@ -25678,15 +25710,14 @@ async def _drop_todo(item: dict, ignore: bool = False) -> dict | None:
     def drop() -> tuple[dict | None, bool, dict]:
         removed = todo_store.remove(item["id"])
         unsettled = False
-        if removed and removed.get("finding_key"):
+        for key, claim in todo_store.keys_of(removed) if removed else []:
             if ignore:
                 findings_store.remember_answer(
-                    removed["finding_key"],
-                    removed.get("claim") or removed["text"], "ignored",
+                    key, claim, "ignored",
                     source=removed.get("source", ""),
                     source_title=removed.get("source_title", ""))
             else:
-                unsettled = findings_store.unsettle(removed["finding_key"])
+                unsettled = findings_store.unsettle(key) or unsettled
         return removed, unsettled, _todo_payload()
 
     removed, unsettled, payload = await asyncio.to_thread(drop)
@@ -26746,22 +26777,37 @@ def _undo_todo(entry: dict) -> tuple[bool, dict]:
     if kind == "finding_todo":
         # The item first: if it has already been ticked off or dropped,
         # putting the finding row back would be the same work twice.
-        gone = todo_store.remove(item.get("id") or 0) is not None
+        # A move that joined an item already on the list takes only its
+        # own report back out of it; the item was somebody's before.
+        # A report the item already held changed nothing on the list, so
+        # its Undo puts the row back and leaves the key with the item, as
+        # it was before the press. A move whose item upkeep has since
+        # folded into another comes out of that one (`unmerge`'s key).
+        held = item.get("merged") == "held"
+        if held:
+            gone = True
+        elif item.get("merged"):
+            gone = todo_store.unmerge(item.get("id") or 0,
+                                      entry.get("key") or "") is not None
+        else:
+            gone = (todo_store.remove(item.get("id") or 0) is not None
+                    or (bool(entry.get("key")) and todo_store.unmerge(
+                        item.get("id") or 0, entry["key"]) is not None))
         restored = gone and findings_store.restore(entry["finding"]) is not None
-        if restored and entry.get("key"):
+        if restored and entry.get("key") and not held:
             findings_store.unsettle(entry["key"])
     elif kind == "todo_done":
         restored = todo_store.reopen(item.get("id") or 0) is not None
-        if restored and item.get("finding_key"):
+        for key, claim in todo_store.keys_of(item) if restored else []:
             findings_store.remember_answer(
-                item["finding_key"], item.get("claim") or item["text"], "accepted",
+                key, claim, "accepted",
                 source=item.get("source", ""),
                 source_title=item.get("source_title", ""))
     elif kind == "todo_removed":
         restored = todo_store.restore(item) is not None
-        if restored and item.get("finding_key"):
+        for key, claim in todo_store.keys_of(item) if restored else []:
             findings_store.remember_answer(
-                item["finding_key"], item.get("claim") or item["text"], "accepted",
+                key, claim, "accepted",
                 source=item.get("source", ""),
                 source_title=item.get("source_title", ""))
 
