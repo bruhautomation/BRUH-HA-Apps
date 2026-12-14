@@ -861,6 +861,14 @@ CASE_KINDS = ("problem", "opportunity", "question")
 # should be able to reach.
 SEVERITY_BY_STAKES = {"high": "serious", "medium": "warning", "low": "info"}
 
+# The action shapes that ARE a change brAIn can make to the house through a
+# fix plan (#1853). A case is fixable only when its run proposed one of
+# them: its "fix" holds, by the contract, what a person does with their
+# hands, so a case whose only step is in a device's own app ("run the
+# lock's door-sensor calibration") is "you do this", not a Fix button that
+# plans nothing. "notify" tells somebody; it changes nothing.
+FIX_SHAPES = ("call_service", "edit_file", "write_automation")
+
 # Below this, and only with high stakes, `escalate` is read at all. The
 # plan's rule: a run that is unsure about something that matters is the
 # one case worth a stronger model, and a run that is unsure about
@@ -1416,6 +1424,8 @@ def parse_case(obj, *, read_entities=None) -> dict | None:
         "todo_text": _one_step(obj.get("todo_text")),
         "evidence": evidence,
         "actions": actions,
+        "fixable": any(a["shape"] in FIX_SHAPES and a["label"]
+                       for a in actions),
         "memory_hint": str(obj.get("memory_hint") or "").strip(),
         # Read only where the plan says it may be: a run that is unsure
         # about something that does not matter has asked for a stronger

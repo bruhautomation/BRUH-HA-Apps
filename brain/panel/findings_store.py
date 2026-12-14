@@ -4069,6 +4069,11 @@ def refine(ts: int, case: dict, run_id: str = "",
         if fix:
             entry["fix"] = textclip.shorten(fix, MAX_FIX)
             entry["fix_by"] = "resident"
+            # The look's step is now the card's, so whether brAIn can make
+            # it is the look's too (`resident.FIX_SHAPES`, #1853) — except
+            # on a row whose rule knows the exact edit (`step_edit`).
+            if isinstance(case.get("fixable"), bool) and not entry.get("step_edit"):
+                entry["fixable"] = case["fixable"]
         elif detail and _look_found_cause(case) and entry.get("fix"):
             # The run that looked said what happened and kept the rule's
             # step: the step stays, and only the rule's guess at what

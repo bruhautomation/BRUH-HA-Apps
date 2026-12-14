@@ -82,6 +82,8 @@ TIMEOUT="${BRAIN_LEARN_TIMEOUT:-1800}"
 # without moving every other run with it.
 MODEL="${BRAIN_MODEL_STUDY:-${BRAIN_LEARN_MODEL:-${BRAIN_MODEL:-}}}"
 MEMORY_BUDGET=4000
+# A study finding's source title: "Study: " and the run's short name (#1854).
+STUDY_TITLE_CHARS=40
 # The hypothesis queue is deliberately tiny: a long list of open questions
 # is what made the old design unusable.
 MAX_OPEN_HYPOTHESES="${BRAIN_MAX_HYPOTHESES:-3}"
@@ -272,11 +274,17 @@ house and would still be true next month.
 Then output ONE JSON object and nothing else — no prose, no code fences:
 
 {
+  "topic": "what you studied, in two to five words",
   "report": "2-4 sentences a person would actually want to read",
   "facts": ["durable, specific, one sentence each"],
   "findings": [{"text": "what is broken", "detail": "the entity, the number, when it started", "fix": "the specific change that would resolve it", "severity": "info|warning|serious|critical", "fixable": true, "entity_id": "sensor.example"}],
   "hypotheses": ["a guess you are fairly confident of, phrased so it can be answered yes or no"]
 }
+
+Rules for "topic":
+- A short name for what this session studied ("Bedroom heating", "Laundry
+  routine"), shown as the source of anything it files. Never the request
+  as it was asked, and never a sentence.
 
 Rules for "facts":
 - Durable properties of this home, not the current snapshot. "The dryer
@@ -296,7 +304,9 @@ Rules for "findings":
   physical world — batteries, re-pairing, power-cycling — is false.
 - "fix" is ONE step, already chosen: never "either … or …", "if not, …",
   "also confirm …" or "if needed". Read what settles it, then write the
-  step that follows.
+  step that follows. It leads with the change that resolves the finding;
+  a side step (a reload, a restart, a check afterwards) comes after that
+  change, never in its place.
 - Omit rather than pad. Most study sessions find nothing broken.
 
 Rules for "hypotheses":
@@ -486,6 +496,22 @@ study_journal 0
 rm -f "$err_file"
 
 report=$(printf '%s' "$json" | jq -r '.report // ""')
+# What a finding says it came from. A curriculum topic has its own name; a
+# free-text one is the person's request as they typed it, which is never a
+# title (#1854), so it is the run's own short name for what it studied
+# (at most STUDY_TITLE_CHARS) — and only "Study" when the run gave none,
+# gave a sentence rather than a name, or gave the request back.
+study_title="Study: ${topic_label}"
+if [ -z "$topic_id" ]; then
+    run_topic=$(printf '%s' "$json" | jq -r --arg asked "$topic_label" \
+        --argjson max "$STUDY_TITLE_CHARS" '
+        (.topic // "") | tostring | gsub("\\s+"; " ") | ltrimstr(" ")
+        | rtrimstr(" ") | rtrimstr(".")
+        | . as $t
+        | if $t == "" or ($t | length) > $max or ($asked | ascii_downcase | startswith($t | ascii_downcase))
+          then "" else $t end' 2>/dev/null)
+    study_title="Study${run_topic:+: ${run_topic}}"
+fi
 mapfile -t facts < <(printf '%s' "$json" | jq -r '(.facts // [])[]' 2>/dev/null)
 mapfile -t hypotheses < <(printf '%s' "$json" | jq -r '(.hypotheses // [])[]' 2>/dev/null)
 # Findings stay JSON per line: unlike a fact, a finding is a record with a
@@ -522,7 +548,7 @@ if [ "${#findings[@]}" -gt 0 ]; then
     for f in "${findings[@]}"; do
         [ -n "${f//[[:space:]]/}" ] || continue
         printf '%s' "$f" | jq -c --arg source "study:${topic_id:-adhoc}" \
-            --arg title "Study: ${topic_label}" --argjson ts "$now" \
+            --arg title "$study_title" --argjson ts "$now" \
             '{ts: $ts, source: $source, source_title: $title,
               text: (.text // ""), detail: (.detail // ""), fix: (.fix // ""),
               severity: (.severity // "warning"),
