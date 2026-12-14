@@ -2371,24 +2371,10 @@ function paintCardsEmpty(grid, query, why) {
   // The plain "no cards yet" note follows the Needs you count, which can
   // arrive after it is drawn (`syncNeedsCount` repaints it).
   if (!why && !query) box.dataset.plain = "1";
-  // While the usage budget holds automatic work, that is why there are no
-  // cards, and saying "brAIn writes one when something is worth a look"
-  // instead hid the reason (#1820).
-  const paused = !why && !query ? cardsPausedWords() : "";
-  box.dataset.paused = paused;
   box.appendChild(el("p", null, why || (query
     ? "No insight card matches that search."
-    : paused || "No insight cards yet. brAIn writes one when something in the house is "
+    : "No insight cards yet. brAIn writes one when something in the house is "
       + "worth a closer look, and each card refreshes on its own schedule.")));
-  if (paused) {
-    const go = el("button", "btn small", "Open Model & usage");
-    go.type = "button";
-    go.addEventListener("click", async () => {
-      await openSettings();
-      showSettingsSection("usage");
-    });
-    box.appendChild(go);
-  }
   const n = state.needsCount || 0;
   if (!why && !query && n > 0) {
     const go = el("button", "btn small",
@@ -2398,21 +2384,6 @@ function paintCardsEmpty(grid, query, why) {
     box.appendChild(go);
   }
   grid.appendChild(box);
-}
-
-// The Cards empty state's sentence while automatic insights are paused for
-// usage — the budget the owner set, or Claude's own limit in "No limit" mode
-// — with when they start again; "" when nothing holds them.
-function cardsPausedWords() {
-  const u = (state.status && state.status.usage) || {};
-  const limited = usageRateLimited(u);
-  if (!u.blocked && !limited) return "";
-  const until = limited ? u.rate_limited_until : u.resets_at;
-  const at = until && until * 1000 > Date.now() ? ` until ${fmtClock(until)}` : "";
-  return (u.no_limit
-    ? `No insight cards yet: automatic insights are paused${at} because Claude's usage limit is reached.`
-    : `No insight cards yet: automatic insights are paused${at} because they have used `
-      + "the share of your Claude usage you gave them.");
 }
 
 // The panel lands on the insight cards, but never on "No insight cards yet"
@@ -2859,22 +2830,15 @@ async function refreshStatus(fresh) {
   // does not carry, so it is repainted on every poll — one attribute.
   renderStatusDot();
   paintVersion();
-  // The empty Cards note says why there are none, and the budget pause it
-  // may name starts and ends on this poll.
-  const grid = $("#grid");
-  const note = grid && grid.children.length === 1 ? grid.firstElementChild : null;
-  if (note && note.dataset.plain === "1" && note.dataset.paused !== cardsPausedWords()) {
-    paintCardsEmpty(grid, "");
-  }
 }
 
 // The version under the logo (`#versionChip`): one link to this release's
 // entry in the changelog. GitHub's anchor for "## 2.18.5" is "2185", the
 // heading with its dots dropped; a version that is not a number ("dev")
-// links to the top of the file. It says the number and nothing else: a
-// pending restart is Today's status line and one Diagnostics row, and a red
-// "restart needed" beside the number repeated it on every ⚙ screen (#1819).
-// What's new still says which changes wait for the restart.
+// links to the top of the file. A pending restart is said in words beside
+// the number, in the restart signal's own sentence — the status line's
+// `needs_restart` can be outranked by a sign-in problem, so the chip reads
+// `integration` off the poll rather than the status state.
 const CHANGELOG_URL = "https://github.com/bruhautomation/BRUH-HA-Apps/blob/main/brain/CHANGELOG.md";
 
 function paintVersion() {
@@ -2885,14 +2849,23 @@ function paintVersion() {
   let v = String(s.version || "").trim();
   if (!v) v = text.textContent.trim().replace(/^v/, "").replace(/ ·.*$/, "");
   if (!v || v.includes("{{")) return;
-  text.textContent = "v" + v;
+  const integ = s.integration || {};
+  const pending = integ.restart_pending === true;
+  const restart = pending
+    ? "Restart Home Assistant to finish updating brAIn"
+      + (integ.loaded ? ` (Home Assistant is still running ${integ.loaded})` : "") + "."
+    : "";
+  text.textContent = "v" + v + (pending ? " · restart needed" : "");
   a.href = CHANGELOG_URL + (/^\d+(\.\d+)*$/.test(v) ? "#" + v.replace(/\./g, "") : "");
-  a.title = `What changed in brAIn ${v}`;
-  a.setAttribute("aria-label", `brAIn ${v}: what's new (the changelog)`);
+  a.classList.toggle("pending", pending);
+  a.title = pending ? restart : `What changed in brAIn ${v}`;
+  a.setAttribute("aria-label", `brAIn ${v}: what's new (the changelog)`
+    + (pending ? `. ${restart}` : ""));
   const bar = $("#barVersion");
   if (bar) {
     bar.querySelector(".vertext").textContent = "v" + v;
     bar.href = a.href;
+    bar.classList.toggle("pending", pending);
     bar.title = a.title;
     bar.setAttribute("aria-label", a.getAttribute("aria-label"));
   }
@@ -3386,9 +3359,8 @@ function usageLeadWords(usage, budgetPct, noLimit, autoOn) {
   if (u.blocked) {
     return { text: (noLimit
       ? "Automatic insights are paused: this session of your Claude plan is used up."
-      : `Automatic insights are paused: they have used ${Math.round(budgetPct)}% of `
-        + "this session, which is as much as you allow them.") + at(u.resets_at) + byHand,
-      warn: true };
+      : `Automatic insights are paused: they have used the ${Math.round(budgetPct)}% of `
+        + "this session you gave them.") + at(u.resets_at) + byHand, warn: true };
   }
   return { text: "brAIn is working normally.", warn: false };
 }
@@ -4283,17 +4255,7 @@ function renderDiagnostics(d) {
     return faultLine(r.title || r.where || "Something", said,
       r.technical ? `<p class="hint">${esc(r.technical)}</p>` : "");
   });
-  // A pending restart is a fault row of its own ("Home Assistant
-  // integration", `reports.faults`), so the health verdict's copy of it is
-  // left out of the brAIn row: one item, not two (#1819).
-  const h = Object.assign({}, d.health || {});
-  const restartRow = faults.some((r) => r.where === "Home Assistant integration");
-  if (restartRow && (h.problems || []).some((p) => p.id === "restart")) {
-    h.problems = h.problems.filter((p) => p.id !== "restart");
-    if (!h.problems.length) { h.state = "ok"; h.reason = ""; h.fix = ""; }
-    else { h.reason = h.problems[0].what; h.fix = h.problems[0].fix; }
-  }
-  const healthOk = !(h.state && h.state !== "ok");
+  const healthOk = !((d.health || {}).state && d.health.state !== "ok");
   // The screen opens with one sentence: does everything work, and when was
   // that looked at. Everything under it is the evidence, in one fold.
   const lead = faults.length || !healthOk
@@ -4310,6 +4272,7 @@ function renderDiagnostics(d) {
     + esc(leadWords + when) + `</p>`;
   // The verdict first, because it is the one line somebody who is not
   // debugging should have to read. Everything below it is the evidence.
+  const h = d.health || {};
   const more = (h.problems || []).slice(1, 5).map(
     (p) => `<li>${esc(p.what)} &mdash; ${esc(p.fix)}</li>`);
   const healthMore = (h.fix ? `<p><b>What to do:</b> ${esc(h.fix)}</p>` : "")
@@ -7279,34 +7242,28 @@ function qFix(text) {
 }
 
 // A card's body ends in an ellipsis past a few lines, so the cause must
-// have a way to be read whole (1563). It is the card's one expander: its
-// Details, whose summary reads "More" when the body above it is cut (found
-// after layout, since a width decides what is cut), and opening it releases
-// the clamp. A "More" beside a "Details" was two expanders for one card
-// (#1866). Open stays open across a repaint, by the card's id. The Fix is
-// never cut.
+// have a way to be read whole that is not hidden in Details (1563): a
+// "More" under it when it is cut, found after layout (a width decides what
+// is cut), and kept across a repaint by the card's id. The Fix is never cut.
 const cardsExpanded = new Set();
 function qMoreRefresh(root) {
   (root || document).querySelectorAll(".qcard").forEach((card) => {
     const id = card.dataset.caseId || "";
-    const box = card.querySelector(":scope > details.qdetails");
-    if (!box) return;
-    const summary = box.querySelector(":scope > summary");
-    if (id && cardsExpanded.has(id)) box.open = true;
-    if (!box.open) {
-      const cut = [...card.querySelectorAll(":scope > .card-body")]
-        .some((n) => n.scrollHeight > n.clientHeight + 1);
-      if (summary) {
-        summary.textContent = cut ? "More" : "Details";
-        summary.classList.toggle("qcontinued", cut);
-      }
-    }
-    if (box.dataset.kept) return;
-    box.dataset.kept = "1";
-    box.addEventListener("toggle", () => {
-      if (!id) return;
-      if (box.open) cardsExpanded.add(id); else cardsExpanded.delete(id);
+    card.querySelectorAll(":scope > .qmore").forEach((b) => b.remove());
+    const open = id && cardsExpanded.has(id);
+    card.classList.toggle("qexpanded", !!open);
+    const cut = [...card.querySelectorAll(":scope > .card-body")]
+      .some((n) => n.scrollHeight > n.clientHeight + 1);
+    if (!cut && !open) return;
+    const btn = el("button", "btn-tertiary qmore", open ? "Less" : "More");
+    btn.type = "button";
+    btn.setAttribute("aria-expanded", open ? "true" : "false");
+    btn.addEventListener("click", () => {
+      if (cardsExpanded.has(id)) cardsExpanded.delete(id); else cardsExpanded.add(id);
+      qMoreRefresh(card.parentNode);
     });
+    const anchor = card.querySelector(":scope > details");
+    if (anchor) card.insertBefore(btn, anchor); else card.appendChild(btn);
   });
 }
 
@@ -7552,16 +7509,9 @@ function bookQuestionWords(r, title, body) {
 
 function makeCase(row) {
   const said = bookQuestionWords(row, row.claim, row.detail);
-  // A fix brAIn already applied is headed by what changed, not by the
-  // problem it ended, and its row is Done and Undo with Ask behind the ⋯:
-  // read as a problem with Respond beside Undo, it looked like one still
-  // open (#1821).
-  const applied = row.kind === "change" || row.finding_status === "fixed";
-  const title = applied && !/^fixed\b/i.test(said.title || "")
-    ? `Fixed: ${said.title}` : said.title;
   const card = qCard({
     id: row.id, chip: row.chip || (row.urgent ? "urgent" : "problem"),
-    meta: caseMeta(row), title, body: said.body, who: row.who,
+    meta: caseMeta(row), title: said.title, body: said.body, who: row.who,
     counted: !isBookRow(row),
   });
   card.dataset.situation = row.situation || "";
@@ -7627,7 +7577,7 @@ function makeCase(row) {
   const menu = caseOverflow(row, btns, folded);
   if (menu) { btns.push(menu); actions.appendChild(menu); }
   card.appendChild(actions);
-  if (!gap && !applied) addRespond(card, row.id, row.thread, btns);
+  if (!gap) addRespond(card, row.id, row.thread, btns);
   return card;
 }
 
@@ -8795,10 +8745,9 @@ function waitingNote(n) {
 }
 
 // The first thing the queue says: how many of the cards are for the owner
-// now (problems and questions) and that the chores come after them. It
-// counts the cards below it and nothing else: a pending restart is said once,
-// by the status line above (`renderTodayStatus`), whose ⋯ goes to where Home
-// Assistant restarts (#1819: it was said there, here and on every ⚙ screen).
+// now (problems and questions) and that the chores come after them. A
+// pending restart is the one thing here that is not a card, so it is its own
+// row with a press that goes to where Home Assistant restarts.
 function todayLead(groups, chores = 0) {
   const box = el("div", "qlead");
   const counted = GROUP_ORDER.filter((g) => g !== "waiting")
@@ -8816,6 +8765,17 @@ function todayLead(groups, chores = 0) {
     text = needsSummary().words + ".";
   }
   box.appendChild(el("p", "qleadline" + (!counted ? " empty-line tight" : ""), text));
+  const integ = (state.status || {}).integration || {};
+  if (integ.restart_pending === true) {
+    const row = el("div", "qleadrow");
+    row.appendChild(el("span", "qleadtext",
+      "Home Assistant needs a restart to finish updating brAIn."));
+    const go = el("a", "btn small", "Open System settings");
+    go.href = "/config/system";
+    go.target = "_top";
+    row.appendChild(go);
+    box.appendChild(row);
+  }
   return box;
 }
 
@@ -8993,11 +8953,6 @@ function todayStatusItems() {
   const s = state.status || {};
   const items = [["", "Recheck", "Run the house checks now. Nothing changes in the "
     + "house; new problems land in the queue.", () => todayRecheck()]];
-  // The restart the line is saying, one press from where it is said.
-  if ((s.status || {}).state === "needs_restart") {
-    items.unshift(["", "Open System settings", "Where Home Assistant restarts.",
-      () => window.open("/config/system", "_top")]);
-  }
   if (s.brief && s.brief.text) {
     items.push(["", "Read this morning's brief", "What brAIn sent at "
       + fmtClock(s.brief.sent_at), () => {
@@ -9262,8 +9217,6 @@ function todoStory(item, row) {
   say("", item.detail);
   say("", todoMeta(item).join(" \u00b7 "));
   say("Try", item.fix || item.line);
-  // Reports about the same device, folded into this one chore (#1824).
-  (item.also || []).forEach((a) => say("Also", a && a.text));
   if (item.seen_again_text) say("Last reported as", item.seen_again_text);
 
   const talk = todoUi.talk[id];
@@ -10049,9 +10002,6 @@ const FACT_CHIPS = ["", "area", "entity", "house", "rule", "unwatched", "records
 // Every other row is listed as it was written (#1565).
 const FACT_CONFIRMED_LEAD = "Confirmed by the homeowner: ";
 function factShownText(f) {
-  // The server's display words where it has them (`facts_store.shown_text`,
-  // #1870): a few exact shapes of brAIn's own scaffolding said plainly.
-  if (f && f.shown) return String(f.shown);
   const text = String((f && f.text) || "");
   if (f && f.source === "homeowner" && text.startsWith(FACT_CONFIRMED_LEAD)) {
     const rest = text.slice(FACT_CONFIRMED_LEAD.length).trim();
@@ -10086,39 +10036,11 @@ function makeFactRow(f) {
   const nameOf = (s) => (s === String(f.subject || "house") ? factSubjectText(f)
     : (f.subject_names && f.subject_names[s]) || factSubjectLabel(s));
   const gone = new Set(Array.isArray(f.subject_gone) ? f.subject_gone : []);
-  // A chip whose words the fact already opens with ("Kitchen ceiling light:
-  // on a smart switch" over "Kitchen ceiling light") is a copy of its title,
-  // not a pointer (#1822): the fact's room is shown in its place, as a link
-  // to that room when the browser holds it, and nothing when there is none.
-  const shown = factShownText(f).toLocaleLowerCase().replace(/^the\s+/, "");
-  const repeats = (s) => {
-    const w = String(nameOf(s) || "").trim().toLocaleLowerCase().replace(/^the\s+/, "");
-    return w.length > 2 && shown.startsWith(w);
-  };
-  const roomId = (room) => {
-    const want = String(room || "").trim().toLocaleLowerCase();
-    const hit = ((factsView.facets && factsView.facets.subjects) || []).find((x) =>
-      x && x.kind === "area" && (x.name || factSubjectLabel(x.id)).toLocaleLowerCase() === want);
-    return hit ? hit.id : "";
-  };
-  const roomOf = {};
-  const swapped = every.map((s, i) => {
-    if (!repeats(s)) return s;
-    if (i !== 0 || !f.subject_room) return null;
-    const id = roomId(f.subject_room) || `room:${f.subject_room}`;
-    roomOf[id] = f.subject_room;
-    return every.includes(id) ? null : id;
-  }).filter(Boolean);
-  const left = swapped.filter((s) => !picked.has(s));
+  const left = every.filter((s) => !picked.has(s));
   if (left.length) {
     const line = el("div", "kfactsubs");
     left.slice(0, FACT_SUBJECTS_INLINE).forEach((s) => {
-      if (s.startsWith("room:")) {
-        // A room the browser has no subject for: said, not a link.
-        line.appendChild(el("span", "kfactsubj named", roomOf[s]));
-        return;
-      }
-      const text = roomOf[s] || nameOf(s);
+      const text = nameOf(s);
       const link = el("button", "kfactsubj" + (text !== s ? " named" : ""), text);
       link.type = "button";
       tip(link, `Show everything about ${text}`
@@ -13656,12 +13578,9 @@ function actSection(sec) {
     const cause = epCause(ep);
     const note = epNote(ep);
     // A safety problem is said in words on its row, apart from the routine
-    // ones, never by colour alone (#1566). A classed sensor's own words
-    // already say it ("reported low battery", "found water"), so the flag
-    // is for a row whose state alone does not (a siren "on"); both read
-    // "<device> — Safety problem — reported a problem" (#1822).
+    // ones, never by colour alone (#1566).
     row.innerHTML = `<span class="what"><b>${esc(ep.called || ep.name)}</b>`
-      + (ep.problem && !ep.said_first ? '<span class="actflag">Safety problem</span>' : "")
+      + (ep.problem ? '<span class="actflag">Safety problem</span>' : "")
       + `<span class="st">${esc(epStates(ep))}</span></span>`
       + `<span class="when">${esc(epWhen(ep, sec.reads))}</span>`
       + (cause ? `<span class="cause">${esc(cause)}</span>` : "")
@@ -19037,23 +18956,6 @@ async function loadDiagAccuracy() {
       + `answered ${SET_SCORE_MIN} of its cards.`);
     return;
   }
-  // What holding a rule back means is said once, above the rows it is
-  // about; each held row says only that it is held, and its presses sit on
-  // their own row at the touch floor (#1868: the same paragraph under every
-  // row, a "Technical detail" on each, and Ignore wedged into the text).
-  if (rows.some((r) => r.held_by_record)) {
-    host.appendChild(el("p", "hint diagheldnote", "A rule held back is one you keep "
-      + "marking wrong. brAIn shows its reports only when a measurement backs one or "
-      + "it gets worse, raises each thing it names only once, and leaves the rest in "
-      + "History under Set aside by brAIn. Agreeing with one of its reports, or Let "
-      + "it report, lifts the hold."));
-  }
-  const pressRow = (row) => {
-    const v = row.querySelector(":scope > .dv");
-    let bar = v.querySelector(":scope > .dpresses");
-    if (!bar) { bar = el("div", "dpresses"); v.appendChild(bar); }
-    return bar;
-  };
   rows.forEach((r) => {
     const name = scoreName(r);
     const doubtful = scoreVerdict(r) === "doubtful";
@@ -19061,30 +18963,33 @@ async function loadDiagAccuracy() {
     row.appendChild(el("div", "dk", name));
     const v = el("div", "dv" + (doubtful ? " dbad" : ""));
     v.appendChild(el("span", "scoreverdict", scoreVerdict(r)));
-    v.appendChild(document.createTextNode(" · " + scoreCount(r)
-      + (r.held_by_record ? " · held back" : "")));
-    if (r.held_back && !r.held_by_record) v.appendChild(el("span", "faultsay", r.held_back));
-    row.appendChild(v);
+    v.appendChild(document.createTextNode(" · " + scoreCount(r)));
     if (r.source && doubtful && r.mutable !== false) {
-      const stop = el("button", "btn small", "Ignore");
+      const stop = el("button", "btn tiny", "Ignore");
       stop.setAttribute("aria-label", `Ignore: stop raising ${name}`);
       stop.addEventListener("click", () => setMute(r.source, true, stop));
-      pressRow(row).appendChild(stop);
+      v.appendChild(document.createTextNode(" "));
+      v.appendChild(stop);
     }
+    if (r.held_back) v.appendChild(el("span", "faultsay", r.held_back));
     // The household's say over a rule held by its own record (1577): Let
     // it report lifts the hold; a lifted rule says so and can be held again.
     if (r.source && r.can_lift) {
-      const lift = el("button", "btn small", "Let it report");
+      const lift = el("button", "btn tiny", "Let it report");
       lift.setAttribute("aria-label", `Let it report: stop holding back ${name}`);
       lift.addEventListener("click", () => setHold(r.source, false, lift));
-      pressRow(row).appendChild(lift);
+      v.appendChild(document.createTextNode(" "));
+      v.appendChild(lift);
     } else if (r.source && r.lifted_words) {
       v.appendChild(el("span", "faultsay", r.lifted_words));
-      const back = el("button", "btn small", "Hold back again");
+      const back = el("button", "btn tiny", "Hold back again");
       back.setAttribute("aria-label", `Hold back again: ${name}`);
       back.addEventListener("click", () => setHold(r.source, true, back));
-      pressRow(row).appendChild(back);
+      v.appendChild(document.createTextNode(" "));
+      v.appendChild(back);
     }
+    v.insertAdjacentHTML("beforeend", techDetail(r.source));
+    row.appendChild(v);
     host.appendChild(row);
   });
   const counts = new Map((data.scorecard || []).map((r) => [r.source, r]));
@@ -19096,12 +19001,13 @@ async function loadDiagAccuracy() {
     const v = el("div", "dv");
     v.appendChild(el("span", "scoreverdict", "muted"));
     v.appendChild(document.createTextNode(
-      scored ? ` · ${scoreCount(scored)} · not raised any more` : " · not raised any more"));
-    row.appendChild(v);
-    const again = el("button", "btn small", "Restore");
+      scored ? ` · ${scoreCount(scored)} · not raised any more ` : " · not raised any more "));
+    const again = el("button", "btn tiny", "Restore");
     again.setAttribute("aria-label", `Restore: raise ${name} again`);
     again.addEventListener("click", () => setMute(m.source, false, again));
-    pressRow(row).appendChild(again);
+    v.appendChild(again);
+    v.insertAdjacentHTML("beforeend", techDetail(m.source));
+    row.appendChild(v);
     host.appendChild(row);
   });
 }
