@@ -1,5 +1,15 @@
 # Changelog
 
+## 0.2.14
+
+### Fixed
+
+- Weather no longer says rain is coming in about no time under a clear sky: rain in hours already past today was counted as ahead, which also rated spraying poor all day. Next rain shows a real time, or none in the next three days, and the banner's rain line goes when none is due (1798).
+- Today's Last pick adds up every pick from the latest day, so two tomato picks the same day read as their total with the number of picks (1797).
+- Harvest's off-season count uses the same rule as Crops, so the two agree (1799).
+- The Log a harvest card's fields match the card, a disabled button looks disabled, and the hint sits beside the button with the empty fields marked (1796).
+- The Stock card gives each name its own line with the amount beneath, and names wrap between words, never mid-word (1800).
+
 ## 0.2.13
 
 ### Changed
