@@ -2,6 +2,12 @@
 
 All notable changes to **brAIn**, newest first. This project adheres to [Semantic Versioning](https://semver.org).
 
+## 5.5.91
+
+### Fixed
+
+- A Morph tile for an appliance that is not answering says "Offline since <time>" and is drawn quiet with a dashed edge, never in the fault colour; offline is read from Home Assistant (a connectivity sensor on the device, or the integration's own offline state), and an appliance sensor gets the appliance icon instead of an empty-looking dot (1825).
+
 ## 5.5.90
 
 ### Fixed
