@@ -6416,9 +6416,7 @@ input[type="range"]:focus-visible { outline: 2px solid var(--accent); outline-of
 /* The step is never clamped: it is what a person agrees to, and at 390 it
    was cut behind More (#1739). Opening Details opens the card: the account
    clamped above is read whole there, so no field is only ever seen cut (#560). */
-.qcard.qexpanded > .card-body,
 .qcard:has(> details.qdetails[open]) > .card-body { -webkit-line-clamp: unset; display: block; }
-.qcard > .qmore { justify-self: start; min-height: 44px; }
 .qplan .findsteps { margin: 0; padding-left: var(--sp-5); font-size: var(--fs-body); line-height: var(--lh-body); }
 .qplan .findrisk, .qcard > .findrisk, .qcard .qundoline {
   margin: 0; font-size: var(--fs-body); line-height: var(--lh-body); color: var(--ink-2);
@@ -6426,6 +6424,12 @@ input[type="range"]:focus-visible { outline: 2px solid var(--accent); outline-of
 p.qplanline { margin: 0; font-size: var(--fs-body); line-height: var(--lh-body); color: var(--ink-2); }
 .qdetails[open] { display: grid; gap: var(--sp-2); }
 .qdetails > summary { min-height: 24px; display: flex; align-items: center; }
+/* The card's one expander is a thumb target on a phone-width screen too,
+   whatever the pointer (#1866). */
+@media (max-width: 639.98px) { .qdetails > summary { min-height: 44px; } }
+/* "More": the body above is cut and this is where it goes on, so it reads
+   as the way on, in the body's size, not as a quiet label. */
+.qdetails > summary.qcontinued { font-size: var(--fs-body); color: var(--accent-ink); }
 .qdline { margin: 0; font-size: var(--fs-body); line-height: var(--lh-body); color: var(--ink-2); }
 .qdlabel { font-size: var(--fs-meta); font-weight: 600; color: var(--ink-3); margin-right: var(--sp-2); }
 .qdid { font-size: var(--fs-meta); color: var(--ink-3); overflow-wrap: anywhere; }

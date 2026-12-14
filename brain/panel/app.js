@@ -7279,28 +7279,34 @@ function qFix(text) {
 }
 
 // A card's body ends in an ellipsis past a few lines, so the cause must
-// have a way to be read whole that is not hidden in Details (1563): a
-// "More" under it when it is cut, found after layout (a width decides what
-// is cut), and kept across a repaint by the card's id. The Fix is never cut.
+// have a way to be read whole (1563). It is the card's one expander: its
+// Details, whose summary reads "More" when the body above it is cut (found
+// after layout, since a width decides what is cut), and opening it releases
+// the clamp. A "More" beside a "Details" was two expanders for one card
+// (#1866). Open stays open across a repaint, by the card's id. The Fix is
+// never cut.
 const cardsExpanded = new Set();
 function qMoreRefresh(root) {
   (root || document).querySelectorAll(".qcard").forEach((card) => {
     const id = card.dataset.caseId || "";
-    card.querySelectorAll(":scope > .qmore").forEach((b) => b.remove());
-    const open = id && cardsExpanded.has(id);
-    card.classList.toggle("qexpanded", !!open);
-    const cut = [...card.querySelectorAll(":scope > .card-body")]
-      .some((n) => n.scrollHeight > n.clientHeight + 1);
-    if (!cut && !open) return;
-    const btn = el("button", "btn-tertiary qmore", open ? "Less" : "More");
-    btn.type = "button";
-    btn.setAttribute("aria-expanded", open ? "true" : "false");
-    btn.addEventListener("click", () => {
-      if (cardsExpanded.has(id)) cardsExpanded.delete(id); else cardsExpanded.add(id);
-      qMoreRefresh(card.parentNode);
+    const box = card.querySelector(":scope > details.qdetails");
+    if (!box) return;
+    const summary = box.querySelector(":scope > summary");
+    if (id && cardsExpanded.has(id)) box.open = true;
+    if (!box.open) {
+      const cut = [...card.querySelectorAll(":scope > .card-body")]
+        .some((n) => n.scrollHeight > n.clientHeight + 1);
+      if (summary) {
+        summary.textContent = cut ? "More" : "Details";
+        summary.classList.toggle("qcontinued", cut);
+      }
+    }
+    if (box.dataset.kept) return;
+    box.dataset.kept = "1";
+    box.addEventListener("toggle", () => {
+      if (!id) return;
+      if (box.open) cardsExpanded.add(id); else cardsExpanded.delete(id);
     });
-    const anchor = card.querySelector(":scope > details");
-    if (anchor) card.insertBefore(btn, anchor); else card.appendChild(btn);
   });
 }
 
