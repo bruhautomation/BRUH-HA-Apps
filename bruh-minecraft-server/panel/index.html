@@ -561,10 +561,11 @@
         </div>
         <div class="card wide">
           <h2>Quick chat</h2>
-          <form id="f-say" class="inline-form">
-            <input id="say-input" type="text" placeholder="Broadcast a message to everyone online" maxlength="256" />
-            <button class="btn btn-primary">Say</button>
+          <form id="f-say" class="inline-form keep-row">
+            <input id="say-input" type="text" placeholder="Message everyone" aria-label="Message everyone online" maxlength="256" />
+            <button class="btn btn-primary">Send</button>
           </form>
+          <p id="say-reply" class="say-reply muted" aria-live="polite"></p>
           <h3>Quick command</h3>
           <form id="f-cmd" class="inline-form">
             <input id="cmd-input" type="text" placeholder="/weather clear" />
@@ -685,7 +686,7 @@
     <section id="tab-players" class="tab-panel">
       <div class="sec">
         <h2>Players</h2>
-        <p class="muted">Everyone who has joined or is on the whitelist. Pick what to do from the menu beside a name.</p>
+        <p class="muted">Everyone who has joined or is on the whitelist. Kick and Ban are under More on each row.</p>
         <p id="players-empty" class="muted" hidden>No one has joined yet. Add a name below to let someone in.</p>
         <ul class="player-list" id="players-list" hidden></ul>
         <p class="muted" id="players-bedrock" hidden>A name starting with “.” is a Bedrock player (iPad, phone, console) joining through Geyser.</p>
@@ -827,7 +828,7 @@
     <section id="tab-worlds" class="tab-panel">
       <div class="sec">
       <h2>Worlds</h2>
-      <p class="muted">One world runs at a time. <strong>Switch</strong> restarts the add-on to load another; the panel is back in about 30 seconds.</p>
+      <p class="muted">One world runs at a time. <strong>Switch to</strong> restarts the add-on to load another; the panel is back in about 30 seconds.</p>
       <table class="table" id="worlds-table">
         <thead><tr><th>Name</th><th>Size</th><th>Settings</th><th>Active?</th><th>Actions</th></tr></thead>
         <tbody></tbody>
