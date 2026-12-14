@@ -2131,8 +2131,11 @@
   // song when it is under 80% of the song's length, one of its names is
   // one of the song's names (or one letter off, for names of six letters
   // or more), and the tempo agrees within 1.5% (or is heard at double or
-  // half, which a beat tracker does on a short cut). A cut that matches
-  // two songs matches neither, so two songs are never merged on a guess.
+  // half, which a beat tracker does on a short cut). Two tracks that both
+  // name an artist (a tag, or an "Artist - " file name) and name different
+  // ones are never paired: "Home" by one artist is not a cut of "Home" by
+  // another. A cut that matches two songs matches neither, so two songs
+  // are never merged on a guess.
   // Returns cut hash -> the full track.
   function findNamedCuts(tracks) {
     const norm = (text) => String(text || "").normalize("NFKC").toLowerCase()
@@ -2148,6 +2151,14 @@
         if (bare.startsWith(artist)) raw.push(bare.slice(artist.length));
       }
       return new Set(raw.map(norm).filter((k) => k.length >= 3));
+    };
+    // Who a track is by: its artist tag, or else the "Artist - " part of
+    // its file name. Empty when it says neither.
+    const artistOf = (t) => {
+      const m = t.summary || {};
+      if (m.artist) return norm(m.artist);
+      const dash = String(t.name || "").split(/\s+[-\u2013\u2014]\s+/);
+      return dash.length > 1 ? norm(dash[0]) : "";
     };
     const oneOff = (a, b) => {
       if (Math.abs(a.length - b.length) > 1 || Math.min(a.length, b.length) < 6) {
@@ -2170,7 +2181,7 @@
     const sameTempo = (x, y) => [1, 2, 0.5].some((k) =>
       Math.abs((x * k) / y - 1) < 0.015);
     const heard = tracks.filter((t) => t.summary && t.summary.duration &&
-      t.summary.bpm).map((t) => ({ t, names: namesOf(t) }));
+      t.summary.bpm).map((t) => ({ t, names: namesOf(t), by: artistOf(t) }));
     const result = new Map();
     for (const cut of heard) {
       const found = heard.filter((full) => {
@@ -2178,6 +2189,8 @@
         const f = full.t.summary;
         if (full === cut || c.duration >= f.duration * 0.8) return false;
         if (!sameTempo(c.bpm, f.bpm)) return false;
+        // Two artists are two songs, whatever the title.
+        if (cut.by && full.by && cut.by !== full.by) return false;
         for (const a of cut.names) {
           for (const b of full.names) if (a === b || oneOff(a, b)) return true;
         }
