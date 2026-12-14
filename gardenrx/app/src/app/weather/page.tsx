@@ -5,6 +5,8 @@ import {
   daySprayWindows,
   dayHoldCauses,
   rainAhead,
+  hoursUntilRain,
+  nextRainLabel,
   SHORT_SPRAY_WINDOW_HOURS,
 } from '@/lib/weather';
 import { anySprayDue } from '@/lib/spray-due';
@@ -57,14 +59,9 @@ export default async function WeatherPage() {
   const rating = getCurrentSprayRating(current, hourly);
   const opening = nextSprayOpening(hourly);
 
-  // hours until next rain
-  let nextRainHrs: number | null = null;
-  for (let i = 0; i < hourly.length; i++) {
-    if (hourly[i].precipitation > 0.01) {
-      nextRainHrs = i;
-      break;
-    }
-  }
+  // When the next rain is due, counted from now (hours already over are not ahead).
+  const nextRainHrs = hoursUntilRain(hourly);
+  const nextRain = nextRainLabel(hourly);
 
   // Per-day spray windows for the forecast strip: the same good-hour rule as the
   // banner's next opening, and only when Today would ask for a spray at all.
@@ -115,7 +112,7 @@ export default async function WeatherPage() {
             {goodNow
               ? `Conditions are ${rating.toLowerCase()} — ${Math.round(current.temp)}°, wind ${Math.round(current.windSpeed)} mph.`
               : nextRainHrs != null && nextRainHrs <= 6
-                ? `Rain expected in ~${nextRainHrs}h. Let coverage set first.`
+                ? `Rain is expected ${nextRainHrs === 0 ? 'within the hour' : `in about ${nextRainHrs} hour${nextRainHrs === 1 ? '' : 's'}`}. Let coverage set first.`
                 : dark
                   ? 'It is dark now. The 3-day window below shows the hours ahead.'
                   : `Current conditions are ${rating.toLowerCase()}. Check the 3-day window below.`}
@@ -155,7 +152,7 @@ export default async function WeatherPage() {
             <Metric
               icon={<CloudRain className="size-3.5" />}
               k="Next rain"
-              v={nextRainHrs == null ? 'none 72h' : nextRainHrs === 0 ? 'now' : `~${nextRainHrs}h`}
+              v={nextRain ?? 'none in the next 3 days'}
             />
             <Metric
               icon={<Thermometer className="size-3.5" />}

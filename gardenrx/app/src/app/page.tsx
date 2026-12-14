@@ -29,7 +29,7 @@ import {
   fetchCropUses,
   fetchSprayHistory,
   fetchQueuedSprays,
-  fetchLastHarvest,
+  fetchRecentHarvests,
   buildIngredientMap,
 } from '@/lib/queries';
 import { VerdictHero } from '@/components/today/verdict-hero';
@@ -46,6 +46,7 @@ import { QueuedSprayCard } from '@/components/queued-spray-card';
 import { RainSummaryLine } from '@/components/rain-tracker';
 import { dailyRainfall } from '@/lib/rainfall';
 import { offSeasonLines } from '@/lib/off-season';
+import { lastPickDay } from '@/lib/last-pick';
 import { lastSprayDay } from '@/lib/last-spray';
 import { localDate } from '@/lib/ha/summary';
 import { PageShell } from '@/components/ui/page-shell';
@@ -66,7 +67,7 @@ export default async function TodayPage() {
     cropUses,
     { sprayEvents, sprayEventProducts, sprayEventCrops },
     { queuedSprays, queuedSprayProducts, queuedSprayCrops },
-    lastHarvest,
+    recentHarvests,
     allCrops,
   ] = await Promise.all([
     fetchWeather().catch(() => null),
@@ -80,7 +81,7 @@ export default async function TodayPage() {
     fetchCropUses(),
     fetchSprayHistory(),
     fetchQueuedSprays(),
-    fetchLastHarvest().catch(() => null),
+    fetchRecentHarvests().catch(() => []),
     // Names for every crop a past spray touched, retired ones included,
     // as the Home Assistant summary names them.
     fetchCrops(),
@@ -393,14 +394,14 @@ export default async function TodayPage() {
           productName: (id) => products.find((x) => x.id === id)?.brand,
           cropName: (id) => allCrops.find((x) => x.id === id)?.name,
         }),
-        lastPick: lastHarvest
-          ? {
-              at: lastHarvest.harvested_at,
-              crop: crops.find((c) => c.id === lastHarvest.crop_id)?.name ?? 'A pick',
-              weight: lastHarvest.weight,
-              unit: lastHarvest.unit,
-            }
-          : null,
+        lastPick: lastPickDay(
+          recentHarvests,
+          (h) => {
+            const cropId = h.crop_id ?? varieties.find((v) => v.id === h.variety_id)?.crop_id;
+            return allCrops.find((c) => c.id === cropId)?.name;
+          },
+          LOCATION.timezone
+        ),
       });
   const showWatering = rainDaily.length > 0 && anyGrowing;
 
