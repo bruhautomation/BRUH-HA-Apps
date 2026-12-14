@@ -210,6 +210,16 @@ const css = (morph) => `
   .watch .say { font-size: 14px; font-weight: 600; }
   .watch .answer { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
   .watch .answer .muted { flex: 1 1 120px; }
+  /* A blind look: one line, a press opens the rest. */
+  .watch.quiet.why summary.line { min-height: 44px; align-items: center; cursor: pointer; list-style: none; }
+  .watch.why summary::-webkit-details-marker { display: none; }
+  .watch.why summary .text { flex: 1; }
+  .watch.quiet.why summary.line svg { margin-top: 0; }
+  .watch.why .chev { flex: none; width: 24px; text-align: center; font-size: 20px; line-height: 1; transition: transform .15s; }
+  .watch.why[open] .chev { transform: rotate(90deg); }
+  .watch.why p { margin: 0 0 4px 22px; overflow-wrap: break-word; }
+  /* Time left and the finish time each stay whole: a line breaks between them. */
+  .nw { white-space: nowrap; }
 `;
 
 // The shield with a mark while all is well, with "!" when something is wrong
@@ -228,6 +238,7 @@ class BruhBambuCard extends HTMLElement {
     this._cams = this._cams || {};
     this._armed = null;
     this._open = this._open || new Set();
+    this._why = this._why || new Set();
     this._key = '';
     if (!this.shadowRoot) this.attachShadow({ mode: 'open' });
   }
@@ -299,12 +310,18 @@ class BruhBambuCard extends HTMLElement {
     // A look that saw the print but could not tell (a bed seen edge-on) is
     // calm the same way, and says which look it was.
     const unsure = d.state === 'unsure';
-    const words = lightOff ? "Couldn't see the print — light is off"
-      : unsure ? `The look${a.last_look_layer ? ` at layer ${a.last_look_layer}` : ''} couldn't check the print; ${next}.`
-      : blind ? `The last look couldn't see the print${why ? `: ${why}` : ''}. ${a.blind_advice || `Nothing is needed; ${next}.`}`
-        : `${WATCH_WORDS[d.state] || d.state}${d.state === 'watching' && a.next_look_layer ? ` · next look at layer ${a.next_look_layer}` : ''}`;
     // The "!" shield for any look that could not see; its colour says how much it matters.
     const shield = tone || lightOff || blind || unsure ? SHIELD_ALERT : SHIELD_OK;
+    if (blind && !lightOff) {
+      // A glance card says it in one line; what the camera showed and what
+      // to do (the panel's words) open under it on a press.
+      const more = `${why ? `${why}. ` : ''}${a.blind_advice || `Nothing is needed; ${next}.`}`;
+      const key = p.attrs.bruh_bambu_printer;
+      return `<details class="watch quiet why" data-why="${esc(key)}"${this._why.has(key) ? ' open' : ''}><summary class="line">${shield}<span class="text"><b>Failure detection</b> <span>Last look saw nothing</span></span><span class="chev" aria-hidden="true">›</span></summary><p>${esc(more)}</p></details>`;
+    }
+    const words = lightOff ? "Couldn't see the print — light is off"
+      : unsure ? `The look${a.last_look_layer ? ` at layer ${a.last_look_layer}` : ''} couldn't check the print; ${next}.`
+        : `${WATCH_WORDS[d.state] || d.state}${d.state === 'watching' && a.next_look_layer ? ` · next look at layer ${a.next_look_layer}` : ''}`;
     return `<div class="watch quiet ${tone || (lightOff ? 'warn' : '')}"><div class="line" title="${esc(a.sentence || words)}">${shield}<span class="text"><b>Failure detection</b> <span>${esc(words)}</span></span></div></div>`;
   }
 
@@ -422,11 +439,14 @@ class BruhBambuCard extends HTMLElement {
           ${a.connection_error ? `<button data-act="reconnect" data-id="${id}">Reconnect</button>` : ''}
         </div>`) : '';
       const pct = a.progress != null && (live || p.state === 'finish') ? a.progress : null;
-      const left = a.remaining_min != null && live ? `${duration(a.remaining_min)} left · done ${finishAt(a.remaining_min)}` : '';
+      // The time left beside the percentage, the finish time on the layer
+      // line: both short, so neither wraps in the column Pause leaves.
+      const left = a.remaining_min != null && live ? `${duration(a.remaining_min)} left` : '';
+      const done = a.remaining_min != null && live ? finishAt(a.remaining_min) : '';
       const job = live || pct != null ? `<div class="job">
-          <span class="pct">${pct != null ? `${pct}%` : ''}${left ? `<small>${left}</small>` : ''}</span>
+          <span class="pct">${pct != null ? `${pct}%` : ''}${left ? `<small class="nw">${esc(left)}</small>` : ''}</span>
           ${a.file ? `<span class="title" title="${esc(a.file)}">${esc(printName(a.file, live ? 'This print' : 'Last print'))}</span>` : ''}
-          <span class="muted">${[a.layer != null && a.total_layers ? `layer ${a.layer}/${a.total_layers}` : '', live ? a.stage : ''].filter(Boolean).map(esc).join(' · ')}</span>
+          <span class="muted">${[a.layer != null && a.total_layers ? `layer ${a.layer}/${a.total_layers}` : '', done ? `done ${done}` : '', live ? a.stage : ''].filter(Boolean).map((t) => `<span class="nw">${esc(t)}</span>`).join(' · ')}</span>
           ${alertPause ? '' : pauseBtn}
         </div>
         <div class="bar"><i style="width:${Math.max(0, Math.min(100, a.progress || 0))}%"></i></div>`
@@ -455,6 +475,10 @@ class BruhBambuCard extends HTMLElement {
       const ratio = this._cams[box.dataset.cam] && this._cams[box.dataset.cam].ratio;
       if (ratio) box.style.aspectRatio = ratio;
     });
+    this.shadowRoot.querySelectorAll('[data-why]').forEach((d) => d.addEventListener('toggle', () => {
+      // Kept across redraws, so a new reading does not shut it.
+      if (d.open) this._why.add(d.dataset.why); else this._why.delete(d.dataset.why);
+    }));
     this.shadowRoot.querySelectorAll('[data-more]').forEach((b) => b.addEventListener('click', () => {
       const key = printers.find((p) => esc(p.attrs.bruh_bambu_printer) === b.dataset.more).attrs.bruh_bambu_printer;
       if (this._open.has(key)) this._open.delete(key); else this._open.add(key);
