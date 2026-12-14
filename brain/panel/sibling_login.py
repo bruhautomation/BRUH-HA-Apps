@@ -51,8 +51,19 @@ NOT_SIGNED_IN = (
     "Claude account, and sign in with your Claude account; BRUH Browser then uses "
     "that sign-in by itself.")
 EXPIRED = (
-    "brAIn's Claude sign-in has run out and could not be renewed just now. Open "
-    "brAIn: if it asks you to sign in again, do; otherwise try again in a few minutes.")
+    "brAIn's Claude sign-in has run out and could not be renewed just now. Ask brAIn "
+    "anything in its chat, which renews it, then try again; if brAIn asks you to "
+    "sign in again, do.")
+# Why the renewal did not happen, by the tracker's one word for it.
+EXPIRED_WHY = {
+    "rate_limited": (
+        "brAIn's Claude sign-in has run out, and Anthropic is limiting how often it "
+        "can be renewed right now. Ask brAIn anything in its chat, which renews it "
+        "another way, then try again."),
+    "rejected": (
+        "brAIn's Claude sign-in has ended and Anthropic will not renew it. In brAIn, "
+        "open Settings, Claude account, and press Sign in again."),
+}
 
 
 def caller_ok(header: str, token_file: str = "") -> bool:
@@ -100,7 +111,7 @@ def need_seconds(raw) -> float:
     return max(float(MIN_LEFT_S), min(need, float(MAX_NEED_S)))
 
 
-def lend(path: str, *, other_sign_in: bool = False,
+def lend(path: str, *, other_sign_in: bool = False, renewal: str = "",
          now: float | None = None) -> tuple[int, dict]:
     """(HTTP status, answer) for a caller already checked with `caller_ok`.
 
@@ -111,6 +122,7 @@ def lend(path: str, *, other_sign_in: bool = False,
         return 409, {"ok": False, "reason": "not_account" if other_sign_in else "not_signed_in",
                      "error": NOT_ACCOUNT if other_sign_in else NOT_SIGNED_IN}
     if left < MIN_LEFT_S:
-        return 503, {"ok": False, "reason": "expired", "error": EXPIRED}
+        return 503, {"ok": False, "reason": "expired", "renewal": renewal,
+                     "error": EXPIRED_WHY.get(renewal, EXPIRED)}
     oauth = {k: v for k, v in (_oauth(path) or {}).items() if k not in WITHHELD}
     return 200, {"ok": True, "claudeAiOauth": oauth, "seconds_left": int(left)}

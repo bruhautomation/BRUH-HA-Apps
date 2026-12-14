@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.3.2
+
+### Fixed
+
+- When brAIn is stopped or still starting, the errand and setup step 3 now say so in plain words instead of showing a connection error.
+
 ## 0.3.1
 
 ### Added

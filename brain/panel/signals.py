@@ -63,6 +63,7 @@ import datetime as dt
 import math
 
 import notify_router
+import numfmt
 from checks._util import target_offline_error
 
 # ---------------------------------------------------------------------------
@@ -691,13 +692,19 @@ def from_state_change(event: dict, ctx: RegistryContext, now: float,
     hot = tripped or protected or (person and odd)
 
     friendly = str(attrs.get("friendly_name") or entity)
-    text = f"{friendly} {was or 'unknown'} → {value}" if was \
-        else f"{friendly} → {value}"
+    # A number is handed over in the unit the sensor reports it in, and a
+    # temperature in the house's too (#1901): a bare "-4" from a °F freezer
+    # probe was read as °C and raised as a warm freezer.
+    unit = attrs.get("unit_of_measurement")
+    said = numfmt.reading(value, unit)
+    text = f"{friendly} {was or 'unknown'} → {said}" if was \
+        else f"{friendly} → {said}"
     text += cause_words(cause)
     kind = "presence" if person else "state"
     return make(
         kind, entity, now=now, source="eventbus", text=text,
-        evidence=[evidence_row(entity, value, now)],
+        evidence=[evidence_row(entity, numfmt.reading(value, unit, house=False),
+                               now)],
         hot=hot, safety=tripped, protected=protected,
         salience=score(
             kind,
@@ -934,8 +941,14 @@ def _measured(row: dict, kind: str, now: float,
     ev = []
     for key in ("value", "deviation", "source"):
         if row.get(key) is not None:
+            # The reading in its own unit, and a temperature in the
+            # house's too, beside a text that says it in the house's
+            # (#1901): a bare number beside it was a second, unitless,
+            # reading of the same thing.
+            value = (numfmt.reading(row[key], row.get("unit"))
+                     if key == "value" and row.get("unit") else row[key])
             ev.append(evidence_row(f"{entity}.{key}" if entity else key,
-                                   row.get(key), when))
+                                   value, when))
     return make(
         kind, entity or text[:MAX_SUBJECT], now=now,
         source=str(row.get("source") or kind),
