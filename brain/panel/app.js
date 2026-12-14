@@ -19001,6 +19001,23 @@ async function loadDiagAccuracy() {
       + `answered ${SET_SCORE_MIN} of its cards.`);
     return;
   }
+  // What holding a rule back means is said once, above the rows it is
+  // about; each held row says only that it is held, and its presses sit on
+  // their own row at the touch floor (#1868: the same paragraph under every
+  // row, a "Technical detail" on each, and Ignore wedged into the text).
+  if (rows.some((r) => r.held_by_record)) {
+    host.appendChild(el("p", "hint diagheldnote", "A rule held back is one you keep "
+      + "marking wrong. brAIn shows its reports only when a measurement backs one or "
+      + "it gets worse, raises each thing it names only once, and leaves the rest in "
+      + "History under Set aside by brAIn. Agreeing with one of its reports, or Let "
+      + "it report, lifts the hold."));
+  }
+  const pressRow = (row) => {
+    const v = row.querySelector(":scope > .dv");
+    let bar = v.querySelector(":scope > .dpresses");
+    if (!bar) { bar = el("div", "dpresses"); v.appendChild(bar); }
+    return bar;
+  };
   rows.forEach((r) => {
     const name = scoreName(r);
     const doubtful = scoreVerdict(r) === "doubtful";
@@ -19008,33 +19025,30 @@ async function loadDiagAccuracy() {
     row.appendChild(el("div", "dk", name));
     const v = el("div", "dv" + (doubtful ? " dbad" : ""));
     v.appendChild(el("span", "scoreverdict", scoreVerdict(r)));
-    v.appendChild(document.createTextNode(" · " + scoreCount(r)));
+    v.appendChild(document.createTextNode(" · " + scoreCount(r)
+      + (r.held_by_record ? " · held back" : "")));
+    if (r.held_back && !r.held_by_record) v.appendChild(el("span", "faultsay", r.held_back));
+    row.appendChild(v);
     if (r.source && doubtful && r.mutable !== false) {
-      const stop = el("button", "btn tiny", "Ignore");
+      const stop = el("button", "btn small", "Ignore");
       stop.setAttribute("aria-label", `Ignore: stop raising ${name}`);
       stop.addEventListener("click", () => setMute(r.source, true, stop));
-      v.appendChild(document.createTextNode(" "));
-      v.appendChild(stop);
+      pressRow(row).appendChild(stop);
     }
-    if (r.held_back) v.appendChild(el("span", "faultsay", r.held_back));
     // The household's say over a rule held by its own record (1577): Let
     // it report lifts the hold; a lifted rule says so and can be held again.
     if (r.source && r.can_lift) {
-      const lift = el("button", "btn tiny", "Let it report");
+      const lift = el("button", "btn small", "Let it report");
       lift.setAttribute("aria-label", `Let it report: stop holding back ${name}`);
       lift.addEventListener("click", () => setHold(r.source, false, lift));
-      v.appendChild(document.createTextNode(" "));
-      v.appendChild(lift);
+      pressRow(row).appendChild(lift);
     } else if (r.source && r.lifted_words) {
       v.appendChild(el("span", "faultsay", r.lifted_words));
-      const back = el("button", "btn tiny", "Hold back again");
+      const back = el("button", "btn small", "Hold back again");
       back.setAttribute("aria-label", `Hold back again: ${name}`);
       back.addEventListener("click", () => setHold(r.source, true, back));
-      v.appendChild(document.createTextNode(" "));
-      v.appendChild(back);
+      pressRow(row).appendChild(back);
     }
-    v.insertAdjacentHTML("beforeend", techDetail(r.source));
-    row.appendChild(v);
     host.appendChild(row);
   });
   const counts = new Map((data.scorecard || []).map((r) => [r.source, r]));
@@ -19046,13 +19060,12 @@ async function loadDiagAccuracy() {
     const v = el("div", "dv");
     v.appendChild(el("span", "scoreverdict", "muted"));
     v.appendChild(document.createTextNode(
-      scored ? ` · ${scoreCount(scored)} · not raised any more ` : " · not raised any more "));
-    const again = el("button", "btn tiny", "Restore");
+      scored ? ` · ${scoreCount(scored)} · not raised any more` : " · not raised any more"));
+    row.appendChild(v);
+    const again = el("button", "btn small", "Restore");
     again.setAttribute("aria-label", `Restore: raise ${name} again`);
     again.addEventListener("click", () => setMute(m.source, false, again));
-    v.appendChild(again);
-    v.insertAdjacentHTML("beforeend", techDetail(m.source));
-    row.appendChild(v);
+    pressRow(row).appendChild(again);
     host.appendChild(row);
   });
 }

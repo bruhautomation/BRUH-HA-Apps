@@ -5757,11 +5757,16 @@ def _score_words(row: dict, muted: bool) -> dict:
             row["held_back"] = reason[:1].upper() + reason[1:] + "."
         elif stood:
             row["held_back"] = rule_record.held_words(row)
+            row["held_by_record"] = True
     elif not muted and rule_record.holds(row):
         # Every rule held back by its own record says so here, not only
         # brAIn's own reports (#1477): the same arithmetic `triage.gate`
         # reads.
         row["held_back"] = rule_record.held_words(row)
+        row["held_by_record"] = True
+    # `held_by_record`: the hold is `held_words`' one rule, the same for
+    # every rule it holds, so the panel says it once above the list rather
+    # than under each row (#1868); any other hold says its own reason.
     # The household's say over the hold (1577): Let it report on a held
     # rule, and the line that says a lifted one is reporting at their word.
     row["can_lift"] = bool(row.get("held_back")) and rule_record.quietable(
