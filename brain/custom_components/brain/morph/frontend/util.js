@@ -677,3 +677,32 @@ export function probeOffline(hass, eid, pts) {
   const bat = batteryOf(hass, eid);
   return 'Sensor offline · check the probe' + (bat ? ' · ' + bat : '');
 }
+
+// #1827, #1867: a line that does not fit is shortened by whole words, never
+// cut mid-word by the browser. Every element drawn with `data-fit` (the mark
+// to end a shortened line with: "" or "…"; "" also leaves out one word that
+// cannot fit) and `data-full` (its whole text)
+// is fitted to its own box after a render; a box that fits is left whole.
+export function fitWords(root) {
+  if (!root || !root.querySelectorAll) return;
+  root.querySelectorAll('[data-fit][data-full]').forEach((el) => {
+    const full = el.getAttribute('data-full'); const mark = el.getAttribute('data-fit') || '';
+    // A redraw that put the whole text back (morph-dom) is fitted again.
+    const keyOf = () => `${full}|${el.clientWidth}|${el.clientHeight}|${el.textContent}`;
+    if (el._fitKey === keyOf()) return;
+    if (el.textContent !== full) el.textContent = full;
+    const over = () => el.scrollWidth > el.clientWidth + 1 || el.scrollHeight > el.clientHeight + 1;
+    if (el.clientWidth && over()) {
+      const words = full.split(/\s+/).filter(Boolean);
+      for (let n = words.length - 1; n >= 1; n--) {
+        el.textContent = words.slice(0, n).join(' ').replace(/[\s,;:(\u2014\u2013-]+$/, '') + mark;
+        if (!over()) break;
+      }
+      // One word that still does not fit is left out rather than cut where
+      // the line has nothing to end on ("" marks a label whose colour says
+      // the same, as an overlay chart's legend does beside its chips).
+      if (!mark && over()) el.textContent = '';
+    }
+    el._fitKey = keyOf();
+  });
+}

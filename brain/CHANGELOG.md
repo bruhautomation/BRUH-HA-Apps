@@ -2,6 +2,14 @@
 
 All notable changes to **brAIn**, newest first. This project adheres to [Semantic Versioning](https://semver.org).
 
+## 5.5.90
+
+### Fixed
+
+- A room's scenes have a Scenes heading like the Lights below them, scene names drop the room's name instead of ending in "…", and a light's name and state read clearly over its brightness fill without a dark box behind them (1826).
+- On a phone, Morph's buttons, chips, the Edit control and Coming up's fold are at least 44px to tap, a window narrower than a tablet counting as touch, and Coming up's caption ends on a whole word (1828, 1867).
+- Names in Morph's room readings shorten by whole words instead of being cut, and the guidance brAIn follows for the house's own cards asks for two lines or fewer words rather than a trailing "…" (1827).
+
 ## 5.5.89
 
 ### Changed

@@ -583,8 +583,11 @@ Then use it in `dashboard.yaml` as `type: custom:morph-pets`. The contract:
   reservoir) above 100% is shown as 100% and "over full", never a bare
   "107%".
 - **No line a card writes ends in an ellipsis: a tab, a chip, a subtitle, a
-  header's status line, a row's status and an opened card's own sentences
-  fit whole or wrap, and the time or amount in one is never the part cut.**
+  header's status line, a row's status, a small tile's status summary and an
+  opened card's own sentences fit whole or wrap, and the time or amount in
+  one is never the part cut.** A small tile (an appliance, a thermostat) at
+  390px says its summary in two lines or in fewer words ("2 alerts", not
+  "2 alerts: filter due and the…").
   "Done 9:05 PM", "Running · 31 min left", never a sentence cut off ("last
   load ended 6:15 …", "last notice Nov 2…"). Check it at 390px, closed and
   opened. An appliance's status keeps its figure ("Cleaned 2h ago",
@@ -620,11 +623,11 @@ Then use it in `dashboard.yaml` as `type: custom:morph-pets`. The contract:
   statistic, its history, a sensor brAIn keeps), never a constant written
   into the card. With no baseline to name, say the figure without the
   judgement.
-- **Everything you can press is a 40px target and every button is 44px on
-  a phone: a tile's or row's Lock or Unlock button, a footer's buttons,
-  Tune, a person's tile, header icons and chips included, its word never
-  clipped or traded for a bare icon, no two targets overlap, and a chip that
-  cannot be pressed does not look like one.** A
+- **Everything you can press is a 40px target and 44px on a phone: a
+  tile's or row's Lock or Unlock button, a footer's buttons, Tune and
+  refresh, a person's tile, header icons and every chip included, its word
+  never clipped or traded for a bare icon, no two targets overlap, and a
+  chip that cannot be pressed does not look like one.** A
   tile's or row's action
   button (Lock, Unlock, Open, Start) is the press that matters most on the
   card: give the one class they all share `min-height: 40px`, padding and
@@ -634,7 +637,9 @@ Then use it in `dashboard.yaml` as `type: custom:morph-pets`. The contract:
   padding. On a phone (`@media (pointer: coarse), (max-width: 639.98px)`)
   a button is 44px tall: the Lock and Unlock buttons, the buttons along a
   card's foot (Ask brAIn, Tell brAIn, Refresh), a header's Tune, and a
-  person's tile or row that opens the person; a chip stays 40px. A scene chip, a mode button, a small text button, the icon
+  person's tile or row that opens the person, and every chip (a
+  temperature chip, a room chip, a name chip) is 44px too, or has a 44px
+  box drawn around a smaller pill. A scene chip, a mode button, a small text button, the icon
   buttons in a card's header (refresh, a settings or tune icon), a calendar's
   or a person's name chip, a temperature chip, a row that opens a person, a
   reading chip that does something when tapped (a `div` with a click handler
@@ -657,7 +662,7 @@ Then use it in `dashboard.yaml` as `type: custom:morph-pets`. The contract:
   twelve-column hour grid out of its card), so a grid of buttons that does not
   fit at 40px has fewer columns, wraps, or scrolls sideways inside its own box:
   never smaller buttons, never buttons pushed past the card's edge.
-  A header's icon or word button (refresh, Tune) reaches 40px by padding
+  A header's icon or word button (refresh, Tune) reaches 44px on a phone by padding
   its own box, never by drawing the icon bigger. A reading that only shows
   a value (a temperature in a row of figures) is plain text with no pill,
   border or fill, so nothing invites a tap it would not answer; give it a

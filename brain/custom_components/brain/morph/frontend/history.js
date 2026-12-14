@@ -612,7 +612,7 @@ function labelsHtml(o, at) {
   for (let i = 1; i < lab.length; i++) lab[i].y = Math.max(lab[i].y, lab[i - 1].y + LABEL_GAP);
   const over = lab.length ? lab[lab.length - 1].y - (CH - 9) : 0;
   if (over > 0) { lab[lab.length - 1].y -= over; for (let i = lab.length - 2; i >= 0; i--) lab[i].y = Math.min(lab[i].y, lab[i + 1].y - LABEL_GAP); }
-  return lab.map((x) => `<span class="ovlab" style="top:${(x.y - 9).toFixed(1)}px;cursor:default;opacity:${focus && focus !== x.l.id ? 0.45 : x.l.old && at == null ? 0.55 : 1}"><span class="sw" style="background:${x.l.color}"></span><span class="nm">${esc(x.l.short)}</span>${x.v == null ? `<b style="color:var(--quiet)">${x.l.dead && at == null ? 'offline' : '—'}</b>` : `<b style="color:${x.l.valColor || (!o.valueColor ? 'var(--text)' : o.valueColor(x.v))}">${esc(Number(x.v).toFixed(digits) + unit)}</b>`}</span>`).join('');
+  return lab.map((x) => `<span class="ovlab" style="top:${(x.y - 9).toFixed(1)}px;cursor:default;opacity:${focus && focus !== x.l.id ? 0.45 : x.l.old && at == null ? 0.55 : 1}"><span class="sw" style="background:${x.l.color}"></span><span class="nm" data-fit="" data-full="${esc(x.l.short)}">${esc(x.l.short)}</span>${x.v == null ? `<b style="color:var(--quiet)">${x.l.dead && at == null ? 'offline' : '—'}</b>` : `<b style="color:${x.l.valColor || (!o.valueColor ? 'var(--text)' : o.valueColor(x.v))}">${esc(Number(x.v).toFixed(digits) + unit)}</b>`}</span>`).join('');
 }
 
 // What the overlay says under a finger: the labels' values, a dot on every
