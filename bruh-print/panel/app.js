@@ -271,10 +271,11 @@ function renderBar() {
   renderOneChip();
 }
 
-/* One bay in words: which side, what is in it, and whether text prints
- * there. `Left`/`Right` rather than `L`/`R`, and "prints text" rather than an
- * arrow, because a letter and a glyph were read as a code (#1279). A
- * single-roll printer has no side to name. */
+/* One bay in words, for a wide bar's roll chip: which side, what is in it,
+ * and whether text prints there. `Left`/`Right` rather than `L`/`R`, and
+ * "prints text" rather than an arrow, because a letter and a glyph were
+ * read as a code (#1279); the tag is plain grey, not the accent, because in
+ * blue it read as a link (#1804). A single-roll printer has no side. */
 function bayWords(roll, twin) {
   const stock = stockById(roll.stock);
   const parts = [];
@@ -291,24 +292,43 @@ function bayWords(roll, twin) {
 
 /* The phone's status chip: one control, because all three were one control
  * drawn as three — every one of them presses through to the Printer tab.
- * What it carries is what you check standing at the printer: is it there,
- * and what is in each bay, one line per bay, named the way the bay chips
- * name it. The sizes are in the tooltip and on the Printer tab. */
+ * It is ONE line that says what it is (#1804): a line per bay took the bar
+ * to two rows at 390px, and a blue "prints text" inside it read as a link
+ * that did nothing of its own. So it names the roll typed text goes to and
+ * how many that roll has left, labelled in words; the other roll is said
+ * only when it is running low. Both rolls' names and sizes are on the
+ * Printer tab, where the chip goes, and in its tooltip. */
 function renderOneChip() {
   const dot = $('statusDot'), text = $('statusText'), chip = $('statusChip');
   if (!chip) return;
   const twin = !S.printer || S.printer.twin;
   const active = activeSide();
   const rolls = S.rolls.filter((roll) => !(roll.side === 'right' && !twin));
+  const counted = (roll) => roll.loaded && S.settings.track_remaining !== false
+    && roll.remaining > 0;
   text.textContent = '';
   if (S.printer) {
     dot.className = 'dot good';
-    for (const roll of rolls) {
+    const mine = rolls.find((roll) => roll.side === active) || rolls[0];
+    if (!mine) {
+      text.textContent = S.printer.name;
+    } else {
+      const stock = stockById(mine.stock);
       const line = el('span', 'bayline');
-      line.append(...bayWords(roll, twin));
+      /* A single-roll printer has no side to name, so it says what is in it. */
+      if (twin && rolls.length > 1) {
+        line.append(el('span', 'side', 'Text prints on'),
+                    el('span', 'rname', mine.side === 'left' ? 'Left roll' : 'Right roll'));
+      } else {
+        line.append(el('span', 'rname', stock ? stock.name : 'Nothing loaded'));
+      }
+      if (counted(mine))
+        line.append(el('span', mine.low ? 'rlow' : 'rcount', `${mine.remaining} left`));
+      const other = rolls.find((roll) => roll !== mine);
+      if (other && counted(other) && other.low)
+        line.append(el('span', 'rlow', `${other.side === 'left' ? 'Left' : 'Right'} roll low`));
       text.append(line);
     }
-    if (!rolls.length) text.textContent = S.printer.name;
   } else if (S.ambiguous) {
     dot.className = 'dot warn';
     text.textContent = `${S.printers.length} printers \u2014 pick one`;
@@ -323,7 +343,11 @@ function renderOneChip() {
   chip.setAttribute('data-tip',
     (S.printer ? S.printer.name : 'No printer found')
     + (loaded.length ? ` \u2014 ${loaded.join(', ')}` : '')
-    + (twin && S.printer ? `. Text prints on the ${active} roll` : '')
+    + (twin && S.printer ? `. Text prints on the ${active} roll`
+      + S.rolls.filter((roll) => roll.loaded && roll.remaining > 0
+          && S.settings.track_remaining !== false)
+        .map((roll) => `, the ${roll.side} has about ${roll.remaining} left`).join('')
+      : '')
     + '. Press for the Printer tab.');
 }
 
@@ -1935,6 +1959,11 @@ function countBlock(roll, stock) {
 /* What each printer last said when asked about paper and lid, for the
  * status line — kept for the page's life, never stored. */
 const statusAsked = new Map();
+/* Which of the Printer tab's folds are open, for the page's life: every
+ * change on the tab redraws it, and a fold that shut itself under the
+ * button just pressed would hide the answer. */
+const openFolds = new Set();
+const foldMemo = (key, open) => { if (open) openFolds.add(key); else openFolds.delete(key); };
 /* A roll's labels in plain words ("0.75\" × 2\" labels"), and, when the
  * roll is set wider than its labels, why: behind Details, because the
  * backing and the print size are for the person checking the figures. */
@@ -1969,8 +1998,12 @@ function renderPrinter() {
      * serial only when there is another printer to tell this one from.
      * Dots and resolution are connection facts (#1446), so they live in
      * Show connection info with the descriptors. */
-    card.append(el('div', 'sub', (printer.twin ? 'Two rolls' : 'One roll')
-      + (S.printers.length > 1 && printer.serial ? ` · ${printer.serial}` : '')));
+    const facts = (printer.twin ? 'Two rolls' : 'One roll')
+      + (S.printers.length > 1 && printer.serial ? ` · ${printer.serial}` : '');
+    const mine = S.printer?.key === printer.key;
+    /* The printer in use says its state and its rolls on ONE line (#1805);
+     * another printer's card says only what it is. */
+    if (!mine) card.append(el('div', 'sub', facts));
     if (!printer.recognised)
       card.append(el('div', 'sub',
         'Not a model BRUH Print knows by name, so it is being driven as a '
@@ -1980,7 +2013,6 @@ function renderPrinter() {
         'This generation checks an RFID tag on the roll and refuses stock '
         + 'that does not carry one. Nothing here can work around that.'));
     const foot = el('div', 'foot');
-    const mine = S.printer?.key === printer.key;
     /* The printer that is printing has a STATUS LINE, not a word in a row
      * of buttons (#1280): "Idle" beside two buttons read as a third one.
      * Each of its two buttons is named for what it returns and has one
@@ -2003,7 +2035,8 @@ function renderPrinter() {
       continue;
     }
     const line = el('p', 'pstatus' + (printsOpen ? ' busy' : ''));
-    line.append(el('b', 'pstate', printsOpen ? 'Printing now' : 'Idle'));
+    line.append(el('b', 'pstate', printsOpen ? 'Printing now' : 'Idle'),
+                document.createTextNode(` \u00b7 ${facts}`));
     card.append(line);
 
     const said = statusAsked.get(printer.key);
@@ -2057,7 +2090,16 @@ function renderPrinter() {
     /* Two questions, both about the PRINTER. Lining a roll up is about a
      * roll, and a roll lives in a bay — so it is a control on the bay below
      * rather than a third button here that has to ask which one you meant. */
-    card.append(statusRow, usbRow);
+    /* Both are questions somebody asks when something is wrong, so a
+     * healthy printer does not lead with them (#1805): they are one press
+     * away, and the fold stays open once the paper check has answered, so
+     * the answer is on screen. */
+    const ask = el('details', 'caldetail printask');
+    ask.open = !!said || openFolds.has('printer');
+    ask.addEventListener('toggle', () => foldMemo('printer', ask.open));
+    ask.append(el('summary', null, 'Paper check and connection info'),
+               statusRow, usbRow);
+    card.append(ask);
     cards.append(card);
   }
 
@@ -2076,8 +2118,11 @@ function renderPrinter() {
     for (const stock of S.stocks) {
       /* A size that needs explaining is said on the line under the picker,
        * once, rather than cut off inside it. */
-      const option = el('option', null, stock.size && stock.label !== stock.size
-        ? stock.name : stockOptionText(stock));
+      /* The name only, in both bays, with the size on the line under the
+       * picker (#1805): `name — size` was cut mid-size at 390px on one bay
+       * and whole on the other. Two rolls of one name keep the size. */
+      const twins = S.stocks.filter((other) => other.name === stock.name).length > 1;
+      const option = el('option', null, twins ? stockOptionText(stock) : stock.name);
       option.value = stock.id;
       select.append(option);
     }
@@ -2093,13 +2138,12 @@ function renderPrinter() {
     bay.append(select);
 
     const stock = stockById(roll.stock);
-    /* A name that gives another size than the roll is set to: the line
-     * says what the labels are in plain words, and why the roll is set to
-     * another size is one press away rather than on the line. */
-    if (stock && stock.size && stock.label !== stock.size)
-      bay.append(sizeNote(stock));
+    /* The size, on the line under the name, the same in both bays; a name
+     * that gives another size than the roll is set to has why behind
+     * Details. */
+    if (stock) bay.append(sizeNote(stock));
     if (stock) bay.append(...countBlock(roll, stock));
-    bay.append(lineUpBlock(roll, stock));
+    bay.append(...lineUpBlock(roll, stock));
     bays.append(bay);
   }
 
@@ -2428,7 +2472,15 @@ function calibrationSentence(stock) {
  * button on the card would have to ask which one you meant, which is the
  * question the bay has already answered by being the bay. */
 function lineUpBlock(roll, stock) {
-  const wrap = el('div', 'calbay');
+  /* Lining up and the check label are for a roll that prints in the wrong
+   * place, so they are folded under one line that says whether this roll
+   * has been lined up (#1805). The Feed for a held label stays out: it is
+   * an everyday press on a roll that holds its last label. */
+  const fold = el('details', 'caldetail calbay');
+  const key = `cal-${roll.side}`;
+  fold.open = openFolds.has(key);
+  fold.addEventListener('toggle', () => foldMemo(key, fold.open));
+  const wrap = fold;
   /* Continuous paper has no die cuts, so it has no sense holes and no top of
    * form — there is nothing on it for a reading to be measured from, and the
    * calibration label's own ladder is drawn against a label length it does
@@ -2441,8 +2493,11 @@ function lineUpBlock(roll, stock) {
    * for the person who wants to check them. */
   const state = el('div', 'calstate');
   const done = rollable && !!stock && !!stock.calibrated;
+  fold.append(el('summary', null, done
+    ? 'Lined up \u2713 \u00b7 check label, line up again'
+    : 'Check label and lining up'));
   if (done) {
-    state.append(el('p', 'calverdict good', 'Lined up \u2713'));
+    /* The verdict is the fold's own line; it is not said twice. */
     const more = el('details', 'caldetail');
     more.append(el('summary', null, 'What it measured'),
                 el('p', null, calibrationSentence(stock)));
@@ -2489,8 +2544,9 @@ function lineUpBlock(roll, stock) {
    * way, so the button that gets it out only exists there — a Feed on every
    * bay is a control that does nothing on nearly all of them. */
   const cal = (stock && stock.calibration) || {};
+  const held = el('div', 'btnline heldline');
   if (cal.ending === 'hold')
-    wrap.append(el('p', 'est',
+    held.append(el('span', 'est',
       'The last label is held inside so the next print lines up; press to '
       + 'feed it out.'));
 
@@ -2523,12 +2579,12 @@ function lineUpBlock(roll, stock) {
       try { await post('/api/printer/feed', { side: roll.side }); toast('Fed to the tear bar.', 'good'); }
       catch (error) { fail(error); }
     };
-    actions.append(feed);
+    held.prepend(feed);
   }
   if (done) actions.append(go);
 
   wrap.append(actions);
-  return wrap;
+  return cal.ending === 'hold' ? [fold, held] : [fold];
 }
 
 /* Only where there is something to forget — it is drawn inside "What it
