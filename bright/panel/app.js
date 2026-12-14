@@ -7,17 +7,25 @@
   // Tab switching. Delegated: the strip is static markup.
   // ------------------------------------------------------------------
   const tabs = document.getElementById("tabs");
+  const tabsMore = document.getElementById("tabsMore");
   tabs.addEventListener("click", (event) => {
-    const button = event.target.closest(".tab");
+    if (event.target.closest("#tabsMore")) {
+      tabsOpen(!tabs.classList.contains("open"));
+      return;
+    }
+    const button = event.target.closest(".tab[data-tab]");
     if (!button) return;
-    for (const tab of tabs.querySelectorAll(".tab")) {
+    for (const tab of tabs.querySelectorAll(".tab[data-tab]")) {
       tab.classList.toggle("active", tab === button);
     }
-    revealTab(button);
     const name = button.dataset.tab;
     for (const pane of document.querySelectorAll(".pane")) {
       pane.classList.toggle("active", pane.id === "pane-" + name);
     }
+    tabsOpen(false);
+    // The open tab is the page's address, so a reload stays on it and a
+    // link to #lab opens the Lab.
+    try { history.replaceState(null, "", "#" + name); } catch (e) { /* framed */ }
     // Manual sizes its pane to what is left below the top bar, so the
     // page must not be taller than that either: 40px of wrap padding and
     // a version footer under it is 40px the room can be dragged away by,
@@ -25,67 +33,21 @@
     document.body.classList.toggle("mn-open", name === "manual");
   });
 
-  // On a phone the tab strip is one row that scrolls sideways inside itself.
-  // When the tabs do not all fit, a ‹ and a › sit outside the strip (never
-  // over a tab); each is dimmed when nothing is past that edge. The open
-  // tab is brought fully into view when it is pressed, when the page opens
-  // and when the screen turns.
-  // The open tab is kept this far inside the strip: clear of the fade
-  // drawn over an edge that has more tabs past it.
-  const TAB_EDGE_PX = 24;
-  const tabsWrap = document.getElementById("tabsWrap");
-  const tabsBack = document.getElementById("tabsBack");
-  const tabsOn = document.getElementById("tabsOn");
-  function tabEdges() {
-    // Against the whole row, arrows included, so showing them cannot change
-    // the answer that showed them.
-    const fits = tabs.scrollWidth <= tabsWrap.clientWidth + 1;
-    tabsWrap.classList.toggle("scrolls", !fits);
-    const end = tabs.scrollWidth - tabs.clientWidth;
-    tabsBack.disabled = !(tabs.scrollLeft > 1);
-    tabsOn.disabled = !(end > 1 && tabs.scrollLeft < end - 1);
-    // A tab cut by the strip's edge read as a bar running off the screen;
-    // the edge with more tabs past it fades instead (style.css).
-    tabsWrap.classList.toggle("past-start", !fits && !tabsBack.disabled);
-    tabsWrap.classList.toggle("past-end", !fits && !tabsOn.disabled);
+  // On a phone the first tabs are always on the row and the rest sit behind
+  // More, which opens them as a row of their own under it (never a floating
+  // box). While one of those is the open tab, More carries its name, so
+  // the row always says where you are. Wider screens show every tab.
+  function tabsOpen(open) {
+    tabs.classList.toggle("open", open);
+    tabsMore.setAttribute("aria-expanded", String(open));
+    const active = tabs.querySelector(".tab.active");
+    const extra = active && active.classList.contains("tab-extra");
+    const more = tabs.querySelectorAll(".tab-extra").length;
+    tabsMore.textContent = (extra ? active.textContent : more + " more") +
+      (open ? " ▴" : " ▾");
+    tabsMore.classList.toggle("current", Boolean(extra));
   }
-  function revealTab(button) {
-    tabEdges();
-    if (tabs.scrollWidth > tabs.clientWidth) {
-      const left = button.offsetLeft - TAB_EDGE_PX;
-      const right = button.offsetLeft + button.offsetWidth + TAB_EDGE_PX;
-      if (left < tabs.scrollLeft) tabs.scrollLeft = Math.max(0, left);
-      else if (right > tabs.scrollLeft + tabs.clientWidth) {
-        tabs.scrollLeft = right - tabs.clientWidth;
-      }
-    }
-    tabEdges();
-  }
-  tabsBack.addEventListener("click", () => {
-    tabs.scrollBy({ left: -tabs.clientWidth * 0.7, behavior: "smooth" });
-  });
-  tabsOn.addEventListener("click", () => {
-    tabs.scrollBy({ left: tabs.clientWidth * 0.7, behavior: "smooth" });
-  });
-  tabs.addEventListener("scroll", tabEdges, { passive: true });
-  // Whenever the strip changes size, not only when the window does: a
-  // frame resized by its host, a scroll bar arriving with a taller tab, or
-  // the arrows themselves appearing all narrow the strip without a window
-  // resize, and the open tab measured before that can end up past the edge.
-  let tabsFrame = 0;
-  const reopenTab = () => {
-    cancelAnimationFrame(tabsFrame);
-    tabsFrame = requestAnimationFrame(() => {
-      const open = tabs.querySelector(".tab.active");
-      if (open) revealTab(open); else tabEdges();
-    });
-  };
-  window.addEventListener("resize", reopenTab);
-  if (window.ResizeObserver) new ResizeObserver(reopenTab).observe(tabs);
-  revealTab(tabs.querySelector(".tab.active") || tabs.querySelector(".tab"));
-  window.addEventListener("load", () => {
-    revealTab(tabs.querySelector(".tab.active") || tabs.querySelector(".tab"));
-  });
+  tabsOpen(false);
 
   const $ = (id) => document.getElementById(id);
 
@@ -894,10 +856,9 @@
   }
 
   // Every light, grouped by zone, with the lights nobody has placed yet
-  // first in each group and a search once the list is long. A row is the
-  // light's name and what is unusual about it (its role among them); the
-  // role picker and Remove live on the selection above the map (tap a row
-  // to get there), so sixty rows do not carry sixty controls.
+  // first in each group and a search once the list is long. Each row
+  // carries its zone picker; the role picker and Remove live on the
+  // selection above the map (tap a row to get there).
   const MAP_SEARCH_FROM = 9;
   function renderMapList() {
     const list = $("mapList");
@@ -914,11 +875,8 @@
         verdict.push((fixtures.length - zoned) + " with no zone");
       }
     }
-    // One role for the whole map is said once, here, and on no heading.
-    const roles = new Set(fixtures.map((f) => f.role));
-    const oneRole = fixtures.length > 1 && roles.size === 1 ? fixtures[0].role : null;
-    if (oneRole) verdict.push("role of every light: " + oneRole);
     $("mapListSummary").textContent = verdict.join(" · ");
+    renderRoleMarks();
     renderMapMissing();
     renderZoneSuggestion();
     search.hidden = fixtures.length < MAP_SEARCH_FROM;
@@ -944,38 +902,83 @@
     for (const key of order) {
       const members = groups.get(key).slice().sort((x, y) =>
         isPlaced(x) - isPlaced(y));
-      // A role is said once for the group when most of it shares one, and
-      // on a row only where that row differs: the same role picker on
-      // every row said nothing, forty times. The role is changed on the
-      // selection bar, a tap on the row away.
-      const tally = new Map();
-      for (const f of members) tally.set(f.role, (tally.get(f.role) || 0) + 1);
-      const [common, most] = Array.from(tally.entries())
-        .sort((x, y) => y[1] - x[1])[0] || ["", 0];
-      const shared = oneRole || (most * 2 > members.length ? common : null);
       const head = document.createElement("h4");
       head.className = "map-zone-head";
-      head.textContent = (key || "No zone") + " · " + members.length +
-        (shared && !oneRole ? (most === members.length ? " · role: " : " · mostly ") +
-          shared : "");
+      head.textContent = (key || "No zone") + " · " + members.length;
       list.appendChild(head);
+      // A row is the light's name, its role (with the mark it has on the
+      // map), and its zone as a picker on the row itself, so "these four
+      // are the kitchen" is four picks down the list. A tap anywhere else
+      // on the row picks the light out on the map above (the list's intro
+      // says so), where its role, its place and Remove are.
       for (const fixture of members) {
         const row = document.createElement("div");
-        row.className = "row slim" + (fixture.id === selectedFixture ? " selected" : "");
+        row.className = "row slim map-row" +
+          (fixture.id === selectedFixture ? " selected" : "");
         row.dataset.id = fixture.id;
+        row.title = "Show " + fixture.label + " on the map";
         row.innerHTML = '<div class="row-main"><strong></strong>' +
           '<span class="muted small"></span></div>';
         row.querySelector("strong").textContent = fixture.label;
-        // The zone is the heading above; the row says only what is unusual.
-        const odd = [];
-        if (fixture.role !== shared) odd.push("Role: " + fixture.role);
-        if (!isPlaced(fixture)) odd.push("Not placed yet");
-        if (fixture.reachable === false) odd.push("not answering");
-        const note = row.querySelector(".muted");
-        if (odd.length) note.textContent = odd.join(" · "); else note.remove();
+        const bits = [((ROLE_GLYPH[fixture.role] || "") + " " + fixture.role).trim()];
+        if (!isPlaced(fixture)) bits.push("not placed yet");
+        if (fixture.reachable === false) bits.push("not answering");
+        row.querySelector(".muted").textContent = bits.join(" · ");
+        row.appendChild(zoneSelect(fixture));
+        const go = document.createElement("span");
+        go.className = "map-row-go muted";
+        go.setAttribute("aria-hidden", "true");
+        go.textContent = "›";
+        row.appendChild(go);
         list.appendChild(row);
       }
     }
+  }
+
+  // A row's zone, set from the row: the zones the map has, no zone, or a
+  // new one, which is typed on the selection bar above the map (the first
+  // light of a zone has to be able to invent its name).
+  const NEW_ZONE = "\u0000new";
+  function zoneSelect(fixture) {
+    const pick = document.createElement("select");
+    pick.className = "map-row-zone";
+    pick.setAttribute("aria-label", "Zone for " + fixture.label);
+    const add = (value, text) => {
+      const option = document.createElement("option");
+      option.value = value;
+      option.textContent = text;
+      option.selected = value === (fixture.zone || "");
+      pick.appendChild(option);
+    };
+    add("", "No zone");
+    const zones = new Set(mapData.zones || []);
+    if (fixture.zone) zones.add(fixture.zone);
+    for (const zone of Array.from(zones).sort()) add(zone, "Zone: " + zone);
+    add(NEW_ZONE, "New zone…");
+    pick.addEventListener("change", () => {
+      if (pick.value === NEW_ZONE) {
+        openCluster = null;
+        selectedFixture = fixture.id;
+        renderMap();
+        $("mapSelection").scrollIntoView({ block: "start" });
+        const typed = $("mapSelection").querySelector(".zone-pick");
+        if (typed) typed.focus();
+        return;
+      }
+      fixture.zone = pick.value;
+      saveFixture(fixture);
+    });
+    return pick;
+  }
+
+  // The marks on the map, said in the "What are roles and zones?" help,
+  // from the same table the dots are drawn from.
+  function renderRoleMarks() {
+    const roles = (mapData.roles && mapData.roles.length) ? mapData.roles
+      : Object.keys(ROLE_GLYPH);
+    $("mapRoleMarks").textContent = "On the map, each light's mark is its " +
+      "role: " + roles.map((role) =>
+        ((ROLE_GLYPH[role] || "") + " " + role).trim()).join(", ") + ".";
   }
 
   $("mapSearch").addEventListener("input", renderMapList);
@@ -1354,7 +1357,7 @@
 
   // Load the map when its tab first opens.
   tabs.addEventListener("click", (event) => {
-    const button = event.target.closest(".tab");
+    const button = event.target.closest(".tab[data-tab]");
     if (button && button.dataset.tab === "map") loadMap();
     if (button && button.dataset.tab === "shows") loadShows();
   });
@@ -2107,10 +2110,93 @@
         }
       }
     }
+    // A cut of a song kept under the song's bare title ("animals" beside
+    // "Artist - Animals"), tagged or not.
+    for (const [clipHash, full] of findNamedCuts(tracks)) {
+      mark(tracks.find((t) => t.hash === clipHash), full);
+    }
     // Last, so the tag and name matches above keep the pairs they found: a
     // clip heard to be a stretch of one full song, whatever its name.
     for (const [clipHash, full] of findClipSources(tracks)) {
       mark(tracks.find((t) => t.hash === clipHash), full);
+    }
+    return result;
+  }
+
+  // A short cut of a song (a drop, kept in a folder of its own) named by
+  // the song's title alone, beside the full song named "Artist - Title" or
+  // tagged with that title. Every name a track goes by is tidied (any case,
+  // letters and digits only): its file name, its title tag, its file name
+  // less an "Artist - " prefix or less its artist tag. A cut matches a full
+  // song when it is under 80% of the song's length, one of its names is
+  // one of the song's names (or one letter off, for names of six letters
+  // or more), and the tempo agrees within 1.5% (or is heard at double or
+  // half, which a beat tracker does on a short cut). Two tracks that both
+  // name an artist (a tag, or an "Artist - " file name) and name different
+  // ones are never paired: "Home" by one artist is not a cut of "Home" by
+  // another. A cut that matches two songs matches neither, so two songs
+  // are never merged on a guess.
+  // Returns cut hash -> the full track.
+  function findNamedCuts(tracks) {
+    const norm = (text) => String(text || "").normalize("NFKC").toLowerCase()
+      .replace(/[^\p{L}\p{M}\p{N}]+/gu, "");
+    const namesOf = (t) => {
+      const m = t.summary || {};
+      const raw = [t.name, m.title];
+      const dash = String(t.name || "").split(/\s+[-\u2013\u2014]\s+/);
+      if (dash.length > 1) raw.push(dash.slice(1).join(" "));
+      if (m.artist) {
+        const artist = norm(m.artist);
+        const bare = norm(t.name);
+        if (bare.startsWith(artist)) raw.push(bare.slice(artist.length));
+      }
+      return new Set(raw.map(norm).filter((k) => k.length >= 3));
+    };
+    // Who a track is by: its artist tag, or else the "Artist - " part of
+    // its file name. Empty when it says neither.
+    const artistOf = (t) => {
+      const m = t.summary || {};
+      if (m.artist) return norm(m.artist);
+      const dash = String(t.name || "").split(/\s+[-\u2013\u2014]\s+/);
+      return dash.length > 1 ? norm(dash[0]) : "";
+    };
+    const oneOff = (a, b) => {
+      if (Math.abs(a.length - b.length) > 1 || Math.min(a.length, b.length) < 6) {
+        return false;
+      }
+      let i = 0;
+      let j = 0;
+      let edits = 0;
+      while (i < a.length && j < b.length) {
+        if (a[i] === b[j]) { i += 1; j += 1; continue; }
+        edits += 1;
+        if (edits > 1) return false;
+        if (a.length > b.length) i += 1;
+        else if (b.length > a.length) j += 1;
+        else if (a[i] === b[j + 1] && a[i + 1] === b[j]) { i += 2; j += 2; }
+        else { i += 1; j += 1; }
+      }
+      return edits + (a.length - i) + (b.length - j) <= 1;
+    };
+    const sameTempo = (x, y) => [1, 2, 0.5].some((k) =>
+      Math.abs((x * k) / y - 1) < 0.015);
+    const heard = tracks.filter((t) => t.summary && t.summary.duration &&
+      t.summary.bpm).map((t) => ({ t, names: namesOf(t), by: artistOf(t) }));
+    const result = new Map();
+    for (const cut of heard) {
+      const found = heard.filter((full) => {
+        const c = cut.t.summary;
+        const f = full.t.summary;
+        if (full === cut || c.duration >= f.duration * 0.8) return false;
+        if (!sameTempo(c.bpm, f.bpm)) return false;
+        // Two artists are two songs, whatever the title.
+        if (cut.by && full.by && cut.by !== full.by) return false;
+        for (const a of cut.names) {
+          for (const b of full.names) if (a === b || oneOff(a, b)) return true;
+        }
+        return false;
+      });
+      if (found.length === 1) result.set(cut.t.hash, found[0].t);
     }
     return result;
   }
@@ -2175,9 +2261,10 @@
   // listed apart from the full songs, on Library, Shows and Party alike:
   // in one alphabetical list a clip and its full song read as the same row
   // twice. Decided from what the analysis measured and where the file is,
-  // never from its name: a track is a clip when it is shorter than
-  // CLIP_MAX_S, or when it sits in a folder where most analyzed tracks
-  // are. A track with no measured length is a song.
+  // never from its name alone: a track is a clip when it is shorter than
+  // CLIP_MAX_S, when it sits in a folder where most analyzed tracks are,
+  // or when `findCopies` pairs it with a song it is a short cut of. A
+  // track with no measured length is a song.
   const CLIP_MAX_S = 90;
   function findClips(tracks) {
     const dirOf = (t) => String(t.file).replace(/\/[^/]*$/, "");
@@ -2195,7 +2282,16 @@
     }
     const clipDirs = new Set(Array.from(perDir.entries())
       .filter(([, n]) => n.all > 1 && n.short * 2 > n.all).map(([dir]) => dir));
-    return new Set(tracks.filter((t) => short(t) ||
+    // A track found to be a cut of a longer one in the library is a clip
+    // at any length: listed twice it is the same song twice.
+    const cutOf = (t) => {
+      const twin = copies.get(t.hash);
+      const d = (t.summary || {}).duration;
+      const full = twin && (twin.summary || {}).duration;
+      return Boolean(d && full && d < full * 0.8);
+    };
+    const copies = findCopies(tracks);
+    return new Set(tracks.filter((t) => short(t) || cutOf(t) ||
       ((t.summary || {}).duration && clipDirs.has(dirOf(t)))).map((t) => t.hash));
   }
 
@@ -2244,9 +2340,9 @@
     title.textContent = "Short clips · " + count;
     const note = document.createElement("p");
     note.className = "muted small";
-    note.textContent = "Under " + clock(CLIP_MAX_S) + ", or in a folder of " +
-      "them: usually a drop cut from a song" +
-      (hasSongs ? " that is also listed above in full." : ".");
+    note.textContent = "Under " + clock(CLIP_MAX_S) + ", in a folder of " +
+      "them, or a cut of a song" +
+      (hasSongs ? " listed above in full; not counted as songs." : ".");
     head.append(title, note);
     return head;
   }
@@ -3708,6 +3804,7 @@
       fxState.zones = body.zones || [];
       fxState.alignments = body.alignments || [];
       fxState.presets = body.presets || [];
+      fxEmptyState();
 
       const type = $("fxType");
       type.innerHTML = "";
@@ -3750,7 +3847,45 @@
       }
       renderFxQuick();
       renderFxFixtures();
+      fxEmptyState();
     } catch (error) { /* the builder keeps what it has */ }
+  }
+
+  // The preview card before there is a preview: what it needs, in words.
+  // With no light on the map there is nothing to light, so it says so and
+  // offers the Light Map; with lights, it says what Preview will show.
+  // The floor, the strip and the time slider appear with the first preview.
+  function fxEmptyState() {
+    const have = fxState.preview && fxState.preview.frames &&
+      fxState.preview.frames.length;
+    const lights = (fxState.fixtures || []).length;
+    $("fxEmpty").hidden = Boolean(have);
+    $("fxFloor").hidden = !have;
+    $("fxTimeline").hidden = !have;
+    $("fxScrubRow").hidden = !have;
+    $("btnFxPlay").disabled = !have;
+    $("btnFxPreview").disabled = !lights;
+    $("btnFxLive").disabled = !lights;
+    $("btnFxToMap").hidden = Boolean(lights);
+    $("fxEmptyText").textContent = lights
+      ? "Press Preview to see this effect on your " +
+        plural(lights, "light", "lights") + " here, before anything is sent " +
+        "to them."
+      : "No lights are on the Light Map yet, so there is nothing to " +
+        "preview. Place your lights on the map first.";
+  }
+  $("btnFxToMap").addEventListener("click", () => {
+    const tab = document.querySelector('.tab[data-tab="map"]');
+    if (tab) tab.click();
+  });
+
+  // The time slider's readout: where in the preview the frame shown is.
+  function fxScrubSay(index) {
+    const preview = fxState.preview;
+    if (!preview) return;
+    const fps = preview.fps || 15;
+    $("fxScrubAt").textContent = (index / fps).toFixed(1) + " s of " +
+      (preview.frames.length / fps).toFixed(1) + " s";
   }
 
   function fillOptions(select, values) {
@@ -3779,10 +3914,12 @@
       const body = await post("api/effects/preview", previewBody());
       fxState.preview = body.preview;
       fxState.frame = 0;
+      fxEmptyState();
       drawTimeline();
       drawFrame(0);
       $("fxScrub").max = String(Math.max(0, body.preview.frames.length - 1));
       $("fxScrub").value = "0";
+      fxScrubSay(0);
       const cost = $("fxCost");
       cost.textContent = body.cues + " cues · peak " +
         body.peak_per_device_hz + "/s at one bulb (budget " +
@@ -3901,6 +4038,7 @@
         drawFrame(fxState.frame);
         drawPlayhead(fxState.frame);
         $("fxScrub").value = String(fxState.frame);
+        fxScrubSay(fxState.frame);
       }
       fxState.raf = requestAnimationFrame(step);
     };
@@ -3913,6 +4051,7 @@
     if (!fxState.preview) return;
     playPreview(false);
     fxState.frame = Number($("fxScrub").value);
+    fxScrubSay(fxState.frame);
     drawFrame(fxState.frame);
     drawPlayhead(fxState.frame);
   });
@@ -5646,11 +5785,9 @@
   // which is why this is a sparse map rather than a value per song.
   let partyPins = {};
 
-  // What the show slot says for "whatever is live": short enough to fit the
-  // slot whole on a phone, and the same word on rows with no choice.
+  // What the show picker says for "whatever is live": short enough to sit
+  // on the song's own line on a phone.
   const PARTY_LATEST = "Latest";
-  // And for a song with one show, where "Latest" says there are others.
-  const PARTY_ONLY = "One show";
 
   // The set's songs and short clips (`findClips`, the Library's own rule),
   // in list order. With nothing ticked a party plays the songs and leaves
@@ -5687,12 +5824,6 @@
       partyCount = countSongs(lib.tracks || []);
       const clips = partyCount.clips;
       partySongs = partyCount.playable;
-      // The columns, named once over the rows.
-      const head = document.createElement("div");
-      head.className = "party-head muted small";
-      head.innerHTML = "<span></span><span>Song</span>" +
-        '<span class="party-head-show">Which show</span><span></span>';
-      box.appendChild(head);
       for (const track of songsThenClips(tracks, clips)) {
         if (clips.has(track.hash) && !box.querySelector(".list-group-head")) {
           box.appendChild(clipHeading(clips.size, clips.size < tracks.length));
@@ -5743,23 +5874,21 @@
           pinned.selected = true;
           pick.appendChild(pinned);
         }
-        // Every row has the same control in the same column. A song with
-        // one show (or none yet) gets it too, switched off and saying what
-        // it would play: plain words on some rows beside pickers on others
-        // read as two kinds of row, and as rows that were broken.
-        // On a phone a switched-off picker is left out and the row says
-        // the same thing in words under the title (`.party-show-note`),
-        // so a row with nothing to choose is still a row that says
-        // whether it has a show.
+        // One line per song. The picker is on the line only where there is
+        // a choice (more than one show, or a pinned one); a song with no
+        // show yet says so in the same place in small words, and a song
+        // with one show has nothing there, which is most of them.
         const shows = track.show ? Number(track.show.versions || 1) : 0;
         if (!(shows > 1 || partyPins[track.hash])) {
-          const words = shows ? PARTY_ONLY : "No show yet";
-          pick.disabled = true;
-          pick.firstChild.textContent = words;
           const said = document.createElement("span");
           said.className = "muted small party-show-note";
-          said.textContent = words;
-          main.appendChild(said);
+          said.textContent = shows ? "" : "No show yet";
+          row.appendChild(said);
+          const order = document.createElement("span");
+          order.className = "muted small party-order";
+          row.appendChild(order);
+          box.appendChild(row);
+          continue;
         }
         pick.setAttribute("aria-label", "Which show of " + displayName(track));
         row.appendChild(pick);
@@ -7152,12 +7281,9 @@
     else mnDisconnect();
   });
 
-  // The Lab is the tab the page opens on, so its choices load with it.
-  loadSyncChoices();
-
   // Load each tab's data when it first opens.
   tabs.addEventListener("click", (event) => {
-    const button = event.target.closest(".tab");
+    const button = event.target.closest(".tab[data-tab]");
     if (!button) return;
     // The Library tab used to open empty and wait to be told to scan, so
     // every visit began by pressing a button to be shown the music that
@@ -7193,4 +7319,14 @@
       mnDisconnect();
     }
   });
+
+  // Open the tab the address names (#lab, #map …), or the one the page
+  // is marked to open on, through the same click every tab gets, so its
+  // data loads exactly as if it had been pressed.
+  {
+    const named = decodeURIComponent(location.hash.replace(/^#/, ""));
+    const wanted = /^[a-z]+$/.test(named) &&
+      tabs.querySelector('.tab[data-tab="' + named + '"]');
+    (wanted || tabs.querySelector(".tab.active")).click();
+  }
 })();
