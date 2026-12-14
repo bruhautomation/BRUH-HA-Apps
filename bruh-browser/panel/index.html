@@ -2,7 +2,7 @@
 <html lang="en">
 <head>
 <meta charset="utf-8">
-<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <title>BRUH Browser</title>
 <link rel="icon" href="favicon.svg">
 <link rel="stylesheet" href="style.css">
@@ -12,21 +12,55 @@
   <div class="bar-in">
     <div class="brand"><strong>BRUH</strong> Browser</div>
     <span id="pill" class="pill">Loading…</span>
+    <span class="bar-gap"></span>
+    <button type="button" id="stopNow" class="danger" hidden>Stop</button>
     <button type="button" id="setupToggle" class="ghost" aria-expanded="false">Setup</button>
   </div>
 </header>
 
 <main>
-  <p class="lede">brAIn's hands on the web. brAIn sends the errands; you can watch
-    each one here and answer it when it asks you something. It never buys without your
-    approval.</p>
+  <section id="compose" class="card" aria-labelledby="composeTitle">
+    <div class="cardhead">
+      <h2 id="composeTitle">New errand</h2>
+      <span id="composeHint" class="count"></span>
+    </div>
+    <div class="compose-row">
+      <textarea id="composeText" rows="1" maxlength="4000" aria-labelledby="composeTitle"
+        placeholder="What should it do on the web?"></textarea>
+      <button type="button" id="composeStart">Start</button>
+    </div>
+    <div id="composeMore" class="compose-more" hidden>
+      <label class="check"><input type="checkbox" id="composeHistory">
+        <span>This reads my past orders (saves what I usually buy as a shopping profile)</span></label>
+      <p id="composeNote" class="muted"></p>
+      <div id="composeActions" class="actions" hidden>
+        <button type="button" id="composeReplace" class="ghost danger-ink">Stop the current errand and start this</button>
+      </div>
+    </div>
+  </section>
 
-  <section id="errand" class="card" aria-live="polite" aria-labelledby="errandTitle">
+  <section id="asking" class="card attention" hidden aria-labelledby="askingTitle">
+    <div class="cardhead">
+      <h2 id="askingTitle">Waiting for you</h2>
+      <span id="askingCount" class="count"></span>
+    </div>
+    <div id="askingBody" aria-live="polite"></div>
+  </section>
+
+  <section id="errand" class="card" aria-labelledby="errandTitle">
     <div class="cardhead">
       <h2 id="errandTitle">Errand</h2>
       <span id="errandState" class="badge" hidden></span>
     </div>
-    <div id="errandBody"></div>
+    <div id="errandBody" aria-live="polite"></div>
+  </section>
+
+  <section id="waiting" class="card" hidden aria-labelledby="waitingTitle">
+    <div class="cardhead">
+      <h2 id="waitingTitle">Up next</h2>
+      <span id="waitingCount" class="count"></span>
+    </div>
+    <ul id="waitingList" class="rows"></ul>
   </section>
 
   <section id="setup" class="card" hidden aria-labelledby="setupTitle">
@@ -38,16 +72,45 @@
     <p id="sandboxNote" class="muted" hidden></p>
   </section>
 
-  <section class="card screen" aria-labelledby="screenTitle">
-    <div class="cardhead">
-      <h2 id="screenTitle">Live browser</h2>
-      <a id="fullLink" class="button ghost" target="_blank" rel="noopener">Open full screen</a>
-    </div>
+  <details id="screenCard" class="card fold screen" open aria-labelledby="screenTitle">
+    <summary><h2 id="screenTitle">Live browser</h2><span id="screenCount" class="count"></span></summary>
     <p id="screenNote" class="muted" hidden></p>
     <iframe id="screen" title="The BRUH Browser Chrome" allow="clipboard-read; clipboard-write"></iframe>
-  </section>
+    <div class="actions">
+      <a id="fullLink" class="button ghost" target="_blank" rel="noopener">Open full screen</a>
+    </div>
+  </details>
 
   <div class="folds">
+    <details id="howCard" class="card fold" aria-labelledby="howTitle">
+      <summary><h2 id="howTitle">How this works</h2><span class="count">Start, stop, who asked</span></summary>
+      <div class="how">
+        <h3>Who can start an errand</h3>
+        <ul>
+          <li><strong>You, here.</strong> Type it in New errand at the top and press Start.</li>
+          <li><strong>brAIn.</strong> Ask in brAIn's chat or by voice (“add my usual order plus oat milk”). brAIn passes your words on and tells you how it went.</li>
+          <li><strong>Claude Code in brAIn's terminal</strong> has the same tools as the chat, so it can start, watch, answer and stop an errand too.</li>
+        </ul>
+        <p>Every errand says who asked for it, so you can always tell which of these it was.</p>
+        <h3>What happens then</h3>
+        <ul>
+          <li><strong>One errand runs at a time</strong>, because there is one Chrome. Up to three more wait under Up next.</li>
+          <li>A separate Claude runs inside this app for that one errand and works the Chrome you see under Live browser. It has the browser and nothing else: no files, no Home Assistant.</li>
+          <li><strong>What it did</strong> lists each step as it happens: the pages it opened, what it looked for, and what it said to itself.</li>
+          <li>When it cannot go on (a sign-in, a choice only you can make) it stops and asks, on this page and through brAIn.</li>
+          <li>When it finishes you get its report, and the cart if it built one. <strong>Follow up</strong> carries on in the same tab (“also add bananas”).</li>
+        </ul>
+        <h3>Stopping, and starting something else</h3>
+        <ul>
+          <li><strong>Stop</strong> in the top bar ends the current errand at any moment. Nothing already in a cart is removed.</li>
+          <li>To do something else, type it in New errand: it waits its turn, or press <strong>Stop the current errand and start this</strong> to swap straight away.</li>
+          <li>Cancel beside an errand under Up next takes it out of the line.</li>
+        </ul>
+        <h3>Buying</h3>
+        <p>An errand builds a cart and stops. Nothing is bought until you press Buy this under a finished cart, or approve it in brAIn's chat. Voice can never buy.</p>
+      </div>
+    </details>
+
     <details id="profilesCard" class="card fold" aria-labelledby="profilesTitle">
       <summary><h2 id="profilesTitle">Your shopping profile</h2><span id="profilesCount" class="count"></span></summary>
       <div id="profilesBody"></div>
@@ -60,7 +123,7 @@
 
     <details id="historyCard" class="card fold" aria-labelledby="historyTitle">
       <summary><h2 id="historyTitle">Recent errands</h2><span id="historyCount" class="count"></span></summary>
-      <ul id="history" class="history"></ul>
+      <ul id="history" class="rows history"></ul>
     </details>
   </div>
 </main>

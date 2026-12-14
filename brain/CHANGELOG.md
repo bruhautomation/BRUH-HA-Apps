@@ -2,6 +2,13 @@
 
 All notable changes to **brAIn**, newest first. This project adheres to [Semantic Versioning](https://semver.org).
 
+## 5.5.99
+
+### Added
+
+- BRUH Browser errands are easier to drive from the chat and the terminal (needs BRUH Browser 0.3.0). `browser_status` can wait up to 45 seconds for an errand to finish or ask something, instead of being asked over and over, and says what the errand did last and who started it. `browser_task` can carry on a finished errand in the same tab ("also add bananas") and can stop what is running to start a new errand; stopping one that way is refused by voice, like stopping.
+- BRUH Browser's page now says which face of brAIn asked for an errand: the chat, voice or the terminal.
+
 ## 5.5.98
 
 ### Added

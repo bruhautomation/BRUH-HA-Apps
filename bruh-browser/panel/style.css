@@ -72,7 +72,10 @@ p { margin: 0; }
 }
 .brand { white-space: nowrap; color: var(--muted); }
 .brand strong { color: var(--ink); }
-.bar .ghost { margin-left: auto; white-space: nowrap; }
+.bar-gap { flex: 1; }
+.bar button { white-space: nowrap; }
+/* Under the iOS notch and home bar the page keeps its own edges. */
+.bar-in { padding-left: max(var(--gutter), env(safe-area-inset-left)); padding-right: max(var(--gutter), env(safe-area-inset-right)); }
 main {
   max-width: var(--page); margin: 0 auto; padding: var(--sp-6) var(--gutter);
   display: grid; grid-template-columns: minmax(0, 1fr); gap: var(--section-gap);
@@ -86,7 +89,60 @@ main {
 }
 .cardhead { display: flex; align-items: center; gap: var(--sp-3); flex-wrap: wrap; }
 .cardhead h2 { margin-right: auto; }
-#errandBody, #profilesBody, #browsersBody { display: grid; gap: var(--sp-3); min-width: 0; }
+#errandBody, #profilesBody, #browsersBody, .detail { display: grid; gap: var(--sp-3); min-width: 0; }
+.cardhead .count, .logbox .count { color: var(--muted); font-size: var(--fs-meta); line-height: var(--lh-meta); }
+
+/* New errand: one line until it is typed in, then its options. */
+.compose-row { display: flex; gap: var(--sp-2); align-items: flex-end; }
+.compose-row textarea, .answer-row textarea {
+  flex: 1; min-width: 0; min-height: var(--btn-h); font: inherit; font-size: var(--fs-control); color: var(--ink);
+  background: var(--surface); border: 1px solid var(--line); border-radius: var(--control-radius); padding: var(--sp-2) var(--sp-3);
+  resize: none; line-height: var(--lh-body);
+}
+.compose-row textarea:focus-visible, .answer-row textarea:focus-visible, button:focus-visible, .button:focus-visible, .log:focus-visible {
+  outline: 2px solid var(--accent); outline-offset: 2px;
+}
+.compose-more { display: grid; gap: var(--sp-3); }
+.check { display: flex; gap: var(--sp-2); align-items: flex-start; cursor: pointer; }
+.check input { width: 20px; height: 20px; margin: 0; flex: none; accent-color: var(--accent); }
+
+/* A list of rows inside a card: what it is on the left, its button on the right. */
+.rows { list-style: none; margin: 0; padding: 0; display: grid; }
+.rows > li { padding: var(--sp-3) 0; border-bottom: 1px solid var(--line); display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: var(--sp-2) var(--sp-3); align-items: center; }
+.rows > li:last-child { border-bottom: 0; padding-bottom: 0; }
+.rows > li:first-child { padding-top: 0; }
+.rows .what { display: grid; min-width: 0; overflow-wrap: anywhere; }
+.rows .sub { color: var(--muted); font-size: var(--fs-meta); line-height: var(--lh-meta); }
+
+/* What it did: each step with its time; its own commentary in italics. */
+.logbox { border: 1px solid var(--line); border-radius: var(--control-radius); }
+.logbox > summary {
+  list-style: none; cursor: pointer; display: flex; align-items: center; gap: var(--sp-3);
+  min-height: var(--btn-h); padding: 0 var(--sp-3); font-weight: 600;
+}
+.logbox > summary::-webkit-details-marker { display: none; }
+.logbox > summary .count { margin-left: auto; font-weight: var(--fw-meta); }
+.logbox > summary::after { content: "›"; color: var(--muted); font-size: var(--fs-title); line-height: 1; transition: transform .15s; }
+.logbox[open] > summary::after { transform: rotate(90deg); }
+.logbox > summary:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; border-radius: var(--control-radius); }
+.log {
+  list-style: none; margin: 0; padding: var(--sp-2) var(--sp-3); max-height: 260px; overflow-y: auto;
+  border-top: 1px solid var(--line); display: grid; gap: var(--sp-1); overscroll-behavior: contain;
+}
+.log li { display: grid; grid-template-columns: 6em minmax(0, 1fr); gap: var(--sp-2); overflow-wrap: anywhere; }
+.log time { color: var(--muted); font-size: var(--fs-meta); line-height: var(--lh-body); font-variant-numeric: tabular-nums; }
+.log-says { color: var(--muted); font-style: italic; }
+.log-event { font-weight: 600; }
+
+.attention { border-color: var(--warn-ink); }
+.asked { display: grid; gap: var(--sp-3); min-width: 0; padding-top: var(--sp-3); border-top: 1px solid var(--line); }
+.asked:first-child { padding-top: 0; border-top: 0; }
+#askingBody { display: grid; gap: var(--sp-3); min-width: 0; }
+.followups { list-style: none; margin: 0; padding: 0; display: grid; gap: var(--sp-1); color: var(--muted); }
+.after { display: grid; gap: var(--sp-2); border-top: 1px solid var(--line); padding-top: var(--sp-3); }
+.how { display: grid; gap: var(--sp-2); }
+.how h3 { font-size: var(--fs-body); line-height: var(--lh-body); margin-top: var(--sp-2); }
+.how ul { margin: 0; padding-left: var(--sp-5); display: grid; gap: var(--sp-1); }
 /* Profile, Browsers and History are folds: shut they are one line saying
    what is in them; the heading and count on the left, an arrow on the right. */
 details.fold { display: block; }
@@ -112,6 +168,7 @@ button, .button {
 }
 button.ghost, .button.ghost { background: transparent; color: var(--ink); border-color: var(--line); }
 button.danger { background: #c62828; color: #fff; }
+.bar button.danger { min-width: 5em; }
 button:disabled { opacity: .55; cursor: default; }
 @media (hover: hover) { button.ghost:hover, .button.ghost:hover { background: var(--sunk); } }
 .actions { display: flex; flex-wrap: wrap; gap: var(--sp-2); }
@@ -167,11 +224,6 @@ button.option {
 @media (hover: hover) { button.option:hover { background: var(--sunk); } }
 .answer-label { font-weight: 600; }
 .answer-row { display: flex; gap: var(--sp-2); align-items: flex-end; }
-.answer-row textarea {
-  flex: 1; min-width: 0; min-height: var(--btn-h); font: inherit; font-size: var(--fs-control); color: var(--ink);
-  background: var(--surface); border: 1px solid var(--line); border-radius: var(--control-radius); padding: var(--sp-2) var(--sp-3);
-  resize: vertical;
-}
 button.danger-ink { color: var(--bad); }
 .buybox .buy { min-width: 9em; }
 .buybox .buy.armed { background: #c62828; color: #fff; }
@@ -211,35 +263,46 @@ button.danger-ink { color: var(--bad); }
   width: 100%; height: min(78vh, 900px); min-height: 420px; border: 1px solid var(--line);
   border-radius: var(--control-radius); background: #000; display: block;
 }
+details.screen[open] { display: grid; gap: var(--sp-3); }
+details.screen[open] > summary { margin-bottom: 0; }
 
-.history { list-style: none; margin: 0; padding: 0; display: grid; }
-.history li {
-  display: grid; grid-template-columns: 9em 1fr; gap: var(--sp-1) var(--sp-3); align-items: start;
-  padding: var(--sp-3) 0; border-bottom: 1px solid var(--line);
+/* Recent errands: a row is a button that opens the whole errand under it. */
+.history > li { grid-template-columns: minmax(0, 1fr); }
+.rowbtn {
+  background: transparent; color: var(--ink); border: 0; padding: 0; min-height: var(--btn-h);
+  display: grid; grid-template-columns: 9em minmax(0, 1fr) auto; gap: var(--sp-1) var(--sp-3);
+  align-items: center; justify-content: stretch; text-align: left; font-weight: var(--fw-body); width: 100%;
 }
-.history li:last-child { border-bottom: 0; }
-.history .badge { justify-self: start; }
-.history .what { overflow-wrap: anywhere; }
-.history .when { grid-column: 2; color: var(--muted); font-size: var(--fs-meta); line-height: var(--lh-meta); }
+.rowbtn::after { content: "›"; color: var(--muted); font-size: var(--fs-title); line-height: 1; transition: transform .15s; }
+.rowbtn[aria-expanded="true"]::after { transform: rotate(90deg); }
+.rowbtn .badge { justify-self: start; }
+.detail { background: var(--sunk); border-radius: var(--control-radius); padding: var(--sp-3); }
 
 .toast {
-  position: fixed; left: 50%; bottom: var(--sp-6); transform: translateX(-50%); z-index: 10;
+  position: fixed; left: 50%; bottom: calc(var(--sp-6) + env(safe-area-inset-bottom)); transform: translateX(-50%); z-index: 10;
   background: var(--ink); color: var(--surface); padding: var(--sp-3) var(--sp-4); border-radius: var(--control-radius);
   max-width: min(560px, calc(100vw - 2 * var(--gutter)));
+  /* It says something; it never takes a tap meant for the button under it. */
+  pointer-events: none;
 }
 
 @media (max-width: 639.98px) {
   .bar-in { gap: var(--sp-2); }
-  .bar .ghost { padding: 0 var(--sp-3); }
-  .screen iframe { height: 62vh; min-height: 360px; }
+  .bar button { padding: 0 var(--sp-3); }
+  .screen iframe { height: 56vh; min-height: 300px; }
   /* Every row of buttons shares its row, the same way. */
   .actions button, .actions .button { flex: 1 1 auto; }
-  .history li { grid-template-columns: 1fr; }
   .options button.option { flex: 1 1 100%; }
-  .answer-row { flex-direction: column; align-items: stretch; }
+  .answer-row, .compose-row { flex-direction: column; align-items: stretch; }
   .browsers li { grid-template-columns: 1fr; }
   .browsers .tags { justify-content: flex-start; }
-  .history .when { grid-column: 1; }
+  .rowbtn { grid-template-columns: minmax(0, 1fr) auto; }
+  .rowbtn .badge { grid-column: 1; }
+  .rowbtn .what { grid-column: 1; }
+  .rowbtn::after { grid-column: 2; grid-row: 1 / span 2; }
+  .log li { grid-template-columns: minmax(0, 1fr); gap: 0; }
+  .log { max-height: 40vh; }
+  details.fold > summary .count { white-space: normal; text-align: right; }
 }
 @media (pointer: coarse) {
   input, select, textarea { font-size: var(--fs-control); }

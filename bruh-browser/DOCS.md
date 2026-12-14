@@ -66,9 +66,28 @@ password: when a site asks for one, the errand stops and says so.
 
 ## How an errand runs
 
-brAIn starts an errand with the words you said. One runs at a time and up
-to three wait behind it. The page shows the errand above the live browser:
-what it is doing now, and when it finishes, its report and the cart.
+**Who starts one.** You, by typing it into **New errand** at the top of the
+page; brAIn, when you ask in its chat or by voice; or Claude Code in brAIn's
+terminal, which has the same tools as the chat. Every errand says who asked
+for it.
+
+**One runs at a time**, because there is one Chrome, and up to three wait
+under **Up next** (each with **Cancel**). A separate Claude runs inside this
+app for that one errand and works the Chrome you see under **Live browser**;
+it has the browser and nothing else. **What it did** lists every step as it
+happens, with its time: the pages it opened, what it looked for, what it said
+to itself. When it finishes, the page shows its report and the cart.
+
+**Stopping, and starting something else.** **Stop** in the top bar ends the
+current errand at any moment; nothing already in a cart is removed. To do
+something else, type it into New errand: it waits its turn, or press **Stop
+the current errand and start this** to swap straight away.
+
+**Following up.** Under a finished errand, **Follow up in the same tab**
+carries on where it was ("also add bananas") instead of starting over. A
+follow-up never buys, and it reports the whole cart again; the cart from
+before the follow-up can no longer be approved. **Run it again** starts the
+same errand afresh. **Recent errands** opens any earlier errand in full.
 
 **When it needs you**, it stops and says what it needs, with a way to answer:
 
@@ -190,7 +209,23 @@ and updates what changed.
   list of things you have bought before. Nothing is left out for what its
   name says, and nothing in a product name can read as permission to buy.
 
-## For brAIn
+## For brAIn and Claude Code
+
+brAIn's chat, its voice and Claude Code in brAIn's terminal all drive this
+app through the same five tools. A good run from the chat or terminal is:
+`browser_task` to start, then `browser_status` with `wait: 45` (it answers
+when the errand finishes or asks something, so there is no polling),
+`browser_answer` if it asked, and `browser_task` with `continue_task` to add
+to a finished errand. `browser_task` with `replace: true` stops what is
+running and starts the new errand.
+
+Underneath is a small HTTP API on port 8105, with the bearer token in
+`/config/.bruh_browser/api_token`: `POST /api/tasks` (`prompt`, and
+optionally `replace`, `history`, `browser`), `GET /api/tasks/current` and
+`GET /api/tasks/<id>` (add `?wait=<seconds>`, up to 50), `POST
+/api/tasks/<id>/answer`, `/follow_up` and `/stop`, and `GET /api/tasks` for
+the recent ones. The token never reaches Buy this, Don't buy or "I've done
+it"; those are pressed on this page.
 
 brAIn's tools are `browser_task` (start an errand, optionally in a named
 browser; it never buys), `browser_status` (how it went, the cart, the

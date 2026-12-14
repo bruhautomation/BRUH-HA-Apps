@@ -252,6 +252,86 @@ def run_hook(mode: str, payload, approved: bool, state: Path) -> dict | None:
     return json.loads(out)["hookSpecificOutput"] if out else None
 
 
+class TestAFollowUpOrAReplacementNeverOpensAWayToBuy(unittest.TestCase):
+    """A follow-up carries on a finished errand with new words, and `replace`
+    stops what is there for a new errand. Neither may leave an old cart
+    approvable, run with the guard down, or be reached through a purchase."""
+
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.tmp.cleanup)
+        self.clock = Clock()
+        self.seen = []
+        self.carts = [CART, None]
+
+        def run(task, progress, stop):
+            self.seen.append(dict(task))
+            return {"state": "done", "answer": "report", "session_id": "s1",
+                    "cart": self.carts.pop(0) if self.carts else None}
+
+        self.errs = tasks.Errands(Path(self.tmp.name) / "tasks.json", run,
+                                  lambda: {"tolerance_percent": 0}, now=self.clock)
+        task, why = self.errs.create("buy oat milk")
+        assert task, why
+        self.cart_id = task["id"]
+        self.errs.run_one()
+        self.approval = {"cart_task": self.cart_id, "total": 3.0}
+
+    def test_a_follow_up_drops_the_old_cart_and_runs_with_the_guard_up(self):
+        task, why = self.errs.follow_up(self.cart_id, "also add bananas", by="brain")
+        self.assertTrue(task, why)
+        refused, why = self.errs.create("", purchase=True, approval=self.approval)
+        self.assertIsNone(refused)
+        self.errs.run_one()
+        ran = self.seen[-1]
+        self.assertFalse(ran["purchase_approved"])
+        sys.path.insert(0, str(PANEL))
+        try:
+            import runner
+        finally:
+            sys.path.remove(str(PANEL))
+        said = runner.opening(ran)
+        self.assertIn("also add bananas", said)
+        self.assertIn("Purchase approved: no", said)
+        # The follow-up reported no cart: the cart from before it is gone.
+        self.assertIsNone(self.errs.tasks[self.cart_id]["cart"])
+        refused, why = self.errs.create("", purchase=True, approval=self.approval)
+        self.assertIsNone(refused)
+        self.assertIn("did not report a cart", why)
+
+    def test_a_purchase_a_bought_cart_and_a_declined_cart_take_no_follow_up(self):
+        bought, why = self.errs.create("", purchase=True, approval=self.approval)
+        self.assertTrue(bought, why)
+        self.errs.run_one()
+        for ident in (bought["id"], self.cart_id):
+            task, why = self.errs.follow_up(ident, "and pay with the other card")
+            self.assertIsNone(task)
+            self.assertTrue(why)
+        other, _ = self.errs.create("another cart")
+        self.carts = [CART]
+        self.errs.run_one()
+        self.errs.decline(other["id"])
+        task, why = self.errs.follow_up(other["id"], "buy it anyway")
+        self.assertIsNone(task)
+        self.assertIn("declined", why)
+        self.assertEqual(len([t for t in self.seen if t.get("purchase")]), 1)
+
+    def test_a_refused_purchase_with_replace_stops_nothing(self):
+        waiting, _ = self.errs.create("check my parcel")
+        refused, why = self.errs.create("", purchase=True, replace=True,
+                                        approval={"cart_task": self.cart_id, "total": 9.0})
+        self.assertIsNone(refused)
+        self.assertEqual(self.errs.tasks[waiting["id"]]["state"], "queued")
+
+    def test_replace_stops_what_waits_and_the_new_errand_is_next(self):
+        first, _ = self.errs.create("check my parcel")
+        second, why = self.errs.create("check the weather", replace=True)
+        self.assertTrue(second, why)
+        self.assertEqual(self.errs.tasks[first["id"]]["state"], "stopped")
+        self.errs.run_one()
+        self.assertEqual(self.seen[-1]["id"], second["id"])
+
+
 class TestTheHookStopsAnOrderForAnUnapprovedErrand(unittest.TestCase):
     P = "mcp__claude-in-chrome__"
 

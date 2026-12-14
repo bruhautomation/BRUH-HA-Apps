@@ -780,7 +780,14 @@ asked.
   cart, and only when they say to buy it call \`browser_purchase\` with that
   cart's id, total and items as given — they are asked to approve it. They
   can also press Buy this (or Don't buy) on BRUH Browser's page.
-  \`browser_stop\` stops one. Listed only when BRUH Browser is installed.
+  \`browser_stop\` stops one. **One errand runs at a time** and up to three
+  wait; \`browser_task\` with \`replace: true\` stops what is there and starts
+  the new one (only when the person says to drop the other). After starting
+  one in the chat or terminal, call \`browser_status\` with \`wait: 45\` rather
+  than asking over and over: it answers when the errand finishes or asks
+  something, and \`recent_steps\` says what it did. To add to a finished errand
+  ("also add bananas"), pass \`continue_task\` (its id) to \`browser_task\`: it
+  carries on in the same tab. Listed only when BRUH Browser is installed.
 
 ## Registry Management — BRUH Power Tools
 
