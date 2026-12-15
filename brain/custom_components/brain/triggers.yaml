@@ -1,0 +1,23 @@
+stale:
+  target:
+    entity: {}
+  fields:
+    for:
+      required: true
+      example: "01:00:00"
+      selector:
+        duration: {}
+    include_unavailable:
+      required: false
+      default: false
+      selector:
+        boolean: {}
+recovered:
+  target:
+    entity: {}
+  fields:
+    for:
+      required: false
+      example: "00:05:00"
+      selector:
+        duration: {}

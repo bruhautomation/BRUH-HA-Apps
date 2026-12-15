@@ -67,9 +67,42 @@ subscription — or your own API key.
 Most AI integrations can turn on a light. brAIn administers the installation.
 
 It reaches Home Assistant three ways at once — a **native MCP server** (115 tools) for
-reading and controlling, **91 registry-management services** for the parts of Home
+reading and controlling, **102 administration services** for the parts of Home
 Assistant that normally only exist behind the Settings UI, and a **real shell** in
 `/config` for everything that is still a YAML file.
+
+**Actions for your own automations.** All of these are plain `brain.*` actions you pick
+in the automation editor; none of them runs Claude or uses your allowance.
+
+- `brain.turn_on_for` and `brain.turn_off_for` put something on or off for a while and
+  put it back afterwards. Turning an automation off for an hour is a snooze. A hold
+  survives a restart; if somebody changes the thing by hand meanwhile, brAIn leaves it
+  alone; and something already on (or off) is left as it is, because putting it "back"
+  would change something nobody asked to change. `brain.list_holds` and
+  `brain.cancel_hold` see and end them. Locks, covers, valves and alarm panels are
+  refused on purpose.
+- `brain.step` moves a number up or down by an amount or by the entity's own step,
+  never past what it can do: brightness, colour temperature, a thermostat's target,
+  a cover's position, volume, a fan's speed, a number helper.
+- `brain.cycle` moves to the next or previous mode, preset, effect, source or option.
+- `brain.list_repairs` and `brain.ignore_repairs` read and bulk-ignore Settings ›
+  System › Repairs.
+- `brain.install_updates` installs every waiting update (a preview unless you turn
+  Preview off; Home Assistant itself only when asked, and last).
+- `brain.set_polling` turns an integration's polling off or on, and
+  `brain.zwave_reinterview_node` re-interviews a Z-Wave device.
+
+**Triggers and conditions.** On a Home Assistant recent enough to list integration
+triggers and conditions in the editor (tested on 2026.2), brAIn adds two triggers and
+three conditions:
+
+| | What it does |
+| --- | --- |
+| `brain.stale` (trigger) | Fires when an entity has not reported for a while, even if its value never changed — the sensor whose battery died at 21.4 °C. |
+| `brain.recovered` (trigger) | Fires when an entity comes back from unavailable, optionally only after it was gone a while. |
+| `brain.cooldown` (condition) | Passes, then not again until the period has gone by. |
+| `brain.chance` (condition) | Passes a given percentage of the time. |
+| `brain.is_available` (condition) | Passes when the entities (any or all) are reporting. |
 
 **Organisation.** Create, rename and delete **areas**, **floors** and **labels**; set
 their icons and aliases; move devices and entities between them; put areas on floors.
@@ -583,7 +616,9 @@ Assistant keeps, a week of statistics, the dashboards, and the Supervisor's
 own view of backups, add-ons and the disk — and file what they find as
 ordinary findings under a "check" label, with no Claude run at all.
 
-- **Automations** naming an entity that no longer exists, or calling a service
+- **Automations** naming an entity that no longer exists, or a device, area, floor
+  or label that does not (a deleted room leaves its steps acting on nothing, without
+  a word), or calling a service
   that is not registered (the old phone's `notify.mobile_app_*`, with the
   replacement named); whose last run failed; that trigger but never get past
   their condition; that keep being skipped on `mode: single`; that have never

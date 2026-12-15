@@ -256,6 +256,88 @@ def dead_ref(snap: dict, now: float) -> list[dict]:
 
 
 # ---------------------------------------------------------------------------
+# auto.dead_target — targets a device, area, floor or label that is gone
+# ---------------------------------------------------------------------------
+
+# Where a step names what it acts on besides entities: an action's
+# `target:`/`data:`, and a device trigger, condition or action's own
+# `device_id`. Deleting a device, area, floor or label leaves these behind,
+# and Home Assistant runs the step against nothing without a word.
+_TARGET_KINDS = (("device_id", "device"), ("area_id", "area"),
+                 ("floor_id", "floor"), ("label_id", "label"))
+_TARGET_WORDS = {"device": ("a device", "devices"), "area": ("an area", "areas"),
+                 "floor": ("a floor", "floors"), "label": ("a label", "labels")}
+
+
+def _registry_targets(config) -> dict[str, set[str]]:
+    found: dict[str, set[str]] = {kind: set() for _, kind in _TARGET_KINDS}
+    for node in walk(config):
+        if not isinstance(node, dict):
+            continue
+        for key, kind in _TARGET_KINDS:
+            for value in listify(node.get(key)):
+                # A template is decided at run time; "all"/"none" are words.
+                if (isinstance(value, str) and value and "{" not in value
+                        and value not in ("all", "none")):
+                    found[kind].add(value)
+    return found
+
+
+def _known_targets(house: House) -> dict[str, set[str] | None]:
+    """The ids that exist, by kind, or None for a list the snapshot could
+    not read (then nothing of that kind is called missing)."""
+    snap = house.snap
+    return {
+        "device": set(house.devices),
+        "area": set(house.areas),
+        "floor": ({f.get("floor_id") for f in snap.get("floors") or []
+                   if isinstance(f, dict)} if snap.get("floors_read") else None),
+        "label": ({lb.get("label_id") for lb in snap.get("labels") or []
+                   if isinstance(lb, dict)} if snap.get("labels_read") else None),
+    }
+
+
+def dead_target(snap: dict, now: float) -> list[dict]:
+    house = House(snap)
+    known = _known_targets(house)
+    out = []
+    for kind, items in (("Automation", _automations(house)),
+                        ("Script", _scripts(house))):
+        for item in items:
+            config = (_without_field_hints(item["config"]) if kind == "Script"
+                      else item["config"])
+            targets = _registry_targets(_enabled_only(config))
+            missing = {k: sorted(ids - known[k]) for k, ids in targets.items()
+                       if known.get(k) is not None and ids - known[k]}
+            if not missing:
+                continue
+            subject = item["entity_id"]
+            if not subject or not house.should_report(subject, "auto.dead_target"):
+                continue
+            kinds = [k for _, k in _TARGET_KINDS if k in missing]
+            words = [(_TARGET_WORDS[k][0] if len(missing[k]) == 1
+                      else f"{len(missing[k])} {_TARGET_WORDS[k][1]}") for k in kinds]
+            ids = [i for k in kinds for i in missing[k]]
+            what = (", ".join(words[:-1]) + " and " + words[-1]) if len(words) > 1 else words[0]
+            out.append({
+                "text": f"{_label(kind, item)} targets "
+                        + ("something" if len(ids) == 1 else "things")
+                        + " that no longer exist",
+                "detail": f"It names {what} that Home Assistant no longer has, "
+                          "so those steps act on nothing and say nothing.",
+                "fix": "Open it and pick the device, area, floor or label it should "
+                       "use now, or take those steps out.",
+                "severity": "serious",
+                "fixable": True,
+                "entity_id": subject,
+                "evidence": [{"entity": subject, "value": f"missing {k}: {i}", "when": ""}
+                             for k in kinds for i in missing[k]][:8],
+                "items": ids,
+            })
+    return out
+
+
+# ---------------------------------------------------------------------------
 # auto.dead_service — calls a service that is not registered
 # ---------------------------------------------------------------------------
 
@@ -3909,6 +3991,9 @@ CHECKS = [
     {"id": "auto.trigger_unavailable", "area": "automations",
      "title": "Automations whose trigger is not reporting",
      "needs": ("states", "registry", "automations"), "run": trigger_unavailable},
+    {"id": "auto.dead_target", "area": "automations",
+     "title": "Automations targeting missing devices, areas, floors or labels",
+     "needs": ("registry", "automations"), "run": dead_target},
     {"id": "auto.dead_service", "area": "automations", "title": "Automations calling missing services",
      "needs": ("services", "automations"), "run": dead_service},
     {"id": "auto.trace_error", "area": "automations", "title": "Automations whose last run failed",

@@ -299,6 +299,39 @@
     },
     "set_entity_category": {
       "service": "mdi:shape"
+    },
+    "zwave_reinterview_node": {
+      "service": "mdi:information-variant-circle-outline"
+    },
+    "list_repairs": {
+      "service": "mdi:wrench-clock-outline"
+    },
+    "ignore_repairs": {
+      "service": "mdi:wrench-cog-outline"
+    },
+    "turn_on_for": {
+      "service": "mdi:timer-play-outline"
+    },
+    "turn_off_for": {
+      "service": "mdi:timer-pause-outline"
+    },
+    "list_holds": {
+      "service": "mdi:timer-sand"
+    },
+    "cancel_hold": {
+      "service": "mdi:timer-cancel-outline"
+    },
+    "step": {
+      "service": "mdi:stairs-up"
+    },
+    "cycle": {
+      "service": "mdi:rotate-right"
+    },
+    "install_updates": {
+      "service": "mdi:package-up"
+    },
+    "set_polling": {
+      "service": "mdi:sync-off"
     }
   }
 }
