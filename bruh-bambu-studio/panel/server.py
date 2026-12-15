@@ -23,6 +23,7 @@ panel's error but its absence.
 from __future__ import annotations
 
 import asyncio
+import ftplib
 import json
 import logging
 import os
@@ -441,7 +442,7 @@ def _print_job(panel: Panel, job: dict, row: dict, client: PrinterClient,
                    seconds=info.get("seconds"), grams=info.get("grams"),
                    filament_use=info.get("filament_use"))
     except (OSError, ValueError, LookupError, RuntimeError, ConnectionError,
-            EOFError) as exc:
+            EOFError, ftplib.Error) as exc:
         job.update(state="failed", error=str(exc) or exc.__class__.__name__)
     finally:
         job["finished"] = time.time()
