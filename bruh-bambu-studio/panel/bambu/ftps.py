@@ -13,8 +13,15 @@ Two details are the difference between this working and hanging:
   which ftplib does by default — `ntransfercmd` passes the session through.
 * An upload must not `unwrap()` the data socket at the end. ftplib's own
   `storbinary` does, and the printer never answers the close_notify, so a
-  finished upload hangs until the timeout. `upload` closes the socket
-  instead and then reads the server's 226.
+  finished upload hangs until the timeout.
+* Nor may it simply close it. Over TLS 1.3 (an X1 Carbon negotiates it) the
+  server sends session tickets on the data channel after the handshake, and
+  nothing reads them; a socket closed with unread bytes waiting is reset,
+  not closed, and the reset throws away whatever of the file was still in
+  the send buffer. The printer then answers 426 "Failure reading network
+  stream", even for a 10 mm cube. `_finish_upload` half-closes instead
+  (the FIN follows the last byte of the file), reads and discards whatever
+  the server sends until it closes its side, and only then closes.
 
 The printer's certificate is self-signed per device, so it is not verified
 — the access code is what authenticates the session, the same arrangement
@@ -36,6 +43,10 @@ USER = "bblp"
 TIMEOUT = 30
 # How long the answer to a transfer cut on purpose is waited for.
 ANSWER_WAIT = 5
+# How long, after the last byte of an upload, the server is given to close
+# its side of the data channel. It is also how long a slow card has to
+# take in the tail of the file before the socket is closed anyway.
+FINISH_WAIT = 20
 CHUNK = 64 * 1024
 
 # A name on the printer's storage. Plain, flat and short: the printer's
@@ -112,6 +123,35 @@ def listing_time(date: str | None, now: float | None = None) -> float | None:
         return None
 
 
+def _finish_upload(conn, wait: float = FINISH_WAIT) -> None:
+    """End an upload's data channel without a reset (see the module's notes).
+
+    No unwrap(): the printer never answers a close_notify. A half-close
+    sends the FIN after the file's last byte, and the bytes the server sent
+    (TLS 1.3 session tickets) are read off so the close is not a reset.
+    After SSLSocket.shutdown the socket is plain TCP: what is read here is
+    TLS records, and they are thrown away.
+    """
+    try:
+        conn.shutdown(socket.SHUT_WR)
+    except OSError:
+        conn.close()  # already closed by the far end
+        return
+    deadline = time.monotonic() + wait
+    try:
+        while True:
+            left = deadline - time.monotonic()
+            if left <= 0:
+                break
+            conn.settimeout(left)
+            if not conn.recv(CHUNK):
+                break  # the server has closed its side: it has the whole file
+    except OSError:
+        pass  # a timeout or a reset after the FIN: what was sent was sent
+    finally:
+        conn.close()
+
+
 class Storage:
     """One session against one printer's storage."""
 
@@ -172,12 +212,7 @@ class Storage:
                     if progress:
                         progress(sent, total)
         finally:
-            # No unwrap(): the printer never answers a close_notify.
-            try:
-                conn.shutdown(socket.SHUT_RDWR)
-            except OSError:
-                pass  # already closed by the far end
-            conn.close()
+            _finish_upload(conn)
         self.ftp.voidresp()
         return sent
 

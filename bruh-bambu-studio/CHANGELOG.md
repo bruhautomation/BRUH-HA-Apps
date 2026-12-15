@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.5.11
+
+### Fixed
+
+- Sending a print to an X1 Carbon no longer fails at 100% with "426 Failure reading network stream". The printer uses TLS 1.3, and the panel closed the upload's connection while the printer's own messages were still unread on it. That close reset the connection and threw away the end of the file. The panel now finishes the upload, reads what the printer sent, and only then closes the connection (#949).
+
 ## 0.5.10
 
 ### Fixed
