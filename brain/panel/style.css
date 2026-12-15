@@ -6484,6 +6484,17 @@ p.qplanline { margin: 0; font-size: var(--fs-body); line-height: var(--lh-body);
 .qrespond[hidden] { display: none; }
 .qrespondopen.on { border-color: var(--accent); }
 .qthread { display: grid; gap: var(--sp-1); }
+/* Updates to check (#1944): a line per change, each with its try step and
+   its own answer. */
+.qchecks { margin: 0; padding: 0; list-style: none; display: grid; gap: var(--sp-3); }
+.qcheck { display: grid; gap: var(--sp-1); min-width: 0; }
+.qcheckchange { margin: 0; font-size: var(--fs-body); line-height: var(--lh-body);
+  font-weight: 600; color: var(--ink); }
+.qchecktry, .qcheckanswer { margin: 0; font-size: var(--fs-body); line-height: var(--lh-body);
+  color: var(--ink-2); }
+.qcheckacts { display: flex; flex-wrap: wrap; align-items: center; gap: var(--sp-2); min-width: 0; }
+.qcheckask { font-size: var(--fs-body); color: var(--ink-2); margin-inline-end: var(--sp-1); }
+.qcheckanswer { flex: 1 1 200px; min-width: 0; }
 .qturn { margin: 0; font-size: var(--fs-body); line-height: var(--lh-body); color: var(--ink-2); }
 .qturn.brain { color: var(--ink); }
 .qturnwho { font-size: var(--fs-meta); font-weight: 600; color: var(--ink-3); margin-right: var(--sp-2); }

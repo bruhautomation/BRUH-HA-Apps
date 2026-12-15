@@ -7605,6 +7605,7 @@ function makeCase(row) {
   });
   card.dataset.situation = row.situation || "";
   caseItemsNodes(row).forEach((n) => card.appendChild(n));
+  if ((row.checks || []).length) card.appendChild(verifyChecksNode(row));
 
   const plan = casePlanNode(row);
   const ran = row.finding_status === "fixed" || row.finding_status === "needs_you";
@@ -7675,6 +7676,80 @@ function makeCase(row) {
   return card;
 }
 
+// *Updates to check* (#1944): one line per change a recent update made
+// because the owner asked, each with the one thing to try and its own
+// answer. An answered line says who answered and what was found — the
+// owner, or brAIn's own check when they asked it to check (#1948) — with
+// Undo, which opens the line again.
+function verifyChecksNode(row) {
+  const list = el("ol", "qchecks");
+  const key = (row.origin || {}).key;
+  row.checks.forEach((c) => {
+    const li = el("li", "qcheck");
+    li.dataset.line = c.id;
+    li.appendChild(el("p", "qcheckchange", c.change));
+    if (c.try) {
+      li.appendChild(el("p", "qchecktry",
+        `Try this: ${c.try[0].toLowerCase()}${c.try.slice(1)}`));
+    }
+    const acts = el("div", "qcheckacts");
+    li.appendChild(acts);
+    if (!c.answer) {
+      acts.appendChild(el("span", "qcheckask", "Works now?"));
+      const yes = qButton("Yes", false);
+      const no = qButton("No", false);
+      acts.append(yes, no);
+      yes.addEventListener("click", () => checkLine(key, c.id, true, "", [yes, no]));
+      no.addEventListener("click", () => openNoteForm(li, acts,
+        (text, formBtns) => checkLine(key, c.id, false, text, [yes, no, ...formBtns]), {
+          hint: "What still happens? (optional)",
+          placeholder: "It still does what it did before.", send: "No" }));
+    } else {
+      const who = c.by === "brain" ? "brAIn checked" : "You said";
+      const what = c.answer === "held" ? "it works now." : "it still does not work.";
+      const line = el("p", "qcheckanswer", `${who}: ${what}`
+        + (c.note ? ` ${prettyText(c.note)}` : ""));
+      line.dataset.answer = c.answer;
+      acts.appendChild(line);
+      const undo = qButton("Undo", false);
+      acts.appendChild(undo);
+      undo.addEventListener("click", () => checkLineUndo(key, c.id, [undo]));
+    }
+    list.appendChild(li);
+  });
+  return list;
+}
+
+async function checkLine(key, line, fixed, note, btns) {
+  btns.forEach((b) => { b.disabled = true; });
+  try {
+    const data = await api(`api/finding/${key}/check`, {
+      method: "POST", body: JSON.stringify({ line, fixed, note }) });
+    absorbAnswer(data);
+    await refreshToday();
+    renderFindings();
+    toast(data.said || "Noted", data.undo);
+  } catch (e) {
+    toast(e.message || "that didn't work");
+    btns.forEach((b) => { b.disabled = false; });
+  }
+}
+
+async function checkLineUndo(key, line, btns) {
+  btns.forEach((b) => { b.disabled = true; });
+  try {
+    const data = await api(`api/finding/${key}/check/undo`, {
+      method: "POST", body: JSON.stringify({ line }) });
+    absorbAnswer(data);
+    await refreshToday();
+    renderFindings();
+    toast(data.said || "Taken back");
+  } catch (e) {
+    toast(e.message || "that didn't work");
+    btns.forEach((b) => { b.disabled = false; });
+  }
+}
+
 // ---- Respond: one line to brAIn under a card ---------------------------
 //
 // "These buttons don't cover what needs to happen here … maybe the button
@@ -7715,8 +7790,13 @@ function respondThread(thread) {
 
 function addRespond(card, id, thread, btns) {
   if (!id) return;
+  // What was said is read before the presses that answer it (#1990): a
+  // reply under the buttons was a reply read after deciding.
   const said = respondThread(thread);
-  if (said) card.appendChild(said);
+  if (said) {
+    if (btns && btns.actions && btns.actions.parentNode === card) card.insertBefore(said, btns.actions);
+    else card.appendChild(said);
+  }
   const form = el("form", "qrespond");
   form.dataset.caseId = id;
   const input = document.createElement("input");

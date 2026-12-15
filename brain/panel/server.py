@@ -23281,6 +23281,33 @@ async def h_finding_check_line(request: web.Request) -> web.Response:
     return web.json_response(payload)
 
 
+async def h_finding_check_undo(request: web.Request) -> web.Response:
+    """A line's Undo on *Updates to check*: its answer forgotten, whoever
+    gave it — the owner's press or brAIn's own check (#1948) — and the
+    line open again. A comment already posted stands, and the next answer
+    is posted beside it."""
+    finding = _finding_or_404(request)
+    if finding.get("source") != devloop.verify.SOURCE:
+        raise web.HTTPBadRequest(text="that card has no lines to answer")
+    body = await _json_body(request)
+    fp = str(body.get("line") or "")
+
+    def undo() -> bool:
+        state = devloop.verify.load()
+        if (fp not in devloop.verify.fps_for_finding(state, finding)
+                or (state.get(fp) or {}).get("answer") in ("", "moot", None)):
+            return False
+        devloop.upstream.forget_owner_answer(fp)
+        devloop.verify.forget_answer(state, fp)
+        devloop.verify.save(state)
+        return True
+
+    if not await asyncio.to_thread(undo):
+        raise web.HTTPConflict(text="That one has no answer to take back.")
+    return web.json_response({**await asyncio.to_thread(_cases_payload),
+                              "said": "Taken back — that change is open again"})
+
+
 async def _end_devloop_verify(finding: dict, spec: dict,
                               note: str) -> tuple[dict, str]:
     """A press on the whole item. Yes answers every line still open as
@@ -35167,6 +35194,7 @@ def make_app() -> web.Application:
     # {verb} catch-all for snooze's reason.
     app.router.add_post("/api/finding/{ts}/advice", h_finding_advice)
     app.router.add_post("/api/finding/{ts}/check", h_finding_check_line)
+    app.router.add_post("/api/finding/{ts}/check/undo", h_finding_check_undo)
     app.router.add_post("/api/finding/{ts}/stop_watching",
                         h_finding_stop_watching)
     app.router.add_post("/api/finding/{ts}/stop_raising",
