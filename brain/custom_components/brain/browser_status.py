@@ -7,9 +7,16 @@ the same token and route brAIn's `browser_status` tool uses) and turns the
 rows into one word and four facts. Read-only: nothing here starts, answers,
 approves or stops an errand.
 
-**Only a status, a time, a count, a yes/no, and the last errand's kind,
+**Only a status, a time, a count, a yes/no, and the last errand's title,
 store and outcome leave this module** (#1270: "done, 46 steps" said nothing
-of what the errand was). The title and the result sentence are built here
+of what the errand was). From BRUH Browser 0.4.4 a row carries its own
+`title` (what was asked, in the household's words) and `summary` (the item
+or finding and the total, or how it ended), each one line the add-on already
+cut and cleared of links, e-mail addresses and long numbers (its
+`tasks.tidy`); they are taken (#1953) after the same shape check here, and
+`ended`/`ended_reason` (a code and a sentence from its fixed table) say how
+an errand that did not finish ended (#1956). For an older add-on, whose rows
+lack them, the title and the result sentence are built here
 from the row's typed fields (`kind`, `purchase`, `history`, `state`,
 `setup_step`, the cart's item count, `order_placed`, `declined`,
 `profile_saved`), never copied from text: an errand's own words can hold an
@@ -26,8 +33,11 @@ copied into an attribute: they are the household's shopping, and a state
 attribute is readable by every dashboard and log.
 
 States: `needs_you` when any errand waits on a person, else `running`
-(running or queued), else the latest finished errand's `done` or `failed`
-(a stopped one is `idle`: the person ended it), else `idle`. `unknown`
+(running or queued), else the latest finished errand's `done`, `failed` or
+`stopped`, kept with its title and ending until the next errand starts
+(#1956: a stopped, timed-out or restart-dropped errand read as `idle`), else
+`idle`. A cart BRUH Browser found but cannot buy (`found_cart` /
+`not_buyable`, no `cart`) is findings only: never "ready for your approval". `unknown`
 with a `reason` when the add-on cannot be asked, never the last answer.
 """
 from __future__ import annotations
@@ -36,7 +46,7 @@ import re
 import unicodedata
 from datetime import datetime, timezone
 
-STATES = ("idle", "running", "needs_you", "done", "failed", "unknown")
+STATES = ("idle", "running", "needs_you", "done", "failed", "stopped", "unknown")
 BROWSER_SLUG = "bruh-browser"
 BROWSER_NAME = "BRUH Browser"
 BROWSER_PORT = 8105
@@ -51,6 +61,15 @@ NOT_IN_A_STORE = set("/@:\\<>{}[]|=?#*$,")
 # Four digits in a row: a phone number, a street number, an order or card
 # number. A store's name ("7-Eleven", "Store 24") never needs them.
 _LONG_NUMBER = re.compile(r"\d{4}")
+# The row's own words as BRUH Browser cut them; checked again here for the
+# shape of a link, an e-mail address or a long number (an order, a card).
+TITLE_CHARS = 60
+SUMMARY_CHARS = 200
+_NOT_WORDS = re.compile(r"@|://|www\.|\d{5}", re.IGNORECASE)
+# How an errand that did not finish ended (BRUH Browser's `ended` codes).
+ENDINGS = ("stopped", "stopped_waiting", "replaced", "ran_out", "timed_out",
+           "restarted", "setup", "no_start", "no_answer", "run_error",
+           "reported", "crash", "not_ready", "own_chrome", "failed")
 
 
 def is_browser_addon(row: dict) -> bool:
@@ -97,6 +116,25 @@ def store_name(row: dict) -> str | None:
     return None
 
 
+def _line(value, limit: int) -> str | None:
+    """One line of the row's own words, or None when it is not there or has
+    the shape of a link, an e-mail address or a long number."""
+    if not isinstance(value, str):
+        return None
+    text = unicodedata.normalize("NFKC", value)
+    text = " ".join("".join(ch for ch in text
+                            if not unicodedata.category(ch).startswith("C")).split())
+    if not text or len(text) > limit or _NOT_WORDS.search(text):
+        return None
+    return text
+
+
+def findings_only(row: dict) -> bool:
+    """A cart BRUH Browser found but cannot buy: nothing to approve."""
+    return not isinstance(row.get("cart"), dict) and bool(
+        row.get("not_buyable") or isinstance(row.get("found_cart"), dict))
+
+
 def _items(row: dict) -> int:
     cart = row.get("cart")
     items = cart.get("items") if isinstance(cart, dict) else None
@@ -104,7 +142,11 @@ def _items(row: dict) -> int:
 
 
 def title(row: dict) -> str:
-    """What kind of errand it was, from its typed fields alone."""
+    """The errand in the person's words (the row's `title`), else what kind
+    of errand it was, from its typed fields alone."""
+    own = _line(row.get("title"), TITLE_CHARS)
+    if own:
+        return own
     if row.get("kind") == "test":
         return "Setup test"
     if row.get("purchase"):
@@ -117,9 +159,20 @@ def title(row: dict) -> str:
 
 
 def result(row: dict) -> str:
-    """How it ended, in one sentence built from typed fields: never the
-    errand's report or error, which are prose read off shop pages."""
+    """How it ended, in one sentence: the row's own `summary`, else its
+    `ended_reason`, else one built from typed fields — never the errand's
+    report or error, which are prose read off shop pages."""
+    own = _line(row.get("summary"), SUMMARY_CHARS)
+    if own:
+        return own
     state = row.get("state")
+    if state in ("stopped", "failed") and _ending(row):
+        reason = _line(row.get("ended_reason"), SUMMARY_CHARS)
+        if reason:
+            return reason
+    if findings_only(row):
+        return ("It found a cart BRUH Browser cannot buy; buying it is up to you. "
+                "Nothing was bought.")
     if state == "stopped":
         return "It was stopped before it finished."
     if state == "failed":
@@ -145,18 +198,31 @@ def result(row: dict) -> str:
     return "It finished; the report is in BRUH Browser."
 
 
+def _ending(row: dict) -> str | None:
+    code = row.get("ended")
+    return code if code in ENDINGS else None
+
+
+def _when(row: dict) -> float:
+    for key in ("finished_at", "updated_at", "queued_at", "created_at"):
+        value = row.get(key)
+        if isinstance(value, (int, float)) and not isinstance(value, bool) and value > 0:
+            return float(value)
+    return 0.0
+
+
 def derive(rows) -> tuple[str, dict]:
     """`(state, attributes)` from the errand list. Never raises."""
     rows = [r for r in rows if isinstance(r, dict)] if isinstance(rows, list) else []
     active = [r for r in rows if r.get("state") in ("running", "queued")]
     waiting = [r for r in rows if r.get("state") == "needs_you"]
     done = [r for r in rows if r.get("state") in FINISHED]
-    last = max(done, key=lambda r: r.get("finished_at") or 0, default=None)
+    last = max(done, key=_when, default=None)
     if waiting:
         state = "needs_you"
     elif active:
         state = "running"
-    elif last and last.get("state") in ("done", "failed"):
+    elif last and last.get("state") in FINISHED:
         state = last["state"]
     else:
         state = "idle"
@@ -175,6 +241,11 @@ def derive(rows) -> tuple[str, dict]:
         "last_title": title(last) if last else None,
         "last_store": store_name(last) if last else None,
         "last_summary": result(last) if last else None,
+        # How it ended when it did not finish: a code and BRUH Browser's
+        # own fixed sentence for it (#1956).
+        "last_ended": _ending(last) if last else None,
+        # A cart it found but cannot buy is findings, never for approval.
+        "last_findings_only": findings_only(last) if last else None,
     }
     return state, attrs
 
@@ -184,7 +255,8 @@ def unknown(reason: str) -> tuple[str, dict]:
                        "errands_waiting_on_you": None, "errands_running": None,
                        "last_result": None, "last_finished_at": None,
                        "last_steps": None, "last_bought": None,
-                       "last_title": None, "last_store": None, "last_summary": None}
+                       "last_title": None, "last_store": None, "last_summary": None,
+                       "last_ended": None, "last_findings_only": None}
 
 
-__all__ = ["STATES", "base_url", "derive", "unknown"]
+__all__ = ["STATES", "base_url", "derive", "findings_only", "unknown"]

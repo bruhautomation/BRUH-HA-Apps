@@ -1594,6 +1594,40 @@ def _device_name(entity_id: str, names: dict) -> str:
     return textclip.clip(name, TODO_NAME_MAX)
 
 
+def _also_names(entity_id: str, names: dict) -> tuple[str, ...]:
+    """Every name the household has for an entity's thing: its own name and
+    its device's. Words that say any of them already name it, so no name is
+    put in front of them ("Button 1: The Remote has been offline", #1988)."""
+    eid = str(entity_id or "").strip()
+    if not eid:
+        return ()
+    row = names.get(eid) if isinstance(names, dict) else None
+    out = [" ".join(_display_name(eid, names).split())]
+    if isinstance(row, dict):
+        out.append(" ".join(str(row.get("device_name") or "").split()))
+    return tuple(n for n in dict.fromkeys(out) if n and n != eid)
+
+
+def todo_device(row: dict, names: dict | None = None) -> str:
+    """The one device a report is about, for To Do (`todo_store.add`'s
+    join, `upkeep`'s fold): its entity's device, else the device every one
+    of its ``items`` is on — a row filed on no one entity (the quiet-device
+    check, #1988) is about one device when its items all are. "" when it
+    names none, or more than one."""
+    names = _names_now() if names is None else names
+
+    def device(eid) -> str:
+        row_ = names.get(str(eid or "")) if isinstance(names, dict) else None
+        return str((row_ or {}).get("device") or "") if isinstance(row_, dict) else ""
+    if not isinstance(row, dict):
+        return ""
+    eid = str(row.get("entity_id") or "")
+    if eid:
+        return device(eid)
+    found = {device(i) for i in row.get("items") or [] if isinstance(i, str) and "." in i}
+    return found.pop() if len(found) == 1 and "" not in found else ""
+
+
 def _steps(text) -> list[str]:
     """A text's steps, in order and word for word: a list's items with
     their marks taken off, else its sentences. Nothing is reworded."""
@@ -1624,13 +1658,14 @@ def _names_it(words: str, name: str) -> bool:
     return bool(own & _words(words))
 
 
-def _headline(words: str, name: str) -> str:
+def _headline(words: str, name: str, known: tuple[str, ...] = ()) -> str:
     """The item's own first step, as written, with the device's name put in
-    front only when the words do not name it ("Hall sensor: Wake it up.")."""
+    front only when the words do not name it ("Hall sensor: Wake it up."),
+    by that name or any other the household has for it (``known``)."""
     first = next(iter(_steps(words)), "")
     if not first:
         return ""
-    if name and not _names_it(first, name):
+    if name and not any(_names_it(first, n) for n in (name, *known) if n):
         room = TODO_HEADLINE_MAX - len(name) - 2
         return clean_todo_text(f"{name}: {textclip.clip(first, room)}")
     return clean_todo_text(textclip.clip(first, TODO_HEADLINE_MAX))
@@ -1742,7 +1777,8 @@ def _dangles(step: str) -> bool:
 
 
 def _parts(words: str, fallbacks: list[str], fix: str, name: str,
-           line: str = "", label: str = "") -> tuple[str, str]:
+           line: str = "", label: str = "",
+           known: tuple[str, ...] = ()) -> tuple[str, str]:
     """`(headline, line)` from an item's or a finding's own words: the
     headline is them (`_headline`), the line the producer's when it wrote
     one, else the fix's first step the headline does not say (`_line`).
@@ -1756,7 +1792,7 @@ def _parts(words: str, fallbacks: list[str], fix: str, name: str,
         words = whole or words
         if not whole:
             name = textclip.clip(" ".join(str(label or "").split()), TODO_NAME_MAX)
-    head = _headline(words, name)
+    head = _headline(words, name, known)
     if line and _adds(line, head, name):
         return head, clean_todo_line(_clip_line(line))
     # The line would be the whole step because it only continues the
@@ -1764,7 +1800,7 @@ def _parts(words: str, fallbacks: list[str], fix: str, name: str,
     for step in _steps(fix):
         if _adds(step, head, name):
             if _continues(step, head, name):
-                return _headline(step, name), ""
+                return _headline(step, name, known), ""
             break
     return head, _line(fix, head, name)
 
@@ -1791,9 +1827,11 @@ def todo_parts(row: dict) -> tuple[str, str]:
     if own and not _worded_before(own, name, fix):
         return _parts(own, [claim, detail], fix, name,
                       _no_ids(str(row.get("todo_line") or ""), names),
-                      label=str(row.get("source_title") or ""))
+                      label=str(row.get("source_title") or ""),
+                      known=_also_names(row.get("entity_id"), names))
     return _parts(claim, [detail], fix, name,
-                  label=str(row.get("source_title") or ""))
+                  label=str(row.get("source_title") or ""),
+                  known=_also_names(row.get("entity_id"), names))
 
 
 def todo_item_parts(item: dict) -> tuple[str, str]:
@@ -1834,24 +1872,34 @@ def todo_item_parts(item: dict) -> tuple[str, str]:
     if claim and _worded_before(own, name, fix):
         own = claim
     return _parts(own, [claim, detail], fix, name,
-                  label=str(item.get("source_title") or ""))
+                  label=str(item.get("source_title") or ""),
+                  known=_also_names(item.get("entity_id"), names))
 
 
 def _renamed(text: str, entity_id, name: str, names: dict) -> str:
     """A stored headline whose name in front (`_headline`'s "<name>: …") is
     one this list no longer calls the device — the entity's own name, its
     id or its id in words, from before `_device_name` named the device —
-    with today's name in its place. Only that prefix, only when it is one
-    of those exact names; every other headline is returned as stored."""
+    with today's name in its place, or with no name at all when the words
+    after it already name the thing (#1988: "Button 1: The Remote has been
+    offline" stored before the device's name counted). Only that prefix,
+    only when it is one of those exact names; every other headline is
+    returned as stored."""
     eid = str(entity_id or "").strip()
     if not eid or not name:
         return text
     from checks._util import spoken_id  # noqa: PLC0415 — leaf, lazy
     old = {" ".join(_display_name(eid, names).split()), eid,
-           spoken_id(eid) if "." in eid else ""}
-    for was in sorted((w for w in old if w and w != name), key=len, reverse=True):
-        if text.startswith(was + ": ") and text[len(was) + 2:].strip():
-            return f"{name}: {text[len(was) + 2:]}"
+           spoken_id(eid) if "." in eid else "", name}
+    known = (name, *_also_names(eid, names))
+    for was in sorted((w for w in old if w), key=len, reverse=True):
+        rest = text[len(was) + 2:].strip() if text.startswith(was + ": ") else ""
+        if not rest:
+            continue
+        if any(_names_it(rest, n) for n in known if n):
+            return rest
+        if was != name:
+            return f"{name}: {rest}"
     return text
 
 

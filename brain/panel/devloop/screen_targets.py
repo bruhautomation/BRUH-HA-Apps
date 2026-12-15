@@ -19,7 +19,11 @@ allow exactly that network — so this container can open the panel the way
 the proxy does, at the add-on's own address and ingress
 port (the host's gateway for an add-on on the host network). GardenRX was
 built to live under its ingress path and its gateway passes a request that
-already carries it, so it is opened under that path.
+already carries it, so it is opened under that path. BRUH Browser trusts
+no network (every add-on shares it), so its page is read with the token it
+hands brAIn (`token_file`): `screens.py` adds it to the requests the page
+makes of its own address, and its panel lets that token read the page but
+never its live screen or its saved sign-ins, and change nothing.
 
 **Nothing photographed here can change anything.** A sibling's panel is
 somebody's printer, light show or Minecraft world, and the capture presses
@@ -54,6 +58,10 @@ import re
 from textclip import said
 
 from . import siblings
+
+# BRUH Browser's token for brAIn, which its panel lets read its page.
+BROWSER_TOKEN_FILE = os.environ.get("BRAIN_BROWSER_TOKEN_FILE",
+                                    "/config/.bruh_browser/api_token")
 
 # The host, seen from this container, for an add-on on the host network.
 HOST_GATEWAY = os.environ.get("BRAIN_HOST_GATEWAY", "172.30.32.1")
@@ -126,6 +134,21 @@ PANELS: dict[str, dict] = {
             ("looks", "Looks", ("click", '.tab[data-tab="looks"]')),
             ("create", "Create", ("click", '.tab[data-tab="create"]')),
             ("lights", "My lights", ("click", '.tab[data-tab="lights"]')),
+        ],
+    },
+    # One page with no tabs (bruh-browser/panel/index.html): the errands,
+    # and what Setup and How this works open. The live screen draws
+    # nothing here, because its socket is held back like every other.
+    "bruh-browser": {
+        "token_file": BROWSER_TOKEN_FILE,
+        # Its token reads the page from this release on; an older one
+        # answers 403, which is a reason, never a picture of an error.
+        "min_version": "0.4.4",
+        "refused": "BRUH Browser 0.4.4 or later lets brAIn photograph its page",
+        "screens": [
+            ("errands", "Errands", ("path", "/")),
+            ("setup", "Setup", ("click", "#setupToggle")),
+            ("how", "How this works", ("click", "#howCard > summary")),
         ],
     },
 }
@@ -292,6 +315,12 @@ def locate(get) -> dict:
         if not url:
             out["unreached"][name] = "the Supervisor did not say where its panel is"
             continue
+        if panel.get("min_version") and older(info.get("version"), panel["min_version"]):
+            out["unreached"][name] = str(panel.get("refused") or "it is too old")
+            continue
+        if panel.get("token_file") and not auth_header(panel["token_file"]):
+            out["unreached"][name] = "it has not written its token for brAIn yet"
+            continue
         out["targets"].append(target(key, name, url))
     return out
 
@@ -310,7 +339,31 @@ def target(key: str, product: str, url: str) -> dict:
             screens.append({"slug": f"{fkey}-{slug}", "label": f"{product} › {label}",
                             "url": url, "script": screen_script(how)})
     return {"key": key, "product": product, "url": url, "guard": True,
-            "reads": list(panel.get("reads") or []), "screens": screens}
+            "reads": list(panel.get("reads") or []), "screens": screens,
+            **({"token_file": panel["token_file"],
+                "refused": str(panel.get("refused") or "")}
+               if panel.get("token_file") else {})}
+
+
+def older(version, than: str) -> bool:
+    """Whether an add-on's version is under ``than``; a version that cannot
+    be read is not called older (the page's own answer then decides)."""
+    def parts(v):
+        nums = re.findall(r"\d+", str(v or ""))[:3]
+        return tuple(int(n) for n in nums) if nums else None
+    have, want = parts(version), parts(than)
+    return bool(have and want and have < want)
+
+
+def auth_header(path: str) -> str:
+    """``Bearer <token>`` from an add-on's token file, or "" when it cannot
+    be read or is too short to be one."""
+    try:
+        with open(path, encoding="utf-8") as f:
+            token = f.read(512).strip()
+    except (OSError, UnicodeDecodeError):
+        return ""
+    return f"Bearer {token}" if len(token) >= 32 and token.isprintable() and " " not in token else ""
 
 
 def harness_targets(panel_base: str, products: dict[str, str]) -> list[dict]:
@@ -487,7 +540,7 @@ def allowed_ws(msg) -> str:
     return f"brAIn's preview only reads ({kind or 'unknown'} is refused)"
 
 
-__all__ = ["CARD_FILES", "key_for", "HARNESS", "HA_PRODUCT", "PANELS", "READ_COMMANDS", "allowed_ws",
+__all__ = ["CARD_FILES", "auth_header", "key_for", "HARNESS", "HA_PRODUCT", "PANELS", "READ_COMMANDS", "allowed_ws",
            "card_file", "ha_base", "ha_init", "ha_targets", "harness_targets", "locate", "module_file", "morph_card",
            "morph_module", "panel_url",
            "product_for", "screen_script", "target"]

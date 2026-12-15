@@ -460,16 +460,19 @@ def add(text: str, *, detail: str = "", fix: str = "", entity_id: str = "",
     already about (the same `device`, else the same entity) joins that
     item instead (#1824: two chores about one remote): the item is
     returned with `merged` set, and nothing new is listed. A person's own
-    item is never joined to or from.
+    item is never joined to or from, and neither is a report about a moment
+    (``valid_until``) or an item that holds one: its date is the item's
+    own, so it lapses by itself and takes nothing undated with it (#1988).
     """
     text = _clean(text, MAX_TEXT)
     if not text:
         return None
     items = _load()
-    if origin == "finding" and (device or entity_id):
+    if origin == "finding" and (device or entity_id) and not int(valid_until or 0):
         for entry in items:
             if (entry.get("status", "open") == "open"
                     and entry.get("origin") == "finding"
+                    and not int(entry.get("valid_until") or 0)
                     and _same_thing(entry, device, entity_id)):
                 also = _also(entry.get("also"))
                 if finding_key and (entry.get("finding_key") == finding_key or any(
@@ -486,11 +489,6 @@ def add(text: str, *, detail: str = "", fix: str = "", entity_id: str = "",
                              "finding_key": finding_key,
                              "entity_id": entity_id})
                 entry["also"] = also
-                if int(valid_until or 0) > 0 and int(entry.get("valid_until") or 0):
-                    entry["valid_until"] = max(int(entry["valid_until"]),
-                                               int(valid_until))
-                else:
-                    entry.pop("valid_until", None)
                 _write(items)
                 return {**_shape(entry), "merged": True}
     if len([e for e in items if e.get("status", "open") == "open"]) >= MAX_OPEN:
@@ -578,9 +576,13 @@ def upkeep(now: float | None = None,
       freezing the night of …" a month later) is marked done, with
       `PAST_NOTE`: past its `valid_until`, or — an item moved before it
       kept one — from a `DATED_SOURCES` producer and `DATED_LEGACY_S` old.
+      An item an older release folded other reports into before it lost
+      its date gives up only its own report: the first folded one becomes
+      the item, so an undated chore is never ticked off with a night.
     * Two open items from reports about one device (``device_of``:
       ``{entity id: device id}``, the panel's names map) are one: the newer
       is folded into the older as an `also` row, keeping its settled key.
+      Never an item with a date (#1988): it lapses on its own.
 
     A person's own item (`origin` "hand") is never touched by either."""
     now = time.time() if now is None else float(now)
@@ -595,7 +597,20 @@ def upkeep(now: float | None = None,
         until = int(entry.get("valid_until") or 0)
         legacy = (not until and entry.get("source") in DATED_SOURCES
                   and now - int(entry.get("added_at") or now) >= DATED_LEGACY_S)
-        if (until and until <= now) or legacy:
+        if legacy and _also(entry.get("also")):
+            first, *rest = _also(entry.get("also"))
+            entry.update(text=first["text"], claim=first["claim"],
+                         finding_key=first["finding_key"],
+                         entity_id=first["entity_id"], source="",
+                         source_title="", detail="", fix="")
+            entry.pop("todo_line", None)
+            entry.pop("from_case", None)
+            if rest:
+                entry["also"] = rest
+            else:
+                entry.pop("also", None)
+            changed = True
+        elif (until and until <= now) or legacy:
             entry["status"] = "done"
             entry["done_at"] = int(now)
             entry["note"] = PAST_NOTE
@@ -611,7 +626,7 @@ def upkeep(now: float | None = None,
                                               int(e.get("id") or 0))):
         dev = str(entry.get("device") or "")
         if (entry.get("status", "open") == "open" and entry.get("origin") == "finding"
-                and dev):
+                and dev and not int(entry.get("valid_until") or 0)):
             first = keep.get(dev)
             if first is None:
                 keep[dev] = entry
@@ -627,11 +642,6 @@ def upkeep(now: float | None = None,
                     # Folded only when every report it holds fits, so no
                     # key is left that nothing would settle or release.
                     first["also"] = also + rows
-                    until = int(entry.get("valid_until") or 0)
-                    if until and int(first.get("valid_until") or 0):
-                        first["valid_until"] = max(until, int(first["valid_until"]))
-                    else:
-                        first.pop("valid_until", None)
                     folded.append(int(entry.get("id") or 0))
                     changed = True
                     continue
