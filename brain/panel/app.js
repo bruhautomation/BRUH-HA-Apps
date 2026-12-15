@@ -13447,12 +13447,12 @@ function epCause(ep) {
   return (CAUSE_WORDS[ep.cause] || ep.cause) + (ep.by_name ? ": " + ep.by_name : "");
 }
 
-// What the house says now, where it disagrees with the logbook. A row
-// read off `/states` rather than the logbook says where it came from,
-// because the change it stands for is one the logbook did not record.
+// What the house says now, where it disagrees with the logbook. The
+// server ends an entity's newest row in its live state (`episodes._fold_live`,
+// #1991), so a row says that in its own states, like every other; only a
+// row a fold left behind still carries `live`, said as a word.
 function epNote(ep) {
-  if (ep.from_live) return "Home Assistant's current state — the logbook has no row for it";
-  if (ep.live) return `now ${ep.live}`;
+  if (ep.live) return `now ${String(ep.live).replace(/_/g, " ")}`;
   return "";
 }
 
@@ -13500,8 +13500,10 @@ function awaySentence(spans) {
   const now = spans.find((s) => s.ongoing);
   const list = (xs) => xs.length < 2 ? xs.join("")
     : `${xs.slice(0, -1).join(", ")} and ${xs[xs.length - 1]}`;
-  if (!done.length) return now ? `the house has been empty since ${actTime(now.start)}.` : "";
-  return `the house was empty ${list(done)}`
+  // A sentence of its own beside the day's label, so it starts with a
+  // capital (#1991): "Today  The house was empty from 10:05 to 12:18."
+  if (!done.length) return now ? `The house has been empty since ${actTime(now.start)}.` : "";
+  return `The house was empty ${list(done)}`
     + (now ? `, and has been again since ${actTime(now.start)}.` : ".");
 }
 
