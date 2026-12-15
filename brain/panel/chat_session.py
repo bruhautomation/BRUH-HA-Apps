@@ -559,6 +559,17 @@ CONTEXT_HOOK_TIMEOUT = 5
 
 
 
+# The grant `search_conversations` asks for (the MCP server's
+# `CONVERSATIONS_GRANT`): set only on the panel's own chat processes for the
+# person at the panel (`ChatRegistry._adopt` → `_spawn`) and by
+# brain-terminal-start for the terminal. The channel alone is not enough:
+# `chat` also marks a phone reply, a Morph conversation task and a task
+# widened by "act without asking", none of which is the person whose
+# conversations they are. Never in `engine._claude_env()`, so no run the
+# panel or a listener starts inherits it.
+CONVERSATIONS_GRANT = "BRAIN_CONVERSATIONS"
+
+
 def conversation_settings() -> dict:
     """What every conversation in Ask carries in its own settings, on
     either face: the per-message context hook, named only when its script
@@ -968,6 +979,11 @@ class ChatSession:
         # nothing more specific landed in whatever another device opened
         # last. The key never changes for the life of the object.
         self.key = uuid.uuid4().hex
+        # Whether this process may read the household's past conversations
+        # (`CONVERSATIONS_GRANT`): only a conversation the registry holds
+        # for the person at the panel, never one made elsewhere (the
+        # doctor's check), which is why the default is no.
+        self.reads_conversations = False
         # What the CLI says about itself at startup: the model it resolved,
         # the directory it considers the project (which is what
         # `claude --resume` keys conversations by), its version, and whether
@@ -1612,7 +1628,9 @@ class ChatSession:
             stderr=asyncio.subprocess.PIPE,
             # `chat` is a channel somebody is watching: the action gate
             # may ask here, where an unattended run is refused instead.
-            env={**engine._claude_env(), "BRAIN_CHANNEL": "chat"},
+            env={**engine._claude_env(), "BRAIN_CHANNEL": "chat",
+                 **({CONVERSATIONS_GRANT: "1"} if self.reads_conversations
+                    else {})},
             limit=1024 * 1024,
         )
         # What this process actually runs, as distinct from what the panel
@@ -2924,6 +2942,8 @@ class SessionRegistry:
         session._on_change = lambda _s: self._broadcast()
         session._on_ask = self._announce_ask
         session._on_reply = lambda s: self.on_reply(s) if self.on_reply else None
+        # The registry's conversations are the person's at the panel.
+        session.reads_conversations = True
         self._sessions.append(session)
         self._trim_idle()
         return session

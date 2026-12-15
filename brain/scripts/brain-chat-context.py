@@ -56,7 +56,14 @@ def context_for(prompt: str, session_id: str = "") -> str:
     ``session_id`` is the CLI's, passed on so the panel hands one
     conversation each fact once rather than with every message."""
     body = json.dumps({"prompt": str(prompt or "")[:MAX_PROMPT],
-                       "session_id": str(session_id or "")[:128]}).encode()
+                       "session_id": str(session_id or "")[:128],
+                       # Whether this conversation is the person's at the
+                       # panel or the terminal (the grant the CLI's own
+                       # environment carries, `chat_session.
+                       # CONVERSATIONS_GRANT`): only then are the recent
+                       # conversations handed to it.
+                       "conversations": os.environ.get(
+                           "BRAIN_CONVERSATIONS", "") == "1"}).encode()
     request = urllib.request.Request(
         f"{PANEL_URL}/api/chat/context", data=body, method="POST",
         headers={"Content-Type": "application/json"})

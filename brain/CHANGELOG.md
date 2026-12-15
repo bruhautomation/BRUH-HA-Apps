@@ -2,6 +2,17 @@
 
 All notable changes to **brAIn**, newest first. This project adheres to [Semantic Versioning](https://semver.org).
 
+## 5.5.117
+
+### Added
+
+- A new chat or terminal conversation knows what you talked about lately, from short digests of your own conversations built without a model run, and brAIn can search your past chat and terminal conversations (#1916).
+- Claude desktop and claude.ai can ask brAIn what it knows through Home Assistant's own Model Context Protocol Server, and administrators can search past conversations there; the setup is in the docs. It only reads: a conversation held there is not filed into brAIn's memory (#1917).
+
+### Fixed
+
+- A notes file that cannot be read is set aside whole instead of written over, so a damaged file no longer loses earlier notes; the docs describe the weekly report as a note in Insights › Notes (#1930).
+
 ## 5.5.116
 
 ### Added

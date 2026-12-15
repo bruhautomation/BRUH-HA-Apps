@@ -54,6 +54,7 @@ fi
 # launches (it inherits this environment): the pool sets the same word on
 # its workers, so the two voice implementations cannot answer it twice.
 export BRAIN_CHANNEL=voice
+unset BRAIN_CONVERSATIONS
 
 SUPERVISOR_TOKEN="${SUPERVISOR_TOKEN:-}"
 SHARED_DIR="/config/.brain"

@@ -109,7 +109,8 @@ def claude_md_split(text: str) -> dict:
 # there is counted the day it lands — under "Other" until it is named here,
 # which the test refuses for any tool a card or an investigation may call.
 _GROUPS: tuple[tuple[str, re.Pattern], ...] = (
-    ("What brAIn remembers", re.compile(r"^(recall|remember_fact)$")),
+    ("What brAIn remembers", re.compile(
+        r"^(recall|remember_fact|search_conversations)$")),
     ("Changing the house", re.compile(
         r"^(control_\w+|call_service|activate_scene|run_script|fire_event|"
         r"timed_action|reload_config|send_notification|set_\w+|show_switch_as|"
@@ -316,11 +317,20 @@ def report(src: dict) -> dict:
                  "them over with it, each fact once per conversation."
                  + ("" if hook else " Not wired on this install."),
                  int(s.get("chat_context_chars") or 0), upto=True),
+            part("recent_conversations", "What you said lately",
+                 "With a conversation's first message: a few lines of each of "
+                 "your other chat and terminal conversations from the last day "
+                 "and a half (what you said last and brAIn's last answer), "
+                 "built from the transcripts without a Claude run."
+                 + ("" if hook else " Not wired on this install."),
+                 int(s.get("recent_conversations_chars") or 0), upto=True),
         ],
         "looks_up": {
             "summary": "Every Home Assistant tool brAIn has — reading and "
                        "changing — plus the files and the shell in /config. "
-                       "It asks what brAIn remembers with recall.",
+                       "It asks what brAIn remembers with recall, and what "
+                       "was said in earlier conversations with "
+                       "search_conversations.",
             "groups": all_tools,
             "count": sum(g["count"] for g in all_tools),
         },
