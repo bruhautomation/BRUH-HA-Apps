@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.4.5
+
+### Fixed
+
+- The primary buttons (Start, Send, Run the Test, Save and the setup links) are dark enough to read in the light theme, at 4.5:1 or better (#2016).
+- On a phone the small buttons (the version, Change, Remove, Not now, Close) are a full finger tall, and the top bar wraps onto a second row instead of pushing Hide setup past the edge of the window (#2016).
+
 ## 0.4.4
 
 ### Added
