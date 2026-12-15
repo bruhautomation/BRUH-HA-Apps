@@ -2,6 +2,22 @@
 
 All notable changes to **brAIn**, newest first. This project adheres to [Semantic Versioning](https://semver.org).
 
+## 5.5.125
+
+### Changed
+
+- An automation step calling `brain.ask` or `brain.run_task` while brAIn is paused for usage or over its budget no longer fails: it is skipped, the response says `held` with a reason, a `brain_task_held` event fires, and the automation is not reported as broken. A call made by a person still says it was refused (#1937).
+- A usage pause shows one notice that names what is being checked by rule and goes away when brAIn resumes, instead of one card per kind of reading (#1942).
+- Notes about how brAIn behaves go to Insights › Notes instead of Findings, proposals speak to you as "you", and a dashboard suggestion to change a control says what it looks like now and after (#1943).
+- brAIn's voice and chat agent passes the conversation's context to Home Assistant, ready for the change in Home Assistant 2027.5 (#1936).
+
+### Fixed
+
+- brAIn no longer starts a look for a sensor you said is broken, for its own scripts and status entities, or for a checks pass that found nothing; safety sensors are still looked at straight away (#1935).
+- While brAIn's looks are paused, readings checked by rule use brAIn's own bar for "unusual", so a soil sensor drying out after watering no longer raises a warning (#1938).
+- An automation brAIn changed is no longer reported as failing because of runs from before the change; its card clears until it runs again (#1939).
+- The morning brief takes every time from what brAIn measured, so a message can no longer carry a wrong time and its own correction (#1940).
+
 ## 5.5.124
 
 ### Added
