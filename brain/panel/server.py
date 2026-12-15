@@ -16226,8 +16226,9 @@ def _spend_hold(settings: dict) -> str:
 # The budget lane (`budget_lane.py`): while the Resident's looks are held
 # for budget, the held signals about food storage, water and security are
 # checked by rule, at most once per look interval (a held batch is asked
-# every tick), and each kind's notice is filed once per house day.
-BUDGET_LANE_STATE: dict = {"last_at": 0.0, "noted": {}, "tripped": 0,
+# every tick), and one notice says so for the whole pause (#1942).
+BUDGET_LANE_STATE: dict = {"last_at": 0.0, "seen": {}, "tripped_ids": set(),
+                           "resume_swept": False, "tripped": 0,
                            "notices": 0, "last_error": ""}
 
 
@@ -16241,6 +16242,7 @@ async def _budget_lane(settings: dict, excuse: str,
     if now - float(BUDGET_LANE_STATE["last_at"] or 0.0) < RESIDENT_LOOK_S:
         return []
     BUDGET_LANE_STATE["last_at"] = now
+    BUDGET_LANE_STATE["resume_swept"] = False
     try:
         why = await asyncio.to_thread(_spend_hold, settings)
         if not why or why != excuse:
@@ -16258,29 +16260,52 @@ async def _budget_lane(settings: dict, excuse: str,
     return surfaced
 
 
+def _unusual_held() -> bool:
+    """Whether the household's answers hold `base.unusual` back
+    (`rule_record.holds` over its scorecard row), which the budget lane's
+    measured trips answer to as well (#1938). Unreadable holds nothing."""
+    try:
+        row = next((r for r in findings_store.scorecard()
+                    if isinstance(r, dict)
+                    and r.get("source") == "check:base.unusual"), None)
+        return bool(row) and rule_record.holds(row)
+    except Exception as exc:  # noqa: BLE001
+        log.debug("could not read base.unusual's record: %s", exc)
+        return False
+
+
 def _budget_lane_file(pending: list[dict], why: str, now: float) -> list[dict]:
     """`_budget_lane`'s store half, in a thread."""
     store = baselines.load()
     tz, _name = baselines.house_timezone()
     found = budget_lane.check(
         pending, store.get("entities") or {}, _NAMES,
-        findings_store.LIVE_STATES, baselines.hour_of_week(now, tz))
+        findings_store.LIVE_STATES, baselines.hour_of_week(now, tz),
+        unusual_held=_unusual_held())
     trips = [budget_lane.trip_row(t, why) for t in found["trips"]]
     rows = list(trips)
     local = _local_now(now)
-    day = local.date().isoformat()
-    noted = BUDGET_LANE_STATE["noted"]
-    for kind in budget_lane.KIND_ORDER:
-        seen = found["seen"].get(kind)
-        if not seen or noted.get(kind) == day:
-            continue
-        tripped = sum(1 for t in found["trips"] if t["kind"] == kind)
-        rows.append(budget_lane.notice_row(kind, seen, tripped, why, local))
-        noted[kind] = day
-        BUDGET_LANE_STATE["notices"] += 1
+    # ONE notice for the pause, whatever kinds it covers (#1942): what this
+    # pause has read so far, by kind, so a later pass that read more kinds
+    # refreshes the notice rather than filing another.
+    seen = BUDGET_LANE_STATE["seen"]
+    for kind, ids in (found["seen"] or {}).items():
+        have = seen.setdefault(kind, [])
+        have.extend(e for e in ids if e not in have)
+    BUDGET_LANE_STATE["tripped_ids"].update(t["entity"] for t in found["trips"])
+    notice = []
+    if seen:
+        notice = [budget_lane.notice_row(
+            seen, len(BUDGET_LANE_STATE["tripped_ids"]), why, local)]
+        rows += notice
+    before = {findings_store.normalize(f.get("text") or "")
+              for f in findings_store.list_all("live")
+              if f.get("source") == budget_lane.NOTICE_SOURCE}
     created = findings_store.add_many(triage.gate(rows)) if rows else []
-    if trips:
-        findings_store.refresh_details(trips)
+    if notice and findings_store.normalize(notice[0]["text"]) not in before:
+        BUDGET_LANE_STATE["notices"] += 1
+    if trips or notice:
+        findings_store.refresh_details(trips + notice)
     # A trip whose reading is back inside its band is over; one about an
     # entity this pass did not read stays.
     back = {findings_store.normalize(t) for row in found["inside"]
@@ -16293,13 +16318,38 @@ def _budget_lane_file(pending: list[dict], why: str, now: float) -> list[dict]:
         (live - back) | {findings_store.normalize(r["text"]) for r in trips})
     BUDGET_LANE_STATE["tripped"] += sum(
         1 for c in created if c.get("source") == budget_lane.TRIP_SOURCE)
-    if not created:
-        return []
-    # A notice says the skip in its own words; a trip carries the reason.
-    return findings_store.record_triage(
-        {int(c["ts"]): ("untriaged", budget_lane.skipped_because(why)
-                        if c.get("source") == budget_lane.TRIP_SOURCE else "")
-         for c in created}, "", now)
+    trips_filed = [c for c in created
+                   if c.get("source") == budget_lane.TRIP_SOURCE]
+    # The notice is a note (open on filing, nothing for a look to judge).
+    # A trip is shown as nothing having looked at it, which is true: its
+    # detail says a rule read it, and its step stays on the card (a
+    # reason there would read as a look's conclusion and hide the step).
+    notes = [c for c in created if c.get("source") != budget_lane.TRIP_SOURCE]
+    if not trips_filed:
+        return notes
+    return notes + findings_store.record_triage(
+        {int(c["ts"]): ("untriaged", triage.UNJUDGED)
+         for c in trips_filed}, "", now)
+
+
+def _budget_lane_resumed() -> int:
+    """The looks are running again: the pause's notice goes (#1942), and
+    the next pause starts its own count. Trips stay: each is a reading,
+    and its own row ends when the reading is back or a look judges it.
+    Never raises; returns how many notices it cleared."""
+    if not (BUDGET_LANE_STATE["seen"] or BUDGET_LANE_STATE["tripped_ids"]
+            or not BUDGET_LANE_STATE["resume_swept"]):
+        return 0
+    BUDGET_LANE_STATE["seen"] = {}
+    BUDGET_LANE_STATE["tripped_ids"] = set()
+    BUDGET_LANE_STATE["resume_swept"] = True
+    try:
+        return len(findings_store.clear_resolved(
+            {budget_lane.NOTICE_SOURCE, budget_lane.OLD_NOTICE_SOURCE},
+            set()))
+    except Exception as exc:  # noqa: BLE001 — a notice left is not harm
+        log.debug("could not clear the pause notice: %s", exc)
+        return 0
 
 
 async def _resident_stale_sweep(now: float) -> list[dict]:
@@ -16426,6 +16476,8 @@ async def _resident_pass(now: float) -> dict:
         await _budget_lane(settings, excuse, now)
         return {**out, "held": excuse}
     RESIDENT_STATE["last_error"] = ""
+    # Looks run again: the pause's notice goes with the pause (#1942).
+    await asyncio.to_thread(_budget_lane_resumed)
 
     thinking = str(settings.get("thinking") or model_plan.DEFAULT_THINKING)
     if RESIDENT_PARKED:

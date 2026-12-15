@@ -31,9 +31,11 @@ nothing having looked, which is true) and nothing else.
   says it is jammed and an alarm that says it was triggered trip on their
   own state. A leak, smoke or gas detector is the safety lane's and is
   not checked twice.
-* **What is said.** One notice per kind of entity per house day, never
-  one per held look: that the closer look was skipped and why, and what
-  the rule found instead.
+* **What is said.** One notice for the pause, whatever kinds it covers
+  (#1942): that the closer looks are paused and why, and what is checked by
+  rule meanwhile. It is a note, not a problem, and it goes when the looks
+  resume. A reading outside its range is its own row, with one short
+  "checked by rule" line.
 """
 from __future__ import annotations
 
@@ -49,9 +51,14 @@ KIND_ORDER = (COLD, WATER, SECURITY)
 # rewrite), muted by "Stop raising these" like any check, and a notice can
 # carry `valid_until`, so it retires itself when its day is over.
 TRIP_SOURCE = "check:budget.tripped"
-NOTICE_SOURCE = "check:budget.skipped"
+# The notice is not a check's row: it is a note about brAIn's own state
+# (#1942), filed open and acknowledged, never judged by a look or muted.
+NOTICE_SOURCE = "usage_pause"
+# Where it was filed before it was one note per pause, so what that left
+# open is cleared with it.
+OLD_NOTICE_SOURCE = "check:budget.skipped"
 TRIP_TITLE = "Checked by rule while looks were paused"
-NOTICE_TITLE = "Looks paused for budget"
+NOTICE_TITLE = "Closer looks paused"
 
 SECURITY_DOMAINS = frozenset({"lock", "alarm_control_panel"})
 SECURITY_CLASSES = frozenset({"door", "garage_door", "window", "opening",
@@ -132,9 +139,44 @@ def _reading(entity_id: str, live: dict, signal: dict):
     return ""
 
 
+def _unusual_bar(value: float, baseline: dict, bucket: int,
+                 unit: str) -> bool:
+    """Whether `base.unusual` itself would call this reading unusual, by
+    its own measures (#1938): `baselines.deviation` past its spread bar
+    (`UNUSUAL_SPREADS`, `UNUSUAL_SPREADS_OVERALL` off the whole history),
+    no consistent drift (`DRIFT_SPREADS`: the walk, which
+    `forecast.decline` reports), and not in line with where the last week
+    has been (`recent_level`). One answer for "outside its usual range",
+    whichever of the two files the row."""
+    import baselines  # noqa: PLC0415 — panel-local
+    from checks import baseline as base  # noqa: PLC0415
+
+    drift = baseline.get("trend") or {}
+    if drift.get("consistent") and abs(
+            float(drift.get("spreads") or 0.0)) >= base.DRIFT_SPREADS:
+        return False
+    found = baselines.deviation(value, baseline, bucket)
+    if not found:
+        return False
+    bar = (base.UNUSUAL_SPREADS if found["source"] == "hour"
+           else base.UNUSUAL_SPREADS_OVERALL)
+    if abs(found["sigmas"]) < bar:
+        return False
+    return not base.recent_level(baseline, found, unit)
+
+
 def _measured_trip(entity_id: str, kind: str, value: float, baseline: dict,
-                   bucket: int) -> dict | None:
-    """A numeric reading outside its band the harmful way, or None."""
+                   bucket: int, unusual_held: bool = False) -> dict | None:
+    """A numeric reading outside its band the harmful way, or None.
+
+    Food storage keeps the look's own bar and the drift (a freezer warming
+    for days is the fault), because its limit is the safety test and the
+    band only keeps a healthy house quiet. Every other reading is held to
+    `base.unusual`'s bar, drift test and record (#1938): a rule standing
+    in for the look may not call a reading unusual that brAIn's own
+    measure of unusual would not, and while the household's answers hold
+    `base.unusual` back (`unusual_held`) it files none either.
+    """
     import resident  # noqa: PLC0415 — the look's own bar, read lazily
     from checks.baseline import min_move  # noqa: PLC0415
 
@@ -146,7 +188,13 @@ def _measured_trip(entity_id: str, kind: str, value: float, baseline: dict,
     drift = baseline.get("trend") or {}
     drifted = bool(drift.get("consistent")) and float(
         drift.get("spreads") or 0.0) >= resident.USUAL_DRIFT_SPREADS
-    outside = bool(judged and judged["outside"]) or drifted
+    if kind == COLD:
+        outside = bool(judged and judged["outside"]) or drifted
+    else:
+        if unusual_held:
+            return None
+        outside = _unusual_bar(value, baseline, bucket, unit)
+        drifted = False
     # Warmer for food storage, more for water: the direction that harms.
     if not outside or value <= usual[0] or value - usual[0] < min_move(unit):
         return None
@@ -166,14 +214,16 @@ def _measured_trip(entity_id: str, kind: str, value: float, baseline: dict,
 
 
 def check(pending: list[dict], baselines: dict, names: dict, live: dict,
-          bucket: int) -> dict:
+          bucket: int, unusual_held: bool = False) -> dict:
     """Every held signal about food storage, water or security, checked.
 
     ``pending`` is the Resident's held batch; ``baselines`` the baseline
     store's entities; ``names`` `server._NAMES` (``name``, ``class``);
     ``live`` `findings_store.LIVE_STATES`. Returns ``{"seen": {kind:
     [entity ids]}, "trips": [{entity, kind, name, state | measured}],
-    "inside": [{entity, kind, name} read and not tripped]}``. Pure: no store, no
+    "inside": [{entity, kind, name} read and not tripped]}``.
+    ``unusual_held`` is whether the household's answers hold `base.unusual`
+    back (`rule_record.holds` over its scorecard row). Pure: no store, no
     clock, no run.
     """
     seen: dict[str, list[str]] = {}
@@ -209,7 +259,8 @@ def check(pending: list[dict], baselines: dict, names: dict, live: dict,
             continue
         if not isinstance(baseline, dict):
             continue
-        found = _measured_trip(eid, kind, value, baseline, bucket)
+        found = _measured_trip(eid, kind, value, baseline, bucket,
+                               unusual_held)
         if found:
             trips.append({"entity": eid, "kind": kind, "name": name,
                           "measured": found})
@@ -218,10 +269,24 @@ def check(pending: list[dict], baselines: dict, names: dict, live: dict,
     return {"seen": seen, "trips": trips, "inside": inside}
 
 
-def skipped_because(why: str) -> str:
-    """The sentence a row filed here carries where a look's would be."""
-    return (f"brAIn's closer look was skipped because {why}, so this was "
-            "checked by rule against what the house usually reads instead.")
+# A trip's step, by kind.
+FIX_WORDS = {
+    COLD: "Check that its door is shut and that it is running, and keep "
+          "the food cold until it is back in its usual range.",
+    WATER: "Check what it measures for water running or leaking.",
+    SECURITY: "Check it in person.",
+}
+
+
+# What a trip's detail ends with (#1942): one short note. Why the looks are
+# paused is said once, by the notice.
+CHECKED_BY_RULE = "Checked by rule while brAIn's closer looks were paused."
+
+
+def skipped_because(why: str = "") -> str:
+    """The short note a trip filed here carries. ``why`` is said by the
+    notice, never on every row."""
+    return CHECKED_BY_RULE
 
 
 def trip_text(trip: dict) -> str:
@@ -269,7 +334,12 @@ def trip_row(trip: dict, why: str) -> dict:
         said += "."
     return {
         "text": trip_text(trip),
-        "detail": f"{said} {skipped_because(why)}",
+        # One short note that a rule, not a look, read it (#1942); why
+        # the looks are paused is the notice's to say, once.
+        "detail": f"{said} {CHECKED_BY_RULE}",
+        # What to do about it, by kind: a trip is a reading at stake, and
+        # an empty step would be shown as "nothing needs doing".
+        "fix": FIX_WORDS[trip["kind"]],
         "kind": "problem",
         "severity": "warning",
         "fixable": False,
@@ -279,30 +349,44 @@ def trip_row(trip: dict, why: str) -> dict:
     }
 
 
-def notice_row(kind: str, seen: list[str], tripped: int, why: str,
+def notice_row(seen: dict, tripped: int, why: str,
                local: dt.datetime) -> dict:
-    """The day's one notice for one kind: the look was skipped, and what
-    the rule found instead. Valid until the house day is over."""
+    """The ONE notice for a pause (#1942): that brAIn's closer looks are
+    paused and why, and which kinds of reading it checks by rule meanwhile.
+
+    ``seen`` is ``{kind: [entity ids]}`` over the pause so far. A note
+    (`triage.is_note`): written by the pause itself, so it is a status and
+    nothing for a look to judge, and it asks for no decision — no Dismiss
+    advice, no fix. Its text is dated and stable, so a later pass that read
+    more kinds refreshes its detail rather than filing a second one; the
+    server clears it the moment looks resume (`server._budget_lane_resumed`)
+    and `valid_until` retires it at midnight whatever happens. A reading
+    outside its range is never told here: it is its own row.
+    """
     import numfmt  # noqa: PLC0415
 
-    words = KIND_WORDS[kind]
+    kinds = [KIND_WORDS[k] for k in KIND_ORDER if seen.get(k)]
     stamp = f"{local:%a} {local.day} {local:%b}"
-    n = len(seen)
-    readings = numfmt.count(n, "reading", "readings")
-    found = ("none was outside it" if not tripped
-             else "one was outside it and is on the list" if tripped == 1
-             else f"{tripped} were outside it and are on the list")
+    if len(kinds) > 1:
+        kinds_said = ", ".join(kinds[:-1]) + " and " + kinds[-1]
+    else:
+        kinds_said = kinds[0] if kinds else "some"
+    n = sum(len(v) for v in seen.values())
+    found = ("" if not tripped else
+             " The one outside its usual range is listed on its own."
+             if tripped == 1 else
+             f" The {tripped} outside their usual range are listed on their "
+             "own.")
     midnight = (local + dt.timedelta(days=1)).replace(
         hour=0, minute=0, second=0, microsecond=0)
     return {
-        "text": f"brAIn could not look closely at {words} readings "
-                f"({stamp})",
-        "detail": (f"Its closer look at {readings} was skipped because "
-                   f"{why}. It checked {'it' if n == 1 else 'them'} by rule "
-                   f"against what the house usually reads instead, and "
-                   f"{found}. It looks closely again once the budget "
-                   "allows."),
-        "kind": "problem",
+        "text": f"brAIn's closer looks are paused ({stamp})",
+        "detail": (f"They are paused because {why}. Meanwhile brAIn checks "
+                   f"{kinds_said} readings by rule against what the house "
+                   f"usually reads ({numfmt.count(n, 'reading', 'readings')}"
+                   f" so far).{found} This goes away when the looks "
+                   "resume."),
+        "kind": "note",
         "severity": "info",
         "fixable": False,
         "source": NOTICE_SOURCE,
@@ -312,7 +396,8 @@ def notice_row(kind: str, seen: list[str], tripped: int, why: str,
 
 
 __all__ = [
-    "COLD", "KIND_ORDER", "KIND_WORDS", "NOTICE_SOURCE", "SECURITY",
+    "CHECKED_BY_RULE", "COLD", "KIND_ORDER", "KIND_WORDS", "NOTICE_SOURCE",
+    "OLD_NOTICE_SOURCE", "SECURITY",
     "TRIP_SOURCE", "WATER", "check", "kind_of", "notice_row",
     "skipped_because", "titles_for", "trip_row", "trip_text",
 ]
