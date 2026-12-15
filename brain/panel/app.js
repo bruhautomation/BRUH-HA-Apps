@@ -17010,10 +17010,39 @@ function convGroups(convs) {
   return out;
 }
 
+// The welcome a new chat opens on (`#chatEmpty`), at the top of the list
+// page too (#1989): below the rail's breakpoint Ask opens on the list, and
+// a list of nothing over the message box said neither what Ask is for nor
+// whether the chats had failed to load. One copy of the words, cloned; a
+// starter question here starts a new chat the way the box under it does.
+let chatRailWelcome = null;
+function railWelcome() {
+  if (chatRailWelcome) return chatRailWelcome;
+  const src = $("#chatEmpty");
+  if (!src) return null;
+  const w = src.cloneNode(true);
+  w.removeAttribute("id");
+  w.className = "chatempty crwelcome";
+  w.querySelectorAll(".seed").forEach((btn) => btn.addEventListener("click", () => {
+    const box = $("#chatRailInput");
+    box.value = btn.dataset.fill || btn.textContent;
+    if (btn.dataset.fill) {
+      box.focus();
+      box.setSelectionRange(box.value.length, box.value.length);
+      return;
+    }
+    $("#chatRailForm").requestSubmit();
+  }));
+  chatRailWelcome = w;
+  return w;
+}
+
 function renderChatRail() {
   const list = $("#chatRailList");
   if (!list) return;
   list.textContent = "";
+  const welcome = chatState.convSource === "you" ? railWelcome() : null;
+  if (welcome) list.appendChild(welcome);
   if (!chatState.convs.length && chatState.convSource !== "you") {
     list.appendChild(el("div", "crempty", "None kept."));
     return;

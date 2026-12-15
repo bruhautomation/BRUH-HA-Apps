@@ -2925,6 +2925,18 @@ body.kb-lift:not(.term-classic) #viewTerminal.active {
    padding of a scrolling flex column out of what it scrolls to, so on an
    iPhone the last row and its ⋯ ended flush under the message box. */
 .crlist::after { content: ""; flex: none; height: 24px; }
+/* The welcome at the top of the list page (#1989), only where the list is
+   the page Ask opens on: beside a rail the transcript pane has its own. */
+.crwelcome { display: none; }
+@media (max-width: 899.98px) {
+  body:not(.term-classic) .crlist .crwelcome {
+    display: block;
+    flex: none;
+    margin: 0;
+    padding: var(--sp-4) var(--sp-2) var(--sp-5);
+    overflow: visible;
+  }
+}
 /* "Live now", "Today", "Yesterday", "This week", a month (#1119). */
 .crday {
   margin: var(--sp-2) var(--sp-2) 2px;
