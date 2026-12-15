@@ -349,7 +349,7 @@ def worth_reporting(state: dict) -> bool:
         return True
     if (state.get("learned") or {}).get("total"):
         return True
-    if state.get("limit"):
+    if state.get("limit") or state.get("own_work"):
         return True
     power = state.get("energy") or {}
     return bool(power.get("available") and power.get("energy"))
@@ -403,6 +403,9 @@ def week_lines(state: dict) -> list[str]:
     lore = state.get("learned") or {}
     if lore.get("available") and lore.get("total"):
         out.append(f"{lore['total']} new thing(s) filed into memory")
+    if state.get("own_work"):
+        out.append(f"{len(state['own_work'])} change(s) made on its own "
+                   "overnight, listed at the end of this note")
     return out
 
 

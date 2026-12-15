@@ -178,19 +178,19 @@ RESIDENT_QUEUE_FULL = 0.8
 RESIDENT_TIMEOUTS_DEGRADED = 2
 
 
-# The learning loops (`server._learning_diagnostics`): a loop that has
-# produced nothing for this long is stalled, whatever its process says.
+# The learning loops (`server._learning_diagnostics`): a loop that had
+# something to do and has produced nothing for this long is stalled,
+# whatever its process says. One with nothing to do is not (#1925, #1926).
 LEARNING_STALL_DAYS = 14
 LEARNING_LOOPS = {
     "curiosity": ("brAIn's curiosity questions",
                   "answer it worked out",
-                  "It asks once it sees something done by hand often enough "
-                  "to wonder why. Memory › Knowledge says what it is curious "
-                  "about and what is holding it."),
+                  "Memory › Knowledge says what it is curious about and what "
+                  "is holding it."),
     "study": ("brAIn's study sessions",
-              "study of a built-in topic",
-              "Ask brAIn to study something (in a chat, or 'brain learn' "
-              "in the terminal); the stalest built-in topic goes first."),
+              "study session that finished",
+              "A study session runs only when someone asks for one; each "
+              "session's own words are in the add-on log."),
     "consolidator": ("the memory consolidator",
                      "change it made to memory",
                      "Nothing it was handed was worth keeping, or every pass "
@@ -258,7 +258,15 @@ def _learning_problems(diag: dict, now: float) -> list[dict]:
     (`last`), whether the household switched it off (`off`, never
     flagged), and since when brAIn has been learning at all (`since`), so
     a loop that never produced anything is flagged only once it has had
-    the fortnight. No `learning` block is "I could not look"."""
+    the fortnight. No `learning` block is "I could not look".
+
+    A row that also says whether the loop had anything to do (`idle`) is
+    judged on that first (#1925, #1926): a study nobody asked for and a
+    question there was nothing to ask are silence, not a stall. Such a
+    loop is flagged only with what is holding it (`holding`: a failed
+    session, a request nothing picked up, a full guess queue); with
+    nothing holding it, it does its work at its next turn. A row without
+    `idle` (the consolidator) keeps the plain rule."""
     found: list[dict] = []
     rows = diag.get("learning")
     if not isinstance(rows, dict):
@@ -267,6 +275,9 @@ def _learning_problems(diag: dict, now: float) -> list[dict]:
     for name, (what, unit, fix) in LEARNING_LOOPS.items():
         row = rows.get(name)
         if not isinstance(row, dict) or row.get("off"):
+            continue
+        holding = str(row.get("holding") or "").strip().rstrip(".")
+        if "idle" in row and (row.get("idle") or not holding):
             continue
         last, since = _num(row.get("last")), _num(row.get("since"))
         if last:
@@ -285,6 +296,8 @@ def _learning_problems(diag: dict, now: float) -> list[dict]:
                       "nothing has come of this yet. ")
         else:
             continue
+        if holding:
+            reason += f"It had work and is held: {holding}. "
         found.append(_problem("degraded", said, reason + fix,
                               f"learning:{name}"))
     return found

@@ -2,6 +2,17 @@
 
 All notable changes to **brAIn**, newest first. This project adheres to [Semantic Versioning](https://semver.org).
 
+## 5.5.116
+
+### Added
+
+- brAIn keeps its own list of improvements to make, shown in Insights, and works one a night. With "Let brAIn act without asking" on, it makes the change through the same floors and house rules as everything it does on its own, with an Undo in History › Changes; with it off, the item waits for your yes. A request left unfinished in a chat joins the list by itself, and the weekly note lists what brAIn did on its own (#1903).
+- When something is switched on by hand at about the same time most mornings next to a routine, brAIn offers to add it to that routine, and a Morph card shows a light's effects and a select's options as Home Assistant reports them now (#1907).
+
+### Fixed
+
+- Health no longer turns degraded because nobody asked brAIn to study anything, or because curiosity had nothing to wonder about. A study that was asked for and failed, a request nothing picked up, or curiosity held back with a question waiting is still reported, with what is holding it (#1925, #1926).
+
 ## 5.5.115
 
 ### Fixed
