@@ -11,18 +11,32 @@ at /terminal/ makes the client connect to /terminal/ws on its own — we
 just strip the prefix on the way upstream.
 
 Nothing here is reachable from outside Home Assistant: ingress already
-authenticated the request before aiohttp ever sees it. ttyd itself now
-requires HTTP Basic auth, because its port *is* reachable from outside if
-a user publishes it — so the proxy holds the credential and presents it
-upstream, and the person coming in through ingress never sees a prompt.
-The credential is deliberately added after `_clean()`, which drops any
-`Authorization` the client sent — in any spelling — so a browser holding
-one for the ingress origin cannot present it to ttyd in place of ours.
+authenticated the request before aiohttp ever sees it.
+
+**ttyd listens on a UNIX socket only root can reach, and the password is
+asked here** (`BRAIN_TTYD_SOCKET`, run.sh's `start_ttyd`). ttyd's only way
+to take a password is `--credential user:password` on its argv, and argv
+is world-readable: `ps` as the claude user — every Claude run — printed
+the password for a root shell. So ttyd takes no credential at all, binds
+`/run/brain-terminal/ttyd.sock` in a 0700 root directory (nothing but root
+can connect), and the direct port a person may publish (7681, the same
+port ttyd had) is answered by the panel, which asks for the same Basic
+credential from `/data/terminal-credential` before it relays anything
+(`_direct_handle`). Every client `Authorization` header is dropped before
+a request goes upstream, in any spelling.
+
+Without `BRAIN_TTYD_SOCKET` (a developer machine, an older run.sh) ttyd
+is on TCP with its own credential, and the proxy presents it upstream,
+added after `_clean()`, which drops any `Authorization` the client sent —
+so a browser holding one for the ingress origin cannot present it to ttyd
+in place of ours.
 """
 from __future__ import annotations
 
 import asyncio
 import base64
+import binascii
+import hmac
 import logging
 import os
 
@@ -37,7 +51,14 @@ CREDENTIAL_FILE = os.environ.get("BRAIN_TTYD_CREDENTIAL_FILE",
 
 TTYD_HOST = os.environ.get("BRAIN_TTYD_HOST", "127.0.0.1")
 TTYD_PORT = int(os.environ.get("BRAIN_TTYD_PORT", "7681"))
-TTYD_BASE = f"http://{TTYD_HOST}:{TTYD_PORT}"
+# ttyd's UNIX socket, when run.sh put it on one (see the module docstring).
+TTYD_SOCKET = os.environ.get("BRAIN_TTYD_SOCKET", "")
+TTYD_BASE = "http://localhost" if TTYD_SOCKET else f"http://{TTYD_HOST}:{TTYD_PORT}"
+# The direct port, answered by the panel when ttyd is on its socket: the
+# port ttyd itself listened on, so a published 7681 keeps working.
+DIRECT_HOST = os.environ.get("BRAIN_TERMINAL_DIRECT_HOST", "0.0.0.0")
+DIRECT_PORT = int(os.environ.get("BRAIN_TERMINAL_DIRECT_PORT", "7681"))
+DIRECT_REALM = 'Basic realm="brAIn terminal", charset="UTF-8"'
 
 PREFIX = "/terminal"
 
@@ -105,26 +126,50 @@ def _auth_header() -> dict:
     after the credential file exists, and a value cached as empty would
     stay empty for the life of the process.
     """
-    try:
-        with open(CREDENTIAL_FILE, "r", encoding="utf-8") as fh:
-            credential = fh.read().strip()
-    except OSError:
-        return {}
+    credential = _credential()
     if not credential:
         return {}
-    encoded = base64.b64encode(credential.encode("utf-8")).decode("ascii")
-    return {"Authorization": f"Basic {encoded}"}
+    return {"Authorization": f"Basic {base64.b64encode(credential).decode('ascii')}"}
 
 
 def _upstream_headers(request: web.Request) -> dict:
     """The client's headers, minus this hop's, carrying ttyd's credential.
 
     Whatever the client sent is dropped before ours is added, however the
-    client spelled it — see CLIENT_DROPPED.
+    client spelled it — see CLIENT_DROPPED. On the socket ttyd has no
+    credential, so none is sent.
     """
     headers = _clean(request.headers, HOP_BY_HOP | CLIENT_DROPPED)
-    headers.update(_auth_header())
+    if not TTYD_SOCKET:
+        headers.update(_auth_header())
     return headers
+
+
+def _credential() -> bytes:
+    """The terminal's ``user:password``, read per request; b"" if none."""
+    try:
+        with open(CREDENTIAL_FILE, "rb") as fh:
+            return fh.read().strip()
+    except OSError:
+        return b""
+
+
+def direct_authorized(header: str) -> bool:
+    """Whether an ``Authorization`` value carries the terminal's credential.
+
+    Basic only, compared in constant time; no credential on file is no
+    entry (run.sh refuses to start the terminal without one)."""
+    expected = _credential()
+    if not expected:
+        return False
+    scheme, _, value = (header or "").strip().partition(" ")
+    if scheme.lower() != "basic" or not value.strip():
+        return False
+    try:
+        given = base64.b64decode(value.strip(), validate=True)
+    except (binascii.Error, ValueError):
+        return False
+    return hmac.compare_digest(given, expected)
 
 
 def _upstream_url(request: web.Request) -> str:
@@ -239,9 +284,23 @@ async def _proxy_ws(request: web.Request, url: str) -> web.StreamResponse:
 async def handle(request: web.Request) -> web.StreamResponse:
     if not _enabled():
         return web.Response(text=DISABLED_PAGE, content_type="text/html")
+    return await _relay(request, _upstream_url(request))
 
-    url = _upstream_url(request)
 
+async def _direct_handle(request: web.Request) -> web.StreamResponse:
+    """The direct port: the terminal's password first, then the same relay.
+
+    What ttyd's own `--credential` did on this port — a Basic challenge on
+    every request, the websocket's handshake included — asked here so the
+    password never has to be on ttyd's command line."""
+    if not direct_authorized(request.headers.get("Authorization", "")):
+        return web.Response(status=401, text="This terminal needs its password.",
+                            headers={"WWW-Authenticate": DIRECT_REALM})
+    return await _relay(request, _upstream_url(request))
+
+
+async def _relay(request: web.Request, url: str) -> web.StreamResponse:
+    """Forward one request (or bridge one websocket) to ttyd."""
     if request.headers.get("Upgrade", "").lower() == "websocket":
         return await _proxy_ws(request, url)
 
@@ -282,10 +341,13 @@ def setup(app: web.Application) -> None:
 
     async def _open(app: web.Application) -> None:
         # No total timeout: terminal sessions are long-lived by nature.
-        app["ttyd_session"] = aiohttp.ClientSession(
-            timeout=aiohttp.ClientTimeout(total=None, sock_connect=10))
+        app["ttyd_session"] = _client_session()
+        app["terminal_direct"] = await _start_direct()
 
     async def _close(app: web.Application) -> None:
+        runner = app.get("terminal_direct")
+        if runner is not None:
+            await runner.cleanup()
         session = app.get("ttyd_session")
         if session is not None:
             await session.close()
@@ -300,3 +362,38 @@ def setup(app: web.Application) -> None:
 
     app.router.add_get(PREFIX, _slash)
     app.router.add_route("*", PREFIX + "/{path:.*}", handle)
+
+
+def _client_session() -> aiohttp.ClientSession:
+    """The client the relay uses: over ttyd's socket when it has one."""
+    connector = aiohttp.UnixConnector(path=TTYD_SOCKET) if TTYD_SOCKET else None
+    return aiohttp.ClientSession(
+        connector=connector,
+        timeout=aiohttp.ClientTimeout(total=None, sock_connect=10))
+
+
+async def _start_direct() -> web.AppRunner | None:
+    """Answer the direct port when ttyd is on its socket and the terminal is
+    on. A port that cannot be bound is logged and left: the tab (ingress)
+    never needed it."""
+    if not (TTYD_SOCKET and _enabled() and DIRECT_PORT):
+        return None
+    direct = web.Application()
+    session = _client_session()
+    direct["ttyd_session"] = session
+
+    async def _close_session(app: web.Application) -> None:
+        await session.close()
+
+    direct.on_cleanup.append(_close_session)
+    direct.router.add_route("*", "/{path:.*}", _direct_handle)
+    runner = web.AppRunner(direct, access_log=None)
+    await runner.setup()
+    try:
+        await web.TCPSite(runner, DIRECT_HOST, DIRECT_PORT).start()
+    except OSError as exc:
+        log.warning("terminal: could not answer the direct port %s: %s",
+                    DIRECT_PORT, exc)
+        await runner.cleanup()
+        return None
+    return runner

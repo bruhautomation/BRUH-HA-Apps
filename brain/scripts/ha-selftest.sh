@@ -361,7 +361,8 @@ else
     warn "Chat state endpoint not answering (panel down, or still starting)"
 fi
 
-# The terminal's credential gate. ttyd on 7681 must ask for a password —
+# The terminal's credential gate. The direct port 7681 (the panel answers
+# it and relays to ttyd's socket) must ask for a password —
 # an unauthenticated 200 means a root shell with /config and a signed-in
 # Claude is answering the LAN, which is the exact exposure the generated
 # credential exists to close.
@@ -381,6 +382,60 @@ case "$ttyd_code" in
         warn "Terminal on :7681 answered HTTP ${ttyd_code} (expected 401)"
         ;;
 esac
+
+# No password on a command line. ttyd used to be started with
+# `--credential user:password`, which `ps` shows to every process here,
+# every Claude run included. It listens on a root-only socket now and the
+# panel asks for the password on :7681; a ttyd whose argv still carries a
+# credential is the old exposure back.
+ttyd_cred_argv=0
+ttyd_argv=""
+for cmdline in /proc/[0-9]*/cmdline; do
+    argv=$(tr '\0' ' ' < "$cmdline" 2>/dev/null)
+    case "$argv" in ttyd\ *) ;; *) continue ;; esac
+    ttyd_argv="$argv"
+    # `-c` is also the launch command's own `bash -c`, so the short form is
+    # matched with the credential's user name after it.
+    if printf '%s' "$argv" | grep -q -- '--credential\| -c brain:'; then
+        ttyd_cred_argv=1
+        break
+    fi
+done
+if [ "$ttyd_cred_argv" = 1 ]; then
+    fail "ttyd was started with its password on the command line (anything that can run ps can read it): restart the add-on"
+elif [ "$ttyd_code" = "401" ]; then
+    pass "No terminal password on any command line"
+fi
+
+# One tmux server for the terminal. The panel opens "Continue in the
+# terminal" windows on a tmux server; ttyd shows one. When those were two
+# servers (ttyd's tmux as root, the panel's as the claude user), every window
+# opened where nobody looks. The panel answers, because only root can see
+# both: the socket it uses, whether the session ttyd shows is on it, and any
+# other server holding a session of the same name.
+if [ "$ttyd_code" = "401" ]; then
+    tmux_check=$(curl -s -m 10 "http://127.0.0.1:8099/api/terminal/tmux" 2>/dev/null)
+    tmux_ok=$(echo "$tmux_check" | jq -r '.ok // empty' 2>/dev/null)
+    tmux_sock=$(echo "$tmux_check" | jq -r '.socket // empty' 2>/dev/null)
+    tmux_sess=$(echo "$tmux_check" | jq -r '.session // empty' 2>/dev/null)
+    tmux_others=$(echo "$tmux_check" | jq -r '.others // [] | join(", ")' 2>/dev/null)
+    if [ "$tmux_ok" = "true" ] && [ -n "$ttyd_argv" ] \
+            && ! printf '%s' "$ttyd_argv" | grep -qF -- "-S '${tmux_sock}'"; then
+        fail "ttyd attaches to a different tmux server than the panel's (${tmux_sock}): restart the add-on"
+    elif [ "$tmux_ok" = "true" ]; then
+        pass "Panel and terminal share one tmux server (${tmux_sock}, session ${tmux_sess})"
+    elif [ "$tmux_ok" = "false" ]; then
+        if [ -n "$tmux_others" ]; then
+            fail "A second tmux server also holds a '${tmux_sess}' session (${tmux_others}): windows the panel opens may not show in the terminal tab"
+        elif [ -z "$tmux_sock" ]; then
+            fail "The panel was not told which tmux server the terminal uses (BRAIN_TMUX_SOCKET): restart the add-on"
+        else
+            info "No '${tmux_sess}' session on ${tmux_sock} yet (the terminal tab starts it when first opened)"
+        fi
+    else
+        info "The panel did not say which tmux server it uses (older add-on?)"
+    fi
+fi
 
 # --- 4. custom integration --------------------------------------------------
 hdr "Home Assistant custom integration"
