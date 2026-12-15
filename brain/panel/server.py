@@ -7349,6 +7349,10 @@ async def _generate(insight_id: str) -> None:
                 previous = {k: prev.get(k) for k in
                             ("generated_at", "title", "summary", "highlights", "learned")}
                 previous_opportunities = prev.get("opportunities") or []
+                # A card saved from a chat answer stays one when it is
+                # made again (`from_chat`, #1941).
+                if prev.get("from_chat") is True:
+                    job = {**job, "from_chat": True}
             except (OSError, ValueError):
                 # No previous run to diff against — which is what a first generation
                 # for this card looks like.
@@ -7503,6 +7507,16 @@ async def _generate(insight_id: str) -> None:
             _set_job(insight_id, state="done", error="")
             log.info("insight %s: %s", insight_id, verdict["hold"])
             return
+        # A report saved from a chat answer (#1941) is that answer, under
+        # the title its run wrote: no house verdict is read into it, no
+        # lead is rewritten round one, and it never folds into the "All
+        # quiet" line, where its first sentence sat as a stray line about
+        # a conversation rather than the house.
+        from_chat = job.get("from_chat") is True
+        if from_chat:
+            verdict = {**verdict, "changed": [],
+                       "obj": {k: v for k, v in verdict["obj"].items()
+                               if k not in ("verdict", "blind", "next")}}
         if verdict["changed"]:
             log.info("insight %s: lead rewritten (%s)", insight_id,
                      ", ".join(verdict["changed"]))
@@ -7528,7 +7542,8 @@ async def _generate(insight_id: str) -> None:
         card_judgement = card_verdict.clean_verdict(
             verdict["obj"].get("verdict"))
         quiet_card = card_verdict.quiet_now(
-            {**obj, "highlights": highlights}, previous, card_judgement)
+            {**obj, "highlights": highlights}, previous, card_judgement) \
+            and not from_chat
         # What brAIn could not check, in its own one sentence: the inputs
         # the run named, else that there was nothing to compare with.
         not_checked = ""
@@ -7647,7 +7662,9 @@ async def _generate(insight_id: str) -> None:
                if verdict["obj"].get("next") else {}),
             # All fine about nothing that changed: Reports folds it into
             # its "All quiet" line rather than a card of its own.
-            "quiet": (bool(quiet_card) or blind) and not not_checked,
+            "quiet": (bool(quiet_card) or blind) and not not_checked
+                     and not from_chat,
+            **({"from_chat": True} if from_chat else {}),
             **({"blind": True} if blind else {}),
             **({"unchecked": not_checked} if not_checked else {}),
             **({"missing": missing} if missing else {}),
@@ -12031,6 +12048,11 @@ def _insights_listing() -> list[dict]:
         # the prose it was written into). The file is not touched.
         ins["quiet"] = card_verdict.folds_quiet(ins, verdict_rows)
         ins.update(card_verdict.legacy(ins, verdict_rows))
+        if ins.get("from_chat") is True:
+            # A chat answer kept as a report: no house verdict, never
+            # folded into "All quiet" (#1941).
+            ins["quiet"] = False
+            ins.pop("verdict", None)
         # Its last run did not finish (#1578): what is shown is an older
         # card, so it is not "All quiet" and asks nobody to look on the
         # strength of a check that was not made. A card that needs action
