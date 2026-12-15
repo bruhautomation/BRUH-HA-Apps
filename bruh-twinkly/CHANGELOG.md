@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.1.6
+
+### Fixed
+
+- Create's note under the preview is always light on the dark stage, and when the preview cannot be drawn it says so in plain words instead of "Failed to fetch" (#1877).
+
 ## 0.1.5
 
 ### Fixed
