@@ -60,6 +60,8 @@ from pathlib import Path
 
 from textclip import said
 
+from . import screen_targets
+
 log = logging.getLogger("brain.devloop.screens")
 
 # Where the panel answers inside the container. Loopback, because this is
@@ -694,6 +696,16 @@ def _path_of(url: str) -> str:
         return "?"
 
 
+def _origin_of(url: str) -> str:
+    """A URL's scheme, host and port, or "" when it has none."""
+    from urllib.parse import urlsplit  # noqa: PLC0415
+    try:
+        parts = urlsplit(str(url or ""))
+        return f"{parts.scheme}://{parts.netloc}".lower() if parts.scheme and parts.netloc else ""
+    except ValueError:
+        return ""
+
+
 def request_allowed(method: str, url: str, post_data, reads) -> bool:
     """Whether the write guard lets a request through.
 
@@ -735,6 +747,9 @@ class CDP:
         # held back. A tab with no entry is not guarded.
         self.guards: dict[str, list] = {}
         self.held: dict[str, list[str]] = {}
+        # Per tab, (origin, Authorization) for a panel read with its token
+        # (BRUH Browser's): added only to requests to that origin.
+        self.auth: dict[str, tuple[str, str]] = {}
         self._tasks: set[asyncio.Task] = set()
         self.reader = asyncio.create_task(self._read())
 
@@ -781,7 +796,15 @@ class CDP:
         try:
             if reads is None or request_allowed(req.get("method", ""), req.get("url", ""),
                                                 req.get("postData"), reads):
-                await self.call("Fetch.continueRequest", {"requestId": rid}, session)
+                answer = {"requestId": rid}
+                auth = self.auth.get(session or "")
+                if auth and _origin_of(req.get("url", "")) == auth[0]:
+                    answer["headers"] = [
+                        {"name": k, "value": str(v)}
+                        for k, v in (req.get("headers") or {}).items()
+                        if str(k).lower() != "authorization"
+                    ] + [{"name": "Authorization", "value": auth[1]}]
+                await self.call("Fetch.continueRequest", answer, session)
                 return
             self.held.setdefault(session or "", []).append(
                 f"{req.get('method', '?')} {_path_of(req.get('url', ''))}"[:120])
@@ -1204,6 +1227,18 @@ async def capture(out_dir: Path, *, confidential: list[str], aliases,
                     product = tgt.get("product", "brAIn")
                     guard = list(tgt.get("reads") or []) if tgt.get("guard") else None
                     init = str(tgt.get("init") or "")
+                    # A panel read with its add-on's token: the token only
+                    # with the guard up, and only to the panel's own origin.
+                    auth = None
+                    if tgt.get("token_file") and guard is not None:
+                        header = screen_targets.auth_header(str(tgt["token_file"]))
+                        if not header:
+                            errors.append({"product": product, "text": (
+                                f"{product}: its token for brAIn could not be read")})
+                            left.append(str(tgt.get("key") or product))
+                            unfinished.append(product)
+                            continue
+                        auth = (_origin_of(tgt.get("url") or ""), header)
                     sockets = bool(tgt.get("sockets"))
                     todo = [(v, scr) for v in all_views for scr in tgt.get("screens") or []]
                     started = time.monotonic()
@@ -1232,7 +1267,8 @@ async def capture(out_dir: Path, *, confidential: list[str], aliases,
                                 cdp, scr["url"], scr["slug"], label, scr.get("script") or "",
                                 width, height, touch, scheme, out_dir, confidential,
                                 aliases, guard=guard, focus=scr.get("focus"),
-                                init=init, sockets=sockets, inset=int(scr.get("inset") or 0),
+                                init=init, sockets=sockets, auth=auth,
+                                inset=int(scr.get("inset") or 0),
                                 after=str(scr.get("after") or ""),
                                 layout=bool(scr.get("layout"))), limit)
                         except MissingElement as exc:
@@ -1286,7 +1322,8 @@ async def _one(cdp: CDP, url: str, slug: str, label: str, script: str,
                out_dir: Path, confidential: list[str], aliases, *,
                guard: list | None = None, focus: dict | None = None,
                init: str = "", sockets: bool = False, inset: int = 0,
-               after: str = "", layout: bool = False) -> dict:
+               after: str = "", layout: bool = False,
+               auth: tuple[str, str] | None = None) -> dict:
     """One screen in its own tab, so nothing a previous screen left open
     (a dialog, a scroll position) is in this picture. With ``guard`` (the
     reads it lets through) every other write is failed in the browser and
@@ -1306,6 +1343,8 @@ async def _one(cdp: CDP, url: str, slug: str, label: str, script: str,
             await cdp.call("Page.addScriptToEvaluateOnNewDocument", {"source": init}, session)
         if guard is not None:
             cdp.guards[session] = guard
+            if auth and auth[0]:
+                cdp.auth[session] = auth
             if sockets:
                 await cdp.call("Page.addScriptToEvaluateOnNewDocument",
                                {"source": _HA_SOCKET_GUARD_JS}, session)
@@ -1421,6 +1460,7 @@ async def _one(cdp: CDP, url: str, slug: str, label: str, script: str,
                 **({"layout": placed} if placed is not None else {})}
     finally:
         cdp.guards.pop(session, None)
+        cdp.auth.pop(session, None)
         cdp.held.pop(session, None)
         cdp.answers_left.pop(session, None)
         try:
