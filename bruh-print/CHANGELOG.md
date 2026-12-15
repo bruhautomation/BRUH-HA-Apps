@@ -1,5 +1,16 @@
 # Changelog
 
+## 0.15.10
+
+### Changed
+
+- Roll counts no longer use "left" to mean remaining: the Printer tab's button is now "Count this roll", counts say "remaining", and the status chips say "350 labels" (#1971).
+- On wide screens the Quick tab's Print button sits right under the text box, with the label, copies and font options after it (#1972).
+
+### Fixed
+
+- The dashboard card's Print button is dimmed and says "Type something to print" while the text box is empty, matching the Quick tab (#1970).
+
 ## 0.15.9
 
 ### Changed
