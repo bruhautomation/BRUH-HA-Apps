@@ -184,6 +184,7 @@ import checks
 import cli_commands
 import conditions
 import context_map
+import conversation_digest
 import conversations
 import camera_policy
 import corrections
@@ -4888,8 +4889,9 @@ TRANSCRIPTS_FIRST_DELAY_S = 30
 
 async def _transcripts_loop():
     """Age background runs' transcripts in /config's folder, so a person's
-    conversations list first in the terminal's /resume. A stat per recent
-    file and one ledger read a pass."""
+    conversations list first in the terminal's /resume, and keep the
+    recent conversations' digests read. A stat per recent file and one
+    ledger read a pass, and a transcript read only when it changed."""
     await asyncio.sleep(TRANSCRIPTS_FIRST_DELAY_S)
     while True:
         _beat("transcripts")
@@ -4900,6 +4902,15 @@ async def _transcripts_loop():
             raise
         except Exception as exc:  # noqa: BLE001 — the loop outlives a pass
             log.warning("transcript ageing pass failed: %s", exc)
+        try:
+            # Digest what changed since the last pass, so a new
+            # conversation's first message finds the recent ones read.
+            await asyncio.to_thread(conversation_digest.recent,
+                                    chat_session.WORK_DIR)
+        except asyncio.CancelledError:
+            raise
+        except Exception as exc:  # noqa: BLE001 — the loop outlives a pass
+            log.debug("conversation digest pass failed: %s", exc)
         await asyncio.sleep(TRANSCRIPTS_POLL_S)
 
 
@@ -32831,6 +32842,11 @@ async def h_chat_context(request: web.Request) -> web.Response:
     """
     body = await _json_body(request)
     session_id = str(body.get("session_id") or "")
+    # What the household said lately in the chat and the terminal, read
+    # beside the facts rather than after them: the hook waits two seconds
+    # in all, and a cold read of a long transcript must not cost the facts.
+    recent = asyncio.create_task(
+        asyncio.to_thread(_recent_conversations, session_id))
     text = await asyncio.to_thread(_chat_context, str(body.get("prompt") or ""),
                                    session_id)
     # Who this conversation is with, when the panel's send knew: their
@@ -32840,7 +32856,65 @@ async def h_chat_context(request: web.Request) -> web.Response:
     profile = await asyncio.to_thread(_profile_for, session_id, speaker)
     if profile:
         text = profile + ("\n\n" + text if text else "")
+    try:
+        digests = await asyncio.wait_for(asyncio.shield(recent),
+                                         CHAT_RECENT_WAIT_S)
+    except asyncio.TimeoutError:
+        # Still read to the end in its thread, so the digests are cached
+        # for the next message, which is handed them instead.
+        digests = None
+    room = CHAT_CONTEXT_TOTAL - len(text) - 2
+    said = conversation_digest.block(digests or [], max_chars=min(
+        conversation_digest.BLOCK_MAX_CHARS, room)) if room > 0 else ""
+    if session_id and (said or digests == []):
+        # Said, or nothing to say: once per conversation either way.
+        _RECENT_GIVEN[session_id] = True
+        while len(_RECENT_GIVEN) > CHAT_CONTEXT_SESSIONS:
+            _RECENT_GIVEN.popitem(last=False)
+    if said:
+        text = (text + "\n\n" if text else "") + said
     return web.json_response({"context": text})
+
+
+# What the hook passes on at most (`brain-chat-context.py`'s MAX_CONTEXT):
+# the recent conversations take only the room the profile and the facts
+# leave, so the hook never cuts them mid-line.
+CHAT_CONTEXT_TOTAL = 4000
+# How long a message's context waits on reading the recent conversations.
+CHAT_RECENT_WAIT_S = 1.0
+# Conversations already handed the recent digests, so they are said once.
+_RECENT_GIVEN: "collections.OrderedDict[str, bool]" = collections.OrderedDict()
+
+
+def _recent_conversations(session_id: str) -> list[dict]:
+    """Digests of the person's other conversations from the last day and a
+    half, for a conversation not yet handed them (`conversation_digest`).
+    Built in code from the transcripts: no model run, a person's
+    conversations only. [] for anything else; never raises."""
+    if not session_id or session_id in _RECENT_GIVEN:
+        return []
+    try:
+        return conversation_digest.recent(chat_session.WORK_DIR,
+                                          exclude=session_id)
+    except Exception as exc:  # noqa: BLE001 — continuity is a nicety
+        log.debug("could not read the recent conversations: %s", exc)
+        return []
+
+
+async def h_conversations_search(request: web.Request) -> web.Response:
+    """A person's past conversations by their words, for the MCP tool
+    `search_conversations` and the LLM API's `brain_conversations` (whose
+    callers decide who may ask). Only conversations a person had, never a
+    background run's, and only what was said, never tool traffic."""
+    query = str(request.query.get("q") or "")[:200]
+    try:
+        limit = max(1, min(20, int(request.query.get("limit") or 8)))
+        days = max(0.0, min(400.0, float(request.query.get("days") or 0)))
+    except ValueError:
+        raise web.HTTPBadRequest(text="limit and days are numbers") from None
+    rows = await asyncio.to_thread(conversation_digest.search,
+                                   chat_session.WORK_DIR, query, limit, days)
+    return web.json_response({"conversations": rows})
 
 
 # ---- Memory › People and ⚙ › Sources ------------------------------------
@@ -33107,6 +33181,7 @@ def _context_sources() -> dict:
         encoding="utf-8", errors="replace"))
     src["context_hook"] = bool(chat_session.conversation_settings())
     src["chat_context_chars"] = CHAT_CONTEXT_CHARS
+    src["recent_conversations_chars"] = conversation_digest.BLOCK_MAX_CHARS
     src["mcp_tools"] = context_map.mcp_tool_names()
     src["analyst_tools"] = list(engine.ANALYST_TOOLS)
     src["gather_mode"] = read(eff_gather_mode, "search")
@@ -34730,6 +34805,7 @@ def make_app() -> web.Application:
     app.router.add_get("/api/chat/conversations", h_chat_conversations)
     app.router.add_post("/api/chat/adopt", h_chat_adopt)
     app.router.add_post("/api/chat/context", h_chat_context)
+    app.router.add_get("/api/conversations/search", h_conversations_search)
     app.router.add_post("/api/own", h_own)
     app.router.add_post("/api/chat/resume", h_chat_resume)
     app.router.add_post("/api/chat/model", h_chat_model)

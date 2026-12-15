@@ -146,12 +146,13 @@ configuration:
   weekly_report:
     name: Send a weekly report
     description: >-
-      One message a week to your notify service — what the house used
-      against the week before, what was found and answered, what brAIn
-      learned, and the one thing worth doing this week. It is the report
-      that goes to everyone, so a notify service that reaches every
-      phone (usually notify.notify) is the one to point it at. A week
-      with nothing in it sends nothing. Off by default because each one
+      One report a week, kept as a note in Insights › Notes, with a
+      message to your notify service saying it is there — what the house
+      used against the week before, what was found and answered, what
+      brAIn learned, and the one thing worth doing this week. It is the
+      report for everyone, so a notify service that reaches every phone
+      (usually notify.notify) is the one to point it at. A week with
+      nothing in it leaves no note. Off by default because each one
       sent costs a Claude turn.
   weekly_report_day:
     name: Weekly report day

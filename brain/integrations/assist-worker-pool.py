@@ -1788,7 +1788,7 @@ def write_pool_status(pool) -> None:
 # — and never anything that acts. Exposure is the integration's to check,
 # because it is Home Assistant that knows which assistant is asking.
 LLM_TOOL_PATH = "/llm/tool"
-LLM_TOOLS = ("what_is_normal", "recall", "explain_change")
+LLM_TOOLS = ("what_is_normal", "recall", "explain_change", "conversations")
 _ENTITY_ARG_RE = re.compile(r"^[a-z0-9_]+\.[a-z0-9_]+$")
 
 
@@ -1815,6 +1815,21 @@ def llm_tool(name: str, args: dict) -> dict:
         return {"error": f"{name!r} is not one of brAIn's tools here"}
     try:
         mcp = _mcp_module()
+        if name == "conversations":
+            # The panel's search over a person's past chat and terminal
+            # conversations (digests, never tool traffic, never a background
+            # run's), asked of the panel directly: the MCP tool answers only
+            # on the chat and terminal channels, and this process is voice's.
+            # Who may ask (an administrator) is the integration's to check.
+            import urllib.parse  # noqa: PLC0415
+            params = urllib.parse.urlencode({
+                "q": str(args.get("query") or "")[:200],
+                "days": _bounded_int(args.get("days"), 0, 0, 400),
+                "limit": _bounded_int(args.get("limit"), 6, 1, 10)})
+            got = mcp._panel_get(f"/api/conversations/search?{params}")
+            if isinstance(got, dict) and got.get("error"):
+                return got
+            return {"conversations": (got or {}).get("conversations") or []}
         if name == "recall":
             return mcp.recall(query=str(args.get("query") or "")[:200],
                               subject=str(args.get("subject") or "")[:255],

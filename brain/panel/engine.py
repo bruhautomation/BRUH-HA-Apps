@@ -850,6 +850,10 @@ ANALYST_TOOLS = [
     f"{MCP}habits",
     f"{MCP}simulate_automation",
     f"{MCP}recall",
+    # Read-only, and answers only on the chat and terminal channels (the
+    # tool refuses anywhere else), so a card or a task never reads a
+    # person's conversations; listed here because every tool is in one list.
+    f"{MCP}search_conversations",
     f"{MCP}get_findings",      # what is on the Findings tab, so a run can
                                # answer "what needs attention" without guessing
     f"{MCP}get_health",        # whether brAIn itself is working, in its own words

@@ -4,14 +4,25 @@ Home Assistant's LLM API (`homeassistant.helpers.llm`, core 2024.6+) is how
 a conversation agent — OpenAI's, Google's, a local model's, or the MCP
 Server integration handing tools to an outside client — is given tools.
 brAIn has spent months measuring this particular house; this API lets any
-of those agents ask it three questions, all read-only:
+of those agents ask it four questions, all read-only:
 
 * ``what_is_normal`` — what one entity normally reads at this hour of the
   week, and how far from that it is now;
 * ``recall`` — what brAIn remembers about something, with where each fact
   came from;
 * ``explain_change`` — why an entity is the way it is: its recent changes
-  and what caused each.
+  and what caused each;
+* ``conversations`` — what the household said with brAIn in its chat and
+  terminal (digests and snippets of a person's conversations only), and
+  only for a Home Assistant administrator: a conversation is the person's,
+  and a caller signed in as anybody else, or as nobody (a satellite, an
+  automation), is told so.
+
+Home Assistant's own Model Context Protocol Server integration serves this
+API to an outside client (Claude desktop, claude.ai) behind Home
+Assistant's own sign-in, with nothing new opened on the add-on; DOCS.md ›
+*brAIn's memory in Claude desktop and claude.ai* says how. Nothing here
+writes: a conversation held there is not filed into brAIn's memory.
 
 Each is answered by the MCP server's own function (through the add-on's
 API, `bridge.async_llm_tool`), so a measurement has one implementation
@@ -43,8 +54,9 @@ API_PROMPT = (
     "brAIn has measured this home over weeks. Use brain_what_is_normal to "
     "tell an ordinary reading from an odd one, brain_explain_change to say "
     "why something changed (an automation, a person, brAIn), and "
-    "brain_recall for what the household has told brAIn. These tools only "
-    "read; they change nothing.")
+    "brain_recall for what the household has told brAIn, and "
+    "brain_conversations for what was said with brAIn in its chat and "
+    "terminal. These tools only read; they change nothing.")
 
 
 def _should_expose(hass, assistant: str, entity_id: str) -> bool | None:
@@ -90,10 +102,27 @@ def filter_facts(hass, assistant: str, result: dict) -> dict:
     return {**result, "facts": kept}
 
 
-async def call_tool(hass, name: str, args: dict, assistant: str) -> dict:
-    """One measurement for one assistant: exposure first, then the add-on."""
+async def _is_admin(hass, user_id: str | None) -> bool:
+    """Whether the signed-in user asking is an administrator. No user (a
+    satellite, an automation) and a user that cannot be looked up are no."""
+    if not user_id:
+        return False
+    try:
+        user = await hass.auth.async_get_user(user_id)
+    except Exception:  # noqa: BLE001 — "could not tell" is not a yes
+        return False
+    return bool(user is not None and getattr(user, "is_admin", False))
+
+
+async def call_tool(hass, name: str, args: dict, assistant: str,
+                    user_id: str | None = None) -> dict:
+    """One measurement for one assistant: who may ask and exposure first,
+    then the add-on."""
     from . import _get_bridge  # noqa: PLC0415 — local import: avoid cycle
 
+    if name == "conversations" and not await _is_admin(hass, user_id):
+        return {"error": ("brAIn's past conversations are only read for a "
+                          "Home Assistant administrator.")}
     if name in ("what_is_normal", "explain_change"):
         entity = str((args or {}).get("entity_id") or "")
         refused = entity_refusal(hass, assistant, entity)
@@ -110,7 +139,7 @@ async def call_tool(hass, name: str, args: dict, assistant: str) -> dict:
 
 
 def _tools():
-    """The three tools, as Home Assistant LLM `Tool` objects."""
+    """The four tools, as Home Assistant LLM `Tool` objects."""
     class _BrainTool(llm.Tool):
         # The add-on's own name for the measurement. The name other agents
         # see carries a `brain_` prefix, so it cannot collide with Home
@@ -119,9 +148,12 @@ def _tools():
 
         async def async_call(self, hass, tool_input, llm_context):
             assistant = getattr(llm_context, "assistant", None) or "conversation"
+            # Who is asking: the signed-in user of the turn (the MCP
+            # Server's client is signed in as one), else nobody.
+            context = getattr(llm_context, "context", None)
             return await call_tool(hass, self.tool_id,
                                    dict(getattr(tool_input, "tool_args", {}) or {}),
-                                   assistant)
+                                   assistant, getattr(context, "user_id", None))
 
     class WhatIsNormal(_BrainTool):
         tool_id = "what_is_normal"
@@ -149,7 +181,18 @@ def _tools():
         parameters = vol.Schema({vol.Required("entity_id"): str,
                                  vol.Optional("hours"): int})
 
-    return [WhatIsNormal(), Recall(), ExplainChange()]
+    class Conversations(_BrainTool):
+        tool_id = "conversations"
+        name = "brain_conversations"
+        description = ("What the household said with brAIn in its chat and "
+                       "terminal: digests of past conversations whose words "
+                       "match, newest first (no query: the newest). For a "
+                       "Home Assistant administrator only. Read-only.")
+        parameters = vol.Schema({vol.Optional("query"): str,
+                                 vol.Optional("days"): int,
+                                 vol.Optional("limit"): int})
+
+    return [WhatIsNormal(), Recall(), ExplainChange(), Conversations()]
 
 
 def _make_api(hass):
