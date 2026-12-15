@@ -5,8 +5,16 @@ import { STAGES_BY_GROUP, DEFAULT_STAGES } from '@/lib/growth-stages';
 import type { LastPickDay } from '@/lib/last-pick';
 import { LOCATION } from '@/config/thresholds';
 
-/** One line of Today's off-season section: a headline, why, and where it leads. */
-export type SeasonLine = { key: string; title: string; detail: string; href: string };
+/** One line of Today's off-season section: a headline, why, and where it leads.
+ *  `job` is set when the line's dated job is open now (its weeks before
+ *  spring have begun): optional work Today's headline can name. */
+export type SeasonLine = {
+  key: string;
+  title: string;
+  detail: string;
+  href: string;
+  job?: { names: string; does: string };
+};
 
 const MONTH_DAY = new Intl.DateTimeFormat('en-US', { month: 'short', day: 'numeric' });
 
@@ -44,7 +52,13 @@ function list(names: string[]): string {
  */
 export function offSeasonLines(input: {
   now: Date;
-  crops: Array<{ name: string; groupName: string | null; stage: PhenologicalStage }>;
+  /** `finished`: an annual at rest (`finishedForYear`), as the Crops list says it. */
+  crops: Array<{
+    name: string;
+    groupName: string | null;
+    stage: PhenologicalStage;
+    finished?: boolean;
+  }>;
   /** `freezeNights`' answer, less any night Today's headline already names. */
   freezes: FreezeNight[];
   /** `lastSprayDay`'s answer: the same sentence the Home Assistant card shows. */
@@ -70,12 +84,17 @@ export function offSeasonLines(input: {
   // One line per crop group and stage, in the order the crops are listed.
   const groups = new Map<
     string,
-    { groupName: string | null; stage: PhenologicalStage; names: string[] }
+    { groupName: string | null; stage: PhenologicalStage; resting: string[]; finished: string[] }
   >();
   for (const c of crops) {
     const key = `${c.groupName ?? ''}|${c.stage}`;
-    const g = groups.get(key) ?? { groupName: c.groupName, stage: c.stage, names: [] };
-    g.names.push(c.name);
+    const g = groups.get(key) ?? {
+      groupName: c.groupName,
+      stage: c.stage,
+      resting: [],
+      finished: [],
+    };
+    (c.finished ? g.finished : g.resting).push(c.name);
     groups.set(key, g);
   }
   for (const [key, g] of [...groups].slice(0, 2)) {
@@ -84,14 +103,45 @@ export function offSeasonLines(input: {
     if (!info) continue;
     const wake = nextWake(g.groupName, now);
     const wakeInfo = wake ? stages.find((s) => s.stage === wake.stage) : null;
-    const wakeOn = wake ? MONTH_DAY.format(new Date(now.getTime() + wake.daysAway * 86400000)) : '';
+    const wakeOn =
+      wake && wakeInfo
+        ? MONTH_DAY.format(new Date(now.getTime() + wake.daysAway * 86400000))
+        : null;
+    // The stage's dated job, said against this group's own spring: open now
+    // in the weeks before it, otherwise the day it starts. With no spring
+    // date to count from, the job is left out rather than said undated.
+    let jobText = '';
+    let jobOpen = false;
+    if (info.job && wake && wakeInfo && wakeOn) {
+      const lead = info.job.weeksBeforeWake * 7;
+      if (lead > 0 && wake.daysAway <= lead) {
+        jobOpen = true;
+        jobText = `${info.job.does} now, before ${wakeInfo.label} around ${wakeOn}.`;
+      } else {
+        const from = MONTH_DAY.format(new Date(now.getTime() + (wake.daysAway - lead) * 86400000));
+        jobText = `${info.job.does} from ${from}.`;
+      }
+    }
+    const wakeText =
+      wakeInfo && wakeOn && !jobOpen ? `${wakeInfo.label} is typically around ${wakeOn}.` : '';
+    // An annual at rest is finished for the year, as the Crops list says it,
+    // not dormant beside the perennials of its group; the stage's description
+    // and its spring are the perennials'.
+    const finishedText = g.finished.length
+      ? `${list(g.finished)} ${g.finished.length === 1 ? 'is' : 'are'} finished for the year.`
+      : '';
+    const detail = g.resting.length
+      ? [finishedText, info.description, jobText, wakeText]
+      : [jobText];
+    const names = list([...g.resting, ...g.finished]);
     out.push({
       key: `task-${key}`,
-      title: `${list(g.names)} · ${info.label}`,
-      detail:
-        info.description +
-        (wake && wakeInfo ? ` ${wakeInfo.label} is typically around ${wakeOn}.` : ''),
+      title: g.resting.length
+        ? `${list(g.resting)} · ${info.label}`
+        : `${list(g.finished)} · Finished for the year`,
+      detail: detail.filter(Boolean).join(' ') || finishedText,
       href: '/crops',
+      ...(jobOpen && info.job ? { job: { names, does: info.job.does } } : {}),
     });
   }
 

@@ -42,9 +42,23 @@ export function cropStatusWord(input: {
 }): string | null {
   const top = topStage(input.stages);
   if (top == null) return null;
-  const resting = !needsCoverageNow(input.stages.map((stage) => ({ stage })));
-  if (resting && isAnnualCrop(input.name, input.groupName)) return 'Finished for the year';
+  if (finishedForYear(input)) return 'Finished for the year';
   return stageLabel(top);
+}
+
+/**
+ * An annual at rest: nothing of it comes back, so it is finished for the
+ * year rather than dormant. The Crops list's word (`cropStatusWord`) and
+ * Today's off-season lines both ask this.
+ */
+export function finishedForYear(input: {
+  name: string;
+  groupName: string | null;
+  stages: PhenologicalStage[];
+}): boolean {
+  if (input.stages.length === 0) return false;
+  const resting = !needsCoverageNow(input.stages.map((stage) => ({ stage })));
+  return resting && isAnnualCrop(input.name, input.groupName);
 }
 
 /**
