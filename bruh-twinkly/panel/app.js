@@ -59,7 +59,6 @@ const S = {
   liveLook: "",      // ...and it is this saved look, tried from the Looks tab
   liveBefore: "",    // what the tree was playing before the look was tried
   scanTimer: null,
-  lineupDraft: {},
 };
 
 const WHITES = [
@@ -455,22 +454,58 @@ function editLook(look) {
     ...settingsOf(look),
     id: own ? look.id : "",
     from: look.preset ? look.name : "",
-    name: own ? look.name : `My ${look.name}`,
+    name: own ? look.name : unusedName(`My ${look.name}`),
   };
   switchTab("create");
 }
 
 function newDraft() {
   const start = lookById("warm-twinkle") || S.state.looks[0];
-  S.draft = { ...settingsOf(start), id: "", from: "", name: "My look" };
+  S.draft = { ...settingsOf(start), id: "", from: "", name: unusedName("My look") };
+}
+
+// A new design starts with a name no look has, so it is never mistaken for
+// one already saved (and on the lights). The server does the same.
+function unusedName(base) {
+  const taken = new Set(S.state.looks.map((l) => l.name.toLowerCase()));
+  if (!taken.has(base.toLowerCase())) return base;
+  for (let n = 2; ; n++) {
+    const tail = ` ${n}`;
+    const name = base.slice(0, 40 - tail.length).trimEnd() + tail;
+    if (!taken.has(name.toLowerCase())) return name;
+  }
+}
+
+// The look, other than the one being edited, that already has this name.
+function lookNamed(name, exceptId) {
+  const low = name.trim().replace(/\s+/g, " ").toLowerCase();
+  if (!low) return null;
+  return S.state.looks.find((l) => l.id !== exceptId && l.name.toLowerCase() === low) || null;
+}
+
+function nameNote() {
+  const d = S.draft;
+  const same = lookNamed(d.name, d.id);
+  let note = d.id ? "Editing your look. Save keeps the changes."
+    : d.from ? `Starting from ${d.from}. Saving makes it your own; the original stays as it is.` : "";
+  // A new look never takes a name (the server numbers it); a saved look keeps
+  // what is typed, and asking for that name gets the person's own look.
+  if (same && same.preset) {
+    note = d.id ? `${same.name} is also a built-in look's name. Asking for ${same.name} by name gets this one.`
+      : `${same.name} is a built-in look's name. Saving names this one ${unusedName(same.name)}.`;
+  }
+  else if (same && d.id) note = `Another of your looks is called ${same.name}. Choose a different name.`;
+  else if (same) note = `You already have a look called ${same.name}. Saving replaces it with this one.`;
+  const holder = $("#editingNote");
+  holder.textContent = note;
+  holder.classList.toggle("warn", !!same);
 }
 
 function renderEditor() {
   if (!S.draft) newDraft();
   const d = S.draft;
   $("#lookName").value = d.name;
-  $("#editingNote").textContent = d.id ? "Editing your look. Save keeps the changes."
-    : d.from ? `Starting from ${d.from}. Saving makes it your own; the original stays as it is.` : "";
+  nameNote();
   $("#deleteLook").hidden = !d.id;
   $("#save").textContent = d.id ? "Save changes" : "Save";
 
@@ -585,7 +620,7 @@ for (const k of ["speed", "strength", "density"]) {
   $(`#${k}`).addEventListener("input", (e) => { S.draft[k] = Number(e.target.value); describeSliders(); changedSoon(); });
 }
 $("#lookBrightness").addEventListener("input", (e) => { S.draft.brightness = Number(e.target.value); describeSliders(); changedSoon(); });
-$("#lookName").addEventListener("input", (e) => { S.draft.name = e.target.value; });
+$("#lookName").addEventListener("input", (e) => { S.draft.name = e.target.value; nameNote(); });
 $("#shuffle").addEventListener("click", () => { S.draft.seed = Math.floor(Math.random() * 999999); changed(); });
 $("#newLook").addEventListener("click", () => { newDraft(); changed(); });
 
@@ -632,8 +667,25 @@ async function renderPreview() {
 async function saveDraft() {
   const d = S.draft;
   if (!d.name.trim()) { toast("Give the look a name.", { bad: true }); $("#lookName").focus(); return null; }
+  let id = d.id || undefined;
+  const same = lookNamed(d.name, d.id);
+  if (same && !same.preset) {
+    if (d.id) {
+      toast(`Another of your looks is called ${same.name}. Choose a different name.`, { bad: true });
+      $("#lookName").focus();
+      return null;
+    }
+    const ok = await ask({
+      title: `Replace ${same.name}?`,
+      body: [`You already have a look called ${same.name}. Saving replaces it with this one.`,
+        "If the old version is stored on your lights, it stays there until something replaces it. To keep both, cancel and change the name."],
+      go: "Replace",
+    });
+    if (!ok) { $("#lookName").focus(); return null; }
+    id = same.id;
+  }
   try {
-    const saved = await api("api/looks", { body: { ...draftLook(), id: d.id || undefined } });
+    const saved = await api("api/looks", { body: { ...draftLook(), id } });
     S.draft = { ...settingsOf(saved), id: saved.id, from: "", name: saved.name };
     toast(`Saved ${saved.name}.`);
     await refresh();
@@ -659,8 +711,8 @@ $("#deleteLook").addEventListener("click", async () => {
   try {
     await api(`api/looks/${encodeURIComponent(d.id)}`, { method: "DELETE" });
     toast(`Deleted ${d.name}.`);
-    newDraft();
     await refresh();
+    newDraft();
     renderEditor();
     renderPreview();
   } catch (err) { toast(err.message, { bad: true }); }
@@ -795,11 +847,10 @@ function renderLights(force = false) {
     list.replaceChildren(el("p", { class: "muted", text: "No lights yet. Press Find my lights below." }));
     return;
   }
-  const openLineups = new Set($$("details.lineup[open]").map((d) => d.dataset.tree));
-  list.replaceChildren(...trees.map((t) => treeCard(t, openLineups.has(t.id))));
+  list.replaceChildren(...trees.map((t) => treeCard(t)));
 }
 
-function treeCard(t, lineupOpen) {
+function treeCard(t) {
   const facts = [
     el("span", { class: "badge", text: t.product || "Twinkly" }),
     el("span", { class: "badge", text: `${t.leds} bulbs` }),
@@ -854,46 +905,93 @@ function treeCard(t, lineupOpen) {
       el("span", { class: "muted small", text: "When a look does not fit, BRUH Twinkly clears the lights' memory, writes the new look, then writes back the looks you keep. This also removes effects added with the Twinkly app." })),
     el("label", { class: "switch" }, manage, el("span", { class: "track" }, el("span", { class: "knob" })))));
 
-  if (mem) {
-    const keep = new Set(t.settings.lineup || []);
-    const ticked = S.lineupDraft[t.id] || keep;
-    const boxes = S.state.looks.map((l) => {
-      const box = el("input", { type: "checkbox", value: l.id });
-      box.checked = ticked.has(l.id);
-      box.addEventListener("change", () => {
-        const set = S.lineupDraft[t.id] || new Set(keep);
-        if (box.checked) set.add(l.id); else set.delete(l.id);
-        S.lineupDraft[t.id] = set;
-      });
-      return el("label", {}, box, l.name);
-    });
-    const details = el("details", { class: "lineup", "data-tree": t.id, open: lineupOpen || null },
-      el("summary", { text: `Keep on these lights${keep.size ? ` (${keep.size})` : ""}` }),
-      el("p", { class: "muted small", text: "Choose the looks these lights should always have, ready for the Twinkly app, its remote and Home Assistant's Twinkly effects. Writing them replaces everything stored." }),
-      el("div", { class: "lineup-list" }, boxes),
-      el("div", { class: "row" },
-        el("button", {
-          class: "btn primary small",
-          onclick: async () => {
-            const ids = boxes.map((b) => b.querySelector("input")).filter((i) => i.checked).map((i) => i.value);
-            if (!ids.length) { toast("Tick at least one look.", { bad: true }); return; }
-            const ok = await ask({ title: `Write ${ids.length} look${ids.length === 1 ? "" : "s"} to ${t.name}?`, body: ["Everything stored on these lights is replaced, including effects added with the Twinkly app.", "Looks are shortened a little if they would not all fit."], go: "Write them" });
-            if (ok) {
-              delete S.lineupDraft[t.id];
-              runJob(api(`api/trees/${t.id}/lineup`, { body: { looks: ids } }));
-            }
-          },
-        }, "Write these to my lights"),
-        el("button", {
-          class: "btn small ghost danger",
-          onclick: async () => {
-            const ok = await ask({ title: `Clear ${t.name}'s memory?`, body: "Every look stored on these lights is removed, including the Twinkly app's. Your looks stay in BRUH Twinkly.", go: "Clear memory", danger: true });
-            if (ok) runJob(api(`api/trees/${t.id}/clear`, { body: {} }));
-          },
-        }, "Clear memory")));
-    parts.push(details);
-  }
+  if (mem) parts.push(keepSection(t, mem));
   return el("article", { class: "card tree-card" }, parts);
+}
+
+/* The looks kept on a tree (its lineup). Adding or removing one only changes
+ * the list: nothing is written to the lights until the memory is made room in
+ * (Manage the memory for me) or the person presses Write these to my lights. */
+const MAX_KEPT = 15;
+function keepSection(t, mem) {
+  const kept = (t.settings.lineup || []).map(lookById).filter(Boolean);
+  const keptIds = new Set(kept.map((l) => l.id));
+  const manage = !!t.settings.manage_memory;
+  const stored = new Set(mem.movies.filter((m) => m.look).map((m) => m.look));
+  const others = mem.movies.filter((m) => !m.ours).length;
+
+  const setKept = async (ids, message) => {
+    try {
+      await api(`api/trees/${t.id}/settings`, { body: { lineup: ids } });
+      toast(message);
+      await refresh();
+      renderLights(true);
+    } catch (err) { toast(err.message, { bad: true }); }
+  };
+
+  const parts = [el("div", { class: "label-row" },
+    el("strong", { text: "Keep on these lights" }),
+    el("span", { class: "muted small", text: kept.length ? `${kept.length} look${kept.length === 1 ? "" : "s"} kept` : "None kept" }))];
+
+  if (kept.length) {
+    parts.push(el("p", { class: "muted small", text: manage
+      ? "When a new look does not fit, BRUH Twinkly clears the memory, writes the new look, then writes these back."
+      : "These are written back when BRUH Twinkly manages the memory (the switch above), or now with Write these to my lights." }));
+    parts.push(el("ul", { class: "movies keep-list" }, kept.map((l) => el("li", {},
+      el("span", { class: "keep-name" }, l.name,
+        el("span", { class: "muted small", text: stored.has(l.id) ? "  · stored now" : "  · not stored now" })),
+      el("button", {
+        class: "btn small ghost", "aria-label": `Stop keeping ${l.name}`,
+        onclick: () => setKept(kept.filter((k) => k.id !== l.id).map((k) => k.id),
+          `${l.name} is no longer kept on ${t.name}. Nothing on the lights changed.`),
+      }, "Remove")))));
+  } else {
+    const what = mem.movies.length
+      ? `${mem.movies.length} look${mem.movies.length === 1 ? " is" : "s are"} stored on these lights now${others ? `, ${others} of them from the Twinkly app` : ""}`
+      : "Nothing is stored on these lights yet";
+    parts.push(el("p", { class: "note", text: manage
+      ? `No looks are kept. ${what}: the next time a new look does not fit, all of it is cleared and only the new look is written. Add a look below to have it written back.`
+      : `No looks are kept. ${what}, and it stays until you clear it. If you turn on Manage the memory for me, a look that does not fit clears all of it and nothing is written back. Add a look below to have it written back.` }));
+  }
+
+  const choices = S.state.looks.filter((l) => !keptIds.has(l.id));
+  if (kept.length < MAX_KEPT && choices.length) {
+    const mine = choices.filter((l) => !l.preset);
+    const builtIn = choices.filter((l) => l.preset);
+    const option = (l) => el("option", { value: l.id }, l.name);
+    const pick = el("select", { "aria-label": `Look to keep on ${t.name}` },
+      el("option", { value: "" }, "Choose a look to keep…"),
+      mine.length ? el("optgroup", { label: "My looks" }, mine.map(option)) : null,
+      builtIn.length ? el("optgroup", { label: "Built-in looks" }, builtIn.map(option)) : null);
+    const add = el("button", {
+      class: "btn small", type: "button",
+      onclick: () => {
+        const look = lookById(pick.value);
+        if (!look) { toast("Choose a look first.", { bad: true }); pick.focus(); return; }
+        setKept([...kept.map((k) => k.id), look.id], `${look.name} will be kept on ${t.name}.`);
+      },
+    }, "Keep");
+    parts.push(el("div", { class: "row keep-add" }, pick, add));
+  } else if (kept.length >= MAX_KEPT) {
+    parts.push(el("p", { class: "muted small", text: `A tree keeps at most ${MAX_KEPT} looks. Remove one to keep another.` }));
+  }
+
+  parts.push(el("div", { class: "row" },
+    kept.length ? el("button", {
+      class: "btn primary small",
+      onclick: async () => {
+        const ok = await ask({ title: `Write ${kept.length} look${kept.length === 1 ? "" : "s"} to ${t.name}?`, body: ["Everything stored on these lights is replaced, including effects added with the Twinkly app.", "Looks are shortened a little if they would not all fit."], go: "Write them" });
+        if (ok) runJob(api(`api/trees/${t.id}/lineup`, { body: { looks: kept.map((k) => k.id) } }));
+      },
+    }, "Write these to my lights") : null,
+    el("button", {
+      class: "btn small ghost danger",
+      onclick: async () => {
+        const ok = await ask({ title: `Clear ${t.name}'s memory?`, body: "Every look stored on these lights is removed, including the Twinkly app's. Your looks stay in BRUH Twinkly.", go: "Clear memory", danger: true });
+        if (ok) runJob(api(`api/trees/${t.id}/clear`, { body: {} }));
+      },
+    }, "Clear memory")));
+  return el("section", { class: "lineup", "aria-label": "Keep on these lights" }, parts);
 }
 
 async function identify(t) {
