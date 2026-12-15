@@ -187,13 +187,23 @@ def check_approval(tasks: dict, approval, now: float,
     return cart_task, ""
 
 
+def anon_key(task: dict) -> str | None:
+    """The anonymous Chrome profile an errand driven like a person uses: its
+    own, and for a purchase its cart's, so the order is placed in the
+    browser the cart was built in. None for the extension."""
+    if not runner.is_direct(task):
+        return None
+    return str(task.get("approved_from") or task.get("id") or "") or None
+
+
 class Errands:
     def __init__(self, store: Path, run, settings, *, before_run=None, browsers=None,
                  profiles=None, on_pause=None, now=time.time):
         """`run(task, on_progress, stop_event) -> outcome` is the runner seam;
-        `settings()` answers {tolerance_percent}; `before_run()` readies the
-        screen (closes the sign-in window) and may answer a sentence that
-        fails the errand; `browsers` (a `browsers.Browsers`, or None in a
+        `settings()` answers {tolerance_percent}; `before_run(task)` readies
+        the screen (closes the sign-in window, puts up the household's Chrome
+        or the errand's anonymous one) and may answer a sentence that fails
+        the errand; `browsers` (a `browsers.Browsers`, or None in a
         test) chooses the browser each errand drives; `on_pause(task)` is told
         when an errand stops to ask a person (the picture sent to a phone)."""
         self.store = Path(store)
@@ -351,6 +361,21 @@ class Errands:
             rows = [t for t in self.tasks.values() if t.get("setup_step") == 4]
             rows.sort(key=lambda t: t.get("finished_at") or 0)
             return self.public(rows[-1]) if rows else None
+
+    def anonymous_keys(self) -> tuple[str | None, set[str]]:
+        """(the anonymous profile the running errand needs, or None; those
+        of errands driven like a person that wait for a person, kept so
+        the person finds the page where it stopped)."""
+        with self.lock:
+            running = next((anon_key(t) for t in self.tasks.values()
+                            if t["state"] == "running"), None)
+            waiting = {anon_key(t) for t in self.tasks.values()
+                       if t["state"] == "needs_you" and anon_key(t)}
+            return running, waiting
+
+    def busy_running(self) -> bool:
+        with self.lock:
+            return any(t["state"] == "running" for t in self.tasks.values())
 
     def default_control(self) -> str:
         """Which way an errand runs when nobody said: the `default_control`
@@ -669,7 +694,7 @@ class Errands:
         if task is None:
             return False
         stop = self.stops[task["id"]]
-        problem = self.before_run() if self.before_run else None
+        problem = self.before_run(task) if self.before_run else None
 
         def progress(line: str, kind: str = "step") -> None:
             with self.lock:
