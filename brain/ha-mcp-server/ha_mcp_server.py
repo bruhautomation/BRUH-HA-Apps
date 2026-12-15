@@ -1737,6 +1737,11 @@ def call_service(domain, service, data=None, return_response=False, timeout=None
         if refusal:
             return refusal
     payload = data or {}
+    # A script brAIn writes into a Minecraft world is signed as brAIn's, so
+    # the add-on's list says who made the pack it is in (#1979).
+    if (domain, service) == ("bruh_minecraft", "write_script") and isinstance(payload, dict) \
+            and not str(payload.get("by") or "").strip():
+        payload = {**payload, "by": "brAIn"}
     # What each named entity was doing before the call, for the ledger row
     # and the restorer behind a fix's undo. Read here rather than inside
     # `record_action`, which stays a writer that never touches the network.

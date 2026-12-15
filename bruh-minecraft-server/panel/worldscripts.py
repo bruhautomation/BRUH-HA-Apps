@@ -173,6 +173,43 @@ def listing(server_dir: Path) -> dict:
     return {"scripts": rows, "skript_installed": skript_installed(server_dir)}
 
 
+def pack_origins(server_dir: Path, level: str) -> dict[str, dict]:
+    """Per data pack folder of this world's `datapacks/`, the functions the
+    record says were written into it and who wrote them (`by`), so the
+    add-on list can say who made the pack and what stops without it."""
+    out: dict[str, dict] = {}
+    prefix = (str(level or "world"), "datapacks")
+    for row in read_record(server_dir).values():
+        if row.get("kind") != "datapack_function":
+            continue
+        parts = Path(str(row.get("path") or "")).parts
+        if len(parts) < 4 or parts[:2] != prefix or ".." in parts:
+            continue
+        entry = out.setdefault(parts[2], {"functions": [], "by": []})
+        name = str(row.get("name") or "")
+        if NAME_RE.match(name) and name not in entry["functions"]:
+            entry["functions"].append(name)
+        by = re.sub(r"\s+", " ", str(row.get("by") or "")).strip()[:64]
+        if by and by not in entry["by"]:
+            entry["by"].append(by)
+    for entry in out.values():
+        entry["functions"].sort()
+    return out
+
+
+def forget_pack(server_dir: Path, level: str, folder: str) -> int:
+    """Drop the record's functions in one pack folder (it was removed as a
+    whole from the add-on list); how many were dropped."""
+    record = read_record(server_dir)
+    prefix = (str(level or "world"), "datapacks", folder)
+    keep = {k: v for k, v in record.items()
+            if not (v.get("kind") == "datapack_function"
+                    and Path(str(v.get("path") or "")).parts[:3] == prefix)}
+    if len(keep) != len(record):
+        write_record(server_dir, keep)
+    return len(record) - len(keep)
+
+
 # ---------------------------------------------------------------------------
 # Loading, and what the loader said
 # ---------------------------------------------------------------------------
