@@ -354,8 +354,9 @@ def notice_row(seen: dict, tripped: int, why: str,
     """The ONE notice for a pause (#1942): that brAIn's closer looks are
     paused and why, and which kinds of reading it checks by rule meanwhile.
 
-    ``seen`` is ``{kind: [entity ids]}`` over the pause so far. A note
-    (`triage.is_note`): written by the pause itself, so it is a status and
+    ``seen`` is ``{kind: [entity ids]}`` over the pause so far. An
+    informational row (`triage.is_note`, never `to_notes`: it stays on
+    the list while the pause lasts): written by the pause itself, so it is a status and
     nothing for a look to judge, and it asks for no decision — no Dismiss
     advice, no fix. Its text is dated and stable, so a later pass that read
     more kinds refreshes its detail rather than filing a second one; the
@@ -386,7 +387,8 @@ def notice_row(seen: dict, tripped: int, why: str,
                    f"usually reads ({numfmt.count(n, 'reading', 'readings')}"
                    f" so far).{found} This goes away when the looks "
                    "resume."),
-        "kind": "note",
+        "kind": "change",
+        "informational": True,
         "severity": "info",
         "fixable": False,
         "source": NOTICE_SOURCE,
