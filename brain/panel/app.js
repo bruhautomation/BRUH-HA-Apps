@@ -21069,6 +21069,7 @@ function paintFeatures() {
   $("#setDevloop").checked = !!f.development_loop;
   $("#setNavDashboard").hidden = !f.morph;
   paintLearned(f.learned);
+  paintQuiet(f.learning_loop ? f.quiet : []);
   setSummary("setSumFeatures", featSummary(f));
 }
 
@@ -21133,6 +21134,22 @@ function paintLearned(learned) {
   // Nothing to open: the sentence is the whole of it.
   box.classList.toggle("empty", !total);
   if (!total) box.open = false;
+}
+
+// A learning loop quiet for a fortnight, under the switch (#1906): stalled,
+// or what it is waiting on. Said in the open, never behind a fold.
+function paintQuiet(quiet) {
+  const list = $("#featQuiet");
+  if (!list) return;
+  const rows = Array.isArray(quiet) ? quiet : [];
+  list.textContent = "";
+  list.hidden = !rows.length;
+  for (const q of rows) {
+    const li = el("li", q.stalled ? "stalled" : null);
+    if (q.stalled) li.appendChild(el("b", null, "Stalled. "));
+    li.appendChild(document.createTextNode(String(q.text || "")));
+    list.appendChild(li);
+  }
 }
 
 async function loadFeatures() {
@@ -21794,10 +21811,46 @@ function peopleAddForm(person, sections) {
   return form;
 }
 
+// The household's earlier notes folder (people.py `import_folder`): what
+// came in from it, and once every line of a file is on a profile, the one
+// press that deletes the old files with nothing lost.
+function renderPeopleFolder(data) {
+  const box = $("#peopleFolder");
+  if (!box) return;
+  const f = (data && data.folder) || {};
+  box.textContent = "";
+  box.hidden = !f.files;
+  if (!f.files) return;
+  const pending = f.pending || [];
+  const lines = f.lines || 0;
+  box.appendChild(el("p", "hint tight", pending.length
+    ? `brAIn brought in ${lines} line${lines === 1 ? "" : "s"} from its earlier notes on the people here. `
+      + `${pending.length} of those files still ${pending.length === 1 ? "holds" : "hold"} a line that is not on a profile yet, so ${pending.length === 1 ? "it stays" : "they stay"}.`
+    : `brAIn brought in ${lines} line${lines === 1 ? "" : "s"} from its earlier notes on the people here, `
+      + "each dated and marked as from the earlier profile notes. Everything in those files is on these profiles now."));
+  if (pending.length >= f.files) return;
+  const del = el("button", "btn", pending.length ? "Delete the files that are all here" : "Delete the old files");
+  del.type = "button";
+  del.addEventListener("click", async () => {
+    del.disabled = true;
+    try {
+      const out = await api("api/people-folder/delete", { method: "POST", body: "{}" });
+      toast(`Deleted ${out.deleted} old file${out.deleted === 1 ? "" : "s"}`
+        + (out.kept ? `; ${out.kept} kept.` : "."));
+      loadPeople();
+    } catch (e) {
+      del.disabled = false;
+      toast(e.message);
+    }
+  });
+  box.appendChild(del);
+}
+
 function renderPeople() {
   const box = $("#peopleBody");
   const data = peopleState.data;
   if (!box || !data) return;
+  renderPeopleFolder(data);
   box.textContent = "";
   const sections = data.sections || [];
   const list = data.people || [];
@@ -21812,8 +21865,9 @@ function renderPeople() {
     const title = el("h2", "pname", person.name);
     head.appendChild(title);
     if (person.id === data.viewer) head.appendChild(el("span", "ptag", "You"));
-    if (!person.in_house) {
-      head.appendChild(el("span", "ptag", "No longer in Home Assistant"));
+    if (person.ha === false) head.appendChild(el("span", "ptag", "From earlier notes"));
+    if (!person.in_house || person.ha === false) {
+      if (!person.in_house) head.appendChild(el("span", "ptag", "No longer in Home Assistant"));
       const rm = el("button", "btn", "Remove profile");
       rm.type = "button";
       rm.addEventListener("click", async () => {
@@ -21829,9 +21883,13 @@ function renderPeople() {
     card.appendChild(head);
     const lines = person.lines || [];
     if (!lines.length) {
+      // A name with nothing under it, said as that, never laid out as if
+      // it were somebody's whole profile.
+      card.classList.add("empty");
       card.appendChild(el("p", "hint tight", person.in_house
-        ? "Nothing yet. brAIn adds what " + person.name
-          + " says in conversations, dated; you can add and edit here."
+        ? `Nothing kept about ${person.name} yet. Lines come from what ${person.name} tells `
+          + "brAIn's chat while signed in to Home Assistant as themselves, from an import in "
+          + "⚙ › Sources, and from what you add here."
         : "Nothing kept."));
     }
     for (const sec of sections) {
@@ -21852,7 +21910,7 @@ function renderPeople() {
 // read in this house by its structure, listed with where each line came
 // from, and kept only where the person ticks it.
 // ---------------------------------------------------------------------------
-const SRC_KIND_WORDS = { fact: "Memory", project: "Project", topic: "Conversation" };
+const SRC_KIND_WORDS = { fact: "Memory", project: "Project", skill: "Skill", topic: "Conversation" };
 let srcWired = false;
 
 async function loadClaudeSource() {

@@ -269,8 +269,17 @@ def may_ask(payload: dict, candidate: dict) -> tuple[bool, str]:
     status = str(entry.get("status") or "asked")
     if status not in RETRYABLE:
         return False, f"asked already, and {status}"
-    seen = int(entry.get("events") or 0)
-    now_events = int(candidate.get("events") or 0)
+    times = candidate.get("times")
+    asked_at = int(entry.get("asked_at") or 0)
+    if isinstance(times, list) and asked_at:
+        # Counted as presses after the asking, never as the difference of
+        # two counts over a window that slides (`manual_ledger.candidates`).
+        seen, now_events = 0, sum(1 for t in times
+                                  if isinstance(t, (int, float))
+                                  and t > asked_at)
+    else:
+        seen = int(entry.get("events") or 0)
+        now_events = int(candidate.get("events") or 0)
     if now_events - seen < RETRY_EVENTS:
         # A guard that refuses has to change the next attempt. What
         # changes here is the evidence and never the clock: asking again
@@ -359,6 +368,9 @@ def worth_asking(candidates: list[dict], payload: dict | None = None,
             continue
         ok, reason = may_ask(payload, candidate)
         row = dict(candidate)
+        # The press times are for the decision; every reader of the list
+        # (the diagnostics screen, the asking) is handed it without them.
+        row.pop("times", None)
         if not ok:
             row["skip"] = reason
         elif blocked:
