@@ -6365,9 +6365,8 @@ input[type="range"]:focus-visible { outline: 2px solid var(--accent); outline-of
 .todaystep.done { color: var(--ink-2); }
 #todaySetupBody { display: grid; gap: var(--sp-3); min-width: 0; }
 .todayqueue { gap: var(--section-gap); }
-.todaymore { justify-self: start; }
-/* The queue's groups: a heading with its count, then the cards. A group
-   other than the lead one opens on a press. */
+/* The queue's groups: a heading with its count, then every card. Each
+   opens by itself; the heading folds it away (#1946). */
 .qgroup { display: grid; grid-template-columns: minmax(0, 1fr); gap: var(--card-gap); }
 .qgroupbody { display: grid; grid-template-columns: minmax(0, 1fr); gap: var(--card-gap); }
 .qgrouphead {
@@ -6387,7 +6386,7 @@ input[type="range"]:focus-visible { outline: 2px solid var(--accent); outline-of
   transform: rotate(-45deg); transition: transform 0.15s; }
 .qgrouphead[aria-expanded="true"] .qgroupchev { transform: rotate(45deg); }
 .qgrouphead:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
-.qwaiting, .qnextline {
+.qwaiting {
   margin: 0; font-size: var(--fs-meta); line-height: var(--lh-meta); color: var(--ink-3);
 }
 
@@ -6488,6 +6487,17 @@ p.qplanline { margin: 0; font-size: var(--fs-body); line-height: var(--lh-body);
 .qrespond[hidden] { display: none; }
 .qrespondopen.on { border-color: var(--accent); }
 .qthread { display: grid; gap: var(--sp-1); }
+/* Updates to check (#1944): a line per change, each with its try step and
+   its own answer. */
+.qchecks { margin: 0; padding: 0; list-style: none; display: grid; gap: var(--sp-3); }
+.qcheck { display: grid; gap: var(--sp-1); min-width: 0; }
+.qcheckchange { margin: 0; font-size: var(--fs-body); line-height: var(--lh-body);
+  font-weight: 600; color: var(--ink); }
+.qchecktry, .qcheckanswer { margin: 0; font-size: var(--fs-body); line-height: var(--lh-body);
+  color: var(--ink-2); }
+.qcheckacts { display: flex; flex-wrap: wrap; align-items: center; gap: var(--sp-2); min-width: 0; }
+.qcheckask { font-size: var(--fs-body); color: var(--ink-2); margin-inline-end: var(--sp-1); }
+.qcheckanswer { flex: 1 1 200px; min-width: 0; }
 .qturn { margin: 0; font-size: var(--fs-body); line-height: var(--lh-body); color: var(--ink-2); }
 .qturn.brain { color: var(--ink); }
 .qturnwho { font-size: var(--fs-meta); font-weight: 600; color: var(--ink-3); margin-right: var(--sp-2); }
@@ -6752,7 +6762,7 @@ p.qplanline { margin: 0; font-size: var(--fs-body); line-height: var(--lh-body);
 /* No reports yet: the grid takes no row of its own. */
 #grid:empty { display: none; }
 .insighthead .panetitle { flex: 1 1 auto; }
-/* New card (#1923): the press that makes one, at the end of the heading
+/* New insight (#1923, #1945): the press that makes one, at the end of the heading
    row, with its name on it rather than a bare + under a tooltip. */
 .insighthead .newcard { flex: 0 0 auto; margin-inline-start: auto; gap: var(--sp-1);
   font-size: var(--fs-control); }

@@ -2,6 +2,24 @@
 
 All notable changes to **brAIn**, newest first. This project adheres to [Semantic Versioning](https://semver.org).
 
+## 5.5.123
+
+### Added
+
+- Insights › Cards has a **+ New insight** button that opens the New insight dialog. It is the only add button, it shows on Cards only, and it sits fully on screen on a phone and a laptop (#1945, #1987).
+
+### Changed
+
+- Needs you shows every question and every card in every group, with nothing hidden behind "Show more" or "more questions after this one" (#1946).
+- The "Is this fixed now" questions are now one **Updates to check** item. Each change is in everyday words with one thing to try and its own Yes and No. A change a later report replaced, or one that cannot be tried by hand, is not asked about (#1944).
+- Saying "you check" under Updates to check lets brAIn try the changes itself and record what it found on each line, with Undo, without you pressing Yes or No (#1948).
+- After you reply to a question and brAIn answers, the reply shows above the buttons, Yes is no longer the main button, and the card shows at most three buttons plus the ⋯ (#1990).
+
+### Fixed
+
+- Pressing a button on a card that was already dealt with somewhere else removes the card at once and says so in a plain sentence, instead of "no such case" (#1947).
+- A report saved from a chat answer keeps its own title, gets no verdict about the house, and no longer puts a stray chat sentence in the "All quiet" line (#1941).
+
 ## 5.5.122
 
 ### Added
