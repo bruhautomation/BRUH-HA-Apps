@@ -507,7 +507,8 @@ Then use it in `dashboard.yaml` as `type: custom:morph-pets`. The contract:
   or under the plot, and its axis labels never print over one another at
   390px (fewer ticks, or the labels in a row under the plot).
 - **A door is open only when its contact sensor says so, and locked or
-  unlocked by its lock: a door whose contact reads closed is never "open".** A door with a smart lock often has two door sensors, the lock's
+  unlocked by its lock: a door whose contact reads closed is never "open",
+  in a row or in a summary.** A door with a smart lock often has two door sensors, the lock's
   own and a contact sensor on the door. `brain.feed.door_pairs` (from
   `morph/load`) names them, keyed by the lock's own sensor:
   `{lock, contact}`. The door is open only while the contact reads open.
@@ -519,6 +520,13 @@ Then use it in `dashboard.yaml` as `type: custom:morph-pets`. The contract:
   names the door (its headline, a chip, its row) uses one word for the
   pair: "Open", "Unlocked" or "Locked", as Morph's story and brAIn's
   summary do, so the top of the page and the card never disagree.
+  A summary or headline a card shows (brAIn's sentence on
+  `sensor.brain_house`, a `converse` answer) is held to the same pair: a
+  card asking brAIn sends the door's entity ids as `entities`, and Morph
+  tells brAIn which sensors disagree; a card showing an older sentence
+  leaves out a clause that calls a door open while its contact reads
+  closed, as Morph's story does (`checkDoorClaims`), or says beside it
+  that the door's two sensors disagree.
 - **A script or scene a Morph tile already runs is not a second control in a
   card.** A Bedtime pill saying "tap to run" in a card above a Bedtime tile
   saying "Ran last night 12:35 AM" reads as two different things. Leave it to
