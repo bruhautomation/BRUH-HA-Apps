@@ -156,6 +156,7 @@ LOOPS = {
     "maintainer": ("the maintainer (tidy-ups, upgrade notes, the house book)",
                    "degraded"),
     "requests": ("answers given in Home Assistant", "degraded"),
+    "transcripts": ("the order of the terminal's own resume list", "degraded"),
     "morph": ("Morph's Ask line and the list it draws", "degraded"),
     "notify_learn": ("the weekly notification suggestions", "degraded"),
     "presence": ("the presence loop (greetings and how brAIn grows)",

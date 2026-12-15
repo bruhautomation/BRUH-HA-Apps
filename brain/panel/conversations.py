@@ -752,6 +752,63 @@ def restore_archived(cwd: str, session_id: str) -> bool:
     return True
 
 
+# Background runs filed under a person's conversations in the terminal's
+# own `/resume`. That picker is Claude Code's: it lists every transcript in
+# /config's folder by file mtime, and background runs (voice, Morph, the
+# listeners, study, memory) write about fifty a day there, so a person's
+# conversation from yesterday sat under a page of them. Nothing in a
+# transcript is written; each CLAIMED transcript's mtime is moved back by
+# this much once, after it was last written (`age_background`, the panel's
+# transcripts loop). A shift, not a floor, so the runs keep their order
+# among themselves (the panel's own filtered scans go by mtime too).
+#   - A person's conversations (unclaimed ids) never age, nor the engine's
+#     folder, nor the archive.
+#   - What ages loses this much of the CLI's 30-day clean-up (which judges
+#     by mtime): a background transcript is deleted 23 days after its last
+#     write instead of 30. A voice follow-up resumes
+#     within minutes; a Morph conversation a person carries on in the chat
+#     is the one that can feel it, and each turn there writes the file,
+#     which resets the mtime and starts its 23 days again.
+#   - A later append by the CLI sets the mtime to now; the next pass moves
+#     it back again from there. A file is a candidate only while its mtime
+#     is within the shift of now, so a moved one is never moved twice.
+# What it buys: every conversation of a person's touched in the last week
+# lists above every background run that has been through a pass.
+BACKGROUND_SHIFT_S = 7 * 86400
+
+
+def age_background(cwd: str) -> int:
+    """Move claimed transcripts' mtime back by BACKGROUND_SHIFT_S, once
+    per write. Returns how many moved; never raises."""
+    directory = project_dir(cwd)
+    if directory is None:
+        return 0
+    since = time.time() - BACKGROUND_SHIFT_S
+    recent = []
+    for path in _iter_sessions(directory):      # newest first
+        st = _regular(path)
+        if st is None:
+            continue
+        if st.st_mtime <= since:
+            break
+        recent.append((path, st))
+    if not recent:
+        return 0
+    claimed = run_sources.lookup(path.stem for path, _ in recent)
+    moved = 0
+    shift_ns = BACKGROUND_SHIFT_S * 1_000_000_000
+    for path, st in recent:
+        if path.stem not in claimed:
+            continue
+        try:
+            os.utime(path, ns=(st.st_atime_ns, st.st_mtime_ns - shift_ns),
+                     follow_symlinks=False)
+        except (OSError, NotImplementedError):
+            continue
+        moved += 1
+    return moved
+
+
 def listing(cwd: str, limit: int = 30,
             sources: tuple[str, ...] | None = None,
             default_source: str = "you") -> list[dict]:

@@ -4786,6 +4786,29 @@ async def h_timed_stop(request: web.Request) -> web.Response:
     return web.json_response(payload, status=status)
 
 
+# How often claimed transcripts are filed under a person's conversations in
+# the terminal's own /resume (`conversations.age_background`).
+TRANSCRIPTS_POLL_S = 120
+TRANSCRIPTS_FIRST_DELAY_S = 30
+
+
+async def _transcripts_loop():
+    """Age background runs' transcripts in /config's folder, so a person's
+    conversations list first in the terminal's /resume. A stat per recent
+    file and one ledger read a pass."""
+    await asyncio.sleep(TRANSCRIPTS_FIRST_DELAY_S)
+    while True:
+        _beat("transcripts")
+        try:
+            await asyncio.to_thread(conversations.age_background,
+                                    chat_session.WORK_DIR)
+        except asyncio.CancelledError:
+            raise
+        except Exception as exc:  # noqa: BLE001 — the loop outlives a pass
+            log.warning("transcript ageing pass failed: %s", exc)
+        await asyncio.sleep(TRANSCRIPTS_POLL_S)
+
+
 async def _requests_loop():
     """Watch the drop directories. Cheap, and empty nearly every pass."""
     await asyncio.sleep(REQUESTS_FIRST_DELAY_S)
@@ -34409,6 +34432,10 @@ def make_app() -> web.Application:
         app["tasks"]["requests"] = _supervise(
             "requests", _requests_loop(),
             stall_after_s=_stall_after(REQUESTS_FIRST_DELAY_S, REQUESTS_POLL_S))
+        app["tasks"]["transcripts"] = _supervise(
+            "transcripts", _transcripts_loop(),
+            stall_after_s=_stall_after(TRANSCRIPTS_FIRST_DELAY_S,
+                                       TRANSCRIPTS_POLL_S))
         # Morph's Ask line, and the two files it draws from (`_morph_loop`):
         # a glob of a folder nearly always empty, every second.
         app["tasks"]["morph"] = _supervise("morph", _morph_loop(), stall_after_s=120)
