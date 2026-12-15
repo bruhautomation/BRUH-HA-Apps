@@ -565,19 +565,28 @@ def maybe_sweep(now: float | None = None) -> int | None:
         return 0
 
 
-def peer_is_loopback(peer) -> bool:
-    """Is a socket's peername this machine? Read off the socket, never a
-    header — `X-Forwarded-For` is whatever a direct caller says it is. A
-    unix-socket peer (a string) or a closed transport (None) is not."""
+def _peer_address(peer):
+    """A socket's peername as an address, or None. Read off the socket,
+    never a header — `X-Forwarded-For` is whatever a direct caller says it
+    is. A unix-socket peer (a string) or a closed transport (None) is None."""
     if not isinstance(peer, tuple) or not peer or not isinstance(peer[0], str):
-        return False
-    host = peer[0].split("%", 1)[0]
+        return None
     try:
-        addr = ipaddress.ip_address(host)
+        addr = ipaddress.ip_address(peer[0].split("%", 1)[0])
     except ValueError:
-        return False
-    mapped = getattr(addr, "ipv4_mapped", None)
-    return bool((mapped or addr).is_loopback)
+        return None
+    return getattr(addr, "ipv4_mapped", None) or addr
+
+
+def peer_is_loopback(peer) -> bool:
+    """Is a socket's peername this machine (`_peer_address`)?"""
+    addr = _peer_address(peer)
+    return addr is not None and addr.is_loopback
+
+
+def _peer(request):
+    transport = getattr(request, "transport", None)
+    return transport.get_extra_info("peername") if transport else None
 
 
 def from_loopback(request) -> bool:
@@ -586,6 +595,17 @@ def from_loopback(request) -> bool:
     Ingress requests come from the Supervisor's address, so the panel's
     own pages can never reach this — only the edit hook and `brain own`,
     which run in this container."""
-    transport = getattr(request, "transport", None)
-    peer = transport.get_extra_info("peername") if transport else None
-    return peer_is_loopback(peer)
+    return peer_is_loopback(_peer(request))
+
+
+# The Supervisor's address on the hassio network: Home Assistant's ingress
+# proxy, which every request from the panel page comes through (HA's add-on
+# docs: an ingress server allows 172.30.32.2 and nothing else). Nothing in
+# this container can send from it — unlike "not loopback", which a run here
+# also is when it asks the container's own hassio address.
+SUPERVISOR_PEER = ipaddress.ip_address("172.30.32.2")
+
+
+def from_ingress(request) -> bool:
+    """Did this request come through Home Assistant's ingress proxy?"""
+    return _peer_address(_peer(request)) == SUPERVISOR_PEER

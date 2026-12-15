@@ -338,8 +338,18 @@ $coverage_lines
 EOF_COVERAGE
 fi
 
-chat_state=$(curl -s -m 5 "http://127.0.0.1:8099/api/chat/state" 2>/dev/null)
-if [ -n "$chat_state" ]; then
+# The chat's state carries its transcript, so the panel asks for its
+# conversations key (#1931): this shell's (the terminal's) or, as root, the
+# panel's file. Handed to curl on stdin, never on its command line.
+conv_key="${BRAIN_CONVERSATIONS_KEY:-}"
+if [ -z "$conv_key" ] && [ -r /run/brain-conversations.key ]; then
+    read -r conv_key < /run/brain-conversations.key || true
+fi
+chat_state=$(printf 'header = "X-Brain-Conversations: %s"\n' "$conv_key" \
+    | curl -s -m 5 -K - "http://127.0.0.1:8099/api/chat/state" 2>/dev/null)
+if [ -z "$conv_key" ]; then
+    info "Chat session state: not readable from here (it takes the chat's own key)"
+elif [ -n "$chat_state" ]; then
     cstate=$(echo "$chat_state" | jq -r '.state // empty' 2>/dev/null)
     cerror=$(echo "$chat_state" | jq -r '.error // empty' 2>/dev/null)
     case "$cstate" in

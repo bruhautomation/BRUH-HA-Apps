@@ -299,6 +299,7 @@ def voice_env(denied_csv: str, access: dict) -> dict:
     env["BRAIN_ASSIST_ACCESS"] = access["level"]
     env["BRAIN_CHANNEL"] = "voice"
     env.pop("BRAIN_CONVERSATIONS", None)   # never voice's (search_conversations)
+    env.pop("BRAIN_CONVERSATIONS_KEY", None)
     return env
 
 
@@ -1822,12 +1823,19 @@ def llm_tool(name: str, args: dict) -> dict:
             # run's), asked of the panel directly: the MCP tool answers only
             # on the chat and terminal channels, and this process is voice's.
             # Who may ask (an administrator) is the integration's to check.
+            # The panel's key is read from its root-only file: this process
+            # is root, and the voice runs it starts are not handed it.
             import urllib.parse  # noqa: PLC0415
             params = urllib.parse.urlencode({
                 "q": str(args.get("query") or "")[:200],
                 "days": _bounded_int(args.get("days"), 0, 0, 400),
                 "limit": _bounded_int(args.get("limit"), 6, 1, 10)})
-            got = mcp._panel_get(f"/api/conversations/search?{params}")
+            try:
+                with open(mcp.CONVERSATIONS_KEY_FILE, encoding="utf-8") as fh:
+                    key = fh.read().strip()
+            except OSError:
+                key = ""
+            got = mcp.conversations_search(params, key)
             if isinstance(got, dict) and got.get("error"):
                 return got
             return {"conversations": (got or {}).get("conversations") or []}

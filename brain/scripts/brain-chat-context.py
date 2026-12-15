@@ -66,7 +66,11 @@ def context_for(prompt: str, session_id: str = "") -> str:
                            "BRAIN_CONVERSATIONS", "") == "1"}).encode()
     request = urllib.request.Request(
         f"{PANEL_URL}/api/chat/context", data=body, method="POST",
-        headers={"Content-Type": "application/json"})
+        headers={"Content-Type": "application/json",
+                 # The key that comes with the grant: the panel hands the
+                 # recent conversations only to a caller holding it (#1931).
+                 "X-Brain-Conversations": os.environ.get(
+                     "BRAIN_CONVERSATIONS_KEY", "")})
     # Loopback, never through a proxy an environment happens to name.
     opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))
     with opener.open(request, timeout=BUDGET_S) as response:
