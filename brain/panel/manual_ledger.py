@@ -474,8 +474,17 @@ def candidates(payload: dict | None = None, tz=None,
     budget and the settling from here.
     """
     payload = load(path) if payload is None else payload
-    return (off_pattern(payload, tz, now)
-            + recurring(payload, tz, now))
+    found = off_pattern(payload, tz, now) + recurring(payload, tz, now)
+    # Every press of each subject still in the ledger, so a subject asked
+    # about before can count the presses SINCE it was asked
+    # (`curiosity.may_ask`). `events` cannot answer that: it is a count
+    # over a window that drops a day for every day it adds, so once the
+    # ledger is two months deep it never grows by `RETRY_EVENTS` and a
+    # question it could not answer was never asked again (#1906).
+    grouped = by_subject(payload.get("rows") or [])
+    for row in found:
+        row["times"] = [int(r["ts"]) for r in grouped.get(row["subject"], [])]
+    return found
 
 
 def progress(payload: dict | None = None, now: float | None = None,

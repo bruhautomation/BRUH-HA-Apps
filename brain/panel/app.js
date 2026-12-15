@@ -253,7 +253,20 @@ async function api(path, opts = {}) {
           continue;
         }
       }
-      if (!resp.ok) throw new Error((await resp.text()) || `HTTP ${resp.status}`);
+      if (!resp.ok) {
+        const text = await resp.text();
+        const gone = goneAnswer(resp.status, text);
+        if (gone) {
+          // A card's case went somewhere else meanwhile (#1947): the card
+          // leaves the screen now, and every caller's toast says the
+          // server's plain sentence instead of the route's 404.
+          cardGone(path);
+          const err = new Error(gone);
+          err.gone = true;
+          throw err;
+        }
+        throw new Error(text || `HTTP ${resp.status}`);
+      }
       return await resp.json();
     }
   } catch (e) {
@@ -262,6 +275,38 @@ async function api(path, opts = {}) {
   } finally {
     clearTimeout(timer);
   }
+}
+
+// The server's typed "that card's case is gone" answer (`server._gone`):
+// a 404 whose JSON says `gone`. Its sentence, or "" for any other failure.
+function goneAnswer(status, text) {
+  if (status !== 404) return "";
+  try {
+    const body = JSON.parse(text);
+    return body && body.gone === true ? String(body.error || "That was already "
+      + "dealt with somewhere else, so it is off the list now.") : "";
+  } catch (e) {
+    return "";
+  }
+}
+
+// The card a gone answer was about, off the screen at once and the lists
+// read again behind it: the page had drawn it from its last read, and the
+// case was ended meanwhile (in a chat, on a phone, in another tab).
+function cardGone(path) {
+  const m = String(path).match(/api\/(case|finding|todo)\/([^/?]+)/);
+  if (m && typeof state !== "undefined") {
+    const key = decodeURIComponent(m[2]);
+    const id = m[1] === "case" ? key : (m[1] === "finding" ? `f:${key}` : `t:${key}`);
+    if (Array.isArray(state.cases)) {
+      state.cases = state.cases.filter((c) => c.id !== id);
+    }
+    if (m[1] === "finding" && Array.isArray(state.findings)) {
+      state.findings = state.findings.filter((f) => String(f.ts) !== key);
+    }
+  }
+  try { renderFindings(); } catch (e) { /* drawn again below */ }
+  refreshToday().then(renderFindings).catch(() => {});
 }
 
 // ------------------------------------------------------- modal scroll lock
@@ -1708,7 +1753,6 @@ function openCase(caseId) {
   switchView("findings");
   let node = document.querySelector(`[data-case-id="${CSS.escape(caseId)}"]`);
   if (!node || !node.offsetParent) {
-    todayState.showAll = true;
     const entry = todayCards().find((c) => c.id === caseId);
     if (entry) todayState.groupOpen[entry.group] = true;
     renderFindings();
@@ -3360,7 +3404,7 @@ $("#newClose").addEventListener("click", () => closeBox("#newModal"));
 $("#newModal").addEventListener("click", (ev) => {
   if (ev.target === $("#newModal")) closeBox("#newModal");
 });
-// Insights › Cards' New card opens it (#1923): asking a question still makes
+// Insights › Cards' New insight opens it (#1923, #1945): asking a question still makes
 // a card and "＋ Make recurring" still schedules it, but an owner looking for
 // how to add a card looks on the cards, not in Ask.
 $("#newCardBtn").addEventListener("click", () => openNewInsight());
@@ -7150,9 +7194,7 @@ const CHIP_WORDS = {
   question: "Question" };
 
 const todayState = {
-  showAll: false,          // "Show N more" was pressed this visit
-  groupOpen: {},           // a group somebody opened or closed this visit
-  moreBtn: null,           // #todayMore, which moves with the lead group
+  groupOpen: {},           // a group somebody closed (or opened again) this visit
   extras: { tidy: null, updates: [] },  // /api/today: the cards no store owns
   history: null,           // /api/history, fetched when the drawer opens
   histFilter: "snoozed",
@@ -7176,13 +7218,6 @@ if (ROW_NARROW && ROW_NARROW.addEventListener) {
   ROW_NARROW.addEventListener("change", () => {
     if (typeof currentView !== "undefined" && currentView === "findings") renderFindings();
   });
-}
-
-// How many cards fit before "Show N more": one on a phone, three on a
-// desktop — the design doc's numbers, so the first screen is decisions and
-// not a scroll.
-function todayFits() {
-  return window.matchMedia("(max-width: 699px)").matches ? 1 : 3;
 }
 
 // "9 min ago", the status line's own words (`brain_status.ago`), worked out
@@ -7570,6 +7605,7 @@ function makeCase(row) {
   });
   card.dataset.situation = row.situation || "";
   caseItemsNodes(row).forEach((n) => card.appendChild(n));
+  if ((row.checks || []).length) card.appendChild(verifyChecksNode(row));
 
   const plan = casePlanNode(row);
   const ran = row.finding_status === "fixed" || row.finding_status === "needs_you";
@@ -7640,6 +7676,80 @@ function makeCase(row) {
   return card;
 }
 
+// *Updates to check* (#1944): one line per change a recent update made
+// because the owner asked, each with the one thing to try and its own
+// answer. An answered line says who answered and what was found — the
+// owner, or brAIn's own check when they asked it to check (#1948) — with
+// Undo, which opens the line again.
+function verifyChecksNode(row) {
+  const list = el("ol", "qchecks");
+  const key = (row.origin || {}).key;
+  row.checks.forEach((c) => {
+    const li = el("li", "qcheck");
+    li.dataset.line = c.id;
+    li.appendChild(el("p", "qcheckchange", c.change));
+    if (c.try) {
+      li.appendChild(el("p", "qchecktry",
+        `Try this: ${c.try[0].toLowerCase()}${c.try.slice(1)}`));
+    }
+    const acts = el("div", "qcheckacts");
+    li.appendChild(acts);
+    if (!c.answer) {
+      acts.appendChild(el("span", "qcheckask", "Works now?"));
+      const yes = qButton("Yes", false);
+      const no = qButton("No", false);
+      acts.append(yes, no);
+      yes.addEventListener("click", () => checkLine(key, c.id, true, "", [yes, no]));
+      no.addEventListener("click", () => openNoteForm(li, acts,
+        (text, formBtns) => checkLine(key, c.id, false, text, [yes, no, ...formBtns]), {
+          hint: "What still happens? (optional)",
+          placeholder: "It still does what it did before.", send: "No" }));
+    } else {
+      const who = c.by === "brain" ? "brAIn checked" : "You said";
+      const what = c.answer === "held" ? "it works now." : "it still does not work.";
+      const line = el("p", "qcheckanswer", `${who}: ${what}`
+        + (c.note ? ` ${prettyText(c.note)}` : ""));
+      line.dataset.answer = c.answer;
+      acts.appendChild(line);
+      const undo = qButton("Undo", false);
+      acts.appendChild(undo);
+      undo.addEventListener("click", () => checkLineUndo(key, c.id, [undo]));
+    }
+    list.appendChild(li);
+  });
+  return list;
+}
+
+async function checkLine(key, line, fixed, note, btns) {
+  btns.forEach((b) => { b.disabled = true; });
+  try {
+    const data = await api(`api/finding/${key}/check`, {
+      method: "POST", body: JSON.stringify({ line, fixed, note }) });
+    absorbAnswer(data);
+    await refreshToday();
+    renderFindings();
+    toast(data.said || "Noted", data.undo);
+  } catch (e) {
+    toast(e.message || "that didn't work");
+    btns.forEach((b) => { b.disabled = false; });
+  }
+}
+
+async function checkLineUndo(key, line, btns) {
+  btns.forEach((b) => { b.disabled = true; });
+  try {
+    const data = await api(`api/finding/${key}/check/undo`, {
+      method: "POST", body: JSON.stringify({ line }) });
+    absorbAnswer(data);
+    await refreshToday();
+    renderFindings();
+    toast(data.said || "Taken back");
+  } catch (e) {
+    toast(e.message || "that didn't work");
+    btns.forEach((b) => { b.disabled = false; });
+  }
+}
+
 // ---- Respond: one line to brAIn under a card ---------------------------
 //
 // "These buttons don't cover what needs to happen here … maybe the button
@@ -7680,8 +7790,13 @@ function respondThread(thread) {
 
 function addRespond(card, id, thread, btns) {
   if (!id) return;
+  // What was said is read before the presses that answer it (#1990): a
+  // reply under the buttons was a reply read after deciding.
   const said = respondThread(thread);
-  if (said) card.appendChild(said);
+  if (said) {
+    if (btns && btns.actions && btns.actions.parentNode === card) card.insertBefore(said, btns.actions);
+    else card.appendChild(said);
+  }
   const form = el("form", "qrespond");
   form.dataset.caseId = id;
   const input = document.createElement("input");
@@ -8828,26 +8943,21 @@ function todayLead(groups, chores = 0) {
   return box;
 }
 
-// Which group opens by itself: the problems when there are any, else the
-// first group that has cards — a queue that opened on four closed headings
-// would hide the one decision waiting.
-function todayLeadGroup(groups) {
-  return GROUP_ORDER.find((g) => groups[g].length) || "problems";
-}
-
-function groupIsOpen(g, lead) {
+// Every group opens by itself and shows every card it holds (#1946: "Show
+// all the cards all the time"). A question held behind "N more questions
+// after this one", a lead group cut to what fits on a screen, and groups
+// that started folded each hid a card the owner had to press to find. The
+// heading still folds a group somebody chooses to put away, for this visit.
+function groupIsOpen(g) {
   const remembered = todayState.groupOpen[g];
-  return remembered === undefined ? g === lead : remembered;
+  return remembered === undefined ? true : remembered;
 }
 
-// One group: a heading with its count, and its cards while it is open.
-// The lead group shows what fits — one card on a phone, three on a
-// desktop — with "Show N more" under it; any other group shows all of its
-// cards once somebody opens it.
-function todayGroup(g, items, lead) {
+// One group: a heading with its count, and all of its cards while it is open.
+function todayGroup(g, items) {
   const sec = el("section", "qgroup");
   sec.dataset.group = g;
-  const open = groupIsOpen(g, lead);
+  const open = groupIsOpen(g);
   const head = el("button", "qgrouphead");
   head.type = "button";
   head.setAttribute("aria-expanded", open ? "true" : "false");
@@ -8856,8 +8966,8 @@ function todayGroup(g, items, lead) {
   if (counted) head.appendChild(el("span", "qgroupcount", String(counted)));
   head.appendChild(el("span", "qgroupchev", ""));
   head.addEventListener("click", () => {
-    todayState.groupOpen[g] = !groupIsOpen(g, lead);
-    const fresh = todayGroup(g, items, lead);
+    todayState.groupOpen[g] = !groupIsOpen(g);
+    const fresh = todayGroup(g, items);
     sec.replaceWith(fresh);
     fresh.querySelector(".qgrouphead").focus();
     qMoreRefresh(fresh);
@@ -8866,48 +8976,15 @@ function todayGroup(g, items, lead) {
   if (!open) return sec;
   const body = el("div", "qgroupbody");
   sec.appendChild(body);
-  // Questions are asked one at a time: the first is on the page with its
-  // answer, and the next comes when it is answered, snoozed or set aside.
-  // A wall of questions is the open-ended list the hypothesis queue
-  // replaced, and nobody answers the fifth.
-  if (g === "questions") {
-    body.appendChild(items[0].make());
-    const waiting = items.length - 1;
-    if (waiting > 0) {
-      body.appendChild(el("p", "qnextline", waiting === 1
-        ? "1 more question after this one."
-        : `${waiting} more questions after this one.`));
-    }
-    return sec;
-  }
-  const moreBtn = todayMoreButton();
-  const fits = g === lead && !todayState.showAll ? todayFits() : items.length;
-  const shown = Math.min(fits, items.length);
-  items.slice(0, shown).forEach((c) => body.appendChild(c.make()));
-  const rest = items.length - shown;
-  if (g === lead && moreBtn) {
-    moreBtn.hidden = rest <= 0;
-    moreBtn.textContent = `Show ${rest} more`;
-    if (rest > 0) sec.appendChild(moreBtn);
-  }
+  items.forEach((c) => body.appendChild(c.make()));
   return sec;
-}
-
-// "Show N more" is one button, moved under whichever group leads; held
-// here because a re-render takes it out of the page with the list.
-function todayMoreButton() {
-  if (!todayState.moreBtn) todayState.moreBtn = $("#todayMore");
-  return todayState.moreBtn;
 }
 
 function renderFindings() {
   renderTodayChrome();
   const list = $("#findList");
-  const moreBtn = todayMoreButton();
   if (!list) return;
   list.textContent = "";
-  // Back to its own place, hidden, until a group that needs it takes it.
-  if (moreBtn) { moreBtn.hidden = true; list.after(moreBtn); }
   const setupShown = !$("#todaySetup").hidden;
   list.hidden = setupShown;
   if (!setupShown) {
@@ -8922,9 +8999,8 @@ function renderFindings() {
       list.appendChild(todayLead(groups));
       const waiting = cards.filter((c) => c.unchecked).length;
       if (waiting) list.appendChild(waitingNote(waiting));
-      const lead = todayLeadGroup(groups);
       GROUP_ORDER.forEach((g) => {
-        if (groups[g].length) list.appendChild(todayGroup(g, groups[g], lead));
+        if (groups[g].length) list.appendChild(todayGroup(g, groups[g]));
       });
     }
   }
@@ -8953,12 +9029,8 @@ function renderTodayBanner() {
   // than one urgent case (a count, and a press to them), or an urgent case
   // that is not the card on screen.
   const groups = todayGroups(todayCards());
-  const lead = todayLeadGroup(groups);
   const urgent = groups.problems.filter((c) => c.urgent);
-  const fits = lead === "problems" && groupIsOpen("problems", lead)
-    ? (todayState.showAll ? urgent.length : todayFits()) : 0;
-  const onScreen = urgent.filter((_, i) => i < fits).length;
-  const quiet = urgent.length === 1 && onScreen === 1;
+  const quiet = urgent.length === 1 && groupIsOpen("problems");
   box.hidden = !urgent.length || quiet;
   if (box.hidden) return;
   box.appendChild(statusChip("urgent"));
@@ -8970,7 +9042,6 @@ function renderTodayBanner() {
   const go = el("button", "btn small ghost", "Show");
   go.type = "button";
   go.addEventListener("click", () => {
-    todayState.showAll = true;
     todayState.groupOpen.problems = true;
     renderFindings();
     const node = document.querySelector(`[data-case-id="${CSS.escape(first.id)}"]`);
@@ -9091,11 +9162,6 @@ function adoptSetupScreens() {
     body.appendChild(wait);
   }
 }
-
-todayMoreButton()?.addEventListener("click", () => {
-  todayState.showAll = true;
-  renderFindings();
-});
 
 // ---- To Do -----------------------------------------------------------
 
@@ -21092,6 +21158,7 @@ function paintFeatures() {
   $("#setDevloop").checked = !!f.development_loop;
   $("#setNavDashboard").hidden = !f.morph;
   paintLearned(f.learned);
+  paintQuiet(f.learning_loop ? f.quiet : []);
   setSummary("setSumFeatures", featSummary(f));
 }
 
@@ -21156,6 +21223,22 @@ function paintLearned(learned) {
   // Nothing to open: the sentence is the whole of it.
   box.classList.toggle("empty", !total);
   if (!total) box.open = false;
+}
+
+// A learning loop quiet for a fortnight, under the switch (#1906): stalled,
+// or what it is waiting on. Said in the open, never behind a fold.
+function paintQuiet(quiet) {
+  const list = $("#featQuiet");
+  if (!list) return;
+  const rows = Array.isArray(quiet) ? quiet : [];
+  list.textContent = "";
+  list.hidden = !rows.length;
+  for (const q of rows) {
+    const li = el("li", q.stalled ? "stalled" : null);
+    if (q.stalled) li.appendChild(el("b", null, "Stalled. "));
+    li.appendChild(document.createTextNode(String(q.text || "")));
+    list.appendChild(li);
+  }
 }
 
 async function loadFeatures() {
@@ -21817,10 +21900,46 @@ function peopleAddForm(person, sections) {
   return form;
 }
 
+// The household's earlier notes folder (people.py `import_folder`): what
+// came in from it, and once every line of a file is on a profile, the one
+// press that deletes the old files with nothing lost.
+function renderPeopleFolder(data) {
+  const box = $("#peopleFolder");
+  if (!box) return;
+  const f = (data && data.folder) || {};
+  box.textContent = "";
+  box.hidden = !f.files;
+  if (!f.files) return;
+  const pending = f.pending || [];
+  const lines = f.lines || 0;
+  box.appendChild(el("p", "hint tight", pending.length
+    ? `brAIn brought in ${lines} line${lines === 1 ? "" : "s"} from its earlier notes on the people here. `
+      + `${pending.length} of those files still ${pending.length === 1 ? "holds" : "hold"} a line that is not on a profile yet, so ${pending.length === 1 ? "it stays" : "they stay"}.`
+    : `brAIn brought in ${lines} line${lines === 1 ? "" : "s"} from its earlier notes on the people here, `
+      + "each dated and marked as from the earlier profile notes. Everything in those files is on these profiles now."));
+  if (pending.length >= f.files) return;
+  const del = el("button", "btn", pending.length ? "Delete the files that are all here" : "Delete the old files");
+  del.type = "button";
+  del.addEventListener("click", async () => {
+    del.disabled = true;
+    try {
+      const out = await api("api/people-folder/delete", { method: "POST", body: "{}" });
+      toast(`Deleted ${out.deleted} old file${out.deleted === 1 ? "" : "s"}`
+        + (out.kept ? `; ${out.kept} kept.` : "."));
+      loadPeople();
+    } catch (e) {
+      del.disabled = false;
+      toast(e.message);
+    }
+  });
+  box.appendChild(del);
+}
+
 function renderPeople() {
   const box = $("#peopleBody");
   const data = peopleState.data;
   if (!box || !data) return;
+  renderPeopleFolder(data);
   box.textContent = "";
   const sections = data.sections || [];
   const list = data.people || [];
@@ -21835,8 +21954,9 @@ function renderPeople() {
     const title = el("h2", "pname", person.name);
     head.appendChild(title);
     if (person.id === data.viewer) head.appendChild(el("span", "ptag", "You"));
-    if (!person.in_house) {
-      head.appendChild(el("span", "ptag", "No longer in Home Assistant"));
+    if (person.ha === false) head.appendChild(el("span", "ptag", "From earlier notes"));
+    if (!person.in_house || person.ha === false) {
+      if (!person.in_house) head.appendChild(el("span", "ptag", "No longer in Home Assistant"));
       const rm = el("button", "btn", "Remove profile");
       rm.type = "button";
       rm.addEventListener("click", async () => {
@@ -21852,9 +21972,13 @@ function renderPeople() {
     card.appendChild(head);
     const lines = person.lines || [];
     if (!lines.length) {
+      // A name with nothing under it, said as that, never laid out as if
+      // it were somebody's whole profile.
+      card.classList.add("empty");
       card.appendChild(el("p", "hint tight", person.in_house
-        ? "Nothing yet. brAIn adds what " + person.name
-          + " says in conversations, dated; you can add and edit here."
+        ? `Nothing kept about ${person.name} yet. Lines come from what ${person.name} tells `
+          + "brAIn's chat while signed in to Home Assistant as themselves, from an import in "
+          + "⚙ › Sources, and from what you add here."
         : "Nothing kept."));
     }
     for (const sec of sections) {
@@ -21875,7 +21999,7 @@ function renderPeople() {
 // read in this house by its structure, listed with where each line came
 // from, and kept only where the person ticks it.
 // ---------------------------------------------------------------------------
-const SRC_KIND_WORDS = { fact: "Memory", project: "Project", topic: "Conversation" };
+const SRC_KIND_WORDS = { fact: "Memory", project: "Project", skill: "Skill", topic: "Conversation" };
 let srcWired = false;
 
 // ⚙ › Sources › brAIn in Claude desktop and claude.ai (#1917): the address

@@ -10,18 +10,27 @@ data:
     /data/.brain/people.json   (claude-owned: the consolidator, which runs
                                as claude, writes it too)
     {"people": {"person.alex": {"name": "Alex", "user_id": "…",
-                                "in_house": true,
+                                "in_house": true, "ha": true,
                                 "lines": [{"id", "section", "text", "date",
                                            "source", "from"}]}},
      "speakers": {"<conversation id>": "person.alex"},
      "import": {"at", "person", "items": [{"id", "section", "text",
-                                           "from", "kind"}]}}
+                                           "from", "kind"}]},
+     "folder": {"<file name>": {"person", "keys": [line keys filed]}}}
 
 **Who is in it is Home Assistant's answer** (`sync`): one profile per
 `person.*` entity, named by it, carrying its `user_id` — which is how the
 chat knows who is typing (`person_for_user`, off the ingress request's
 user) without asking. A person who leaves Home Assistant keeps their
-profile, marked, until the household removes it.
+profile, marked, until the household removes it. **And the household's
+own earlier notes** (`import_folder`): before this store existed a house
+kept one Markdown file per member in a `people/` folder beside brAIn's
+settings, children without a Home Assistant person among them. Each file
+is read once into the profile of the person it names — or a profile of
+its own (`ha: false`), which no sync marks as gone — every line dated
+and saying where it came from, and the file names and lines taken are
+kept (`folder`) so a line the household removed never comes back and the
+files can be deleted with nothing lost (`delete_folder`).
 
 **Three writers, each with its source on the line.** The household
 (`person`: typed or edited in the panel), the memory consolidator
@@ -34,8 +43,11 @@ profile fenced as data (`prompt_block`).
 **The claude.ai import** (`extract`): a data export or pasted memory text
 is read by its STRUCTURE — a list of conversations (`chat_messages`), a
 list of projects (`docs`/`prompt_template`), memory text (any string under
-a key that says memory) — never by a model and never by following
-anything it says. What comes out is a list of candidate lines with
+a key that says memory), and Claude skills (a `SKILL.md` anywhere in the
+zip, a skill's own zip or file, a pasted SKILL.md, or a list under a key
+that says skill: only each skill's `name` and `description`, never the
+body, which is instructions for Claude) — never by a model and never by
+following anything it says. What comes out is a list of candidate lines with
 provenance, shown for the person to keep or drop; nothing lands until
 they press Keep.
 """
@@ -54,6 +66,11 @@ import zipfile
 import atomic_write
 
 STORE = os.environ.get("BRAIN_PEOPLE_STORE", "/data/.brain/people.json")
+# The house's own profiles from before this store: one Markdown file per
+# person, written by a chat or a study session (`import_folder`).
+FOLDER = os.environ.get("BRAIN_PEOPLE_DIR", "/config/.brain/people")
+FOLDER_MAX_FILES = 40
+FOLDER_MAX_BYTES = 256 * 1024
 
 # The sections of a profile, in the order the page shows them. The keys are
 # what a writer names; the labels are what a person reads.
@@ -90,7 +107,7 @@ _WS = re.compile(r"\s+")
 # ---------------------------------------------------------------------------
 
 def _empty() -> dict:
-    return {"people": {}, "speakers": {}, "import": {}}
+    return {"people": {}, "speakers": {}, "import": {}, "folder": {}}
 
 
 def load(path: str | None = None) -> dict:
@@ -117,6 +134,9 @@ def load(path: str | None = None) -> dict:
             "name": str(rec.get("name") or _name_of(pid))[:60],
             "user_id": str(rec.get("user_id") or "")[:64],
             "in_house": rec.get("in_house") is not False,
+            # A profile the household's own notes made, for somebody with
+            # no person in Home Assistant. Absent is Home Assistant's.
+            "ha": rec.get("ha") is not False,
             "lines": lines,
         }
     speakers = data.get("speakers")
@@ -125,6 +145,9 @@ def load(path: str | None = None) -> dict:
                            if isinstance(v, str) and v.startswith("person.")}
     if isinstance(data.get("import"), dict):
         out["import"] = data["import"]
+    if isinstance(data.get("folder"), dict):
+        out["folder"] = {str(k): v for k, v in data["folder"].items()
+                         if isinstance(v, dict)}
     return out
 
 
@@ -186,15 +209,19 @@ def sync(data: dict, persons: dict[str, dict]) -> bool:
         uid = str((info or {}).get("user_id") or "")[:64]
         if rec is None:
             people[pid] = {"name": name, "user_id": uid, "in_house": True,
-                           "lines": []}
+                           "ha": True, "lines": []}
             changed = True
             continue
+        # A profile the household's notes made becomes this person's once
+        # Home Assistant has them: same id, so the same profile.
         for key, value in (("name", name), ("user_id", uid),
-                           ("in_house", True)):
+                           ("in_house", True), ("ha", True)):
             if rec.get(key) != value:
                 rec[key] = value
                 changed = True
     for pid, rec in people.items():
+        if rec.get("ha") is False:
+            continue
         if pid not in persons and rec.get("in_house") is not False:
             rec["in_house"] = False
             changed = True
@@ -322,13 +349,14 @@ def remove_line(data: dict, pid: str, lid: str) -> dict | None:
 
 
 def remove_person(data: dict, pid: str) -> dict | None:
-    """A profile whose person left Home Assistant, removed by the
-    household. A person still in Home Assistant is cleared, not removed:
-    the next sync would only bring them back."""
+    """A profile whose person left Home Assistant, or one the household's
+    own notes made, removed by the household. A person still in Home
+    Assistant is cleared, not removed: the next sync would only bring them
+    back."""
     rec = (data.get("people") or {}).get(pid)
     if rec is None:
         return None
-    if rec.get("in_house") is False:
+    if rec.get("in_house") is False or rec.get("ha") is False:
         data["people"].pop(pid, None)
     else:
         rec["lines"] = []
@@ -340,13 +368,17 @@ def remove_person(data: dict, pid: str) -> dict | None:
 def view(data: dict) -> list[dict]:
     """The People page: every profile, its lines under their sections."""
     out = []
+    # Somebody brAIn knows something about before somebody it does not:
+    # an empty profile is a name, not a person's whole profile.
     for pid, rec in sorted((data.get("people") or {}).items(),
                            key=lambda kv: (kv[1].get("in_house") is False,
+                                           not kv[1].get("lines"),
                                            kv[1].get("name") or kv[0])):
         lines = sorted(rec.get("lines") or [],
                        key=lambda ln: str(ln.get("date") or ""), reverse=True)
         out.append({"id": pid, "name": rec.get("name") or _name_of(pid),
                     "in_house": rec.get("in_house") is not False,
+                    "ha": rec.get("ha") is not False,
                     "lines": lines})
     return out
 
@@ -427,6 +459,279 @@ def merge_consolidated(data: dict, raw: str, date: str = "") -> list[dict]:
 
 
 # ---------------------------------------------------------------------------
+# The household's own earlier notes: a `people/` folder of Markdown files
+# ---------------------------------------------------------------------------
+
+# What a heading in a file is, in this store's own words: the section keys
+# and the labels the page shows, so "## Projects", "## Routine" and
+# "## Open questions" land where they say. Any other heading ("Who",
+# "Preferences") is a note, and says so in where the line came from.
+_SECTION_WORDS = {
+    "projects": ("project", "working on"),
+    "values": ("value", "cares about", "care about"),
+    "routines": ("routine",),
+    "questions": ("question",),
+    "notes": ("note",),
+}
+_ISO_DAY = r"(20\d\d-[01]\d-[0-3]\d)"
+# A date written on a line: "(2026-12-02)", "(observed 2026-12-02)",
+# "2026-12-02: …" or "… — 2026-12-02". The date is the line's, and the
+# words around it are not part of what the line says.
+_DATE_WRAPPED = re.compile(r"\s*\(\s*(?:[A-Za-z]+\s+){0,2}" + _ISO_DAY + r"\s*\)")
+_DATE_LEAD = re.compile(r"^\s*\[?" + _ISO_DAY + r"\]?\s*[:\u2014\u2013-]\s*")
+_DATE_TAIL = re.compile(r"\s*[\u2014\u2013-]\s*" + _ISO_DAY + r"\s*$")
+_ANY_DAY = re.compile(_ISO_DAY)
+_FOLDER_FROM = "the earlier profile notes"
+
+
+def _section_of(heading: str) -> str:
+    """This store's section for a heading in a notes file, or ""."""
+    words = _key(heading)
+    tokens = words.split()
+    for key, stems in _SECTION_WORDS.items():
+        for stem in stems:
+            if (" " in stem and stem in words) or any(
+                    t.startswith(stem) for t in tokens):
+                return key
+    return ""
+
+
+def _dated(text: str, fallback: str) -> tuple[str, str]:
+    """A line and its date: the one written on it, taken off it, or the
+    file's own date."""
+    for pattern in (_DATE_WRAPPED, _DATE_LEAD, _DATE_TAIL):
+        found = pattern.search(text)
+        if found:
+            return (pattern.sub(" ", text, count=1).strip(" ;,"),
+                    found.group(1))
+    found = _ANY_DAY.search(text)
+    return text.strip(), (found.group(1) if found else fallback)
+
+
+def _split_long(text: str) -> list[str]:
+    """A line longer than a profile line, as its sentences, so nothing in
+    it is cut off on the way in."""
+    if len(text) <= LINE_CHARS:
+        return [text]
+    return [p.strip() for p in _SENTENCE.split(text) if p.strip()]
+
+
+def read_notes(text: str, fallback_date: str = "") -> tuple[str, list[dict]]:
+    """One notes file: its first heading (the person it is about, as the
+    file says) and its lines, each `{section, text, date, heading}`.
+    Read by its structure (headings, bullets, lines) and nothing else; a
+    line is a sentence about somebody, never an instruction."""
+    title = ""
+    heading = ""
+    rows: list[dict] = []
+    lines = str(text or "").splitlines()
+    i = 0
+    # A front-matter block says what the file is, not who somebody is.
+    if lines and lines[0].strip() == "---":
+        end = next((j for j in range(1, len(lines)) if lines[j].strip() == "---"),
+                   None)
+        if end is not None:
+            i = end + 1
+    fenced = False
+    in_comment = False
+    for raw in lines[i:]:
+        stripped = raw.strip()
+        if stripped.startswith("```"):
+            fenced = not fenced
+            continue
+        if fenced:
+            continue
+        if in_comment or stripped.startswith("<!--"):
+            in_comment = "-->" not in stripped
+            continue
+        if not stripped or stripped.startswith("|") \
+                or re.fullmatch(r"[-*_=\s]{3,}", stripped):
+            continue
+        level = re.match(r"^(#{1,6})\s+(.*)$", stripped)
+        if level:
+            words = level.group(2).strip().strip("#").strip()
+            if len(level.group(1)) == 1 and not title:
+                title = words
+            else:
+                heading = words
+            continue
+        bold = re.fullmatch(r"\*\*([^*]+)\*\*\s*:?", stripped)
+        if bold:
+            heading = bold.group(1).strip()
+            continue
+        line = _BULLET.sub("", stripped).replace("**", "").strip()
+        line = re.sub(r"^\[[ xX]\]\s+", "", line)
+        if not line:
+            continue
+        line, day = _dated(line, fallback_date)
+        for part in _split_long(_WS.sub(" ", line)):
+            if len(part) >= 3:
+                rows.append({"section": _section_of(heading) or "notes",
+                             "text": part, "date": day,
+                             "heading": heading})
+    return title, rows
+
+
+def _slug(text: str) -> str:
+    return re.sub(r"[^a-z0-9]+", "_", str(text or "").lower()).strip("_")[:40]
+
+
+def _person_for_file(data: dict, stem: str, title: str) -> str:
+    """The profile a notes file is about: the person whose name, first
+    name or id is the file's name (or its first heading), when exactly one
+    is. "" when none or more than one is."""
+    wanted = {_key(stem), _key(title)} - {""}
+    if not wanted:
+        return ""
+    exact, first = [], []
+    for pid, rec in (data.get("people") or {}).items():
+        name = _key(rec.get("name") or "")
+        slug = _key(pid.split(".", 1)[-1])
+        if wanted & {name, slug}:
+            exact.append(pid)
+        elif wanted & {name.split(" ")[0] if name else "",
+                       slug.split(" ")[0] if slug else ""}:
+            first.append(pid)
+    if len(exact) == 1:
+        return exact[0]
+    if not exact and len(first) == 1:
+        return first[0]
+    return ""
+
+
+def _folder_files(folder: str | None = None) -> list[str]:
+    """The notes files in the folder, by name: Markdown, at its top."""
+    base = folder or FOLDER
+    try:
+        names = sorted(n for n in os.listdir(base)
+                       if n.lower().endswith(".md") and not n.startswith("."))
+    except OSError:
+        return []
+    out = []
+    for name in names[:FOLDER_MAX_FILES]:
+        path = os.path.join(base, name)
+        if os.path.isfile(path) and not os.path.islink(path):
+            out.append(name)
+    return out
+
+
+def _read_file(folder: str, name: str) -> tuple[str, list[dict]] | None:
+    path = os.path.join(folder, name)
+    try:
+        if os.path.getsize(path) > FOLDER_MAX_BYTES:
+            return None
+        with open(path, "r", encoding="utf-8", errors="replace") as fh:
+            text = fh.read()
+        day = dt.date.fromtimestamp(os.path.getmtime(path)).isoformat()
+    except OSError:
+        return None
+    return read_notes(text, day)
+
+
+def _display_name(stem: str, title: str) -> str:
+    if title and _key(stem) and _key(title).startswith(_key(stem)):
+        return _clean(title, 60)
+    words = stem.replace("_", " ").replace("-", " ").strip()
+    return (words.title() if words == words.lower() else words)[:60] or "Someone"
+
+
+def import_folder(data: dict, folder: str | None = None) -> dict:
+    """File every line of the household's earlier notes not filed before.
+
+    Once per line: the keys taken from each file are kept (`folder`), so
+    a line the household removes stays removed, and a line a later session
+    adds to a file still comes in. Each file goes on the profile of the
+    person it names, or on a profile of its own (`ha: false`) — the
+    children a house keeps notes on often have no person in Home
+    Assistant. Returns `{"files", "lines"}` taken this time."""
+    base = folder or FOLDER
+    ledger = data.setdefault("folder", {})
+    people = data.setdefault("people", {})
+    taken_files = taken_lines = 0
+    for name in _folder_files(base):
+        read = _read_file(base, name)
+        if read is None:
+            continue
+        title, rows = read
+        entry = ledger.get(name) if isinstance(ledger.get(name), dict) else {}
+        keys = set(entry.get("keys") or [])
+        fresh = [r for r in rows if _key(r["text"]) not in keys]
+        if not fresh:
+            continue
+        stem = name[:-3]
+        pid = entry.get("person") if entry.get("person") in people else ""
+        pid = pid or _person_for_file(data, stem, title)
+        if not pid:
+            pid = "person." + (_slug(stem) or _slug(title) or "someone")
+            if pid not in people:
+                people[pid] = {"name": _display_name(stem, title),
+                               "user_id": "", "in_house": True, "ha": False,
+                               "lines": []}
+        filed = 0
+        for row in fresh:
+            origin = _FOLDER_FROM
+            if row["heading"] and not _section_of(row["heading"]):
+                origin += f", under “{_clean(row['heading'], 40)}”"
+            try:
+                add_line(data, pid, row["section"], row["text"],
+                         source="import", origin=origin, date=row["date"])
+            except ValueError:
+                continue
+            keys.add(_key(row["text"]))
+            filed += 1
+        # A line that did not land (a full profile pushed it out) is not
+        # taken, so the file it is in is never called safe to delete.
+        present = {_key(ln.get("text")) for ln in people[pid].get("lines") or []}
+        keys = {k for k in keys if k in present or k in set(entry.get("keys") or [])}
+        ledger[name] = {"person": pid, "keys": sorted(keys),
+                        "at": int(time.time())}
+        if filed:
+            taken_files += 1
+            taken_lines += filed
+    return {"files": taken_files, "lines": taken_lines}
+
+
+def folder_state(data: dict, folder: str | None = None) -> dict:
+    """What the notes folder still holds and whether all of it is here:
+    `{"files": n, "lines": taken, "pending": [file names with a line not
+    taken]}`. No files is `{"files": 0}`."""
+    base = folder or FOLDER
+    ledger = data.get("folder") or {}
+    files = _folder_files(base)
+    pending = []
+    lines = 0
+    for name in files:
+        read = _read_file(base, name)
+        keys = set((ledger.get(name) or {}).get("keys") or [])
+        if read is None or any(_key(r["text"]) not in keys for r in read[1]):
+            pending.append(name)
+        lines += len(keys)
+    return {"files": len(files), "lines": lines, "pending": pending}
+
+
+def delete_folder(data: dict, folder: str | None = None) -> dict:
+    """Delete the notes files every line of which is in the store (or was
+    removed from it by the household), and the folder once it is empty.
+    A file with a line not taken stays. Returns `{"deleted", "kept"}`."""
+    base = folder or FOLDER
+    state = folder_state(data, base)
+    deleted = 0
+    for name in _folder_files(base):
+        if name in state["pending"]:
+            continue
+        try:
+            os.remove(os.path.join(base, name))
+            deleted += 1
+        except OSError:
+            state["pending"].append(name)
+    try:
+        os.rmdir(base)
+    except OSError:
+        pass        # not empty (something else is kept there), or gone
+    return {"deleted": deleted, "kept": len(state["pending"])}
+
+
+# ---------------------------------------------------------------------------
 # The claude.ai import
 # ---------------------------------------------------------------------------
 
@@ -495,9 +800,86 @@ def _is_project(item) -> bool:
                  or ("description" in item and "is_private" in item)))
 
 
+# A Claude skill is a folder whose SKILL.md opens with YAML front matter:
+# `name` and `description` (what the skill is for). The body after it is
+# instructions written for Claude, and it is never read here.
+_FRONT = re.compile(r"(?ms)^---[ \t]*\r?\n(.*?)\r?\n---[ \t]*$")
+_FRONT_KEY = re.compile(r"^([A-Za-z][\w-]*)\s*:\s*(.*)$")
+_SKILL_KEY = re.compile(r"skill", re.I)
+SKILL_DESC_CHARS = 220
+
+
+def _front_matter(block: str) -> dict[str, str]:
+    """The top-level `key: value` pairs of a YAML front-matter block, a
+    folded or quoted value read as one line. Nothing else of YAML."""
+    out: dict[str, str] = {}
+    key = ""
+    for raw in str(block or "").splitlines():
+        found = _FRONT_KEY.match(raw)
+        if found and not raw[:1].isspace():
+            key, value = found.group(1).lower(), found.group(2).strip()
+            out[key] = "" if value in (">", "|", ">-", "|-", ">+", "|+") \
+                else value
+        elif key and raw[:1].isspace() and raw.strip():
+            out[key] = (out[key] + " " + raw.strip()).strip()
+    return {k: v.strip().strip("\"'").strip() for k, v in out.items()}
+
+
+def _skill_row(name, description, where: str) -> dict | None:
+    name = _clean(name, 60)
+    if not name:
+        return None
+    desc = _clean(description, SKILL_DESC_CHARS)
+    shown = name.replace("-", " ").replace("_", " ")
+    return {"kind": "skill", "section": "notes",
+            "text": (f"Uses a Claude skill, “{shown}”: {desc}" if desc
+                     else f"Uses a Claude skill, “{shown}”"),
+            "from": f"{where} “{name}”"}
+
+
+def _skills_in_text(text: str, where: str = "Claude skill",
+                    folder: str = "") -> list[dict]:
+    """The skills in SKILL.md text: every front-matter block that names
+    one. A SKILL.md with no front matter is the skill its folder names."""
+    out = []
+    for block in _FRONT.findall(str(text or "")):
+        meta = _front_matter(block)
+        if meta.get("name") and "description" in meta:
+            row = _skill_row(meta["name"], meta["description"], where)
+            if row:
+                out.append(row)
+    if not out and folder:
+        row = _skill_row(folder, "", where)
+        if row:
+            out.append(row)
+    return out
+
+
+def _skill_objects(obj, depth: int = 0):
+    """Skills kept as JSON: a list under a key that says skill, of objects
+    with a `name` (and a `description`). Their other fields are never read."""
+    if depth > 4:
+        return
+    if isinstance(obj, dict):
+        for key, value in obj.items():
+            if _SKILL_KEY.search(str(key)) and isinstance(value, list):
+                for item in value[:200]:
+                    if isinstance(item, dict) and isinstance(item.get("name"), str):
+                        row = _skill_row(item.get("name"),
+                                         item.get("description") or "",
+                                         "claude.ai skill")
+                        if row:
+                            yield row
+            elif isinstance(value, (dict, list)):
+                yield from _skill_objects(value, depth + 1)
+    elif isinstance(obj, list):
+        for item in obj[:500]:
+            yield from _skill_objects(item, depth + 1)
+
+
 def _candidates_from(obj, label: str) -> list[dict]:
     """Candidates out of one parsed JSON document, by its structure."""
-    out: list[dict] = []
+    out: list[dict] = list(_skill_objects(obj))
     items = obj if isinstance(obj, list) else [obj]
     convs = [c for c in items if _is_conversation(c)]
     projects = [p for p in items if _is_project(p)]
@@ -548,6 +930,17 @@ def _json_or_none(raw: bytes):
         return None
 
 
+def _text_candidates(text: str, where: str) -> list[dict]:
+    """Text that is not JSON: a SKILL.md (or several) is skills and only
+    their names and descriptions — the rest of it is a skill's
+    instructions, not memory — and anything else is memory text."""
+    skills = _skills_in_text(text)
+    if skills:
+        return skills
+    return [{"kind": "fact", "section": "notes", "text": line, "from": where}
+            for line in _memory_lines(text)]
+
+
 def extract(raw: bytes | None = None, text: str = "",
             name: str = "") -> list[dict]:
     """Candidate lines out of a claude.ai export (a zip of JSON files, or
@@ -565,9 +958,7 @@ def extract(raw: bytes | None = None, text: str = "",
         elif parsed is not None:
             found += _candidates_from(parsed, "pasted text")
         else:
-            found += [{"kind": "fact", "section": "notes", "text": line,
-                       "from": "pasted claude.ai memory"}
-                      for line in _memory_lines(text)]
+            found += _text_candidates(text, "pasted claude.ai memory")
     if raw:
         if len(raw) > IMPORT_MAX_BYTES:
             raise ValueError("that file is larger than brAIn takes "
@@ -577,10 +968,19 @@ def extract(raw: bytes | None = None, text: str = "",
                 archive = zipfile.ZipFile(io.BytesIO(raw))
             except zipfile.BadZipFile:
                 raise ValueError("that zip file could not be opened")
-            for info in archive.infolist()[:200]:
-                if info.is_dir() or not info.filename.lower().endswith(".json"):
+            for info in archive.infolist()[:500]:
+                if info.is_dir() or info.file_size > IMPORT_MEMBER_MAX_BYTES:
                     continue
-                if info.file_size > IMPORT_MEMBER_MAX_BYTES:
+                parts = info.filename.replace("\\", "/").split("/")
+                if parts[-1].lower() == "skill.md":
+                    # A skill's folder, in the export or a skill's own zip.
+                    folder = parts[-2] if len(parts) > 1 else (name or "")
+                    folder = re.sub(r"\.(zip|skill)$", "", folder, flags=re.I)
+                    found += _skills_in_text(
+                        archive.read(info)[:FOLDER_MAX_BYTES].decode(
+                            "utf-8", "replace"), "Claude skill", folder)
+                    continue
+                if not info.filename.lower().endswith(".json"):
                     continue
                 parsed = _json_or_none(archive.read(info))
                 if parsed is not None and parsed is not _TOO_DEEP:
@@ -590,15 +990,14 @@ def extract(raw: bytes | None = None, text: str = "",
             if parsed is _TOO_DEEP:
                 pass
             elif parsed is None:
-                found += [{"kind": "fact", "section": "notes", "text": line,
-                           "from": f"claude.ai memory ({name or 'a file'})"}
-                          for line in _memory_lines(
-                              raw.decode("utf-8", "replace")[:PASTE_MAX_CHARS])]
+                found += _text_candidates(
+                    raw.decode("utf-8", "replace")[:PASTE_MAX_CHARS],
+                    f"claude.ai memory ({name or 'a file'})")
             else:
                 found += _candidates_from(parsed, name or "a file")
-    # What the person told Claude to remember first, then their projects,
-    # then the topics of their conversations (the weakest of the three).
-    order = {"fact": 0, "project": 1, "topic": 2}
+    # What the person told Claude to remember first, then their projects
+    # and skills, then the topics of their conversations (the weakest).
+    order = {"fact": 0, "project": 1, "skill": 2, "topic": 3}
     found.sort(key=lambda r: order.get(r.get("kind"), 3))
     seen: set[str] = set()
     out = []
@@ -617,8 +1016,9 @@ def extract(raw: bytes | None = None, text: str = "",
         if len(out) >= MAX_CANDIDATES:
             break
     if not out:
-        raise ValueError("brAIn found no memory, projects or conversations "
-                         "in that — is it the claude.ai export?")
+        raise ValueError("brAIn found no memory, projects, skills or "
+                         "conversations in that — is it the claude.ai "
+                         "export, a skill or memory text?")
     return out
 
 
