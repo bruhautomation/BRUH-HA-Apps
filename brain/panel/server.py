@@ -3967,7 +3967,7 @@ async def h_case_respond(request: web.Request) -> web.Response:
         raise web.HTTPBadRequest(text="type a reply first")
     case = await asyncio.to_thread(cases.get, case_id)
     if case is None:
-        raise web.HTTPNotFound(text="no such case")
+        raise _gone()
     now = time.time()
     _respond_prune(now)
     if (RESPOND_RESULTS.get(case_id) or {}).get("state") == "running":
@@ -14393,10 +14393,26 @@ def _finding_ts(request: web.Request) -> int:
         raise web.HTTPBadRequest(text="bad finding id")
 
 
+# What a press on a card whose case has already gone answers (#1947): a
+# card drawn from the page's last read, ended meanwhile somewhere else (a
+# chat, the phone, Morph, another tab). Typed, so the panel takes the card
+# off the screen and says this sentence, rather than reading "no such
+# case" out of the error's text.
+GONE_WORDS = ("That was already dealt with somewhere else, "
+              "so it is off the list now.")
+
+
+def _gone() -> web.HTTPNotFound:
+    """The 404 a card's press gets when its case or finding is gone."""
+    return web.HTTPNotFound(
+        text=json.dumps({"error": GONE_WORDS, "gone": True}),
+        content_type="application/json")
+
+
 def _finding_or_404(request: web.Request) -> dict:
     finding = findings_store.get(_finding_ts(request))
     if finding is None:
-        raise web.HTTPNotFound(text="no such finding")
+        raise _gone()
     return finding
 
 
@@ -24427,7 +24443,7 @@ def _case_end_finding(key, word: str, note: str):
     async def run() -> dict:
         finding = await asyncio.to_thread(findings_store.get, int(key))
         if finding is None:
-            return {"error": "no such finding"}
+            return {"error": "no such finding", "gone": True}
         payload, fact = await _end_finding(finding, spec, note)
         payload["undo"] = _ending_undo(finding, spec, fact, payload)
         return payload
@@ -24445,7 +24461,7 @@ def _case_finding_todo(key):
     async def run() -> dict:
         finding = await asyncio.to_thread(findings_store.get, int(key))
         if finding is None:
-            return {"error": "no such finding"}
+            return {"error": "no such finding", "gone": True}
         return await _move_finding_to_todo(finding)
     return run
 
@@ -24472,7 +24488,7 @@ def _case_todo_done(key):
     async def run() -> dict:
         item = await asyncio.to_thread(todo_store.get, int(key))
         if item is None:
-            return {"error": "no such item"}
+            return {"error": "no such item", "gone": True}
         payload = await _finish_todo(item)
         return payload if payload is not None else {"error": "no such item"}
     return run
@@ -24487,7 +24503,7 @@ def _case_todo_drop(key):
     async def run() -> dict:
         item = await asyncio.to_thread(todo_store.get, int(key))
         if item is None:
-            return {"error": "no such item"}
+            return {"error": "no such item", "gone": True}
         payload = await _drop_todo(item, ignore=True)
         return payload if payload is not None else {"error": "no such item"}
     return run
@@ -24631,7 +24647,7 @@ async def h_case_get(request: web.Request) -> web.Response:
     the full text could be read nowhere)."""
     found = await asyncio.to_thread(_case_or_card, request.match_info["id"])
     if found is None:
-        raise web.HTTPNotFound(text="no such case")
+        raise _gone()
     return web.json_response(found)
 
 
@@ -24653,7 +24669,7 @@ async def h_case_verb(request: web.Request) -> web.Response:
 
     case = await asyncio.to_thread(cases.get, case_id, now)
     if case is None:
-        raise web.HTTPNotFound(text="no such case")
+        raise _gone()
     ended = await asyncio.to_thread(
         cases.end, case_id, verb, note, hooks=CASE_HOOKS, now=now)
     if ended is None:
@@ -24663,6 +24679,9 @@ async def h_case_verb(request: web.Request) -> web.Response:
 
     work = ended.pop("result", None)
     outcome = await work() if callable(work) else None
+    if isinstance(outcome, dict) and outcome.get("gone"):
+        # The row went between the read above and the hook's own read.
+        raise _gone()
     if isinstance(outcome, dict) and outcome.get("error"):
         # The hook refused in its own words — a proposal Home Assistant
         # would not load, a row somebody answered from a phone a second

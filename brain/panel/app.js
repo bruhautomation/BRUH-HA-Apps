@@ -253,7 +253,20 @@ async function api(path, opts = {}) {
           continue;
         }
       }
-      if (!resp.ok) throw new Error((await resp.text()) || `HTTP ${resp.status}`);
+      if (!resp.ok) {
+        const text = await resp.text();
+        const gone = goneAnswer(resp.status, text);
+        if (gone) {
+          // A card's case went somewhere else meanwhile (#1947): the card
+          // leaves the screen now, and every caller's toast says the
+          // server's plain sentence instead of the route's 404.
+          cardGone(path);
+          const err = new Error(gone);
+          err.gone = true;
+          throw err;
+        }
+        throw new Error(text || `HTTP ${resp.status}`);
+      }
       return await resp.json();
     }
   } catch (e) {
@@ -262,6 +275,38 @@ async function api(path, opts = {}) {
   } finally {
     clearTimeout(timer);
   }
+}
+
+// The server's typed "that card's case is gone" answer (`server._gone`):
+// a 404 whose JSON says `gone`. Its sentence, or "" for any other failure.
+function goneAnswer(status, text) {
+  if (status !== 404) return "";
+  try {
+    const body = JSON.parse(text);
+    return body && body.gone === true ? String(body.error || "That was already "
+      + "dealt with somewhere else, so it is off the list now.") : "";
+  } catch (e) {
+    return "";
+  }
+}
+
+// The card a gone answer was about, off the screen at once and the lists
+// read again behind it: the page had drawn it from its last read, and the
+// case was ended meanwhile (in a chat, on a phone, in another tab).
+function cardGone(path) {
+  const m = String(path).match(/api\/(case|finding|todo)\/([^/?]+)/);
+  if (m && typeof state !== "undefined") {
+    const key = decodeURIComponent(m[2]);
+    const id = m[1] === "case" ? key : (m[1] === "finding" ? `f:${key}` : `t:${key}`);
+    if (Array.isArray(state.cases)) {
+      state.cases = state.cases.filter((c) => c.id !== id);
+    }
+    if (m[1] === "finding" && Array.isArray(state.findings)) {
+      state.findings = state.findings.filter((f) => String(f.ts) !== key);
+    }
+  }
+  try { renderFindings(); } catch (e) { /* drawn again below */ }
+  refreshToday().then(renderFindings).catch(() => {});
 }
 
 // ------------------------------------------------------- modal scroll lock
