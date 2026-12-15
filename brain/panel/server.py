@@ -2223,17 +2223,35 @@ async def _send_brief(now: float) -> str:
     state["memory"] = await asyncio.to_thread(
         _memory_block, entities=subjects, query=_subject_names(subjects))
 
-    result = await _claude(
-        engine.run_analyst, brief.frame(reasons, state),
-        await asyncio.to_thread(_voiced, brief.SYSTEM),
-        eff_model(), brief.TIMEOUT_S, brief.MAX_TURNS,
-        "brief", job="brief")
-    if not result.get("ok"):
-        BRIEF_STATE["last_error"] = str(result.get("error") or "no reply")
-        log.warning("morning brief failed: %s", BRIEF_STATE["last_error"])
+    # Every time of day in the prompt is a token the model writes back and
+    # the measured time fills (#1940): a reply that typed a time itself is
+    # asked for once more with what it typed, and never sent as written.
+    prompt, times = brief.tokenise(brief.frame(reasons, state))
+    system = await asyncio.to_thread(_voiced, brief.SYSTEM)
+    body, strays = "", []
+    for attempt in range(2):
+        asked = prompt if not attempt else (
+            prompt + "\n\n" + brief.retry_note(strays))
+        result = await _claude(
+            engine.run_analyst, asked, system,
+            eff_model(), brief.TIMEOUT_S, brief.MAX_TURNS,
+            "brief", job="brief")
+        if not result.get("ok"):
+            BRIEF_STATE["last_error"] = str(result.get("error") or "no reply")
+            log.warning("morning brief failed: %s", BRIEF_STATE["last_error"])
+            return ""
+        body, strays = brief.fill(
+            brief.tidy(result.get("text") or result.get("raw") or ""),
+            times, style)
+        if not strays:
+            break
+    if strays:
+        BRIEF_STATE["last_error"] = (
+            "the reply wrote a time of day itself instead of the measured "
+            "one, twice, so it was not sent")
+        log.warning("morning brief: %s (%s)", BRIEF_STATE["last_error"],
+                    ", ".join(strays[:4]))
         return ""
-
-    body = brief.tidy(result.get("text") or result.get("raw") or "")
     if not body:
         BRIEF_STATE["last_error"] = "the reply was too short to send"
         log.warning("morning brief: %s", BRIEF_STATE["last_error"])
