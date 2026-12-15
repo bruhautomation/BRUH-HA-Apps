@@ -6788,6 +6788,13 @@ p.qplanline { margin: 0; font-size: var(--fs-body); line-height: var(--lh-body);
 .insighthead .newcard { flex: 0 0 auto; margin-inline-start: auto; gap: var(--sp-1);
   font-size: var(--fs-control); }
 .insighthead .reportsearch { flex: 0 1 320px; width: auto; margin: 0; }
+/* A pane heading's press (New insight, House book's Add info, Knowledge's
+   clean-up) is a finger target on a phone whatever the pointer says
+   (#2014): `--btn-h` is 44px only on `pointer: coarse`, and a 390px window
+   that reports a fine pointer drew these under the touch floor. */
+@media (pointer: coarse), (max-width: 639.98px) {
+  .insighthead .btn, .panehead .btn { min-height: 44px; }
+}
 
 /* History: what you already answered, as a record you can prune. */
 .archbar { display: flex; flex-wrap: wrap; align-items: center; gap: var(--sp-3);

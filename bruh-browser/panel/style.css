@@ -35,7 +35,7 @@
 /* ui-tokens:end */
 :root {
   --bg: #f3f5f7; --surface: #ffffff; --ink: #14202b; --muted: #536371;
-  --line: #e1e6eb; --accent: #1e9fe0; --accent-ink: #ffffff; --sunk: #eef2f5;
+  --line: #e1e6eb; --accent: #0c75b5; --accent-ink: #ffffff; --sunk: #eef2f5;
   --good: #1f7a45; --good-bg: #e6f4ec; --bad: #b42318; --bad-bg: #fdecea;
   --warn-ink: #7a4a00; --warn-bg: #fff4e5; --run: #155e9c; --run-bg: #e5f1fb;
   --shadow: 0 1px 2px rgba(16, 24, 32, .05), 0 4px 16px rgba(16, 24, 32, .05);
@@ -67,12 +67,14 @@ p { margin: 0; }
   background: var(--surface); border-bottom: 1px solid var(--line);
 }
 .bar-in {
-  display: flex; align-items: center; gap: var(--sp-3); min-height: 56px;
-  max-width: var(--page); margin: 0 auto; padding: 0 var(--gutter);
+  display: flex; flex-wrap: wrap; align-items: center; gap: var(--sp-2) var(--sp-3); min-height: 56px;
+  max-width: var(--page); margin: 0 auto; padding: var(--sp-2) var(--gutter);
 }
 .brand { white-space: nowrap; color: var(--muted); }
 .brand strong { color: var(--ink); }
 .bar-gap { flex: 1; }
+/* Where the row wraps, the last button keeps to the right edge. */
+.bar-in > :last-child { margin-left: auto; }
 .bar button { white-space: nowrap; }
 /* Under the iOS notch and home bar the page keeps its own edges. */
 .bar-in { padding-left: max(var(--gutter), env(safe-area-inset-left)); padding-right: max(var(--gutter), env(safe-area-inset-right)); }
@@ -310,8 +312,11 @@ details.screen[open] > summary { margin-bottom: 0; }
   input, select, textarea { font-size: var(--fs-control); }
 }
 
-/* The header's small button and the changelog popup. */
+/* The small buttons and the changelog popup. A phone or a finger still gets the full tap height. */
 button.small, .button.small { min-height: var(--btn-h-sm); padding: 0 var(--sp-3); font-size: var(--fs-meta); }
+@media (max-width: 639.98px), (pointer: coarse) {
+  button.small, .button.small { min-height: var(--btn-h); }
+}
 dialog.changes {
   width: min(var(--page-read), calc(100vw - 2 * var(--gutter))); max-height: 80vh; padding: 0;
   border: 1px solid var(--line); border-radius: var(--card-radius); background: var(--surface); color: var(--ink);
