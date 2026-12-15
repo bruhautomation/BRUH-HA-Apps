@@ -2,6 +2,19 @@
 
 All notable changes to **brAIn**, newest first. This project adheres to [Semantic Versioning](https://semver.org).
 
+## 5.5.115
+
+### Fixed
+
+- Continue in the terminal now opens the conversation in the terminal tab: the panel and the terminal use one tmux server, and the self-test checks they do (#1915).
+- The Chats list no longer loses your conversations after about a week of background runs, and a conversation older than Claude Code's 30-day clean-up can still be opened and continued from brAIn's own archive. The terminal's own `/resume` still lists brAIn's background runs too (#1919).
+- The docs say where the terminal's direct-access password really is: in a root-only file, read from a root shell in the terminal tab. It was never printed in the add-on log (#1924).
+
+### Security
+
+- The terminal's password is no longer on ttyd's command line, where any process in the add-on could read it. ttyd listens on a socket only root can reach, and brAIn asks for the password on the direct port (7681) itself (#1918).
+- The conversation archive keeps only regular files owned as transcripts are, and never follows a link planted in the transcript folder (#1924).
+
 ## 5.5.114
 
 ### Added

@@ -22117,6 +22117,14 @@ async def h_diagnostics(request: web.Request) -> web.Response:
     return web.json_response(await asyncio.to_thread(_diagnostics_payload))
 
 
+async def h_terminal_tmux(request: web.Request) -> web.Response:
+    """Whether the panel opens its terminal windows on the tmux server ttyd
+    shows (`chat_session.terminal_tmux_check`); `ha-selftest` asks it,
+    because only root can see both servers."""
+    return web.json_response(
+        await asyncio.to_thread(chat_session.terminal_tmux_check))
+
+
 DELIVERY_FIELDS = ("id", "at", "kind", "service", "title", "ok", "error",
                    "outcome", "action", "after_s")
 
@@ -33953,6 +33961,7 @@ def make_app() -> web.Application:
     app.router.add_post("/api/doctor/rehearse", h_rehearse_start)
     app.router.add_post("/api/doctor/rehearse/sweep", h_rehearse_sweep)
     app.router.add_get("/api/diagnostics", h_diagnostics)
+    app.router.add_get("/api/terminal/tmux", h_terminal_tmux)
     app.router.add_get("/api/deliveries", h_deliveries)
     app.router.add_get("/api/reports", h_reports_list)
     # The two fixed names before the {name} pattern, which would otherwise
