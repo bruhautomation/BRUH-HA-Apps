@@ -80,3 +80,55 @@ What each rule in `docs/notes/chat-terminal.md` cost to learn. None of it is nee
 - **Nothing folds the bar away (#834, #838).** The owner: *"Completely get rid of that so that this app looks great in either full screen or normal mode"*. Ask had a ⤢ "full-screen terminal" (`body.term-immersive`, `termChrome`, remembered in `localStorage['brain.termFull']`) and folded the header on its own whenever the composer took focus on a touch screen or the ttyd frame reported its keyboard (`brain-keyboard`). On a phone in the shell that took the tabs and ⚙ with it: a pinned ⤢ left the owner in Ask with no way out, and a tap on a tab from the composer landed on whatever was under the folded header (the fold came back on `touchend`, after the tap had missed). All of it went — the button, the class, the focus fold, the message from ttyd.
 - **The keyboard lift.** Folding the bar was all the composer's focus did, and the owner typed blind under the keys.
 - **The meta line.** The leftover negative margin clipped the last ~20px of the view — the model-and-context line, half-swallowed at every width and worst on a wide screen.
+
+## Moved out in the December 2026 consolidation
+
+What an old release did and how a bug was found, taken out of `docs/notes/chat-terminal.md`; each fragment is the text that was cut, word for word, under the bold rule it came from. The rule itself stayed in the note, in the present tense. Two bullets were also folded: *A discussion's "do not act" is a permission rule, not a prompt sentence* (which called itself "the switch-off half of the bullet above") now sits inside *A discussion names its own permission mode, and the switch decides its RULES*, under the switch-off line it described, and the bullets that had drifted under *Layout of the Terminal tab* and *The classic terminal* moved to the sections they are about.
+
+### The Terminal tab has two faces and as many live conversations as you open
+
+> default `classic` since 4.0
+
+### One tmux server for the terminal, named once
+
+> ttyd runs as root and so did its tmux (`/tmp/tmux-0/default`), while the panel ran tmux through `su-exec claude` and so talked to the claude user's own server (`/tmp/tmux-1000/default`), where it created a second session called `claude`: every Continue in the terminal opened its window where the tab never looked (#1915). Both now pass `-S`
+
+### The Chats list's scan cap counts the person's rows, not files
+
+> The cap (`MAX_FILTER_SCAN`, 400) counted every transcript in /config's folder, where background runs file about fifty a day, so a person's conversation older than about a week was never read (#1919).
+
+### The Chats list is paged, not cut at 30
+
+> The first pass widened the scan but the route still answered `rows[:30]`, and a person who talks to brAIn twice a day has a fortnight in 30 rows, so a conversation from 25 days ago was read and then never sent.
+
+### The run-source ledger keeps every claim younger than the CLI's clean-up
+
+> It was capped at the newest 4000 entries, and engine runs claim on the same ledger as /config's background runs: at 180 claims a day that was 22 days, after which a background transcript the CLI still held had no claim and was "a person's" (in Chats, in the digests, hard-linked into the archive, never aged in `/resume`).
+
+### The panel is root and the folder is the claude user's, so nothing in it is followed
+
+> `os.link` follows a symlink by default: a `<id>.jsonl` planted as a link to a root-only file was kept, then listed and replayed.
+
+### What was said carries over, as data, built in code
+
+> Each new conversation knew only the facts store, so "what did we talk about this morning in the terminal?" had no answer unless a `remember_fact` had happened. A new chat or terminal conversation is now handed,
+
+### And the panel's routes take a key, not loopback
+
+> The grant was checked only in the MCP tool, and the panel answers anything on loopback, so a run with a shell (a phone reply or a widened task with the switch on) could have `curl`ed `/api/conversations/search` and read every conversation. Every route that returns what was said now refuses
+
+> (a `--resume` from Continue is the person's terminal too; it used to run before the export and had neither)
+
+### And so does every route that drives one
+
+> so a run that could type into one, start one with its own prompt or answer its approval card had everything the key keeps from it. Only the panel page calls any of them: no script, listener, the integration, Morph's service or the self-test does, so none needed the key.
+
+### A digest says where a conversation was had, from the transcript's own stamps
+
+> The first pass's digest had no face, so "what did we talk about this morning in the terminal?" was answered from a list that could not say which were the terminal's; the block now reads "3 h ago, in the terminal: …"
+
+### Every terminal window says which conversation it holds, and the chat takes one back the way the terminal was handed it
+
+> The panel listed only windows it opened (a nonce), so the terminal's first window, which ttyd starts, was invisible: the chat resumed its conversation beside it, and switching back to the chat (adopt) resumed even a window Continue had opened, so two processes appended to one conversation. Now brain-terminal-start tags
+
+> so "quiet for 5 s" was never enough (review).
