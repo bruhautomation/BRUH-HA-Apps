@@ -32,6 +32,7 @@ import hmac
 import logging
 import os
 import sys
+import threading
 import time
 from pathlib import Path
 
@@ -542,7 +543,6 @@ class Helper:
         """`Errands.on_pause`: never blocks the queue."""
         if not options()["notify_when_stuck"] or task.get("kind") == "test":
             return
-        import threading
         threading.Thread(target=self.send, args=(dict(task),), daemon=True,
                          name="help").start()
 
@@ -552,9 +552,14 @@ HELPER = Helper(LOGIN)
 
 async def _ticker(app):
     chrome = app[STATE_KEY]["chrome"]
+    errs = app[STATE_KEY]["errands"]
 
     async def loop():
         while True:
+            try:
+                await asyncio.to_thread(match_screen, chrome, errs)
+            except Exception:  # noqa: BLE001 - the timer must outlive one bad switch
+                log.exception("Could not put the household's Chrome back")
             try:
                 await asyncio.to_thread(chrome.tick)
             except Exception:  # noqa: BLE001 - the timer must outlive one bad tick
@@ -570,10 +575,44 @@ async def _ticker(app):
     task.cancel()
 
 
+# One switch of the screen at a time: the errand worker and the timer both
+# decide which Chrome is up.
+SCREEN_LOCK = threading.Lock()
+
+
+def match_screen(chrome: Chrome, errs: errands.Errands) -> None:
+    """The timer's half of `browser.Chrome.use`: with no errand running, the
+    household's Chrome comes back, unless the anonymous one on the screen
+    belongs to an errand waiting for a person there."""
+    with SCREEN_LOCK:
+        if not chrome.anonymous:
+            return
+        running, waiting = errs.anonymous_keys()
+        if running is None and not errs.busy_running() and chrome.anonymous not in waiting:
+            chrome.use(None)
+            gone = chrome.forget_anonymous(waiting)
+            log.info("Back to the household's Chrome; %d anonymous profile(s) deleted",
+                     len(gone))
+
+
 def make_errands(chrome: Chrome, store: Path | None = None, run=None) -> errands.Errands:
-    def before_run():
+    holder: dict = {}
+
+    def before_run(task=None):
         if chrome.close_terminal():
             log.info("Closed the sign-in window before an errand")
+        key = errands.anon_key(task or {})
+        errs = holder.get("errands")
+        waiting = errs.anonymous_keys()[1] if errs is not None else set()
+        try:
+            with SCREEN_LOCK:
+                # A fresh browser for an errand driven like a person, the
+                # household's for the extension; every other anonymous
+                # profile is deleted first, so nothing carries over.
+                chrome.use(key)
+                chrome.forget_anonymous(waiting | ({key} if key else set()))
+        except (OSError, ValueError) as exc:
+            return f"The browser for this errand could not be made ready: {exc}"
         for _ in range(20):
             if chrome.running():
                 # The sign-in last: brAIn is asked for one that outlives the
@@ -592,11 +631,16 @@ def make_errands(chrome: Chrome, store: Path | None = None, run=None) -> errands
 
     picks = browser_choice.Browsers(
         DATA / "browsers.json", os.environ.get("BROWSER_CLAUDE_BIN", "claude"), claude_env)
-    return errands.Errands(store or DATA / "tasks.json", run or default_run,
+    errs = errands.Errands(store or DATA / "tasks.json", run or default_run,
                            options, before_run=before_run, browsers=picks,
                            on_pause=HELPER.paused,
                            profiles=shopping.Profiles(
                                (store.parent if store else DATA) / "profiles.json"))
+    holder["errands"] = errs
+    # Nothing an earlier errand saw survives a restart, but a page a person
+    # was asked to look at.
+    chrome.forget_anonymous(errs.anonymous_keys()[1])
+    return errs
 
 
 def build_app(chrome: Chrome | None = None, errs: errands.Errands | None = None, *,

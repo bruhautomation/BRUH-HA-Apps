@@ -49,7 +49,21 @@ nobody does.
   clicks, keys are typed one at a time, the wheel turns a notch at a time,
   and an address is opened with ctrl+t and typed in. Nothing is handed to
   Chrome any other way (no clipboard, no scripts in the page, no debugging
-  port).
+  port). Its movements are never the same twice: every timing, curve and
+  landing point is random, the pace and typing speed differ from errand to
+  errand, the mouse drifts a little while it looks, and now and then it
+  hits a wrong key and takes it back, as people do.
+- **A fresh, anonymous Chrome for every errand driven like a person.**
+  While such an errand runs (or waits for you), the household's Chrome is
+  closed and a brand-new one takes its place: no cookies, sign-ins,
+  passwords, history, cache or extensions, so sites show what a
+  first-time visitor sees. It is deleted when the next errand starts, and
+  the household's Chrome comes back when the errand ends. An errand that
+  needs an account stops and asks; if you sign in there, that sign-in is
+  wiped too. The address sites see, the screen size, fonts, time zone
+  and Chrome version are still this add-on's own. Errands that need the
+  household's accounts (order history, your usual order, checkout) belong
+  to the Claude extension way.
 - **Claude extension.** Anthropic's Claude in Chrome extension reads pages
   directly. It is quicker where it is allowed, needs all five setup steps,
   and can also drive a Chrome on another computer.

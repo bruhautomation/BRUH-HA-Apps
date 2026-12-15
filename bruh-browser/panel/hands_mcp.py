@@ -36,7 +36,11 @@ no shell, no files. And the events have a person's timing: the pointer
 travels a curved, eased path whose time grows with the distance (sometimes a
 little past the target and back), rests before it presses, holds a button
 or a key for tens of milliseconds, types one key at a time at a typist's
-uneven pace, and turns the wheel a notch at a time. Looking (the screenshot,
+uneven pace, and turns the wheel a notch at a time. None of it is a fixed
+pattern: every timing, curve, landing point and slip is drawn at random
+(mostly normal draws kept within a person's range), and the person itself
+is drawn anew for each run (`Hand`: pace, aim, typing speed, how often a
+key slips and is taken back, how much the mouse wanders while looking). Looking (the screenshot,
 `zoom`, where the pointer is, how big the screen is) only reads the screen.
 `capture()` is also what the panel uses for the picture it sends to a phone
 when an errand stops to ask (`server.Helper`).
@@ -184,6 +188,12 @@ def _between(lo: float, hi: float) -> float:
     return _rng.uniform(lo, hi)
 
 
+def _gauss(mean: float, sd: float, lo: float, hi: float) -> float:
+    """A normal draw kept between lo and hi: most values near the mean, the
+    odd one far from it, as a person's timings are."""
+    return min(hi, max(lo, _rng.gauss(mean, sd)))
+
+
 def _rest(lo: float, hi: float) -> None:
     time.sleep(_between(lo, hi))
 
@@ -193,68 +203,148 @@ def _sleep_arg(seconds: float) -> list[str]:
     return ["sleep", f"{max(0.0, seconds):.3f}"]
 
 
+class Hand:
+    """The person at the screen for this run, drawn at random when the run
+    starts (this server is started once per errand run): how quick their
+    mouse is, how true their aim, how fast and how cleanly they type, how
+    often they overshoot or let the mouse wander. Two runs are two people,
+    so no two errands move or type with the same rhythm."""
+
+    def __init__(self, rng=None):
+        r = rng or _rng
+        self.pace = r.uniform(0.8, 1.35)           # mouse time multiplier
+        self.aim = r.uniform(0.7, 2.0)             # aim scatter, px (one sd)
+        self.miss = r.uniform(0.15, 0.45)          # a long move lands off, then corrects
+        self.wander = r.uniform(0.3, 0.8)          # the mouse drifts while looking
+        self.key_gap = r.uniform(0.075, 0.17)      # mean gap between keys, s
+        self.key_hold = r.uniform(0.045, 0.09)     # mean time a key is down, s
+        self.typo = r.uniform(0.004, 0.025)        # per letter
+        self.think = r.uniform(0.02, 0.06)         # a pause mid-typing
+
+
+HAND = Hand()
+
+
 def hand_path(start: tuple[int, int], end: tuple[int, int],
-         size: tuple[int, int] | None = None) -> list[tuple[int, int, float]]:
+              size: tuple[int, int] | None = None) -> list[tuple[int, int, float]]:
     """The points a hand moves the pointer through, each with the pause
-    after it: a bowed curve, slow at both ends and quick in the middle,
-    taking longer the further it goes (Fitts), with a pixel of tremor on
-    the way and, on a long move now and then, a little past the target and
-    back. The last point is exactly `end`."""
+    after it. One quick movement on a bowed curve, slow at both ends and
+    fast in the middle, its time growing with the distance (Fitts) and with
+    this hand's pace, a pixel of tremor all the way; on a longer move, now
+    and then, it lands a little past, short of or beside the target, rests a
+    beat and makes a small second movement onto it. Every draw is random;
+    the last point is exactly `end`."""
     (sx, sy), (ex, ey) = start, end
     dx, dy = ex - sx, ey - sy
     dist = math.hypot(dx, dy)
     if dist < 1:
         return [(ex, ey, 0.0)]
-    duration = (0.12 + 0.085 * math.log2(1 + dist / 10.0)) * _between(0.85, 1.2)
-    steps = max(6, min(90, round(duration / 0.011)))
-    nx, ny = -dy / dist, dx / dist              # across the line of travel
-    bow = max(-90.0, min(90.0, dist * _between(-0.16, 0.16)))
-    c1 = (sx + dx * _between(0.2, 0.4) + nx * bow,
-          sy + dy * _between(0.2, 0.4) + ny * bow)
-    c2 = (sx + dx * _between(0.6, 0.85) + nx * bow * _between(0.3, 1.0),
-          sy + dy * _between(0.6, 0.85) + ny * bow * _between(0.3, 1.0))
-    over = dist > 220 and _rng.random() < 0.3
-    goal = ((ex + dx / dist * _between(3, 9), ey + dy / dist * _between(3, 9))
-            if over else (ex, ey))
     width, height = size or (10 ** 6, 10 ** 6)
-    points: list[tuple[int, int, float]] = []
-    for i in range(1, steps + 1):
-        t = 0.5 - 0.5 * math.cos(math.pi * i / steps)   # ease in and out
-        u = 1 - t
-        x = u ** 3 * sx + 3 * u * u * t * c1[0] + 3 * u * t * t * c2[0] + t ** 3 * goal[0]
-        y = u ** 3 * sy + 3 * u * u * t * c1[1] + 3 * u * t * t * c2[1] + t ** 3 * goal[1]
-        if i < steps:
-            x += _between(-0.7, 0.7)
-            y += _between(-0.7, 0.7)
-        px = min(max(round(x), 0), width - 1)
-        py = min(max(round(y), 0), height - 1)
-        if points and points[-1][:2] == (px, py):
-            continue
-        points.append((px, py, duration / steps * _between(0.8, 1.25)))
-    if over and points:
-        last = points[-1][:2]
-        points[-1] = (*last, _between(0.04, 0.12))      # a beat, then back
-        back = _rng.randint(3, 6)
-        for i in range(1, back + 1):
-            px = round(last[0] + (ex - last[0]) * i / back)
-            py = round(last[1] + (ey - last[1]) * i / back)
-            points.append((px, py, _between(0.012, 0.022)))
+    goal = (float(ex), float(ey))
+    missed = dist > 120 and _rng.random() < HAND.miss
+    if missed:
+        along = _gauss(0, 0.035, -0.08, 0.08) * dist
+        along = along if abs(along) >= 3 else math.copysign(_between(3, 8), along or 1)
+        beside = _gauss(0, 4, -10, 10)
+        goal = (ex + dx / dist * along - dy / dist * beside,
+                ey + dy / dist * along + dx / dist * beside)
+    points = _stroke((sx, sy), goal, HAND.pace * _gauss(1, 0.12, 0.75, 1.35),
+                     (width, height), jitter=True)
+    if missed:
+        if points:
+            points[-1] = (*points[-1][:2], _gauss(0.09, 0.04, 0.03, 0.22))
+        last = points[-1][:2] if points else (sx, sy)
+        points += _stroke(last, (ex, ey), HAND.pace * _between(0.9, 1.3),
+                          (width, height), jitter=False)
     if not points or points[-1][:2] != (ex, ey):
         points.append((ex, ey, 0.0))
     return points
 
 
+def _stroke(start, goal, pace: float, size: tuple[int, int],
+            jitter: bool) -> list[tuple[int, int, float]]:
+    """One movement: a cubic curve with random bow, eased in and out."""
+    (sx, sy), (gx, gy) = start, goal
+    dx, dy = gx - sx, gy - sy
+    dist = math.hypot(dx, dy)
+    if dist < 1:
+        return []
+    duration = (0.1 + 0.085 * math.log2(1 + dist / 10.0)) * pace
+    steps = max(4, min(100, round(duration / _between(0.009, 0.014))))
+    nx, ny = -dy / dist, dx / dist              # across the line of travel
+    bow = max(-90.0, min(90.0, dist * _gauss(0, 0.09, -0.22, 0.22)))
+    c1 = (sx + dx * _between(0.15, 0.4) + nx * bow,
+          sy + dy * _between(0.15, 0.4) + ny * bow)
+    c2 = (sx + dx * _between(0.6, 0.9) + nx * bow * _between(0.2, 1.0),
+          sy + dy * _between(0.6, 0.9) + ny * bow * _between(0.2, 1.0))
+    # Some hands speed up sooner than they slow down, some the other way.
+    skew = _between(0.8, 1.25)
+    width, height = size
+    points: list[tuple[int, int, float]] = []
+    for i in range(1, steps + 1):
+        t = 0.5 - 0.5 * math.cos(math.pi * (i / steps) ** skew)
+        u = 1 - t
+        x = u ** 3 * sx + 3 * u * u * t * c1[0] + 3 * u * t * t * c2[0] + t ** 3 * gx
+        y = u ** 3 * sy + 3 * u * u * t * c1[1] + 3 * u * t * t * c2[1] + t ** 3 * gy
+        if jitter and i < steps:
+            x += _gauss(0, 0.45, -1.2, 1.2)
+            y += _gauss(0, 0.45, -1.2, 1.2)
+        px = min(max(round(x), 0), width - 1)
+        py = min(max(round(y), 0), height - 1)
+        if points and points[-1][:2] == (px, py):
+            continue
+        points.append((px, py, duration / steps * _gauss(1, 0.2, 0.5, 1.8)))
+    return points
+
+
+def aim(x: int, y: int, size: tuple[int, int]) -> tuple[int, int]:
+    """Where the press really lands: near the point meant, never exactly
+    on it every time, within a few pixels."""
+    ax = round(x + _gauss(0, HAND.aim, -4, 4))
+    ay = round(y + _gauss(0, HAND.aim, -4, 4))
+    return min(max(ax, 0), size[0] - 1), min(max(ay, 0), size[1] - 1)
+
+
 def _glide(x: int, y: int, size: tuple[int, int] | None = None,
            slow: float = 1.0) -> None:
-    """Move the pointer there the way a hand does (`hand_path`), in one xdotool
-    run so its timing holds: pages show menus and tooltips on the way in."""
+    """Move the pointer there the way a hand does (`hand_path`), in one
+    xdotool run so its timing holds: pages show menus and tooltips on the
+    way in."""
     start = _pointer() or (x, y)
     argv: list[str] = []
     for px, py, pause in hand_path(start, (x, y), size):
         argv += ["mousemove", str(px), str(py)]
         if pause:
             argv += _sleep_arg(pause * slow)
-    _x(*argv, timeout=15)
+    _x(*argv, timeout=20)
+
+
+def idle(seconds: float) -> None:
+    """Look at the screen for about that long. Often the hand on the mouse
+    drifts a few pixels meanwhile, slowly, as a resting hand does."""
+    seconds = max(0.2, seconds * _gauss(1, 0.25, 0.6, 1.6))
+    at = _pointer()
+    if at is None or _rng.random() > HAND.wander:
+        time.sleep(seconds)
+        return
+    began = time.monotonic()
+    time.sleep(seconds * _between(0.1, 0.5))
+    reach = _gauss(5, 3, 1.5, 14)
+    angle = _between(0, 2 * math.pi)
+    to = (round(at[0] + reach * math.cos(angle)), round(at[1] + reach * math.sin(angle)))
+    try:
+        size = _screen()
+        to = (min(max(to[0], 0), size[0] - 1), min(max(to[1], 0), size[1] - 1))
+        argv: list[str] = []
+        for px, py, pause in _stroke(at, to, _between(2.0, 4.0), size, jitter=True):
+            argv += ["mousemove", str(px), str(py), *_sleep_arg(pause)]
+        if argv:
+            _x(*argv, timeout=10)
+    except Refused:
+        pass
+    left = seconds - (time.monotonic() - began)
+    if left > 0:
+        time.sleep(left)
 
 
 def _press(button: int, repeat: int = 1) -> None:
@@ -263,8 +353,8 @@ def _press(button: int, repeat: int = 1) -> None:
     argv: list[str] = []
     for i in range(repeat):
         if i:
-            argv += _sleep_arg(_between(0.07, 0.14))
-        argv += ["mousedown", str(button), *_sleep_arg(_between(0.05, 0.12)),
+            argv += _sleep_arg(_gauss(0.1, 0.025, 0.05, 0.18))
+        argv += ["mousedown", str(button), *_sleep_arg(_gauss(0.085, 0.022, 0.04, 0.16)),
                  "mouseup", str(button)]
     _x(*argv)
 
@@ -276,11 +366,11 @@ def _chord(combo: str) -> None:
     argv: list[str] = []
     for part in parts:
         if argv:
-            argv += _sleep_arg(_between(0.025, 0.07))
+            argv += _sleep_arg(_gauss(0.05, 0.018, 0.02, 0.11))
         argv += ["keydown", part]
-    argv += _sleep_arg(_between(0.05, 0.11))
+    argv += _sleep_arg(_gauss(HAND.key_hold * 1.2, 0.02, 0.035, 0.16))
     for part in reversed(parts):
-        argv += ["keyup", part, *_sleep_arg(_between(0.015, 0.04))]
+        argv += ["keyup", part, *_sleep_arg(_gauss(0.03, 0.012, 0.008, 0.07))]
     _x(*argv)
 
 
@@ -313,38 +403,83 @@ def shifted(ch: str) -> str | None:
     return SHIFTED.get(ch)
 
 
+NEIGHBOURS = {
+    "q": "wa", "w": "qes", "e": "wrd", "r": "etf", "t": "ryg", "y": "tuh",
+    "u": "yij", "i": "uok", "o": "ipl", "p": "ol", "a": "qsz", "s": "awdx",
+    "d": "sefc", "f": "drgv", "g": "fthb", "h": "gyjn", "j": "hukm",
+    "k": "jil", "l": "ko", "z": "asx", "x": "zsdc", "c": "xdfv", "v": "cfgb",
+    "b": "vghn", "n": "bhjm", "m": "njk"}
+
+
+def _key(ch: str) -> None:
+    """One character's key, held for a little while."""
+    hold = _gauss(HAND.key_hold, HAND.key_hold * 0.3, 0.025, 0.16)
+    base = shifted(ch)
+    if base:
+        # Shift goes down first and comes up last, as a finger does,
+        # never in the same instant as the key.
+        _x("keydown", "shift", *_sleep_arg(_gauss(0.05, 0.015, 0.025, 0.1)),
+           "keydown", base, *_sleep_arg(hold),
+           "keyup", base, *_sleep_arg(_gauss(0.03, 0.012, 0.008, 0.07)),
+           "keyup", "shift", timeout=10)
+    else:
+        # xdotool holds a key for half its --delay, then waits the other half.
+        _x("type", "--delay", str(round(hold * 2000)), "--", ch, timeout=10)
+
+
+def _gap(ch: str, word: float) -> float:
+    """The pause after a key: this typist's pace, this word's pace, longer
+    after a space or punctuation, and now and then a pause to think."""
+    gap = _gauss(HAND.key_gap, HAND.key_gap * 0.35, 0.02, 0.6) * word
+    if ch in " \n\t":
+        gap += _gauss(0.07, 0.04, 0.0, 0.25)
+    elif ch in ".,;:!?@/-":
+        gap += _gauss(0.05, 0.03, 0.0, 0.2)
+    if _rng.random() < HAND.think:
+        gap += _gauss(0.45, 0.2, 0.15, 1.2)
+    return max(0.0, gap - 0.006)   # what xdotool itself takes to start
+
+
 def type_text(text: str) -> None:
-    """Typed one key at a time at a person's uneven pace: each key held a
-    little, a longer gap after a space or a line, and now and then a pause
-    as if reading ahead. Never pasted, whatever the length."""
-    for ch in text:
-        hold_ms = round(_between(35, 95))
-        base = shifted(ch)
-        if base:
-            # Shift goes down first and comes up last, as a finger does,
-            # never in the same instant as the key.
-            _x("keydown", "shift", *_sleep_arg(_between(0.03, 0.08)),
-               "keydown", base, *_sleep_arg(hold_ms / 1000.0),
-               "keyup", base, *_sleep_arg(_between(0.01, 0.05)),
-               "keyup", "shift", timeout=10)
-        else:
-            # xdotool holds a key for half its --delay, then waits the other half.
-            _x("type", "--delay", str(hold_ms * 2), "--", ch, timeout=10)
-        gap = _between(0.03, 0.14)
-        if ch in " \n\t":
-            gap += _between(0.03, 0.12)
-        elif ch in ".,;:!?@/":
-            gap += _between(0.01, 0.08)
-        if _rng.random() < 0.04:
-            gap += _between(0.2, 0.55)
-        time.sleep(gap)
+    """Typed one key at a time as a person types: an uneven pace, each word
+    a little quicker or slower than the last, and now and then a wrong
+    neighbouring key, noticed a key or two later, taken back with Backspace
+    and typed again, so the field ends with exactly `text`. Never pasted,
+    whatever the length."""
+    word = 1.0
+    i = 0
+    while i < len(text):
+        ch = text[i]
+        if i == 0 or text[i - 1] in " \n\t":
+            word = _gauss(1, 0.18, 0.65, 1.5)
+        slip = NEIGHBOURS.get(ch.lower())
+        if slip and _rng.random() < HAND.typo:
+            wrong = _rng.choice(slip)
+            _key(wrong.upper() if ch.isupper() else wrong)
+            time.sleep(_gap(wrong, word))
+            # Carried on for a key or two before noticing, within the word.
+            ahead = 0
+            for _ in range(_rng.choice((0, 0, 1, 1, 2))):
+                nxt = i + 1 + ahead
+                if nxt < len(text) and text[nxt].isalpha():
+                    _key(text[nxt])
+                    time.sleep(_gap(text[nxt], word))
+                    ahead += 1
+            time.sleep(_gauss(0.3, 0.12, 0.12, 0.8))       # noticing
+            for _ in range(ahead + 1):
+                _chord("BackSpace")
+                time.sleep(_gauss(0.1, 0.03, 0.05, 0.2))
+            time.sleep(_gauss(0.12, 0.05, 0.04, 0.3))
+        _key(ch)
+        time.sleep(_gap(ch, word))
+        i += 1
 
 
 def press_keys(text) -> None:
     """Keys and chords (`key_combo`) pressed in turn, a beat apart."""
     for i, combo in enumerate(key_combo(text)):
         if i:
-            _rest(0.12, 0.3)
+            time.sleep(_gauss(0.2, 0.07, 0.08, 0.45))
         _chord(combo)
 
 
@@ -388,11 +523,11 @@ def act(args: dict) -> tuple[str, bool]:
     size = _screen()
     scale = _scale(size)
     if action in CLICKS:
-        x, y = _point(args.get("coordinate"), scale, size)
+        x, y = aim(*_point(args.get("coordinate"), scale, size), size)
         button, repeat = CLICKS[action]
         held = _held(args)
         _glide(x, y, size)
-        _rest(0.06, 0.22)                   # eyes on the target, then press
+        time.sleep(_gauss(0.14, 0.06, 0.04, 0.4))   # eyes on the target, then press
         try:
             _hold(held)
             _press(button, repeat)
@@ -566,7 +701,7 @@ def call(name: str, args: dict) -> list[dict]:
                     _image(zoom(args))]
         said, settle = act(args)
         if settle:
-            time.sleep(SETTLE_S)
+            idle(SETTLE_S)
         shot, scale = capture()
         note = "" if scale == 1.0 else " (Coordinates are in this picture's pixels.)"
         return [{"type": "text", "text": said + note}, _image(shot)]

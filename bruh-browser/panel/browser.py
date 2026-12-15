@@ -19,6 +19,24 @@ on purpose: Claude Code installs its native messaging host for the
 extension into that profile's `NativeMessagingHosts/`, and a Chrome started
 with another `--user-data-dir` would not find it.
 
+**An errand driven like a person gets a fresh, anonymous Chrome** (owner:
+"all browser cookies, credentials, identifying tags … reset to a native
+default state … anonymized so the default state of sites can be tested").
+While a direct errand runs, or waits for a person, the household's Chrome is
+closed and this supervisor runs Chrome on a new, empty profile
+(`--user-data-dir` under `ANON_DIR`, one per errand, `use`): no cookies,
+sign-ins, saved passwords or autofill, no history, cache, local storage,
+service workers or HSTS pins, Chrome's own per-install ids (the variations
+seed, client ids) new, and no extensions (`--disable-extensions`, so the
+force-installed Claude extension is not there for a page to find). It is
+never incognito, which a page can tell. A new errand never sees what an
+earlier one left: every anonymous profile but the running errand's (and one
+still waiting for a person) is deleted before an errand starts
+(`forget_anonymous`), and all of them when the panel starts. The household's
+Chrome comes back when the errand ends. What a fresh profile cannot change
+is the machine itself: the address the sites see, the screen size, the
+fonts, the time zone and the Chrome version are this add-on's.
+
 The sign-in window is an xterm on the same screen running `claude --chrome`,
 so Claude Code's `/login` happens where a person can see it, and the page it
 opens ($BROWSER, `open-in-chrome.sh`) opens in this Chrome.
@@ -27,7 +45,9 @@ from __future__ import annotations
 
 import collections
 import os
+import re
 import shlex
+import shutil
 import subprocess
 import threading
 import time
@@ -38,6 +58,9 @@ CHROME_BIN = os.environ.get("BROWSER_CHROME_BIN", "google-chrome")
 TERMINAL_BIN = os.environ.get("BROWSER_TERMINAL_BIN", "xterm")
 OPEN_BIN = os.environ.get("BROWSER_OPEN_BIN", "/opt/bruh-browser/open-in-chrome.sh")
 ERRANDS_DIR = os.path.join(HOME, "errands")
+# The anonymous profiles, one per errand driven like a person.
+ANON_DIR = os.path.join(HOME, "anonymous")
+ANON_KEY = re.compile(r"^[a-f0-9]{6,32}$")
 QUICK_EXIT_S = 20
 MAX_BACKOFF_S = 300
 NO_SANDBOX_SIGNS = ("no usable sandbox", "failed to move to new namespace",
@@ -53,6 +76,15 @@ PAGES = {
     # The extension's site permissions page, as Claude Code's /chrome links it.
     "permissions": "https://clau.de/chrome/permissions",
 }
+
+
+ANON_BUSY = ("The browser on the screen is a fresh, anonymous one for an errand driven "
+             "like a person. Setup uses the household's Chrome: finish or stop that "
+             "errand first.")
+
+
+def anon_path(key: str) -> str:
+    return os.path.join(ANON_DIR, key)
 
 
 def _screen_size() -> tuple[int, int]:
@@ -77,6 +109,7 @@ class Chrome:
         self.backoff = 2.0
         self.next_start = 0.0
         self.tail: collections.deque[str] = collections.deque(maxlen=40)
+        self.anonymous: str | None = None   # the errand whose fresh profile is up
         self._lock = threading.Lock()
 
     def env(self) -> dict:
@@ -94,6 +127,11 @@ class Chrome:
                "--hide-crash-restore-bubble",
                "--window-position=0,0", f"--window-size={w},{h}",
                "--start-maximized"]
+        if self.anonymous:
+            out += [f"--user-data-dir={anon_path(self.anonymous)}",
+                    # Not even the force-installed Claude extension: a page
+                    # can find an extension, and a new browser has none.
+                    "--disable-extensions"]
         if not self.sandbox:
             out.append("--no-sandbox")
         return out
@@ -154,11 +192,63 @@ class Chrome:
             if now >= self.next_start:
                 self._spawn()
 
+    # ------------------------------------------------------------ profiles
+
+    def _halt(self) -> None:
+        proc = self.proc
+        if proc is None or proc.poll() is not None:
+            return
+        proc.terminate()
+        try:
+            proc.wait(timeout=10)
+        except subprocess.TimeoutExpired:
+            proc.kill()
+            try:
+                proc.wait(timeout=5)
+            except subprocess.TimeoutExpired:
+                pass
+
+    def use(self, key: str | None) -> None:
+        """Run the household's Chrome (None) or errand `key`'s anonymous one,
+        made empty the first time. Closes the other first: one Chrome on the
+        screen, so nothing driven like a person can reach the household's
+        sign-ins by switching windows."""
+        if key is not None and not ANON_KEY.match(str(key)):
+            raise ValueError("not an errand id")
+        with self._lock:
+            if key == self.anonymous and self.running():
+                return
+            self._halt()
+            self.proc = None
+            if key is not None:
+                os.makedirs(anon_path(key), mode=0o700, exist_ok=True)
+            self.anonymous = key
+            self.backoff, self.next_start, self._retry_now = 2.0, 0.0, False
+            self._spawn()
+
+    def forget_anonymous(self, keep=()) -> list[str]:
+        """Delete every anonymous profile but those in `keep` (never the
+        one on the screen); answers the keys deleted."""
+        keep = set(keep) | ({self.anonymous} if self.anonymous else set())
+        gone = []
+        try:
+            names = os.listdir(ANON_DIR)
+        except OSError:
+            return gone
+        for name in names:
+            if name in keep or not ANON_KEY.match(name):
+                continue
+            shutil.rmtree(os.path.join(ANON_DIR, name), ignore_errors=True)
+            gone.append(name)
+        return gone
+
     def open_page(self, name: str) -> str | None:
         """Open one of PAGES as a tab; a sentence when it cannot be."""
         url = PAGES.get(name)
         if not url:
             return "That is not a page this panel opens."
+        if self.anonymous:
+            return ANON_BUSY
         if not self.running():
             return "Chrome is not running yet; wait a few seconds and try again."
         try:
@@ -178,6 +268,8 @@ class Chrome:
         """The sign-in window: `claude --chrome` in an xterm on this screen."""
         if self.terminal_open():
             return None
+        if self.anonymous:
+            return ANON_BUSY
         os.makedirs(ERRANDS_DIR, exist_ok=True)
         script = (f"cd {shlex.quote(ERRANDS_DIR)} && claude --chrome; echo; "
                   "read -r -p 'Claude Code has closed. Press Enter to close this window. ' _")
@@ -216,4 +308,5 @@ class Chrome:
         return {"running": self.running(), "restarts": self.restarts,
                 "sandbox": self.sandbox, "sandbox_note": self.sandbox_note,
                 "terminal_open": self.terminal_open(),
+                "anonymous": bool(self.anonymous),
                 "log_tail": list(self.tail)[-6:]}
