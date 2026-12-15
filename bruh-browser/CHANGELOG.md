@@ -1,5 +1,18 @@
 # Changelog
 
+## 0.4.4
+
+### Added
+
+- Each errand records what was asked, in your words, and a one-line summary naming what was found and the total, ready for brAIn's status sensor (#1953).
+- brAIn's token may now read BRUH Browser's page (never the live screen or saved sign-ins, and never a change), so brAIn can photograph it for the development loop (#1955).
+
+### Fixed
+
+- An errand that ends with the shop signed out (including one driven like a person, whose fresh browser is wiped afterwards) now shows what it found with no Buy this button and says the buying is up to you; it can no longer be approved for a purchase (#1952).
+- A failed errand writes one error line with its id and a plain reason to the add-on's log, and keeps that reason on the errand so it can still be read later (#1954).
+- An errand that is stopped, replaced by a new one, times out, runs out of steps or is dropped by a restart keeps that ending and its title instead of looking idle (#1956).
+
 ## 0.4.3
 
 ### Added
