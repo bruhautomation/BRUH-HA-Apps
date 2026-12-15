@@ -89,7 +89,7 @@ main {
 }
 .cardhead { display: flex; align-items: center; gap: var(--sp-3); flex-wrap: wrap; }
 .cardhead h2 { margin-right: auto; }
-#errandBody, #profilesBody, #browsersBody, .detail { display: grid; gap: var(--sp-3); min-width: 0; }
+#errandBody, #profilesBody, #browsersBody, #signInsBody, .detail { display: grid; gap: var(--sp-3); min-width: 0; }
 .cardhead .count, .logbox .count { color: var(--muted); font-size: var(--fs-meta); line-height: var(--lh-meta); }
 
 /* New errand: one line until it is typed in, then its options. */
@@ -309,3 +309,29 @@ details.screen[open] > summary { margin-bottom: 0; }
 @media (pointer: coarse) {
   input, select, textarea { font-size: var(--fs-control); }
 }
+
+/* The header's small button and the changelog popup. */
+button.small, .button.small { min-height: var(--btn-h-sm); padding: 0 var(--sp-3); font-size: var(--fs-meta); }
+dialog.changes {
+  width: min(var(--page-read), calc(100vw - 2 * var(--gutter))); max-height: 80vh; padding: 0;
+  border: 1px solid var(--line); border-radius: var(--card-radius); background: var(--surface); color: var(--ink);
+  box-shadow: var(--shadow);
+}
+dialog.changes[open] { display: flex; flex-direction: column; }
+dialog.changes::backdrop { background: rgba(0, 0, 0, .45); }
+.changes-head { display: flex; align-items: center; gap: var(--sp-3); padding: var(--card-pad); border-bottom: 1px solid var(--line); }
+.changes-head h2 { margin-right: auto; }
+.changes-body { padding: var(--card-pad); display: grid; gap: var(--section-gap); overflow-y: auto; overscroll-behavior: contain; }
+.release { display: grid; gap: var(--sp-2); }
+.release h4 { margin: var(--sp-1) 0 0; font-size: var(--fs-meta); line-height: var(--lh-meta); font-weight: var(--fw-meta); color: var(--muted); text-transform: uppercase; letter-spacing: .04em; }
+.release ul { margin: 0; padding-left: var(--sp-5); display: grid; gap: var(--sp-1); }
+.release code { font-size: var(--fs-meta); background: var(--sunk); border-radius: var(--control-radius); padding: 0 var(--sp-1); }
+
+/* Saved sign-ins. */
+.signin-form { display: grid; gap: var(--sp-3); border-top: 1px solid var(--line); padding-top: var(--sp-3); max-width: var(--page-read); }
+.signin-form label { display: grid; gap: var(--sp-1); font-size: var(--fs-meta); line-height: var(--lh-meta); color: var(--muted); }
+.signin-form input {
+  font: inherit; font-size: var(--fs-control); color: var(--ink); min-height: var(--btn-h); padding: 0 var(--sp-3);
+  background: var(--surface); border: 1px solid var(--line); border-radius: var(--control-radius);
+}
+.signin-form input:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }

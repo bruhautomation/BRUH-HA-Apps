@@ -21,7 +21,7 @@ ENV ADDON_VERSION=${ADDON_VERSION} \
 RUN apt-get update && apt-get install -y --no-install-recommends \
       ca-certificates curl jq gnupg \
       xvfb x11vnc openbox x11-utils xdotool dbus-x11 xterm xdg-utils \
-      scrot python3-pil \
+      scrot xclip python3-pil tzdata \
       novnc \
       fonts-dejavu-core fonts-liberation2 fonts-noto-color-emoji \
       python3 python3-aiohttp \
@@ -65,6 +65,8 @@ COPY openbox-rc.xml /opt/bruh-browser/openbox-rc.xml
 COPY open-in-chrome.sh /opt/bruh-browser/open-in-chrome.sh
 COPY panel/ /opt/bruh-browser/panel/
 COPY config.yaml /opt/bruh-browser/config.yaml
+# The header's What's new popup reads it (`server.h_changelog`).
+COPY CHANGELOG.md /opt/bruh-browser/CHANGELOG.md
 
 RUN chmod +x /run.sh /opt/bruh-browser/open-in-chrome.sh \
     && find /opt/bruh-browser -type f -name "*.py" -exec chmod +x {} \;

@@ -47,6 +47,7 @@ import profiles as shopping  # noqa: E402
 import runner  # noqa: E402
 import setup_state  # noqa: E402
 import tasks as errands  # noqa: E402
+import vault  # noqa: E402
 import vnc_bridge  # noqa: E402
 from browser import Chrome  # noqa: E402
 
@@ -403,6 +404,70 @@ async def h_browsers_own(request):
     return _err(why, 409) if why else web.json_response(view)
 
 
+# ---------------------------------------------------------------- changelog
+
+CHANGELOG = PANEL_DIR.parent / "CHANGELOG.md"
+CHANGELOG_VERSIONS = 12
+
+
+def changelog(text: str, limit: int = CHANGELOG_VERSIONS) -> list[dict]:
+    """CHANGELOG.md as [{version, groups: [{kind, items}]}], newest first:
+    `## x.y.z`, `### Added`…, `- ` items (a continued line joins its item)."""
+    out: list[dict] = []
+    for raw in text.splitlines():
+        line = raw.rstrip()
+        if line.startswith("## "):
+            if len(out) == limit:
+                break
+            out.append({"version": line[3:].strip(), "groups": []})
+        elif not out:
+            continue
+        elif line.startswith("### "):
+            out[-1]["groups"].append({"kind": line[4:].strip(), "items": []})
+        elif line.startswith("- "):
+            if not out[-1]["groups"]:
+                out[-1]["groups"].append({"kind": "", "items": []})
+            out[-1]["groups"][-1]["items"].append(line[2:].strip())
+        elif line.startswith("  ") and out[-1]["groups"] and out[-1]["groups"][-1]["items"]:
+            out[-1]["groups"][-1]["items"][-1] += " " + line.strip()
+    return out
+
+
+async def h_changelog(_request):
+    try:
+        text = CHANGELOG.read_text(encoding="utf-8")
+    except OSError:
+        return _err("The changelog is not in this image.", 404)
+    return web.json_response({"version": os.environ.get("ADDON_VERSION", "dev"),
+                              "releases": changelog(text)})
+
+
+# ---------------------------------------------------------------- sign-ins
+# The panel's page only (no token route reaches these), and never a password
+# out: `vault.Vault.public` has none.
+
+VAULT = vault.Vault()
+
+
+async def h_sign_ins(_request):
+    return web.json_response({"sign_ins": await asyncio.to_thread(VAULT.public)})
+
+
+async def h_sign_in_save(request):
+    body = await _body(request)
+    row, why = await asyncio.to_thread(
+        VAULT.save, str(body.get("site") or ""), str(body.get("username") or ""),
+        str(body.get("password") or ""), str(body.get("label") or ""),
+        str(body.get("id") or ""))
+    return _err(why, 409) if why else web.json_response({"sign_in": row})
+
+
+async def h_sign_in_remove(request):
+    body = await _body(request)
+    done = await asyncio.to_thread(VAULT.remove, str(body.get("id") or ""))
+    return web.json_response({"ok": True}) if done else _err("That sign-in is not saved.", 404)
+
+
 async def h_profiles(request):
     store = _errands(request).profiles
     return web.json_response({"profiles": store.view() if store is not None else []})
@@ -675,6 +740,10 @@ def build_app(chrome: Chrome | None = None, errs: errands.Errands | None = None,
     r.add_get("/api/browsers", h_browsers)
     r.add_post("/api/browsers/default", h_browsers_default)
     r.add_post("/api/browsers/own", h_browsers_own)
+    r.add_get("/api/changelog", h_changelog)
+    r.add_get("/api/sign-ins", h_sign_ins)
+    r.add_post("/api/sign-ins", h_sign_in_save)
+    r.add_post("/api/sign-ins/remove", h_sign_in_remove)
     r.add_get("/api/profiles", h_profiles)
     r.add_post("/api/profiles/remove", h_profile_remove)
     r.add_post("/api/profiles/clear", h_profile_clear)

@@ -18,6 +18,11 @@ A stdio MCP server (`python3 hands_mcp.py`, newline-delimited JSON-RPC) named
   answers with a fresh picture, so a step is one call, not two.
 * `mcp__desktop__open_url`: a new tab on an http(s) address, done the way
   a person does it: ctrl+t, the address typed key by key, Return.
+* `mcp__desktop__saved_sign_ins` and `mcp__desktop__sign_in`: the
+  household's saved sign-ins (`vault.py`). The model sees each one's site,
+  label and username, never a password; `sign_in` reads the address Chrome
+  shows, refuses unless the sign-in is for that site over https, clicks the
+  field and types the username or password into it like any other typing.
 
 **A click says what it is on** (`target`, required, in words: "the Add to
 cart button"). It is the line a person reads in the errand's log, and it is
@@ -30,8 +35,8 @@ proof, as the guard's own page says.
 (owner: "only ever use standard mouse and keyboard inputs ... interacts with
 chrome exactly like a human would"). Every input is an ordinary X pointer or
 key event (xdotool's XTEST, the same events a USB mouse and keyboard make);
-nothing is handed to Chrome another way: no command line, no clipboard read,
-no JavaScript in the page, no DevTools protocol (remote debugging stays off),
+nothing is handed to Chrome another way: no command line, no paste, no
+JavaScript in the page, no DevTools protocol (remote debugging stays off),
 no shell, no files. And the events have a person's timing: the pointer
 travels a curved, eased path whose time grows with the distance (sometimes a
 little past the target and back), rests before it presses, holds a button
@@ -42,6 +47,9 @@ pattern: every timing, curve, landing point and slip is drawn at random
 is drawn anew for each run (`Hand`: pace, aim, typing speed, how often a
 key slips and is taken back, how much the mouse wanders while looking). Looking (the screenshot,
 `zoom`, where the pointer is, how big the screen is) only reads the screen.
+The clipboard is read once, before a saved sign-in is typed: the address
+bar's own copy of the address (ctrl+l, ctrl+c, Escape), which the page never
+sees, so the sign-in goes only to its own site.
 `capture()` is also what the panel uses for the picture it sends to a phone
 when an errand stops to ask (`server.Helper`).
 
@@ -62,6 +70,8 @@ import subprocess
 import sys
 import tempfile
 import time
+
+import vault
 
 DISPLAY = os.environ.get("DISPLAY", ":1")
 MAX_EDGE = 1456
@@ -640,6 +650,72 @@ def open_url(args: dict) -> str:
             "did not have the keyboard: click on Chrome, then try again.")
 
 
+def current_host() -> tuple[str, str]:
+    """(scheme, host) of the page in front, read the way a person reads it
+    off the address bar: ctrl+l, ctrl+c, Escape. The copy is the address
+    bar's own, which the page never sees; the clipboard is read here."""
+    press_keys("ctrl+l")
+    time.sleep(_gauss(0.25, 0.08, 0.12, 0.5))
+    press_keys("ctrl+c")
+    time.sleep(_gauss(0.18, 0.05, 0.1, 0.35))
+    try:
+        done = subprocess.run(["xclip", "-o", "-selection", "clipboard"], env=_env(),
+                              capture_output=True, timeout=10, check=False)
+    except (OSError, subprocess.TimeoutExpired) as exc:
+        raise Refused(f"The address could not be read ({exc}).") from exc
+    finally:
+        press_keys("Escape")
+    return vault.host_of_url(done.stdout.decode(errors="replace").strip()[:4000])
+
+
+def saved_sign_ins(_args: dict) -> str:
+    rows = vault.Vault().public()
+    if not rows:
+        return ("No sign-ins are saved. When a site asks you to sign in, stop with kind "
+                "sign_in.")
+    lines = [f"- id {r['id']}: {r['site']}" + (f" ({r['label']})" if r["label"] else "")
+             + f", username {r['username']}" for r in rows]
+    return ("Saved sign-ins (the passwords are never shown; `sign_in` types them):\n"
+            + "\n".join(lines))
+
+
+def sign_in(args: dict) -> str:
+    """Click a sign-in field and type the saved username or password into it,
+    only on the sign-in's own site over https."""
+    field = str(args.get("field") or "")
+    if field not in vault.FIELDS:
+        raise Refused("`field` is username or password.")
+    entry = str(args.get("sign_in") or "").strip()
+    target = " ".join(str(args.get("target") or "").split())
+    if len(target) < 3:
+        raise Refused("`target` is the field you are typing into, as it reads on the "
+                      "screen (for example \"the Password box\").")
+    size = _screen()
+    _point(args.get("coordinate"), _scale(size), size)        # checked before any key
+    scheme, host = current_host()
+    if not host:
+        raise Refused("The address of the page in front could not be read. Take a "
+                      "screenshot, click the page, and try again.")
+    if scheme != "https":
+        raise Refused(f"The page in front ({host}) is not https. A saved sign-in is "
+                      "typed only on a secure page of its own site.")
+    rows = vault.Vault().for_host(host)
+    row = next((r for r in rows if r["id"] == entry), None)
+    if row is None:
+        if not rows:
+            raise Refused(f"No saved sign-in is for {host}. If this is the site you "
+                          "meant, stop with kind sign_in; never type a password yourself.")
+        raise Refused(f"Sign-in {entry or '(none)'} is not for {host}. For this site: "
+                      + ", ".join(f"id {r['id']} ({r.get('username', '')})" for r in rows))
+    value = str(row.get(field) or "")
+    if not value:
+        raise Refused(f"That sign-in has no {field} saved.")
+    act({"action": "left_click", "coordinate": args.get("coordinate"), "target": target})
+    time.sleep(_gauss(0.35, 0.12, 0.15, 0.8))
+    type_text(value)
+    return f"Typed the saved {field} for {row['site']} into {target[:80]}."
+
+
 TOOLS = [
     {"name": "computer",
      "description": (
@@ -677,6 +753,27 @@ TOOLS = [
              "region": {"type": "array", "items": {"type": "number"},
                         "minItems": 4, "maxItems": 4},
          }}},
+    {"name": "saved_sign_ins",
+     "description": ("The household's saved sign-ins: each one's id, site and "
+                     "username. Never their passwords; `sign_in` types those."),
+     "inputSchema": {"type": "object", "properties": {}}},
+    {"name": "sign_in",
+     "description": (
+         "Click a field of a sign-in form and type a saved username or password "
+         "into it, the way a person types. It first reads the address bar and "
+         "refuses unless the page is https on the sign-in's own site. It never "
+         "tells you the password. coordinate: the field, in the latest picture; "
+         "target: the field as it reads (\"the Email box\"); sign_in: the id from "
+         "saved_sign_ins; field: username or password. Afterwards, click the "
+         "page's own Sign in button yourself."),
+     "inputSchema": {
+         "type": "object", "required": ["sign_in", "field", "coordinate", "target"],
+         "properties": {
+             "sign_in": {"type": "string"},
+             "field": {"type": "string", "enum": list(vault.FIELDS)},
+             "coordinate": {"type": "array", "items": {"type": "number"},
+                            "minItems": 2, "maxItems": 2},
+             "target": {"type": "string"}}}},
     {"name": "open_url",
      "description": ("Open a web address in a new tab of the BRUH Browser Chrome the "
                      "way a person does (ctrl+t, the address typed, Return), then "
@@ -705,6 +802,12 @@ def call(name: str, args: dict) -> list[dict]:
         shot, scale = capture()
         note = "" if scale == 1.0 else " (Coordinates are in this picture's pixels.)"
         return [{"type": "text", "text": said + note}, _image(shot)]
+    if name == "saved_sign_ins":
+        return [{"type": "text", "text": saved_sign_ins(args)}]
+    if name == "sign_in":
+        said = sign_in(args)
+        idle(SETTLE_S)
+        return [{"type": "text", "text": said}, _image(capture()[0])]
     if name == "open_url":
         said = open_url(args)
         return [{"type": "text", "text": said}, _image(capture()[0])]

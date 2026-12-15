@@ -28,6 +28,7 @@ WORKDIR = Path(sys.argv[1] if len(sys.argv) > 1 and not sys.argv[1].startswith("
                else "/tmp/browser-demo")
 WORKDIR.mkdir(parents=True, exist_ok=True)
 os.environ.setdefault("BROWSER_DATA", str(WORKDIR))
+os.environ.setdefault("BROWSER_CREDENTIALS", str(WORKDIR / "secrets" / "credentials.json"))
 os.environ.setdefault("BROWSER_TOKEN_FILE", str(WORKDIR / "api_token"))
 os.environ.setdefault("HOME", str(WORKDIR / "home"))
 sys.path.insert(0, os.path.join(ROOT, "bruh-browser", "panel"))
