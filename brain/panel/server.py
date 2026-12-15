@@ -32978,9 +32978,83 @@ async def h_conversations_search(request: web.Request) -> web.Response:
         days = max(0.0, min(400.0, float(request.query.get("days") or 0)))
     except ValueError:
         raise web.HTTPBadRequest(text="limit and days are numbers") from None
+    where = str(request.query.get("where") or "")
+    if where not in ("", "terminal", "chat", "desktop"):
+        where = ""
     rows = await asyncio.to_thread(conversation_digest.search,
-                                   chat_session.WORK_DIR, query, limit, days)
+                                   chat_session.WORK_DIR, query, limit, days,
+                                   None, where)
     return web.json_response({"conversations": rows})
+
+
+async def h_claude_connector(request: web.Request) -> web.Response:
+    """⚙ › Account: the address Claude desktop and claude.ai add as a custom
+    connector to reach brAIn's memory (#1917), and whether Home Assistant's
+    Model Context Protocol Server, which serves it, is set up.
+
+    The connector is Home Assistant's own `/api/mcp` behind Home Assistant's
+    own sign-in, on Home Assistant's address from outside — never this
+    add-on's port or its ingress path, which nothing outside can reach.
+    Claude's connectors are called from Anthropic's side, so an address
+    only the home network knows cannot work, and the panel says so rather
+    than offering one. Read only; each part is null when it cannot be read.
+    """
+    import aiohttp  # noqa: PLC0415 — the client half, deferred like ha_data
+    import ha_data  # noqa: PLC0415
+
+    external = remote = None
+    set_up = None
+    try:
+        async with aiohttp.ClientSession() as session:
+            try:
+                config = await ha_data._rest_get(session, "/config")
+                external = str((config or {}).get("external_url") or "") or None
+            except Exception as exc:  # noqa: BLE001 — one part of three
+                log.debug("connector: no core config: %s", exc)
+            try:
+                entries, cloud = await ha_data._ws_calls(session, [
+                    {"type": "config_entries/get", "domain": "mcp_server"},
+                    {"type": "cloud/status"}])
+                if entries.get("ok") and isinstance(entries.get("result"), list):
+                    set_up = any(isinstance(e, dict)
+                                 and e.get("domain") == "mcp_server"
+                                 and e.get("state") != "not_loaded"
+                                 for e in entries["result"])
+                status = cloud.get("result") if cloud.get("ok") else None
+                if isinstance(status, dict) and status.get("remote_enabled") \
+                        and status.get("remote_domain"):
+                    remote = "https://" + str(status["remote_domain"])
+            except Exception as exc:  # noqa: BLE001
+                log.debug("connector: no config entries: %s", exc)
+    except Exception as exc:  # noqa: BLE001
+        log.debug("connector: Home Assistant did not answer: %s", exc)
+    base = (external or remote or "").rstrip("/")
+    return web.json_response({
+        "url": f"{base}/api/mcp" if base.startswith("https://") else None,
+        "external_url": external, "remote_url": remote,
+        "mcp_server": set_up})
+
+
+async def h_conversations_file(request: web.Request) -> web.Response:
+    """POST {title, summary}: keep a digest of a conversation had in Claude
+    desktop or claude.ai (#1917), so the chat, the terminal and the search
+    find it. Asked by the voice pool for the LLM API's
+    `brain_file_conversation`, which only Home Assistant's MCP Server is
+    offered and only an administrator may call (`llm_api.call_tool`); here,
+    the same key the search asks for. Only kept, never acted on."""
+    _conversations_gate(request)
+    body = await _json_body(request)
+    try:
+        entry = await asyncio.to_thread(
+            conversation_digest.file_elsewhere,
+            str(body.get("title") or ""), str(body.get("summary") or ""))
+    except ValueError as exc:
+        raise web.HTTPBadRequest(text=str(exc)) from None
+    except OSError as exc:
+        log.warning("could not keep a conversation from elsewhere: %s", exc)
+        raise web.HTTPServiceUnavailable(
+            text="brAIn could not keep that conversation") from None
+    return web.json_response({"ok": True, "id": entry["id"]})
 
 
 # ---- Memory › People and ⚙ › Sources ------------------------------------
@@ -33804,10 +33878,20 @@ async def h_chat_conversations(request: web.Request) -> web.Response:
     # opened vanish from the rail, which read as the conversation being
     # lost; a list that silently omits the current item makes you wonder
     # where it went.
+    # A page of 30, and more on "Show older" (`?limit=`, #1919): a person
+    # who talks to brAIn a few times a day had a month in more than 30 rows,
+    # so a conversation from three weeks ago was never on the list at all.
+    # One row past the page says whether there is more.
+    try:
+        limit = int(request.query.get("limit") or CHATS_PAGE)
+    except ValueError:
+        limit = CHATS_PAGE
+    limit = max(1, min(limit, CHATS_MAX))
     rows: list[dict] = []
     if config_sources is None or config_sources:
         rows += await asyncio.to_thread(
-            conversations.listing, chat_session.WORK_DIR, 30, config_sources)
+            conversations.listing, chat_session.WORK_DIR, limit + 1,
+            config_sources)
     if engine_sources:
         # Card and fix runs live in the engine's own project directory (it
         # runs from CLAUDE_HOME), and they are records, not places to go:
@@ -33816,11 +33900,12 @@ async def h_chat_conversations(request: web.Request) -> web.Response:
         rows += [
             {**row, "view_only": True}
             for row in await asyncio.to_thread(
-                conversations.listing, engine.CLAUDE_HOME, 30,
+                conversations.listing, engine.CLAUDE_HOME, limit + 1,
                 engine_sources, "")
         ]
         rows.sort(key=lambda r: r["modified"], reverse=True)
-    rows = rows[:30]
+    more = len(rows) > limit
+    rows = rows[:limit]
     # Which of these the panel is holding a process for, joined here and
     # once: the listing is Claude Code's store and the marks are ours, and
     # two surfaces each doing their own join is two chances to disagree
@@ -33850,12 +33935,19 @@ async def h_chat_conversations(request: web.Request) -> web.Response:
             row["terminal"] = {"window_id": window["window_id"]}
     return web.json_response({
         "conversations": rows,
+        "more": more,
         "current": session.session_id,
         "sources": await asyncio.to_thread(_conversation_source_counts),
         "sessions": registry.live(),
         "terminal": windows,
         "max_sessions": chat_session.max_sessions(),
     })
+
+
+# The Chats list's page, and the most "Show older" reaches: what the listing
+# reads of a person's rows at most (`conversations.MAX_FILTER_SCAN`, 400).
+CHATS_PAGE = 30
+CHATS_MAX = 400
 
 
 async def h_terminal_select(request: web.Request) -> web.Response:
@@ -35000,6 +35092,8 @@ def make_app() -> web.Application:
     app.router.add_post("/api/chat/adopt", h_chat_adopt)
     app.router.add_post("/api/chat/context", h_chat_context)
     app.router.add_get("/api/conversations/search", h_conversations_search)
+    app.router.add_post("/api/conversations/file", h_conversations_file)
+    app.router.add_get("/api/claude-connector", h_claude_connector)
     app.router.add_post("/api/own", h_own)
     app.router.add_post("/api/chat/resume", h_chat_resume)
     app.router.add_post("/api/chat/model", h_chat_model)

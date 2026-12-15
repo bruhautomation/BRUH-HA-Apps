@@ -17,7 +17,9 @@ from prompt text that would drift the moment a prompt was reworded.
 
 The ledger is an index, not a queue: nothing reads an entry and removes it.
 It is capped instead, oldest-first, because a session id whose transcript
-the CLI pruned months ago has nothing left to label.
+the CLI pruned months ago has nothing left to label — and never below the
+CLI's own clean-up window (`KEEP_S`), because one whose transcript is still
+there does.
 """
 from __future__ import annotations
 
@@ -140,6 +142,18 @@ MAX_ENTRIES = 4000
 # Rewriting the file on every append would be one read+write per voice
 # command; instead let it drift this far past the cap before compacting.
 PRUNE_SLACK = 1000
+# **Never prune a claim whose transcript can still be on disk** (#1919). The
+# cap counted entries, and every engine run (cards, triage, the Resident)
+# claims on this one ledger beside /config's background runs: at 180 claims
+# a day the newest 4000 were 22 days, so a background run's transcript the
+# CLI still held (30 days, or 23 once `conversations.age_background` moved
+# it) lost its claim and became "a person's" — listed in Chats, read into
+# the conversation digests, kept in the archive and never aged in the
+# terminal's /resume. Entries younger than the CLI's own clean-up (30 days)
+# and a day are kept whatever the count; only older ones go to the cap.
+KEEP_S = 31 * 86400
+# ...under a ceiling, so a runaway caller cannot make every read slow.
+HARD_MAX = 40000
 
 _ID_RE = re.compile(r"[A-Za-z0-9._-]{1,120}")
 
@@ -234,6 +248,13 @@ def _read() -> list[dict]:
     return out
 
 
+def _ts(entry: dict) -> float:
+    try:
+        return float(entry.get("ts") or 0)
+    except (TypeError, ValueError):
+        return 0.0
+
+
 def _maybe_prune() -> None:
     try:
         if LEDGER.stat().st_size < (MAX_ENTRIES + PRUNE_SLACK) * 60:
@@ -243,7 +264,14 @@ def _maybe_prune() -> None:
     entries = _read()
     if len(entries) <= MAX_ENTRIES + PRUNE_SLACK:
         return
-    keep = entries[-MAX_ENTRIES:]
+    since = time.time() - KEEP_S
+    first = len(entries) - MAX_ENTRIES
+    while first > 0 and _ts(entries[first - 1]) >= since:
+        first -= 1
+    first = max(first, len(entries) - HARD_MAX)
+    if first < PRUNE_SLACK:
+        return      # nothing old enough to drop yet: no rewrite
+    keep = entries[first:]
     try:
         atomic_write.write_lines(LEDGER, keep, separators=(",", ":"))
     except OSError:

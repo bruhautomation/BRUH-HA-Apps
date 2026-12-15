@@ -2940,6 +2940,15 @@ body.kb-lift:not(.term-classic) #viewTerminal.active {
   font-size: var(--fs-body);
 }
 .crempty p { margin: 0; }
+/* "Show older chats" under the last row: the list's own width, so a thumb
+   finds it where the rows were. */
+.crolder { display: block; width: 100%; margin-top: var(--sp-2); }
+/* ⚙ › Sources › brAIn in Claude desktop: the steps, then the address and
+   its Copy. A long address wraps rather than pushing the page sideways. */
+.srcsteps { margin: var(--sp-2) 0; padding-left: var(--sp-4); }
+.srcsteps li { margin: var(--sp-1) 0; }
+.srcaddr { display: flex; flex-wrap: wrap; align-items: center; gap: var(--sp-2); }
+.srcaddr code { overflow-wrap: anywhere; min-width: 0; flex: 1 1 12rem; }
 .critem {
   display: grid;
   /* One column no wider than the row, so a title with no space to break
