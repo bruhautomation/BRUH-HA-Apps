@@ -1772,6 +1772,181 @@
           "description": "The category's id; empty takes them out of their category."
         }
       }
+    },
+    "zwave_reinterview_node": {
+      "name": "Re-interview a Z-Wave node",
+      "description": "Ask the Z-Wave controller to interview one node again from scratch, the way the device page's Re-interview does. For a device that came up with missing entities or wrong values. A battery device answers when it next wakes up.",
+      "fields": {
+        "device_id": {
+          "name": "Device",
+          "description": "The Z-Wave device."
+        },
+        "entity_id": {
+          "name": "Entity",
+          "description": "Or one of the device's entities, instead of device_id."
+        }
+      }
+    },
+    "list_repairs": {
+      "name": "List repairs",
+      "description": "Every issue on Settings › System › Repairs, as response data. Ignored issues are left out unless you ask for them.",
+      "fields": {
+        "domain": {
+          "name": "Integration",
+          "description": "Only the issues this integration raised, like zha or brain."
+        },
+        "include_ignored": {
+          "name": "Include ignored",
+          "description": "Also list the issues somebody ignored."
+        }
+      }
+    },
+    "ignore_repairs": {
+      "name": "Ignore repairs",
+      "description": "Ignore issues on Settings › System › Repairs in bulk, or un-ignore them. Name an integration, issue ids, or both.",
+      "fields": {
+        "domain": {
+          "name": "Integration",
+          "description": "Every issue this integration raised."
+        },
+        "issue_id": {
+          "name": "Issue ids",
+          "description": "The issues to change, as issue_id or integration.issue_id."
+        },
+        "ignore": {
+          "name": "Ignore",
+          "description": "On to ignore, off to bring them back."
+        }
+      }
+    },
+    "turn_on_for": {
+      "name": "Turn on for a while",
+      "description": "Turn something on, and turn it back off when the time is up. Survives a restart. If somebody changes it by hand in the meantime, brAIn leaves it alone. Something already on is left as it is.",
+      "fields": {
+        "entity_id": {
+          "name": "Entities",
+          "description": "Lights, switches, fans, automations, input booleans, sirens, humidifiers, remotes, media players or thermostats."
+        },
+        "duration": {
+          "name": "Duration",
+          "description": "How long, at most 31 days."
+        }
+      }
+    },
+    "turn_off_for": {
+      "name": "Turn off for a while",
+      "description": "Turn something off, and turn it back on when the time is up. For an automation this is a snooze. Survives a restart. If somebody changes it by hand in the meantime, brAIn leaves it alone. Something already off is left as it is.",
+      "fields": {
+        "entity_id": {
+          "name": "Entities",
+          "description": "Automations, lights, switches, fans, input booleans, sirens, humidifiers, remotes, media players or thermostats."
+        },
+        "duration": {
+          "name": "Duration",
+          "description": "How long, at most 31 days."
+        }
+      }
+    },
+    "list_holds": {
+      "name": "List holds",
+      "description": "Everything brAIn is holding on or off for a while, and when each one ends."
+    },
+    "cancel_hold": {
+      "name": "Cancel a hold",
+      "description": "End a hold now. By default brAIn puts it back the way it was, as if the time were up.",
+      "fields": {
+        "entity_id": {
+          "name": "Entities",
+          "description": "The holds to end. Leave empty to end every hold."
+        },
+        "restore": {
+          "name": "Put back",
+          "description": "Put it back the way it was. Off leaves it as it is now."
+        }
+      }
+    },
+    "step": {
+      "name": "Step up or down",
+      "description": "Move a number up or down by an amount, or by the entity's own step, and never past what it can do. Brightness, colour temperature, a thermostat's target or humidity, a cover's or valve's position, volume, a fan's speed, or a number helper. A light or fan that is off is left off.",
+      "fields": {
+        "entity_id": {
+          "name": "Entities"
+        },
+        "attribute": {
+          "name": "What to step",
+          "description": "Leave empty for the usual one. brightness or color_temp_kelvin (light), temperature or humidity (climate), position or tilt_position (cover), percentage (fan), volume (media player)."
+        },
+        "direction": {
+          "name": "Direction"
+        },
+        "amount": {
+          "name": "Amount",
+          "description": "How far. Leave empty for the entity's own step. Brightness, position, volume and fan speed are in percent; colour temperature in kelvin."
+        }
+      }
+    },
+    "cycle": {
+      "name": "Next or previous mode",
+      "description": "Move to the next or previous mode, preset, fan speed, effect, source or option, and round to the start again at the end.",
+      "fields": {
+        "entity_id": {
+          "name": "Entities"
+        },
+        "attribute": {
+          "name": "What to cycle",
+          "description": "Leave empty for the usual one. hvac_mode, preset_mode, fan_mode, swing_mode (climate), effect (light), source or sound_mode (media player), fan_speed (vacuum)."
+        },
+        "direction": {
+          "name": "Direction"
+        },
+        "options": {
+          "name": "Only these",
+          "description": "Cycle through these choices only, in the entity's own order."
+        },
+        "wrap": {
+          "name": "Go round",
+          "description": "After the last one, start again at the first. Off stops at the end."
+        }
+      }
+    },
+    "install_updates": {
+      "name": "Install waiting updates",
+      "description": "Install every waiting update, one after another. Shows what it would install unless you turn Preview off. Home Assistant, the Supervisor and the operating system are left out unless you name them or switch Include system on, and go last.",
+      "fields": {
+        "entity_id": {
+          "name": "Only these",
+          "description": "Install only these updates."
+        },
+        "backup": {
+          "name": "Back up first",
+          "description": "Make a backup before each update that offers one."
+        },
+        "include_system": {
+          "name": "Include system",
+          "description": "Also update Home Assistant, the Supervisor and the operating system. They restart, so they go last and are started rather than waited for."
+        },
+        "dry_run": {
+          "name": "Preview",
+          "description": "Only say what would be installed."
+        }
+      }
+    },
+    "set_polling": {
+      "name": "Turn polling on or off",
+      "description": "Turn an integration's polling for updates off or on, the switch under System options on its entry. The integration reloads to take it up.",
+      "fields": {
+        "polling": {
+          "name": "Polling",
+          "description": "On to poll, off to stop polling."
+        },
+        "config_entry_id": {
+          "name": "Integration entry"
+        },
+        "domain": {
+          "name": "Integration",
+          "description": "Or every entry of this integration."
+        }
+      }
     }
   },
   "issues": {
@@ -1875,6 +2050,64 @@
           "http_504": "Anthropic timed out (504)",
           "http_529": "Anthropic overloaded (529)",
           "other": "Other problem"
+        }
+      }
+    }
+  },
+  "triggers": {
+    "stale": {
+      "name": "Gone quiet",
+      "description": "Fires when an entity has not reported for a while, even if its state never changed. A sensor with a flat battery keeps showing its last reading; this notices.",
+      "fields": {
+        "for": {
+          "name": "For",
+          "description": "How long without a report before it fires."
+        },
+        "include_unavailable": {
+          "name": "Include unavailable",
+          "description": "Also fire for an entity that went quiet while unavailable or unknown. Off by default, because the Came back trigger and brAIn's checks already cover a device that dropped off."
+        }
+      }
+    },
+    "recovered": {
+      "name": "Came back",
+      "description": "Fires when an entity returns from unavailable or unknown.",
+      "fields": {
+        "for": {
+          "name": "Gone for at least",
+          "description": "Only fire if it had been gone at least this long. Leave empty to fire on every return."
+        }
+      }
+    }
+  },
+  "conditions": {
+    "cooldown": {
+      "name": "Cooldown",
+      "description": "Passes, then not again until the period has gone by. At most one notification every ten minutes, without a helper.",
+      "fields": {
+        "period": {
+          "name": "Period",
+          "description": "How long after passing before it may pass again."
+        }
+      }
+    },
+    "chance": {
+      "name": "Chance",
+      "description": "Passes this percentage of the time. Vary a greeting, or make the house look lived in.",
+      "fields": {
+        "percentage": {
+          "name": "Percentage",
+          "description": "How often it passes, from 0 (never) to 100 (always)."
+        }
+      }
+    },
+    "is_available": {
+      "name": "Is available",
+      "description": "Passes when the entities are reporting, so an automation can skip a device that has dropped off instead of failing on it.",
+      "fields": {
+        "behavior": {
+          "name": "Behaviour",
+          "description": "All of them must be reporting, or any one of them."
         }
       }
     }

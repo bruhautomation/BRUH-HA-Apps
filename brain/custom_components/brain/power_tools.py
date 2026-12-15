@@ -34,14 +34,18 @@ instead of editing `/config/.storage` files by hand:
 - Users:        create/delete/enable/disable, set group, list with last use
                 (owner, system users and the last admin are protected)
 - Backups:      list, create (full/partial), delete by filter (dry-run default)
-- Z-Wave:       remove a failed node, rebuild a node's routes
+- Z-Wave:       remove a failed node, rebuild a node's routes, re-interview
 - Energy:       read and save the energy dashboard's settings
 - Core:         set the internal/external addresses
 - Thread:       list networks, set the preferred one
 - Diagnostics:  find automation/script/scene references to unknown entities
 - Dashboards:   create/delete/update/restore storage dashboards with
                 automatic backups, register/remove custom-card resources
-- Repairs:      create/remove custom issues in Settings > System > Repairs
+- Repairs:      create/remove custom issues in Settings > System > Repairs,
+                list every issue, ignore or un-ignore them in bulk
+- House actions (house_actions.py): turn on/off for a while (a snooze for
+                an automation), step a number, cycle a mode, install waiting
+                updates, polling on/off
 
 Adapted from Spook (https://github.com/frenck/spook) by Franck Nijhof,
 released under the MIT License. Changes from Spook:
@@ -107,6 +111,7 @@ from homeassistant.helpers import (
     issue_registry as ir,
 )
 
+from . import house_actions
 from .const import DOMAIN
 
 try:
@@ -3094,6 +3099,20 @@ async def _zwave_rebuild_node_routes(hass: HomeAssistant, call: ServiceCall) -> 
             "rebuilt": bool(answer) if answer is not None else None}
 
 
+async def _zwave_reinterview_node(hass: HomeAssistant, call: ServiceCall) -> dict | None:
+    """Ask the controller to interview a node again from scratch — the device
+    page's Re-interview, for a device that came up with missing entities or
+    wrong values. A battery device answers when it next wakes up."""
+    device_id, name, node, controller = await _zwave_device(hass, call)
+    refresh = getattr(node, "async_refresh_info", None)
+    if refresh is None:
+        raise HomeAssistantError(
+            "This Z-Wave JS cannot re-interview a node from a service.")
+    await refresh()
+    return {"device_id": device_id, "name": name,
+            "node_id": getattr(node, "node_id", None), "started": True}
+
+
 # ---------------------------------------------------------------------------
 # Energy dashboard
 # ---------------------------------------------------------------------------
@@ -4587,6 +4606,10 @@ POWER_TOOLS: tuple[PowerTool, ...] = (
         vol.Optional("device_id"): cv.string,
         vol.Optional("entity_id"): cv.string,
     }, has_response=True),
+    PowerTool("zwave_reinterview_node", _zwave_reinterview_node, {
+        vol.Optional("device_id"): cv.string,
+        vol.Optional("entity_id"): cv.string,
+    }, has_response=True),
     # Energy dashboard
     PowerTool("get_energy_prefs", _get_energy_prefs, {}, has_response=True),
     PowerTool("save_energy_prefs", _save_energy_prefs, {
@@ -4705,6 +4728,53 @@ POWER_TOOLS: tuple[PowerTool, ...] = (
     PowerTool("remove_repair_issue", _remove_repair_issue, {
         vol.Required("issue_id"): cv.string,
     }),
+    PowerTool("list_repairs", house_actions.list_repairs, {
+        vol.Optional("domain"): cv.string,
+        vol.Optional("include_ignored", default=False): cv.boolean,
+    }, has_response=True),
+    PowerTool("ignore_repairs", house_actions.ignore_repairs, {
+        vol.Optional("domain"): cv.string,
+        vol.Optional("issue_id"): _STR_LIST,
+        vol.Optional("ignore", default=True): cv.boolean,
+    }, has_response=True),
+    # House actions (house_actions.py): holds, steps, cycling, updates
+    PowerTool("turn_on_for", house_actions.turn_on_for, {
+        vol.Required("entity_id"): _ENTITY_LIST,
+        vol.Required("duration"): cv.positive_time_period,
+    }, has_response=True),
+    PowerTool("turn_off_for", house_actions.turn_off_for, {
+        vol.Required("entity_id"): _ENTITY_LIST,
+        vol.Required("duration"): cv.positive_time_period,
+    }, has_response=True),
+    PowerTool("list_holds", house_actions.list_holds, {}, has_response=True),
+    PowerTool("cancel_hold", house_actions.cancel_hold, {
+        vol.Optional("entity_id"): _ENTITY_LIST,
+        vol.Optional("restore", default=True): cv.boolean,
+    }, has_response=True),
+    PowerTool("step", house_actions.step, {
+        vol.Required("entity_id"): _ENTITY_LIST,
+        vol.Optional("attribute"): cv.string,
+        vol.Optional("direction", default="up"): vol.In(("up", "down")),
+        vol.Optional("amount"): vol.All(vol.Coerce(float), vol.Range(min=0, min_included=False)),
+    }, has_response=True),
+    PowerTool("cycle", house_actions.cycle, {
+        vol.Required("entity_id"): _ENTITY_LIST,
+        vol.Optional("attribute"): cv.string,
+        vol.Optional("direction", default="next"): vol.In(("next", "previous")),
+        vol.Optional("options"): _STR_LIST,
+        vol.Optional("wrap", default=True): cv.boolean,
+    }, has_response=True),
+    PowerTool("install_updates", house_actions.install_updates, {
+        vol.Optional("entity_id"): _ENTITY_LIST,
+        vol.Optional("backup", default=False): cv.boolean,
+        vol.Optional("include_system", default=False): cv.boolean,
+        vol.Optional("dry_run", default=True): cv.boolean,
+    }, has_response=True),
+    PowerTool("set_polling", house_actions.set_polling, {
+        vol.Required("polling"): cv.boolean,
+        vol.Optional("config_entry_id"): cv.string,
+        vol.Optional("domain"): cv.string,
+    }, has_response=True),
 )
 
 POWER_TOOL_SERVICES: tuple[str, ...] = tuple(t.service for t in POWER_TOOLS)
@@ -4806,3 +4876,28 @@ def async_register_power_tools(hass: HomeAssistant) -> None:
             **kwargs,
         )
     _LOGGER.debug("Registered %d BRUH power tools", len(POWER_TOOLS))
+    _restore_holds(hass)
+
+
+@callback
+def _restore_holds(hass: HomeAssistant) -> None:
+    """Pick up the holds that were running before a restart, once Home
+    Assistant has started, so a light held on for an hour still goes off."""
+    data = hass.data.setdefault(DOMAIN, {})
+    if data.get("_holds_restore_scheduled"):
+        return
+    data["_holds_restore_scheduled"] = True
+
+    async def _load(_event=None) -> None:
+        try:
+            await house_actions.async_holds(hass)
+        except Exception:  # noqa: BLE001 — a damaged store must not stop setup
+            _LOGGER.exception("brAIn could not read the holds it was keeping")
+
+    if getattr(hass, "is_running", False):
+        hass.async_create_task(_load())
+        return
+    listen_once = getattr(getattr(hass, "bus", None), "async_listen_once", None)
+    if listen_once is not None:
+        from homeassistant.const import EVENT_HOMEASSISTANT_STARTED
+        listen_once(EVENT_HOMEASSISTANT_STARTED, _load)

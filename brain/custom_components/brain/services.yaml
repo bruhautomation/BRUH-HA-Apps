@@ -2393,3 +2393,321 @@ set_entity_category:
       description: The category's id; empty takes them out of their category.
       selector:
         text: {}
+zwave_reinterview_node:
+  name: Re-interview a Z-Wave node
+  description: Ask the Z-Wave controller to interview one node again from scratch, the way the device
+    page's Re-interview does. For a device that came up with missing entities or wrong values. A battery
+    device answers when it next wakes up.
+  fields:
+    device_id:
+      name: Device
+      description: The Z-Wave device.
+      selector:
+        device:
+          integration: zwave_js
+    entity_id:
+      name: Entity
+      description: Or one of the device's entities, instead of device_id.
+      selector:
+        entity:
+          integration: zwave_js
+list_repairs:
+  name: List repairs
+  description: Every issue on Settings › System › Repairs, as response data. Ignored issues are left out
+    unless you ask for them.
+  fields:
+    domain:
+      name: Integration
+      description: Only the issues this integration raised, like zha or brain.
+      example: zha
+      selector:
+        text:
+    include_ignored:
+      name: Include ignored
+      description: Also list the issues somebody ignored.
+      default: false
+      selector:
+        boolean:
+ignore_repairs:
+  name: Ignore repairs
+  description: Ignore issues on Settings › System › Repairs in bulk, or un-ignore them. Name an
+    integration, issue ids, or both.
+  fields:
+    domain:
+      name: Integration
+      description: Every issue this integration raised.
+      example: zha
+      selector:
+        text:
+    issue_id:
+      name: Issue ids
+      description: The issues to change, as issue_id or integration.issue_id.
+      selector:
+        text:
+          multiple: true
+    ignore:
+      name: Ignore
+      description: On to ignore, off to bring them back.
+      default: true
+      selector:
+        boolean:
+turn_on_for:
+  name: Turn on for a while
+  description: Turn something on, and turn it back off when the time is up. Survives a restart. If
+    somebody changes it by hand in the meantime, brAIn leaves it alone. Something already on is left as
+    it is.
+  fields:
+    entity_id:
+      name: Entities
+      description: Lights, switches, fans, automations, input booleans, sirens, humidifiers, remotes, media
+        players or thermostats.
+      required: true
+      selector:
+        entity:
+          multiple: true
+          domain:
+            - automation
+            - climate
+            - fan
+            - humidifier
+            - input_boolean
+            - light
+            - media_player
+            - remote
+            - siren
+            - switch
+    duration:
+      name: Duration
+      description: How long, at most 31 days.
+      required: true
+      example: "01:00:00"
+      selector:
+        duration:
+turn_off_for:
+  name: Turn off for a while
+  description: Turn something off, and turn it back on when the time is up. For an automation this is a
+    snooze. Survives a restart. If somebody changes it by hand in the meantime, brAIn leaves it alone.
+    Something already off is left as it is.
+  fields:
+    entity_id:
+      name: Entities
+      description: Automations, lights, switches, fans, input booleans, sirens, humidifiers, remotes,
+        media players or thermostats.
+      required: true
+      selector:
+        entity:
+          multiple: true
+          domain:
+            - automation
+            - climate
+            - fan
+            - humidifier
+            - input_boolean
+            - light
+            - media_player
+            - remote
+            - siren
+            - switch
+    duration:
+      name: Duration
+      description: How long, at most 31 days.
+      required: true
+      example: "01:00:00"
+      selector:
+        duration:
+list_holds:
+  name: List holds
+  description: Everything brAIn is holding on or off for a while, and when each one ends.
+cancel_hold:
+  name: Cancel a hold
+  description: End a hold now. By default brAIn puts it back the way it was, as if the time were up.
+  fields:
+    entity_id:
+      name: Entities
+      description: The holds to end. Leave empty to end every hold.
+      selector:
+        entity:
+          multiple: true
+    restore:
+      name: Put back
+      description: Put it back the way it was. Off leaves it as it is now.
+      default: true
+      selector:
+        boolean:
+step:
+  name: Step up or down
+  description: Move a number up or down by an amount, or by the entity's own step, and never past what
+    it can do. Brightness, colour temperature, a thermostat's target or humidity, a cover's or valve's
+    position, volume, a fan's speed, or a number helper. A light or fan that is off is left off.
+  fields:
+    entity_id:
+      name: Entities
+      required: true
+      selector:
+        entity:
+          multiple: true
+          domain:
+            - climate
+            - cover
+            - fan
+            - humidifier
+            - input_number
+            - light
+            - media_player
+            - number
+            - valve
+            - water_heater
+    attribute:
+      name: What to step
+      description: Leave empty for the usual one. brightness or color_temp_kelvin (light), temperature or
+        humidity (climate), position or tilt_position (cover), percentage (fan), volume (media player).
+      example: color_temp_kelvin
+      selector:
+        select:
+          custom_value: true
+          options:
+            - brightness
+            - color_temp_kelvin
+            - temperature
+            - humidity
+            - position
+            - tilt_position
+            - percentage
+            - volume
+            - value
+    direction:
+      name: Direction
+      default: up
+      selector:
+        select:
+          options:
+            - up
+            - down
+    amount:
+      name: Amount
+      description: How far. Leave empty for the entity's own step. Brightness, position, volume and fan
+        speed are in percent; colour temperature in kelvin.
+      example: 10
+      selector:
+        number:
+          min: 0
+          max: 10000
+          step: any
+          mode: box
+cycle:
+  name: Next or previous mode
+  description: Move to the next or previous mode, preset, fan speed, effect, source or option, and round
+    to the start again at the end.
+  fields:
+    entity_id:
+      name: Entities
+      required: true
+      selector:
+        entity:
+          multiple: true
+          domain:
+            - climate
+            - fan
+            - humidifier
+            - input_select
+            - light
+            - media_player
+            - remote
+            - select
+            - vacuum
+            - water_heater
+    attribute:
+      name: What to cycle
+      description: Leave empty for the usual one. hvac_mode, preset_mode, fan_mode, swing_mode
+        (climate), effect (light), source or sound_mode (media player), fan_speed (vacuum).
+      example: preset_mode
+      selector:
+        select:
+          custom_value: true
+          options:
+            - hvac_mode
+            - preset_mode
+            - fan_mode
+            - swing_mode
+            - swing_horizontal_mode
+            - mode
+            - operation_mode
+            - fan_speed
+            - effect
+            - source
+            - sound_mode
+            - activity
+            - option
+    direction:
+      name: Direction
+      default: next
+      selector:
+        select:
+          options:
+            - next
+            - previous
+    options:
+      name: Only these
+      description: Cycle through these choices only, in the entity's own order.
+      selector:
+        text:
+          multiple: true
+    wrap:
+      name: Go round
+      description: After the last one, start again at the first. Off stops at the end.
+      default: true
+      selector:
+        boolean:
+install_updates:
+  name: Install waiting updates
+  description: Install every waiting update, one after another. Shows what it would install unless you
+    turn Preview off. Home Assistant, the Supervisor and the operating system are left out unless you
+    name them or switch Include system on, and go last.
+  fields:
+    entity_id:
+      name: Only these
+      description: Install only these updates.
+      selector:
+        entity:
+          multiple: true
+          domain: update
+    backup:
+      name: Back up first
+      description: Make a backup before each update that offers one.
+      default: false
+      selector:
+        boolean:
+    include_system:
+      name: Include system
+      description: Also update Home Assistant, the Supervisor and the operating system. They restart,
+        so they go last and are started rather than waited for.
+      default: false
+      selector:
+        boolean:
+    dry_run:
+      name: Preview
+      description: Only say what would be installed.
+      default: true
+      selector:
+        boolean:
+set_polling:
+  name: Turn polling on or off
+  description: Turn an integration's polling for updates off or on, the switch under System options on
+    its entry. The integration reloads to take it up.
+  fields:
+    polling:
+      name: Polling
+      description: On to poll, off to stop polling.
+      required: true
+      selector:
+        boolean:
+    config_entry_id:
+      name: Integration entry
+      selector:
+        config_entry:
+    domain:
+      name: Integration
+      description: Or every entry of this integration.
+      example: tplink
+      selector:
+        text:

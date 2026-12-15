@@ -2,6 +2,14 @@
 
 All notable changes to **brAIn**, newest first. This project adheres to [Semantic Versioning](https://semver.org).
 
+## 5.5.120
+
+### Added
+
+- New `brain.*` actions for your own automations and scripts, all plain code with no Claude run: **Turn on for a while** and **Turn off for a while** (an automation turned off for an hour is a snooze; it survives a restart, and a change by hand wins), **List holds** and **Cancel a hold**, **Step up or down** (brightness, colour temperature, a thermostat's target, a cover's position, volume, a fan's speed, a number), **Next or previous mode**, **List repairs** and **Ignore repairs** in bulk, **Install waiting updates** (a preview by default), **Turn polling on or off**, and **Re-interview a Z-Wave node**.
+- brAIn's first triggers and conditions in the automation editor: **Gone quiet** (`brain.stale`, an entity that has not reported for a while even if its value never changed) and **Came back** (`brain.recovered`), and the conditions **Cooldown**, **Chance** and **Is available**. They need a Home Assistant that lists integration triggers and conditions (tested on 2026.2).
+- A house check for automations and scripts that target a device, area, floor or label that no longer exists, which Home Assistant runs against nothing without a word. Floors and labels are only judged when their lists could be read.
+
 ## 5.5.119
 
 ### Security

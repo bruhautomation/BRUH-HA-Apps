@@ -584,7 +584,7 @@ async def collect(now: float | None = None) -> dict:
             _mark("states", False, str(exc), core=True)
 
         try:
-            areas, devices, entities, labels = await ha_data._ws_commands(
+            areas, devices, entities, labels, floors = await ha_data._ws_commands(
                 session, [
                     {"type": "config/area_registry/list"},
                     {"type": "config/device_registry/list"},
@@ -593,6 +593,8 @@ async def collect(now: float | None = None) -> dict:
                     # is that name slugified, which the checks read when
                     # this list could not be had.
                     {"type": "config/label_registry/list"},
+                    # Best effort too (a core before 2024.4 has no floors).
+                    {"type": "config/floor_registry/list"},
                 ])
             if entities is None:
                 raise RuntimeError("entity registry did not answer")
@@ -600,10 +602,17 @@ async def collect(now: float | None = None) -> dict:
             snap["devices"] = devices or []
             snap["entities"] = entities or []
             snap["labels"] = labels if isinstance(labels, list) else []
+            snap["floors"] = floors if isinstance(floors, list) else []
+            # An empty list is a house with none, or a list that could not
+            # be read: a check that calls a label or floor missing asks
+            # which (`auto.dead_target`).
+            snap["labels_read"] = isinstance(labels, list)
+            snap["floors_read"] = isinstance(floors, list)
             _mark("registry", True)
         except Exception as exc:  # noqa: BLE001
             snap["areas"], snap["devices"], snap["entities"] = [], [], []
-            snap["labels"] = []
+            snap["labels"], snap["floors"] = [], []
+            snap["labels_read"] = snap["floors_read"] = False
             _mark("registry", False, str(exc), core=True)
 
         try:
