@@ -196,3 +196,121 @@ What each rule in `docs/notes/resident.md` cost to learn: the reports and houses
 
 - #790, `tests/test_look_verdict_holds.py`. A look concluding a row is cosmetic, long-standing or already on To Do left it on the list; two earlier fixes read that out of the reason's prose and held a wet leak sensor ("not log noise: the leak sensor has read wet for 20 minutes") and a smoke alarm ("can wait, but … needs replacing today").
 - The allow-list: three reviews running found a real problem a deny-list let these two words hold — a freezer reading, a water row no class names, a sensor of unknown kind, then a siren, a camera, a sump-pump switch, a row with no entity and a sump level sensor of class `distance`.
+
+## Moved out in the December 2026 consolidation
+
+What an old release did and how a bug was found, taken out of `docs/notes/resident.md`; each fragment is the text that was cut, word for word (an ellipsis marks a span kept in the note), under the bold rule it came from. The rule itself stayed in the note, in the present tense. Issue numbers that stood in a bullet's parenthesis of names are listed alone. One bullet was also folded: *A filed row the first look thinks is worth more than nothing is looked into BEFORE anybody is asked* said a parked or empty look-into is shown with the look's reason; the later *A `watch` reason is never on a card* bullet holds a `watch` row instead, and the earlier bullet now says so. The `shown_look` clause in *The record holds back only what shares a subject with a Wrong* points at *A hold by the household's record is shown on no row, held ones included*, which says it in full.
+
+### A row nothing has looked at is not invisible
+
+> The one-hour `STALE_S` sweep is unchanged.
+
+### "Nothing finished looking at this one" is a state a look can still end, and filed rows are not starved of looks
+
+> (#1409): kept open, it was a card on the list beside brAIn's own verdict that it should not be there, about half the rows one house was shown.
+
+### A batch held for budget is still checked for food storage, water and security, by rule, and the household is told the look was skipped
+
+> #1475. A freezer probe's look was held as `gate_hold` seven times in three days with the budget spent and nobody heard.
+
+### every other measured trip is held to `base.unusual`'s own measures
+
+> #1938
+
+### One notice for the whole pause, whatever kinds it covers
+
+> #1942
+
+### An open card never carries a look's argument for not showing it
+
+> #1409
+
+### "Cosmetic" and "already known" are words, and no word is read over the not-news floor
+
+> (#1409 — a protected device's card read "this device isn't new" under "brAIn checked", because the prompt told the model to say why it thought a never-ignored row was nothing, and that sentence became the card's reason; the prompt now asks for the word too)
+
+### A sensor the owner called broken is not evidence, and a device the owner settled is not named again
+
+> (#1132: the answer was stored under the knob's battery and the next case cited its link quality)
+
+### A thermometer the owner called broken is no freeze evidence and no input to the heat model
+
+> #1202
+
+> the broken probe kept filing a critical freeze row from its own numbers.
+
+> `known_faulty` itself only learned to skip a bare Wrong's report echo.
+
+> every other room's freeze row is unchanged, and `base.unusual`'s freezing limit was left as it was.
+
+### Three guardrails, each tested
+
+> **Three guardrails, each tested** (the tests went with the old suite)
+
+### The record holds back only what shares a subject with a Wrong, never food, water, heat or security, and a shown card never says it was set aside
+
+> #1320
+
+> and it set a fridge warming aside on Wrongs about humidity.
+
+> (#1420)
+
+### The record is counted over the reports like this one, and the case's own words keep food shown
+
+> #1478
+
+> A freezer warning was held on "your last 3 reports" that were about a pipe probe, a room's heat and a remote. The stand-down arithmetic now runs over the Resident answers whose entity shares the case's entity, device or device class
+
+### Across the house, the record holds only low-stakes unmeasured reports, and the fault counts only what brAIn raises under it
+
+> #577, third time
+
+> With #1320 and #1478 the stand-down held only a case sharing a subject with three or more Wrongs, so a house whose Ignores were spread over different things had the stand-down "on" and every new unmeasured report shown, Ignored again, and the fault refiled.
+
+> Now
+
+> keep the per-subject record they had, so they file exactly as before; two review rounds held a heating appliance under looser rules.
+
+### A reading said to be wrong is read against what THAT entity usually reads, in code
+
+> A case warned that a freezer probe was too warm from its raw readings and a generic freezer target; the probe reads that every day.
+
+### A remedy belongs to the device that makes the reading, so the run that writes a person's step is handed the device first
+
+> #1421
+
+> A step told a household to replace the battery in a door sensor that was a smart lock's own door sensor: the remedy was the lock's (recalibrate its door sensor), and the lock's battery read healthy. The investigation and the escalation now get
+
+### A `watch` reason is never on a card, and a `watch` row its investigation found nothing in is held
+
+> #1420. Cards argued against themselves ("which only matters if announcements stop arriving", "can wait until someone next tidies dashboards"): the look's `watch` sent the filed row to an investigation, and a parked or empty one showed it under the look's reason. A filed `watch` row is still investigated exactly as before (…); what changed is that the look's `watch` sentence
+
+> #1860 (`HELD_PARKED`); "An investigation that wrote a case shows that case as before."
+
+### A hold by the household's record is shown on no row, held ones included
+
+> #1420. "You marked brAIn's last 3 reports wrong, so brAIn now raises one only when a measurement backs it… That lifts once you agree with one of brAIn's reports" read in History as the household having to agree with brAIn to be heard.
+
+### Every held row says why in one line
+
+> #1860
+
+### A row that cites its own entity's history is measured, whatever the rule's record
+
+> #1836
+
+> The per-rule demotion itself (#1842)
+
+### A reading reaches a run with its unit, and a temperature with the house's too
+
+> #1901
+
+> A °F freezer probe's week went to the investigation as bare minimums with no unit, and the case read them as °C and called a cold freezer warm. Every number the Resident is handed now carries the sensor's own unit
+
+> (`against_usual`'s "N above its usual" said 5 °F as −15 °C)
+
+### A reading that cannot lead anywhere starts no look and joins none
+
+> #1935
+
+> alone, "a pass ran and filed 0 rows" started a look.
