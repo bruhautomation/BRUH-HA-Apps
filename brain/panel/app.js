@@ -3715,7 +3715,7 @@ const SET_LOADERS = {
   features: () => loadFeatures(),
   dashboard: () => loadDashboard(),
   permissions: () => loadSetHouseRules(),
-  sources: () => { loadCameras(); loadSetCalendars(); loadClaudeSource(); },
+  sources: () => { loadCameras(); loadSetCalendars(); loadClaudeSource(); loadClaudeConnector(); },
   personality: () => loadPersonality(),
   minecraft: () => loadMinecraft(),
   instructions: () => loadInstructions(),
@@ -16789,8 +16789,16 @@ const CONV_SOURCE_KEY = "brain.ask.source";
 chatState.convSource = prefGet(CONV_SOURCE_KEY) || "you";
 chatState.convSources = [];
 
+// A page at a time (#1919): the list opens on the newest 30, and "Show
+// older" asks for the next 30 on top, so last month is one press away
+// rather than off the end of a list that stopped at 30.
+const CONV_PAGE = 30;
+chatState.convLimit = CONV_PAGE;
+chatState.convMore = false;
+
 function convQuery() {
-  return `api/chat/conversations?source=${encodeURIComponent(chatState.convSource || "you")}`;
+  return `api/chat/conversations?source=${encodeURIComponent(chatState.convSource || "you")}`
+    + `&limit=${chatState.convLimit || CONV_PAGE}`;
 }
 
 // A row's ⋯. One item today — Delete — and a menu rather than a ✕ on every
@@ -16883,6 +16891,7 @@ async function refreshChatRail() {
   try {
     const data = await api(convQuery());
     chatState.convs = data.conversations || [];
+    chatState.convMore = data.more === true;
     chatState.termWindows = data.terminal || [];
     chatState.convSources = data.sources || [];
   } catch (e) {
@@ -16911,6 +16920,8 @@ async function refreshChatRail() {
 function pickConvSource(id) {
   chatState.convSource = id;
   chatState.convFilterOpen = false;
+  chatState.convLimit = CONV_PAGE;
+  chatState.convMore = false;
   prefSet(CONV_SOURCE_KEY, id);
   chatState.convs = [];
   renderConvKinds();
@@ -17093,6 +17104,18 @@ function renderChatRail() {
       row.appendChild(btn);
       list.appendChild(row);
     });
+  // Older conversations, a page more per press; the list keeps its place
+  // because the new rows arrive under the ones already read.
+  if (chatState.convMore) {
+    const older = el("button", "btn ghost crolder", "Show older chats");
+    older.type = "button";
+    older.addEventListener("click", () => {
+      older.disabled = true;
+      chatState.convLimit = (chatState.convLimit || CONV_PAGE) + CONV_PAGE;
+      refreshChatRail();
+    });
+    list.appendChild(older);
+  }
 }
 
 $("#chatRailNew").addEventListener("click", () => $("#chatNew").click());
@@ -17506,7 +17529,19 @@ async function chatHandoff() {
 // That Claude is left running: it is somebody's shell.
 async function chatAdopt() {
   try {
-    const out = await chatSwitching(() => api("api/chat/adopt", { method: "POST" }));
+    let out = await chatSwitching(() => api("api/chat/adopt", { method: "POST" }));
+    // The terminal still runs this conversation (#1915). Carrying it on
+    // here ends it there, and a quiet terminal can still hold a message
+    // being typed or an approval waiting, so the person decides; no is the
+    // terminal, where the conversation is.
+    if (out && out.in_terminal) {
+      if (!window.confirm(out.message)) {
+        openTerminalWindow(out.window_id);
+        return null;
+      }
+      out = await chatSwitching(() => api("api/chat/adopt", {
+        method: "POST", body: JSON.stringify({ take_back: true }) }));
+    }
     // Adopt opens the terminal's conversation as the attached one; this
     // viewer follows it there.
     chatReconnect(null, null);
@@ -21978,6 +22013,53 @@ function renderPeople() {
 // ---------------------------------------------------------------------------
 const SRC_KIND_WORDS = { fact: "Memory", project: "Project", skill: "Skill", topic: "Conversation" };
 let srcWired = false;
+
+// ⚙ › Sources › brAIn in Claude desktop and claude.ai (#1917): the address
+// to add as a custom connector, from Home Assistant's own settings, and
+// what is missing when it cannot work yet. The connector is Home
+// Assistant's MCP Server; Claude reaches it from the internet, so an
+// address only the home network knows is not offered.
+async function loadClaudeConnector() {
+  const box = $("#srcConnector");
+  if (!box) return;
+  let out;
+  try {
+    out = await api("api/claude-connector");
+  } catch (e) {
+    box.textContent = "Home Assistant did not say its address. Try again in a moment.";
+    return;
+  }
+  box.textContent = "";
+  const steps = el("ol", "srcsteps");
+  const step = (text) => { steps.appendChild(el("li", null, text)); };
+  if (out.mcp_server !== true) {
+    step("In Home Assistant, Settings › Devices & services › Add integration › "
+      + "Model Context Protocol Server. Leave every AI tool exposed, or tick brAIn measurements.");
+  }
+  if (out.url) {
+    step("In Claude, Settings › Connectors › Add custom connector, with this address. "
+      + "For the OAuth client, use Claude's published identity, then sign in to Home Assistant.");
+  } else {
+    step(out.external_url
+      ? "Home Assistant's address from outside is not https, and Claude only connects over "
+        + "https. Set an https address in Settings › System › Network, or turn on Home Assistant Cloud."
+      : "Claude connects from the internet, so Home Assistant needs an address from outside: "
+        + "Settings › System › Network, or Home Assistant Cloud.");
+  }
+  step("Ask Claude what brAIn knows about something in your home.");
+  box.appendChild(steps);
+  if (out.url) {
+    const row = el("div", "srcaddr");
+    row.appendChild(el("code", null, out.url));
+    const copy = el("button", "btn small", "Copy");
+    copy.type = "button";
+    copy.addEventListener("click", async () => {
+      toast(await copyText(out.url) ? "Address copied" : out.url);
+    });
+    row.appendChild(copy);
+    box.appendChild(row);
+  }
+}
 
 async function loadClaudeSource() {
   const data = await loadPeople().catch(() => null) || peopleState.data;

@@ -32084,6 +32084,16 @@ def _terminal_settings() -> dict:
     """The terminal session's own `--settings`, built from what the chat's
     spawn is built from."""
     out = chat_session.conversation_settings()
+    # The terminal's Claude says which conversation its pane holds on every
+    # start, /resume and /clear (`h_terminal_holds`, #1915); the chat's
+    # processes are the panel's own and need no such word.
+    hook = chat_session.CONTEXT_HOOK or ""
+    if hook and os.path.isfile(hook):
+        out.setdefault("hooks", {})["SessionStart"] = [{"hooks": [{
+            "type": "command",
+            "command": f"python3 {hook} --session-start",
+            "timeout": chat_session.CONTEXT_HOOK_TIMEOUT,
+        }]}]
     # Always, where the chat adds it only in bypass: a deny the project file
     # already holds costs nothing when the session asks, and the terminal's
     # switch is read by the start script, after this file was written.
@@ -33451,9 +33461,83 @@ async def h_conversations_search(request: web.Request) -> web.Response:
         days = max(0.0, min(400.0, float(request.query.get("days") or 0)))
     except ValueError:
         raise web.HTTPBadRequest(text="limit and days are numbers") from None
+    where = str(request.query.get("where") or "")
+    if where not in ("", "terminal", "chat", "desktop"):
+        where = ""
     rows = await asyncio.to_thread(conversation_digest.search,
-                                   chat_session.WORK_DIR, query, limit, days)
+                                   chat_session.WORK_DIR, query, limit, days,
+                                   None, where)
     return web.json_response({"conversations": rows})
+
+
+async def h_claude_connector(request: web.Request) -> web.Response:
+    """⚙ › Account: the address Claude desktop and claude.ai add as a custom
+    connector to reach brAIn's memory (#1917), and whether Home Assistant's
+    Model Context Protocol Server, which serves it, is set up.
+
+    The connector is Home Assistant's own `/api/mcp` behind Home Assistant's
+    own sign-in, on Home Assistant's address from outside — never this
+    add-on's port or its ingress path, which nothing outside can reach.
+    Claude's connectors are called from Anthropic's side, so an address
+    only the home network knows cannot work, and the panel says so rather
+    than offering one. Read only; each part is null when it cannot be read.
+    """
+    import aiohttp  # noqa: PLC0415 — the client half, deferred like ha_data
+    import ha_data  # noqa: PLC0415
+
+    external = remote = None
+    set_up = None
+    try:
+        async with aiohttp.ClientSession() as session:
+            try:
+                config = await ha_data._rest_get(session, "/config")
+                external = str((config or {}).get("external_url") or "") or None
+            except Exception as exc:  # noqa: BLE001 — one part of three
+                log.debug("connector: no core config: %s", exc)
+            try:
+                entries, cloud = await ha_data._ws_calls(session, [
+                    {"type": "config_entries/get", "domain": "mcp_server"},
+                    {"type": "cloud/status"}])
+                if entries.get("ok") and isinstance(entries.get("result"), list):
+                    set_up = any(isinstance(e, dict)
+                                 and e.get("domain") == "mcp_server"
+                                 and e.get("state") != "not_loaded"
+                                 for e in entries["result"])
+                status = cloud.get("result") if cloud.get("ok") else None
+                if isinstance(status, dict) and status.get("remote_enabled") \
+                        and status.get("remote_domain"):
+                    remote = "https://" + str(status["remote_domain"])
+            except Exception as exc:  # noqa: BLE001
+                log.debug("connector: no config entries: %s", exc)
+    except Exception as exc:  # noqa: BLE001
+        log.debug("connector: Home Assistant did not answer: %s", exc)
+    base = (external or remote or "").rstrip("/")
+    return web.json_response({
+        "url": f"{base}/api/mcp" if base.startswith("https://") else None,
+        "external_url": external, "remote_url": remote,
+        "mcp_server": set_up})
+
+
+async def h_conversations_file(request: web.Request) -> web.Response:
+    """POST {title, summary}: keep a digest of a conversation had in Claude
+    desktop or claude.ai (#1917), so the chat, the terminal and the search
+    find it. Asked by the voice pool for the LLM API's
+    `brain_file_conversation`, which only Home Assistant's MCP Server is
+    offered and only an administrator may call (`llm_api.call_tool`); here,
+    the same key the search asks for. Only kept, never acted on."""
+    _conversations_gate(request)
+    body = await _json_body(request)
+    try:
+        entry = await asyncio.to_thread(
+            conversation_digest.file_elsewhere,
+            str(body.get("title") or ""), str(body.get("summary") or ""))
+    except ValueError as exc:
+        raise web.HTTPBadRequest(text=str(exc)) from None
+    except OSError as exc:
+        log.warning("could not keep a conversation from elsewhere: %s", exc)
+        raise web.HTTPServiceUnavailable(
+            text="brAIn could not keep that conversation") from None
+    return web.json_response({"ok": True, "id": entry["id"]})
 
 
 # ---- Memory › People and ⚙ › Sources ------------------------------------
@@ -34306,10 +34390,20 @@ async def h_chat_conversations(request: web.Request) -> web.Response:
     # opened vanish from the rail, which read as the conversation being
     # lost; a list that silently omits the current item makes you wonder
     # where it went.
+    # A page of 30, and more on "Show older" (`?limit=`, #1919): a person
+    # who talks to brAIn a few times a day had a month in more than 30 rows,
+    # so a conversation from three weeks ago was never on the list at all.
+    # One row past the page says whether there is more.
+    try:
+        limit = int(request.query.get("limit") or CHATS_PAGE)
+    except ValueError:
+        limit = CHATS_PAGE
+    limit = max(1, min(limit, CHATS_MAX))
     rows: list[dict] = []
     if config_sources is None or config_sources:
         rows += await asyncio.to_thread(
-            conversations.listing, chat_session.WORK_DIR, 30, config_sources)
+            conversations.listing, chat_session.WORK_DIR, limit + 1,
+            config_sources)
     if engine_sources:
         # Card and fix runs live in the engine's own project directory (it
         # runs from CLAUDE_HOME), and they are records, not places to go:
@@ -34318,11 +34412,12 @@ async def h_chat_conversations(request: web.Request) -> web.Response:
         rows += [
             {**row, "view_only": True}
             for row in await asyncio.to_thread(
-                conversations.listing, engine.CLAUDE_HOME, 30,
+                conversations.listing, engine.CLAUDE_HOME, limit + 1,
                 engine_sources, "")
         ]
         rows.sort(key=lambda r: r["modified"], reverse=True)
-    rows = rows[:30]
+    more = len(rows) > limit
+    rows = rows[:limit]
     # Which of these the panel is holding a process for, joined here and
     # once: the listing is Claude Code's store and the marks are ours, and
     # two surfaces each doing their own join is two chances to disagree
@@ -34352,12 +34447,33 @@ async def h_chat_conversations(request: web.Request) -> web.Response:
             row["terminal"] = {"window_id": window["window_id"]}
     return web.json_response({
         "conversations": rows,
+        "more": more,
         "current": session.session_id,
         "sources": await asyncio.to_thread(_conversation_source_counts),
         "sessions": registry.live(),
         "terminal": windows,
         "max_sessions": chat_session.max_sessions(),
     })
+
+
+# The Chats list's page, and the most "Show older" reaches: what the listing
+# reads of a person's rows at most (`conversations.MAX_FILTER_SCAN`, 400).
+CHATS_PAGE = 30
+CHATS_MAX = 400
+
+
+async def h_terminal_holds(request: web.Request) -> web.Response:
+    """POST {pane, session_id}: the terminal's SessionStart hook says which
+    conversation the Claude in its pane now holds (`brain-chat-context.py
+    --session-start`), so a /resume or /clear inside the CLI keeps the
+    window's tag true and the chat never resumes it beside the terminal
+    (#1915). The terminal's Claude holds the key; nothing else may tag."""
+    _conversations_gate(request)
+    body = await _json_body(request)
+    tagged = await asyncio.to_thread(
+        chat_session.tag_terminal_pane, str(body.get("pane") or ""),
+        str(body.get("session_id") or ""))
+    return web.json_response({"ok": bool(tagged)})
 
 
 async def h_terminal_select(request: web.Request) -> web.Response:
@@ -34430,6 +34546,29 @@ def _conversation_source_counts() -> list[dict]:
     return out
 
 
+async def _take_back_from_terminal(session_id: str,
+                                   confirmed: bool) -> dict | None:
+    """Before the chat takes up a conversation a terminal window still runs
+    (the window Continue opened, or the terminal's own first window), that
+    Claude is ended first, the way `handoff` stops the chat's before the
+    terminal resumes it: taking it up beside the terminal's process forked
+    the conversation (#1915). Never without the person's yes, because a
+    quiet window can still hold a half-typed message or an approval waiting
+    for them, and tmux cannot tell. Returns the question to put when not
+    ``confirmed`` (None when nothing holds it); 409 while it is answering."""
+    window = await asyncio.to_thread(chat_session.terminal_holds, session_id)
+    if window is None:
+        return None
+    if not confirmed:
+        return {"ok": False, "in_terminal": True, "take_back": True,
+                "session_id": session_id, "window_id": window["window_id"],
+                "message": chat_session.TERMINAL_TAKE_BACK}
+    if not await asyncio.to_thread(chat_session.release_terminal_window,
+                                   window):
+        raise web.HTTPConflict(reason=chat_session.TERMINAL_BUSY)
+    return None
+
+
 async def h_chat_adopt(request: web.Request) -> web.Response:
     """Take up whatever the classic terminal was last doing.
 
@@ -34454,10 +34593,12 @@ async def h_chat_adopt(request: web.Request) -> web.Response:
     conversation already held is attached rather than spawned twice, and
     nothing is stopped to make the switch: a chat mid-answer goes on
     answering in the background, which is why this no longer refuses one.
-    The terminal's Claude is left completely alone — it is somebody's shell
-    and killing it is not ours to do.
+    The terminal's Claude is ended only when it holds the very conversation
+    being taken up, after the person said yes (`take_back`;
+    `_take_back_from_terminal`, #1915), and its window stays.
     """
-    _conversations_gate(request)
+    _drive_gate(request)
+    take_back = (await _json_body(request)).get("take_back") is True
     registry = _chat_registry()
     attached = _chat()
     held_elsewhere = {s.session_id for s in registry.sessions()
@@ -34476,6 +34617,9 @@ async def h_chat_adopt(request: web.Request) -> web.Response:
         # read as "nothing to take up" — and the pane went on showing the
         # scrollback from before the handoff, with the terminal's turns
         # missing. Nothing is running here to lose, so re-read it.
+        ask = await _take_back_from_terminal(chosen["id"], take_back)
+        if ask is not None:
+            return web.json_response(ask)
         replay = await asyncio.to_thread(
             conversations.transcript, chat_session.WORK_DIR, chosen["id"])
         try:
@@ -34492,6 +34636,9 @@ async def h_chat_adopt(request: web.Request) -> web.Response:
         # switching is then just a change of renderer, which is the point.
         return web.json_response({"ok": True, "adopted": False,
                                   "session_id": attached.session_id})
+    ask = await _take_back_from_terminal(chosen["id"], take_back)
+    if ask is not None:
+        return web.json_response(ask)
     replay = []
     if registry.get(chosen["id"]) is None:
         replay = await asyncio.to_thread(
@@ -35505,6 +35652,9 @@ def make_app() -> web.Application:
     app.router.add_post("/api/chat/adopt", h_chat_adopt)
     app.router.add_post("/api/chat/context", h_chat_context)
     app.router.add_get("/api/conversations/search", h_conversations_search)
+    app.router.add_post("/api/conversations/file", h_conversations_file)
+    app.router.add_get("/api/claude-connector", h_claude_connector)
+    app.router.add_post("/api/terminal/holds", h_terminal_holds)
     app.router.add_post("/api/own", h_own)
     app.router.add_post("/api/chat/resume", h_chat_resume)
     app.router.add_post("/api/chat/model", h_chat_model)

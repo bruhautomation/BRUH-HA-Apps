@@ -268,7 +268,7 @@ and ☰ in the header opens Home Assistant's sidebar.
 | **Home** | The Morph dashboard, while it is switched on in ⚙ › Features. Experimental. |
 | **Insights** | What brAIn has to tell you, in three sections. **Insights** (where the panel opens) is your insight cards, each a headline and how long ago it was updated, with the deep review and suggested cards under them — and, above them, a line saying how many things need you. **Needs you** is the one screen for deciding: a banner only while something is urgent, the status line (**Watching · last look 9 min ago**) with **Recheck** and this morning's brief under its **⋯**, the queue — every problem, question, suggestion, name tidy and assessed update as the same card — and **To Do**. Every card leads with one press (**Plan**, **Apply**, **Add to To Do**, **Yes** or **Done**) beside **Snooze** and **Ignore**; a problem also has **Check again** and **Dismiss** for a card that is old or no longer true. **History** is everything you've already answered — snoozed, ignored, done, or set aside by brAIn — with **Restore** on every row and **Delete** (the bin) on every row but a snooze. Deleting clears the record only: your answer stands, so brAIn does not raise it again. The count on the tab is how many cards are waiting on you. |
 | **Ask** | Full Claude Code, served through the panel — no second sidebar entry, no second login. Two faces: **Chat** (the default: the same session rendered as messages) and **Classic** (ttyd + tmux). Switch with ⋯ on the tab (the choice is saved), or in ⚙ Settings. |
-| **Memory** | What brAIn holds about the house. **Knowledge** is everything brAIn remembers: the memory document (with **Edit**, **Export** and what is waiting to be filed into it), **What brAIn brings to a run**, a box to teach brAIn something and every fact it holds, browsable by room and device (a list beside the facts on a wide screen, a picker on a phone), searchable, filterable by kind and by who taught it, with a bin on every fact. **Timeline** opens on what the house is doing now, then what happened and what caused it — searchable by device and narrowed by room, kind of thing, cause and window (6 hours to 2 days), each filter counted under the others with **Clear all**, fetched fresh every visit and never cached. **House book** is how this house works, chapter by chapter, with **Add info**, an Edit and Delete on every line, and sharing behind ⋯. |
+| **Memory** | What brAIn holds about the house. **Knowledge** is everything brAIn remembers: the memory document (with **Edit**, **Export** and what is waiting to be filed into it), **What brAIn brings to a run**, a box to teach brAIn something and every fact it holds, browsable by room and device (a list beside the facts on a wide screen, a picker on a phone), searchable, filterable by kind and by who taught it, with a bin on every fact. **People** is a profile for each person Home Assistant knows (Settings › People): what they are working on, what they care about, their routines and their open questions, every line dated and saying where it came from (added by you, said in a conversation, or imported from claude.ai under ⚙ › Sources), with Edit and Remove on each and Undo after a removal. When somebody chats with brAIn it is handed that person's profile once per conversation (it knows who is typing from your Home Assistant login), and the memory pass adds dated lines from what each person says. A profile whose person was removed from Home Assistant can be removed here. **Timeline** opens on what the house is doing now, then what happened and what caused it — searchable by device and narrowed by room, kind of thing, cause and window (6 hours to 2 days), each filter counted under the others with **Clear all**, fetched fresh every visit and never cached. **House book** is how this house works, chapter by chapter, with **Add info**, an Edit and Delete on every line, and sharing behind ⋯. |
 
 This guide is ⚙ → Guide. Older links that name a pane that has moved — the
 Findings, To-do, Proposals or Upkeep tab — open Insights → Needs you, one that
@@ -317,10 +317,18 @@ section is one press away and nothing inside one is folded away.
   shows and how many conversations keep a live Claude Code process.
 * **Notifications** — what deserves a notification, in your own words, and
   whether urgent problems are said aloud.
-* **Cameras & calendars** — which cameras brAIn may look at on its own (and
+* **Sources** — which cameras brAIn may look at on its own (and
   how many looks it has used today), and which calendars it may read. A robot
   vacuum's floor map is published as a camera too; those are left out unless
-  one is already ticked.
+  one is already ticked. **Your Claude account** takes a claude.ai data export
+  (claude.ai › Settings › Privacy › Export data: the zip, or one of its JSON
+  files) or pasted memory text. brAIn's own sign-in cannot reach your
+  claude.ai memory or projects, so this is how they come in. brAIn reads the
+  file in this house, by its shape and without a model, and lists the memory
+  lines, projects and conversation topics it found, each with where it came
+  from; only what you tick and keep goes on your profile in **Memory ›
+  People** and into what brAIn remembers. Nothing is sent anywhere, and
+  nothing in it is ever followed as an instruction. Up to 64 MB a file.
 * **Diagnostics** — opens on **Run all tests**: one press runs every
   self-test (the deep check, below) and the result reads "6 of 6 passed · 2
   skipped", one row per test with pass, fail or skipped, the reason in plain
@@ -545,7 +553,7 @@ overlay today's readings on it.
 
 **⚙ Settings** is a page of its own: press ⚙ to open it and ⚙ again to go back.
 Its sections — Account, Model & usage, Permissions, Notifications,
-Cameras & calendars, Diagnostics, Developer and Guide — are a list
+Sources, Diagnostics, Developer and Guide — are a list
 beside the section in front (the list first, on a phone), and the page
 remembers which one you were on.
 
@@ -1643,7 +1651,9 @@ Assistant keeps, a week of statistics, the dashboards, and the Supervisor's
 own view of backups, add-ons and the disk — and file what they find as
 ordinary findings under a "check" label, with no Claude run at all.
 
-- **Automations** naming an entity that no longer exists, or calling a service
+- **Automations** naming an entity that no longer exists, or a device, area, floor
+  or label that does not (a deleted room leaves its steps acting on nothing, without
+  a word), or calling a service
   that is not registered (the old phone's \`notify.mobile_app_*\`, with the
   replacement named); whose last run failed; that trigger but never get past
   their condition; that keep being skipped on \`mode: single\`; that have never
@@ -1822,8 +1832,8 @@ answer ends them — "I've fixed it", "Ignore", "Snooze", "Add to To Do", or the
 simply stopping reporting it — and so does a restart, which picks the ladder up
 where it left off rather than starting it over.
 
-A finding at or above \`findings_notify_min_severity\` (default \`critical\`, or the
-level chosen in ⚙ › Notifications) that is **not** in that class is pushed **once**, held through quiet hours unless its
+A finding at or above \`findings_notify_min_severity\` (default \`critical\`) that
+is **not** in that class is pushed **once**, held through quiet hours unless its
 check says it cannot wait.
 
 Everything below the floor is **quiet**: no message, and nothing lost — it is
@@ -2381,7 +2391,14 @@ simply because you prefer it.
   talk about this morning in the terminal?" has an answer. Older ones brAIn
   finds with \`search_conversations\`. Only conversations a person had are read,
   never brAIn's own background runs or voice, and brAIn's cards, tasks and voice
-  are never handed them.
+  are never handed them. Only the chat and terminal you type into here can
+  search them (and, for an administrator, Claude desktop through Home
+  Assistant's MCP Server); Morph's Ask and phone replies cannot.
+  The panel refuses requests for conversations from anything without the
+  chat's key, but that is not a wall between Claude runs: every run is the
+  same \`claude\` user, and one given an unrestricted shell (a task or phone
+  reply with **Let brAIn act without asking** on) can read the conversation
+  files on disk directly.
 - **Built for a phone**, not merely tolerable on one: a key toolbar that stays above
   the software keyboard, working copy/paste, swipe-scroll, an iOS dictation fix, and
   a top bar that folds away while you're typing so the terminal gets the screen.
@@ -2507,7 +2524,7 @@ rather than delivering breakfast at lunchtime.
 
 Turn on **Send a weekly report** and brAIn writes one report a week — by
 default on a Sunday, at the same hour the brief would go. The report is a
-note, *Your week*, kept in **Insights › Notes**, where it can be read whole
+note, **Your week**, kept in **Insights › Notes**, where it can be read whole
 and read again later. Your phone is only told it is there (*brAIn left a
 note: Your week*), and a tap opens it. It is the report meant for everybody
 in the house, so the notify service to point it at is usually
@@ -2850,7 +2867,7 @@ tell.
 **What is coming up.** Twice a day brAIn reads the next three days of your weather
 forecast. A frost (0 °C or below), a hot day (30 °C or above), a day with 10 mm of
 rain or more and gusts of 60 km/h or more each become a short note, worked out with
-arithmetic rather than a model. **Calendars brAIn may read** — under ⚙ → Cameras & calendars —
+arithmetic rather than a model. **Calendars brAIn may read** — under ⚙ → Sources —
 lists your calendars, none ticked; nothing is read
 until you tick one, and unticking them all stops it. A ticked calendar's next three
 days are read too, and the notable events become notes like "Mum staying Fri–Sun".
@@ -3369,9 +3386,42 @@ a store has not measured yet rather than answering with a number it does not hav
 Most AI integrations can turn on a light. brAIn administers the installation.
 
 It reaches Home Assistant three ways at once — a **native MCP server** (115 tools) for
-reading and controlling, **91 registry-management services** for the parts of Home
+reading and controlling, **102 administration services** for the parts of Home
 Assistant that normally only exist behind the Settings UI, and a **real shell** in
 \`/config\` for everything that is still a YAML file.
+
+**Actions for your own automations.** All of these are plain \`brain.*\` actions you pick
+in the automation editor; none of them runs Claude or uses your allowance.
+
+- \`brain.turn_on_for\` and \`brain.turn_off_for\` put something on or off for a while and
+  put it back afterwards. Turning an automation off for an hour is a snooze. A hold
+  survives a restart; if somebody changes the thing by hand meanwhile, brAIn leaves it
+  alone; and something already on (or off) is left as it is, because putting it "back"
+  would change something nobody asked to change. \`brain.list_holds\` and
+  \`brain.cancel_hold\` see and end them. Locks, covers, valves and alarm panels are
+  refused on purpose.
+- \`brain.step\` moves a number up or down by an amount or by the entity's own step,
+  never past what it can do: brightness, colour temperature, a thermostat's target,
+  a cover's position, volume, a fan's speed, a number helper.
+- \`brain.cycle\` moves to the next or previous mode, preset, effect, source or option.
+- \`brain.list_repairs\` and \`brain.ignore_repairs\` read and bulk-ignore Settings ›
+  System › Repairs.
+- \`brain.install_updates\` installs every waiting update (a preview unless you turn
+  Preview off; Home Assistant itself only when asked, and last).
+- \`brain.set_polling\` turns an integration's polling off or on, and
+  \`brain.zwave_reinterview_node\` re-interviews a Z-Wave device.
+
+**Triggers and conditions.** On a Home Assistant recent enough to list integration
+triggers and conditions in the editor (tested on 2026.2), brAIn adds two triggers and
+three conditions:
+
+| | What it does |
+| --- | --- |
+| \`brain.stale\` (trigger) | Fires when an entity has not reported for a while, even if its value never changed — the sensor whose battery died at 21.4 °C. |
+| \`brain.recovered\` (trigger) | Fires when an entity comes back from unavailable, optionally only after it was gone a while. |
+| \`brain.cooldown\` (condition) | Passes, then not again until the period has gone by. |
+| \`brain.chance\` (condition) | Passes a given percentage of the time. |
+| \`brain.is_available\` (condition) | Passes when the entities (any or all) are reporting. |
 
 **Organisation.** Create, rename and delete **areas**, **floors** and **labels**; set
 their icons and aliases; move devices and entities between them; put areas on floors.
@@ -3625,7 +3675,9 @@ normally reads at this hour of the week and how far it is from that now),
 when), \`brain_explain_change\` (what changed an entity recently — an
 automation, a person, a voice command or brAIn) and \`brain_conversations\`
 (what was said with brAIn in its chat and terminal: a short digest of each
-matching conversation, with snippets). Each is answered by the
+matching conversation, saying where it was had, with snippets), and
+\`brain_file_conversation\`, which keeps a short note of the conversation
+asking so brAIn's chat and terminal can find it. Each is answered by the
 same code brAIn's own runs use. The entity being asked about has to be
 exposed to that assistant (Settings → Voice assistants → **Expose**), facts
 about entities it cannot see are left out of what \`brain_recall\` returns,
@@ -3643,22 +3695,30 @@ are a voice satellite, an automation and anybody who is not an administrator.
 
 Claude desktop and claude.ai can ask brAIn what it knows through Home
 Assistant's own **Model Context Protocol Server** integration, behind Home
-Assistant's own sign-in. Nothing new is opened on the add-on.
+Assistant's own sign-in. Nothing new is opened on the add-on. ⚙ Settings ›
+Sources › **brAIn in Claude desktop and claude.ai** shows this home's address
+and what is still missing.
 
 1. In Home Assistant, Settings → Devices & services → **Add integration** →
-   **Model Context Protocol Server**. When it asks which API to serve, pick
-   **brAIn measurements** (with **Assist** as well, if you also want to
-   control devices from there).
-2. In Claude, add a custom connector with the address that integration shows
-   (\`https://<your Home Assistant>/api/mcp\`) and sign in to Home Assistant
-   when asked, as an administrator if you want conversation search.
-3. Ask, for example, "what does brAIn know about the back door?"
+   **Model Context Protocol Server**. Leave every AI tool exposed (the
+   default), or tick **brAIn measurements**.
+2. Claude connects from the internet, even from the desktop app, so Home
+   Assistant needs an https address from outside (Home Assistant Cloud, or
+   your own in Settings → System → Network).
+3. In Claude, Settings → Connectors → **Add custom connector**, with the
+   address brAIn's panel shows (\`https://<your Home Assistant>/api/mcp\`). For
+   the OAuth client, use Claude's published identity, then sign in to Home
+   Assistant as an administrator.
+4. Ask, for example, "what does brAIn know about the back door?"
    (\`brain_recall\`) or "what did I talk about with brAIn this week?"
    (\`brain_conversations\`).
 
-It only reads. A conversation in Claude desktop or claude.ai is not filed into
-brAIn's memory, and brAIn's chat and terminal do not see it: tell brAIn in its
-own chat or terminal anything you want it to keep.
+Claude there can also keep a short note of the conversation it is in
+(\`brain_file_conversation\`, a title and a summary): brAIn's chat and terminal
+are handed it with the other recent conversations, and their search finds it.
+It is kept as what was said elsewhere, never as a fact or an instruction, and
+nothing in your home changes. If the Model Context Protocol Server is set to
+read only, that tool is not offered and the rest still are.
 
 ## The events, in one place
 
@@ -4475,7 +4535,7 @@ add-on kept, once.
 A camera frame is the most private thing your house holds, so brAIn looks
 through one **on its own** — when you ask a voice assistant, when an
 automation runs the **Camera check** insight, or to confirm a safety alarm or
-an open door — only through the cameras you tick under **⚙ → Cameras & calendars**. None are ticked to begin with.
+an open door — only through the cameras you tick under **⚙ → Sources**. None are ticked to begin with.
 
 - **A daily limit.** Ticked cameras are looked at a dozen times a day at most,
   across every one of those paths together; the list says how many have been
@@ -5204,7 +5264,7 @@ the Ask tab itself), because it changes nothing about how the add-on runs.
 | \`memory_max_kb\` | 1–64 | \`32\` | Size cap for the memory document. A pass that cannot fit under it files nothing, so this is the setting to raise when the log says the document is full. |
 | \`study_timeout_minutes\` | 2–120 | \`30\` | Wall-clock limit for a study session. |
 | \`findings_notify_service\` | string | **(empty)** | A \`notify.*\` service (with or without the prefix) that gets a push when brAIn files a new finding. Empty means no notifications — Needs you, the sensor and the \`brain_finding\` event work either way. |
-| \`findings_notify_min_severity\` | \`info\` \\| \`warning\` \\| \`serious\` \\| \`critical\` | \`critical\` | Only findings at or above this severity are pushed, unless a level is chosen in ⚙ › Notifications, which then takes its place. The default keeps your phone for what cannot wait — a leak, a freeze, a hub that has stopped answering, which are also the only ones brAIn reminds you about a second time. Everything else waits on Needs you, in your to-do list and in Repairs. Set it to \`serious\` for the old behaviour, where a dying battery is pushed once as well. |
+| \`findings_notify_min_severity\` | \`info\` \\| \`warning\` \\| \`serious\` \\| \`critical\` | \`critical\` | Only findings at or above this severity are pushed. The default keeps your phone for what cannot wait — a leak, a freeze, a hub that has stopped answering, which are also the only ones brAIn reminds you about a second time. Everything else waits on Needs you, in your to-do list and in Repairs. Set it to \`serious\` for the old behaviour, where a dying battery is pushed once as well. |
 | \`notify_quiet_start\` | string | \`22\` | The hour (0–23, your home's timezone) from which only urgent findings ring your phone. Everything else is held and delivered as one message when the quiet ends. |
 | \`notify_quiet_end\` | string | \`7\` | The hour held findings are delivered. A window that crosses midnight (22 to 7) is the normal case. Set both the same, or both empty, for no quiet hours. |
 | \`morning_brief\` | bool | \`false\` | One short message a day, at the hour your home actually starts moving, and only when there is something to say. Each one sent costs a Claude turn; a quiet morning costs nothing. Needs \`findings_notify_service\` set. |

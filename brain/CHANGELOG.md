@@ -2,6 +2,21 @@
 
 All notable changes to **brAIn**, newest first. This project adheres to [Semantic Versioning](https://semver.org).
 
+## 5.5.124
+
+### Added
+
+- Claude desktop and claude.ai can now keep a short note of a conversation for brAIn's chat and terminal to find (only through Home Assistant's MCP Server, and only for an administrator). ⚙ › Sources shows your home's connector address with a Copy button and whether the MCP Server is set up, and brAIn's read tools now say they are read-only, so they still appear when the MCP Server is set to read only (#1917).
+
+### Changed
+
+- brAIn's chat and terminal now know whether an earlier conversation happened in the terminal or the chat, and searching past conversations can be limited to either (#1916).
+
+### Fixed
+
+- Chats has a **Show older chats** button, so conversations from weeks ago stay reachable, and brAIn's background runs no longer turn up among your own chats after three weeks (#1919).
+- Every terminal window brAIn starts now says which conversation it holds, including the terminal's first window. Switching to the chat on a conversation the terminal still has asks first, because anything typed or waiting for your OK in the terminal is lost; No takes you to the terminal (#1915).
+
 ## 5.5.123
 
 ### Added

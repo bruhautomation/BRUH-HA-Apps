@@ -1784,13 +1784,18 @@ def write_pool_status(pool) -> None:
 
 
 # brAIn's measurements, for OTHER conversation agents (`custom_components/
-# brain/llm_api.py` registers them as a Home Assistant LLM API). Three
-# read-only tools, answered by the MCP server's own functions — the same
+# brain/llm_api.py` registers them as a Home Assistant LLM API). Read-only
+# tools, answered by the MCP server's own functions — the same
 # implementation a brAIn run gets, so a measurement cannot have two answers
 # — and never anything that acts. Exposure is the integration's to check,
-# because it is Home Assistant that knows which assistant is asking.
+# because it is Home Assistant that knows which assistant is asking. The
+# one that writes, `file_conversation`, only KEEPS a digest of the
+# conversation asking (Claude desktop or claude.ai, through Home
+# Assistant's MCP Server, an administrator: the integration checks both),
+# where brAIn's own conversations can find it (#1917).
 LLM_TOOL_PATH = "/llm/tool"
-LLM_TOOLS = ("what_is_normal", "recall", "explain_change", "conversations")
+LLM_TOOLS = ("what_is_normal", "recall", "explain_change", "conversations",
+             "file_conversation")
 _ENTITY_ARG_RE = re.compile(r"^[a-z0-9_]+\.[a-z0-9_]+$")
 
 
@@ -1811,6 +1816,32 @@ def _bounded_int(value, default: int, low: int, high: int) -> int:
     return max(low, min(high, int(value)))
 
 
+def _conversations_key(mcp) -> str:
+    """The panel's conversations key, from its root-only file: this process
+    is root, and the voice runs it starts are not handed it."""
+    try:
+        with open(mcp.CONVERSATIONS_KEY_FILE, encoding="utf-8") as fh:
+            return fh.read().strip()
+    except OSError:
+        return ""
+
+
+def _panel_post(path: str, body: dict, key: str, timeout: float = 15) -> dict:
+    """POST to the panel on loopback with the conversations key."""
+    import urllib.request  # noqa: PLC0415
+    panel = os.environ.get("BRAIN_PANEL_URL", "http://127.0.0.1:8099")
+    request = urllib.request.Request(
+        f"{panel}{path}", data=json.dumps(body).encode(), method="POST",
+        headers={"Content-Type": "application/json",
+                 "X-Brain-Conversations": key})
+    opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))
+    try:
+        with opener.open(request, timeout=timeout) as response:
+            return json.loads(response.read().decode())
+    except Exception as exc:  # noqa: BLE001
+        return {"error": f"the brAIn panel did not answer: {exc}"}
+
+
 def llm_tool(name: str, args: dict) -> dict:
     """One read-only measurement, or an error sentence. Never raises."""
     if name not in LLM_TOOLS or not isinstance(args, dict):
@@ -1826,19 +1857,31 @@ def llm_tool(name: str, args: dict) -> dict:
             # The panel's key is read from its root-only file: this process
             # is root, and the voice runs it starts are not handed it.
             import urllib.parse  # noqa: PLC0415
+            where = str(args.get("where") or "")
             params = urllib.parse.urlencode({
                 "q": str(args.get("query") or "")[:200],
                 "days": _bounded_int(args.get("days"), 0, 0, 400),
-                "limit": _bounded_int(args.get("limit"), 6, 1, 10)})
-            try:
-                with open(mcp.CONVERSATIONS_KEY_FILE, encoding="utf-8") as fh:
-                    key = fh.read().strip()
-            except OSError:
-                key = ""
-            got = mcp.conversations_search(params, key)
+                "limit": _bounded_int(args.get("limit"), 6, 1, 10),
+                "where": where if where in ("terminal", "chat", "desktop") else ""})
+            got = mcp.conversations_search(params, _conversations_key(mcp))
             if isinstance(got, dict) and got.get("error"):
                 return got
             return {"conversations": (got or {}).get("conversations") or []}
+        if name == "file_conversation":
+            title = args.get("title")
+            summary = args.get("summary")
+            if not isinstance(title, str) or not isinstance(summary, str) \
+                    or not title.strip() or not summary.strip():
+                return {"error": "give the conversation a title and a summary"}
+            got = _panel_post("/api/conversations/file",
+                              {"title": title[:200], "summary": summary[:4000]},
+                              _conversations_key(mcp))
+            if isinstance(got, dict) and got.get("ok"):
+                return {"ok": True, "note": (
+                    "kept: brAIn's chat and terminal can find this "
+                    "conversation now (search_conversations).")}
+            return got if isinstance(got, dict) and got.get("error") else {
+                "error": "brAIn could not keep that conversation"}
         if name == "recall":
             return mcp.recall(query=str(args.get("query") or "")[:200],
                               subject=str(args.get("subject") or "")[:255],
