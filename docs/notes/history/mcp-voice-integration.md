@@ -192,3 +192,175 @@ What an old release did, how a bug was found and the owner's own words, taken ou
 - Which entities reach the voice assistants and each HomeKit B: `tests/test_mcp_assistant_exposure.py`
 - brAIn edits Lovelace dashboards from every face that may act: `tests/test_lovelace_reach.py`
 - brAIn changes part of a dashboard by path, and a dashboard's: `tests/test_edit_dashboard.py`
+
+## Moved out in the December 2026 consolidation
+
+What an old release did, how a bug was found, and change-log wording, taken out of `docs/notes/mcp-voice-integration.md`; each fragment is the text that was cut, word for word, under the bold rule it came from. The rule itself stayed in the note, in the present tense.
+
+### Free text from outside is wrapped as data in the MCP read tools
+
+> and several tests key on it
+
+> , with those tests updated
+
+### A voice agent's reach is set on the agent and nowhere else
+
+> The add-on's `assist_tool_access` and `assist_exposure` options are gone (one question, one setting): `addon` is still a word an old agent carries and the integration still reads it, but it is no longer offered.
+
+> That is a narrowing on update for anybody who had widened the old options, and it is the right direction for the surprise to go.
+
+### Who may ask is asked in the integration, because Home Assistant does not
+
+> so `brain.run_task`, `brain.ask` and the memory writers were callable by any login
+
+> and fails against the old `__init__.py`
+
+### A failure crosses the boundary as a failure, in one shape on both wires
+
+> a completed result is byte-for-byte what it always was (so an older reader is unaffected and BRight, which already raised on any non-`completed` status, needed nothing)
+
+> an `error_max_turns` envelope has an empty `.result` that used to surface as raw JSON.
+
+### The task listener is kept running, and it says so in a file another add-on can read
+
+> The listener was started once and never again: its watch is an `inotifywait -m | while read` pipeline, so inotifywait ending ended the script with status 0, and every later task sat unclaimed until brAIn restarted while the add-on showed started. A person read "brAIn did not pick the request up". Three things now hold it:
+
+### Every supervisor loop in run.sh starts with `set +e`.
+
+> a child that exited non-zero failed the `wait` (or the bare command) and ended the supervisor with it: ttyd's, the assist pool's and Morph's service's loops survived only a clean exit, which is the one they least needed to.
+
+### Voice context is resolved in the integration and WORDED in one module, in the turn
+
+> There is no reflection pass after a voice turn any more;
+
+### A turn that reached a tool is never run again
+
+> (now drained into a short tail rather than sent to /dev/null)
+
+### The scope does not depend on what is in /config, and a refusal says why
+
+> so a `.py` file there named like a module the engine imports refused every narrow task with a bare "tools scope could not be honoured" (#621).
+
+### `-P` is not isolation
+
+> the step built all six lists so the game's list could refuse a `house` task, and the shell took the lists by line NUMBER so one line an import printed on stdout moved which line was read as the allow list. The step now runs `python3 -I`,
+
+### brAIn is Home Assistant's AI Task entity, read-only and validated twice
+
+> Attachments are read since #740:
+
+### An echo is not a report, and the word it echoed was one it refused
+
+> a `config_not_found` whose dashboard list could not be read fell through to *"registered but has no stored config yet"*, which is a claim about registration it had no way to check and sends somebody to `take_control: true` on a dashboard that may not exist — that is `clear_resolved`'s rule in a third place, so there are three answers now
+
+### ESPHome is three things reached three ways, and the module keeps them apart
+
+> there is no ESPHome screen in the panel since 2.10
+
+### Music Assistant is reached where Home Assistant reaches it, with the token Music Assistant gave Home Assistant
+
+> no screen in the panel since 2.10
+
+### The other BRUH add-ons are driven through their own integrations' services, and the voice split is held twice
+
+> Each integration grew a response-only `get_status` for it,
+
+### A plugin's answer to a console command is on the console, and a script reaches the world only through the add-on
+
+> so `rcon_command` came back `""` whether the command worked or not; when RCON's reply is empty the bridge and the panel's console box now answer with
+
+### A late answer is waited for by name, a check never talks in chat, and a look or edit by coordinates is where the work is
+
+> so one second of console listening heard nothing:
+
+> `execute if block … run say ok` put "[Rcon] ok" in every player's chat 1,300 times in one build
+
+> A look or edit by coordinates read the Overworld whatever the job, so the End could not be edited: without a `dimension` it takes
+
+### A command's answer is what was said to its sender, not what the console printed
+
+> a data pack's `say`, a player's chat or a join in the same seconds came back as a plugin command's answer, and a plugin that answers from its own thread a moment later answers an RCON connection already closed, so its words were lost and the wait ran to its end.
+
+> not the WebSocket's default 15 s, which was shorter than the add-on's 30 s wait
+
+### BRUH Minecraft reports and carries out; brAIn decides
+
+> the `vesper_*` services and `bruh_minecraft_moment` are gone with no aliases, because the owner asked that no persona name ship in the add-on (`tests/test_minecraft_companion.TestNoPersonaShipsInTheAddOn` greps for it with an allow-list of `companion_legacy.py` — the one module that must name the 1.17.7 folder and tag to hand the state over and sweep the old entities — and the 1.17.8 CHANGELOG lines that list the renames).
+
+### Every family line is for the companion, and the desk answers it or makes it a job
+
+> — the History line "Put back N changes" counted every id the merged `edits` list held.
+
+> because one bad item made the whole call a 400 after "Pick one:" was said;
+
+> The words-only `minecraft_talk` scope a child's line ran under is gone, and the listener refuses the word.
+
+### A job is stopped at once, ends partly done rather than failed, and is seen while it runs
+
+> a cancel (undo, as before)
+
+### A job's boss bar is the add-on's to take away, not only the caller's
+
+> so the bar outlived its end some other way: the end met a server restarting (`_try` swallows the RCON error, and a bar is saved in level.dat, so it comes back), or the job's last progress update and its end both waited on the companion's lock behind a long edit and the update won second, putting the bar back. Now the add-on records
+
+### A finished map is drawn here and loaded by the server, never filled in by a tour
+
+> ; the old lookup refused every 26.x world
+
+### The companion sees the live game and shows what it is thinking where it is not in the way
+
+> **Seeing:** the panel knew the world from RCON (six `data get` a player every 5 s) and the region files, which the server writes minutes late, so a box read beside an unsaved build was empty (#606, #607, #620).
+
+### Everybody sees it
+
+> (owner-only in 1.19.0–1.19.1, which a child playing beside another could not see)
+
+### A house change asked for in the game says so, and who asked, and a shown name is never an account
+
+> And `Roster.who` matched a shown name even when the line came from an account not on the list, so a stranger a server script displayed as "Dad" WAS Dad, toggle and all:
+
+### `protected_entities` holds across a `switch_as_x` pair
+
+> So asking about the named id alone let a protected lock made from a relay be deleted by naming the relay.
+
+### Why an allow-list.
+
+> An exposure gate that asked only about the entities a call named let a call naming none through with the Supervisor's admin token behind it, and `homeassistant.turn_off {}` reached every entity (Core reads it as "all").
+
+### "Target" means the service's own target.
+
+> Reading those as targets was the bypass again:
+
+### `get_history` sends `end_time`, and the logbook keeps its newest rows
+
+> so `hours=72` answered with the day that ended two days ago.
+
+### What the server costs a conversation before it does anything
+
+> `test_mcp_tool_surface` calls every hidden tool to prove it.
+
+### brAIn edits Lovelace dashboards from every face that may act, and nothing it is told says otherwise
+
+> The tools were always there —
+
+> The gates are unchanged:
+
+> The test enumerates each surface's own list (run.sh's three settings files, `ANALYST_TOOLS`/`ANALYST_DENIED`, the `house` task scope) so a deliberate block reads as one.
+
+### The automation-facing actions live in `house_actions.py` and are registered as Power Tools
+
+> so no new voice rule was needed.
+
+### Claude desktop and claude.ai reach brAIn's memory through Home Assistant's own MCP Server, not a port of brAIn's
+
+> so `brain_recall` was already reachable from a connector;
+
+> **Why the first pass did not reach a real Claude desktop**: (1) the tools carried no `llm.ToolAnnotations`, whose default is "not read-only, destructive", and HA's MCP Server drops every tool not marked `read_only` when its entry is read-only, so brAIn offered nothing there and everything else reached Claude as destructive; the reads now say `read_only=True, destructive=False` (feature-detected); (2) nothing could be filed, so "a digest that desktop conversation files" had no path at all; (3) the address was a placeholder in DOCS only: ⚙ › Sources now shows this house's `<external or Home Assistant Cloud address>/api/mcp`.
+
+### What a desktop conversation can keep
+
+> (#1917, second pass)
+
+### brAIn's half of BRUH Minecraft 1.19.7: a dimension, a waited-for skin, a quiet check and a signal
+
+> (`test_the_game_channels_tool_list_offers_no_signal`)
