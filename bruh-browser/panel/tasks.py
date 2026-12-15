@@ -44,6 +44,22 @@ reported after the follow-up can be approved.
 `replace`): the running errand is stopped, the waiting ones are stopped, and
 the new one is next.
 
+**A cart is offered for approval only when it can be bought** (`not_buyable`):
+a cart whose review page showed the shop signed out (the structured
+`cart.signed_in`, which the runner's schema requires on every cart) is kept as
+`found_cart`, findings only, with `not_buyable` saying why ("browser_wiped"
+for an errand driven like a person, whose fresh browser and its cart are
+deleted when it ends; "signed_out" otherwise). `cart` stays empty, so neither
+Buy this, brAIn nor `check_approval` can offer or approve it.
+
+**Every ending is typed** (`ended`, `ended_reason`): a failure carries the
+runner's `failure` code, a stop says who or what stopped it (a person, a new
+errand, running out of steps), and a restart that dropped an errand says so.
+A failed errand also writes one error line to the log with its id and the
+plain reason. Each errand carries `title` (what was asked, in the household's
+words) and `summary` (what was found and the total, or how it ended), so a
+status line can say which errand it was without reading its report.
+
 The store is `/data/tasks.json`, the last `KEEP` errands. An errand that was
 queued or running when the add-on stopped is failed on the next start with
 a sentence: re-running it unasked after a restart would be a surprise.
@@ -52,9 +68,11 @@ from __future__ import annotations
 
 import hmac
 import logging
+import re
 import secrets
 import threading
 import time
+import unicodedata
 from pathlib import Path
 
 import browser_atomic
@@ -74,6 +92,126 @@ MAX_FOLLOW_UP = 2000
 ACTIVITY_KEEP = 200
 ACTIVE = ("queued", "running")
 FINAL = ("done", "failed", "stopped", "needs_you")
+
+# How an errand that did not finish ended: the runner's `failure` codes and
+# the stops, each with the plain sentence the page, the log and brAIn read.
+FAILURES = {
+    "timed_out": "It took longer than the time allowed (the task_timeout_minutes "
+                 "option) and was stopped.",
+    "restarted": "BRUH Browser restarted while it was running, so it was dropped. "
+                 "Ask for it again.",
+    "setup": "BRUH Browser's setup needs attention (step {step}).",
+    "no_start": "Claude Code could not be started.",
+    "no_answer": "Claude Code ended without an answer.",
+    "run_error": "Claude Code reported an error and stopped.",
+    "reported": "It reported that the errand could not be done; its report says why.",
+    "crash": "BRUH Browser's runner failed.",
+    "not_ready": "The browser could not be made ready for it.",
+    "own_chrome": "A purchase is made only in BRUH Browser's own Chrome, which was "
+                  "not available.",
+    "failed": "It could not finish.",
+}
+STOPS = {
+    "stopped": "A person stopped it.",
+    "stopped_waiting": "A person stopped it while it waited for them.",
+    "replaced": "It was stopped to make way for a new errand.",
+    "ran_out": "It was stopped after it ran out of steps.",
+}
+# Failures whose `error` is the model's own prose after reading web pages:
+# the log gets the plain sentence, never that text.
+PROSE_FAILURES = ("reported", "run_error")
+# Why a cart is findings only and never offered for approval.
+NOT_BUYABLE = {
+    "signed_out": "the shop showed it signed out, so the cart is not in the "
+                  "household's account",
+    "browser_wiped": "it was not signed in, and it ran in a fresh browser that is "
+                     "wiped when the errand ends, so the cart is not kept",
+}
+WAITING_FOR = {
+    "sign_in": "someone to sign in in the live browser",
+    "captcha": "someone to answer a robot check in the live browser",
+    "verification": "someone to enter a code in the live browser",
+    "dialog": "someone to close a dialog in the live browser",
+    "extension": "someone to allow the Claude extension in the live browser",
+}
+TITLE_CHARS = 48
+FOUND_CHARS = 100
+ITEM_CHARS = 60
+# A link, an e-mail address, or a long number (an order, a phone, a card):
+# never part of a name for what was asked or found.
+_NOT_A_NAME = re.compile(r"@|://|www\.|\d{5}", re.IGNORECASE)
+
+
+def tidy(text, limit: int) -> str:
+    """One line of at most `limit` characters, cut at a word, or "" when it
+    has the shape of a link, an e-mail address or a long number."""
+    text = unicodedata.normalize("NFKC", str(text or ""))
+    text = " ".join("".join(ch for ch in text
+                            if not unicodedata.category(ch).startswith("C")).split())
+    if not text or _NOT_A_NAME.search(text):
+        return ""
+    if len(text) > limit:
+        cut = text.rfind(" ", 0, limit - 1)
+        text = text[:cut if cut > limit // 2 else limit - 1].rstrip(" ,;.-") + "…"
+    return text
+
+
+def not_buyable(task: dict, cart: dict | None) -> str:
+    """"" when this cart may be offered for approval, else why not (a key of
+    `NOT_BUYABLE`). Decided from the structured answer and how the errand
+    ran, never from its report."""
+    if not isinstance(cart, dict) or cart.get("signed_in") is not False:
+        return ""
+    return "browser_wiped" if runner.is_direct(task) else "signed_out"
+
+
+def _what(task: dict, cart: dict | None) -> str:
+    """The item or finding, in a few words: the cart's first item (and how
+    many more), else what the errand said it found."""
+    items = (cart or {}).get("items") or []
+    first = tidy(items[0].get("name"), ITEM_CHARS) if items else ""
+    if first:
+        more = len(items) - 1
+        return first + (f" and {more} more" if more else "")
+    return task.get("found") or ""
+
+
+def _total(cart: dict | None) -> str:
+    total = (cart or {}).get("total")
+    if isinstance(total, bool) or not isinstance(total, (int, float)):
+        return ""
+    return _amount(total, tidy((cart or {}).get("currency"), 8))
+
+
+def summary(task: dict) -> str:
+    """One sentence: what was found and the total, or how it ended. Built from
+    typed fields and the short `found`; never the report or the error."""
+    state = task.get("state")
+    if state in ("failed", "stopped"):
+        return task.get("ended_reason") or FAILURES["failed"]
+    if state == "needs_you":
+        kind = (task.get("question") or {}).get("kind")
+        return f"It is waiting for {WAITING_FOR.get(kind, 'an answer from a person')}."
+    if state != "done":
+        return ""
+    if task.get("kind") == "test":
+        return "The setup test passed."
+    cart = task.get("cart") or task.get("found_cart")
+    what, total = _what(task, cart), _total(cart)
+    head = ", ".join(x for x in (what, total) if x)
+    if task.get("purchase"):
+        if task.get("order_placed") is True:
+            return f"The order was placed: {head}." if head else "The order was placed."
+        return "It finished without placing the order."
+    if task.get("cart"):
+        if task.get("declined"):
+            return f"{head}: you declined it; nothing was bought."
+        return f"{head}: ready for your approval; nothing was bought."
+    if task.get("found_cart"):
+        return (f"{head}: found, but BRUH Browser cannot buy it, so buying it is "
+                "up to you; nothing was bought.")
+    return f"{head}." if head else "It finished; the report is in BRUH Browser."
+
 
 TEST_MESSAGE = (
     "This is BRUH Browser's setup test, not an errand. Open https://example.com "
@@ -164,6 +302,10 @@ def check_approval(tasks: dict, approval, now: float,
     if cart_task.get("browser_own") is False:
         return None, ("That cart was built in a Chrome on another computer. BRUH "
                       "Browser buys only in its own Chrome: build the cart there.")
+    if cart_task.get("not_buyable"):
+        return None, ("That errand's cart cannot be bought: "
+                      + NOT_BUYABLE.get(cart_task["not_buyable"], "it is findings only")
+                      + ". Sign in to the shop and build the cart again.")
     if cart_task.get("state") != "done":
         return None, (f"That cart errand is {cart_task.get('state')}, not done; a "
                       "purchase is approved only against a finished cart.")
@@ -245,6 +387,8 @@ class Errands:
                 row.update(state="failed", finished_at=self.now(),
                            error="The add-on restarted during this errand, so it was "
                                  "not finished. Ask for it again.")
+                self._ended(row, "restarted")
+                log.error("Errand %s failed: %s", row["id"], row["ended_reason"])
             row["human_check"] = False
             self.tasks[str(row["id"])] = row
 
@@ -316,6 +460,17 @@ class Errands:
             rows.append({"at": self.now(), "kind": kind, "text": text})
             del rows[:-ACTIVITY_KEEP]
         task["updated_at"] = self.now()
+
+    @staticmethod
+    def _ended(task: dict, code: str) -> None:
+        """Record how an errand that did not finish ended, and its summary."""
+        if code in STOPS:
+            reason = STOPS[code]
+        else:
+            code = code if code in FAILURES else "failed"
+            reason = FAILURES[code].format(step=task.get("setup_step") or "?")
+        task.update(ended=code, ended_reason=reason)
+        task["summary"] = summary(task)
 
     def _placed(self, task: dict | None) -> dict | None:
         """`public`, plus how many errands are ahead of a waiting one (call
@@ -475,11 +630,13 @@ class Errands:
                     "control": control,
                     "browser": browser or None, "browser_own": None,
                     "history": bool(history) and kind == "errand" and not purchase,
-                    "browser_label": "", "activity": [], "follow_ups": []}
+                    "browser_label": "", "activity": [], "follow_ups": [],
+                    "title": tidy(words, TITLE_CHARS), "summary": ""}
             task["queued_at"] = task["created_at"]
             if kind == "test":
                 task["prompt"] = ("Setup test: open example.com and read its heading"
                                   + (" (direct control)" if control == "direct" else ""))
+                task["title"] = "Setup test"
                 task["message"] = TEST_MESSAGE
             elif purchase:
                 tolerance = float(self.settings().get("tolerance_percent") or 0)
@@ -488,6 +645,8 @@ class Errands:
                             approved_total=cart["total"], browser="own",
                             control=cart_task.get("control") or "extension",
                             prompt=f"Place the order for the cart in errand {cart_task['id']}",
+                            title=tidy(f"Buying {cart_task.get('title') or 'the approved cart'}",
+                                       TITLE_CHARS),
                             message=purchase_message(task_id, cart_task, tolerance))
             else:
                 carried = [chosen] if chosen is not None else (
@@ -516,14 +675,17 @@ class Errands:
     def _stop_locked(self, task: dict, why: str = "") -> None:
         """Stop one errand, whatever it is doing (call with the lock held). A
         running one ends when its process has been killed, a moment later."""
+        code = "replaced" if why else "stopped"
         if task["state"] == "queued":
             task.update(state="stopped", finished_at=self.now(), progress="Stopped",
                         error=why or ("Stopped before it carried on." if task.get("started_at")
                                       else "Stopped before it started."))
+            self._ended(task, code)
             self._note(task, "Stopped", "event")
             self._save()
         elif task["state"] == "running":
             task["progress"] = "Stopping…"
+            task["stop_code"] = code
             if why:
                 task["stop_reason"] = why
             self._note(task, "Stop asked for", "event")
@@ -533,6 +695,7 @@ class Errands:
         elif task["state"] == "needs_you":
             task.update(state="stopped", progress="Stopped", finished_at=self.now(),
                         error=why or "Stopped while it waited for a person.")
+            self._ended(task, "replaced" if why else "stopped_waiting")
             self._note(task, "Stopped", "event")
             self._save()
 
@@ -564,9 +727,11 @@ class Errands:
             task.update(state="queued", progress="Waiting to carry on", needs_you="",
                         question=None, reply=words, follow_up=True, error="",
                         setup_step=None, cart=None, finished_at=None, answer="",
-                        queued_at=self.now(),
+                        queued_at=self.now(), summary="",
                         continued=int(task.get("continued") or 0) + 1)
-            task.pop("stop_reason", None)
+            for key in ("stop_reason", "stop_code", "found_cart", "not_buyable",
+                        "not_buyable_reason", "ended", "ended_reason", "failure"):
+                task.pop(key, None)
             self._note(task, f"Follow-up: {words}", "event")
             self._save()
         self.wake.set()
@@ -606,6 +771,7 @@ class Errands:
             if question.get("ran_out") and words.lower() in ("stop here", "stop"):
                 task.update(state="stopped", error="Stopped after it ran out of steps.",
                             progress="Stopped", finished_at=self.now())
+                self._ended(task, "ran_out")
                 self._save()
                 return self.public(task), ""
             if carry_on:
@@ -756,6 +922,7 @@ class Errands:
             return False
         stop = self.stops[task["id"]]
         problem = self.before_run(task) if self.before_run else None
+        failure = "not_ready"
 
         def progress(line: str, kind: str = "step") -> None:
             with self.lock:
@@ -787,12 +954,14 @@ class Errands:
                 problem = ("BRUH Browser's own Chrome is not connected to Claude right now, "
                            "and a purchase is made only there. Check setup step 1, then "
                            "approve the cart again.")
+                failure = "own_chrome"
             else:
                 outcome = {"state": "needs_you", "needs_you": question["text"],
                            "question": question}
         elif pick:
             if task.get("purchase") and not pick.get("own"):
                 problem = "A purchase is made only in BRUH Browser's own Chrome."
+                failure = "own_chrome"
             task.update(browser_device=pick.get("device"), browser_own=bool(pick.get("own")),
                         browser_label=pick.get("name") or "")
             with self.lock:
@@ -807,7 +976,7 @@ class Errands:
                 except OSError as exc:
                     log.warning("Could not pin the browser: %s", exc)
         if problem:
-            outcome = {"state": "failed", "error": problem}
+            outcome = {"state": "failed", "error": problem, "failure": failure}
         elif pick and pick.get("question"):
             pass
         else:
@@ -815,7 +984,8 @@ class Errands:
                 outcome = self.run(task, progress, stop)
             except Exception as exc:  # noqa: BLE001 — the worker outlives one bad run
                 log.exception("Errand %s crashed the runner", task["id"])
-                outcome = {"state": "failed", "error": f"The runner failed: {exc}"}
+                outcome = {"state": "failed", "error": f"The runner failed: {exc}",
+                           "failure": "crash"}
         with self.lock:
             live = self.tasks.get(task["id"])
             check = None
@@ -861,7 +1031,37 @@ class Errands:
                     live.pop("resume_session", None)
                 if live.get("cart") is None and keep_cart:
                     live["cart"] = keep_cart
+                if not live.get("purchase") and live.get("cart"):
+                    why = not_buyable(live, live["cart"])
+                    if why:
+                        # Findings only: nothing can offer or approve it.
+                        live.update(found_cart=live["cart"], cart=None, not_buyable=why,
+                                    not_buyable_reason=NOT_BUYABLE[why])
+                    else:
+                        for key in ("found_cart", "not_buyable", "not_buyable_reason"):
+                            live.pop(key, None)
+                title = tidy(outcome.get("title"), TITLE_CHARS)
+                if title and not live.get("purchase") and live.get("kind") == "errand":
+                    live["title"] = title
+                found = tidy(outcome.get("found"), FOUND_CHARS)
+                if found or live["state"] == "done":
+                    live["found"] = found
                 live["finished_at"] = self.now()
+                live["failure"] = None
+                code = live.pop("stop_code", None)
+                if live["state"] == "stopped":
+                    self._ended(live, code or "stopped")
+                elif live["state"] == "failed":
+                    live["failure"] = outcome.get("failure") or "failed"
+                    self._ended(live, live["failure"])
+                    detail = (live["ended_reason"] if live["failure"] in PROSE_FAILURES
+                              else " ".join(str(live.get("error") or "").split())[:300])
+                    log.error("Errand %s failed (%s): %s", live["id"], live["failure"],
+                              detail or live["ended_reason"])
+                else:
+                    live.pop("ended", None)
+                    live.pop("ended_reason", None)
+                    live["summary"] = summary(live)
                 live["progress"] = {"done": "Finished", "needs_you": "Waiting for you",
                                     "stopped": "Stopped"}.get(live["state"], "Failed")
                 asked = (live.get("question") or {}).get("text") or live.get("needs_you")

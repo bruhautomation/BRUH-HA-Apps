@@ -686,6 +686,10 @@
     <section id="tab-players" class="tab-panel">
       <div class="sec">
         <h2>Players</h2>
+        <div class="whitelist-bar" id="whitelist-bar" hidden>
+          <p id="whitelist-state" aria-live="polite"></p>
+          <button type="button" class="btn" id="whitelist-toggle"></button>
+        </div>
         <p class="muted">Everyone who has joined or is on the whitelist. Kick and Ban are under More on each row.</p>
         <p id="players-empty" class="muted" hidden>No one has joined yet. Add a name below to let someone in.</p>
         <ul class="player-list" id="players-list" hidden></ul>
@@ -819,7 +823,7 @@
     <section id="tab-backups" class="tab-panel">
       <div class="sec">
         <h2>Backups</h2>
-        <p class="muted">Git-mode backups keep a history of the world. Backups are <strong>per-world</strong> — switch worlds from the Worlds tab to browse another profile's history.</p>
+        <p class="muted">Git-mode backups keep a history of the world. A snapshot's size is the world, its nether and its end, the same figure as on the Worlds tab. Backups are <strong>per-world</strong> — switch worlds from the Worlds tab to browse another profile's history.</p>
         <div id="backups-panel"></div>
       </div>
     </section>
