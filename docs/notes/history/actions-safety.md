@@ -75,3 +75,89 @@ What each rule in `docs/notes/actions-safety.md` cost to learn: measurements, bu
 - , so `test_scenes` scopes its check to what the module *emits* rather than to its comments
 - Two things it found by using them: **`shadow.passes` did not wrap midnight** on a `time` condition (Core reads `after > before` as "tonight until tomorrow morning", and testing the two bounds separately answers False at every instant of such a window — so a `not`-wrapped one passes at every instant instead), and **`would_do` did not look inside a `choose`**, so `_protected_refusal` saw no service calls in one and passed it vacuously.
 - , and eight adds measured **four** distinct ids
+
+## Moved out in the December 2026 consolidation
+
+Passages taken out of `docs/notes/actions-safety.md` because they told what an old release did, how a bug was found, or used change-log wording. Each sub-heading names the bold rule the passage came from; the rule itself stayed there, rewritten in the present tense where needed. Each passage is the text as it stood in the note.
+
+### A playbook's identity included a list the snapshot might not have been able to fetch
+
+Before `_offer_playbooks` stood down on an unfetched services list, the bullet told what a pass did:
+
+- so a pass where `/services` timed out composed the same three playbooks with their notify steps missing, hashed them to three DIFFERENT keys, and offered every one the homeowner had already declined — buying a Claude paragraph for each. This is `clear_resolved`'s rule in the half that OFFERS, and its sibling producers already carried it —
+
+### A press that changes a house says what it will change FIRST, and what it changed can be put back
+
+The old "Fix it" press, and how `automation_writer.revert` was widened:
+
+- "Fix it" queued the one tool-enabled run on the press, with nothing on screen but the rule's own one-line guess at a remedy — so what a person consented to was *go and sort it out*, and the only way back afterwards was `brain undo` in a tab `enable_terminal` can remove. The press now buys a **plan**:
+- `automation_writer.revert` widened with it — it asked whether the file sat *directly* in `/config`, true of the two files it writes and false of `packages/heating.yaml`, so `in_config_tree` answers it on **real** paths (`/config/../etc/passwd` is lexically under `/config` and is not in it).
+
+### No finding for turning it on
+
+What `sec.brain_posture` used to do:
+
+- `sec.brain_posture` used to file a card on every pass the switch was on: a warning about the one setting somebody turned on deliberately, under a label that already says what it does. ON now files nothing and rides in the weekly access digest
+
+### brAIn's own surfaces need no press, YOLO or not, and a bad self-edit is undone by code instead
+
+The plan item the owner's decision replaced:
+
+-  (owner's decision 2026-11-04, `docs/design/self-learning-plan-2026-11.md` section 0, which replaced plan item 3.3's "keep a human press on self-modification").
+
+### A fix brAIn made is checked by the rule that asked for it
+
+Before the fix was re-checked:
+
+- `fixed` was the fixer's own claim; nothing compared it against the check that filed the row. 180s after
+
+### A repair that has to be made every night is a fault, not a repair
+
+Before heals were kept across nights:
+
+- The store remembered one night, so an add-on that stopped every evening was started at 3am for ever and the brief reported each one as a fresh success — a fault fixed every night is a fault hidden every night.
+
+### A trial is the difference between a suggestion and a change
+
+Framing and the bug stories of the trial bullet:
+
+- Everything brAIn could say about a house was about something being *wrong*, and the one thing it could not do was try a change without committing the house to it. 
+- a partial SSRF, reported by CodeQL as critical and correctly.
+- say, and it passed the check as an action with no targets at all; `label_id` and `floor_id` are scopes with the same "no registry to expand it" answer as an area and were reported by nothing.
+
+### A millisecond is not an id, and everything on the Proposals tab keys on one.
+
+The bug that gave `proposals.add` its guard:
+
+- `proposals.add` stamped a row with `int(time.time() * 1000)`, and one checks pass files up to three playbooks, three conditions and a handful of routines through it in a loop — a write plus a mirror publish is well under a millisecond. Two rows under one stamp is not cosmetic: `get` and `decide` take the first, so pressing Accept on the second of a pair wrote the *first* one's automation into `automations.yaml`, settled the first one's key, and left the pressed card sitting there. `intents.note` had carried the bump-past-what-is-taken guard since it was written and `add` simply never got it — which is the shape of this whole class: a rule that exists in one module and not in its sibling is a rule nobody can see is missing.
+
+### brAIn writes the playbook and Home Assistant runs it
+
+The release the path came from, and the freeze playbook's old text:
+
+- It is a **proposal**, through 1.44.0's write-reload-verify path,
+- may be in one, and the freeze playbook wrote its room's name straight into the notification's text. That is what `_where`'s `area_name(trigger.entity_id)` is for on the other two,
+
+### A byte splice, because a re-serialised file is a diff nobody asked for
+
+How the block scalar was first refused:
+
+- A **block scalar** is the exception that looked like the rule: PyYAML ends one at the start of the next token's line, which is *already* a line boundary — so refusing it was answering the wrong question and left an entry
+
+### Four moods for a room, composed from what each bulb can actually be told
+
+The release the path came from:
+
+- so 1.44.0's path takes it unchanged.
+
+### A camera frame is governed by ONE list, ONE daily count and ONE chokepoint
+
+How cameras were reached before the policy:
+
+- Three routes reached a camera ungoverned: the voice prompt told every voice agent to take snapshots, the `camera_check` insight preset did, and nothing limited a run. Now `get_camera_snapshot` asks
+
+### A step the floors cannot read is never allowed unattended
+
+What the condition-step rule fixed:
+
+- only reads the house and is passed over, and one with any of those is unreadable; read as unknown keys, it held every routine with a time or state check in its steps for good.
