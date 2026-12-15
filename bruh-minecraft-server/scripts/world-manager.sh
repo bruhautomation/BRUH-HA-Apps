@@ -6,7 +6,11 @@
 # plus its own backup tree under ${MC_BACKUPS_ROOT:-/config/minecraft-backups}/<name>/.
 #
 # Subcommands:
-#   list                    — print one profile per line: name<TAB>size<TAB>active?
+#   list                    — print one profile per line:
+#                              name<TAB>size<TAB>active?<TAB>world size
+#                              (size: the whole profile folder, server and
+#                              plugins included; world size: the world, its
+#                              nether and its end, as a backup counts it)
 #   create <name> [seed]    — stage an empty profile, optionally with a fixed seed
 #   switch <name>           — writes active_world=<name> to the add-on options
 #                              via the Supervisor API, then exits. Caller must
@@ -69,12 +73,20 @@ cmd_list() {
     active=$(active_world)
     shopt -s nullglob
     for d in "${MC_WORLDS_DIR}"/*/; do
-        local name size is_active
+        local name size is_active level world_size
         name=$(basename "${d%/}")
         size=$(du -sb "${d}" 2>/dev/null | cut -f1 || printf '0')
         is_active="false"
         [ "${name}" = "${active}" ] && is_active="true"
-        printf '%s\t%s\t%s\n' "${name}" "${size}" "${is_active}"
+        # The same three folders backup.sh measures, so both tabs agree.
+        level=$(grep -E '^level-name=' "${d}server.properties" 2>/dev/null | head -n 1 | cut -d= -f2-)
+        level="${level:-world}"
+        world_size=""
+        case "${level}" in
+            */*|..|.) ;;
+            *) [ -d "${d}${level}" ] && world_size=$(cd "${d}" && du -scb -- "${level}" "${level}_nether" "${level}_the_end" 2>/dev/null | tail -n1 | cut -f1) ;;
+        esac
+        printf '%s\t%s\t%s\t%s\n' "${name}" "${size}" "${is_active}" "${world_size:-}"
     done
     shopt -u nullglob
 }

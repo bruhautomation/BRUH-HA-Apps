@@ -817,6 +817,7 @@
     const list = $('#players-list');
     // Don't rebuild under a finger that has a menu open or a confirm up.
     if (list.querySelector('details[open]') || $('#confirm-dialog')?.open) return;
+    renderWhitelist(data.whitelist_on);
     const known = data.known || (data.players || []).map((name) => ({ name, online: true }));
     $('#players-empty').hidden = known.length > 0;
     list.hidden = known.length === 0;
@@ -857,6 +858,46 @@
       });
     });
   }
+
+  // Whether the whitelist is enforced, at the top of Players, with the one
+  // button that changes it (#1983): this world's server.properties, applied
+  // to the running server at once (api/properties, RCON `whitelist on|off`).
+  let whitelistOn = null;
+  function renderWhitelist(on) {
+    if (typeof on !== 'boolean') return;
+    whitelistOn = on;
+    $('#whitelist-bar').hidden = false;
+    $('#whitelist-bar').classList.toggle('is-on', on);
+    $('#whitelist-state').innerHTML = on
+      ? '<strong>Whitelist is on:</strong> only listed players can join.'
+      : '<strong>Whitelist is off:</strong> anyone who can reach the server can join.';
+    const btn = $('#whitelist-toggle');
+    btn.textContent = on ? 'Turn whitelist off' : 'Turn whitelist on';
+    btn.className = on ? 'btn btn-ghost' : 'btn btn-primary';
+  }
+  $('#whitelist-toggle').addEventListener('click', async () => {
+    if (whitelistOn === null) return;
+    const next = !whitelistOn;
+    const ok = await askConfirm(next
+      ? { title: 'Turn the whitelist on?', body: ['From now on only players on the whitelist can join this world.', 'Whitelist each player who should still be able to join.'], ok: 'Turn whitelist on' }
+      : { title: 'Turn the whitelist off?', body: ['Anyone who can reach the server can join this world, whether they are listed or not.'], ok: 'Turn whitelist off' });
+    if (!ok) return;
+    const btn = $('#whitelist-toggle');
+    btn.disabled = true;
+    let resp;
+    try {
+      resp = await api('api/properties', { method: 'POST', body: JSON.stringify({ key: 'white-list', value: next ? 'true' : 'false' }) });
+    } catch {
+      resp = { error: 'The panel could not reach the server.' };
+    }
+    btn.disabled = false;
+    if (resp.error) {
+      $('#whitelist-state').textContent = `That did not change: ${resp.error}`;
+      return;
+    }
+    renderWhitelist(next);
+    refreshPlayersTab();
+  });
 
   async function runPlayerAction(name, action) {
     let data;
@@ -1022,6 +1063,13 @@
   // ------------------------------------------------------------------
   // Worlds (switchable server profiles, new in 1.3.0)
   // ------------------------------------------------------------------
+  // The world's own size (world, nether and end) is the figure the Backups
+  // tab shows too; the whole folder, server and plugins included, is said
+  // under it as what it is (#1982).
+  const sizeCell = (w) => (w.world_bytes == null
+    ? `${fmtSize(w.size_bytes)}<span class="muted world-played">with the server and its plugins</span>`
+    : `World ${fmtSize(w.world_bytes)}<span class="muted world-played">${fmtSize(w.size_bytes)} with the server and its plugins</span>`);
+
   async function loadWorlds() {
     const data = await api('api/worlds');
     const tbody = document.querySelector('#worlds-table tbody');
@@ -1074,7 +1122,7 @@
         : '';
       tr.innerHTML = `
         <td><code>${esc(w.name)}</code>${curatedBadge}</td>
-        <td>${fmtSize(w.size_bytes)}</td>
+        <td>${sizeCell(w)}</td>
         <td>${settingsCell}</td>
         <td>${activeBadge}</td>
         <td>${actions}</td>
@@ -1355,7 +1403,8 @@
   }
 
   async function loadBackups() {
-    const data = await api('api/backups');
+    // The viewer's time zone, so a folded quiet stretch is one row per THEIR day.
+    const data = await api(`api/backups?tz=${new Date().getTimezoneOffset()}`);
     const host = $('#backups-panel');
     const git = data.git || [];
     const arc = data.archives || [];
@@ -1402,9 +1451,19 @@
       return [size == null ? 'Size not recorded' : `World ${fmtSize(size)}`,
         who == null ? 'who was online not recorded' : who].join(' · ');
     };
-    const gitSub = (c) => holds(c.size, whoOf(c));
-    const rows = (items) => items.map((c) => row(c.ts, gitSub(c), c.sha, true, tagOf(c.kind))).join('');
-    const plural = (n, w) => `${n} ${w}${n === 1 ? '' : 's'}`;
+    // A stretch with nobody on is one row a day (snapshots.py): it says
+    // when the stretch began and how many snapshots it stands for (#1981).
+    const span = (c) => `Nobody on from ${clock(c.folded_from)} · ${plural(c.folded + 1, 'snapshot')} in one row`;
+    const gitSub = (c) => {
+      if (c.folded) return [span(c), c.size == null ? '' : `World ${fmtSize(c.size)}`].filter(Boolean).join(' · ');
+      return holds(c.size, whoOf(c));
+    };
+    // Play stands out: a snapshot taken while somebody was on, and the ones
+    // just before and after a stretch of play, carry a tag and a bar.
+    const AROUND = { before: ['Before playing', 'around'], after: ['After playing', 'around'] };
+    const gitTag = (c) => tagOf(c.kind) || (c.players ? ['Playing', 'play'] : AROUND[c.around] || null);
+    const rows = (items) => items.map((c) => row(c.ts, gitSub(c), c.sha, true, gitTag(c))).join('');
+    const plural = (n, w) => `${n.toLocaleString()} ${w}${n === 1 ? '' : 's'}`;
     const shortDay = (ts) => new Date(ts * 1000).toLocaleDateString([], { month: 'short', day: 'numeric', year: 'numeric' });
     // How many there are and how far back they go, above the list.
     const countLine = (items, word, capped) => (items.length
@@ -1412,15 +1471,26 @@
       : '');
     const renderGit = () => {
       if (!git.length) return '<p class="muted">No git snapshots yet.</p>';
-      // Grouped by day, newest first: the newest day is open, older days are folded.
+      // Grouped by day, newest first: the newest day is open, older days are
+      // folded, and a day somebody played names who.
       const days = new Map();
       git.forEach((c) => {
         const d = dayOf(c.ts);
         if (!days.has(d)) days.set(d, []);
         days.get(d).push(c);
       });
-      return countLine(git, 'snapshot', git.length >= 100)
-        + [...days].map(([d, items], i) => `<details class="snap-day"${i === 0 ? ' open' : ''}><summary>${chevron}${esc(d)} <span class="muted">· ${plural(items.length, 'snapshot')}</span></summary><ul class="snap-list">${rows(items)}</ul></details>`).join('');
+      const total = data.git_total || git.length;
+      const oldest = data.git_oldest || git[git.length - 1].ts;
+      const head = `<p class="muted snap-count">${esc(`${data.git_capped ? `The newest ${plural(total, 'snapshot')}` : plural(total, 'snapshot')} back to ${shortDay(oldest)}. Hours with nobody on are folded into one row a day; folding only shortens this list.`)}</p>`;
+      const players = (items) => {
+        const names = new Set();
+        items.forEach((c) => (Array.isArray(c.online) ? c.online : []).forEach((n) => names.add(n)));
+        if (names.size) return ` · played: ${[...names].join(', ')}`;
+        return items.some((c) => c.players) ? ' · played' : '';
+      };
+      const count = (items) => items.reduce((n, c) => n + 1 + (c.folded || 0), 0);
+      return head
+        + [...days].map(([d, items], i) => `<details class="snap-day"${i === 0 ? ' open' : ''}><summary>${chevron}<span>${esc(d)} <span class="muted">· ${esc(plural(count(items), 'snapshot'))}${esc(players(items))}</span></span></summary><ul class="snap-list">${rows(items)}</ul></details>`).join('');
     };
 
     const renderArchives = () => {
@@ -1823,9 +1893,18 @@
   const addonPicked = new Map();
   const pickKey = (item) => `${item.kind}:${item.id}`;
   const KIND_HEADINGS = { plugin: 'Plugins', mod: 'Server mods', datapack: 'Data packs', resourcepack: 'Resource packs' };
+  // Who put it here, from the records (addons.py): the browser's own, the
+  // add-on's (its companion pack), or a pack whose record names who made it
+  // (scripts written through Home Assistant, a pack's own marker). With no
+  // record at all it came from outside the panel, and that is all it says.
   const SOURCE_TEXT = {
     browser: 'Added from the browser',
-    manual: 'Added by hand',
+    manual: 'Added outside the panel',
+  };
+  const sourceText = (item) => {
+    if (item.made_by) return `Made by ${item.made_by}`;
+    if (item.source === 'scripts') return 'Written through Home Assistant';
+    return SOURCE_TEXT[item.source] || '';
   };
 
   const fmtCount = (n) => (n >= 1e6 ? `${(n / 1e6).toFixed(1)}M` : n >= 1e3 ? `${Math.round(n / 1e3)}k` : String(n));
@@ -1849,7 +1928,7 @@
   function worldRow(item) {
     const row = document.createElement('div');
     row.className = 'addon-row';
-    const meta = [item.version, SOURCE_TEXT[item.source]];
+    const meta = [item.version, sourceText(item), item.runs];
     if (item.required_by) meta.push(`needed by ${item.required_by}`);
     const actions = [];
     if (item.status === 'unused') {
@@ -1857,6 +1936,9 @@
     }
     if (item.status === 'off') {
       actions.push(`<button class="btn" data-world-turn="${esc(item.file)}" data-kind="${esc(item.kind)}" data-on="1">Turn on</button>`);
+    } else if (item.can_turn_off && item.status !== 'unused') {
+      // Off keeps the file and can be undone with Turn on (#1980).
+      actions.push(`<button class="btn btn-ghost" data-world-turn="${esc(item.file)}" data-kind="${esc(item.kind)}" aria-label="Turn off ${esc(item.title)}">Turn off</button>`);
     }
     // The row says when Modrinth has a newer build than this one; the
     // updates themselves are one "Update N" above the list (#1456).
@@ -1885,14 +1967,16 @@
     const clash = item.conflict && !keptPairs().has(pairKey(item.conflict))
       ? `<span class="addon-update is-bad">Clashes with ${esc(item.conflict.with)}</span>` : '';
     const remove = item.removable
-      ? `<div class="addon-row-end"><button type="button" class="btn btn-ghost addon-row-remove" data-world-remove="${esc(item.file)}" data-kind="${esc(item.kind)}" data-title="${esc(item.title)}" aria-label="Remove ${esc(item.title)}">Remove</button></div>`
+      ? `<div class="addon-row-end"><button type="button" class="btn btn-ghost addon-row-remove" data-world-remove="${esc(item.file)}" data-kind="${esc(item.kind)}" data-title="${esc(item.title)}" data-stops="${esc(item.stops || '')}" aria-label="Remove ${esc(item.title)}">Remove</button></div>`
       : '';
+    // What the add-on keeps in the world says why it has no Turn off or Remove.
+    const kept = item.keep_why ? `<span class="addon-update">${esc(item.keep_why)}</span>` : '';
     row.innerHTML = `
       ${iconHtml(item)}
       <div class="addon-row-main">
         <strong>${esc(item.title)}</strong>
         <span class="muted">${meta.filter(Boolean).map(esc).join(' · ')}</span>
-        ${updateLine}${clash}
+        ${updateLine}${clash}${kept}
       </div>
       <span class="addon-status addon-status-${esc(item.status)}">${esc(item.status_text)}</span>
       <div class="addon-row-actions">${actions.join('')}</div>
@@ -2037,9 +2121,11 @@
     root.querySelectorAll('button[data-world-remove]').forEach((b) => {
       b.addEventListener('click', async () => {
         const title = b.dataset.title;
+        // What stops working, when its record says (#1979), before the file.
         const ok = await askConfirm({
           title: `Remove ${title}?`,
-          body: [`Its file is deleted from this world's ${(KIND_HEADINGS[b.dataset.kind] || 'add-ons').toLowerCase()}.`],
+          body: [b.dataset.stops,
+            `Its file is deleted from this world's ${(KIND_HEADINGS[b.dataset.kind] || 'add-ons').toLowerCase()}.`].filter(Boolean),
           ok: `Remove ${title}`,
         });
         if (!ok) return;

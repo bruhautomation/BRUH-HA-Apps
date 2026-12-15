@@ -97,8 +97,12 @@ REACH = {
 SAFE_FILE = re.compile(r"^[A-Za-z0-9._+-]{1,128}\.(jar|zip)$")
 # A plugin or mod turned off from the list keeps its file under this suffix:
 # the server loads only `*.jar`, so the file stays in the world, unloaded,
-# and turning it on again is the same rename back.
+# and turning it on again is the same rename back. A data pack is loaded
+# from `datapacks/` whatever its name (a folder is a pack too), so one that
+# is turned off moves, under the same suffix, into a folder beside it that
+# the server never reads.
 OFF_SUFFIX = ".disabled"
+DATAPACKS_OFF = "datapacks-off"
 PROJECT_ID = re.compile(r"^[A-Za-z0-9]{2,64}$")
 VERSION_RE = re.compile(r"(\d+\.\d+(?:\.\d+)?)")
 
@@ -309,6 +313,20 @@ def destination(kind: str, server_dir: Path, level_name: str, packs_dir: Path) -
             and ".." not in level_name else "world"
         return server_dir / level / "datapacks"
     return Path(packs_dir)
+
+
+def off_folder(kind: str, server_dir: Path, level_name: str, packs_dir: Path) -> Path:
+    """Where a turned-off entry of this kind is kept: beside the others for
+    a plugin or mod (the suffix is enough), outside `datapacks/` for a pack."""
+    dest = destination(kind, server_dir, level_name, packs_dir)
+    return dest.parent / DATAPACKS_OFF if kind == "datapack" else dest
+
+
+def entry_folder(ctx: "Context", kind: str, name: str) -> Path:
+    """The folder a listed entry (`file` as the list gives it) is in."""
+    if kind == "datapack" and name.endswith(OFF_SUFFIX):
+        return off_folder(kind, ctx.server_dir, ctx.level_name, ctx.packs_dir)
+    return destination(kind, ctx.server_dir, ctx.level_name, ctx.packs_dir)
 
 
 def needed_by(items: dict[str, dict], project_id: str) -> list[str]:
@@ -643,17 +661,17 @@ def _manual_target(ctx: Context, kind: str, name: str) -> Path:
         raise AddonError("That is not a file name in this world.")
     if kind != "datapack" and not SAFE_FILE.match(_on_name(kind, name)):
         raise AddonError("That is not a file name in this world.")
+    if kind == "datapack" and _on_name(kind, name) in ("", ".", ".."):
+        raise AddonError("That is not a file name in this world.")
     if _bundled(kind, name):
-        raise AddonError("That plugin is what lets Bedrock, iPad and console players join, "
-                         "so it is not removed from here.")
+        raise AddonError(_bundled_why(kind, "removed"))
     if _owned_by_row(read_manifest(ctx.server_dir), kind, _on_name(kind, name)):
         raise AddonError("The browser installed that one; it is removed by its project id.")
-    folder = destination(kind, ctx.server_dir, ctx.level_name, ctx.packs_dir)
+    folder = entry_folder(ctx, kind, name)
     path = folder / name
     if path.is_symlink():
         raise AddonError("That is a link to somewhere else, so it is not removed from here.")
-    if kind == "datapack" and (name.lower() in BUNDLED_DATAPACKS
-                               or not (path.is_dir() or path.suffix.lower() == ".zip")):
+    if kind == "datapack" and not _is_datapack(path, _on_name(kind, name)):
         raise AddonError("That is not a data pack.")
     if not (path.is_file() or (kind == "datapack" and path.is_dir())):
         raise AddonError("That is not in this world any more.")
@@ -708,11 +726,13 @@ def remove(ctx: Context, ref: str, force: bool = False) -> dict:
     users = needed_by(items, project_id)
     if users and not force:
         raise AddonError(f"{row.get('title')} is needed by {', '.join(users)}; remove that first.")
-    dest = destination(row.get("kind", ""), ctx.server_dir, ctx.level_name, ctx.packs_dir)
+    kind = row.get("kind", "")
+    dest = destination(kind, ctx.server_dir, ctx.level_name, ctx.packs_dir)
+    off = off_folder(kind, ctx.server_dir, ctx.level_name, ctx.packs_dir)
     name = os.path.basename(str(row.get("file") or ""))
     removed = False
     if name and SAFE_FILE.match(name):
-        for path in (dest / name, dest / (name + OFF_SUFFIX)):
+        for path in (dest / name, off / (name + OFF_SUFFIX)):
             if path.is_file() and not path.is_symlink():
                 path.unlink()
                 removed = True
@@ -758,39 +778,57 @@ def _on_name(kind: str, name: str) -> str:
     """The file name a plugin or mod has when it is on (`X.jar` for `X.jar.disabled`)."""
     if kind in ("plugin", "mod") and name.endswith(".jar" + OFF_SUFFIX):
         return name[: -len(OFF_SUFFIX)]
+    if kind == "datapack" and name.endswith(OFF_SUFFIX):
+        return name[: -len(OFF_SUFFIX)]
     return name
 
 
-def set_enabled(ctx: Context, kind: str, name: str, on: bool) -> dict:
-    """Turn one plugin or mod off (rename `X.jar` to `X.jar.disabled`) or on again.
+def _is_datapack(path: Path, on_name: str) -> bool:
+    """A folder or a .zip that is not one the server writes itself."""
+    return on_name.lower() not in BUNDLED_DATAPACKS and (
+        path.is_dir() or on_name.lower().endswith(".zip"))
 
-    Nothing is deleted. The name only picks an entry in the kind's own
-    folder, and the same proofs as a removal hold: a plain file name, a
-    regular file and never a link, inside that folder, and never one of
-    the crossplay plugins the add-on installs.
+
+def set_enabled(ctx: Context, kind: str, name: str, on: bool) -> dict:
+    """Turn one plugin, mod or data pack off, or on again; nothing is deleted.
+
+    A plugin or mod is renamed `X.jar` to `X.jar.disabled`; a data pack
+    moves from `datapacks/` to `datapacks-off/` under the same suffix. The
+    name only picks an entry in the kind's own folder, and the same proofs
+    as a removal hold: a plain name, never a link, inside that folder, and
+    never one of the crossplay plugins the add-on installs.
     """
-    if kind not in ("plugin", "mod"):
-        raise AddonError("Only a plugin or a mod can be turned off.")
+    if kind not in ("plugin", "mod", "datapack"):
+        raise AddonError("Only a plugin, a mod or a data pack can be turned off.")
+    on_name = _on_name(kind, name)
     if (not name or name != os.path.basename(name) or "\\" in name or name.startswith(".")
-            or not SAFE_FILE.match(_on_name(kind, name))):
+            or on_name in ("", ".", "..")
+            or (kind != "datapack" and not SAFE_FILE.match(on_name))):
         raise AddonError("That is not a file name in this world.")
-    if _bundled(kind, name):
-        raise AddonError("That plugin is what lets Bedrock, iPad and console players join, "
-                         "so it is not turned off from here.")
-    is_off = name.endswith(".jar" + OFF_SUFFIX)
-    if not is_off and not name.endswith(".jar"):
+    if _bundled(kind, on_name):
+        raise AddonError(_bundled_why(kind, "turned off"))
+    is_off = name.endswith(OFF_SUFFIX)
+    if kind != "datapack" and not is_off and not name.endswith(".jar"):
         raise AddonError("That is not a plugin file.")
     if is_off == (not on):
         raise AddonError("It is already turned off." if is_off else "It is already on.")
-    folder = destination(kind, ctx.server_dir, ctx.level_name, ctx.packs_dir)
+    folder = entry_folder(ctx, kind, name)
     path = folder / name
-    if path.is_symlink() or not path.is_file():
+    if path.is_symlink() or not (path.is_file() or (kind == "datapack" and path.is_dir())):
         raise AddonError("That is not in this world any more.")
+    if kind == "datapack" and not _is_datapack(path, on_name):
+        raise AddonError("That is not a data pack.")
     if path.resolve().parent != folder.resolve():
         raise AddonError("That is not inside this world's folder.")
-    target = folder / (_on_name(kind, name) if on else name + OFF_SUFFIX)
-    if target.exists():
+    if kind == "datapack":
+        dest = destination(kind, ctx.server_dir, ctx.level_name, ctx.packs_dir)
+        target = dest / on_name if on else \
+            off_folder(kind, ctx.server_dir, ctx.level_name, ctx.packs_dir) / (name + OFF_SUFFIX)
+    else:
+        target = folder / (on_name if on else name + OFF_SUFFIX)
+    if target.exists() or target.is_symlink():
         raise AddonError(f"There is already a file called {target.name} beside it.")
+    target.parent.mkdir(parents=True, exist_ok=True)
     os.replace(path, target)
     return {"kind": kind, "file": target.name, "on": on}
 
@@ -838,6 +876,13 @@ def _bundled(kind: str, name: str) -> bool:
     return False
 
 
+def _bundled_why(kind: str, done: str) -> str:
+    if kind == "datapack":
+        return f"That folder is the server's own, not a data pack, so it is not {done} from here."
+    return ("That plugin is what lets Bedrock, iPad and console players join, "
+            f"so it is not {done} from here.")
+
+
 def _removable(ctx: Context, kind: str, name: str) -> bool:
     """Whether remove() would delete this hand-installed entry; offered only then."""
     try:
@@ -847,13 +892,103 @@ def _removable(ctx: Context, kind: str, name: str) -> bool:
     return True
 
 
+# Who made a data pack and what it does, from records, never from its name.
+# A pack's own pack.mcmeta may carry a `bruh` object beside `pack` (the game
+# reads only the sections it knows): {"by", "title", "runs", "stops"}. The
+# add-on's own companion pack carries one; the scripts written through Home
+# Assistant are known from `.bruh-scripts.json` (worldscripts.pack_origins).
+MARKER_FIELDS = ("by", "title", "runs", "stops")
+
+
+def _one_line(value, limit: int = 200) -> str:
+    return re.sub(r"\s+", " ", str(value or "")).strip()[:limit]
+
+
+def _mcmeta_bytes(path: Path) -> bytes | None:
+    try:
+        if path.is_dir():
+            meta = path / "pack.mcmeta"
+            if meta.is_symlink() or not meta.is_file() or meta.stat().st_size > 65536:
+                return None
+            return meta.read_bytes()
+        if path.suffix.lower() in (".zip", OFF_SUFFIX) and path.is_file():
+            import zipfile
+            with zipfile.ZipFile(path) as zf:
+                info = zf.getinfo("pack.mcmeta")
+                if info.file_size > 65536:
+                    return None
+                return zf.read(info)
+    except Exception:  # noqa: BLE001 — unreadable, no such entry, a bad zip: no marker
+        return None
+    return None
+
+
+def pack_marker(path: Path) -> dict:
+    """The `bruh` object in a data pack's pack.mcmeta, each field one line."""
+    raw = _mcmeta_bytes(path)
+    if raw is None:
+        return {}
+    try:
+        data = json.loads(raw.decode("utf-8"))
+    except (ValueError, UnicodeDecodeError):
+        return {}
+    marker = data.get("bruh") if isinstance(data, dict) else None
+    if not isinstance(marker, dict):
+        return {}
+    return {k: _one_line(marker.get(k)) for k in MARKER_FIELDS if _one_line(marker.get(k))}
+
+
+def datapack_origins(ctx: "Context", scripts: dict[str, dict] | None,
+                     shipped: Path | None = None) -> dict[str, dict]:
+    """Per data pack folder in this world, who made it and what stops without it.
+
+    `scripts` is worldscripts.pack_origins: the scripts written through Home
+    Assistant, by folder, from their record. `shipped` is the folder of
+    packs this add-on installs itself: a world's pack whose pack.mcmeta is
+    byte for byte the shipped one is the add-on's, and the add-on puts it
+    back, so it is neither turned off nor removed from the list.
+    """
+    out: dict[str, dict] = {}
+    for folder, row in (scripts or {}).items():
+        names = [str(n) for n in row.get("functions") or []]
+        if not names:
+            continue
+        spoken = [n.replace("_", " ").replace("-", " ") for n in names]
+        listed = spoken[0] if len(spoken) == 1 else (
+            ", ".join(spoken[:-1]) + " and " + spoken[-1])
+        by = [b for b in row.get("by") or [] if b]
+        out[folder] = {
+            "source": "scripts",
+            "by": " and ".join(by) if by else "",
+            "title": "World scripts",
+            "runs": f"runs {listed}",
+            "stops": (f"{listed[0].upper() + listed[1:]} "
+                      f"{'stops' if len(names) == 1 else 'stop'} working: anything in "
+                      "the game that runs "
+                      f"{'it' if len(names) == 1 else 'them'} (a command block, a "
+                      "button) does nothing."),
+        }
+    if shipped and Path(shipped).is_dir():
+        dest = destination("datapack", ctx.server_dir, ctx.level_name, ctx.packs_dir)
+        for src in sorted(p for p in Path(shipped).iterdir() if p.is_dir()):
+            mine = _mcmeta_bytes(src)
+            if mine is not None and _mcmeta_bytes(dest / src.name) == mine:
+                out[src.name] = {
+                    **out.get(src.name, {}), "source": "addon",
+                    "keep_why": "BRUH Minecraft puts this back in every world, so it is "
+                                "not turned off or removed here.",
+                }
+    return out
+
+
 def _title_from_file(name: str) -> str:
     stem = re.sub(r"\.(jar|zip)$", "", name, flags=re.I)
     return re.sub(r"[-_]+", " ", stem).strip() or name
 
 
 def world_contents(ctx: Context, *, running: bool, started_at: float | None,
-                   active_pack: str, changes: list[dict] | None = None) -> dict:
+                   active_pack: str, changes: list[dict] | None = None,
+                   origins: dict[str, dict] | None = None) -> dict:
     """Every plugin, mod, data pack and resource pack this world has.
 
     Read off the folders rather than the browser's record, because a jar
@@ -869,6 +1004,10 @@ def world_contents(ctx: Context, *, running: bool, started_at: float | None,
     players only once the server has restarted onto it. `changes` is the
     panel's own log of what it did since the launch, which is the only way
     a removal — a file that is no longer there — can be listed at all.
+
+    A data pack says who made it when a record does (`origins`, from
+    datapack_origins, and the pack's own pack.mcmeta marker); with no
+    record it is one added outside the panel.
     """
     manifest = read_manifest(ctx.server_dir)
     by_file = {(row.get("kind"), row.get("file")): (pid, row) for pid, row in manifest.items()}
@@ -877,7 +1016,7 @@ def world_contents(ctx: Context, *, running: bool, started_at: float | None,
     items: list[dict] = []
 
     def status_for(kind: str, path: Path) -> str:
-        if kind in ("plugin", "mod") and path.name.endswith(OFF_SUFFIX):
+        if kind in ("plugin", "mod", "datapack") and path.name.endswith(OFF_SUFFIX):
             return "off"
         if kind == "resourcepack":
             if path.name != active_pack:
@@ -904,6 +1043,9 @@ def world_contents(ctx: Context, *, running: bool, started_at: float | None,
         sources.append(("mod", ctx.server_dir / "mods", "*.jar" + OFF_SUFFIX))
     sources.append(("datapack",
                     destination("datapack", ctx.server_dir, ctx.level_name, ctx.packs_dir), "*"))
+    sources.append(("datapack",
+                    off_folder("datapack", ctx.server_dir, ctx.level_name, ctx.packs_dir),
+                    "*" + OFF_SUFFIX))
     sources.append(("resourcepack", ctx.packs_dir, "*.zip"))
 
     for kind, folder, pattern in sources:
@@ -912,8 +1054,8 @@ def world_contents(ctx: Context, *, running: bool, started_at: float | None,
         for path in sorted(folder.glob(pattern), key=lambda p: p.name.lower()):
             if path.name.startswith("."):
                 continue
-            if kind == "datapack" and (path.name.lower() in BUNDLED_DATAPACKS
-                                       or not (path.is_dir() or path.suffix.lower() == ".zip")):
+            if kind == "datapack" and (path.is_symlink()
+                                       or not _is_datapack(path, _on_name(kind, path.name))):
                 continue  # the server's own folders are not add-ons anybody chose
             if kind != "datapack" and not path.is_file():
                 continue
@@ -923,24 +1065,37 @@ def world_contents(ctx: Context, *, running: bool, started_at: float | None,
             declared = ({} if row or kind not in ("plugin", "mod")
                         else plugin_meta(path))
             status = status_for(kind, path)
+            origin = {}
+            if kind == "datapack" and not row:
+                origin = {**pack_marker(path),
+                          **(origins or {}).get(_on_name(kind, path.name), {})}
+                if origin.get("source") == "addon" and not origin.get("by"):
+                    origin["by"] = "BRUH Minecraft"
+            kept = bool(origin.get("keep_why"))
             items.append({
                 "key": f"{kind}:{path.name}",
                 "kind": kind,
                 "kind_label": KIND_SINGULAR[kind].split(" ", 1)[1].capitalize(),
                 "file": path.name,
                 "id": pid,
-                "title": (row.get("title") or declared.get("name")
+                "title": (row.get("title") or origin.get("title") or declared.get("name")
                           or _title_from_file(_on_name(kind, path.name))),
                 "version": row.get("version") or declared.get("version") or "",
                 "icon": row.get("icon") or "",
-                "source": "browser" if row else "manual",
+                "source": "browser" if row else (
+                    origin.get("source") or ("marker" if origin.get("by") else "manual")),
+                "made_by": origin.get("by", ""),
+                "runs": origin.get("runs", ""),
+                "stops": origin.get("stops", ""),
+                "keep_why": origin.get("keep_why", ""),
                 "required_by": row.get("required_by") or "",
                 "needed_by": needed_by(manifest, pid) if pid else [],
                 "status": status,
                 "status_text": STATUS_TEXT[status],
-                "removable": bool(row) or _removable(ctx, kind, path.name),
+                "removable": not kept and (bool(row) or _removable(ctx, kind, path.name)),
                 "updatable": bool(pid) and status != "off",
-                "can_turn_off": kind in ("plugin", "mod") and not _bundled(kind, path.name),
+                "can_turn_off": (kind in ("plugin", "mod", "datapack") and not kept
+                                 and not _bundled(kind, _on_name(kind, path.name))),
                 "reach": REACH[kind],
                 "name_key": _ident(declared.get("name") or row.get("title") or ""),
             })
