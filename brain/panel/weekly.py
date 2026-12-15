@@ -74,15 +74,14 @@ WEEK_S = 7 * 86400
 # panel still send this week's without ever sending two.
 MIN_GAP_S = 6 * 86400
 
-# Person-facing free text, read by everyone in the house as a note in
-# Insights › Notes (#1902). The shared rules (no invented numbers, names, local time,
+# Person-facing free text, read by everyone in the house as a
+# notification. The shared rules (no invented numbers, names, local time,
 # privacy) are prompt_kit's; what is left is this report's own shape. It
 # runs with reading tools, capped in words here because a report that goes
 # looking turns into next week's news.
 SYSTEM = prompt_kit.assemble(
-    "You write one short weekly message about one home, kept as a note in "
-    "brAIn's panel (the phone is only told it is there) and read by "
-    "everyone in the house.",
+    "You write one short weekly message about one home, delivered as a "
+    "notification and read by everyone in the house.",
     inputs=(
         "You are given the week's own numbers, already gathered: the "
         "energy, the problems found and answered, what was learned, and "

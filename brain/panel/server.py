@@ -238,7 +238,6 @@ import importance
 import plain_words
 import notify_learn
 import notify_router
-import notes_store
 import numfmt
 import override_ledger
 import onboarding
@@ -1839,7 +1838,7 @@ async def _send_notification(rows: list[dict], held: bool = False,
                              message: tuple[str, str] | None = None,
                              buttons: list[dict] | None = None, *,
                              kind: str = "", dispatched: bool = False,
-                             delivery: str = "", link: str | None = None) -> bool:
+                             delivery: str = "") -> bool:
     """Deliver one message. A failure is a log line, never an exception.
 
     The finding is already safe on the list before this is called, so a
@@ -1880,7 +1879,7 @@ async def _send_notification(rows: list[dict], held: bool = False,
     delivery = delivery or deliveries.new_id()
     kind = kind or _delivery_kind(rows, held, _sev)
     data = {**({"actions": buttons} if buttons else {}),
-            **notify_router.open_link(service, link or addon_options.panel_path()),
+            **notify_router.open_link(service, addon_options.panel_path()),
             **({"tag": deliveries.tag_for(delivery)}
                if notify_router.can_answer(service) else {})}
     import ha_data
@@ -2672,7 +2671,7 @@ async def _send_weekly(now: float, *, pressed: bool = False) -> str:
         return ""
 
     body = weekly.tidy(result.get("text") or result.get("raw") or "")
-    if not body:
+    if not body or not notify_router.compose_weekly(body)[1].strip():
         WEEKLY_STATE["last_error"] = "the reply was too short to send"
         log.warning("weekly report: %s", WEEKLY_STATE["last_error"])
         return ""
@@ -2680,34 +2679,10 @@ async def _send_weekly(now: float, *, pressed: bool = False) -> str:
     WEEKLY_STATE["last_error"] = ""
     WEEKLY_STATE["last_text"] = body
     schedule_store.set_text(WEEKLY_TEXT_KEY, body)
-    # The report is a note in Insights › Notes, and the phone is only told
-    # that it is there (#1902): a notification is a line on a lock screen,
-    # not somewhere to read a week.
-    note = await asyncio.to_thread(
-        notes_store.add, "Your week", body, kind="weekly", now=now)
-    if note is None:
-        WEEKLY_STATE["last_error"] = "the note could not be kept"
-        return ""
-    await _send_note_push(note, kind="weekly")
+    await _send_notification([{"text": body, "severity": "info"}],
+                             message=notify_router.compose_weekly(body),
+                             kind="weekly")
     return body
-
-
-def _notes_link() -> str | None:
-    """Where a tap on a note's push lands: the Notes pane. Only the
-    shell's own address carries the pane (`?open=notes`); the Supervisor's
-    ingress page does not pass a query on, so there it opens brAIn."""
-    path = addon_options.panel_path()
-    if path and not path.startswith("/hassio/"):
-        return f"{path}?open=notes"
-    return path
-
-
-async def _send_note_push(note: dict, *, kind: str = "note") -> bool:
-    """Tell the phone a note is there, by its title, and nothing more."""
-    return await _send_notification(
-        [{"text": note["title"], "severity": "info"}],
-        message=notify_router.compose_note(note["title"]),
-        kind=kind, link=_notes_link())
 
 
 async def _weekly_loop():
@@ -20167,17 +20142,6 @@ async def h_weekly(request: web.Request) -> web.Response:
     })
 
 
-async def h_notes(request: web.Request) -> web.Response:
-    """brAIn's notes, newest first, and how many are new."""
-    return web.json_response(await asyncio.to_thread(notes_store.listing))
-
-
-async def h_notes_seen(request: web.Request) -> web.Response:
-    """The Notes pane was opened: what is there is no longer new."""
-    await asyncio.to_thread(notes_store.mark_seen)
-    return web.json_response(await asyncio.to_thread(notes_store.listing))
-
-
 async def h_weekly_run(request: web.Request) -> web.Response:
     """Send this week's report now.
 
@@ -20488,6 +20452,17 @@ def _brief_block() -> dict:
     }
 
 
+def _weekly_block() -> dict:
+    on, want_day = _weekly_enabled()
+    return {
+        "enabled": on,
+        "last_sent": int(WEEKLY_STATE["last_sent"]),
+        "text": WEEKLY_STATE["last_text"],
+        "error": WEEKLY_STATE["last_error"],
+        "day": weekly.DAYS[want_day],
+    }
+
+
 async def h_house(request: web.Request) -> web.Response:
     """Every measurement's own answer about how far along it is.
 
@@ -20503,7 +20478,7 @@ async def h_house(request: web.Request) -> web.Response:
     async with aiohttp.ClientSession() as session:
         week = await house.energy_week(session, now)
     payload = await asyncio.to_thread(house.snapshot, now, week,
-                                      _brief_block())
+                                      _brief_block(), _weekly_block())
     return web.json_response(payload)
 
 
@@ -34016,8 +33991,6 @@ def make_app() -> web.Application:
                         h_knowledge_card_refresh)
     app.router.add_get("/api/weekly", h_weekly)
     app.router.add_post("/api/weekly/run", h_weekly_run)
-    app.router.add_get("/api/notes", h_notes)
-    app.router.add_post("/api/notes/seen", h_notes_seen)
     app.router.add_get("/api/deep-review", h_deep_review)
     app.router.add_post("/api/deep-review/run", h_deep_review_run)
     app.router.add_post("/api/camera/permit", h_camera_permit)
