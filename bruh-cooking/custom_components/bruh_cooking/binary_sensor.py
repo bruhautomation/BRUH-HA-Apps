@@ -91,10 +91,9 @@ class BrevilleBinarySensor(BrevilleEntity, BinarySensorEntity):
         if key == "problem" and not self._has_error():
             # Out of contact with no error behind it: why, since when and what
             # to try, on this entity, so a read of it alone says the appliance
-            # cannot be heard (cause: offline). It turns on for that only when
-            # it is a fault (offline_problem: a cook open as contact went, the
-            # cloud or the sign-in) past OFFLINE_PROBLEM_AFTER; an appliance
-            # only unplugged between cooks, or a shorter drop, is off.
+            # cannot be heard (cause: offline). It turns on for that once the
+            # appliance has been out of contact past OFFLINE_PROBLEM_AFTER
+            # (offline_problem); a shorter drop is a blip, and off.
             if offline := self.coordinator.offline_attributes(self.appliance):
                 return {"cause": "offline", **offline}
         return None
@@ -112,8 +111,8 @@ class BrevilleBinarySensor(BrevilleEntity, BinarySensorEntity):
             return self.coordinator.cook_open(appliance)
         if self.entity_description.key == "problem":
             # The error last reported (kept while it is offline, and across a
-            # restart), or out of contact in a way that is a fault past
-            # OFFLINE_PROBLEM_AFTER (offline_problem). Its offline_since,
+            # restart), or out of contact past OFFLINE_PROBLEM_AFTER
+            # (offline_problem): nothing can be started, watched or stopped from here. Its offline_since,
             # offline_reason and offline_to_try say since when, why and what to try.
             return self._has_error() or self.coordinator.offline_problem(appliance)
         return self.entity_description.value_fn(appliance)

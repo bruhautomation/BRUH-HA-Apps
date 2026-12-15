@@ -79,13 +79,9 @@ _T = TypeVar("_T")
 # What survives a restart of Home Assistant: each appliance's last contact, last
 # temperature, last error and last cook, and since when it has been watched
 # without being heard from, so an appliance that is offline after a restart
-# still says them and its Problem sensor reads as it did; and, under ACCOUNT_KEY,
-# since when Breville's cloud has been out of reach.
+# still says them and its Problem sensor reads as it did.
 STORE_VERSION = 1
 STORE_SAVE_DELAY = 5
-# The account's own record in the store, beside the appliances' (keyed by
-# serial; never a serial).
-ACCOUNT_KEY = "_account"
 # How long a start from Home Assistant waits for its cook to be seen. The cloud
 # can accept a start the appliance never begins (an oven left waiting for Start
 # on its panel); a cook seen after this was started somewhere else.
@@ -99,9 +95,9 @@ STARTED_ELSEWHERE = "started on the appliance or in the app"
 NO_COOK_YET = "no cook yet"
 NO_COOK_KNOWN = "unknown"
 NO_COOK_KNOWN_NOTE = "It has not been heard from yet, so no cook could be seen."
-# An appliance out of contact turns its Problem sensor on after this long, when
-# a cook was open as contact went or the cloud or the sign-in is what failed:
-# longer than a Wi-Fi blip, short enough that a cook nobody can watch is noticed.
+# An appliance out of contact turns its Problem sensor on after this long:
+# longer than a Wi-Fi blip, short enough that an appliance nobody can reach
+# (or a cook left running) is noticed.
 OFFLINE_PROBLEM_AFTER = timedelta(minutes=10)
 # The controls (switches, buttons, selects, numbers) in the order they are
 # named, and the ones that set the next cook rather than act on the appliance.
@@ -294,10 +290,6 @@ class BrevilleCoordinator(DataUpdateCoordinator[dict[str, Appliance]]):
         # When this run began watching: an appliance found in this run and never
         # heard from is watched from here (Appliance.watched_since).
         self.watching_since = dt_util.utcnow()
-        # Since when Breville's cloud has been out of reach, as last seen going
-        # down (kept across restarts); None when it was up, and then a cloud not
-        # connected yet counts from watching_since.
-        self.cloud_down_since: datetime | None = None
         # The appliances whose Problem sensor is on for being out of contact.
         self._offline_problems: frozenset[str] = frozenset()
         # Each appliance's controls by key, as Home Assistant added them (add_control).
@@ -307,9 +299,6 @@ class BrevilleCoordinator(DataUpdateCoordinator[dict[str, Appliance]]):
         """Read what an earlier run kept: the last contact and last cook per appliance."""
         data = await self._store.async_load()
         self._remembered = data if isinstance(data, dict) else {}
-        account = self._remembered.get(ACCOUNT_KEY)
-        if isinstance(account, dict) and isinstance(account.get("cloud_down_since"), str):
-            self.cloud_down_since = dt_util.parse_datetime(account["cloud_down_since"])
 
     async def async_save_remembered(self) -> None:
         """Write what is kept now, rather than after the save delay (the entry is unloading)."""
@@ -328,10 +317,6 @@ class BrevilleCoordinator(DataUpdateCoordinator[dict[str, Appliance]]):
         }
         self._store.async_delay_save(lambda: dict(self._remembered), STORE_SAVE_DELAY)
 
-    @callback
-    def _remember_account(self) -> None:
-        self._remembered[ACCOUNT_KEY] = {"cloud_down_since": _iso(self.cloud_down_since)}
-        self._store.async_delay_save(lambda: dict(self._remembered), STORE_SAVE_DELAY)
 
     @callback
     def _restore(self, appliance: Appliance) -> None:
@@ -494,24 +479,16 @@ class BrevilleCoordinator(DataUpdateCoordinator[dict[str, Appliance]]):
         return appliance.last_contact or appliance.watched_since or self.watching_since
 
     def offline_problem(self, appliance: Appliance) -> bool:
-        """Out of contact in a way that is a fault, OFFLINE_PROBLEM_AFTER or longer.
+        """Out of contact OFFLINE_PROBLEM_AFTER or longer: the Problem sensor says so.
 
-        A fault is a cook that was open as contact went (nobody can watch or
-        stop it from here), Breville turning the sign-in down, or the cloud out
-        of reach (counted from when it went, not from the appliance's last
-        contact, so a restart, which starts without a connection, is not one).
-        An appliance that is only unplugged between cooks, with the cloud and
-        the sign-in fine, is not: Status says offline, why and since when. A
-        shorter drop is a blip.
+        Past that grace an appliance nobody can reach cannot be started,
+        watched or stopped from Home Assistant, whether or not a cook was open
+        (the offline text says when one was). A shorter drop is a blip: Status
+        says offline, why and since when. Counted from out_of_contact_since,
+        which a restart keeps, so a restart does not start the grace again.
         """
         since = self.out_of_contact_since(appliance)
-        if since is None:
-            return False
-        if not (self.cook_open(appliance) or self.auth_failed):
-            if self.connected:
-                return False
-            since = max(since, self.cloud_down_since or self.watching_since)
-        return dt_util.utcnow() - since >= OFFLINE_PROBLEM_AFTER
+        return since is not None and dt_util.utcnow() - since >= OFFLINE_PROBLEM_AFTER
 
     def _offline_flags(self) -> frozenset[str]:
         return frozenset(
@@ -772,27 +749,15 @@ class BrevilleCoordinator(DataUpdateCoordinator[dict[str, Appliance]]):
 
     @callback
     def _set_connected(self, connected: bool) -> None:
-        if not (connected or self.connected or self.cloud_down_since or self.hass.is_stopping):
-            # A first connection that failed, with nothing kept from before: the
-            # cloud has been out of reach since this run began.
-            self.cloud_down_since = self.watching_since
-            self._remember_account()
         if self.connected != connected:
             self.connected = connected
             _LOGGER.info(
                 "Connection to Breville's cloud is %s", "up" if connected else "down"
             )
             if connected:
-                self.cloud_down_since = None
-                self._remember_account()
                 self._set_auth_failed(False)
             else:
                 now = dt_util.utcnow()
-                if not self.hass.is_stopping:
-                    # Home Assistant stopping closes the connection; that is not
-                    # the cloud going down, and the next run starts from its own.
-                    self.cloud_down_since = now
-                    self._remember_account()
                 for appliance in self.appliances.values():
                     if appliance.status.online:
                         # In contact until now: that is when it was last heard from.
