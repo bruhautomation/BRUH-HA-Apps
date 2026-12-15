@@ -2,6 +2,21 @@
 
 All notable changes to **brAIn**, newest first. This project adheres to [Semantic Versioning](https://semver.org).
 
+## 5.5.126
+
+### Changed
+
+- brAIn asks the dashboard's own cards to be rechecked against three sharper rules: a header's list of what is on never prints over the card's title and shortens to a count such as "9 screens on" (#1992); a Lock button never cuts a door's name (#1994); a media card lists each screen once and never shows an idle cast player as on (#1995).
+- When a dashboard card asks brAIn about a door, brAIn is told when that door's two sensors disagree, so its summary no longer calls a closed door open; summaries on the dashboard's own cards are held to the same rule (#1997).
+
+### Fixed
+
+- Ask on a phone now opens with its welcome and starter questions above the message box, instead of a blank list (#1989).
+- Timeline shows each blind as one row ending in its current state, says people's and the alarm's states in words ("left", "armed, at home"), no longer mentions the logbook, and starts the away sentence with a capital (#1991).
+- A fridge or freezer card no longer shows an amber "usually about" warning for a small change or for running colder than usual; it warns only when the reading is noticeably warmer than normal (#1993).
+- Morph's "everything off" media button counts each TV once, even when it also has a cast player and a remote (#1995).
+- The closed panic card now says in amber when a siren has lost mains power ("Both sirens unplugged") instead of "Sirens off" (#1996).
+
 ## 5.5.125
 
 ### Changed

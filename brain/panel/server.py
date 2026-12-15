@@ -4417,6 +4417,21 @@ def publish_morph_cases() -> bool:
     return ok
 
 
+def _morph_normal_judge(entity_id: str, entry: dict) -> dict:
+    """How brAIn's own checks read one measured sensor, for Morph's
+    "usually about" line (#1993): the smallest move worth a row in its unit
+    (`checks.baseline.min_move`), and "up" for food storage
+    (`budget_lane.kind_of`), where only warmer is a problem."""
+    from checks.baseline import min_move  # noqa: PLC0415
+
+    unit = str((entry or {}).get("unit") or "")
+    out: dict = {"move": min_move(unit)}
+    klass = str((_NAMES.get(entity_id) or {}).get("class") or "")
+    if budget_lane.kind_of(entity_id, klass, entry) == budget_lane.COLD:
+        out["harm"] = "up"
+    return out
+
+
 async def publish_morph_feed() -> bool:
     """Write `feed.json` (contract A). One /states read, for who lives here;
     everything else is a store brAIn already keeps. Never raises."""
@@ -4449,7 +4464,7 @@ async def publish_morph_feed() -> bool:
             usual_open=closures.usual_open,
             rhythm_profile=stores["rhythm"],
             routines=routines_rows, states=states,
-            door_pairs=dict(_DOOR_PAIRS))
+            door_pairs=dict(_DOOR_PAIRS), normal_judge=_morph_normal_judge)
 
     try:
         feed = await asyncio.to_thread(build)

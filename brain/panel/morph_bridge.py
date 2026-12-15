@@ -140,13 +140,20 @@ def _bucket_row(entry: dict, bucket: int):
         return None
 
 
-def normal_rows(store: dict, bucket: dict) -> dict:
+def normal_rows(store: dict, bucket: dict, judge=None) -> dict:
     """Per sensor, `[median, spread, samples]` for this hour and the next.
 
     Only a sensor with a real bucket for THIS hour is listed — never the
     whole-history fallback and never a guessed number, because Morph turns
     the spread into a deviation and a band nobody measured is a deviation
     nobody can trust. `next` is null where that hour has none.
+
+    ``judge(entity_id, entry)`` (the panel's) says how brAIn's own checks
+    read the sensor: ``move``, the smallest difference a person would
+    notice in its unit, and ``harm``, "up" when only a higher reading is a
+    problem (a fridge or a freezer). Morph draws no "usually about" line a
+    check would not file (#1993): a freezer half a degree colder than usual
+    is neither.
     """
     out: dict = {}
     entities = (store or {}).get("entities") or {}
@@ -160,6 +167,15 @@ def normal_rows(store: dict, bucket: dict) -> dict:
         row = {"now": now_row, "next": _bucket_row(entry, bucket["next"])}
         if entry.get("unit"):
             row["unit"] = str(entry["unit"])[:16]
+        if judge is not None:
+            try:
+                said = judge(eid, entry) or {}
+            except Exception:  # noqa: BLE001 — unjudged, Morph's own bar
+                said = {}
+            if isinstance(said.get("move"), (int, float)):
+                row["move"] = float(said["move"])
+            if said.get("harm") in ("up", "down"):
+                row["harm"] = said["harm"]
         out[eid] = row
         if len(out) >= MAX_NORMAL:
             break
@@ -252,7 +268,7 @@ def people_rows(states) -> dict:
 def build_feed(*, now: float, tz, tz_name: str, baselines_store=None,
                closures_store=None, usual_open=None, rhythm_profile=None,
                routines=None, states=None, appliances=None,
-               door_pairs=None) -> dict:
+               door_pairs=None, normal_judge=None) -> dict:
     """The feed, out of whatever the panel could read.
 
     A store that could not be read is handed in as None and its key is
@@ -265,7 +281,8 @@ def build_feed(*, now: float, tz, tz_name: str, baselines_store=None,
     if rhythm_profile is not None:
         feed["rhythm"] = rhythm_rows(rhythm_profile)
     if baselines_store is not None:
-        feed["normal"] = normal_rows(baselines_store, feed["bucket"])
+        feed["normal"] = normal_rows(baselines_store, feed["bucket"],
+                                     normal_judge)
     if closures_store is not None and usual_open is not None:
         feed["doors"] = door_rows(closures_store, feed["bucket"], usual_open)
     if routines is not None:
