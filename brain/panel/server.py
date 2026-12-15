@@ -26954,8 +26954,7 @@ async def _move_finding_to_todo(finding: dict, note: str = "",
             # device that already has a chore joins that chore (#1824).
             valid_until=findings_store.clean_valid_until(
                 finding.get("valid_until")),
-            device=str((_NAMES.get(finding.get("entity_id") or "") or {})
-                       .get("device") or ""),
+            device=findings_store.todo_device(finding, _NAMES),
             worse=_todo_worse(finding))
 
     item = await asyncio.to_thread(place)
