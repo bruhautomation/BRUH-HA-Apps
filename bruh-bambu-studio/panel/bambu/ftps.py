@@ -14,14 +14,20 @@ Two details are the difference between this working and hanging:
 * An upload must not `unwrap()` the data socket at the end. ftplib's own
   `storbinary` does, and the printer never answers the close_notify, so a
   finished upload hangs until the timeout.
-* Nor may it simply close it. Over TLS 1.3 (an X1 Carbon negotiates it) the
-  server sends session tickets on the data channel after the handshake, and
-  nothing reads them; a socket closed with unread bytes waiting is reset,
-  not closed, and the reset throws away whatever of the file was still in
-  the send buffer. The printer then answers 426 "Failure reading network
-  stream", even for a 10 mm cube. `_finish_upload` half-closes instead
-  (the FIN follows the last byte of the file), reads and discards whatever
-  the server sends until it closes its side, and only then closes.
+* Nor may it simply close it, in either of two ways (#949):
+
+  - An X1 Carbon's server counts a data channel that ends without a TLS
+    close_notify as a broken stream and answers 426 "Failure reading
+    network stream", even for a 10 mm cube; a plain FIN is, to TLS, what
+    an attacker cutting the file short looks like. So the close_notify IS
+    sent, by an `unwrap()` that waits only `CLOSE_NOTIFY_WAIT` for the
+    answer other printers never give.
+  - Over TLS 1.3 the server sends session tickets on the data channel
+    after the handshake; a socket closed with unread bytes waiting is
+    reset, not closed, and the reset throws away whatever was still in
+    the send buffer. So after the close_notify the socket is half-closed,
+    what the server sends is read and discarded until it closes its side,
+    and only then is it closed.
 
 The printer's certificate is self-signed per device, so it is not verified
 — the access code is what authenticates the session, the same arrangement
@@ -47,6 +53,10 @@ ANSWER_WAIT = 5
 # its side of the data channel. It is also how long a slow card has to
 # take in the tail of the file before the socket is closed anyway.
 FINISH_WAIT = 20
+# How long the printer's answer to the upload's close_notify is waited for.
+# An X1 answers at once; a P1 or A1 never does, and the upload is whole
+# either way, so this is short.
+CLOSE_NOTIFY_WAIT = 3
 CHUNK = 64 * 1024
 
 # A name on the printer's storage. Plain, flat and short: the printer's
@@ -124,14 +134,23 @@ def listing_time(date: str | None, now: float | None = None) -> float | None:
 
 
 def _finish_upload(conn, wait: float = FINISH_WAIT) -> None:
-    """End an upload's data channel without a reset (see the module's notes).
+    """End an upload's data channel the way TLS says a stream ends, without
+    hanging and without a reset (see the module's notes).
 
-    No unwrap(): the printer never answers a close_notify. A half-close
-    sends the FIN after the file's last byte, and the bytes the server sent
-    (TLS 1.3 session tickets) are read off so the close is not a reset.
-    After SSLSocket.shutdown the socket is plain TCP: what is read here is
-    TLS records, and they are thrown away.
+    unwrap() sends the close_notify first and then waits for the server's;
+    the wait is what hung on printers that never answer, so it is bounded
+    and its timeout is not a failure. Then a half-close sends the FIN, and
+    whatever the server sent and nobody read (TLS 1.3 session tickets, its
+    own close_notify) is read off so the close is not a reset. After
+    SSLSocket.shutdown the socket is plain TCP: what is read here is TLS
+    records, and they are thrown away.
     """
+    if isinstance(conn, ssl.SSLSocket):
+        try:
+            conn.settimeout(min(CLOSE_NOTIFY_WAIT, wait))
+            conn.unwrap()
+        except (OSError, ValueError):
+            pass  # no answer in time, or the far end already gone: it was sent
     try:
         conn.shutdown(socket.SHUT_WR)
     except OSError:

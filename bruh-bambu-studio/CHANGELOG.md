@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.5.13
+
+### Fixed
+
+- Sending a print to an X1 Carbon should no longer fail at 100% with "426 Failure reading network stream"; the fix in 0.5.11 did not hold on a real printer. The panel ended the upload's connection without the closing message an encrypted connection is meant to end with, and the X1 Carbon treats that as a file cut short. The panel now sends that message, waits a few seconds for the printer's answer without depending on it, and then closes the connection (#949).
+
 ## 0.5.12
 
 ### Changed
