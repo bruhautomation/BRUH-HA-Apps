@@ -80,7 +80,7 @@ export function RainTracker({
           {summary.daysSinceRain === null
             ? 'no rain logged'
             : summary.daysSinceRain === 0
-              ? 'rain today'
+              ? `${daily[daily.length - 1].inches.toFixed(2)} in today`
               : `${summary.daysSinceRain}d since rain`}
         </div>
       </div>

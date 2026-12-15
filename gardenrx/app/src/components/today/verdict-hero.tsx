@@ -14,7 +14,14 @@ import { FREEZE_ACTION } from '@/lib/weather';
 import type { SprayRating } from '@/lib/weather';
 import { RatingPill } from '@/components/status';
 
-type State = 'spray-now' | 'hold-weather' | 'freeze' | 'bloom-only' | 'upcoming' | 'clear';
+type State =
+  | 'spray-now'
+  | 'hold-weather'
+  | 'freeze'
+  | 'resting'
+  | 'bloom-only'
+  | 'upcoming'
+  | 'clear';
 
 type Props = {
   rating: SprayRating | null;
@@ -36,6 +43,10 @@ type Props = {
   phiCount: number;
   /** A freezing night within 24 hours (`freezeNights`), or null. */
   freeze?: { word: string; low: number } | null;
+  /** Every crop is dormant or finished for the year. */
+  resting?: boolean;
+  /** A resting crop's dated job whose weeks have begun (`offSeasonLines`). */
+  restingJob?: { names: string; does: string } | null;
 };
 
 function names(arr: string[]): string {
@@ -55,6 +66,7 @@ const PALETTE: Record<State, { color: string; eyebrow: string; pulse: boolean }>
   'spray-now': { color: 'var(--terra)', eyebrow: 'Spray today', pulse: true },
   'hold-weather': { color: 'var(--warn)', eyebrow: 'Hold off', pulse: false },
   freeze: { color: 'var(--warn)', eyebrow: 'Frost warning', pulse: false },
+  resting: { color: 'var(--ink-3)', eyebrow: 'Off season', pulse: false },
   'bloom-only': { color: 'var(--bloom)', eyebrow: 'Bloom in progress', pulse: false },
   upcoming: { color: 'var(--leaf)', eyebrow: 'On track', pulse: false },
   clear: { color: 'var(--leaf)', eyebrow: 'All clear', pulse: false },
@@ -76,6 +88,8 @@ export function VerdictHero(props: Props) {
     upcoming,
     phiCount,
     freeze = null,
+    resting = false,
+    restingJob = null,
   } = props;
   const planHref = dueCropIds.length ? `/tank?crops=${dueCropIds.join(',')}` : '/tank';
   const sprayOk = (rating === 'EXCELLENT' || rating === 'GOOD') && !dark;
@@ -87,6 +101,9 @@ export function VerdictHero(props: Props) {
   // A freeze tonight outranks every calm state: "All crops protected" over
   // a list that says to cover tender plants would contradict it.
   else if (freeze) state = 'freeze';
+  // Nothing growing: "protected" would claim a cover months-old sprays no
+  // longer give, and a coverage countdown is no job for a resting crop.
+  else if (resting) state = 'resting';
   else if (bloomCrops.length > 0) state = 'bloom-only';
   else if (upcoming && upcoming.daysLeft <= 7) state = 'upcoming';
   else state = 'clear';
@@ -151,6 +168,20 @@ export function VerdictHero(props: Props) {
       <>
         A low of <strong>{Math.round(freeze.low)}°</strong> is forecast. {FREEZE_ACTION}
       </>
+    );
+  } else if (state === 'resting') {
+    head = 'The garden is resting';
+    sub = restingJob ? (
+      <>
+        Every crop is dormant or finished for the year. Optional now for {restingJob.names}:{' '}
+        <strong>
+          {restingJob.does[0].toLowerCase()}
+          {restingJob.does.slice(1)}
+        </strong>
+        .
+      </>
+    ) : (
+      <>Every crop is dormant or finished for the year. Nothing needs spraying until spring.</>
     );
   } else if (state === 'bloom-only') {
     head = `${names(bloomCrops)} in bloom`;

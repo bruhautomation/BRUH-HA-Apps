@@ -40,6 +40,29 @@ export interface StageInfo {
   label: string;
   description: string;
   emoji: string;
+  /**
+   * A job of this (resting) stage that belongs to a date rather than to the
+   * whole stage: it is done in the `weeksBeforeWake` weeks before the next
+   * stage begins (0: as it begins). Kept out of `description`, which reads
+   * true on any day of the stage; Today dates it against the group's own
+   * spring (`offSeasonLines`) and the stage guide says it relative to the
+   * next stage (`stageGuideText`). A December that read "start basil indoors"
+   * or "ideal window for dormant oil" was the job without its date.
+   */
+  job?: { does: string; weeksBeforeWake: number };
+}
+
+/** A stage's guide text: its description, then its dated job said against
+ *  the stage that follows it in the group's list. */
+export function stageGuideText(stages: StageInfo[], info: StageInfo): string {
+  if (!info.job) return info.description;
+  const i = stages.indexOf(info);
+  const next = stages[(i + 1) % stages.length];
+  const when =
+    info.job.weeksBeforeWake > 0
+      ? `in the ${info.job.weeksBeforeWake} weeks before ${next.label}`
+      : `as ${next.label} begins`;
+  return `${info.description} ${info.job.does} ${when}.`;
 }
 
 // ── Pome Fruit (Apples, Pears, Quince) ──
@@ -49,8 +72,8 @@ export const POME_FRUIT_STAGES: StageInfo[] = [
     stage: 'dormant',
     label: 'Dormant',
     emoji: '🌑',
-    description:
-      'Buds tightly closed, no visible swelling. Tree is leafless. Ideal window for dormant oil and copper sprays.',
+    description: 'Buds tightly closed, no visible swelling. Tree is leafless.',
+    job: { does: 'Spray dormant oil and copper', weeksBeforeWake: 4 },
   },
   {
     stage: 'bud_break',
@@ -129,8 +152,11 @@ export const STONE_FRUIT_STAGES: StageInfo[] = [
     stage: 'dormant',
     label: 'Dormant',
     emoji: '🌑',
-    description:
-      'Leaf and flower buds dormant, tree bare. Apply dormant sprays for scale, peach leaf curl, and bacterial diseases.',
+    description: 'Leaf and flower buds dormant, tree bare.',
+    job: {
+      does: 'Apply dormant sprays for scale, peach leaf curl and bacterial diseases',
+      weeksBeforeWake: 6,
+    },
   },
   {
     stage: 'bud_break',
@@ -201,8 +227,8 @@ export const SMALL_FRUIT_STAGES: StageInfo[] = [
     stage: 'dormant',
     label: 'Dormant',
     emoji: '🌑',
-    description:
-      'Plants dormant, no active growth. Prune canes/bushes. Apply dormant sprays if needed.',
+    description: 'Plants dormant, no active growth. Prune canes and bushes.',
+    job: { does: 'Apply dormant sprays if needed', weeksBeforeWake: 3 },
   },
   {
     stage: 'bud_break',
@@ -387,8 +413,11 @@ export const ORNAMENTAL_STAGES: StageInfo[] = [
     stage: 'dormant',
     label: 'Dormant',
     emoji: '🌑',
-    description:
-      'Plants dormant, no active growth. Ideal for dormant oil sprays on roses. Prune hybrid teas and floribundas.',
+    description: 'Plants dormant, no active growth.',
+    job: {
+      does: 'Prune hybrid teas and floribundas and spray dormant oil on roses',
+      weeksBeforeWake: 3,
+    },
   },
   {
     stage: 'bud_break',
@@ -433,8 +462,8 @@ export const TURF_STAGES: StageInfo[] = [
     stage: 'dormant',
     label: 'Dormant / Winter',
     emoji: '🌑',
-    description:
-      'Grass dormant and brown (warm-season) or slow-growing (cool-season). Apply pre-emergents before soil hits 55°F.',
+    description: 'Grass dormant and brown (warm-season) or slow-growing (cool-season).',
+    job: { does: 'Apply pre-emergents before the soil reaches 55°F', weeksBeforeWake: 4 },
   },
   {
     stage: 'bud_break',
@@ -472,8 +501,11 @@ export const ORCHARD_FLOOR_STAGES: StageInfo[] = [
     stage: 'dormant',
     label: 'Dormant Season',
     emoji: '🌑',
-    description:
-      'Trees dormant. Apply pre-emergent herbicides to clean ground. Chateau, Prowl H2O, Surflan before weed germination.',
+    description: 'Trees dormant.',
+    job: {
+      does: 'Apply pre-emergent herbicides (Chateau, Prowl H2O, Surflan) to clean ground before weeds germinate',
+      weeksBeforeWake: 4,
+    },
   },
   {
     stage: 'bud_break',
@@ -513,8 +545,8 @@ export const STAGES_BY_GROUP: Record<string, StageInfo[]> = {
       stage: 'dormant',
       label: 'Pre-plant',
       emoji: '🌑',
-      description:
-        'Seeds started indoors or awaiting transplant. Plan disease management strategy.',
+      description: 'Nothing in the ground yet. Plan disease management strategy.',
+      job: { does: 'Start seeds indoors', weeksBeforeWake: 7 },
     },
     {
       stage: 'bud_break',
@@ -584,7 +616,8 @@ export const STAGES_BY_GROUP: Record<string, StageInfo[]> = {
       stage: 'dormant',
       label: 'Pre-plant',
       emoji: '🌑',
-      description: 'Prepare beds. Direct seed or start transplants.',
+      description: 'Prepare beds.',
+      job: { does: 'Direct seed or start transplants', weeksBeforeWake: 4 },
     },
     {
       stage: 'bud_break',
@@ -707,7 +740,8 @@ export const STAGES_BY_GROUP: Record<string, StageInfo[]> = {
       stage: 'dormant',
       label: 'Dormant / Indoor',
       emoji: '🌑',
-      description: 'Perennial herbs dormant. Start basil and tender herbs indoors.',
+      description: 'Perennial herbs dormant.',
+      job: { does: 'Start basil and tender herbs indoors', weeksBeforeWake: 0 },
     },
     {
       stage: 'bud_break',
