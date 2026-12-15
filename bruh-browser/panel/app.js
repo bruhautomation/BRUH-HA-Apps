@@ -230,7 +230,9 @@ function questionBox(task) {
       el("div", { class: "answer-row" }, area, el("button", { type: "button", onclick: send }, "Send")));
   }
   const row = [];
-  if (inBrowser || kind === "other") row.push(el("button", { type: "button", class: inBrowser ? "" : "ghost",
+  if (kind === "captcha" && task.human_check) row.push(el("button", { type: "button",
+    onclick: () => errandAction("human-yes", id, {}, "Clicked it. Carrying on.") }, "Yes, I'm here: click it"));
+  if (inBrowser || kind === "other") row.push(el("button", { type: "button", class: inBrowser && !task.human_check ? "" : "ghost",
     onclick: () => errandAction("answer", id, { carry_on: true }, "Carrying on.") }, "I've done it, carry on"));
   if (inBrowser) row.push(el("button", { type: "button", class: "ghost",
     onclick: showScreen }, "Go to the live browser"));

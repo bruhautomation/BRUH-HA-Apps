@@ -2,6 +2,12 @@
 
 All notable changes to **brAIn**, newest first. This project adheres to [Semantic Versioning](https://semver.org).
 
+## 5.5.121
+
+### Added
+
+- **"Yes, I'm here" on BRUH Browser's human checks.** When an errand driven like a person stops at a plain "I'm not a robot" checkbox, the notification on your phone has a **Yes, I'm here: click it** button (iPhone asks for Face ID or your passcode first). brAIn passes your tap to BRUH Browser (0.4.3 or later), which ticks the box and lets the errand carry on, then the notification says how it went. Only the tap answers: the one-time code in the button is never shown to brAIn's chat or tools.
+
 ## 5.5.120
 
 ### Added

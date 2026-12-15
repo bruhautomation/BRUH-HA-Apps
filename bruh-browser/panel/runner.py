@@ -127,6 +127,15 @@ SCHEMA = {
                 "options": {"type": "array", "items": {"type": "string"},
                             "maxItems": 4},
                 "money": {"type": "boolean"},
+                # Direct control, kind captcha: where the plain "I'm not a
+                # robot" / "Verify you are human" checkbox is, so a person
+                # can answer it with one tap (`tasks.Errands.human_yes`).
+                "checkbox": {
+                    "type": "object", "required": ["coordinate", "target"],
+                    "properties": {
+                        "coordinate": {"type": "array", "items": {"type": "number"},
+                                       "minItems": 2, "maxItems": 2},
+                        "target": {"type": "string"}}},
             },
         },
         "cart": {
@@ -527,8 +536,26 @@ def clean_question(raw, fallback: str = "") -> dict:
             options = []
     else:
         options = []
-    return {"text": text or "It needs a person to look at the live browser.",
-            "kind": kind, "options": options, "money": bool(raw.get("money"))}
+    out = {"text": text or "It needs a person to look at the live browser.",
+           "kind": kind, "options": options, "money": bool(raw.get("money"))}
+    box = checkbox(raw.get("checkbox")) if kind == "captcha" else None
+    if box:
+        out["checkbox"] = box
+    return out
+
+
+def checkbox(raw) -> dict | None:
+    """Where a human-check checkbox is, as the errand saw it: [x, y] in its
+    latest picture and what it is, or None."""
+    if not isinstance(raw, dict):
+        return None
+    point = raw.get("coordinate")
+    target = " ".join(str(raw.get("target") or "").split())[:120]
+    if (not isinstance(point, (list, tuple)) or len(point) != 2 or len(target) < 3
+            or not all(isinstance(v, (int, float)) and not isinstance(v, bool)
+                       and 0 <= v <= 10000 for v in point)):
+        return None
+    return {"coordinate": [round(point[0]), round(point[1])], "target": target}
 
 
 def _browsers_in(text: str) -> list[dict] | None:

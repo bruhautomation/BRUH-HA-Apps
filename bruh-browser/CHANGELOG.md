@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.4.3
+
+### Added
+
+- **Answer an "are you human" check with one tap.** When an errand driven like a person stops at the plain "I'm not a robot" / "Verify you are human" checkbox, you are asked, never the errand: press **Yes, I'm here: click it** on your phone's notification (with brAIn 5.5.121 or later) or on this page, and the box is ticked with the same human mouse movement and the errand carries on. One tap is one click, the phone's button works once and for five minutes, and nothing is clicked if the page has changed since it asked. A picture puzzle is still yours to do in the live browser.
+
 ## 0.4.2
 
 ### Added
