@@ -77,8 +77,9 @@ _LOGGER = logging.getLogger(__name__)
 _T = TypeVar("_T")
 
 # What survives a restart of Home Assistant: each appliance's last contact, last
-# temperature and last cook, so an appliance that is offline after a restart
-# still says them.
+# temperature, last error and last cook, and since when it has been watched
+# without being heard from, so an appliance that is offline after a restart
+# still says them and its Problem sensor reads as it did.
 STORE_VERSION = 1
 STORE_SAVE_DELAY = 5
 # How long a start from Home Assistant waits for its cook to be seen. The cloud
@@ -170,6 +171,14 @@ class Appliance:
     # none, as an idle oven does): what the Temperature sensor keeps, marked as
     # old, while the appliance is offline.
     last_temp_c: float | None = None
+    # The error it last reported while in contact ("none" with none; None when
+    # it has never been heard from): what the Error sensor and Problem keep
+    # while it is offline, since an offline report carries no error.
+    last_error: str | None = None
+    # With no contact on record: since when BRUH Cooking has been watching for
+    # it, kept across restarts so that how long it has been out of contact does
+    # not start again at each one.
+    watched_since: datetime | None = None
     # The latest cook seen: when it started and ended, what it was set to and
     # where those settings came from, and when it was due to finish, once known.
     last_cook: dict[str, Any] | None = None
@@ -179,6 +188,10 @@ class Appliance:
     # The preset the panel last filled the cook settings from, and the settings
     # it made: the next cook is that preset's only while they are unchanged.
     settings_preset: tuple[str, CookSettings] | None = None
+
+
+def _iso(moment: datetime | None) -> str | None:
+    return moment.isoformat(timespec="seconds") if moment else None
 
 
 def _ago(seconds: float) -> str:
@@ -274,8 +287,8 @@ class BrevilleCoordinator(DataUpdateCoordinator[dict[str, Appliance]]):
             hass, STORE_VERSION, f"{DOMAIN}.{entry.entry_id}.appliances"
         )
         self._remembered: dict[str, Any] = {}
-        # When this run began watching: how long an appliance never heard from
-        # has been out of contact is counted from here.
+        # When this run began watching: an appliance found in this run and never
+        # heard from is watched from here (Appliance.watched_since).
         self.watching_since = dt_util.utcnow()
         # The appliances whose Problem sensor is on for being out of contact.
         self._offline_problems: frozenset[str] = frozenset()
@@ -295,14 +308,15 @@ class BrevilleCoordinator(DataUpdateCoordinator[dict[str, Appliance]]):
     @callback
     def _remember(self, appliance: Appliance) -> None:
         self._remembered[appliance.serial] = {
-            "last_contact": appliance.last_contact.isoformat(timespec="seconds")
-            if appliance.last_contact
-            else None,
+            "last_contact": _iso(appliance.last_contact),
             "last_cook": appliance.last_cook,
             "cook_id": appliance.last_cook_id,
             "temperature_c": appliance.last_temp_c,
+            "error": appliance.last_error,
+            "watched_since": _iso(appliance.watched_since),
         }
         self._store.async_delay_save(lambda: dict(self._remembered), STORE_SAVE_DELAY)
+
 
     @callback
     def _restore(self, appliance: Appliance) -> None:
@@ -317,6 +331,10 @@ class BrevilleCoordinator(DataUpdateCoordinator[dict[str, Appliance]]):
             appliance.last_cook_id = saved["cook_id"]
         if isinstance(saved.get("temperature_c"), (int, float)):
             appliance.last_temp_c = float(saved["temperature_c"])
+        if isinstance(saved.get("error"), str):
+            appliance.last_error = saved["error"]
+        if isinstance(saved.get("watched_since"), str):
+            appliance.watched_since = dt_util.parse_datetime(saved["watched_since"])
 
     def settings_source(self, appliance: Appliance) -> str:
         """Where the next cook's settings come from, in words."""
@@ -325,6 +343,11 @@ class BrevilleCoordinator(DataUpdateCoordinator[dict[str, Appliance]]):
             if made == appliance.settings:
                 return f"the {name} preset"
         return "the cook settings in Home Assistant"
+
+    def nothing_known(self, appliance: Appliance) -> bool:
+        """Never heard from, in this run or one before it, and no cook kept: its
+        Error and Cooking have nothing to say, so they read unknown."""
+        return not appliance.last_cook and appliance.last_contact is None
 
     def cook_summary(self, appliance: Appliance) -> dict[str, Any] | str:
         """The last cook as a person reads it, in the house's unit; with none, whether that is known."""
@@ -349,7 +372,7 @@ class BrevilleCoordinator(DataUpdateCoordinator[dict[str, Appliance]]):
 
     def cook_note(self, appliance: Appliance) -> str | None:
         """Why the last cook is not known, in a sentence; None when cook_summary says it all."""
-        if not appliance.last_cook and appliance.last_contact is None:
+        if self.nothing_known(appliance):
             return NO_COOK_KNOWN_NOTE
         return None
 
@@ -438,15 +461,22 @@ class BrevilleCoordinator(DataUpdateCoordinator[dict[str, Appliance]]):
         cook = appliance.last_cook
         return cook is not None and not cook.get("ended_at")
 
+    def error(self, appliance: Appliance) -> str | None:
+        """The error the appliance reports ("none" with none): live in contact;
+        out of contact the last one it reported, None when it never has."""
+        if self.in_contact(appliance):
+            return appliance.status.error
+        return appliance.last_error
+
     def out_of_contact_since(self, appliance: Appliance) -> datetime | None:
         """Since when nothing has been heard from it; None while it is in contact.
 
-        Its last contact, which a restart keeps; with none, when this run
-        began watching it.
+        Its last contact; with none, since when BRUH Cooking has been watching
+        for it. A restart keeps both.
         """
         if self.in_contact(appliance):
             return None
-        return appliance.last_contact or self.watching_since
+        return appliance.last_contact or appliance.watched_since or self.watching_since
 
     def offline_problem(self, appliance: Appliance) -> bool:
         """Out of contact OFFLINE_PROBLEM_AFTER or longer: the Problem sensor says so.
@@ -454,7 +484,8 @@ class BrevilleCoordinator(DataUpdateCoordinator[dict[str, Appliance]]):
         Past that grace an appliance nobody can reach cannot be started,
         watched or stopped from Home Assistant, whether or not a cook was open
         (the offline text says when one was). A shorter drop is a blip: Status
-        says offline, why and since when.
+        says offline, why and since when. Counted from out_of_contact_since,
+        which a restart keeps, so a restart does not start the grace again.
         """
         since = self.out_of_contact_since(appliance)
         return since is not None and dt_util.utcnow() - since >= OFFLINE_PROBLEM_AFTER
@@ -538,11 +569,11 @@ class BrevilleCoordinator(DataUpdateCoordinator[dict[str, Appliance]]):
         authentication error), the cloud connection being down (the websocket
         will not connect), or the connection being fine while the appliance
         reports itself offline. `since` is `out_of_contact_since` (the last
-        contact, which a restart of Home Assistant keeps, or for an appliance
-        not heard from in this run, when this run began watching), as a
-        timestamp in the house's zone. `live` text (an answer read now) also
-        says how long and which clock that is from (last seen at, or since
-        BRUH Cooking started, with the day when it is not today), worked out
+        contact, or for an appliance never heard from, since when BRUH Cooking
+        has been watching for it; a restart keeps both), as a timestamp in the
+        house's zone. `live` text (an answer read now) also says how long and
+        which clock that is from (last seen at, or since BRUH Cooking began
+        watching for it, with the day when it is not today), worked out
         as it is read; a state attribute is written once and read later, so
         its text carries no duration and no time, which would be frozen in one
         zone and one day.
@@ -575,7 +606,7 @@ class BrevilleCoordinator(DataUpdateCoordinator[dict[str, Appliance]]):
             if appliance.last_contact is not None:
                 lead += f" and has not been heard from for {_ago(seconds)}: it was last seen {_clock(since, now)}"
             else:
-                lead += f" and has not been seen since BRUH Cooking started {_clock(since, now)}"
+                lead += f" and has not been heard from since BRUH Cooking began watching for it {_clock(since, now)}"
                 if seconds >= 60:
                     lead += f", {_ago(seconds)} ago"
         text = f"{lead}. {why}."
@@ -643,6 +674,9 @@ class BrevilleCoordinator(DataUpdateCoordinator[dict[str, Appliance]]):
                     default_settings(model),
                 )
                 self._restore(appliance)
+                if appliance.last_contact is None and appliance.watched_since is None:
+                    appliance.watched_since = self.watching_since
+                    self._remember(appliance)
                 _LOGGER.info("Found %s on the account", MODELS[model].product)
                 added.append(appliance)
             elif raw.get("name") and raw["name"] != appliance.name:
@@ -749,6 +783,7 @@ class BrevilleCoordinator(DataUpdateCoordinator[dict[str, Appliance]]):
         if status.online:
             appliance.last_contact = now
             appliance.last_temp_c = status.current_temp_c
+            appliance.last_error = status.error
         if status.online != before.online:
             _LOGGER.info("%s is %s", product, "online" if status.online else "offline")
             if not status.online:

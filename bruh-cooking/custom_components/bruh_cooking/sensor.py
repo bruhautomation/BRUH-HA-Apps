@@ -107,10 +107,11 @@ SENSORS: tuple[BrevilleSensorDescription, ...] = (
         options=ERROR_OPTIONS,
         entity_category=EntityCategory.DIAGNOSTIC,
         value_fn=lambda a: a.status.error,
-        # The last error the appliance reported ("none" with none), as the
-        # Problem sensor keeps it. Being offline is not a device error: the
-        # Status sensor says it, with the reason.
-        last_known_fn=lambda a: a.status.error,
+        # The last error the appliance reported in contact ("none" with none),
+        # as the Problem sensor keeps it, and unknown when it has never been
+        # heard from. Being offline is not a device error: the Status sensor
+        # says it, with the reason.
+        last_known_fn=lambda a: a.last_error,
     ),
 )
 
