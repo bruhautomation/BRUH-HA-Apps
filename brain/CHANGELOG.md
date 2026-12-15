@@ -2,6 +2,12 @@
 
 All notable changes to **brAIn**, newest first. This project adheres to [Semantic Versioning](https://semver.org).
 
+## 5.5.112
+
+### Removed
+
+- Reverted brAIn 5.5.107 (BRUH-HA-Apps #945): brAIn's own list of improvements worked one a night, habits joining routines, and new effects appearing on Morph cards are taken out again. The development loop's monitor found a test run with a plugin switched off in the run that made it, and its rule is to revert such a change and make it again from a clean run (#1903, #1907).
+
 ## 5.5.111
 
 ### Removed
