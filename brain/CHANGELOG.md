@@ -2,6 +2,17 @@
 
 All notable changes to **brAIn**, newest first. This project adheres to [Semantic Versioning](https://semver.org).
 
+## 5.5.122
+
+### Added
+
+- ⚙ › Sources now takes Claude skills: a skill's zip or SKILL.md, a pasted SKILL.md, or the skills in a claude.ai export. Each is listed with where it came from, and only its name and what it is for are kept, never its instructions (#1905, #1949).
+
+### Fixed
+
+- Memory › People now brings in the household's earlier people notes once: every line is dated and marked as from the earlier notes, people without a Home Assistant person get a profile of their own, and **Delete the old files** removes those files once everything in them is on a profile. An empty profile now says so and is listed last (#1904, #1949).
+- Under ⚙ › Features › Learning loop, a loop that has learned nothing for two weeks now says it has stalled, or what it is waiting on. Curiosity again asks about a habit it could not explain once there have been six more presses since it asked; before, once its 60-day record was full, it stayed silent for good (#1906, #1949).
+
 ## 5.5.121
 
 ### Added
