@@ -141,3 +141,117 @@ What each rule in `docs/notes/panel.md` cost to learn: the shapes the page had b
 ## Knowledge opens on the facts; upkeep is one Tools fold
 
 - #883.
+
+## Moved out in the December 2026 consolidation
+
+What an old release did and how a bug was found, taken out of `docs/notes/panel.md`; each fragment is the text that was cut, word for word, under the bold rule it came from (issue numbers are listed bare). The rule itself stayed in the note, in the present tense. One sentence was folded: *A page that opens on a pile of controls*'s Run button line, which *Diagnostics says each thing once* had superseded, now points there; and *Ask's list page opens with the welcome* moved up beside *Ask's first screen on a phone has a message box*.
+
+### The top bar has two shapes and no third, and three tabs rather than eight.
+
+> #1819: a red `v2.18.5 · restart needed` there repeated, on every ⚙ screen, a restart already said on Needs you and in Diagnostics
+
+> (moved from 870 to the standard 900 in 5.4.0)
+
+> (was 870) … (859px on a failed login, measured)
+
+### The top bar's mark is the household's choice, and the version sits beside it only on a wide screen
+
+> Unset keeps the old behaviour (the name while Personality is on, else the logo), so no install changes until somebody chooses.
+
+### brAIn's page is usually inside the shell, and the bar is the one header
+
+> the paused and failed-login bars take a second row from 870 to 920px
+
+### The shell is as tall as the space Home Assistant gives it, and Home Assistant's page never scrolls under it
+
+> #1849, #1850 (the rail's place).
+
+> a position read off the screen caught the header partway through its slide.
+
+### With the dashboard on, a brAIn page that does not answer is said in the header's place
+
+> #1487.
+
+> a frame that never loaded left Morph alone with no tabs and no word why.
+
+### A page that opens on a pile of controls hides the one answer the owner came for
+
+> Folded into *Diagnostics says each thing once*, which superseded it: "the Run button says "Run again" with a one-line out-of-date note once a result is a week old"
+
+> #1819 (the pending restart said once).
+
+### Restraint is for interruptions, never for initiative
+
+> #1906.
+
+> read together they only ever made brAIn quieter: fewer touches, then fewer questions, then no studies.
+
+### The persona is the household's own words and the page never speaks over them; the ⚙ row says what the screen holds
+
+> #1503.
+
+> spoken over, it named the new name twice.
+
+### A control that does nothing in the current state is hidden, not greyed
+
+> #1599.
+
+### Insights has four segments, and in the shell each is as wide as its name
+
+> #1902.
+
+> as equal quarters (`flex: 1 1 0`) on a 390px phone, Needs you's count ran under Notes
+
+> a pane switch during start-up reached `chatState` and threw.
+
+### The Cards tab never opens on nothing
+
+> #1641; #1820 (the paused sentence); #1742 (the landing).
+
+### The house changes brAIn's own page by adding to it, never by editing what ships
+
+> **A bad house change is undone by the page** was the owner's decision of 2026-11-04.
+
+### Diagnostics opens on Right now, and Run all tests is one sentence and a full-width press
+
+> #1465.
+
+### Diagnostics says each thing once
+
+> #1120; #1124 (the learning summary).
+
+> #1299: "Last checked 64 days ago, all good" read as an all-clear.
+
+> as `inline-flex` it lost the browser's, and a fold with no mark read as a label over an empty space (#1299).
+
+### A settings page opens on its answer, and the log is Details
+
+> #1188, #1187.
+
+### The Developer rehearsal is a quiet line, whatever its age
+
+> #1299 (the older verdict behind the fold); #1740 (leading with what it does to the house).
+
+### "All quiet" is said only when nothing is open
+
+> #1189.
+
+> ("Nothing unusual" headlines no longer reach a card: `blind_lead` drops them.)
+
+### An Insights card says its title once, and the help line for cards is not the first thing on the pane
+
+> 1596 (`#aboutCardsBtn` moved after the Schedule); 1600 (`bookPlain`).
+
+### What the household chose is compared with brAIn's own files, and the owner makes the edit
+
+> #1679.
+
+### brAIn's own list sits at the top of Insights › Notes
+
+> #1903.
+
+### Ask's list page opens with the welcome
+
+> #1989.
+
+> a house whose "Your chats" list was empty saw a bar, a blank page and a box.
