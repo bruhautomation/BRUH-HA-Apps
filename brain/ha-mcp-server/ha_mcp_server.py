@@ -1737,6 +1737,11 @@ def call_service(domain, service, data=None, return_response=False, timeout=None
         if refusal:
             return refusal
     payload = data or {}
+    # A script brAIn writes into a Minecraft world is signed as brAIn's, so
+    # the add-on's list says who made the pack it is in (#1979).
+    if (domain, service) == ("bruh_minecraft", "write_script") and isinstance(payload, dict) \
+            and not str(payload.get("by") or "").strip():
+        payload = {**payload, "by": "brAIn"}
     # What each named entity was doing before the call, for the ledger row
     # and the restorer behind a fix's undo. Read here rather than inside
     # `record_action`, which stays a writer that never touches the network.
@@ -5195,6 +5200,15 @@ def _browser_next(task):
                 "options, then pass their answer, in their words or as the option "
                 "they picked, with browser_answer. They can also answer on BRUH "
                 "Browser's page.")
+    if (state == "done" and not isinstance(task.get("cart"), dict)
+            and (task.get("not_buyable") or isinstance(task.get("found_cart"), dict))):
+        return ("It found a cart but BRUH Browser cannot buy it (not_buyable_reason says "
+                "why), so it is findings only and NOTHING has been bought. Tell the person "
+                "what it found and the total from found; buying it is up to them. Never "
+                "call browser_purchase for it.")
+    if state in ("failed", "stopped") and task.get("ended_reason") and not task.get("setup_step"):
+        return ("Tell the person how it ended, in ended_reason's words, and offer to "
+                "ask again.")
     if state == "done" and task.get("purchase"):
         return ("The purchase errand finished: say whether order_placed is true, with "
                 "the order number and delivery, or what it reported instead.")
@@ -5313,6 +5327,15 @@ def _browser_view(task, offset=0):
         "order_placed", "order_number", "approved_from", "approved_total")}
     if task.get("browser_label"):
         out["browser"] = task["browser_label"]
+    # What was asked and what came of it, as BRUH Browser (0.4.4 on) words
+    # them from its own fields; the title is the person's words.
+    if task.get("title"):
+        out["title"] = untrusted(str(task["title"])[:120])
+    if task.get("summary"):
+        out["summary"] = untrusted(str(task["summary"])[:300])
+    if task.get("ended"):
+        out["ended"] = str(task["ended"])[:40]
+        out["ended_reason"] = str(task.get("ended_reason") or "")[:300]
     if task.get("control") in ("direct", "extension"):
         out["control"] = task["control"]
     if task.get("declined"):
@@ -5370,6 +5393,19 @@ def _browser_view(task, offset=0):
                                 **{k: saved[k] for k in ("items", "brands", "avoid")
                                    if isinstance(saved.get(k), int)
                                    and not isinstance(saved.get(k), bool)}}
+    found = task.get("found_cart")
+    if not isinstance(task.get("cart"), dict) and isinstance(found, dict):
+        # Findings only: never shaped as a cart, so nothing reads it as one
+        # that can be approved.
+        out["found"] = {
+            "store": untrusted(found.get("store")),
+            "items": [{"name": untrusted(i.get("name")), "quantity": i.get("quantity"),
+                       "price": i.get("price")} for i in found.get("items") or []
+                      if isinstance(i, dict)],
+            "total": found.get("total"), "currency": found.get("currency")}
+    if task.get("not_buyable"):
+        out["not_buyable"] = str(task["not_buyable"])[:40]
+        out["not_buyable_reason"] = str(task.get("not_buyable_reason") or "")[:300]
     cart = task.get("cart")
     if isinstance(cart, dict):
         out["cart"] = {

@@ -152,6 +152,8 @@ worldscripts = _load_beside("bruh_mc_worldscripts", "worldscripts.py")
 # Finished maps drawn from the region files and handed to a player
 # (the `render_maps` service).
 maps_mod = _load_beside("bruh_mc_maps", "maps.py")
+# Which git snapshots the Backups tab lists (weeks of them, play stands out).
+snapshots = _load_beside("bruh_mc_snapshots", "snapshots.py")
 
 # ---------------------------------------------------------------------------
 # Paths / constants
@@ -1472,15 +1474,19 @@ async def api_backup(_: web.Request) -> web.Response:
     return web.json_response(body)
 
 
-async def api_backups_list(_: web.Request) -> web.Response:
-    result: dict[str, list] = {"git": [], "archives": []}
+async def api_backups_list(request: web.Request) -> web.Response:
+    result: dict = {"git": [], "archives": []}
+    try:
+        tz = max(-900, min(900, int(request.query.get("tz") or 0)))
+    except ValueError:
+        tz = 0
 
     git_dir = MC_BACKUP_DIR / "git"
     if (git_dir / ".git").is_dir():
         proc = await asyncio.create_subprocess_exec(
             "git", "-C", str(git_dir), "log",
             "--pretty=format:%x1e%H%x1f%ct%x1f%s%x1f%b",
-            "-n", "100",
+            "-n", str(snapshots.READ_LIMIT),
             stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.DEVNULL,
         )
         out_b, _ = await proc.communicate()
@@ -1509,6 +1515,9 @@ async def api_backups_list(_: web.Request) -> web.Response:
                     "online": names,
                     "size": int(size.group(1)) if size else None,
                 })
+        # Listed, not deleted: quiet stretches fold into one row a day.
+        result.update(snapshots.listing(result["git"], tz,
+                                        len(result["git"]) >= snapshots.READ_LIMIT))
 
     archives_dir = MC_BACKUP_DIR / "archives"
     if archives_dir.is_dir():
@@ -1794,15 +1803,19 @@ async def api_worlds_list(_: web.Request) -> web.Response:
     worlds: list[dict] = []
     for line in out.splitlines():
         parts = line.split("\t")
-        if len(parts) != 3:
+        if len(parts) not in (3, 4):
             continue
         try:
             name = parts[0]
+            # The world itself (world, nether, end), as a backup measures it;
+            # the profile's size also holds the server and its plugins (#1982).
+            world_bytes = int(parts[3]) if len(parts) == 4 and parts[3].isdigit() else None
             marker = _read_world_curated(name)
             settings = _read_world_props(name)
             worlds.append({
                 "name": name,
                 "size_bytes": int(parts[1]),
+                "world_bytes": world_bytes,
                 "active": parts[2] == "true",
                 "settings": settings,
                 "last_played": _world_last_played(name, settings),
@@ -2578,8 +2591,14 @@ def _active_pack() -> str:
 
 def _world_contents(ctx: addons.Context) -> dict:
     running, started = _server_launch()
+    # Who made each data pack, from the records: the scripts written through
+    # Home Assistant, and the packs this add-on ships (the companion's).
+    origins = addons.datapack_origins(
+        ctx, worldscripts.pack_origins(ctx.server_dir, ctx.level_name),
+        spyglass.PACK_SOURCE.parent)
     return addons.world_contents(ctx, running=running, started_at=started,
-                                 active_pack=_active_pack(), changes=_addon_changes())
+                                 active_pack=_active_pack(), changes=_addon_changes(),
+                                 origins=origins)
 
 
 async def api_addons(_: web.Request) -> web.Response:
@@ -2734,6 +2753,8 @@ async def api_addons_remove_file(request: web.Request) -> web.Response:
                 if it["kind"] == kind and it["file"] == name), None)
     if row is None:
         return web.json_response({"error": "That is not in this world any more."}, status=404)
+    if row.get("keep_why"):
+        return web.json_response({"error": row["keep_why"]}, status=409)
     # From here on the name is the one the world's own listing holds, never
     # the request's: the request only chose which row.
     name = row["file"]
@@ -2747,6 +2768,10 @@ async def api_addons_remove_file(request: web.Request) -> web.Response:
             addons.remove_manual(ctx, kind, name)
         except addons.AddonError as exc:
             return web.json_response({"error": str(exc)}, status=409)
+        if row.get("source") == "scripts":
+            # The scripts' record follows the pack it was in out of the world.
+            worldscripts.forget_pack(ctx.server_dir, ctx.level_name,
+                                     addons._on_name(kind, name))
     if kind == "resourcepack" and name == _active_pack():
         props = _read_properties()
         props["resource-pack"] = ""
@@ -2765,10 +2790,12 @@ async def api_addons_remove_file(request: web.Request) -> web.Response:
 
 
 async def api_addons_turn(request: web.Request) -> web.Response:
-    """Turn one plugin or mod in this world off, or on again; nothing is deleted.
+    """Turn one plugin, mod or data pack in this world off, or on again;
+    nothing is deleted.
 
-    The row is chosen from this world's own listing, as for a removal, and
-    the change takes effect when the server next starts.
+    The row is chosen from this world's own listing, as for a removal. A
+    plugin or mod changes when the server next starts; a data pack at once,
+    because the server reloads its data packs.
     """
     try:
         body = await request.json()
@@ -2782,11 +2809,20 @@ async def api_addons_turn(request: web.Request) -> web.Response:
                 if it["kind"] == kind and it["file"] == name), None)
     if row is None:
         return web.json_response({"error": "That is not in this world any more."}, status=404)
+    if not on and not row.get("can_turn_off"):
+        return web.json_response(
+            {"error": row.get("keep_why") or "That one cannot be turned off here."}, status=409)
     try:
         addons.set_enabled(ctx, kind, row["file"], on)
     except addons.AddonError as exc:
         return web.json_response({"error": str(exc)}, status=409)
-    _note_change("turned on" if on else "turned off", kind, row["title"])
+    if kind == "datapack":
+        try:
+            await _rcon_command("minecraft:reload")
+        except Exception:  # noqa: BLE001 — a stopped server reads the folder when it starts
+            pass
+    else:
+        _note_change("turned on" if on else "turned off", kind, row["title"])
     return web.json_response({"ok": True, "title": row["title"], "on": on,
                               "world": _world_contents(_addon_context())})
 
