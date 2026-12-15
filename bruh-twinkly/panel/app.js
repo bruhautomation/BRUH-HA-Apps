@@ -488,7 +488,12 @@ function nameNote() {
   const same = lookNamed(d.name, d.id);
   let note = d.id ? "Editing your look. Save keeps the changes."
     : d.from ? `Starting from ${d.from}. Saving makes it your own; the original stays as it is.` : "";
-  if (same && same.preset) note = `${same.name} is a built-in look's name. Saving names this one ${unusedName(same.name)}.`;
+  // A new look never takes a name (the server numbers it); a saved look keeps
+  // what is typed, and asking for that name gets the person's own look.
+  if (same && same.preset) {
+    note = d.id ? `${same.name} is also a built-in look's name. Asking for ${same.name} by name gets this one.`
+      : `${same.name} is a built-in look's name. Saving names this one ${unusedName(same.name)}.`;
+  }
   else if (same && d.id) note = `Another of your looks is called ${same.name}. Choose a different name.`;
   else if (same) note = `You already have a look called ${same.name}. Saving replaces it with this one.`;
   const holder = $("#editingNote");

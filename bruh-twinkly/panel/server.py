@@ -421,8 +421,7 @@ async def tree_settings(request: web.Request) -> web.Response:
     app: App = request.app["twinkly"]
     tree = _tree(request)
     data = await _body(request)
-    if "manage_memory" in data:
-        tree.settings["manage_memory"] = bool(data["manage_memory"])
+    lineup = None
     if "lineup" in data:
         # Which looks to keep, changed one at a time from My lights. Nothing
         # is written to the lights here: the list is used the next time the
@@ -435,7 +434,12 @@ async def tree_settings(request: web.Request) -> web.Response:
             return _error("One of those looks no longer exists. Reload the page.")
         if len(found) > trees_mod.MAX_MOVIES:
             return _error(f"A tree keeps at most {trees_mod.MAX_MOVIES} looks.")
-        tree.settings["lineup"] = [lk["id"] for lk in found]
+        lineup = [lk["id"] for lk in found]
+    # Checked first, so a refused request changes nothing.
+    if "manage_memory" in data:
+        tree.settings["manage_memory"] = bool(data["manage_memory"])
+    if lineup is not None:
+        tree.settings["lineup"] = lineup
     if "name" in data:
         name = " ".join(str(data["name"] or "").split())[:40]
         if name:
