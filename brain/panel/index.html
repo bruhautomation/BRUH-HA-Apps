@@ -462,13 +462,15 @@
       <span class="needsgo">Review</span>
     </button>
     <!-- The heading row: the pane's name, the one press that makes a new
-         card (#1923: the owner looked for "a + here"; it opens the New
-         insight dialog) and the search once there are enough cards. On a
-         phone the name is the section control's and the search is the
-         header's, so the row is the press alone. -->
+         insight (#1923, #1945: the owner looked for "a + here", and "card"
+         is too generic a word for it; it opens the New insight dialog, and
+         it is the Cards view's only add press, #1987) and the search once
+         there are enough cards. On a phone the name is the section
+         control's and the search is the header's, so the row is the press
+         alone. -->
     <div class="insighthead">
       <h1 class="panetitle">Insight cards</h1>
-      <button id="newCardBtn" class="btn newcard" type="button"><span aria-hidden="true">+</span> New card</button>
+      <button id="newCardBtn" class="btn newcard" type="button"><span aria-hidden="true">+</span> New insight</button>
       <input id="reportSearch" class="reportsearch" type="search" autocomplete="off"
              spellcheck="false" placeholder="Search insights" aria-label="Search insights" hidden>
     </div>
@@ -523,7 +525,6 @@
       <div id="todaySetupBody"></div>
     </section>
     <div id="findList" class="findlist todayqueue"></div>
-    <button id="todayMore" class="btn-tertiary todaymore" hidden></button>
     <section class="todaysec" aria-labelledby="todayListHead">
       <h2 id="todayListHead" class="t-card todohead2">To Do <span id="todoCount" class="todocount"></span></h2>
       <form id="todoAdd" class="todoadd">

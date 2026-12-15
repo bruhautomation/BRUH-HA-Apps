@@ -1708,7 +1708,6 @@ function openCase(caseId) {
   switchView("findings");
   let node = document.querySelector(`[data-case-id="${CSS.escape(caseId)}"]`);
   if (!node || !node.offsetParent) {
-    todayState.showAll = true;
     const entry = todayCards().find((c) => c.id === caseId);
     if (entry) todayState.groupOpen[entry.group] = true;
     renderFindings();
@@ -3360,7 +3359,7 @@ $("#newClose").addEventListener("click", () => closeBox("#newModal"));
 $("#newModal").addEventListener("click", (ev) => {
   if (ev.target === $("#newModal")) closeBox("#newModal");
 });
-// Insights › Cards' New card opens it (#1923): asking a question still makes
+// Insights › Cards' New insight opens it (#1923, #1945): asking a question still makes
 // a card and "＋ Make recurring" still schedules it, but an owner looking for
 // how to add a card looks on the cards, not in Ask.
 $("#newCardBtn").addEventListener("click", () => openNewInsight());
@@ -7150,9 +7149,7 @@ const CHIP_WORDS = {
   question: "Question" };
 
 const todayState = {
-  showAll: false,          // "Show N more" was pressed this visit
-  groupOpen: {},           // a group somebody opened or closed this visit
-  moreBtn: null,           // #todayMore, which moves with the lead group
+  groupOpen: {},           // a group somebody closed (or opened again) this visit
   extras: { tidy: null, updates: [] },  // /api/today: the cards no store owns
   history: null,           // /api/history, fetched when the drawer opens
   histFilter: "snoozed",
@@ -7176,13 +7173,6 @@ if (ROW_NARROW && ROW_NARROW.addEventListener) {
   ROW_NARROW.addEventListener("change", () => {
     if (typeof currentView !== "undefined" && currentView === "findings") renderFindings();
   });
-}
-
-// How many cards fit before "Show N more": one on a phone, three on a
-// desktop — the design doc's numbers, so the first screen is decisions and
-// not a scroll.
-function todayFits() {
-  return window.matchMedia("(max-width: 699px)").matches ? 1 : 3;
 }
 
 // "9 min ago", the status line's own words (`brain_status.ago`), worked out
@@ -8828,26 +8818,21 @@ function todayLead(groups, chores = 0) {
   return box;
 }
 
-// Which group opens by itself: the problems when there are any, else the
-// first group that has cards — a queue that opened on four closed headings
-// would hide the one decision waiting.
-function todayLeadGroup(groups) {
-  return GROUP_ORDER.find((g) => groups[g].length) || "problems";
-}
-
-function groupIsOpen(g, lead) {
+// Every group opens by itself and shows every card it holds (#1946: "Show
+// all the cards all the time"). A question held behind "N more questions
+// after this one", a lead group cut to what fits on a screen, and groups
+// that started folded each hid a card the owner had to press to find. The
+// heading still folds a group somebody chooses to put away, for this visit.
+function groupIsOpen(g) {
   const remembered = todayState.groupOpen[g];
-  return remembered === undefined ? g === lead : remembered;
+  return remembered === undefined ? true : remembered;
 }
 
-// One group: a heading with its count, and its cards while it is open.
-// The lead group shows what fits — one card on a phone, three on a
-// desktop — with "Show N more" under it; any other group shows all of its
-// cards once somebody opens it.
-function todayGroup(g, items, lead) {
+// One group: a heading with its count, and all of its cards while it is open.
+function todayGroup(g, items) {
   const sec = el("section", "qgroup");
   sec.dataset.group = g;
-  const open = groupIsOpen(g, lead);
+  const open = groupIsOpen(g);
   const head = el("button", "qgrouphead");
   head.type = "button";
   head.setAttribute("aria-expanded", open ? "true" : "false");
@@ -8856,8 +8841,8 @@ function todayGroup(g, items, lead) {
   if (counted) head.appendChild(el("span", "qgroupcount", String(counted)));
   head.appendChild(el("span", "qgroupchev", ""));
   head.addEventListener("click", () => {
-    todayState.groupOpen[g] = !groupIsOpen(g, lead);
-    const fresh = todayGroup(g, items, lead);
+    todayState.groupOpen[g] = !groupIsOpen(g);
+    const fresh = todayGroup(g, items);
     sec.replaceWith(fresh);
     fresh.querySelector(".qgrouphead").focus();
     qMoreRefresh(fresh);
@@ -8866,48 +8851,15 @@ function todayGroup(g, items, lead) {
   if (!open) return sec;
   const body = el("div", "qgroupbody");
   sec.appendChild(body);
-  // Questions are asked one at a time: the first is on the page with its
-  // answer, and the next comes when it is answered, snoozed or set aside.
-  // A wall of questions is the open-ended list the hypothesis queue
-  // replaced, and nobody answers the fifth.
-  if (g === "questions") {
-    body.appendChild(items[0].make());
-    const waiting = items.length - 1;
-    if (waiting > 0) {
-      body.appendChild(el("p", "qnextline", waiting === 1
-        ? "1 more question after this one."
-        : `${waiting} more questions after this one.`));
-    }
-    return sec;
-  }
-  const moreBtn = todayMoreButton();
-  const fits = g === lead && !todayState.showAll ? todayFits() : items.length;
-  const shown = Math.min(fits, items.length);
-  items.slice(0, shown).forEach((c) => body.appendChild(c.make()));
-  const rest = items.length - shown;
-  if (g === lead && moreBtn) {
-    moreBtn.hidden = rest <= 0;
-    moreBtn.textContent = `Show ${rest} more`;
-    if (rest > 0) sec.appendChild(moreBtn);
-  }
+  items.forEach((c) => body.appendChild(c.make()));
   return sec;
-}
-
-// "Show N more" is one button, moved under whichever group leads; held
-// here because a re-render takes it out of the page with the list.
-function todayMoreButton() {
-  if (!todayState.moreBtn) todayState.moreBtn = $("#todayMore");
-  return todayState.moreBtn;
 }
 
 function renderFindings() {
   renderTodayChrome();
   const list = $("#findList");
-  const moreBtn = todayMoreButton();
   if (!list) return;
   list.textContent = "";
-  // Back to its own place, hidden, until a group that needs it takes it.
-  if (moreBtn) { moreBtn.hidden = true; list.after(moreBtn); }
   const setupShown = !$("#todaySetup").hidden;
   list.hidden = setupShown;
   if (!setupShown) {
@@ -8922,9 +8874,8 @@ function renderFindings() {
       list.appendChild(todayLead(groups));
       const waiting = cards.filter((c) => c.unchecked).length;
       if (waiting) list.appendChild(waitingNote(waiting));
-      const lead = todayLeadGroup(groups);
       GROUP_ORDER.forEach((g) => {
-        if (groups[g].length) list.appendChild(todayGroup(g, groups[g], lead));
+        if (groups[g].length) list.appendChild(todayGroup(g, groups[g]));
       });
     }
   }
@@ -8953,12 +8904,8 @@ function renderTodayBanner() {
   // than one urgent case (a count, and a press to them), or an urgent case
   // that is not the card on screen.
   const groups = todayGroups(todayCards());
-  const lead = todayLeadGroup(groups);
   const urgent = groups.problems.filter((c) => c.urgent);
-  const fits = lead === "problems" && groupIsOpen("problems", lead)
-    ? (todayState.showAll ? urgent.length : todayFits()) : 0;
-  const onScreen = urgent.filter((_, i) => i < fits).length;
-  const quiet = urgent.length === 1 && onScreen === 1;
+  const quiet = urgent.length === 1 && groupIsOpen("problems");
   box.hidden = !urgent.length || quiet;
   if (box.hidden) return;
   box.appendChild(statusChip("urgent"));
@@ -8970,7 +8917,6 @@ function renderTodayBanner() {
   const go = el("button", "btn small ghost", "Show");
   go.type = "button";
   go.addEventListener("click", () => {
-    todayState.showAll = true;
     todayState.groupOpen.problems = true;
     renderFindings();
     const node = document.querySelector(`[data-case-id="${CSS.escape(first.id)}"]`);
@@ -9091,11 +9037,6 @@ function adoptSetupScreens() {
     body.appendChild(wait);
   }
 }
-
-todayMoreButton()?.addEventListener("click", () => {
-  todayState.showAll = true;
-  renderFindings();
-});
 
 // ---- To Do -----------------------------------------------------------
 
