@@ -106,14 +106,38 @@ function drawable(ch) {
 // app.js has the same function (this file loads on its own and imports
 // nothing); `fallback` is said when nothing of the name can be drawn.
 function printName(name, fallback) {
-  const text = String(name || '').split(/[\\/]/).pop()
-    .replace(/\.(gcode\.3mf|gcode|3mf|stl|step|stp|obj|amf)$/i, '')
+  const text = repeatedTail(urlDecoded(String(name || '').split(/[\\/]/).pop()
+    .replace(/\.(gcode\.3mf|gcode|3mf|stl|step|stp|obj|amf)$/i, ''))
     .replace(/-\d{8}-\d{6}$/, '').replace(/\s*\(\d+\)$/, '')
-    .replace(/_+/g, ' ').replace(/\s+/g, ' ').trim();
+    .replace(/_+/g, ' ').replace(/\s+/g, ' ').trim());
   const shown = /^[\u0000-\u052f]*$/.test(text) ? text : [...text].filter(drawable).join('')
     .replace(/[(（[［{【「『〔《〈]\s*[)）\]］}】」』〕》〉]/g, ' ')
     .replace(/[\s_\-.·]{2,}/g, ' ').replace(/^[\s_\-.·]+|[\s_\-.·]+$/g, '');
   return shown || fallback;
+}
+
+// A link's escapes ("19i+Reinforced+Blank") read as the name, for display
+// only: a name with no space and a "+" or a %-escape (app.js has the same).
+function urlDecoded(text) {
+  if (/\s/.test(text) || !/\+|%[0-9a-f]{2}/i.test(text)) return text;
+  try { return decodeURIComponent(text.replace(/\+/g, ' ')); } catch (_) { return text.replace(/\+/g, ' '); }
+}
+
+// A plate named like the end of its project comes back from the printer
+// twice over ("Box A02 Lid Lid"): the repeat, holding a letter, is said once
+// (app.js has the same).
+function repeatedTail(text) {
+  const w = text.split(' ');
+  for (let k = Math.floor(w.length / 2); k >= 1; k--) {
+    const end = w.length - k;
+    const sep = end > 0 && /^[-–—·:|]+$/.test(w[end - 1]) ? 1 : 0;
+    if (end - sep - k < 0) continue;
+    const tail = w.slice(end).join(' ');
+    if (/\p{L}/u.test(tail) && tail.toLowerCase() === w.slice(end - sep - k, end - sep).join(' ').toLowerCase()) {
+      return w.slice(0, end - sep).join(' ');
+    }
+  }
+  return text;
 }
 
 function temp(now, target) {
@@ -161,10 +185,14 @@ const css = (morph) => `
   .pct { font-family: ${morph ? "'Bricolage Grotesque', sans-serif" : 'inherit'};
     font-size: 22px; font-weight: 700; line-height: 1.1; font-variant-numeric: tabular-nums; }
   .pct small { font-size: 14px; font-weight: 500; color: var(--b-muted); margin-left: 6px; }
-  .job .muted, .job .title { grid-column: 1; }
-  /* The print's name: its own line, wrapping between words. */
+  /* The print's name: the first line, across the whole card (beside Pause
+     a long name took four lines on a phone), wrapping between words; the
+     percentage and the layer line under it, with Pause beside them. */
+  .job .title { grid-row: 1; grid-column: 1 / -1; }
+  .job .pct { grid-row: 2; grid-column: 1; }
+  .job .muted { grid-row: 3; grid-column: 1; }
   .title { font-size: 14px; font-weight: 600; overflow-wrap: break-word; }
-  .job > button { grid-row: 1 / span 3; grid-column: 2; }
+  .job > button { grid-row: 2 / span 2; grid-column: 2; }
   .muted { color: var(--b-muted); font-size: 12px; overflow-wrap: anywhere; }
   .bar { height: 4px; border-radius: 2px; background: var(--b-sunk); overflow: hidden; }
   .bar > i { display: block; height: 100%; background: var(--b-accent); }
