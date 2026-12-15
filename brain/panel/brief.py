@@ -121,8 +121,10 @@ SYSTEM = prompt_kit.assemble(
 - Never tell them to switch off, unplug or change something its labels
   or brAIn's memory say is meant to stay as it is ("Always On", "powers
   the bulbs", "keep on"). A thing on that is meant to be on is not news.
-- Write every time of day in ONE format, the one the prompt names. Never
-  mix "10:20 PM" and "23:28" in one message.
+- Never type a time of day yourself. Every time the prompt holds is
+  written as a token like [T1]; where your message gives that time, write
+  its token exactly, and brAIn puts the measured time in. A time the
+  prompt does not give is not said at all.
 - Never tell them to sign in, log in or re-authenticate unless a reason
   says a sign-in has failed. Missing usage figures are not a sign-in
   problem; the prompt says when they need nothing at all.""",
@@ -463,13 +465,6 @@ def frame(reasons: list[str], state: dict) -> str:
                   + "thing is meant to be):"]
         lines += [f"- {a}" for a in about]
 
-    if state.get("clock_style") == "12h":
-        lines += ["", "Write times of day in 12-hour form, like 10:20 PM, "
-                  + "every time — convert any 24-hour time above."]
-    elif state.get("clock_style") == "24h":
-        lines += ["", "Write times of day in 24-hour form, like 22:20, "
-                  + "every time — convert any 12-hour time above."]
-
     if state.get("woke_at"):
         lines.append(f"It is about {state['woke_at']}, which is when this "
                      "house usually starts moving.")
@@ -492,6 +487,91 @@ def frame(reasons: list[str], state: dict) -> str:
               "Use your read-only tools to make any of the above specific "
               + "before you write. Then write the paragraph and nothing else."]
     return "\n".join(lines)
+
+
+# A time of day as it is written in a prompt or a reply: "06:40", "6:40",
+# "6:40 PM", "6:40pm", "6:40 a.m" (a full stop after it is the sentence's).
+# The shape, never words.
+_CLOCK_RE = re.compile(
+    r"(?<![\d:.])([01]?\d|2[0-3])[:.]([0-5]\d)(?![\d:])"
+    r"(?:\s?([AaPp])\.?\s?[Mm]\b)?")
+_TOKEN_RE = re.compile(r"\[T(\d{1,2})\]")
+
+
+def _clock_of(m: re.Match) -> tuple[int, int]:
+    """(hour, minute) on a 24-hour clock for one `_CLOCK_RE` match."""
+    hour, minute = int(m.group(1)), int(m.group(2))
+    half = (m.group(3) or "").lower()
+    if half == "p" and hour < 12:
+        hour += 12
+    elif half == "a" and hour == 12:
+        hour = 0
+    return hour, minute
+
+
+def tokenise(prompt: str) -> tuple[str, dict[str, tuple[int, int]]]:
+    """``(prompt with every time of day as a token, {token: (h, m)})``.
+
+    The brief's times are measurements (when a light went on, when the
+    house usually wakes), and a model that retypes one can get it wrong
+    and then correct itself in the same message, which is what reached a
+    phone (#1940: "since 1:18 PM... correction: since 1:18 AM"). So the
+    model is never handed a time to retype: it writes the token, and
+    `fill` puts the measured time back. One token per distinct time.
+    A "." between hour and minutes is read as a time only with AM/PM
+    ("6.40 pm"); "10.5" is a number.
+    """
+    table: dict[str, tuple[int, int]] = {}
+    by_clock: dict[tuple[int, int], str] = {}
+
+    def swap(m: re.Match) -> str:
+        if m.group(0)[len(m.group(1))] == "." and not m.group(3):
+            return m.group(0)
+        clock = _clock_of(m)
+        token = by_clock.get(clock)
+        if token is None:
+            token = f"[T{len(by_clock) + 1}]"
+            by_clock[clock] = token
+            table[token] = clock
+        return token
+
+    return _CLOCK_RE.sub(swap, str(prompt or "")), table
+
+
+def fill(reply: str, table: dict[str, tuple[int, int]],
+         style: str = "24h") -> tuple[str, list[str]]:
+    """``(reply with each token as its measured time, [what it typed])``.
+
+    The second half is every time of day the model wrote itself and every
+    token it was not given: a reply with any is a draft that retyped a
+    measurement (and may have corrected it in the same breath), and is
+    not sent as written (`server._send_brief` asks once more, then
+    sends nothing). Times are said in the house's clock style.
+    """
+    text = str(reply or "")
+    strays: list[str] = []
+    for m in _CLOCK_RE.finditer(text):
+        if m.group(0)[len(m.group(1))] == "." and not m.group(3):
+            continue
+        strays.append(m.group(0).strip())
+
+    def put(m: re.Match) -> str:
+        clock = table.get(m.group(0))
+        if clock is None:
+            strays.append(m.group(0))
+            return m.group(0)
+        return numfmt.clock_time(clock[0], clock[1], style)
+
+    return _TOKEN_RE.sub(put, text), strays
+
+
+def retry_note(strays: list[str]) -> str:
+    """What the second ask is told about the first reply (a guard that
+    refuses changes the next attempt)."""
+    said = ", ".join(f"\"{s}\"" for s in strays[:4])
+    return ("Your last message wrote a time of day itself (" + said + "). "
+            "Write it again with every time as its token from the prompt "
+            "(like [T1]) and no other time, and nothing else.")
 
 
 def tidy(text: str) -> str:
@@ -569,5 +649,6 @@ def state_from(findings: list[dict], health: dict, overnight: dict,
 
 __all__ = [
     "MAX_TURNS", "MAX_WORDS", "MIN_CHARS", "SYSTEM", "TIMEOUT_S",
-    "clock_style", "due", "format_clock", "frame", "morning_facts", "state_from", "tidy", "worth_saying",
+    "clock_style", "due", "fill", "format_clock", "frame", "morning_facts",
+    "retry_note", "state_from", "tidy", "tokenise", "worth_saying",
 ]

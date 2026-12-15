@@ -23,6 +23,7 @@ from __future__ import annotations
 
 import asyncio
 import dataclasses
+import inspect
 import logging
 
 from homeassistant.components.conversation import (
@@ -88,6 +89,24 @@ try:
     _CHAT_LOG_AVAILABLE = True
 except ImportError:
     _CHAT_LOG_AVAILABLE = False
+
+# Whether this core's `async_get_chat_session` takes the turn's `context`
+# (keyword-only; a core that has it warns when it is left out and stops
+# working without it in 2027.5). Asked of the signature rather than of a
+# version string, because the parameter is the thing being relied on, and
+# a core from before it must still be called the old way.
+try:
+    _SESSION_TAKES_CONTEXT = _CHAT_LOG_AVAILABLE and "context" in (
+        inspect.signature(chat_session.async_get_chat_session).parameters)
+except (TypeError, ValueError):
+    _SESSION_TAKES_CONTEXT = False
+
+
+def chat_session_kwargs(user_input) -> dict:
+    """`{"context": …}` for a core that takes it, else nothing."""
+    if not _SESSION_TAKES_CONTEXT:
+        return {}
+    return {"context": getattr(user_input, "context", None)}
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -389,7 +408,8 @@ class BruhClaudeConversationEntity(ConversationEntity):
         """Stream deltas into the chat log while the turn runs."""
         with (
             chat_session.async_get_chat_session(
-                self.hass, user_input.conversation_id
+                self.hass, user_input.conversation_id,
+                **chat_session_kwargs(user_input),
             ) as session,
             async_get_chat_log(self.hass, session, user_input) as chat_log,
         ):
