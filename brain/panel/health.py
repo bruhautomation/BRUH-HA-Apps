@@ -262,11 +262,12 @@ def _learning_problems(diag: dict, now: float) -> list[dict]:
 
     A row that also says whether the loop had anything to do (`idle`) is
     judged on that first (#1925, #1926): a study nobody asked for and a
-    question there was nothing to ask are silence, not a stall. Such a
-    loop is flagged only with what is holding it (`holding`: a failed
-    session, a request nothing picked up, a full guess queue); with
-    nothing holding it, it does its work at its next turn. A row without
-    `idle` (the consolidator) keeps the plain rule."""
+    question there was nothing to ask are silence, not a stall. A loop
+    that had work and produced nothing past the limit is flagged, with
+    what is holding it when that is known (`holding`: a failed session, a
+    request nothing picked up, a full guess queue) and saying nothing
+    known holds it when it is not. A row without `idle` (the
+    consolidator) keeps the plain rule."""
     found: list[dict] = []
     rows = diag.get("learning")
     if not isinstance(rows, dict):
@@ -277,7 +278,7 @@ def _learning_problems(diag: dict, now: float) -> list[dict]:
         if not isinstance(row, dict) or row.get("off"):
             continue
         holding = str(row.get("holding") or "").strip().rstrip(".")
-        if "idle" in row and (row.get("idle") or not holding):
+        if row.get("idle"):
             continue
         last, since = _num(row.get("last")), _num(row.get("since"))
         if last:
@@ -298,6 +299,11 @@ def _learning_problems(diag: dict, now: float) -> list[dict]:
             continue
         if holding:
             reason += f"It had work and is held: {holding}. "
+        elif "idle" in row:
+            # Due, and nothing brAIn knows of holds it: the loop that went
+            # quiet without saying why is the one this rule is for.
+            reason += ("It had work to do and nothing brAIn knows of is "
+                       "holding it. ")
         found.append(_problem("degraded", said, reason + fix,
                               f"learning:{name}"))
     return found

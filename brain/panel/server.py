@@ -5211,6 +5211,11 @@ _OWN_QUIET_KEYS = frozenset({
     "stop", "error", "response_variable", "if", "data", "target",
     "entity_id", "metadata"})
 _OWN_NESTED_KEYS = ("sequence", "default", "then", "else", "parallel")
+# Keys that make a step run something, so a `condition:` beside one is
+# not a plain condition step.
+_OWN_RUN_KEYS = frozenset(_OWN_NESTED_KEYS) | {
+    "choose", "repeat", "if", "scene", "event", "action", "service",
+    "sequence", "wait_for_trigger", "stop"}
 
 
 def _own_steps(config) -> tuple[list[dict], bool]:
@@ -5237,7 +5242,11 @@ def _own_steps(config) -> tuple[list[dict], bool]:
         call = node.get("action") or node.get("service")
         if not call and "condition" in node:
             # A condition step (`condition: state`, `and`, `template`…)
-            # only reads the house; its own keys are the test's.
+            # only reads the house; its own keys are the test's. One that
+            # also carries something that could run (a nested sequence, a
+            # scene, an event) is not one the floors can vouch for.
+            if set(node) & _OWN_RUN_KEYS:
+                unreadable = True
             return
         if call:
             call = str(call)
