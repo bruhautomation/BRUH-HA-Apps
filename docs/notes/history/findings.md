@@ -81,3 +81,131 @@ What each rule in `docs/notes/findings.md` cost to learn. None of it is needed t
 - **One source for every count.** The walkthrough found every number disagreeing with another: a badge of 2 over a list of 4 (the Findings badge was painted from `/api/status` on one poll and from `/api/findings`' own sum on the next), HA's To-do holding 5, facts 99 in HA (the memory change log) against 755 in the panel (the facts store), a brief saying 677 of 721 runs failed (every failed journal row over every journal line) beside a Diagnostics count of 224 ok, and the health sensor `ok` while Diagnostics said degraded.
 - **The scorecard.** `_remember_settled` recorded the ending and not who raised it, so nothing could add the labels up. "1 of 1" is an anecdote, hence `SCORE_MIN_ENDINGS`.
 - **Release on every ending** (self-learning plan 1.5). "Worse since 4.x.y" was prose because the ledger had no release on it; counting an old answer under the running release would credit the new version with answers given to an old one.
+
+## Moved out in the December 2026 consolidation
+
+What an old release did, how a bug was found, the names of tests removed in November 2026 and change-log wording, taken out of `docs/notes/findings.md`; each fragment is the text that was cut, word for word, under the bold rule it came from. The rule itself stayed in the note, in the present tense.
+
+### Three kinds of knowledge, one list of decisions
+
+> `questions` is gone from the stored card, the `/api/questions*` routes are gone with it
+
+### A finding leaves the list when a person ends it, and then it is gone
+
+> (`test_there_is_no_archive_of_dismissed_cards`)
+
+### A Wrong whose reason is To Do becomes the To Do item
+
+> The panel's Wrong box was the one reason box the interpreter did not read, so "it's already on my to-do list" was a hold or a month's snooze and came back.
+
+### Every finding says what To Do will say
+
+> `derive_todo_text` is gone, with `checks.run_all`'s call to it and `_model_findings`' filling of an empty fix from it.
+
+### A question about an entity a check already reported folds into the check's row
+
+> (`test_cross_producer_fold`)
+
+### One device's link trouble and what it causes are one row
+
+> `tests/test_one_cause_one_row.py`
+
+### A row is read against the house just before it is shown
+
+> `tests/test_finding_holds_now.py`
+
+### Gone is not down: a claim that a device is unplugged is read against the registry too
+
+> `tests/test_unplugged_claim_read_again.py`
+
+### A rule the scorecard says is wrong here is OFFERED for muting, never muted
+
+> ; `test_checks_wrong_in_the_field`
+
+### A rule has one name
+
+> (`test_one_name_per_rule`)
+
+### Every rule held by its record says so, and is raised once per thing
+
+> The gate's hold was already generic; what was not: ⚙ › Diagnostics said a hold only for brAIn's own reports, and only the reading checks raised each sensor once while held. Now
+
+> a check with no held record files exactly as before.
+
+### A rule three Wrongs deep is held by default until fresh evidence
+
+> (`tests/test_rule_record.py`, `tests/test_outcomes.py`)
+
+### A rule nobody here has ever agreed with is shown only on a measurement, and the household can lift the hold
+
+> The hold above let a row back whenever a look kept it, and a look's keep is the very opinion the household had answered Wrong every time (0 of 6, 0 of 4, 0 of 3 on one house).
+
+> still wakes it as before
+
+### ⚙ › Diagnostics › Quiet rules lists every rule brAIn holds back on its record, apart from How right it's been
+
+> A silent rule read the same as a healthy house: a held rule was a "held back" mark inside the accuracy list, and that list hid every rule under `SET_SCORE_MIN` answers, so `auto.never_fired`, quiet after two Wrongs, appeared nowhere.
+
+### An answer about a device reaches every producer that speaks about it, and "don't remind me" said twice stands the pair down
+
+> — nothing about the gate, the protected list or an unattended run changed.
+
+### Scripts count as well as automations
+
+> a device only a script used no longer gets a Yes that edits nothing.
+
+### "Sensor is broken" is offered on a house check's report about one sensor too
+
+> is now written on the answered subject … rather than only on `entity_id`
+
+### A quote is about this row, and whole
+
+> a phone's notification report quoted two answers about the phone's health sensors.
+
+### "Don't remind me again" about one thing is the pair rule, said back by name
+
+> is no longer a hold
+
+> stay holds exactly as before
+
+### A finding owes its reader the effect first, the lookup done, and a step — and a reply that withdraws itself is not filed
+
+> `tests/test_finding_voice.py`
+
+> its size ceiling is pinned in five tests
+
+### A finding's words say what was measured, and a rewrite removes an aside, never a step
+
+> `tests/test_finding_words_second_look.py`
+
+### A finding's prose names things the way a person sees them, and an id lives in its evidence
+
+> `tests/test_finding_text_plain.py`
+
+> The test lints every catalogued check's rows: ids of a Home Assistant domain, MACs and `brain.*` in `detail`/`fix`, and in `text` only an id the house had a name for.
+
+### A finding on screen holds no developer string, and a code name is said as its words
+
+> `tests/test_finding_code_names_named.py`, `tests/test_finding_words_no_ids.py`
+
+> `test_open_row_look_reason`
+
+### One source for every count, and one status line
+
+> (`tests/test_numbers_agree.py`)
+
+### Every ending says the release it was given under, and an old one is `unknown`, never now
+
+> ; `tests/test_findings_release.py`
+
+### A finding's title and detail pass one lint, applied where they are shown
+
+> were NOT reworded at the writer
+
+### Fixable means brAIn knows the change
+
+> a look's conclusion no longer hides a fixable row's own step.
+
+### Words, steps and weight on every finding
+
+> The section heading said: (batch of house reports, December 2026)
