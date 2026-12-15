@@ -1927,7 +1927,6 @@ def get_house_model():
                            "reason", "updated_at")}
                    for name, row in stores.items() if isinstance(row, dict)},
         "brief": (result or {}).get("brief") or {},
-        "weekly": (result or {}).get("weekly") or {},
     }
 
 

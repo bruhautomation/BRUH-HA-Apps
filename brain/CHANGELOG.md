@@ -2,6 +2,18 @@
 
 All notable changes to **brAIn**, newest first. This project adheres to [Semantic Versioning](https://semver.org).
 
+## 5.5.114
+
+### Added
+
+- Insights has a Notes pane: brAIn's longer writing, newest first, with new notes marked. The weekly report is a note there, and your phone is only told that a note is waiting; a tap opens it (#1902).
+- Insights › Cards has a **+ New card** button that opens the New insight dialog, on a phone and on a laptop (#1923).
+
+### Fixed
+
+- Inside brAIn's shell on a phone, Morph's section rail sits flush under brAIn's header and stays put while the header slides in or out (#1900).
+- The New insight dialog's fields are 16px on a touch screen, and its name field is no longer squeezed by the icon box.
+
 ## 5.5.113
 
 ### Removed

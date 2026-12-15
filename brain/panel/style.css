@@ -944,11 +944,15 @@ body.modal-open {
   font-weight: 600;
   cursor: pointer;
 }
+/* A dialog's fields take the control size: 16px on touch, because `font:
+   inherit` and these class-qualified selectors outrank the bare touch floor,
+   and a 14px field zooms an iPhone into the ingress frame on focus (#1923:
+   New insight, now one press from Insights › Cards). */
 .edit-body textarea, .edit-body input[type="number"] {
   width: 100%;
   padding: var(--sp-3) var(--sp-3);
   font: inherit;
-  font-size: var(--fs-body);
+  font-size: var(--fs-control);
   color: var(--ink);
   background: var(--surface);
   border: 1px solid var(--hairline);
@@ -966,7 +970,7 @@ body.modal-open {
   min-height: var(--btn-h);
   padding: 0 var(--sp-3);
   font: inherit;
-  font-size: var(--fs-body);
+  font-size: var(--fs-control);
   color: var(--ink);
   background: var(--surface);
   border: 1px solid var(--hairline);
@@ -977,7 +981,9 @@ body.modal-open {
 .edit-body input[type="password"]:focus { border-color: var(--accent); }
 .edit-body .row.nowrap { flex-wrap: nowrap; align-items: flex-start; margin-top: 0; }
 .edit-body .row .grow { flex: 1; min-width: 0; }
-.edit-body .iconin { width: 64px; text-align: center; }
+/* `input.` so it outranks the text field's width: 100%, which left the
+   icon box wider than the name beside it. */
+.edit-body input.iconin { width: 64px; text-align: center; }
 .edit-body .steps { margin: var(--sp-2) 0 var(--sp-1); padding-left: var(--sp-4); color: var(--ink-2); font-size: var(--fs-body); }
 .edit-body .steps li { margin: var(--sp-1) 0; }
 .btn.danger { color: var(--critical-ink); border-color: color-mix(in srgb, var(--critical) 45%, var(--hairline)); }
@@ -6743,6 +6749,10 @@ p.qplanline { margin: 0; font-size: var(--fs-body); line-height: var(--lh-body);
 /* No reports yet: the grid takes no row of its own. */
 #grid:empty { display: none; }
 .insighthead .panetitle { flex: 1 1 auto; }
+/* New card (#1923): the press that makes one, at the end of the heading
+   row, with its name on it rather than a bare + under a tooltip. */
+.insighthead .newcard { flex: 0 0 auto; margin-inline-start: auto; gap: var(--sp-1);
+  font-size: var(--fs-control); }
 .insighthead .reportsearch { flex: 0 1 320px; width: auto; margin: 0; }
 
 /* History: what you already answered, as a record you can prune. */
@@ -6821,6 +6831,30 @@ p.qplanline { margin: 0; font-size: var(--fs-body); line-height: var(--lh-body);
 .archfoot { display: flex; justify-content: flex-end; margin-top: var(--sp-3); }
 .archfoot [hidden] { display: none; }
 .btn-tertiary.danger { color: var(--critical-ink); }
+/* Notes (#1902): one card per note, newest first. Each is a fold whose
+   head (the title and when it was left) is a 44px press; a new note and the
+   newest are open. The body is the Guide's markdown look at 16px, a page to
+   read rather than a line to scan, and anything wide scrolls in its own box. */
+#viewNotes .panesub { font-size: var(--fs-card); line-height: var(--lh-card); }
+.noteslist { display: grid; gap: var(--sp-3); max-width: 72ch; }
+.note { border: var(--card-border); border-radius: var(--card-radius); background: var(--card-bg);
+  min-width: 0; }
+.notehead { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: center;
+  gap: 0 var(--sp-3); min-height: 44px; padding: var(--sp-3) var(--sp-4); box-sizing: border-box;
+  cursor: pointer; list-style: none; }
+.notehead::-webkit-details-marker { display: none; }
+.notehead::after { content: "▾"; grid-column: 2; grid-row: 1 / span 2; color: var(--ink-3);
+  font-size: var(--fs-card); }
+.note[open] > .notehead::after { content: "▴"; }
+.notetitle { grid-column: 1; min-width: 0; overflow-wrap: anywhere; color: var(--ink);
+  font-size: var(--fs-card); line-height: var(--lh-card); font-weight: 600; }
+.notewhen { grid-column: 1; color: var(--ink-3); font-size: var(--fs-card); line-height: var(--lh-card); }
+.notenew { color: var(--accent-2); font-weight: 600; margin-right: var(--sp-2); }
+.notebody.docsbody { max-width: none; padding: 0 var(--sp-4) var(--sp-4); font-size: var(--fs-card);
+  overflow-wrap: anywhere; }
+.notebody.docsbody > :first-child { margin-top: 0; }
+.notebody.docsbody > :last-child { margin-bottom: 0; }
+
 .emptystate { display: grid; justify-items: center; gap: var(--sp-2);
   padding: var(--sp-8) var(--sp-4); color: var(--ink-3); text-align: center; }
 .emptystate p { margin: 0; font-size: var(--fs-body); }
@@ -6941,10 +6975,6 @@ button.kfactsubj:hover { color: var(--accent-2);
 @media (max-width: 639.98px) {
   .seg-view .panehead .panetitle, .seg-view .insighthead .panetitle { display: none; }
   .insighthead { margin-bottom: var(--sp-3); }
-  /* With the title on the section picker and the search not shown, the
-     heading row holds nothing, and its margin stacked under the "N things
-     need you" strip into a band of nothing above the first report. */
-  .seg-view .insighthead:not(:has(> .reportsearch:not([hidden]))) { display: none; }
   .insighthead .reportsearch { flex: 1 1 100%; }
 }
 
@@ -7623,14 +7653,18 @@ html.in-shell.bar-hidden .topbar > .shelledit { opacity: 0; visibility: hidden; 
      is not said again under it. */
   html.in-shell .segnav:not([hidden]) { display: block; margin-block: 0 var(--sp-3); }
   html.in-shell .segnav .segbtns { display: flex; width: 100%; }
+  /* Each segment as wide as its name and the rest shared out: four under
+     Insights (Notes, #1902) do not fit as equal quarters once Needs you
+     carries its count. */
   html.in-shell .segnav .segbtn {
-    flex: 1 1 0; min-width: 0; min-height: 44px; justify-content: center;
+    flex: 1 1 auto; min-width: 0; min-height: 44px; justify-content: center;
     padding: 0 var(--sp-2); font-size: 16px; white-space: nowrap;
   }
   html.in-shell .segnav .segsel { display: none; }
   html.in-shell .seg-view .panehead .panetitle { display: none; }
-  html.in-shell:not(.searching) .insighthead { display: none; }
-  html.in-shell.searching .insighthead { display: flex; }
+  /* The search is the header's own press here, so the heading row shows
+     it only while that is open; New card stays. */
+  html.in-shell:not(.searching) .insighthead .reportsearch { display: none; }
 }
 
 /* ------------------------------------- insight cards in Morph's look

@@ -70,31 +70,36 @@ export const SCRUB_PAGE_CSS = `
 `;
 
 export const SCRUB_CSS = `
-/* Where the rail runs (#1849, #1850): a little below the top of the page it
-   is on and a little above its foot. Inside brAIn's shell the shell says
-   where that is (--morph-rail-top, --morph-rail-h, --morph-rail-ease): the
-   page starts at brAIn's header, which already covers the top safe area,
-   and the height eases with the header's slide so the foot never moves. */
-.mrail{position:absolute;top:var(--morph-rail-top,calc(12px + env(safe-area-inset-top, 0px)));bottom:calc(14px + env(safe-area-inset-bottom, 0px));height:var(--morph-rail-h,auto);transition:var(--morph-rail-ease,none);right:0;width:30px;z-index:30;touch-action:none;cursor:w-resize;-webkit-user-select:none;user-select:none;-webkit-touch-callout:none;-webkit-tap-highlight-color:transparent}
+/* Where the rail runs (#1849, #1850, #1900): from the top of the page it is
+   on to a little above its foot. Inside brAIn's shell the shell says where
+   that is (--morph-rail-top, --morph-rail-h, --morph-rail-ease): the page
+   starts at brAIn's header, which already covers the top safe area, so the
+   rail starts flush under the header, and the height eases with the
+   header's slide so the foot never moves.
+   Every notch reads against the page (#1900): an unlit room's notch is at
+   least 3:1 on Morph's own themes (--mrail-off; a light page needs more of
+   the text colour), a lit one is its state's colour, and the room in view
+   is brighter still. Drawn at a tenth of the text colour, a house in the
+   evening with its upper rooms dark showed a rail that seemed to start at
+   the first lit room, far below the header, and to jump as the bright
+   notch of the room in view moved down it. */
+.mrail{--mrail-off:40%;position:absolute;top:var(--morph-rail-top,calc(12px + env(safe-area-inset-top, 0px)));bottom:calc(14px + env(safe-area-inset-bottom, 0px));height:var(--morph-rail-h,auto);transition:var(--morph-rail-ease,none);right:0;width:30px;z-index:30;touch-action:none;cursor:w-resize;-webkit-user-select:none;user-select:none;-webkit-touch-callout:none;-webkit-tap-highlight-color:transparent}
 [data-morph-root]:has(input:focus, textarea:focus, .askin:not(:placeholder-shown)) .mrail{pointer-events:none}
-.mrail-track{position:absolute;top:0;bottom:0;right:6px;width:3px;display:flex;flex-direction:column;opacity:.45;transform:translateX(var(--px,0px));transition:width .25s var(--ease),opacity .25s ease,transform .3s var(--ease)}
-.mrail.shown .mrail-track{opacity:.9}
-.mrail.pulling .mrail-track{transition:none;width:calc(3px + var(--pull,0) * 3px);opacity:calc(.45 + var(--pull,0) * .55)}
+.t-light .mrail{--mrail-off:50%}
+.mrail-track{position:absolute;top:0;bottom:0;right:6px;width:3px;display:flex;flex-direction:column;transform:translateX(var(--px,0px));transition:width .25s var(--ease),opacity .25s ease,transform .3s var(--ease)}
+.mrail.pulling .mrail-track{transition:none;width:calc(3px + var(--pull,0) * 3px)}
 .mrail.open .mrail-track{opacity:1;width:9px;right:10px;transform:translateX(var(--cx,0px));transition:width .3s cubic-bezier(.22,1,.36,1),right .3s cubic-bezier(.22,1,.36,1),opacity .2s ease}
 .mrail.open.closing .mrail-track{transition:none}
-.mrail.open .mrail-seg{background:color-mix(in oklab,var(--text) 20%,transparent)}
-.mrail.open .mrail-seg.st{background:color-mix(in oklab,var(--h) 60%,transparent)}
-.mrail.open .mrail-seg.here{background:color-mix(in oklab,var(--text) 45%,transparent)}
+.mrail.open .mrail-seg.here{background:color-mix(in oklab,var(--text) 70%,transparent)}
 .mrail.open .mrail-seg.cur{background:var(--rc,var(--text));box-shadow:0 0 10px color-mix(in oklab,var(--rc,var(--text)) 50%,transparent)}
 .mrail-fls{position:absolute;inset:0;pointer-events:none}
 .mrail-fl{position:absolute;right:26px;transform:translateY(-70%);padding:3px 6px;border-radius:6px;background:color-mix(in oklab,var(--bg) 82%,transparent);-webkit-backdrop-filter:blur(8px);backdrop-filter:blur(8px);font:700 12px/1 'Manrope',sans-serif;letter-spacing:.14em;text-transform:uppercase;color:var(--quiet);white-space:nowrap;opacity:0;transition:opacity .2s ease}
 .mrail.open .mrail-fl{opacity:.85}
-.mrail-seg{--h:var(--text);flex:1 1 0;min-height:2px;border-radius:2px;background:color-mix(in oklab,var(--text) 22%,transparent);transition:background-color .3s ease}
+.mrail-seg{--h:var(--text);flex:1 1 0;min-height:2px;border-radius:2px;background:color-mix(in oklab,var(--text) var(--mrail-off),transparent);transition:background-color .3s ease}
 .mrail-seg.fl{margin-top:${FLOOR_GAP}px}.mrail-seg+.mrail-seg:not(.fl){margin-top:${ROOM_GAP}px}
-.mrail-seg.st{background:color-mix(in oklab,var(--h) 70%,transparent)}
-.mrail.pulling .mrail-seg{background:color-mix(in oklab,var(--text) calc(22% + var(--pull,0) * 20%),transparent)}
+.mrail-seg.st{background:color-mix(in oklab,var(--h) 80%,transparent)}
 .mrail-glide{position:absolute;right:6px;width:3px;border-radius:2px;background:color-mix(in oklab,var(--gh,var(--text)) 85%,transparent);opacity:0;pointer-events:none;transition:top .38s cubic-bezier(.22,1,.36,1),height .38s cubic-bezier(.22,1,.36,1),opacity .3s ease,background-color .3s ease}
-.mrail-glide.on{opacity:.45}.mrail.shown .mrail-glide.on{opacity:1}.mrail.open .mrail-glide,.mrail.pulling .mrail-glide{opacity:0}
+.mrail-glide.on{opacity:1}.mrail.open .mrail-glide,.mrail.pulling .mrail-glide{opacity:0}
 /* The tip beside a finger resting on the closed rail. */
 .mrail-tw{position:absolute;right:26px;top:0;pointer-events:none;will-change:transform}
 .mrail-tip{display:flex;align-items:center;gap:8px;margin-top:-17px;padding:8px 12px 8px 10px;border-radius:12px;white-space:nowrap;font:600 12px/1.2 'Manrope',sans-serif;color:var(--text);background:color-mix(in oklab,var(--surface) 94%,transparent);-webkit-backdrop-filter:blur(14px);backdrop-filter:blur(14px);box-shadow:0 0 0 1px var(--line2),0 10px 28px rgba(0,0,0,.3);opacity:0;visibility:hidden;transform:translateX(10px) scale(.96);transform-origin:100% 50%;transition:opacity .18s ease,transform .26s var(--ease),visibility 0s .26s}
@@ -265,7 +270,7 @@ export class Scrub {
       this.layout();
     }
     this.paintState();
-    this.onScroll(true);
+    this.onScroll();
   }
 
   paintState() {
@@ -297,7 +302,10 @@ export class Scrub {
     return k;
   }
 
-  onScroll(quiet) {
+  // The room in view is the bright notch. The rail itself looks the same
+  // whether or not the page is moving: it used to brighten while scrolling
+  // and fade after, which read as the rail jumping (#1900).
+  onScroll() {
     if (!this.rooms.length) return;
     const k = this.inView();
     if (this.isOpen) {
@@ -310,9 +318,6 @@ export class Scrub {
       const h = this.rooms[k] && this.rooms[k].hue; if (h) this.glide.style.setProperty('--gh', h); else this.glide.style.removeProperty('--gh');
       this.glide.classList.add('on');
     }
-    if (quiet === true) return;
-    this.el.classList.add('shown');
-    clearTimeout(this._hideT); this._hideT = setTimeout(() => this.el.classList.remove('shown'), 900);
   }
 
   // ── Closed: the pull that opens it ─────────────────────────────────
@@ -413,7 +418,7 @@ export class Scrub {
     this.isOpen = true; this._here = -1;
     this.el.classList.add('open');
     this.el.style.setProperty('--cx', '0px');
-    requestAnimationFrame(() => { this.layout(); this.onScroll(true); });
+    requestAnimationFrame(() => { this.layout(); this.onScroll(); });
     haptic('heavy');
     this.cur = -1;
   }
@@ -427,7 +432,7 @@ export class Scrub {
     this.cur = -1;
     this.unlight();
     if (!quiet) haptic('light');
-    this.onScroll(true);
+    this.onScroll();
   }
 
   panDown(e) {

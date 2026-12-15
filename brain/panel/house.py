@@ -38,7 +38,7 @@ two tabs cannot disagree about when a house will be ready.
 The contract, which the panel builds against exactly:
 
     GET /api/knowledge/house -> {"generated_at": int, "stores": {...},
-                                 "brief": {...}, "weekly": {...}}
+                                 "brief": {...}}
 
     store keys exactly: rhythm, baselines, thermal, closures, appliances,
     habits, energy
@@ -65,7 +65,8 @@ The contract, which the panel builds against exactly:
 
     brief  = {enabled, last_sent, text, reasons, error, fallback_hour,
               wake_measured}
-    weekly = {enabled, last_sent, text, error, day}
+
+    The weekly report is a note in Insights › Notes (`notes_store`).
 """
 from __future__ import annotations
 
@@ -217,12 +218,12 @@ def forget_energy() -> None:
 # ---------------------------------------------------------------------------
 
 def snapshot(now: float | None = None, week: dict | None = None,
-             brief: dict | None = None, weekly: dict | None = None) -> dict:
+             brief: dict | None = None) -> dict:
     """Every measurement's own answer about itself, in one payload.
 
     Pure over the stores and over what it is handed: `week` is fetched by
-    the caller (it is the one section that needs a session), and the two
-    scheduled-message blocks are the server's, because they are about
+    the caller (it is the one section that needs a session), and the
+    morning brief's block is the server's, because it is about
     what brAIn *said* rather than about what it has measured.
 
     A store that raises is reported `unavailable` naming the exception
@@ -263,7 +264,6 @@ def snapshot(now: float | None = None, week: dict | None = None,
         "generated_at": int(now),
         "stores": stores,
         "brief": brief or {},
-        "weekly": weekly or {},
     }
 
 
