@@ -126,7 +126,9 @@ LEGACY_STOCK = ("The look at this one did not finish, so it is on the list "
 # to judge; its card has one press (`answers` "acknowledge": Done) and
 # no notification carries one (`notify_router.worth_sending`). Never the
 # harm family: a row from those sources is never demoted to a note,
-# whatever it says about itself.
+# whatever it says about itself. And a note about how brAIn behaves, which
+# asks for no decision, is not a card at all: it is kept in Insights ›
+# Notes (`to_notes`, #1943).
 NOTE_SOURCES = frozenset({"personality"})
 NOTE_EXCLUDED = frozenset({"safety", "security", "correction"})
 
@@ -142,12 +144,28 @@ def is_note(row) -> bool:
             or row.get("informational") is True)
 
 
+def to_notes(row) -> bool:
+    """Whether a note is news about how brAIn behaves, which asks nobody for
+    a decision and so belongs in Insights › Notes rather than on the
+    findings list (#1943): a NOTE_SOURCES producer's row, or one filed as
+    `kind: note`. A row a producer files as `informational` status (the
+    pause notice, `budget_lane`) is a note that stays on the list until
+    the state it reports is over."""
+    if not is_note(row):
+        return False
+    return (str(row.get("source") or "") in NOTE_SOURCES
+            or row.get("kind") == "note")
+
+
 def _filed(row):
     if not isinstance(row, dict):
         return row
     if is_note(row):
+        # `to_notes` is read before the kind is rewritten, and rides as a
+        # flag the store reads at its door (`findings_store.add_many`).
         return {**row, "status": "open", "kind": "change", "informational": True,
-                "severity": "info", "fixable": False}
+                "severity": "info", "fixable": False,
+                **({"to_notes": True} if to_notes(row) else {})}
     return {**row, "status": "triaging"}
 
 

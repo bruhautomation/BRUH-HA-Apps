@@ -59,6 +59,7 @@ from pathlib import Path
 
 import atomic_write
 import automation_keys
+import house_words
 import textclip
 
 STORE = Path(os.environ.get("BRAIN_PROPOSALS_FILE", "/data/proposals.json"))
@@ -254,6 +255,15 @@ def knows(obj: dict) -> bool:
     return _known(obj, listing())
 
 
+def _said(text, keep: bool = False) -> str:
+    """A proposal's words as the household reads them: brAIn in the third
+    person ("brAIn keeps its …", never "brAIn keeps brAIn's …") and the
+    reader as "you", never "the homeowner" (`house_words`)."""
+    words = " ".join(str(text or "").split())
+    return house_words.household(house_words.self_said(words, keep=keep)) \
+        if words else ""
+
+
 def add(obj: dict) -> dict | None:
     """Offer a proposal, or `None` if it is already known or the tab is full.
 
@@ -287,8 +297,10 @@ def add(obj: dict) -> dict | None:
         "ts": stamp,
         "key": key,
         "kind": str(obj.get("kind") or "automation")[:40],
-        "title": textclip.clip(str(obj.get("title") or ""), TITLE_MAX),
-        "why": textclip.clip(str(obj.get("why") or ""), 1000),
+        # brAIn as its one narrator and the household as "you" (#1943),
+        # whoever wrote the words: a miner's sentence comes back unchanged.
+        "title": textclip.clip(_said(obj.get("title"), keep=True), TITLE_MAX),
+        "why": textclip.clip(_said(obj.get("why")), 1000),
         "source": str(obj.get("source") or "")[:60],
         "config": obj.get("config"),
         "replay": obj.get("replay"),

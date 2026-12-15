@@ -2223,17 +2223,35 @@ async def _send_brief(now: float) -> str:
     state["memory"] = await asyncio.to_thread(
         _memory_block, entities=subjects, query=_subject_names(subjects))
 
-    result = await _claude(
-        engine.run_analyst, brief.frame(reasons, state),
-        await asyncio.to_thread(_voiced, brief.SYSTEM),
-        eff_model(), brief.TIMEOUT_S, brief.MAX_TURNS,
-        "brief", job="brief")
-    if not result.get("ok"):
-        BRIEF_STATE["last_error"] = str(result.get("error") or "no reply")
-        log.warning("morning brief failed: %s", BRIEF_STATE["last_error"])
+    # Every time of day in the prompt is a token the model writes back and
+    # the measured time fills (#1940): a reply that typed a time itself is
+    # asked for once more with what it typed, and never sent as written.
+    prompt, times = brief.tokenise(brief.frame(reasons, state))
+    system = await asyncio.to_thread(_voiced, brief.SYSTEM)
+    body, strays = "", []
+    for attempt in range(2):
+        asked = prompt if not attempt else (
+            prompt + "\n\n" + brief.retry_note(strays))
+        result = await _claude(
+            engine.run_analyst, asked, system,
+            eff_model(), brief.TIMEOUT_S, brief.MAX_TURNS,
+            "brief", job="brief")
+        if not result.get("ok"):
+            BRIEF_STATE["last_error"] = str(result.get("error") or "no reply")
+            log.warning("morning brief failed: %s", BRIEF_STATE["last_error"])
+            return ""
+        body, strays = brief.fill(
+            brief.tidy(result.get("text") or result.get("raw") or ""),
+            times, style)
+        if not strays:
+            break
+    if strays:
+        BRIEF_STATE["last_error"] = (
+            "the reply wrote a time of day itself instead of the measured "
+            "one, twice, so it was not sent")
+        log.warning("morning brief: %s (%s)", BRIEF_STATE["last_error"],
+                    ", ".join(strays[:4]))
         return ""
-
-    body = brief.tidy(result.get("text") or result.get("raw") or "")
     if not body:
         BRIEF_STATE["last_error"] = "the reply was too short to send"
         log.warning("morning brief: %s", BRIEF_STATE["last_error"])
@@ -15069,6 +15087,12 @@ def _measurement_signals(snapshot: dict, now: float) -> int:
             continue
         if house.withheld_by(eid, "base.unusual") is not None:
             continue
+        # A sensor the household called broken, or one of brAIn's own, is
+        # no line in a batch (#1935) — unless it crossed the freezing limit,
+        # which `base.unusual` raises whatever was said.
+        if ctx.is_set_aside(eid) and not checks.baseline.crosses_safety_limit(
+                st, baseline):
+            continue
         found = baselines.deviation(value, baseline, bucket)
         if not found or abs(found["sigmas"]) < MEASURED_SPREADS:
             continue
@@ -15439,9 +15463,24 @@ def _signal_context() -> signals.RegistryContext:
         return _SIGNAL_CTX["ctx"]
     _SIGNAL_CTX["ctx"] = signals.RegistryContext(
         patterns, _known_entity_ids(), built_at=now,
-        added_safety=_world_safety_roles())
+        added_safety=_world_safety_roles(), set_aside=_set_aside_ids())
     _SIGNAL_CTX["at"] = now
     return _SIGNAL_CTX["ctx"]
+
+
+def _set_aside_ids() -> frozenset[str]:
+    """The entities whose changes start no look and join none (#1935):
+    every entity of a device the household settled (`_settled_devices`,
+    whose floors keep a leak, smoke or gas sensor, a lock, an alarm and a
+    protected entity out) and the `brain` integration's own entities, as
+    the last checks pass read the registry. Unreadable is empty: the cost
+    of the wrong answer is a look about something brAIn could ignore."""
+    out: set[str] = set(_FACTS_CTX.get("self_entities") or ())
+    try:
+        out.update(_settled_devices()[0])
+    except Exception as exc:  # noqa: BLE001
+        log.debug("could not read the settled devices: %s", exc)
+    return frozenset(out)
 
 
 def _signal_entities(signal: dict) -> list[str]:
@@ -16523,8 +16562,9 @@ def _spend_hold(settings: dict) -> str:
 # The budget lane (`budget_lane.py`): while the Resident's looks are held
 # for budget, the held signals about food storage, water and security are
 # checked by rule, at most once per look interval (a held batch is asked
-# every tick), and each kind's notice is filed once per house day.
-BUDGET_LANE_STATE: dict = {"last_at": 0.0, "noted": {}, "tripped": 0,
+# every tick), and one notice says so for the whole pause (#1942).
+BUDGET_LANE_STATE: dict = {"last_at": 0.0, "seen": {}, "tripped_ids": set(),
+                           "resume_swept": False, "tripped": 0,
                            "notices": 0, "last_error": ""}
 
 
@@ -16538,6 +16578,7 @@ async def _budget_lane(settings: dict, excuse: str,
     if now - float(BUDGET_LANE_STATE["last_at"] or 0.0) < RESIDENT_LOOK_S:
         return []
     BUDGET_LANE_STATE["last_at"] = now
+    BUDGET_LANE_STATE["resume_swept"] = False
     try:
         why = await asyncio.to_thread(_spend_hold, settings)
         if not why or why != excuse:
@@ -16555,29 +16596,52 @@ async def _budget_lane(settings: dict, excuse: str,
     return surfaced
 
 
+def _unusual_held() -> bool:
+    """Whether the household's answers hold `base.unusual` back
+    (`rule_record.holds` over its scorecard row), which the budget lane's
+    measured trips answer to as well (#1938). Unreadable holds nothing."""
+    try:
+        row = next((r for r in findings_store.scorecard()
+                    if isinstance(r, dict)
+                    and r.get("source") == "check:base.unusual"), None)
+        return bool(row) and rule_record.holds(row)
+    except Exception as exc:  # noqa: BLE001
+        log.debug("could not read base.unusual's record: %s", exc)
+        return False
+
+
 def _budget_lane_file(pending: list[dict], why: str, now: float) -> list[dict]:
     """`_budget_lane`'s store half, in a thread."""
     store = baselines.load()
     tz, _name = baselines.house_timezone()
     found = budget_lane.check(
         pending, store.get("entities") or {}, _NAMES,
-        findings_store.LIVE_STATES, baselines.hour_of_week(now, tz))
+        findings_store.LIVE_STATES, baselines.hour_of_week(now, tz),
+        unusual_held=_unusual_held())
     trips = [budget_lane.trip_row(t, why) for t in found["trips"]]
     rows = list(trips)
     local = _local_now(now)
-    day = local.date().isoformat()
-    noted = BUDGET_LANE_STATE["noted"]
-    for kind in budget_lane.KIND_ORDER:
-        seen = found["seen"].get(kind)
-        if not seen or noted.get(kind) == day:
-            continue
-        tripped = sum(1 for t in found["trips"] if t["kind"] == kind)
-        rows.append(budget_lane.notice_row(kind, seen, tripped, why, local))
-        noted[kind] = day
-        BUDGET_LANE_STATE["notices"] += 1
+    # ONE notice for the pause, whatever kinds it covers (#1942): what this
+    # pause has read so far, by kind, so a later pass that read more kinds
+    # refreshes the notice rather than filing another.
+    seen = BUDGET_LANE_STATE["seen"]
+    for kind, ids in (found["seen"] or {}).items():
+        have = seen.setdefault(kind, [])
+        have.extend(e for e in ids if e not in have)
+    BUDGET_LANE_STATE["tripped_ids"].update(t["entity"] for t in found["trips"])
+    notice = []
+    if seen:
+        notice = [budget_lane.notice_row(
+            seen, len(BUDGET_LANE_STATE["tripped_ids"]), why, local)]
+        rows += notice
+    before = {findings_store.normalize(f.get("text") or "")
+              for f in findings_store.list_all("live")
+              if f.get("source") == budget_lane.NOTICE_SOURCE}
     created = findings_store.add_many(triage.gate(rows)) if rows else []
-    if trips:
-        findings_store.refresh_details(trips)
+    if notice and findings_store.normalize(notice[0]["text"]) not in before:
+        BUDGET_LANE_STATE["notices"] += 1
+    if trips or notice:
+        findings_store.refresh_details(trips + notice)
     # A trip whose reading is back inside its band is over; one about an
     # entity this pass did not read stays.
     back = {findings_store.normalize(t) for row in found["inside"]
@@ -16590,13 +16654,38 @@ def _budget_lane_file(pending: list[dict], why: str, now: float) -> list[dict]:
         (live - back) | {findings_store.normalize(r["text"]) for r in trips})
     BUDGET_LANE_STATE["tripped"] += sum(
         1 for c in created if c.get("source") == budget_lane.TRIP_SOURCE)
-    if not created:
-        return []
-    # A notice says the skip in its own words; a trip carries the reason.
-    return findings_store.record_triage(
-        {int(c["ts"]): ("untriaged", budget_lane.skipped_because(why)
-                        if c.get("source") == budget_lane.TRIP_SOURCE else "")
-         for c in created}, "", now)
+    trips_filed = [c for c in created
+                   if c.get("source") == budget_lane.TRIP_SOURCE]
+    # The notice is a note (open on filing, nothing for a look to judge).
+    # A trip is shown as nothing having looked at it, which is true: its
+    # detail says a rule read it, and its step stays on the card (a
+    # reason there would read as a look's conclusion and hide the step).
+    notes = [c for c in created if c.get("source") != budget_lane.TRIP_SOURCE]
+    if not trips_filed:
+        return notes
+    return notes + findings_store.record_triage(
+        {int(c["ts"]): ("untriaged", triage.UNJUDGED)
+         for c in trips_filed}, "", now)
+
+
+def _budget_lane_resumed() -> int:
+    """The looks are running again: the pause's notice goes (#1942), and
+    the next pause starts its own count. Trips stay: each is a reading,
+    and its own row ends when the reading is back or a look judges it.
+    Never raises; returns how many notices it cleared."""
+    if not (BUDGET_LANE_STATE["seen"] or BUDGET_LANE_STATE["tripped_ids"]
+            or not BUDGET_LANE_STATE["resume_swept"]):
+        return 0
+    BUDGET_LANE_STATE["seen"] = {}
+    BUDGET_LANE_STATE["tripped_ids"] = set()
+    BUDGET_LANE_STATE["resume_swept"] = True
+    try:
+        return len(findings_store.clear_resolved(
+            {budget_lane.NOTICE_SOURCE, budget_lane.OLD_NOTICE_SOURCE},
+            set()))
+    except Exception as exc:  # noqa: BLE001 — a notice left is not harm
+        log.debug("could not clear the pause notice: %s", exc)
+        return 0
 
 
 async def _resident_stale_sweep(now: float) -> list[dict]:
@@ -16723,6 +16812,8 @@ async def _resident_pass(now: float) -> dict:
         await _budget_lane(settings, excuse, now)
         return {**out, "held": excuse}
     RESIDENT_STATE["last_error"] = ""
+    # Looks run again: the pause's notice goes with the pause (#1942).
+    await asyncio.to_thread(_budget_lane_resumed)
 
     thinking = str(settings.get("thinking") or model_plan.DEFAULT_THINKING)
     if RESIDENT_PARKED:
@@ -19751,9 +19842,14 @@ async def run_checks(reason: str = "schedule") -> dict:
                 (snapshot.get("actions") or {}).get("overrides") or [],
                 signals.from_override, started, _signal_context())
             handed += _measurement_signals(snapshot, started)
-            _resident_offer(signals.from_time(
-                f"checks pass ({reason})", started,
-                text=f"a house-checks pass ran and filed {len(created)} row(s)"))
+            # The pass itself, as a moment, only when it filed something
+            # (#1935): a pass that filed nothing has nothing for a look to
+            # read beside it, and offered alone it started a look.
+            if created:
+                _resident_offer(signals.from_time(
+                    f"checks pass ({reason})", started,
+                    text=f"a house-checks pass ran and filed {len(created)} "
+                         "row(s)"))
         except Exception as exc:  # noqa: BLE001 — the findings are filed
             # either way; a hand-off that fell over must not also take out
             # the pass that found them.
@@ -32099,6 +32195,16 @@ def _terminal_settings() -> dict:
     """The terminal session's own `--settings`, built from what the chat's
     spawn is built from."""
     out = chat_session.conversation_settings()
+    # The terminal's Claude says which conversation its pane holds on every
+    # start, /resume and /clear (`h_terminal_holds`, #1915); the chat's
+    # processes are the panel's own and need no such word.
+    hook = chat_session.CONTEXT_HOOK or ""
+    if hook and os.path.isfile(hook):
+        out.setdefault("hooks", {})["SessionStart"] = [{"hooks": [{
+            "type": "command",
+            "command": f"python3 {hook} --session-start",
+            "timeout": chat_session.CONTEXT_HOOK_TIMEOUT,
+        }]}]
     # Always, where the chat adds it only in bypass: a deny the project file
     # already holds costs nothing when the session asks, and the terminal's
     # switch is read by the start script, after this file was written.
@@ -33466,9 +33572,83 @@ async def h_conversations_search(request: web.Request) -> web.Response:
         days = max(0.0, min(400.0, float(request.query.get("days") or 0)))
     except ValueError:
         raise web.HTTPBadRequest(text="limit and days are numbers") from None
+    where = str(request.query.get("where") or "")
+    if where not in ("", "terminal", "chat", "desktop"):
+        where = ""
     rows = await asyncio.to_thread(conversation_digest.search,
-                                   chat_session.WORK_DIR, query, limit, days)
+                                   chat_session.WORK_DIR, query, limit, days,
+                                   None, where)
     return web.json_response({"conversations": rows})
+
+
+async def h_claude_connector(request: web.Request) -> web.Response:
+    """⚙ › Account: the address Claude desktop and claude.ai add as a custom
+    connector to reach brAIn's memory (#1917), and whether Home Assistant's
+    Model Context Protocol Server, which serves it, is set up.
+
+    The connector is Home Assistant's own `/api/mcp` behind Home Assistant's
+    own sign-in, on Home Assistant's address from outside — never this
+    add-on's port or its ingress path, which nothing outside can reach.
+    Claude's connectors are called from Anthropic's side, so an address
+    only the home network knows cannot work, and the panel says so rather
+    than offering one. Read only; each part is null when it cannot be read.
+    """
+    import aiohttp  # noqa: PLC0415 — the client half, deferred like ha_data
+    import ha_data  # noqa: PLC0415
+
+    external = remote = None
+    set_up = None
+    try:
+        async with aiohttp.ClientSession() as session:
+            try:
+                config = await ha_data._rest_get(session, "/config")
+                external = str((config or {}).get("external_url") or "") or None
+            except Exception as exc:  # noqa: BLE001 — one part of three
+                log.debug("connector: no core config: %s", exc)
+            try:
+                entries, cloud = await ha_data._ws_calls(session, [
+                    {"type": "config_entries/get", "domain": "mcp_server"},
+                    {"type": "cloud/status"}])
+                if entries.get("ok") and isinstance(entries.get("result"), list):
+                    set_up = any(isinstance(e, dict)
+                                 and e.get("domain") == "mcp_server"
+                                 and e.get("state") != "not_loaded"
+                                 for e in entries["result"])
+                status = cloud.get("result") if cloud.get("ok") else None
+                if isinstance(status, dict) and status.get("remote_enabled") \
+                        and status.get("remote_domain"):
+                    remote = "https://" + str(status["remote_domain"])
+            except Exception as exc:  # noqa: BLE001
+                log.debug("connector: no config entries: %s", exc)
+    except Exception as exc:  # noqa: BLE001
+        log.debug("connector: Home Assistant did not answer: %s", exc)
+    base = (external or remote or "").rstrip("/")
+    return web.json_response({
+        "url": f"{base}/api/mcp" if base.startswith("https://") else None,
+        "external_url": external, "remote_url": remote,
+        "mcp_server": set_up})
+
+
+async def h_conversations_file(request: web.Request) -> web.Response:
+    """POST {title, summary}: keep a digest of a conversation had in Claude
+    desktop or claude.ai (#1917), so the chat, the terminal and the search
+    find it. Asked by the voice pool for the LLM API's
+    `brain_file_conversation`, which only Home Assistant's MCP Server is
+    offered and only an administrator may call (`llm_api.call_tool`); here,
+    the same key the search asks for. Only kept, never acted on."""
+    _conversations_gate(request)
+    body = await _json_body(request)
+    try:
+        entry = await asyncio.to_thread(
+            conversation_digest.file_elsewhere,
+            str(body.get("title") or ""), str(body.get("summary") or ""))
+    except ValueError as exc:
+        raise web.HTTPBadRequest(text=str(exc)) from None
+    except OSError as exc:
+        log.warning("could not keep a conversation from elsewhere: %s", exc)
+        raise web.HTTPServiceUnavailable(
+            text="brAIn could not keep that conversation") from None
+    return web.json_response({"ok": True, "id": entry["id"]})
 
 
 # ---- Memory › People and ⚙ › Sources ------------------------------------
@@ -34321,10 +34501,20 @@ async def h_chat_conversations(request: web.Request) -> web.Response:
     # opened vanish from the rail, which read as the conversation being
     # lost; a list that silently omits the current item makes you wonder
     # where it went.
+    # A page of 30, and more on "Show older" (`?limit=`, #1919): a person
+    # who talks to brAIn a few times a day had a month in more than 30 rows,
+    # so a conversation from three weeks ago was never on the list at all.
+    # One row past the page says whether there is more.
+    try:
+        limit = int(request.query.get("limit") or CHATS_PAGE)
+    except ValueError:
+        limit = CHATS_PAGE
+    limit = max(1, min(limit, CHATS_MAX))
     rows: list[dict] = []
     if config_sources is None or config_sources:
         rows += await asyncio.to_thread(
-            conversations.listing, chat_session.WORK_DIR, 30, config_sources)
+            conversations.listing, chat_session.WORK_DIR, limit + 1,
+            config_sources)
     if engine_sources:
         # Card and fix runs live in the engine's own project directory (it
         # runs from CLAUDE_HOME), and they are records, not places to go:
@@ -34333,11 +34523,12 @@ async def h_chat_conversations(request: web.Request) -> web.Response:
         rows += [
             {**row, "view_only": True}
             for row in await asyncio.to_thread(
-                conversations.listing, engine.CLAUDE_HOME, 30,
+                conversations.listing, engine.CLAUDE_HOME, limit + 1,
                 engine_sources, "")
         ]
         rows.sort(key=lambda r: r["modified"], reverse=True)
-    rows = rows[:30]
+    more = len(rows) > limit
+    rows = rows[:limit]
     # Which of these the panel is holding a process for, joined here and
     # once: the listing is Claude Code's store and the marks are ours, and
     # two surfaces each doing their own join is two chances to disagree
@@ -34367,12 +34558,33 @@ async def h_chat_conversations(request: web.Request) -> web.Response:
             row["terminal"] = {"window_id": window["window_id"]}
     return web.json_response({
         "conversations": rows,
+        "more": more,
         "current": session.session_id,
         "sources": await asyncio.to_thread(_conversation_source_counts),
         "sessions": registry.live(),
         "terminal": windows,
         "max_sessions": chat_session.max_sessions(),
     })
+
+
+# The Chats list's page, and the most "Show older" reaches: what the listing
+# reads of a person's rows at most (`conversations.MAX_FILTER_SCAN`, 400).
+CHATS_PAGE = 30
+CHATS_MAX = 400
+
+
+async def h_terminal_holds(request: web.Request) -> web.Response:
+    """POST {pane, session_id}: the terminal's SessionStart hook says which
+    conversation the Claude in its pane now holds (`brain-chat-context.py
+    --session-start`), so a /resume or /clear inside the CLI keeps the
+    window's tag true and the chat never resumes it beside the terminal
+    (#1915). The terminal's Claude holds the key; nothing else may tag."""
+    _conversations_gate(request)
+    body = await _json_body(request)
+    tagged = await asyncio.to_thread(
+        chat_session.tag_terminal_pane, str(body.get("pane") or ""),
+        str(body.get("session_id") or ""))
+    return web.json_response({"ok": bool(tagged)})
 
 
 async def h_terminal_select(request: web.Request) -> web.Response:
@@ -34445,6 +34657,29 @@ def _conversation_source_counts() -> list[dict]:
     return out
 
 
+async def _take_back_from_terminal(session_id: str,
+                                   confirmed: bool) -> dict | None:
+    """Before the chat takes up a conversation a terminal window still runs
+    (the window Continue opened, or the terminal's own first window), that
+    Claude is ended first, the way `handoff` stops the chat's before the
+    terminal resumes it: taking it up beside the terminal's process forked
+    the conversation (#1915). Never without the person's yes, because a
+    quiet window can still hold a half-typed message or an approval waiting
+    for them, and tmux cannot tell. Returns the question to put when not
+    ``confirmed`` (None when nothing holds it); 409 while it is answering."""
+    window = await asyncio.to_thread(chat_session.terminal_holds, session_id)
+    if window is None:
+        return None
+    if not confirmed:
+        return {"ok": False, "in_terminal": True, "take_back": True,
+                "session_id": session_id, "window_id": window["window_id"],
+                "message": chat_session.TERMINAL_TAKE_BACK}
+    if not await asyncio.to_thread(chat_session.release_terminal_window,
+                                   window):
+        raise web.HTTPConflict(reason=chat_session.TERMINAL_BUSY)
+    return None
+
+
 async def h_chat_adopt(request: web.Request) -> web.Response:
     """Take up whatever the classic terminal was last doing.
 
@@ -34469,10 +34704,12 @@ async def h_chat_adopt(request: web.Request) -> web.Response:
     conversation already held is attached rather than spawned twice, and
     nothing is stopped to make the switch: a chat mid-answer goes on
     answering in the background, which is why this no longer refuses one.
-    The terminal's Claude is left completely alone — it is somebody's shell
-    and killing it is not ours to do.
+    The terminal's Claude is ended only when it holds the very conversation
+    being taken up, after the person said yes (`take_back`;
+    `_take_back_from_terminal`, #1915), and its window stays.
     """
-    _conversations_gate(request)
+    _drive_gate(request)
+    take_back = (await _json_body(request)).get("take_back") is True
     registry = _chat_registry()
     attached = _chat()
     held_elsewhere = {s.session_id for s in registry.sessions()
@@ -34491,6 +34728,9 @@ async def h_chat_adopt(request: web.Request) -> web.Response:
         # read as "nothing to take up" — and the pane went on showing the
         # scrollback from before the handoff, with the terminal's turns
         # missing. Nothing is running here to lose, so re-read it.
+        ask = await _take_back_from_terminal(chosen["id"], take_back)
+        if ask is not None:
+            return web.json_response(ask)
         replay = await asyncio.to_thread(
             conversations.transcript, chat_session.WORK_DIR, chosen["id"])
         try:
@@ -34507,6 +34747,9 @@ async def h_chat_adopt(request: web.Request) -> web.Response:
         # switching is then just a change of renderer, which is the point.
         return web.json_response({"ok": True, "adopted": False,
                                   "session_id": attached.session_id})
+    ask = await _take_back_from_terminal(chosen["id"], take_back)
+    if ask is not None:
+        return web.json_response(ask)
     replay = []
     if registry.get(chosen["id"]) is None:
         replay = await asyncio.to_thread(
@@ -35520,6 +35763,9 @@ def make_app() -> web.Application:
     app.router.add_post("/api/chat/adopt", h_chat_adopt)
     app.router.add_post("/api/chat/context", h_chat_context)
     app.router.add_get("/api/conversations/search", h_conversations_search)
+    app.router.add_post("/api/conversations/file", h_conversations_file)
+    app.router.add_get("/api/claude-connector", h_claude_connector)
+    app.router.add_post("/api/terminal/holds", h_terminal_holds)
     app.router.add_post("/api/own", h_own)
     app.router.add_post("/api/chat/resume", h_chat_resume)
     app.router.add_post("/api/chat/model", h_chat_model)
@@ -35768,7 +36014,10 @@ def make_app() -> web.Application:
             # Binary sensors a confident entity reading made safety
             # sensors. It can only add: a device class wins whatever this
             # says (`signals.RegistryContext.safety_class_of`).
-            safety_roles=_world_safety_roles)
+            safety_roles=_world_safety_roles,
+            # A sensor the household called broken, and brAIn's own
+            # entities, start no look (#1935).
+            set_aside_ids=_set_aside_ids)
         await EVENT_BUS.start()
         app["tasks"]["resident"] = _supervise(
             "resident", _resident_loop(),

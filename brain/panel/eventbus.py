@@ -211,7 +211,8 @@ class EventBus:
     def __init__(self, on_signal, *, on_event=None, known_ids=None,
                  protected=None, session_factory=None,
                  event_types=EVENT_TYPES, clock=time.time,
-                 rhythm_payload=None, tz=None, safety_roles=None):
+                 rhythm_payload=None, tz=None, safety_roles=None,
+                 set_aside_ids=None):
         self._on_signal = on_signal
         self._on_event = on_event
         self._known_ids = known_ids
@@ -221,6 +222,10 @@ class EventBus:
         # Assistant gave a sensor is read off the event itself and wins
         # whatever this answers (`RegistryContext.safety_class_of`).
         self._safety_roles = safety_roles
+        # The entities whose changes can lead nowhere (#1935,
+        # `signals.RegistryContext.set_aside`), as a callable for
+        # `known_ids`' reason.
+        self._set_aside_ids = set_aside_ids
         self._protected = protected
         self._session_factory = session_factory
         self._event_types = tuple(event_types)
@@ -357,8 +362,16 @@ class EventBus:
             except (OSError, ValueError, TypeError) as exc:
                 log.debug("event bus could not read the safety roles: %s", exc)
                 added = dict(self._ctx.added_safety)
+        aside: frozenset[str] = frozenset()
+        if callable(self._set_aside_ids):
+            try:
+                aside = frozenset(self._set_aside_ids() or ())
+            except (OSError, ValueError, TypeError) as exc:
+                log.debug("event bus could not read the set-aside ids: %s", exc)
+                aside = self._ctx.set_aside
         self._ctx = signals.RegistryContext(patterns, known, built_at=now,
-                                            added_safety=added)
+                                            added_safety=added,
+                                            set_aside=aside)
         self._ctx_at = now
         return self._ctx
 

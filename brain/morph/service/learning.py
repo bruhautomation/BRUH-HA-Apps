@@ -108,6 +108,14 @@ SCHEMA = {
                 "quote": {"type": "string",
                           "description": "For a move whose ground is asked: the household's own words, "
                                          "copied from a change they asked brAIn for."},
+                "before": {"type": "string",
+                           "description": "For a change to a card that holds a control: what the "
+                                          "control looks like and does now, in plain words to the "
+                                          "household (\"a tile you tap to switch the fan on or off\"). "
+                                          "No rule names or numbers."},
+                "after": {"type": "string",
+                          "description": "For a change to a card that holds a control: what it will "
+                                         "look like and do after the change, in the same plain words."},
                 "why": {"type": "string", "description": "One sentence of evidence from the digest."},
                 "change": {"type": "string",
                            "description": "The instruction Morph will hand you if they press Do it."},
@@ -525,7 +533,25 @@ def design_rule_texts(agents_text: str | None = None) -> dict[int, str]:
     for m in _NUMBERED.finditer(body):
         whole = " ".join(m.group(2).replace("**", "").replace("`", "").split())
         head = re.match(r"\*\*(.+?)\*\*", m.group(2).strip(), re.DOTALL)
-        out[int(m.group(1))] = whole if len(whole) <= 240 or not head else " ".join(head.group(1).split())
+        # A rule's bold head that is a sentence of its own is its NAME
+        # ("One grammar."), which tells the household nothing (#1943): what
+        # it says is the sentences after it, as many whole ones as fit. A
+        # head the sentence runs on from ("Scenes sit above lights, as
+        # words…") is part of the rule.
+        said = whole
+        if head and head.group(1).strip().endswith((".", "!", "?")):
+            name = " ".join(head.group(1).split())
+            rest = whole[len(name):].strip() if whole.startswith(name) else ""
+            if rest:
+                said = rest
+        if len(said) > 240:
+            kept = ""
+            for sentence in re.split(r"(?<=[.!?])\s+", said):
+                if len(kept) + len(sentence) + 1 > 240:
+                    break
+                kept = f"{kept} {sentence}".strip()
+            said = kept or wording.clip(said, 240)
+        out[int(m.group(1))] = said
     return out
 
 
@@ -593,6 +619,17 @@ def changes_control(row: dict, dash: dict) -> bool:
     return any(holds_control(c) for g in (sec or {}).get("groups") or [] for c in g.get("cards") or [])
 
 
+def control_shift(row: dict) -> str:
+    """"Now: … After: …" from a suggestion's typed `before` and `after`
+    (what the control looks like and does today, and after the change),
+    or "" when either is missing or says the same as the other."""
+    before = " ".join(str(row.get("before") or "").split()).rstrip(".")
+    after = " ".join(str(row.get("after") or "").split()).rstrip(".")
+    if len(before) < 8 or len(after) < 8 or _plain(before) == _plain(after):
+        return ""
+    return f"Now: {wording.clip(before, 160)}. After: {wording.clip(after, 160)}."
+
+
 def control_change_why(row: dict, d: dict, rules: dict[int, str] | None = None) -> str:
     """Why a change in place to a control may be proposed, in Morph's words,
     or "" when it may not (#1753). A control is kept for the time it is
@@ -602,8 +639,14 @@ def control_change_why(row: dict, d: dict, rules: dict[int, str] | None = None) 
     two checks), or on what the card shows being dead (`removal_why`'s)."""
     ground = row.get("ground")
     if ground in ("layout", "asked"):
-        why = move_why(row, d, rules)
-        return why.replace("Nothing moves unless", "Nothing changes unless") if why else ""
+        # What the control does now and what it will do after, in the
+        # pass's typed fields (#1943): "follows a layout rule" alone gives
+        # nobody a way to know what they are agreeing to, so a change to a
+        # control that does not say both is not made.
+        shift = control_shift(row)
+        why = move_why(row, d, rules) if shift else ""
+        return (shift + " " + why.replace("Nothing moves unless", "Nothing changes unless")
+                if why else "")
     if ground in ("gone", "unavailable"):
         why = removal_why(row, d)
         return why.replace("Nothing is removed unless you say yes, and Undo puts it back.",
@@ -1702,8 +1745,10 @@ def build_prompt(d: dict, dash_text: str, lessons, declined: dict,
         "how it was used (trimming a lights group to the lights that were pressed takes the others",
         "away): a change in place to a control rests on the same two things as a move (its rule",
         "number or the household's quote), or on its card being gone or long unavailable, and Morph",
-        "writes the reason the household sees from what it checked. Say what each suggestion does in",
-        "`action`, what it rests on in `ground`, and for a move list every section it reorders in",
+        "writes the reason the household sees from what it checked. A change to a control also says",
+        "what the control looks like and does now in `before` and after the change in `after`, in",
+        "plain words to the household; one without both is not shown. Say what each suggestion does",
+        "in `action`, what it rests on in `ground`, and for a move list every section it reorders in",
         "`moves`.",
         "",
         "Sections in dashboard order, with how often each was used and when:",

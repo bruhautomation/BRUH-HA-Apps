@@ -3692,6 +3692,50 @@ def _asks_about_own_setup(row: dict) -> bool:
         row.get("text"), row.get("claim"))
 
 
+# A note kept in Notes is not kept again while one of the same title is
+# this recent.
+NOTE_REPEAT_S = 7 * 86400
+# The title of a one-sentence note, whose sentence is its body.
+NOTE_TITLE = "A change in how brAIn works"
+
+
+def _kept_as_notes(objs: list[dict]) -> list[dict]:
+    """``objs`` less the notes about how brAIn behaves (`triage.to_notes`,
+    flagged `to_notes` by the gate), which are kept in Insights › Notes
+    instead of on the findings list (#1943): they ask nobody for a decision.
+    Their words are brAIn's in the third person and the household's as
+    "you" (`house_words.self_said` / `household`). A note whose title was
+    kept in the last week (title and body) is not kept twice. Never raises: a note that
+    cannot be kept is dropped, never filed as a finding."""
+    rest = [o for o in objs or [] if not (isinstance(o, dict)
+                                          and o.get("to_notes"))]
+    notes = [o for o in objs or [] if isinstance(o, dict) and o.get("to_notes")]
+    if not notes:
+        return rest
+    try:
+        import notes_store  # noqa: PLC0415 — panel-local leaf
+        recent = {normalize((n.get("title") or "") + (n.get("body") or ""))
+                  for n in notes_store.listing()["notes"]
+                  if time.time() - float(n.get("at") or 0) < NOTE_REPEAT_S}
+        for o in notes:
+            title = house_words.household(house_words.self_said(
+                " ".join(str(o.get("text") or "").split()), keep=True))
+            body = house_words.household(house_words.self_said(
+                str(o.get("detail") or "").strip()))
+            if not body:
+                # One sentence is the note's body under a plain title, so
+                # the pane does not show it twice.
+                title, body = NOTE_TITLE, title
+            if not normalize(body) or normalize(title + body) in recent:
+                continue
+            if notes_store.add(textclip.clip(title, notes_store.MAX_TITLE),
+                               body):
+                recent.add(normalize(title + body))
+    except Exception as exc:  # noqa: BLE001
+        log.warning("could not keep a note in Notes: %s", exc)
+    return rest
+
+
 @_mutates
 def add_many(objs: list[dict]) -> list[dict]:
     """Record a batch of wire-shaped findings in ONE read and ONE write.
@@ -3704,6 +3748,7 @@ def add_many(objs: list[dict]) -> list[dict]:
     ending behave like Forget, and the analyst would re-report next week the
     thing you answered today.
     """
+    objs = _kept_as_notes(objs)
     items = _load()
     live = {normalize(f.get("text", "")) for f in items}
     seen = set(live)
