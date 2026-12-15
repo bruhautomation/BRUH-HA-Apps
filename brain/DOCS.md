@@ -1243,6 +1243,11 @@ simply because you prefer it.
   are never handed them. Only the chat and terminal you type into here can
   search them (and, for an administrator, Claude desktop through Home
   Assistant's MCP Server); Morph's Ask and phone replies cannot.
+  The panel refuses requests for conversations from anything without the
+  chat's key, but that is not a wall between Claude runs: every run is the
+  same `claude` user, and one given an unrestricted shell (a task or phone
+  reply with *Let brAIn act without asking* on) can read the conversation
+  files on disk directly.
 - **Built for a phone**, not merely tolerable on one: a key toolbar that stays above
   the software keyboard, working copy/paste, swipe-scroll, an iOS dictation fix, and
   a top bar that folds away while you're typing so the terminal gets the screen.

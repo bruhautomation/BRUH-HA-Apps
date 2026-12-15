@@ -348,7 +348,8 @@ fi
 chat_state=$(printf 'header = "X-Brain-Conversations: %s"\n' "$conv_key" \
     | curl -s -m 5 -K - "http://127.0.0.1:8099/api/chat/state" 2>/dev/null)
 if [ -z "$conv_key" ]; then
-    info "Chat session state: not readable from here (it takes the chat's own key)"
+    # Not a pass: nothing was looked at, so a broken chat would look the same.
+    info "Chat session state: NOT CHECKED (no conversations key here; run brain doctor in the terminal or from the panel to check it)"
 elif [ -n "$chat_state" ]; then
     cstate=$(echo "$chat_state" | jq -r '.state // empty' 2>/dev/null)
     cerror=$(echo "$chat_state" | jq -r '.error // empty' 2>/dev/null)
