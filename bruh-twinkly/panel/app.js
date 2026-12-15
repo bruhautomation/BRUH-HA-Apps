@@ -660,7 +660,11 @@ async function renderPreview() {
       ? `Uses about ${out.usage < 1 ? "<1" : Math.round(out.usage)}% of ${tree ? possessive(tree.name) : "the lights'"} memory` : "";
     $("#stageNote").textContent = out.note || "";
   } catch (err) {
-    if (seq === renderSeq) $("#stageNote").textContent = err.message;
+    // A failed fetch says "Failed to fetch"; say what failed instead. The
+    // add-on's own answer (err.data) is already a sentence.
+    if (seq === renderSeq) {
+      $("#stageNote").textContent = err.data ? err.message : "The preview could not be drawn.";
+    }
   }
 }
 
