@@ -228,6 +228,23 @@ EVENT_WORDS = {
 }
 
 
+# What a person's and an alarm panel's raw states say, as Home Assistant's
+# frontend words them: a Timeline row read "Sam · home → not_home" and
+# "House alarm · disarmed → armed_home" (#1991). Keyed on the domain; a zone
+# a person is in is its own name already and stays as it is.
+DOMAIN_WORDS = {
+    "person": {"home": "home", "not_home": "left"},
+    "device_tracker": {"home": "home", "not_home": "left"},
+    "alarm_control_panel": {
+        "disarmed": "disarmed", "armed_home": "armed, at home",
+        "armed_away": "armed, away", "armed_night": "armed, night",
+        "armed_vacation": "armed, on vacation",
+        "armed_custom_bypass": "armed, custom bypass",
+        "arming": "arming", "disarming": "disarming", "pending": "pending",
+        "triggered": "triggered"},
+}
+
+
 def said_words(entity_id: str, device_class: str, name: str,
                first: str, last: str, own: str = "") -> dict:
     """``{"called", "said_first", "said_last"}`` for a classed
@@ -243,6 +260,10 @@ def said_words(entity_id: str, device_class: str, name: str,
     problem is, so its row is "Remote · reported low battery" rather than
     "Remote Low battery · reported a problem" (#1822). Used only when the
     shown name ends with it, so the device's name is what is left."""
+    by_domain = DOMAIN_WORDS.get(domain_of(entity_id))
+    if by_domain:
+        return {"said_first": by_domain.get(_norm(first), str(first or "")),
+                "said_last": by_domain.get(_norm(last), str(last or ""))}
     klass = str(device_class or "").strip().lower()
     words = EVENT_WORDS.get(klass)
     if domain_of(entity_id) != "binary_sensor" or not words:
@@ -481,6 +502,7 @@ def group(actions: list[dict], classes: dict[str, str] | None = None,
             ep.pop("problem", None)
             ep.pop("_routine", None)
     out = _fold_repeats(out)
+    out = _fold_live(out, now)
     _mark_restarts(out, restarts)
     out.extend(restarts)
     # In each section, a safety problem reads first, then what happened
@@ -636,13 +658,59 @@ def _agree_with_now(newest: list[dict], live: dict[str, dict],
             "states": [{"ts": changed, "state": state,
                         "cause": "unattributed", "by_name": ""}],
             "causes": {}, "cause": "unattributed", "by_name": "",
-            # Read off the house rather than the logbook — the panel says
-            # so, because the change it stands for is the one the logbook
-            # did not record.
+            # Read off the house rather than the logbook: the dropout and
+            # repeat folds leave it alone, and `_fold_live` then makes it
+            # the end of the row before it.
             "from_live": True, "open": True,
             "duration_s": max(0.0, upto - changed),
         })
     return added
+
+
+def _fold_live(episodes: list[dict], now: float | None) -> list[dict]:
+    """The state the house is in now, as the end of the row it ends (#1991).
+
+    `_agree_with_now` reads it as a row of its own (`from_live`) or a mark
+    on the newest row (`live`), which is what the dropout and repeat folds
+    above need to tell a device that came back from one that did not. Shown
+    that way, each blind the logbook missed closing was an "open" row and a
+    second "closed" row noting that the logbook had none, unlike every other
+    blind's one "open → closed". So once those folds are done, the live
+    state ends the entity's newest row: its last state, and its end when
+    the house says when it changed. A row a fold took away (a restart's, a
+    repeat's) leaves the live row standing as an ordinary row."""
+    newest: dict[str, dict] = {}
+    for ep in episodes:
+        if ep.get("kind") or ep.get("from_live") or not ep.get("entity_id"):
+            continue
+        was = newest.get(ep["entity_id"])
+        if was is None or ep["ended"] > was["ended"]:
+            newest[ep["entity_id"]] = ep
+    out: list[dict] = []
+    for ep in episodes:
+        if ep.get("from_live"):
+            into = newest.get(ep.get("entity_id"))
+            if into is None or into["ended"] > ep["started"]:
+                ep.pop("from_live", None)
+                out.append(ep)
+                continue
+            into["last"] = ep["last"]
+            into["ended"] = ep["started"]
+            into["count"] = int(into.get("count") or 0) + 1
+            into["states"] = ([{"ts": ep["started"], "state": ep["last"],
+                                "cause": "unattributed", "by_name": ""}]
+                              + list(into.get("states") or []))[:MAX_STATES]
+            into["open"] = _active(ep["last"])
+            upto = float(now) if (into["open"] and now) else into["ended"]
+            into["duration_s"] = max(0.0, upto - into["started"])
+            into.pop("live", None)
+            continue
+        if ep.get("live") is not None and newest.get(ep.get("entity_id")) is ep:
+            # The logbook holds a change the state does not: the row ends
+            # in what the house says now, at the time the logbook gives.
+            ep["last"] = str(ep.pop("live"))
+        out.append(ep)
+    return out
 
 
 def restart_episodes(lifecycle: list[dict]) -> list[dict]:

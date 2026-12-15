@@ -363,8 +363,9 @@ Then use it in `dashboard.yaml` as `type: custom:morph-pets`. The contract:
   Morph's own tiles do this with `statusHtml` (`cards.js`); a built card does
   it with a container query (`@container (min-width: …)`) that shows the
   later parts, and `white-space: nowrap` on the line.
-- **A group's summary leads with the count of what is on, and its names
-  are a part that is shown whole or not at all.** A tile for several things
+- **A group's summary leads with the count of what is on, its names
+  are a part that is shown whole or not at all, and it never sits over the
+  card's title.** A tile for several things
   (lights, equipment, switches, covers, media players, people) says how many
   are on, then how many are off ("3 on · 3 off", "20 of 31 on", "All
   equipment off", "3 of 4 open", "Dana home, Eli away"), and names which are
@@ -376,10 +377,27 @@ Then use it in `dashboard.yaml` as `type: custom:morph-pets`. The contract:
   390px, where a tile of six usually says the counts alone. Say the count
   first, then at most two names, then "and 3 more"; put the full list in the
   opened card.
+  A card's header keeps its title and icon readable at 390px: the summary
+  beside the title is the count alone ("9 screens on") where the names do
+  not fit, or a line of its own under the title, in the normal flow (never
+  `position:absolute` over the title, never a fixed header height that a
+  wrapped list spills out of).
   Every tile of a kind uses one format ("N of M on" for all of them, a level
   labelled "avg 62%", never "mixed" on one tile and "1%" on another), and a
   count of members that cannot be reached is labelled ("2 unavailable") or
   moved to the opened card.
+- **A media card lists each screen or speaker once, and "On" means
+  something is on it.** A TV often has several entities: its own media
+  player, a cast player and a remote on the same device. Group them by the
+  entity registry's `device_id` (`this._hass.entities[id].device_id`) into
+  one row named by the device, and say its state from the entity that is
+  doing something: playing, paused or buffering on any of them, else On
+  when the TV's own player is `on`. A cast player that is `idle`, `off` or
+  `standby` with no `media_title` has nothing on it: it is not On, and a
+  switch drawn for it is off. The count in the header is of those rows and
+  uses the rule Morph's own "everything off" button uses (playing, paused,
+  buffering or on, one per device, leaving out anything labelled
+  `always_on`), so two cards on one page never give two counts.
 - **A thing's state is said once in a card.** The tile, a row and the opened
   card each say what a thing is doing in one place: not "Off" in the header
   and "Off" on a badge beside it, not "Zone 2 on" over a row that says "On",
@@ -447,8 +465,9 @@ Then use it in `dashboard.yaml` as `type: custom:morph-pets`. The contract:
   at the top of the page asks for a restart when brAIn's update needs one,
   and Home Assistant's Repairs says the rest.
 - **A door the house usually leaves open is calm, anything unlocked or
-  unusual leads in a headline of two lines at most, and every row says
-  whether it is a door or a window.** A card about doors, windows and locks reads brAIn's door
+  unusual leads in a headline of two lines at most, every row says
+  whether it is a door or a window, and a Lock button never cuts a door's
+  name.** A card about doors, windows and locks reads brAIn's door
   habits before it colours an open door: `this._hass.callWS({type:
   "morph/load"})` answers `brain.feed.doors`, keyed by entity id, where
   `now` is the share of this hour that door is usually open (absent when
@@ -467,6 +486,12 @@ Then use it in `dashboard.yaml` as `type: custom:morph-pets`. The contract:
   says what kind it is from the entity's `device_class` ("Office · window ·
   open", "Garage · garage door · closed"), so every count on the card is a
   count of things the card names. Morph's own `list` card does this.
+  At 390px a door's name beside its Lock or Unlock button is whole: the
+  button keeps its word (`flex:none`) and the name takes the rest and
+  wraps to a second line (`min-width:0`, `overflow-wrap:anywhere`, no
+  `text-overflow:ellipsis`), and a small tile too narrow for both puts the
+  button on a row under the name. A title in capitals is spaced wider, so
+  measure it as drawn: "MUDR…" is the name cut, not shortened.
 - **An old reading is marked old.** A card that dates its readings ("64.2° ·
   50 min ago") marks one that has not been updated for 30 minutes or more
   as stale (dimmed, with its age in words) so it is never read as a live
@@ -482,7 +507,8 @@ Then use it in `dashboard.yaml` as `type: custom:morph-pets`. The contract:
   or under the plot, and its axis labels never print over one another at
   390px (fewer ticks, or the labels in a row under the plot).
 - **A door is open only when its contact sensor says so, and locked or
-  unlocked by its lock: a door whose contact reads closed is never "open".** A door with a smart lock often has two door sensors, the lock's
+  unlocked by its lock: a door whose contact reads closed is never "open",
+  in a row or in a summary.** A door with a smart lock often has two door sensors, the lock's
   own and a contact sensor on the door. `brain.feed.door_pairs` (from
   `morph/load`) names them, keyed by the lock's own sensor:
   `{lock, contact}`. The door is open only while the contact reads open.
@@ -494,6 +520,13 @@ Then use it in `dashboard.yaml` as `type: custom:morph-pets`. The contract:
   names the door (its headline, a chip, its row) uses one word for the
   pair: "Open", "Unlocked" or "Locked", as Morph's story and brAIn's
   summary do, so the top of the page and the card never disagree.
+  A summary or headline a card shows (brAIn's sentence on
+  `sensor.brain_house`, a `converse` answer) is held to the same pair: a
+  card asking brAIn sends the door's entity ids as `entities`, and Morph
+  tells brAIn which sensors disagree; a card showing an older sentence
+  leaves out a clause that calls a door open while its contact reads
+  closed, as Morph's story does (`checkDoorClaims`), or says beside it
+  that the door's two sensors disagree.
 - **A script or scene a Morph tile already runs is not a second control in a
   card.** A Bedtime pill saying "tap to run" in a card above a Bedtime tile
   saying "Ran last night 12:35 AM" reads as two different things. Leave it to

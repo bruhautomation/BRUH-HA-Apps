@@ -355,12 +355,14 @@ class RegistryContext:
     own attributes, which is why they take one.
     """
 
-    __slots__ = ("protected", "known", "built_at", "added_safety")
+    __slots__ = ("protected", "known", "built_at", "added_safety",
+                 "set_aside")
 
     def __init__(self, protected: list[str] | None = None,
                  known: set[str] | frozenset[str] | None = None,
                  built_at: float = 0.0,
-                 added_safety: dict[str, str] | None = None):
+                 added_safety: dict[str, str] | None = None,
+                 set_aside: set[str] | frozenset[str] | None = None):
         self.protected = [str(p).strip().lower()
                           for p in (protected or []) if str(p).strip()]
         self.known = frozenset(known or ())
@@ -372,6 +374,13 @@ class RegistryContext:
         self.added_safety = {
             str(k): str(v) for k, v in (added_safety or {}).items()
             if str(v) in HOT_SAFETY_CLASSES}
+        # Entities whose readings can lead nowhere (#1935): the ones the
+        # household said are broken or asked brAIn to stop watching, the
+        # floors already applied (`server._settled_devices`: never a leak,
+        # smoke or gas sensor, a lock, an alarm or a protected entity), and
+        # brAIn's own (`brain` integration entities). `is_set_aside`
+        # adds brAIn's helper scripts by their id.
+        self.set_aside = frozenset(set_aside or ())
 
     def is_protected(self, entity_id: str) -> bool:
         """`automation_writer.is_protected`, never a second matcher.
@@ -388,6 +397,16 @@ class RegistryContext:
     def is_known(self, entity_id: str) -> bool:
         """Whether brAIn holds a fact about this entity."""
         return str(entity_id or "") in self.known
+
+    def is_set_aside(self, entity_id: str) -> bool:
+        """Whether a change on this entity can lead nowhere (above): one the
+        household settled, an entity of brAIn's own integration, or one of
+        brAIn's own scripts (`script.brain_…`, `BRAIN_ID_PREFIX`)."""
+        eid = str(entity_id or "")
+        if eid in self.set_aside:
+            return True
+        domain, _, object_id = eid.partition(".")
+        return domain == "script" and object_id.startswith(BRAIN_ID_PREFIX)
 
     @staticmethod
     def is_closure(entity_id: str, attrs: dict | None = None) -> bool:
@@ -673,6 +692,12 @@ def from_state_change(event: dict, ctx: RegistryContext, now: float,
     closure = ctx.is_closure(entity, attrs)
     known = ctx.is_known(entity)
     if not (protected or person or safety_class or closure or known):
+        return None
+    # A sensor the household called broken, and brAIn's own scripts and
+    # entities, start no look and join none (#1935): their readings are
+    # evidence of nothing. A protected entity or a safety sensor is never
+    # set aside here, whatever was said.
+    if ctx.is_set_aside(entity) and not (protected or safety_class):
         return None
 
     # A safety sensor is hot when it is *tripped*, never when it clears —

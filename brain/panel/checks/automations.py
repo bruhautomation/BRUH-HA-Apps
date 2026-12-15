@@ -649,6 +649,25 @@ def _traces_for(snap: dict, key: str) -> list[dict]:
     return rows
 
 
+def _runs_on_current_definition(snap: dict, key: str) -> list[dict]:
+    """`_traces_for`, less the runs that started before the automation's
+    definition last changed (#1939; `snapshot.definition_changes`).
+
+    A run is a verdict on the steps it ran, and a step since rewritten is
+    not the automation any more: "5 of 5 runs failed" about a call that was
+    replaced days ago kept a repaired automation reported as failing until
+    it happened to fire again. With every kept run older than the change
+    the answer is empty — changed, not yet run again — and the checks that
+    judge an automation by its runs file nothing, which lets an existing
+    row clear. A key the journal never saw change keeps every run.
+    """
+    rows = _traces_for(snap, key)
+    changed = (snap.get("definition_changed") or {}).get(key)
+    if not changed:
+        return rows
+    return [r for r in rows if _trace_start_ts(r) >= float(changed)]
+
+
 def _trace_start(trace: dict) -> str:
     return str((trace.get("timestamp") or {}).get("start") or "")
 
@@ -1576,7 +1595,7 @@ def trace_error(snap: dict, now: float) -> list[dict]:
     house = House(snap)
     failing: list[dict] = []
     for item in _traced(house):
-        rows = _traces_for(snap, item["key"])
+        rows = _runs_on_current_definition(snap, item["key"])
         if not rows:
             continue
         rows = sorted(rows, key=_trace_end_ts)
@@ -1864,7 +1883,7 @@ def condition_never_passes(snap: dict, now: float) -> list[dict]:
         if _polled_guard(configs.get(item["key"].split(".", 1)[1])):
             continue
         eid = item["entity_id"]
-        rows = _traces_for(snap, item["key"])
+        rows = _runs_on_current_definition(snap, item["key"])
         if len(rows) < CONDITION_MIN_RUNS:
             continue
         if not all(str(r.get("script_execution") or "") == "failed_conditions"
@@ -1942,7 +1961,7 @@ def already_running(snap: dict, now: float) -> list[dict]:
         if _skips_silently(configs.get(item["key"].split(".", 1)[1])):
             continue
         eid = item["entity_id"]
-        rows = _traces_for(snap, item["key"])
+        rows = _runs_on_current_definition(snap, item["key"])
         recent = []
         for r in rows:
             if str(r.get("script_execution") or "") != "failed_single":

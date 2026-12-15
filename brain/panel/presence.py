@@ -89,6 +89,7 @@ from pathlib import Path
 
 import atomic_write
 import features
+import house_words
 import personality
 import prompt_kit
 import textclip
@@ -1332,7 +1333,9 @@ def write_growth(growth: list[dict], now: float,
     week = sum(1 for g in mine if abs(_num(g.get("at")) - now) < 7 * 86400)
     written = 0
     for item in growth[:GROWTH_PER_NIGHT]:
-        text = str(item.get("text") or "")
+        # The household is "you" in a note brAIn writes about itself, never
+        # "the owner" (#1943).
+        text = house_words.household(str(item.get("text") or ""))
         if week >= GROWTH_PER_WEEK:
             break
         if not text or refusal_of(text, growth=True, name=name) \
@@ -1499,6 +1502,9 @@ SYSTEM = prompt_kit.assemble(
 - A growth note is about brAIn, never a rule for the household, and
   never about its voice or its name. Write it as a note to yourself
   ("Keep evening touches to one line"), never naming brAIn or its name.
+  It says what will be different in plain words: never the name of one
+  of brAIn's rules or a quote of its instructions, and the household is
+  "you", never "the owner" or "the homeowner".
 - The paragraph follows every rule above and the growth note's: about
   how brAIn is, written as "I", under 1200 characters, one paragraph, no
   lists. It never restates or changes the name or the personality the

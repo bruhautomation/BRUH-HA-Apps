@@ -605,6 +605,11 @@ const MEDIA_ACTIVE = ['playing', 'paused', 'buffering', 'on'];
 const mediaOn = (hass) => Object.keys(hass.states).filter((e) => domainOf(e) === 'media_player' && MEDIA_ACTIVE.includes(hass.states[e].state)
   && !(((hass.entities || {})[e] || {}).labels || []).some((l) => /^always[ _]on$/.test(l)));
 
+// How many things, not entities: a TV and the cast player and remote on
+// the same device are one screen (#1995), so a count of what is on agrees
+// with a card that lists each device once.
+export const deviceCount = (hass, ids) => new Set(ids.map((e) => (((hass.entities || {})[e] || {}).device_id) || e)).size;
+
 // When something happened, as a person says it: util.js's pastWhen, the one
 // style every card uses ("9:14 PM", "yesterday 9:10 PM", "Nov 18, 8:03 PM").
 export const whenWord = (t) => pastWhen(t || '');
@@ -614,8 +619,15 @@ const button = {
   // options.all_media: the button turns off every media player that is on (house change).
   // options.panic: [siren ids]: a panic button that sounds them all on a second tap, and silences them (house change).
   face: (ctx) => {
-    if (ctx.card.options && ctx.card.options.panic) { const on = panicOn(ctx); return stripFace({ kind: 'none', icon: 'shield', accent: 'var(--rose)', iconColor: 'var(--rose)', active: on.length > 0, action: on.length ? 'Silence' : 'Sound', armed: ctx.confirm || '', actionColor: on.length ? 'var(--indigo)' : 'var(--rose)', name: ctx.name, val: on.length ? 'Sirens sounding' : 'Sirens off', hint: ctx.hint }); }
-    if (ctx.card.options && ctx.card.options.all_media) { const on = mediaOn(ctx.hass); const pl = on.filter((e) => ctx.hass.states[e].state === 'playing').length; return stripFace({ kind: 'none', icon: 'power', accent: ctx.accent, active: on.length > 0, name: ctx.name, val: pl ? `${pl} playing` : on.length ? `${on.length} on` : 'Nothing playing', hint: ctx.hint }); }
+    if (ctx.card.options && ctx.card.options.panic) {
+      // A siren whose mains are disconnected is said on the closed card in
+      // the warning colour (#1996): "Sirens off" under Sound read as ready
+      // while both had lost power, and only the opened card said so.
+      const on = panicOn(ctx); const all = [].concat(ctx.card.options.panic); const cut = sirensUnplugged(ctx.hass, all);
+      const val = on.length ? 'Sirens sounding' : cut.length ? unpluggedWords(ctx.hass, cut, all) : 'Sirens off';
+      return stripFace({ kind: 'none', icon: 'shield', accent: 'var(--rose)', iconColor: 'var(--rose)', active: on.length > 0, action: on.length ? 'Silence' : 'Sound', armed: ctx.confirm || '', actionColor: on.length ? 'var(--indigo)' : 'var(--rose)', name: ctx.name, val, valColor: !on.length && cut.length ? 'var(--amber)' : undefined, hint: ctx.hint });
+    }
+    if (ctx.card.options && ctx.card.options.all_media) { const on = mediaOn(ctx.hass); const pl = deviceCount(ctx.hass, on.filter((e) => ctx.hass.states[e].state === 'playing')); const n = deviceCount(ctx.hass, on); return stripFace({ kind: 'none', icon: 'power', accent: ctx.accent, active: on.length > 0, name: ctx.name, val: pl ? `${pl} playing` : n ? `${n} on` : 'Nothing playing', hint: ctx.hint }); }
     const st = ctx.st; const script = domainOf(ctx.card.entity) === 'script';
     const last = st && (script ? st.attributes.last_triggered : st.state);
     const w = whenWord(last);
@@ -628,19 +640,13 @@ const button = {
   more: (ctx) => {
     if (!(ctx.card.options && ctx.card.options.panic)) return histBlock(ctx);
     const H = ctx.hass;
-    const kin = (e, dom, word) => {
-      const reg = H.entities && H.entities[e]; const dev = reg && reg.device_id;
-      const ids = Object.keys(H.states).filter((x) => x.startsWith(dom + '.') && x.includes(word));
-      const byDev = dev && H.entities ? ids.find((x) => H.entities[x] && H.entities[x].device_id === dev) : null;
-      const stem = e.split('.')[1].replace(/_play_tone$/, '');
-      return byDev || ids.find((x) => x.split('.')[1].startsWith(stem)) || null;
-    };
+    const kin = (e, dom, word) => sirenKin(H, e, dom, word);
     const rows = [].concat(ctx.card.options.panic).map((e) => {
       const st = H.states[e]; const on = st && st.state === 'on';
       const label = ((st && st.attributes.friendly_name) || e).replace(/\s*play tone$/i, '').trim();
       const toneE = kin(e, 'select', 'tone'); const volE = kin(e, 'number', 'volume'); const plugE = kin(e, 'binary_sensor', 'mains_disconnected');
       const tone = toneE && H.states[toneE]; const vol = volE && H.states[volE];
-      const unplugged = plugE && H.states[plugE] && H.states[plugE].state === 'on';
+      const unplugged = sirenUnplugged(H, e);
       const word = !st || off(st) ? stateWord(st, ctx.hass) : on ? 'Sounding' : unplugged ? 'Off · unplugged' : 'Off';
       const nice = (o) => String(o).replace(/\.mp3/i, '').replace(/^alert\d+_/i, '').replace(/[-_]/g, ' ').replace(/\s*\((\d+) sec\)/, ' · $1 s').replace(/^\w/, (c) => c.toUpperCase());
       const opts = tone ? (tone.attributes.options || []).filter((o) => !/empty track/i.test(o)) : [];
@@ -662,6 +668,25 @@ const button = {
   },
 };
 
+// A siren's own select, number or binary sensor (its tone, its volume, its
+// "mains disconnected"): the one on the siren's device, else the one named
+// after it.
+function sirenKin(H, e, dom, word) {
+  const reg = H.entities && H.entities[e]; const dev = reg && reg.device_id;
+  const ids = Object.keys(H.states).filter((x) => x.startsWith(dom + '.') && x.includes(word));
+  const byDev = dev && H.entities ? ids.find((x) => H.entities[x] && H.entities[x].device_id === dev) : null;
+  const stem = e.split('.')[1].replace(/_play_tone$/, '');
+  return byDev || ids.find((x) => x.split('.')[1].startsWith(stem)) || null;
+}
+function sirenUnplugged(H, e) { const plugE = sirenKin(H, e, 'binary_sensor', 'mains_disconnected'); return !!(plugE && H.states[plugE] && H.states[plugE].state === 'on'); }
+function sirensUnplugged(H, all) { return all.filter((e) => sirenUnplugged(H, e)); }
+const sirenLabel = (H, e) => (((H.states[e] && H.states[e].attributes.friendly_name) || e.split('.')[1].replace(/_/g, ' ')).replace(/\s*play tone$/i, '').trim());
+function unpluggedWords(H, cut, all) {
+  if (all.length === 1) return 'Siren unplugged';
+  if (cut.length === all.length) return all.length === 2 ? 'Both sirens unplugged' : `All ${all.length} sirens unplugged`;
+  if (cut.length === 1) return `${sirenLabel(H, cut[0])} unplugged`;
+  return `${cut.length} of ${all.length} sirens unplugged`;
+}
 function panicOn(ctx) { return [].concat(ctx.card.options.panic).filter((e) => ctx.hass.states[e] && ctx.hass.states[e].state === 'on'); }
 
 const vacuum = {

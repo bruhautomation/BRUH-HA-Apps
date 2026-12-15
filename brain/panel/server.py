@@ -2223,17 +2223,35 @@ async def _send_brief(now: float) -> str:
     state["memory"] = await asyncio.to_thread(
         _memory_block, entities=subjects, query=_subject_names(subjects))
 
-    result = await _claude(
-        engine.run_analyst, brief.frame(reasons, state),
-        await asyncio.to_thread(_voiced, brief.SYSTEM),
-        eff_model(), brief.TIMEOUT_S, brief.MAX_TURNS,
-        "brief", job="brief")
-    if not result.get("ok"):
-        BRIEF_STATE["last_error"] = str(result.get("error") or "no reply")
-        log.warning("morning brief failed: %s", BRIEF_STATE["last_error"])
+    # Every time of day in the prompt is a token the model writes back and
+    # the measured time fills (#1940): a reply that typed a time itself is
+    # asked for once more with what it typed, and never sent as written.
+    prompt, times = brief.tokenise(brief.frame(reasons, state))
+    system = await asyncio.to_thread(_voiced, brief.SYSTEM)
+    body, strays = "", []
+    for attempt in range(2):
+        asked = prompt if not attempt else (
+            prompt + "\n\n" + brief.retry_note(strays))
+        result = await _claude(
+            engine.run_analyst, asked, system,
+            eff_model(), brief.TIMEOUT_S, brief.MAX_TURNS,
+            "brief", job="brief")
+        if not result.get("ok"):
+            BRIEF_STATE["last_error"] = str(result.get("error") or "no reply")
+            log.warning("morning brief failed: %s", BRIEF_STATE["last_error"])
+            return ""
+        body, strays = brief.fill(
+            brief.tidy(result.get("text") or result.get("raw") or ""),
+            times, style)
+        if not strays:
+            break
+    if strays:
+        BRIEF_STATE["last_error"] = (
+            "the reply wrote a time of day itself instead of the measured "
+            "one, twice, so it was not sent")
+        log.warning("morning brief: %s (%s)", BRIEF_STATE["last_error"],
+                    ", ".join(strays[:4]))
         return ""
-
-    body = brief.tidy(result.get("text") or result.get("raw") or "")
     if not body:
         BRIEF_STATE["last_error"] = "the reply was too short to send"
         log.warning("morning brief: %s", BRIEF_STATE["last_error"])
@@ -4399,6 +4417,21 @@ def publish_morph_cases() -> bool:
     return ok
 
 
+def _morph_normal_judge(entity_id: str, entry: dict) -> dict:
+    """How brAIn's own checks read one measured sensor, for Morph's
+    "usually about" line (#1993): the smallest move worth a row in its unit
+    (`checks.baseline.min_move`), and "up" for food storage
+    (`budget_lane.kind_of`), where only warmer is a problem."""
+    from checks.baseline import min_move  # noqa: PLC0415
+
+    unit = str((entry or {}).get("unit") or "")
+    out: dict = {"move": min_move(unit)}
+    klass = str((_NAMES.get(entity_id) or {}).get("class") or "")
+    if budget_lane.kind_of(entity_id, klass, entry) == budget_lane.COLD:
+        out["harm"] = "up"
+    return out
+
+
 async def publish_morph_feed() -> bool:
     """Write `feed.json` (contract A). One /states read, for who lives here;
     everything else is a store brAIn already keeps. Never raises."""
@@ -4431,7 +4464,7 @@ async def publish_morph_feed() -> bool:
             usual_open=closures.usual_open,
             rhythm_profile=stores["rhythm"],
             routines=routines_rows, states=states,
-            door_pairs=dict(_DOOR_PAIRS))
+            door_pairs=dict(_DOOR_PAIRS), normal_judge=_morph_normal_judge)
 
     try:
         feed = await asyncio.to_thread(build)
@@ -15054,6 +15087,12 @@ def _measurement_signals(snapshot: dict, now: float) -> int:
             continue
         if house.withheld_by(eid, "base.unusual") is not None:
             continue
+        # A sensor the household called broken, or one of brAIn's own, is
+        # no line in a batch (#1935) — unless it crossed the freezing limit,
+        # which `base.unusual` raises whatever was said.
+        if ctx.is_set_aside(eid) and not checks.baseline.crosses_safety_limit(
+                st, baseline):
+            continue
         found = baselines.deviation(value, baseline, bucket)
         if not found or abs(found["sigmas"]) < MEASURED_SPREADS:
             continue
@@ -15424,9 +15463,24 @@ def _signal_context() -> signals.RegistryContext:
         return _SIGNAL_CTX["ctx"]
     _SIGNAL_CTX["ctx"] = signals.RegistryContext(
         patterns, _known_entity_ids(), built_at=now,
-        added_safety=_world_safety_roles())
+        added_safety=_world_safety_roles(), set_aside=_set_aside_ids())
     _SIGNAL_CTX["at"] = now
     return _SIGNAL_CTX["ctx"]
+
+
+def _set_aside_ids() -> frozenset[str]:
+    """The entities whose changes start no look and join none (#1935):
+    every entity of a device the household settled (`_settled_devices`,
+    whose floors keep a leak, smoke or gas sensor, a lock, an alarm and a
+    protected entity out) and the `brain` integration's own entities, as
+    the last checks pass read the registry. Unreadable is empty: the cost
+    of the wrong answer is a look about something brAIn could ignore."""
+    out: set[str] = set(_FACTS_CTX.get("self_entities") or ())
+    try:
+        out.update(_settled_devices()[0])
+    except Exception as exc:  # noqa: BLE001
+        log.debug("could not read the settled devices: %s", exc)
+    return frozenset(out)
 
 
 def _signal_entities(signal: dict) -> list[str]:
@@ -16508,8 +16562,9 @@ def _spend_hold(settings: dict) -> str:
 # The budget lane (`budget_lane.py`): while the Resident's looks are held
 # for budget, the held signals about food storage, water and security are
 # checked by rule, at most once per look interval (a held batch is asked
-# every tick), and each kind's notice is filed once per house day.
-BUDGET_LANE_STATE: dict = {"last_at": 0.0, "noted": {}, "tripped": 0,
+# every tick), and one notice says so for the whole pause (#1942).
+BUDGET_LANE_STATE: dict = {"last_at": 0.0, "seen": {}, "tripped_ids": set(),
+                           "resume_swept": False, "tripped": 0,
                            "notices": 0, "last_error": ""}
 
 
@@ -16523,6 +16578,7 @@ async def _budget_lane(settings: dict, excuse: str,
     if now - float(BUDGET_LANE_STATE["last_at"] or 0.0) < RESIDENT_LOOK_S:
         return []
     BUDGET_LANE_STATE["last_at"] = now
+    BUDGET_LANE_STATE["resume_swept"] = False
     try:
         why = await asyncio.to_thread(_spend_hold, settings)
         if not why or why != excuse:
@@ -16540,29 +16596,52 @@ async def _budget_lane(settings: dict, excuse: str,
     return surfaced
 
 
+def _unusual_held() -> bool:
+    """Whether the household's answers hold `base.unusual` back
+    (`rule_record.holds` over its scorecard row), which the budget lane's
+    measured trips answer to as well (#1938). Unreadable holds nothing."""
+    try:
+        row = next((r for r in findings_store.scorecard()
+                    if isinstance(r, dict)
+                    and r.get("source") == "check:base.unusual"), None)
+        return bool(row) and rule_record.holds(row)
+    except Exception as exc:  # noqa: BLE001
+        log.debug("could not read base.unusual's record: %s", exc)
+        return False
+
+
 def _budget_lane_file(pending: list[dict], why: str, now: float) -> list[dict]:
     """`_budget_lane`'s store half, in a thread."""
     store = baselines.load()
     tz, _name = baselines.house_timezone()
     found = budget_lane.check(
         pending, store.get("entities") or {}, _NAMES,
-        findings_store.LIVE_STATES, baselines.hour_of_week(now, tz))
+        findings_store.LIVE_STATES, baselines.hour_of_week(now, tz),
+        unusual_held=_unusual_held())
     trips = [budget_lane.trip_row(t, why) for t in found["trips"]]
     rows = list(trips)
     local = _local_now(now)
-    day = local.date().isoformat()
-    noted = BUDGET_LANE_STATE["noted"]
-    for kind in budget_lane.KIND_ORDER:
-        seen = found["seen"].get(kind)
-        if not seen or noted.get(kind) == day:
-            continue
-        tripped = sum(1 for t in found["trips"] if t["kind"] == kind)
-        rows.append(budget_lane.notice_row(kind, seen, tripped, why, local))
-        noted[kind] = day
-        BUDGET_LANE_STATE["notices"] += 1
+    # ONE notice for the pause, whatever kinds it covers (#1942): what this
+    # pause has read so far, by kind, so a later pass that read more kinds
+    # refreshes the notice rather than filing another.
+    seen = BUDGET_LANE_STATE["seen"]
+    for kind, ids in (found["seen"] or {}).items():
+        have = seen.setdefault(kind, [])
+        have.extend(e for e in ids if e not in have)
+    BUDGET_LANE_STATE["tripped_ids"].update(t["entity"] for t in found["trips"])
+    notice = []
+    if seen:
+        notice = [budget_lane.notice_row(
+            seen, len(BUDGET_LANE_STATE["tripped_ids"]), why, local)]
+        rows += notice
+    before = {findings_store.normalize(f.get("text") or "")
+              for f in findings_store.list_all("live")
+              if f.get("source") == budget_lane.NOTICE_SOURCE}
     created = findings_store.add_many(triage.gate(rows)) if rows else []
-    if trips:
-        findings_store.refresh_details(trips)
+    if notice and findings_store.normalize(notice[0]["text"]) not in before:
+        BUDGET_LANE_STATE["notices"] += 1
+    if trips or notice:
+        findings_store.refresh_details(trips + notice)
     # A trip whose reading is back inside its band is over; one about an
     # entity this pass did not read stays.
     back = {findings_store.normalize(t) for row in found["inside"]
@@ -16575,13 +16654,38 @@ def _budget_lane_file(pending: list[dict], why: str, now: float) -> list[dict]:
         (live - back) | {findings_store.normalize(r["text"]) for r in trips})
     BUDGET_LANE_STATE["tripped"] += sum(
         1 for c in created if c.get("source") == budget_lane.TRIP_SOURCE)
-    if not created:
-        return []
-    # A notice says the skip in its own words; a trip carries the reason.
-    return findings_store.record_triage(
-        {int(c["ts"]): ("untriaged", budget_lane.skipped_because(why)
-                        if c.get("source") == budget_lane.TRIP_SOURCE else "")
-         for c in created}, "", now)
+    trips_filed = [c for c in created
+                   if c.get("source") == budget_lane.TRIP_SOURCE]
+    # The notice is a note (open on filing, nothing for a look to judge).
+    # A trip is shown as nothing having looked at it, which is true: its
+    # detail says a rule read it, and its step stays on the card (a
+    # reason there would read as a look's conclusion and hide the step).
+    notes = [c for c in created if c.get("source") != budget_lane.TRIP_SOURCE]
+    if not trips_filed:
+        return notes
+    return notes + findings_store.record_triage(
+        {int(c["ts"]): ("untriaged", triage.UNJUDGED)
+         for c in trips_filed}, "", now)
+
+
+def _budget_lane_resumed() -> int:
+    """The looks are running again: the pause's notice goes (#1942), and
+    the next pause starts its own count. Trips stay: each is a reading,
+    and its own row ends when the reading is back or a look judges it.
+    Never raises; returns how many notices it cleared."""
+    if not (BUDGET_LANE_STATE["seen"] or BUDGET_LANE_STATE["tripped_ids"]
+            or not BUDGET_LANE_STATE["resume_swept"]):
+        return 0
+    BUDGET_LANE_STATE["seen"] = {}
+    BUDGET_LANE_STATE["tripped_ids"] = set()
+    BUDGET_LANE_STATE["resume_swept"] = True
+    try:
+        return len(findings_store.clear_resolved(
+            {budget_lane.NOTICE_SOURCE, budget_lane.OLD_NOTICE_SOURCE},
+            set()))
+    except Exception as exc:  # noqa: BLE001 — a notice left is not harm
+        log.debug("could not clear the pause notice: %s", exc)
+        return 0
 
 
 async def _resident_stale_sweep(now: float) -> list[dict]:
@@ -16708,6 +16812,8 @@ async def _resident_pass(now: float) -> dict:
         await _budget_lane(settings, excuse, now)
         return {**out, "held": excuse}
     RESIDENT_STATE["last_error"] = ""
+    # Looks run again: the pause's notice goes with the pause (#1942).
+    await asyncio.to_thread(_budget_lane_resumed)
 
     thinking = str(settings.get("thinking") or model_plan.DEFAULT_THINKING)
     if RESIDENT_PARKED:
@@ -19736,9 +19842,14 @@ async def run_checks(reason: str = "schedule") -> dict:
                 (snapshot.get("actions") or {}).get("overrides") or [],
                 signals.from_override, started, _signal_context())
             handed += _measurement_signals(snapshot, started)
-            _resident_offer(signals.from_time(
-                f"checks pass ({reason})", started,
-                text=f"a house-checks pass ran and filed {len(created)} row(s)"))
+            # The pass itself, as a moment, only when it filed something
+            # (#1935): a pass that filed nothing has nothing for a look to
+            # read beside it, and offered alone it started a look.
+            if created:
+                _resident_offer(signals.from_time(
+                    f"checks pass ({reason})", started,
+                    text=f"a house-checks pass ran and filed {len(created)} "
+                         "row(s)"))
         except Exception as exc:  # noqa: BLE001 — the findings are filed
             # either way; a hand-off that fell over must not also take out
             # the pass that found them.
@@ -35903,7 +36014,10 @@ def make_app() -> web.Application:
             # Binary sensors a confident entity reading made safety
             # sensors. It can only add: a device class wins whatever this
             # says (`signals.RegistryContext.safety_class_of`).
-            safety_roles=_world_safety_roles)
+            safety_roles=_world_safety_roles,
+            # A sensor the household called broken, and brAIn's own
+            # entities, start no look (#1935).
+            set_aside_ids=_set_aside_ids)
         await EVENT_BUS.start()
         app["tasks"]["resident"] = _supervise(
             "resident", _resident_loop(),
