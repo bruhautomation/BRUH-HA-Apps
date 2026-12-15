@@ -34546,16 +34546,27 @@ def _conversation_source_counts() -> list[dict]:
     return out
 
 
-async def _take_back_from_terminal(session_id: str) -> None:
+async def _take_back_from_terminal(session_id: str,
+                                   confirmed: bool) -> dict | None:
     """Before the chat takes up a conversation a terminal window still runs
-    (the window Continue opened, or the terminal's own first window): end
-    that Claude first, the way `handoff` stops the chat's before the
-    terminal resumes it. Taking it up beside the terminal's process forked
-    the conversation (#1915). Refused while the terminal is answering."""
+    (the window Continue opened, or the terminal's own first window), that
+    Claude is ended first, the way `handoff` stops the chat's before the
+    terminal resumes it: taking it up beside the terminal's process forked
+    the conversation (#1915). Never without the person's yes, because a
+    quiet window can still hold a half-typed message or an approval waiting
+    for them, and tmux cannot tell. Returns the question to put when not
+    ``confirmed`` (None when nothing holds it); 409 while it is answering."""
     window = await asyncio.to_thread(chat_session.terminal_holds, session_id)
-    if window is not None and not await asyncio.to_thread(
-            chat_session.release_terminal_window, window):
+    if window is None:
+        return None
+    if not confirmed:
+        return {"ok": False, "in_terminal": True, "take_back": True,
+                "session_id": session_id, "window_id": window["window_id"],
+                "message": chat_session.TERMINAL_TAKE_BACK}
+    if not await asyncio.to_thread(chat_session.release_terminal_window,
+                                   window):
         raise web.HTTPConflict(reason=chat_session.TERMINAL_BUSY)
+    return None
 
 
 async def h_chat_adopt(request: web.Request) -> web.Response:
@@ -34583,9 +34594,11 @@ async def h_chat_adopt(request: web.Request) -> web.Response:
     nothing is stopped to make the switch: a chat mid-answer goes on
     answering in the background, which is why this no longer refuses one.
     The terminal's Claude is ended only when it holds the very conversation
-    being taken up (`_take_back_from_terminal`, #1915), and its window stays.
+    being taken up, after the person said yes (`take_back`;
+    `_take_back_from_terminal`, #1915), and its window stays.
     """
-    _conversations_gate(request)
+    _drive_gate(request)
+    take_back = (await _json_body(request)).get("take_back") is True
     registry = _chat_registry()
     attached = _chat()
     held_elsewhere = {s.session_id for s in registry.sessions()
@@ -34604,7 +34617,9 @@ async def h_chat_adopt(request: web.Request) -> web.Response:
         # read as "nothing to take up" — and the pane went on showing the
         # scrollback from before the handoff, with the terminal's turns
         # missing. Nothing is running here to lose, so re-read it.
-        await _take_back_from_terminal(chosen["id"])
+        ask = await _take_back_from_terminal(chosen["id"], take_back)
+        if ask is not None:
+            return web.json_response(ask)
         replay = await asyncio.to_thread(
             conversations.transcript, chat_session.WORK_DIR, chosen["id"])
         try:
@@ -34621,7 +34636,9 @@ async def h_chat_adopt(request: web.Request) -> web.Response:
         # switching is then just a change of renderer, which is the point.
         return web.json_response({"ok": True, "adopted": False,
                                   "session_id": attached.session_id})
-    await _take_back_from_terminal(chosen["id"])
+    ask = await _take_back_from_terminal(chosen["id"], take_back)
+    if ask is not None:
+        return web.json_response(ask)
     replay = []
     if registry.get(chosen["id"]) is None:
         replay = await asyncio.to_thread(

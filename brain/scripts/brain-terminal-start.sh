@@ -172,8 +172,12 @@ fi
 # (`brain-chat-context.py --session-start`) tags it, and any /resume or
 # /clear after, once the CLI knows. Only on the terminal's own tmux (this
 # script runs as root there); anywhere else the tmux call fails quietly.
+# `@brain_start` marks the window as one this script runs in: only such a
+# window (or one the panel opened) is ever listed, retagged by the hook or
+# handed back to the chat, never somebody's own shell.
 tag_window() {
     [ -n "${TMUX:-}" ] && [ -n "${TMUX_PANE:-}" ] || return 0
+    tmux set-option -w -t "$TMUX_PANE" @brain_start 1 >/dev/null 2>&1 || true
     if [ -n "$1" ]; then
         tmux set-option -w -t "$TMUX_PANE" @brain_session "$1" >/dev/null 2>&1 || true
     else

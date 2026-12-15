@@ -17529,7 +17529,19 @@ async function chatHandoff() {
 // That Claude is left running: it is somebody's shell.
 async function chatAdopt() {
   try {
-    const out = await chatSwitching(() => api("api/chat/adopt", { method: "POST" }));
+    let out = await chatSwitching(() => api("api/chat/adopt", { method: "POST" }));
+    // The terminal still runs this conversation (#1915). Carrying it on
+    // here ends it there, and a quiet terminal can still hold a message
+    // being typed or an approval waiting, so the person decides; no is the
+    // terminal, where the conversation is.
+    if (out && out.in_terminal) {
+      if (!window.confirm(out.message)) {
+        openTerminalWindow(out.window_id);
+        return null;
+      }
+      out = await chatSwitching(() => api("api/chat/adopt", {
+        method: "POST", body: JSON.stringify({ take_back: true }) }));
+    }
     // Adopt opens the terminal's conversation as the attached one; this
     // viewer follows it there.
     chatReconnect(null, null);

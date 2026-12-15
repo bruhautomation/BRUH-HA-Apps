@@ -255,7 +255,17 @@ def _ts(entry: dict) -> float:
         return 0.0
 
 
+# Once a look found nothing old enough to drop, this many appends go by
+# before the next one: the ledger may stay over the cap for a month of
+# claims (`KEEP_S`), and reading all of it on every append is not worth it.
+PRUNE_EVERY = 200
+_SINCE_LOOK = [0]
+
+
 def _maybe_prune() -> None:
+    if _SINCE_LOOK[0] > 0:
+        _SINCE_LOOK[0] -= 1
+        return
     try:
         if LEDGER.stat().st_size < (MAX_ENTRIES + PRUNE_SLACK) * 60:
             return          # cheap upper bound on "could it even be over?"
@@ -270,6 +280,7 @@ def _maybe_prune() -> None:
         first -= 1
     first = max(first, len(entries) - HARD_MAX)
     if first < PRUNE_SLACK:
+        _SINCE_LOOK[0] = PRUNE_EVERY
         return      # nothing old enough to drop yet: no rewrite
     keep = entries[first:]
     try:
