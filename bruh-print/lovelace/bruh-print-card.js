@@ -165,6 +165,7 @@ const css = `
   button.primary { background: var(--bp-fill);
     border-color: var(--bp-fill); color: #fff; }
   button[disabled] { opacity: .5; cursor: progress; }
+  button.waiting { opacity: .5; cursor: default; }
   .actions { display: flex; gap: 8px; align-items: center; margin-top: 12px;
     flex-wrap: wrap; }
   .msg { margin-top: 12px; padding: 8px 12px; border-radius: 8px;
@@ -584,9 +585,9 @@ class BruhPrintCard extends HTMLElement {
         if (low) {
           const warn = document.createElement('span');
           warn.className = 'low';
-          warn.textContent = `about ${remaining} left · running low`;
+          warn.textContent = `about ${remaining} remaining · running low`;
           est.append(warn);
-        } else if (counted) est.append(`about ${remaining} left`);
+        } else if (counted) est.append(`about ${remaining} remaining`);
         /* The size on a line of its own: on a narrow tile, run on after the
          * count it broke mid-measurement. */
         if (entity.attributes.size) {
@@ -714,7 +715,10 @@ class BruhPrintCard extends HTMLElement {
      * panel prompt for different things. */
     input.placeholder = 'Enter label text here...';
     input.value = this._form.text;
-    input.addEventListener('input', () => { this._form.text = input.value; });
+    input.addEventListener('input', () => {
+      this._form.text = input.value;
+      syncPrint();
+    });
     input.addEventListener('keydown', (event) => {
       /* Enter prints; shift+enter is a line break. This card exists to be
        * one gesture at a bench, and reaching for a button after typing is
@@ -731,8 +735,22 @@ class BruhPrintCard extends HTMLElement {
     actions.className = 'actions';
     const print = document.createElement('button');
     print.className = 'primary';
-    print.textContent = this._busy ? 'Printing…' : 'Print';
+    /* An empty box has nothing to print, so Print is dimmed and says what
+     * it is waiting for, in the panel's Quick tab's words (#1970: a solid
+     * Print under an empty box read as ready). It stays pressable and
+     * says "Type something first." rather than going `disabled`: that
+     * property is this card's "cannot print at all" (busy, or no service),
+     * and a press on an empty box is answered, not swallowed. Typing wakes
+     * it without a re-render, which would take the focus out of the box. */
+    const syncPrint = () => {
+      const waiting = !this._busy && !(this._form.text || '').trim();
+      print.textContent = this._busy ? 'Printing…'
+        : (waiting ? 'Type something to print' : 'Print');
+      print.classList.toggle('waiting', waiting);
+      print.setAttribute('aria-disabled', String(waiting));
+    };
     print.disabled = this._busy || this._blocked;
+    syncPrint();
     print.addEventListener('click', () => this._print());
     actions.append(print);
     wrap.append(actions);

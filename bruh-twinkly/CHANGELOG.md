@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.1.5
+
+### Fixed
+
+- Create starts a new design with a name no look has yet (such as "My look 2"), and saving under an existing look's name now says, and asks, that it will replace that look (#1957).
+- My lights › Keep on these lights lists the looks kept on the lights, each with Remove, plus a picker to keep another. When none are kept it says what that means for the looks stored there. Changing the list writes nothing to the lights (#1958).
+
 ## 0.1.4
 
 ### Added
