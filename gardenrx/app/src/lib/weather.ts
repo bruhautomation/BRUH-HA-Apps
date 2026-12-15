@@ -44,12 +44,54 @@ export interface WeatherData {
   precipHistory: Array<{ time: string; precipitation: number }>;
 }
 
+/** How long one reading of the weather is used by every screen. */
+const WEATHER_FRESH_MS = 10 * 60 * 1000;
+/** How old a reading may be and still stand in when Open-Meteo cannot answer. */
+const WEATHER_STALE_MS = 2 * 60 * 60 * 1000;
+
+type WeatherMemo = { at: number; data: WeatherData | null; pending: Promise<WeatherData> | null };
+
+/** One memo per server process, on globalThis so the pages and the top bar's
+ *  `/api/weather` share it even when the bundler gives each its own copy of
+ *  this module. */
+function weatherMemo(): WeatherMemo {
+  const g = globalThis as typeof globalThis & { __gardenrxWeather?: WeatherMemo };
+  g.__gardenrxWeather ??= { at: 0, data: null, pending: null };
+  return g.__gardenrxWeather;
+}
+
+/**
+ * The weather every screen shows: one reading, shared by Today, Weather, the
+ * other pages and the top bar's pill, refreshed at most every ten minutes. Two
+ * fetches a few minutes apart gave the pill one wind speed and sky and the
+ * page below another; now they are the same reading. A failed refresh keeps a
+ * reading up to two hours old rather than showing none.
+ */
+export async function fetchWeather(): Promise<WeatherData> {
+  const memo = weatherMemo();
+  if (memo.data && Date.now() - memo.at < WEATHER_FRESH_MS) return memo.data;
+  memo.pending ??= fetchWeatherNow()
+    .then((data) => {
+      memo.data = data;
+      memo.at = Date.now();
+      return data;
+    })
+    .catch((error) => {
+      if (memo.data && Date.now() - memo.at < WEATHER_STALE_MS) return memo.data;
+      throw error;
+    })
+    .finally(() => {
+      memo.pending = null;
+    });
+  return memo.pending;
+}
+
 /**
  * Fetch weather data from Open-Meteo API.
  * Returns current conditions, 72-hour hourly forecast, 7-day daily forecast,
  * and 30-day hourly precipitation history.
  */
-export async function fetchWeather(): Promise<WeatherData> {
+async function fetchWeatherNow(): Promise<WeatherData> {
   // Current + forecast
   const forecastUrl = `https://api.open-meteo.com/v1/forecast?latitude=${LOCATION.lat}&longitude=${LOCATION.lon}&current=temperature_2m,relative_humidity_2m,wind_speed_10m,precipitation,weather_code,is_day&hourly=temperature_2m,relative_humidity_2m,wind_speed_10m,precipitation,weather_code,is_day&daily=temperature_2m_max,temperature_2m_min,precipitation_sum,precipitation_probability_max,wind_speed_10m_max,weather_code,sunrise,sunset&temperature_unit=fahrenheit&wind_speed_unit=mph&precipitation_unit=inch&forecast_days=7&timezone=${encodeURIComponent(LOCATION.timezone)}`;
 

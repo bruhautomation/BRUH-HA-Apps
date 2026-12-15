@@ -41,7 +41,12 @@ import {
 } from 'lucide-react';
 import type { LucideIcon } from 'lucide-react';
 import Link from 'next/link';
-import { STAGES_BY_GROUP, DEFAULT_STAGES, getStageColor } from '@/lib/growth-stages';
+import {
+  STAGES_BY_GROUP,
+  DEFAULT_STAGES,
+  getStageColor,
+  stageGuideText,
+} from '@/lib/growth-stages';
 import { stageIndex, stageVarColor, stageLabel } from '@/lib/stage-color';
 import { CropProblemsPanel } from '@/components/crop-problems-panel';
 import { getStageImagePaths } from '@/lib/image-paths';
@@ -942,7 +947,7 @@ export function CropDetailView({
                       slugifyStage(info.stage, cropGroup?.name ?? '')
                     )}
                     alt={`${crop.name} — ${info.label}`}
-                    description={info.description}
+                    description={stageGuideText(stageInfos, info)}
                     className="size-14 shrink-0 rounded-lg ring-1 ring-black/[0.06]"
                   />
                   <div className="min-w-0 flex-1">
@@ -957,7 +962,7 @@ export function CropDetailView({
                     </div>
                     {info.description && (
                       <p className="mt-0.5 text-xs leading-relaxed text-muted-foreground">
-                        {info.description}
+                        {stageGuideText(stageInfos, info)}
                       </p>
                     )}
                   </div>

@@ -394,9 +394,13 @@ function errandNodes(task) {
   if (task.order_placed) kids.push(el("div", { class: "callout good" },
     el("strong", { text: `Order placed${task.order_number ? ` (${task.order_number})` : ""}` })));
   if (task.answer && !live) kids.push(el("p", { class: "report", text: task.answer }));
-  const cart = live ? null : cartTable(task.cart);
+  const cart = live ? null : cartTable(task.cart || task.found_cart);
   if (cart) kids.push(cart);
-  if (cart && !task.purchase && task.state === "done") kids.push(cartChoice(task));
+  if (cart && task.cart && !task.purchase && task.state === "done") kids.push(cartChoice(task));
+  // A cart BRUH Browser cannot buy is findings only: no Buy this, and the
+  // page says who buys (the same reason brAIn and the approval check read).
+  if (cart && !task.cart && task.found_cart && !live) kids.push(el("div", { class: "callout warn" },
+    el("p", { text: `Nothing was bought, and BRUH Browser cannot buy this: ${task.not_buyable_reason || "it was not signed in"}. Buying it is up to you, or sign in to the shop and run the errand again.` })));
   kids.push(activityBox(task, live || task.state === "needs_you"));
   if (live) kids.push(el("div", { class: "actions" },
     el("button", { type: "button", class: "danger", disabled: task.progress === "Stopping…",

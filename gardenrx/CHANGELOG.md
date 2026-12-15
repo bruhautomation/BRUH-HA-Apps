@@ -1,5 +1,19 @@
 # Changelog
 
+## 0.2.19
+
+### Changed
+
+- With every crop dormant or finished, Today's headline says the garden is resting instead of "All crops protected", and names a dormant-season job as optional only once its weeks have begun (#1959).
+- The Harvest picks log shows the newest 30 picks with a Show more button, so the screen draws quickly on a laptop with hundreds of picks (#1961).
+- The Catalog's "Labeled for my crops" filter is folded and names the crop chosen, so products show on a phone without scrolling (#1962).
+
+### Fixed
+
+- Rest-season advice is dated against each crop's own spring ("start basil indoors from Mar 1", "dormant oil and copper from Jan 23"), and an annual at rest reads "finished for the year" on Today as it does on Crops (#1960).
+- The top-bar weather pill, Today and Weather show the same reading of sky and wind (#1963).
+- The Rainfall card shows today's rain in inches next to "today" (#1964).
+
 ## 0.2.18
 
 ### Security

@@ -116,9 +116,10 @@
     <div class="card">
       <div class="card-head">
         <h3>Latency report</h3>
-        <button id="btnReport" class="btn">Refresh</button>
       </div>
-      <pre id="labReport" class="report muted">Run some probes first.</pre>
+      <!-- Drawn from what has been measured as the tab opens and after
+           every check (`renderLabReport`), never only on a press. -->
+      <div id="labReport" class="list"></div>
     </div>
   </section>
   <section class="pane" id="pane-map">
@@ -148,19 +149,23 @@
       </details>
       <div id="mapSelection" class="map-selection"></div>
       <div id="mapFloor" class="map-floor"></div>
+      <button id="btnMapZoom" class="btn map-zoom" type="button" hidden></button>
       <div id="mapStatus" class="cal-status"></div>
       <div class="map-add">
         <h4>Add lights</h4>
-        <div class="demo-controls" id="bulbPicker">
-          <select id="bulbCandidate" aria-label="Discovered bulb">
-            <option value="">— discovered bulbs —</option>
-          </select>
-          <select id="bulbRole" aria-label="Role"></select>
-          <input type="text" id="bulbZone" placeholder="zone, e.g. Kitchen"
-                 aria-label="Zone" maxlength="32">
-          <button id="btnAddBulb" class="btn primary small">Add this bulb</button>
-          <button id="btnRefreshBulbs" class="btn small">Refresh list</button>
+        <!-- Found bulbs not on the map, grouped by their Home Assistant
+             room, ticked by room or by bulb (`renderBulbRooms`). A light on
+             the map plays in every show, so nothing is added that was not
+             ticked, and the line by the button says so. -->
+        <p id="bulbAddLead" class="small"></p>
+        <div id="bulbRooms" class="sync-groups"></div>
+        <div class="demo-controls" id="bulbAddRow" hidden>
+          <label>Add them as
+            <select id="bulbRole"></select>
+          </label>
+          <button id="btnAddBulbs" class="btn primary" disabled>Add to the map</button>
         </div>
+        <p id="bulbAddNote" class="muted small" hidden></p>
         <div class="demo-controls">
           <button id="btnAddAux" class="btn small">Add a switch light…</button>
         </div>
@@ -185,12 +190,6 @@
         on its row; tap the light itself to pick it out on the map above,
         where you can move it, change its role or remove it.</p>
       <p id="mapListSummary" class="small"></p>
-      <!-- Found bulbs the map does not have, with the press that adds them
-           (`renderMapMissing`). -->
-      <div id="mapMissing" class="map-missing" hidden>
-        <p id="mapMissingText" class="small"></p>
-        <button id="btnImportLifx" class="btn primary small" type="button">Add all to the map</button>
-      </div>
       <input type="search" id="mapSearch" class="map-search" hidden
              placeholder="Find a light or zone" aria-label="Find a light or zone">
       <div id="mapList" class="list"></div>
@@ -323,14 +322,23 @@
     <div class="card">
       <div class="card-head">
         <h3>Put it in a show</h3>
-        <button id="btnFxAddToShow" class="btn primary">Add to the chosen scene</button>
       </div>
-      <p class="muted small">Adds this effect to one scene of one track's
+      <p class="muted small">Adds this effect to one scene of one song's
         show, then recompiles. The show stays completely editable
         afterwards — the Shows tab opens the whole script as text.</p>
+      <!-- The two choices first and the press after them, off until both
+           are made: the button used to sit at the top over two empty
+           pickers. -->
       <div class="demo-controls">
-        <select id="fxShowTrack"><option value="">— compiled track —</option></select>
-        <select id="fxShowScene"><option value="">— scene —</option></select>
+        <label>Song
+          <select id="fxShowTrack"><option value="">Choose a song</option></select>
+        </label>
+        <label>Scene
+          <select id="fxShowScene" disabled><option value="">Choose a song first</option></select>
+        </label>
+      </div>
+      <div class="demo-controls">
+        <button id="btnFxAddToShow" class="btn primary" disabled>Add to this scene</button>
       </div>
       <div id="fxAddStatus" class="cal-status"></div>
     </div>

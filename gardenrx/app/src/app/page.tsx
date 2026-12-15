@@ -49,6 +49,7 @@ import { offSeasonLines } from '@/lib/off-season';
 import { lastPickDay } from '@/lib/last-pick';
 import { lastSprayDay } from '@/lib/last-spray';
 import { localDate } from '@/lib/ha/summary';
+import { finishedForYear } from '@/lib/crop-season-state';
 import { PageShell } from '@/components/ui/page-shell';
 import { SectionHeader } from '@/components/ui/section-header';
 
@@ -378,13 +379,21 @@ export default async function TodayPage() {
     ? []
     : offSeasonLines({
         now,
-        crops: cropData.map((c) => ({
-          name: c.crop.name,
-          groupName: c.crop.crop_group_id
+        crops: cropData.map((c) => {
+          const groupName = c.crop.crop_group_id
             ? (cropGroupName.get(c.crop.crop_group_id) ?? null)
-            : null,
-          stage: c.stages[0]?.stage ?? 'dormant',
-        })),
+            : null;
+          return {
+            name: c.crop.name,
+            groupName,
+            stage: c.stages[0]?.stage ?? 'dormant',
+            finished: finishedForYear({
+              name: c.crop.name,
+              groupName,
+              stages: c.stages.map((s) => s.stage),
+            }),
+          };
+        }),
         freezes: freezes.filter((f) => f !== freezeSoon),
         lastSpray: lastSprayDay({
           events: sprayEvents,
@@ -404,6 +413,9 @@ export default async function TodayPage() {
         ),
       });
   const showWatering = rainDaily.length > 0 && anyGrowing;
+  // Every crop resting: the headline says so instead of "protected", and
+  // names a dated job whose weeks have begun as optional work.
+  const restingJob = offSeason.find((l) => l.job)?.job ?? null;
 
   const hasLeft = attention.length > 0 || comingUp.length > 0 || offSeason.length > 0;
   const hasRight = somethingDue || queuedSprayData.length > 0 || showWatering;
@@ -427,6 +439,8 @@ export default async function TodayPage() {
         totalCrops={cropData.length}
         phiCount={phiCount}
         freeze={freezeSoon ? { word: freezeSoon.word, low: freezeSoon.low } : null}
+        resting={cropData.length > 0 && !anyGrowing}
+        restingJob={restingJob}
       />
 
       <div className={`detail-grid${hasLeft && hasRight ? '' : ' is-single'}`}>
