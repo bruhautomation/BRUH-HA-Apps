@@ -2441,6 +2441,108 @@ def _learning_diagnostics(curious: dict | None = None,
     return out
 
 
+def _curiosity_quiet_reason(curious: dict | None, now: float) -> str:
+    """Why curiosity has nothing to ask, in a sentence a person can act on
+    (the stall rule calls a loop with nothing due idle, and idle must still
+    say why: #1906)."""
+    if not isinstance(curious, dict) or curious.get("error"):
+        return "What it is waiting on could not be read."
+    evidence = curious.get("evidence") or {}
+    if not curious.get("manual_actions"):
+        return ("It asks why somebody used a control by hand, and nobody has "
+                "been seen doing that in the app or by voice in the last "
+                f"{int(manual_ledger.KEEP_DAYS)} days; a wall switch does not "
+                "say who pressed it.")
+    if evidence.get("state") == "collecting":
+        note = str(evidence.get("note") or "").strip().rstrip(".")
+        return ("It is still collecting what people do by hand"
+                + (f" ({note})." if note else "."))
+    if curious.get("holding"):
+        return f"It is waiting: {str(curious['holding']).rstrip('.')}."
+    total = int(curious.get("curious_total") or 0)
+    if not total:
+        return ("Nothing people do by hand happens often enough, at about "
+                "the same time, to ask about.")
+    said = ("It has already asked about the one thing people do by hand "
+            "that it can see." if total == 1 else
+            f"It has already asked about all {total} things people do by "
+            "hand that it can see.")
+    if int((curious.get("counts") or {}).get("unknown") or 0):
+        said += (" One it could not work out is asked again after "
+                 f"{curiosity.RETRY_EVENTS} more presses.")
+    try:
+        window = now - health.LEARNING_STALL_DAYS * 86400
+        unknown = [r for r in curiosity.load().get("log") or []
+                   if r.get("status") == "unknown"
+                   and int(r.get("ts") or 0) >= window]
+    except Exception:  # noqa: BLE001 — the sentence before is the answer
+        unknown = []
+    if unknown:
+        said += (f" In the last {health.LEARNING_STALL_DAYS} days it asked "
+                 f"{len(unknown)} and could not work "
+                 f"{'it' if len(unknown) == 1 else 'any of them'} out.")
+    return said
+
+
+def _learning_quiet(now: float | None = None) -> list[dict]:
+    """Each learning loop that has produced nothing for
+    `health.LEARNING_STALL_DAYS`, said under ⚙ › Features › Learning loop,
+    where the household reads what brAIn learned (#1906): a stalled one
+    with the health verdict's own sentence, and one with nothing to do with
+    what it is waiting on. A loop that is off says so. Nothing while the
+    Learning loop itself is off: the switch says that."""
+    now = time.time() if now is None else now
+    try:
+        if not features.learning_on():
+            return []
+    except Exception:  # noqa: BLE001 — unreadable is on, the visible way
+        pass
+    curious = _curiosity_diagnostics()
+    rows = _learning_diagnostics(curious, now=now)
+    problems = {p["id"]: p for p in
+                health._learning_problems({"learning": rows}, now)}
+    limit = health.LEARNING_STALL_DAYS * 86400
+    out: list[dict] = []
+    def sentence(words: str) -> str:
+        # "brAIn" keeps its spelling at the start of a sentence.
+        return words if words.startswith("brAIn") else \
+            words[:1].upper() + words[1:]
+
+    for name, (what, _unit, _fix) in health.LEARNING_LOOPS.items():
+        row = rows.get(name) or {}
+        head = sentence(what)
+        if row.get("off"):
+            if name == "curiosity":
+                out.append({"loop": name, "stalled": False,
+                            "text": f"{head} are off: “Ask why you did "
+                                    "something” is off in the add-on's "
+                                    "configuration."})
+            continue
+        last, since = int(row.get("last") or 0), int(row.get("since") or 0)
+        if last and now - last <= limit:
+            continue
+        if not last and not (since and now - since > limit):
+            continue
+        problem = problems.get(f"learning:{name}")
+        if problem:
+            out.append({"loop": name, "stalled": True,
+                        "text": f"{sentence(str(problem.get('what') or ''))}. "
+                                f"{problem.get('fix') or ''}".strip()})
+            continue
+        when = (f"nothing since {health._day(last)}" if last
+                else "nothing yet")
+        if name == "curiosity":
+            why = _curiosity_quiet_reason(curious, now)
+        elif name == "study":
+            why = ("A study session runs only when somebody asks for one, "
+                   "and nobody has.")
+        else:
+            why = ""
+        out.append({"loop": name, "stalled": False,
+                    "text": f"{head}: {when}. {why}".strip()})
+    return out
+
+
 def _curiosity_diagnostics() -> dict:
     """What brAIn is curious about, what it has asked, and what it learned.
 
@@ -32123,6 +32225,13 @@ def _features_payload() -> dict:
     # Under the Learning loop switch: what each learner wrote in the last
     # week, counted off its own ledger (`learning_report`).
     out["learned"] = learning_report.last_days()
+    # And each loop that has gone quiet for a fortnight: stalled, or what
+    # it is waiting on (#1906).
+    try:
+        out["quiet"] = _learning_quiet()
+    except Exception as exc:  # noqa: BLE001 — the switches still answer
+        log.debug("learning: could not say which loops are quiet: %s", exc)
+        out["quiet"] = []
     return out
 
 
@@ -33396,11 +33505,31 @@ async def _people_sync() -> None:
         log.info("people: could not save the roster: %s", exc)
 
 
+def _people_folder_import() -> dict:
+    """The household's earlier notes folder, into the profiles: only when
+    it holds a line not taken yet, so opening the page writes nothing on
+    an ordinary visit. Never raises."""
+    try:
+        if not people.folder_state(people.load()).get("pending"):
+            return {"files": 0, "lines": 0}
+        taken = _people_change(people.import_folder)
+    except (OSError, ValueError) as exc:
+        log.info("people: could not read the earlier notes: %s", exc)
+        return {"files": 0, "lines": 0}
+    if taken.get("lines"):
+        log.info("people: took %d line(s) from %d earlier notes file(s)",
+                 taken["lines"], taken["files"])
+    return taken
+
+
 def _people_payload(request: web.Request | None = None) -> dict:
     data = people.load()
     staged = data.get("import") or {}
     return {
         "people": people.view(data),
+        # The earlier notes folder: how much of it is here, and whether
+        # every line of every file is (then it can be deleted).
+        "folder": people.folder_state(data),
         "sections": [{"key": k, "label": label} for k, label in people.SECTIONS],
         "viewer": _viewer_person(request) if request is not None else "",
         "import": {"at": staged.get("at") or 0,
@@ -33413,7 +33542,16 @@ def _people_payload(request: web.Request | None = None) -> dict:
 
 async def h_people(request: web.Request) -> web.Response:
     await _people_sync()
+    await asyncio.to_thread(_people_folder_import)
     return web.json_response(await asyncio.to_thread(_people_payload, request))
+
+
+async def h_people_folder_delete(request: web.Request) -> web.Response:
+    """Delete the earlier notes files whose every line is on a profile (or
+    was removed from one). A file with a line not taken stays."""
+    await asyncio.to_thread(_people_folder_import)
+    out = await asyncio.to_thread(_people_change, people.delete_folder)
+    return web.json_response({"ok": True, **out})
 
 
 async def h_people_line_add(request: web.Request) -> web.Response:
@@ -35351,6 +35489,7 @@ def make_app() -> web.Application:
     app.router.add_put("/api/people/{pid}/lines/{lid}", h_people_line_edit)
     app.router.add_delete("/api/people/{pid}/lines/{lid}", h_people_line_delete)
     app.router.add_delete("/api/people/{pid}", h_people_remove)
+    app.router.add_post("/api/people-folder/delete", h_people_folder_delete)
     app.router.add_post("/api/sources/claude/import", h_sources_claude_import)
     app.router.add_post("/api/sources/claude/keep", h_sources_claude_keep)
     app.router.add_post("/api/sources/claude/drop", h_sources_claude_drop)
@@ -35511,6 +35650,9 @@ def make_app() -> web.Application:
         # house already had and published for Morph's service, the
         # integration and the prompts below to read.
         await _thread_to_the_end(features.ensure)
+        # The household's earlier people notes, into the profiles the chat
+        # is handed, without waiting for somebody to open Memory › People.
+        await _thread_to_the_end(_people_folder_import)
         await _thread_to_the_end(_write_terminal_prompt)
         # Republish the shared-volume mirror so the integration's findings
         # sensor reads the current list, not the one from the last change.

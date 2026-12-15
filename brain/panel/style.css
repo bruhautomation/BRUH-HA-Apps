@@ -1635,6 +1635,9 @@ body.modal-open {
 .featlearned.empty > summary { list-style: none; cursor: default; pointer-events: none; }
 .featlearned.empty > summary::-webkit-details-marker { display: none; }
 .featlearned > ul { margin: var(--sp-1) 0 0; padding-left: var(--sp-5); }
+.featquiet { margin: 0; padding-left: var(--sp-5); display: flex; flex-direction: column;
+  gap: var(--sp-1); overflow-wrap: anywhere; }
+.featquiet > li.stalled { color: var(--ink); }
 #setModal .setgroup > .setgroupfield { padding: var(--sp-3) var(--sp-4) var(--sp-2); }
 #setModal .setgroup > .setgroupfield > label:not(.check):not(.setcam) { margin-top: 0; }
 /* The budget slider's two ends: 5% at the left, "No limit" past 100% at
@@ -7902,6 +7905,8 @@ select.choicesrc { display: none; }
 .pcardhead { display: flex; flex-wrap: wrap; align-items: center; gap: var(--sp-2); }
 .pname { font-size: var(--fs-card); line-height: var(--lh-card); font-weight: var(--fw-card);
   margin: 0; flex: 1 1 auto; min-width: 0; overflow-wrap: anywhere; }
+.peoplefolder { display: flex; flex-direction: column; align-items: flex-start; gap: var(--sp-2); }
+.pcard.empty { padding-block: var(--sp-3); }
 .ptag { font-size: var(--fs-meta); line-height: var(--lh-meta); color: var(--ink-2);
   border: 1px solid var(--hairline); border-radius: var(--pill-radius); padding: 2px var(--sp-2); }
 .psec { font-size: var(--fs-body); line-height: var(--lh-body); font-weight: 600;

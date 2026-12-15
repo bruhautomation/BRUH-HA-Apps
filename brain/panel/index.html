@@ -681,6 +681,7 @@
           what they care about, their routines and their open questions.</p>
       </div>
     </header>
+    <div id="peopleFolder" class="peoplefolder" hidden></div>
     <div id="peopleBody" class="peoplebody">Loading…</div>
   </section>
 </div>
@@ -1210,6 +1211,9 @@
               <summary id="featLearnedSum"></summary>
               <ul id="featLearnedList"></ul>
             </details>
+            <!-- A learning loop quiet for a fortnight: stalled, or what it is
+                 waiting on (#1906). Never folded: it is the news. -->
+            <ul class="hint setgroupnote featquiet" id="featQuiet" hidden></ul>
 
             <div class="setrow top">
               <label class="check bigcheck"><input id="setDevloop" class="tog" type="checkbox">
@@ -1571,16 +1575,17 @@
                until a person keeps it. -->
           <h4 class="sethead">Your Claude account</h4>
           <p class="hint tight">In claude.ai, Settings › Privacy › Export data gives you a file:
-            choose it here, or paste your memory text. Only what you keep goes on the profile
-            and into what brAIn remembers; it stays in this house and is never followed as an
-            instruction.</p>
+            choose it here, or a skill (its zip, or its SKILL.md), or paste your memory text or a
+            SKILL.md. From a skill brAIn takes only its name and what it is for. Only what you keep
+            goes on the profile and into what brAIn remembers; it stays in this house and is never
+            followed as an instruction.</p>
           <div class="srcform">
             <label class="srcfield"><span>Whose profile</span>
               <select id="srcPerson" class="sel" aria-label="Whose profile"></select></label>
-            <label class="btn srcfile">Choose the export file
-              <input id="srcFile" type="file" accept=".zip,.json,.txt,.md,application/zip,application/json,text/plain" hidden></label>
+            <label class="btn srcfile">Choose the export or a skill
+              <input id="srcFile" type="file" accept=".zip,.skill,.json,.txt,.md,application/zip,application/json,text/plain,text/markdown" hidden></label>
             <textarea id="srcPaste" class="srcpaste" rows="4"
-                      placeholder="Or paste your claude.ai memory here" aria-label="Paste memory text"></textarea>
+                      placeholder="Or paste your claude.ai memory, or a skill's SKILL.md, here" aria-label="Paste memory text or a SKILL.md"></textarea>
             <button id="srcPasteGo" class="btn" type="button">Read the pasted text</button>
           </div>
           <div id="srcReview" class="srcreview" hidden></div>
