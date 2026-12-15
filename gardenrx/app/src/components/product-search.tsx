@@ -3,7 +3,7 @@
 import { useRouter, useSearchParams } from 'next/navigation';
 import { Input } from '@/components/ui/input';
 import { useTransition, useRef } from 'react';
-import { Search } from 'lucide-react';
+import { ChevronRight, Search } from 'lucide-react';
 import { typeFilterStyles } from '@/lib/theme';
 import { CATEGORY_ORDER } from '@/lib/crop-category';
 
@@ -46,6 +46,7 @@ export function ProductSearch({
   }
 
   const activeCrop = searchParams.get('crop');
+  const activeCropName = crops.find((c) => String(c.id) === activeCrop)?.name ?? null;
 
   return (
     <div className="space-y-3 sticky top-0 z-10 bg-background/95 backdrop-blur-sm pb-3 -mx-4 px-4 pt-1">
@@ -80,40 +81,48 @@ export function ProductSearch({
 
       {/* Crop filter buttons — the actual crops in this garden. Active agents are
           universal across a category, so these filter to everything labeled for
-          that crop's group. */}
+          that crop's group. Folded: a garden's two dozen crops opened as chips
+          pushed the first product below a phone's screen. The fold names the
+          crop chosen, so a filter in force is never hidden. */}
       {crops.length > 0 && (
-        <div className="space-y-2">
-          <p className="text-xs font-medium tracking-widest uppercase text-muted-foreground">
-            Labeled for my crops
-          </p>
-          {CATEGORY_ORDER.filter((cat) => crops.some((c) => c.category === cat)).map((cat) => (
-            <div key={cat}>
-              <p className="mb-1 text-xs font-semibold uppercase tracking-[0.14em] text-muted-foreground">
-                {cat}
-              </p>
-              <div className="flex gap-2 flex-wrap">
-                {crops
-                  .filter((c) => c.category === cat)
-                  .map((c) => {
-                    const isActive = activeCrop === String(c.id);
-                    return (
-                      <button
-                        key={c.id}
-                        onClick={() => updateParam('crop', isActive ? '' : String(c.id))}
-                        className={`text-xs font-medium tracking-wide px-3 py-1 rounded-full transition-all duration-200 ${
-                          isActive
-                            ? 'bg-emerald-700 text-white shadow-sm'
-                            : 'bg-card text-foreground/70 ring-1 ring-border/60 hover:ring-emerald-300 hover:bg-emerald-50/40'
-                        }`}
-                      >
-                        {c.name}
-                      </button>
-                    );
-                  })}
+        <details className="group">
+          <summary className="flex min-h-11 cursor-pointer list-none items-center gap-2 text-xs font-medium tracking-widest uppercase text-muted-foreground [&::-webkit-details-marker]:hidden">
+            <ChevronRight className="size-4 shrink-0 transition-transform group-open:rotate-90" />
+            <span>Labeled for my crops</span>
+            <span className="normal-case tracking-normal text-sm font-semibold text-foreground">
+              {activeCropName ?? 'Any crop'}
+            </span>
+          </summary>
+          <div className="space-y-2 pt-1">
+            {CATEGORY_ORDER.filter((cat) => crops.some((c) => c.category === cat)).map((cat) => (
+              <div key={cat}>
+                <p className="mb-1 text-xs font-semibold uppercase tracking-[0.14em] text-muted-foreground">
+                  {cat}
+                </p>
+                <div className="flex gap-2 flex-wrap">
+                  {crops
+                    .filter((c) => c.category === cat)
+                    .map((c) => {
+                      const isActive = activeCrop === String(c.id);
+                      return (
+                        <button
+                          key={c.id}
+                          onClick={() => updateParam('crop', isActive ? '' : String(c.id))}
+                          className={`text-xs font-medium tracking-wide px-3 py-1 rounded-full transition-all duration-200 ${
+                            isActive
+                              ? 'bg-emerald-700 text-white shadow-sm'
+                              : 'bg-card text-foreground/70 ring-1 ring-border/60 hover:ring-emerald-300 hover:bg-emerald-50/40'
+                          }`}
+                        >
+                          {c.name}
+                        </button>
+                      );
+                    })}
+                </div>
               </div>
-            </div>
-          ))}
-        </div>
+            ))}
+          </div>
+        </details>
       )}
     </div>
   );

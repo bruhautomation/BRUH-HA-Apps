@@ -196,7 +196,14 @@ function deviation(st, feed, now) {
   if (n && n.now && isFinite(v)) {
     const [median, spread] = n.now;
     if (spread > 0 && isFinite(median)) {
-      const z = Math.abs(v - median) / spread;
+      // brAIn's checks say what a person would notice (`move`, in the
+      // sensor's unit) and which way is a problem (`harm`: "up" for a
+      // fridge or a freezer). A reading inside the move, or off the
+      // harmless way, is not unusual here either (#1993): no line, no lift.
+      const diff = v - median;
+      if (Math.abs(diff) < (Number(n.move) || 0)) return { d: 0 };
+      if ((n.harm === 'up' && diff <= 0) || (n.harm === 'down' && diff >= 0)) return { d: 0 };
+      const z = Math.abs(diff) / spread;
       return { d: clamp01((z - 2) / 4), usual: median, unit: n.unit || (st.attributes || {}).unit_of_measurement || '', value: v };
     }
   }

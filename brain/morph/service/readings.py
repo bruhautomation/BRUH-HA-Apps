@@ -204,11 +204,53 @@ def doubts(eids, states: dict, registry: list, history: dict, now: float) -> lis
     return out
 
 
+def door_doubts(eids, states: dict, pairs: dict) -> list[dict]:
+    """``[{entity, name, said}]`` for a lock's own door sensor that reads
+    open while its door's contact sensor reads closed (#1997).
+
+    Which sensor and contact are one door is brAIn's to say
+    (`closures.door_pairs`, published as feed.json's ``door_pairs``), the
+    same pairs Morph's story and the Doors card read. A summary brAIn writes
+    for a card that sends the lock's sensor said "still open" over a Doors
+    card that read the contact and said closed. With the lock locked the
+    door is shut; unlocked, the two sensors disagree and the door is never
+    "open". Asked when the card's context names the sensor, the contact or
+    the lock."""
+    out = []
+    wanted = set(eids or ())
+    for sensor, pair in sorted((pairs or {}).items()):
+        if not isinstance(pair, dict):
+            continue
+        contact, lock = str(pair.get("contact") or ""), str(pair.get("lock") or "")
+        if not wanted & {sensor, contact, lock}:
+            continue
+        s, c, lk = states.get(sensor) or {}, states.get(contact) or {}, states.get(lock) or {}
+        if s.get("state") != "on" or c.get("state") != "off":
+            continue
+        name = str((s.get("attributes") or {}).get("friendly_name") or sensor)
+        cname = str((c.get("attributes") or {}).get("friendly_name") or contact)
+        if lk.get("state") == "locked":
+            said = (f"{name} (the lock's own door sensor) reads open, but {cname} on the same "
+                    "door reads closed and the door is locked: the door is closed. Do not say it is open.")
+        else:
+            said = (f"{name} (the lock's own door sensor) reads open while {cname} on the same "
+                    "door reads closed: the two sensors disagree. Say the door is unlocked, and that "
+                    "its sensors disagree if it matters; never that it is open.")
+        out.append({"entity": sensor, "name": name, "said": said})
+    return out
+
+
 def lead(found: list[dict]) -> str:
     """The block handed to brAIn beside a card's context, or ""."""
     if not found:
         return ""
-    return ("Morph checked the readings this card is about against Home Assistant. These come "
+    doors = [d for d in found if d.get("door")]
+    found = [d for d in found if not d.get("door")]
+    block = ("Morph checked the doors this card is about against Home Assistant:\n"
+             + "\n".join(f"- {d['said']}" for d in doors)) if doors else ""
+    if not found:
+        return block
+    return ((block + "\n\n") if block else "") + ("Morph checked the readings this card is about against Home Assistant. These come "
             "from devices that look offline or out of battery, so they are not readings: do not "
             "quote them or build advice on them. Say the device looks offline or needs a battery "
             "(or leave it out), and use the other readings:\n"
@@ -228,12 +270,16 @@ async def check(context: str, entities=(), now: float | None = None) -> str:
     eids = mentioned(context, states, entities)
     if not eids:
         return ""
+    import paths  # noqa: PLC0415 — brAIn's feed, read when a card asks
+    feed = paths.read_json(paths.BRAIN_SHARED / "morph" / "feed.json", {}) or {}
+    pairs = feed.get("door_pairs") if isinstance(feed, dict) else None
+    doors = [{**d, "door": True} for d in door_doubts(eids, states, pairs or {})]
     start = datetime.datetime.fromtimestamp(now - HISTORY_S, datetime.timezone.utc).isoformat()
     hist = await ha.ws_calls([{"type": "history/history_during_period", "start_time": start,
                                "entity_ids": eids, "minimal_response": True, "no_attributes": True,
                                "significant_changes_only": False}])
     history = (hist or [None])[0] or {}
-    return lead(doubts(eids, states, registry, history if isinstance(history, dict) else {}, now))
+    return lead(doors + doubts(eids, states, registry, history if isinstance(history, dict) else {}, now))
 
 
-__all__ = ["check", "doubts", "lead", "mentioned", "battery_of", "fell_to_end", "flat_since"]
+__all__ = ["check", "door_doubts", "doubts", "lead", "mentioned", "battery_of", "fell_to_end", "flat_since"]

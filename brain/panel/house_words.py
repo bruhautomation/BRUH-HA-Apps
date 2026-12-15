@@ -645,6 +645,21 @@ def one_name(text: str) -> str:
     return _BRAIN_QUICK_RUN.sub(quick, out)
 
 
+_CLAUSE_START = re.compile(r"[.!?;:]\s")
+
+
+def _possessive(m: re.Match) -> str:
+    """"my" as the third person: "its" when brAIn is already named earlier
+    in the same clause ("brAIn keeps its own list"), else "brAIn's" (#1943:
+    "brAIn keeps brAIn's own backlog")."""
+    before = m.string[:m.start()]
+    starts = [c.end() for c in _CLAUSE_START.finditer(before)]
+    clause = before[starts[-1]:] if starts else before
+    if re.search(r"\bbrAIn\b", clause):
+        return "Its" if m.group(0)[0] == "M" else "its"
+    return "brAIn's"
+
+
 def _third_person(sentence: str) -> str:
     out = one_name(sentence)
     for pattern, repl in _I_CONTRACTIONS:
@@ -668,9 +683,9 @@ def _third_person(sentence: str) -> str:
     out = _I_VERB.sub(verb, out)
     out = re.sub(r"\bI\b", "brAIn", out)
     out = _MYSELF.sub("itself", out)
-    out = _MY.sub("brAIn's", out)
-    out = _MINE.sub("brAIn's", out)
     out = _ME.sub("brAIn", out)
+    out = _MY.sub(_possessive, out)
+    out = _MINE.sub("brAIn's", out)
     return out
 
 

@@ -17,6 +17,10 @@ import { pickAmount } from '@/lib/pick-amount';
 import { Plus, Trash2, Scale, Info, AlertTriangle } from 'lucide-react';
 
 const UNITS = ['lb', 'oz', 'kg', 'g', 'ct'];
+/** Picks the log shows at first, and how many more each "Show more" adds. A
+ *  season holds hundreds, and on a wide screen every row is three live form
+ *  fields: all of them at once made the page slow to draw and to work in. */
+const LOG_PAGE = 30;
 const DATE_RE = /^\d{4}-\d{2}-\d{2}$/;
 
 /* ── helpers ── */
@@ -101,6 +105,7 @@ export function HarvestTracker({
   const router = useRouter();
   const [logOpen, setLogOpen] = useState(false);
   const [openPick, setOpenPick] = useState<number | null>(null);
+  const [shownPicks, setShownPicks] = useState(LOG_PAGE);
   const [saving, setSaving] = useState(false);
   const [deleteConfirm, setDeleteConfirm] = useState<{ id: number; label: string } | null>(null);
 
@@ -150,6 +155,7 @@ export function HarvestTracker({
       ),
     [rows]
   );
+  const logRows = useMemo(() => sortedRows.slice(0, shownPicks), [sortedRows, shownPicks]);
 
   /* ── season summary, grouped by crop. Counts (ct) are converted to pounds via
         the crop's avg weight-each and folded into the lb total — everything is lb. ── */
@@ -439,7 +445,7 @@ export function HarvestTracker({
           <div className="rounded-xl bg-card ring-1 ring-black/[0.05] overflow-hidden">
             {/* Phone: one compact row per pick (name, date, amount); tap to edit. */}
             <ul className="divide-y divide-border/40 min-[900px]:hidden">
-              {sortedRows.map((h) => {
+              {logRows.map((h) => {
                 const c = cropForHarvest(h);
                 const v = h.variety_id ? varietyMap.get(h.variety_id) : null;
                 const val = harvestValue(h);
@@ -541,7 +547,7 @@ export function HarvestTracker({
                   </tr>
                 </thead>
                 <tbody className="block divide-y divide-border/40 min-[900px]:table-row-group">
-                  {sortedRows.map((h) => {
+                  {logRows.map((h) => {
                     const c = cropForHarvest(h);
                     const v = h.variety_id ? varietyMap.get(h.variety_id) : null;
                     const val = harvestValue(h);
@@ -639,6 +645,16 @@ export function HarvestTracker({
                 </tbody>
               </table>
             </div>
+            {sortedRows.length > logRows.length && (
+              <button
+                type="button"
+                onClick={() => setShownPicks((n) => n + LOG_PAGE)}
+                className="flex min-h-11 w-full items-center justify-center border-t border-border/40 px-3 text-sm font-medium text-positive hover:bg-muted/20"
+              >
+                Show {Math.min(LOG_PAGE, sortedRows.length - logRows.length)} more ·{' '}
+                {logRows.length} of {sortedRows.length} shown
+              </button>
+            )}
             <p className="text-xs text-muted-foreground px-3 py-2 border-t border-border/40">
               <span className="min-[900px]:hidden">
                 Tap a pick to edit its date, amount or unit.
