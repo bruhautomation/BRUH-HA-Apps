@@ -49,6 +49,8 @@ MAX_JOURNAL_BYTES = 256 * 1024 * 1024
 # indexed, forever, with the size cap skipped too — the one setting that
 # turned the journal into an unbounded one was the setting that said off.
 # Zero means no snapshot and no index line; the cap runs whenever days > 0.
+# The panel reads the same variable the same way (`automation_writer.
+# JOURNAL_DAYS`): a copy older than this is gone, so it reads no further.
 RETAIN_DAYS = int(os.environ.get("BRAIN_EDIT_JOURNAL_DAYS", "14") or 14)
 
 

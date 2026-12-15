@@ -236,11 +236,10 @@ def load_configs(config_dir: str = CONFIG_DIR) -> dict:
     return out
 
 
-# How far back brAIn's edit journal is read for a changed automation, and
-# how many of its newest snapshots of the two files at most: Core keeps a
-# handful of runs per automation, so a change older than a month is older
-# than every run a check could still be judging.
-DEFINITION_CHANGE_DAYS = 30
+# How many of the journal's newest snapshots of the two files are read at
+# most. How far back is the journal's own retention
+# (`automation_writer.JOURNAL_DAYS`): a line older than that has had its
+# copy pruned.
 DEFINITION_CHANGE_MAX = 40
 
 
@@ -272,22 +271,25 @@ def definition_changes(cfg: dict, now: float, *, index_path: str | None = None,
     is the answer, which is a lower bound and never later than the change,
     so a run it discounts really did run on the old definition. A key the
     journal never saw change is absent: an edit nothing recorded is not
-    guessed at. Never raises; an unreadable journal is an empty map.
+    guessed at, and neither is a line whose copy is gone or unreadable.
+    Never raises; an unreadable journal is an empty map.
     """
     import json
 
-    if index_path is None or snap_dir is None:
-        try:
-            import automation_writer  # noqa: PLC0415 — panel-local
-            index_path = index_path or str(automation_writer.INDEX)
-            snap_dir = snap_dir or str(automation_writer.SNAP_DIR)
-        except Exception:  # noqa: BLE001 — a dev checkout may lack it
-            return {}
+    try:
+        import automation_writer  # noqa: PLC0415 — panel-local
+        index_path = index_path or str(automation_writer.INDEX)
+        snap_dir = snap_dir or str(automation_writer.SNAP_DIR)
+        days = automation_writer.JOURNAL_DAYS
+    except Exception:  # noqa: BLE001 — a dev checkout may lack it
+        return {}
+    if days <= 0:
+        return {}
     current = {**_definitions(cfg.get("automations"), "automations.yaml"),
                **_definitions(cfg.get("scripts"), "scripts.yaml")}
     if not current:
         return {}
-    cutoff = now - DEFINITION_CHANGE_DAYS * 86400
+    cutoff = now - days * 86400
     lines: list[dict] = []
     try:
         with open(index_path, encoding="utf-8") as fh:
@@ -313,8 +315,16 @@ def definition_changes(cfg: dict, now: float, *, index_path: str | None = None,
     lines.sort(key=lambda e: e["ts"])
     out: dict[str, float] = {}
     for entry in lines[-DEFINITION_CHANGE_MAX:]:
-        before = _definitions(load_yaml_file(os.path.join(
-            snap_dir, os.path.basename(entry["snapshot"]))), entry["file"])
+        raw = load_yaml_file(os.path.join(
+            snap_dir, os.path.basename(entry["snapshot"])))
+        # A copy the hook has pruned (or one that will not parse, or is not
+        # the file's shape) says nothing about what changed: read as an
+        # empty file it made every automation "changed" at that line, and
+        # a broken one that rarely fires had its finding cleared.
+        if not isinstance(raw, list if entry["file"] == "automations.yaml"
+                          else dict):
+            continue
+        before = _definitions(raw, entry["file"])
         for key, now_cfg in current.items():
             if not key.startswith("automation." if entry["file"] ==
                                   "automations.yaml" else "script."):

@@ -69,6 +69,13 @@ CONFIG_DIR = os.environ.get("BRAIN_CONFIG_DIR", "/config")
 JOURNAL_DIR = Path(os.environ.get("BRAIN_EDIT_JOURNAL", "/data/.brain/edits"))
 SNAP_DIR = JOURNAL_DIR / "snapshots"
 INDEX = JOURNAL_DIR / "index.jsonl"
+# How long the edit-snapshot hook keeps a copy (`edit_journal_days`, which
+# run.sh exports; the hook script reads the same variable the same way and
+# cannot import this module). 0 is the journal switched off.
+try:
+    JOURNAL_DAYS = int(os.environ.get("BRAIN_EDIT_JOURNAL_DAYS", "14") or 14)
+except ValueError:
+    JOURNAL_DAYS = 14
 # What the journal line says did the edit. `brain undo` does not care
 # which tool, but somebody reading the index does: an entry that says
 # `Write` about a file no Claude run touched is a lie about who changed
