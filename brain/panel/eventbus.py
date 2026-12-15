@@ -592,6 +592,10 @@ class EventBus:
             # to a greeting, read by `server._on_bus_event`; never a case.
             if str(payload.get("action") or "").startswith("brain_presence."):
                 return None
+            # "Yes, I'm here" on a BRUH Browser human check: passed on to
+            # BRUH Browser by `server._browser_human_on_bus`, never a case.
+            if str(payload.get("action") or "").startswith("bruh_browser_human."):
+                return None
             return signals.from_reply({**payload, "via": "notification"}, now)
         return None
 

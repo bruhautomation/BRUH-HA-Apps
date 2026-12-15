@@ -34,6 +34,7 @@ from __future__ import annotations
 import hmac
 import json
 import os
+import re
 import time
 
 BROWSER_TOKEN_FILE = os.environ.get("BRAIN_BROWSER_TOKEN_FILE",
@@ -174,8 +175,49 @@ def help_message(body: dict) -> tuple[str, str]:
     message = lead + (f" {asked}" if asked else "")
     if options:
         message += " Options: " + "; ".join(options) + "."
-    message += " Tap to open the browser."
+    if human_code(body):
+        message += (" If you are there, press Yes, I'm here and it ticks the box for "
+                    "you; or tap to open the browser.")
+    else:
+        message += " Tap to open the browser."
     return ("BRUH Browser is waiting for you" + (f": {errand}" if errand else ""))[:120], message
+
+
+# The "Yes, I'm here" button on an errand stopped at a plain "are you human"
+# checkbox (owner: "if you see that, could you ask me, and then if I say yes
+# click it"). BRUH Browser sends a one-time code with the request for help;
+# it rides only in the button's action id, and a tap of that button (Home
+# Assistant's `mobile_app_notification_action`) is the only thing that hands
+# it back (`/api/tasks/<id>/human-check` on BRUH Browser). brAIn's model and
+# tools never see it, so nothing but a person's tap can answer the check.
+HUMAN_ACTION = "bruh_browser_human"
+HUMAN_KEEP_S = 600
+_TASK_ID = re.compile(r"^[a-f0-9]{6,32}$")
+_CODE = re.compile(r"^[a-f0-9]{32}$")
+
+
+def human_code(body) -> str:
+    """The one-time code a request for help carries, or ""."""
+    check = body.get("human_check") if isinstance(body, dict) else None
+    code = str(check.get("code") or "") if isinstance(check, dict) else ""
+    return code if _CODE.match(code) else ""
+
+
+def human_action(task, code) -> str:
+    """The button's action id, or "" when either part is not well formed."""
+    task, code = str(task or ""), str(code or "")
+    if not (_TASK_ID.match(task) and _CODE.match(code)):
+        return ""
+    return f"{HUMAN_ACTION}.{task}.{code}"
+
+
+def parse_human_action(action) -> tuple[str, str] | None:
+    """`bruh_browser_human.<task>.<code>` as (task, code); None otherwise.
+    The companion app fires one event for every button in the house."""
+    parts = str(action or "").split(".")
+    if len(parts) != 3 or parts[0] != HUMAN_ACTION:
+        return None
+    return (parts[1], parts[2]) if human_action(parts[1], parts[2]) else None
 
 
 def help_panel_path(slug) -> str:

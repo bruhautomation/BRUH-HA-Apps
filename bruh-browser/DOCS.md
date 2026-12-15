@@ -276,6 +276,24 @@ in with them:
 
 The **version in the header** opens what changed in each release.
 
+## "Are you human?" checks
+
+An errand never answers one itself. When an errand driven like a person
+stops at the plain "I'm not a robot" / "Verify you are human" checkbox, you
+are asked: your phone's notification (sent through brAIn 5.5.121 or later)
+and the errand on this page both have **Yes, I'm here: click it**. Press it
+and the box is ticked with the errand's usual mouse movement, and the
+errand carries on.
+
+- One press is one click. The phone's button works once, for five minutes,
+  and on iPhone only after Face ID or your passcode. On Android your
+  phone's own lock is what protects it.
+- Nothing is clicked if the errand has moved on, another errand's browser
+  is on the screen, or the page around the box has changed since it asked.
+- A picture puzzle or a slider is yours to do in the live browser.
+- brAIn's chat, voice and the errand itself cannot press it: the button's
+  one-time code exists only in that notification.
+
 ## Your shopping profile
 
 Ask brAIn to look at your old orders at a store ("look at my old Walmart

@@ -6156,6 +6156,12 @@ def _on_bus_event(event_type: str, data: dict) -> None:
             _presence_on_bus(event_type, data)
         except Exception as exc:  # noqa: BLE001
             log.debug("presence could not read an event: %s", exc)
+    # "Yes, I'm here" on a BRUH Browser human check.
+    if event_type == "mobile_app_notification_action":
+        try:
+            _browser_human_on_bus(event_type, data)
+        except Exception as exc:  # noqa: BLE001 — a button, never the bus
+            log.debug("could not pass on a BRUH Browser button: %s", exc)
     # A Dismiss press is an answer now (it clears the card), and arrives
     # through the request drain like every other button, so only a swipe
     # is recorded here.
@@ -34467,6 +34473,105 @@ async def h_sibling_claude_login(request: web.Request) -> web.Response:
 
 
 _BROWSER_HELP_LAST = {"at": 0.0}
+# Human checks waiting on a tap, by their one-time code (never stored).
+_BROWSER_HUMAN: dict[str, dict] = {}
+_BROWSER_HUMAN_TASKS: set = set()
+
+
+def _browser_human_remember(code: str, row: dict) -> None:
+    import sibling_login
+    now = row["at"]
+    for old in [c for c, r in _BROWSER_HUMAN.items()
+                if now - r["at"] > sibling_login.HUMAN_KEEP_S]:
+        _BROWSER_HUMAN.pop(old, None)
+    while len(_BROWSER_HUMAN) >= 20:
+        _BROWSER_HUMAN.pop(next(iter(_BROWSER_HUMAN)))
+    _BROWSER_HUMAN[code] = row
+
+
+def _browser_human_on_bus(event_type: str, data: dict) -> None:
+    """A tap of "Yes, I'm here" on a BRUH Browser human check: pass the
+    code back to BRUH Browser, which clicks the box. Only a code brAIn sent
+    in that notification is passed on, once."""
+    if event_type != "mobile_app_notification_action" or not isinstance(data, dict):
+        return
+    import sibling_login
+    parsed = sibling_login.parse_human_action(data.get("action"))
+    if not parsed:
+        return
+    task, code = parsed
+    row = _BROWSER_HUMAN.pop(code, None)
+    if row is None or row.get("task") != task:
+        log.info("a BRUH Browser human-check button was pressed that brAIn did not send "
+                 "or already passed on")
+        return
+    try:
+        job = asyncio.get_running_loop().create_task(_browser_human_tap(row, code))
+    except RuntimeError:
+        return
+    _BROWSER_HUMAN_TASKS.add(job)
+    job.add_done_callback(_BROWSER_HUMAN_TASKS.discard)
+
+
+async def _browser_human_tap(row: dict, code: str) -> None:
+    """Hand the tap to BRUH Browser, then say how it went on the same
+    notification (the companion app replaces one with the same tag)."""
+    import aiohttp
+
+    import ha_data
+    said = await _browser_human_send(row, code)
+    log.info("BRUH Browser human check for errand %s: %s", row["task"], said[:120])
+    try:
+        await ha_data.send_notification(
+            row["service"], "BRUH Browser", said,
+            data={"tag": row["tag"]} if row.get("tag") else None)
+    except (aiohttp.ClientError, asyncio.TimeoutError, OSError, RuntimeError) as exc:
+        log.warning("could not say how the human check went: %s", exc)
+
+
+async def _browser_human_send(row: dict, code: str) -> str:
+    """POST the code to BRUH Browser's `/api/tasks/<id>/human-check` →
+    the sentence to show on the phone."""
+    import aiohttp
+
+    import ha_data
+    import sibling_login
+    slug = str(row.get("slug") or "")
+    if not sibling_login.help_panel_path(slug):
+        return "BRUH Browser could not be found to pass your answer on."
+    try:
+        with open(sibling_login.BROWSER_TOKEN_FILE, encoding="utf-8") as fh:
+            token = fh.read().strip()
+    except OSError:
+        token = ""
+    if not token:
+        return "BRUH Browser's token could not be read; open BRUH Browser and tick the box."
+    supervisor = os.environ.get("BRAIN_SUPERVISOR_API", "http://supervisor")
+    host = slug.replace("_", "-")
+    try:
+        async with aiohttp.ClientSession() as session:
+            if ha_data.SUPERVISOR_TOKEN:
+                try:
+                    async with session.get(
+                            f"{supervisor}/addons/{slug}/info",
+                            headers={"Authorization": f"Bearer {ha_data.SUPERVISOR_TOKEN}"},
+                            timeout=aiohttp.ClientTimeout(total=10)) as res:
+                        info = await res.json(content_type=None)
+                    host = str(((info or {}).get("data") or {}).get("hostname") or host)
+                except (aiohttp.ClientError, asyncio.TimeoutError, ValueError):
+                    pass
+            async with session.post(
+                    f"http://{host}:8105/api/tasks/{row['task']}/human-check",
+                    json={"code": code},
+                    headers={"Authorization": f"Bearer {token}"},
+                    timeout=aiohttp.ClientTimeout(total=30)) as res:
+                answer = await res.json(content_type=None)
+                ok = res.status == 200
+    except (aiohttp.ClientError, asyncio.TimeoutError, ValueError) as exc:
+        return f"BRUH Browser did not answer ({str(exc)[:80]}). Open it and tick the box."
+    answer = answer if isinstance(answer, dict) else {}
+    text = str(answer.get("said") if ok else answer.get("error") or "")
+    return " ".join(text.split())[:240] or ("Clicked." if ok else "BRUH Browser said no.")
 
 
 async def h_sibling_browser_help(request: web.Request) -> web.Response:
@@ -34519,6 +34624,17 @@ async def h_sibling_browser_help(request: web.Request) -> web.Response:
         task = "".join(c for c in str(body.get("task") or "") if c.isalnum())[:24]
         if task:
             data["tag"] = f"bruh-browser-{task}"
+        action = sibling_login.human_action(task, sibling_login.human_code(body))
+        if action:
+            # "Yes, I'm here": one tap, by a person, ticks the human check.
+            # iOS asks for Face ID or the passcode first.
+            path = sibling_login.help_panel_path(body.get("slug"))
+            data["actions"] = [{"action": action, "title": "Yes, I'm here: click it",
+                                "authenticationRequired": True}] + (
+                [{"action": "URI", "title": "Open the browser", "uri": path}] if path else [])
+            _browser_human_remember(sibling_login.human_code(body), {
+                "task": task, "slug": str(body.get("slug") or ""), "service": service,
+                "tag": data.get("tag") or "", "at": now})
     try:
         await ha_data.send_notification(service, title, message, data=data or None)
     except Exception as exc:  # noqa: BLE001 — said back to BRUH Browser, not raised

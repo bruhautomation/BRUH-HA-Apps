@@ -50,6 +50,7 @@ a sentence: re-running it unasked after a restart would be a surprise.
 """
 from __future__ import annotations
 
+import hmac
 import logging
 import secrets
 import threading
@@ -63,6 +64,8 @@ import runner
 log = logging.getLogger("bruh_browser.tasks")
 
 MAX_WAITING = 3
+# How long the button on a phone answers a human check.
+HUMAN_CHECK_S = 300
 KEEP = 40
 APPROVAL_WINDOW_S = 30 * 60
 MAX_PROMPT = 4000
@@ -198,7 +201,7 @@ def anon_key(task: dict) -> str | None:
 
 class Errands:
     def __init__(self, store: Path, run, settings, *, before_run=None, browsers=None,
-                 profiles=None, on_pause=None, now=time.time):
+                 profiles=None, on_pause=None, look=None, now=time.time):
         """`run(task, on_progress, stop_event) -> outcome` is the runner seam;
         `settings()` answers {tolerance_percent}; `before_run(task)` readies
         the screen (closes the sign-in window, puts up the household's Chrome
@@ -213,6 +216,13 @@ class Errands:
         self.browsers = browsers
         self.profiles = profiles
         self.on_pause = on_pause
+        # `look(coordinate)`: a small signature of the screen around a point,
+        # so a tap on a human check clicks only if the page is still as it
+        # was when the errand stopped.
+        self.look = look
+        # Pending human checks, by errand: never stored, never in a public
+        # row (brAIn's token reads those), only in the phone notification.
+        self.human_checks: dict[str, dict] = {}
         self.now = now
         self.lock = threading.Lock()
         self.wake = threading.Event()
@@ -235,6 +245,7 @@ class Errands:
                 row.update(state="failed", finished_at=self.now(),
                            error="The add-on restarted during this errand, so it was "
                                  "not finished. Ask for it again.")
+            row["human_check"] = False
             self.tasks[str(row["id"])] = row
 
     def _save(self) -> None:
@@ -648,6 +659,56 @@ class Errands:
         self.wake.set()
         return self.public(task), ""
 
+    # ------------------------------------------------------------ human checks
+
+    def _arm_human_check(self, live: dict) -> dict | None:
+        """A paused errand driven like a person that stopped at a plain "are
+        you human" checkbox gets a one-time code a person can answer it with
+        (owner: "ask me, and then if I say yes click it"). Called with the
+        lock held."""
+        question = live.get("question") or {}
+        box = question.get("checkbox")
+        if live["state"] != "needs_you" or not runner.is_direct(live) \
+                or question.get("kind") != "captcha" or not box:
+            return None
+        sig = None
+        if self.look is not None:
+            try:
+                sig = self.look(box["coordinate"])
+            except Exception:  # noqa: BLE001 — no signature is no tap, not no pause
+                log.exception("Could not look at the human check")
+                return None
+        check = {"code": secrets.token_hex(16), "coordinate": box["coordinate"],
+                 "target": box["target"], "sig": sig, "at": self.now(),
+                 "paused_at": live.get("finished_at")}
+        self.human_checks[live["id"]] = check
+        live["human_check"] = True
+        return check
+
+    def human_yes(self, task_id: str, code: str | None = None) -> tuple[dict | None, str]:
+        """A person said yes to the human check errand `task_id` stopped at:
+        (the check to click, "") or (None, why not). `code` is the one in the
+        phone's button (None for the panel's own button, pressed by a person
+        on the page). A check is answered once; a code lasts HUMAN_CHECK_S."""
+        with self.lock:
+            task = self.tasks.get(str(task_id))
+            check = self.human_checks.get(str(task_id))
+            if not task or task["state"] != "needs_you" or check is None \
+                    or check.get("paused_at") != task.get("finished_at"):
+                return None, ("That errand is no longer waiting at a human check. Open "
+                              "BRUH Browser to see where it is.")
+            if code is not None:
+                if not hmac.compare_digest(str(code), check["code"]):
+                    return None, "That button is from an older question."
+                if self.now() - check["at"] > HUMAN_CHECK_S:
+                    return None, ("That button has expired. Open BRUH Browser and tick "
+                                  "the box in the live browser.")
+            self.human_checks.pop(str(task_id), None)
+            task["human_check"] = False
+            self._note(task, "A person said yes to the human check", "event")
+            self._save()
+            return dict(check), ""
+
     def resume(self, task_id: str) -> tuple[dict | None, str]:
         with self.lock:
             task = self.tasks.get(str(task_id))
@@ -757,7 +818,10 @@ class Errands:
                 outcome = {"state": "failed", "error": f"The runner failed: {exc}"}
         with self.lock:
             live = self.tasks.get(task["id"])
+            check = None
             if live is not None:
+                self.human_checks.pop(live["id"], None)
+                live["human_check"] = False
                 keep_cart = live.get("cart")
                 live.update({k: v for k, v in outcome.items()
                              if k in ("state", "answer", "needs_you", "error",
@@ -804,10 +868,14 @@ class Errands:
                 self._note(live, {"done": "Finished", "stopped": "Stopped",
                                   "needs_you": f"Stopped to ask: {asked}"}.get(
                                       live["state"], "Failed"), "event")
+                check = self._arm_human_check(live)
             self.stops.pop(task["id"], None)
             self._save()
             paused = self.public(live) if live is not None \
                 and live["state"] == "needs_you" else None
+            if paused is not None and check is not None:
+                # For the notification alone (`server.Helper.send`).
+                paused["human_check_code"] = check["code"]
         if paused and self.on_pause is not None:
             try:
                 self.on_pause(paused)

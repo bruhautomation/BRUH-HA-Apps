@@ -182,6 +182,27 @@ def _screen() -> tuple[int, int]:
     return int(out[0]), int(out[1])
 
 
+def look(coordinate, half: int = 48) -> bytes:
+    """A small grey thumbnail of the screen around a point of the latest
+    picture: what a tap on a human check compares, so it clicks only when
+    the page still shows what the errand stopped at."""
+    from PIL import Image
+    shot = _grab()
+    scale = _scale(shot.size)
+    x, y = _point(coordinate, scale, shot.size)
+    box = (max(0, x - half), max(0, y - half),
+           min(shot.size[0], x + half), min(shot.size[1], y + half))
+    part = shot.crop(box).convert("L").resize((16, 16), Image.BILINEAR)
+    return part.tobytes()
+
+
+def same_view(before: bytes | None, after: bytes | None, tolerance: float = 14.0) -> bool:
+    """Two `look`s show the same thing (mean difference per pixel, 0-255)."""
+    if not before or not after or len(before) != len(after):
+        return False
+    return sum(abs(a - b) for a, b in zip(before, after)) / len(before) <= tolerance
+
+
 def _point(value, scale: float, size: tuple[int, int], name: str = "coordinate"):
     if (not isinstance(value, (list, tuple)) or len(value) != 2
             or not all(isinstance(v, (int, float)) and not isinstance(v, bool)

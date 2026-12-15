@@ -67,7 +67,7 @@ INGRESS_PEERS = frozenset(
         "BROWSER_INGRESS_PEERS", "172.30.32.2,127.0.0.1,::1").split(",") if p.strip())
 TOKEN_ROUTES = ("/api/tasks", "/api/browsers", "/api/profiles")
 # What only a person on the panel's page may press, token or no token.
-PANEL_ONLY = ("/continue", "/buy", "/decline", "/api/browsers/own",
+PANEL_ONLY = ("/continue", "/buy", "/decline", "/human-yes", "/api/browsers/own",
               "/api/profiles/remove", "/api/profiles/clear")
 
 # Debian bookworm's aiohttp (3.8) has no web.AppKey; a newer one warns
@@ -468,6 +468,72 @@ async def h_sign_in_remove(request):
     return web.json_response({"ok": True}) if done else _err("That sign-in is not saved.", 404)
 
 
+# ---------------------------------------------------------------- human checks
+
+def click_human_check(chrome: Chrome, errs: errands.Errands, task_id: str,
+                      code: str | None, *, look=None, click=None) -> tuple[bool, str]:
+    """A person said yes to an "are you human" check an errand stopped at:
+    click it with the person's hand, and let the errand carry on. Only after
+    the code (or the panel's own button), only on that errand's browser,
+    and only if the page still shows what it stopped at."""
+    check, why = errs.human_yes(task_id, code)
+    if not check:
+        return False, why
+    task = errs.get(task_id) or {}
+    if look is None or click is None:
+        import hands_mcp
+        look = look or hands_mcp.look
+        click = click or hands_mcp.act
+    with SCREEN_LOCK:
+        if chrome.anonymous != errands.anon_key(task):
+            return False, ("The browser on the screen is not that errand's any more. "
+                           "Open BRUH Browser and tick the box in the live browser.")
+        try:
+            now = look(check["coordinate"])
+        except Exception as exc:  # noqa: BLE001 — said back, never raised
+            return False, f"The screen could not be looked at ({exc})."
+        if check.get("sig") is not None and not hands_same(check["sig"], now):
+            return False, ("The page has changed since it asked. Open BRUH Browser and "
+                           "look at the live browser.")
+        try:
+            click({"action": "left_click", "coordinate": check["coordinate"],
+                   "target": check["target"]})
+        except Exception as exc:  # noqa: BLE001
+            return False, f"The box could not be clicked ({exc})."
+    time.sleep(2.0)
+    _row, why = errs.resume(task_id)
+    if why:
+        return False, why
+    log.info("Errand %s: a person said yes to the human check; clicked it", task_id)
+    return True, "Clicked. The errand is carrying on."
+
+
+def hands_same(before, after) -> bool:
+    import hands_mcp
+    return hands_mcp.same_view(before, after)
+
+
+async def _human_check(request, code):
+    task_id = request.match_info["id"]
+    done, said = await asyncio.to_thread(click_human_check, _chrome(request),
+                                         _errands(request), task_id, code)
+    return web.json_response({"ok": True, "said": said}) if done else _err(said, 409)
+
+
+async def h_task_human_yes(request):
+    """The panel's own button: a person on the page said yes."""
+    return await _human_check(request, None)
+
+
+async def h_task_human_check(request):
+    """brAIn passing on a tap of the phone's button, with its one-time code."""
+    body = await _body(request)
+    code = str(body.get("code") or "")
+    if not code:
+        return _err("Send the code from the notification's button.", 400)
+    return await _human_check(request, code)
+
+
 async def h_profiles(request):
     store = _errands(request).profiles
     return web.json_response({"profiles": store.view() if store is not None else []})
@@ -592,12 +658,17 @@ class Helper:
 
     def send(self, task: dict) -> tuple[int, dict]:
         question = task.get("question") or {}
+        code = str(task.get("human_check_code") or "")
         body = {"task": str(task.get("id") or ""),
                 "kind": str(question.get("kind") or "other"),
                 "text": str(question.get("text") or task.get("needs_you") or "")[:600],
                 "options": [str(o)[:80] for o in question.get("options") or []][:4],
                 "errand": str(task.get("prompt") or "")[:200],
                 "slug": self.slug(), "image": self.picture()}
+        if code:
+            # A one-time code for the phone's "Yes, I'm here" button; brAIn
+            # hands it back on a tap (`/api/tasks/{id}/human-check`).
+            body["human_check"] = {"code": code}
         status, answer = self.login.tell("/api/sibling/browser-help", body)
         if status != 200:
             log.info("The phone was not told that errand %s is waiting: %s",
@@ -696,9 +767,13 @@ def make_errands(chrome: Chrome, store: Path | None = None, run=None) -> errands
 
     picks = browser_choice.Browsers(
         DATA / "browsers.json", os.environ.get("BROWSER_CLAUDE_BIN", "claude"), claude_env)
+    def look(coordinate):
+        import hands_mcp
+        return hands_mcp.look(coordinate)
+
     errs = errands.Errands(store or DATA / "tasks.json", run or default_run,
                            options, before_run=before_run, browsers=picks,
-                           on_pause=HELPER.paused,
+                           on_pause=HELPER.paused, look=look,
                            profiles=shopping.Profiles(
                                (store.parent if store else DATA) / "profiles.json"))
     holder["errands"] = errs
@@ -737,6 +812,8 @@ def build_app(chrome: Chrome | None = None, errs: errands.Errands | None = None,
     r.add_post("/api/tasks/{id}/follow_up", h_task_follow_up)
     r.add_post("/api/tasks/{id}/buy", h_task_buy)
     r.add_post("/api/tasks/{id}/decline", h_task_decline)
+    r.add_post("/api/tasks/{id}/human-yes", h_task_human_yes)
+    r.add_post("/api/tasks/{id}/human-check", h_task_human_check)
     r.add_get("/api/browsers", h_browsers)
     r.add_post("/api/browsers/default", h_browsers_default)
     r.add_post("/api/browsers/own", h_browsers_own)
