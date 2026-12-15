@@ -15,6 +15,7 @@ All notable changes to **brAIn**, newest first. This project adheres to [Semanti
 ### Fixed
 
 - An errand that was stopped, timed out or dropped by a restart now shows that outcome and the errand's title on BRUH Browser's status entity (a new `stopped` state, no longer "idle") until the next errand starts (#1956).
+- A script brAIn writes into a Minecraft world is signed as brAIn's, so BRUH Minecraft can say "Made by brAIn" on the pack it lives in (#1979).
 - To Do no longer keeps tasks about a night that has passed alongside other chores, shows one task per device even when a report names the device only in its list, and no longer puts an entity's own name in front of a task that already names its device (#1988).
 
 ## 5.5.126
