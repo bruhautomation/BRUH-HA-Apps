@@ -533,7 +533,10 @@ fieldset.trays { border: 1px solid var(--line); border-radius: var(--control-rad
 .phead h2 { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .phead .hint { margin: 2px 0 0; }
 /* What it is printing and how far, under the name, wrapping between words. */
-.phead .pjob { margin: 2px 0 0; font-size: var(--fs-body); font-weight: 600; overflow-wrap: break-word; }
+/* The job's name beside the pill and the menu: two lines at most (the
+   whole name is its tooltip and the job block's). */
+.phead .pjob { margin: 2px 0 0; font-size: var(--fs-body); font-weight: 600; overflow-wrap: break-word;
+  display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; line-clamp: 2; overflow: hidden; }
 .phead > .pill { flex: none; }
 .job { display: flex; align-items: center; gap: var(--sp-3); padding: var(--sp-3); border-radius: var(--card-radius); background: var(--sunk); }
 .ring { --p: 0; flex: none; width: 56px; height: 56px; border-radius: 50%; display: grid; place-items: center;
@@ -682,6 +685,7 @@ fieldset.trays { border: 1px solid var(--line); border-radius: var(--control-rad
 .fchip i { width: 12px; height: 12px; border-radius: 50%; border: 1px solid var(--line); }
 .factions { display: flex; gap: var(--sp-2); align-items: center; flex: none; }
 .frow .hint { margin: 2px 0; }
+.busyline { margin: 0 0 var(--sp-2); font-size: var(--fs-body); line-height: var(--lh-body); }
 .jobline { margin: var(--sp-1) 0; font-size: var(--fs-body); }
 .jobline.failed { color: var(--bad); }
 
@@ -860,6 +864,7 @@ label[hidden], [hidden] { display: none !important; }
 .wkey i.k-missed { border-color: var(--muted); border-style: dashed; }
 .wreason { margin: 0; font-size: var(--fs-body); }
 .wreason b { font-weight: 600; }
+.wreason:empty { display: none; }
 .wkind { padding: 1px var(--sp-2); border-radius: 999px; background: var(--sunk); font-size: var(--fs-meta); font-weight: 600; }
 .wlast, .wcheck { display: flex; gap: var(--sp-3); align-items: flex-start; }
 .wlast img, .wcheck img, .wcheck .nopic { width: 96px; height: 72px; flex: none; object-fit: cover; border-radius: var(--control-radius);
