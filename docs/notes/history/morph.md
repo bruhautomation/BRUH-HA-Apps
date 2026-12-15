@@ -254,3 +254,129 @@ What each rule in `docs/notes/morph.md` cost to learn: the reports and walkthrou
 ## And Morph is checked in a REAL Home Assistant
 
 - It ran as CI's `morph-real-ha` on 2025.1.4 and 2026.11.0.
+
+## Moved out in the December 2026 consolidation
+
+Sentences taken out of `docs/notes/morph.md` because they told what an old release did, how a fault was found or what the note used to say. Each sub-heading is the bold rule in the note they came from; the rule itself stayed there.
+
+### A card's Tell is its variants workbench, and the workbench is the service's, never the page's
+
+- The release before kept the round's id, the version on screen and Use's Undo in the page's memory, so a reload lost the round and its thread, and a Morph restart left a round at `working` for good.
+
+### A variant may be code
+
+- Dropping a bench type from the page's registry drew "brAIn has no card type" in the card's place until a reload (PR #866 review).
+
+### Morph is brAIn's face, and the page is ONE salience list drawn five ways
+
+- Salience has coloured and worded what is there, and never moved it, since 5.3.0.
+
+### An answer to a proposal is kept against the card or section it was about
+
+- `holds_control` has read the entities a card hosts since #1654.
+- "Put Climate above Security" matched none of `_CHANGE`'s verbs, so its No was kept against nothing and the reorder came back reworded; that is why the schema's `action` and `moves` decide what a No keeps.
+- "Even while it is unavailable" came from the owner putting a dead light's card back.
+
+### A reorder rests on a design rule or the household's own words, and Morph writes its reason
+
+- The pass labelled usage-based reorders `layout`, so `ground` alone let them through with a `why` of tap counts.
+
+### The screenshot preview unfolds every room
+
+- **The screenshot preview unfolds every room.** The whole bullet, stale: room folding was retired for every house in 5.3.0 (see *5.3.0 shipped one house's design as Morph's own*), and `morph-panel.js` has no `unfoldRoom` any more, so `morphSettled`'s guarded call in `brain/panel/devloop/harness.py` does nothing. It read: (`devloop/harness.py`'s `morphSettled`): with no one home and nothing on, the salience list folds rooms to a line that draws none of their cards, so a picture of the dashboard would leave cards out.
+
+### Where the rail runs is CSS from the shell's own numbers, never a position measured on screen
+
+- A rail pinned by reading its box caught the header partway through its 0.22 s slide, so it started far below the header and jumped as the page scrolled; and the old 84px/96px insets were for bars Morph no longer draws.
+
+### Home's slide starts with the header's, not when the class changes
+
+- Told at once, Home and the rail led the header by up to 18px through every slide, and a CSS delay worked out on arrival still trailed it by a frame (7px).
+
+### Every notch reads against the page, and the closed rail looks the same moving or still
+
+- At a tenth of the text colour (1.2:1) a house in the evening with its upper rooms dark showed a rail that seemed to start at the first lit room or the bright notch of the room in view, 120px to 270px under the header in the measure, and to jump as that notch moved down it, though its box sat 12px under the header the whole time: the owner's "starts about 2 inches below the header" after 5.5.87. The rail's brightening while scrolling (`shown`) was removed for the same reason.
+
+### A thermostat's routine never shrinks under 40px on a finger
+
+- It was `min-width:0` and its icon-only form measured 16px.
+
+### A band is as wide as its groups' own tiles
+
+- Two one-column tiles in a three-column band beside a stretched card left an empty column between the Alarm and Garage groups.
+
+### A scene button on a room's title row is a 40px target, like every `.wd`
+
+- `.secscenes .wd` and `.cl-acts .wd` each set a height under the floor.
+
+### A 40px box is drawn as transparent edge, and never as a flex box around text that must end in an ellipsis
+
+- As `inline-flex` (5.3.15) Coming up's name lost the ellipsis and was cut mid-word at 390 (#1126). On a phone one line of about 130px cut an event's title to three letters (#1469).
+
+### A past time is said in one style, with a date once it is older than yesterday
+
+- Morph had four formatters for one thing (`whenWord`, `hxWhen`, `since`, `lastSeen`), each with its own cut-offs, before all four called `pastWhen`.
+
+### The faults a house walk finds in its own cards are contract rules, and a rule only reaches them by changing the list of bold sentences
+
+- A rule already in the contract (an empty "Sequence" tile, unnamed cameras, 40px targets) still had a card breaking it, so those bullets were sharpened and joined by new ones, which asked the house once to recheck its cards. The same was done again for #1467 and #1470 (a header's Tune and refresh under 40px, a temperature chip that looked pressable, a header's status line and an opened card's "last …" sentences cut with an ellipsis, a next event's title run together with its time): the two bullets' bold sentences were changed to name the header status line, the opened card's sentences and the chip that cannot be pressed, so a house with card files was asked to recheck them.
+
+### brAIn is told which readings come from a dead device before it writes about them
+
+- A house's overview card asked brAIn for a headline with a flat 0% soil probe on a low battery in its context, and brAIn wrote it as dry soil and advice. AGENTS.md's moisture bullet became the class rule then; its bold sentence changed, so a house was asked to recheck its cards.
+
+### A sentence about a door is checked against the door as it is now, and only for what it asserts about now
+
+- Before #1646 such a sentence was kept, because "check" anywhere in the clause unmade the claim.
+
+### A group says it ONE way
+
+- The shortened "16 of 31 · 48%" (the `short` part, since removed from `statusHtml`) left a bare percent that read as a fault or a charge (#1195). The lanes strip's name and status sat on a plain plate (`.lanes~.sline .nv`) until #1826 replaced it with the halo (`styles.js`'s `text-shadow` rule on `.fill~.sline .nv` and `.lanes~.sline .nv`); this note said "plate" until the December 2026 consolidation.
+
+### An opened light group always shows one bar per light
+
+- A fold that hid the rows behind one line ("Can 1–8 · all 60% Warm") when every member said the same thing made that group look unlike every other one; it and its toggle were deleted, not switched off.
+
+### A rule in the contract does not reach a card already written
+
+- The group-summary rule shipped in 5.3.0 and the house's card still read "X off · Y off · …" on 5.3.15 (#1068, #1128), with buttons under 40px (#1129).
+- Until #1306 a bold sentence that wrapped was no rule at all, so the group-summary rule never asked for a recheck.
+
+### The story line shows brAIn's sentence only while brAIn stands behind it
+
+- `_brain_feed` asked the situation mirror for `at`, `mode`, `reading` and `rooms`, which it never writes, so Morph had no age and no `sentence_stale` and showed an overtaken sentence for as long as it existed.
+
+### A change in place to a control is founded like a move
+
+- A pass that labelled a press-count fold or shrink of a lights card `layout` went through with its own "pressed once" as the why.
+
+### A small tile's status wraps; it is never cut
+
+- The reported tiles were a house's own cards. The overlay chart's names were the one Morph line still cut mid-word at 390 until they went through `fitWords`.
+
+### On a phone both control heights are 44px, set once where the tokens are handed over
+
+- A 390px window reporting a fine pointer drew 40px pills and 32px chips, and each fix was one more per-element override (the climate pills' fixed 40px, a list row's 43px hit area).
+- The Edit word's hit area was cut by its neighbour. The contract's 40/44 bullet's bold sentence changed with #1867, so a house with card files was asked to recheck them.
+
+### A room's scenes have a "Scenes" heading in the group-label style, and a light's words sit on a halo, not a box
+
+- The plate behind a lanes strip's name and status read as a dark box over the fill, and a single light's status had none: the fill's edge line crossed "50% · Warm" and left it at 3.6:1 (5th percentile of its glyph pixels, dark).
+
+### An appliance that dropped off the network is offline, quiet, and says since when
+
+- A WAN sensor that was off while the LAN was up read every router entity as Offline (#1885).
+
+### Morph's layout proposals already rest on evidence and keep a No
+
+- Built up by #647 (keeps), #721 (controls), #757 (dead only, with its why), #799 (moves on a rule or a quote) and finished by #839 (brAIn 5.5.56: no change of any kind on taps alone).
+
+### A "usually about" line is what brAIn's own checks would file, not any z-score
+
+- A tight hourly spread made half a degree five spreads.
+
+### The closed panic card says an unplugged siren
+
+- It said "Sirens off" before #1996.
+
+moved: **The screenshot preview unfolds every room** -> docs/notes/history/morph.md (stale since 5.3.0 retired room folding; `morph-panel.js` has no `unfoldRoom`)
