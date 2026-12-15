@@ -639,6 +639,10 @@ CAMERA_TOOL = "mcp__home-assistant__get_camera_snapshot"
 def _claude_env() -> dict[str, str]:
     env = dict(os.environ)
     env.pop(CAMERA_GRANT_ENV, None)
+    # Reading past conversations is the panel's chat's to grant, per
+    # process (`chat_session.CONVERSATIONS_GRANT`), never inherited.
+    env.pop("BRAIN_CONVERSATIONS", None)
+    env.pop("BRAIN_CONVERSATIONS_KEY", None)
     env["HOME"] = CLAUDE_HOME
     # Claude Code keeps a memory of its own beside brAIn's, and it was on in
     # every session: "remember that" in the chat was written to the CLI's
@@ -850,6 +854,10 @@ ANALYST_TOOLS = [
     f"{MCP}habits",
     f"{MCP}simulate_automation",
     f"{MCP}recall",
+    # Read-only, and answers only on the chat and terminal channels (the
+    # tool refuses anywhere else), so a card or a task never reads a
+    # person's conversations; listed here because every tool is in one list.
+    f"{MCP}search_conversations",
     f"{MCP}get_findings",      # what is on the Findings tab, so a run can
                                # answer "what needs attention" without guessing
     f"{MCP}get_health",        # whether brAIn itself is working, in its own words

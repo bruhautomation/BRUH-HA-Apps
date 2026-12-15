@@ -85,6 +85,9 @@ fi
 # the word. Exported here, once, so every invocation below carries it —
 # the run, its landing and its post-cleanup retry are one task.
 export BRAIN_CHANNEL=task
+# A task is never the person at the panel, even one widened to the chat's
+# channel: it may not read the household's past conversations.
+unset BRAIN_CONVERSATIONS BRAIN_CONVERSATIONS_KEY
 
 SUPERVISOR_TOKEN="${SUPERVISOR_TOKEN:-}"
 SHARED_DIR="/config/.brain"

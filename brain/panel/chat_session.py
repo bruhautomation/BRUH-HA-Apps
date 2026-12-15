@@ -559,6 +559,46 @@ CONTEXT_HOOK_TIMEOUT = 5
 
 
 
+# The grant `search_conversations` asks for (the MCP server's
+# `CONVERSATIONS_GRANT`): set only on the panel's own chat processes for the
+# person at the panel (`ChatRegistry._adopt` → `_spawn`) and by
+# brain-terminal-start for the terminal. The channel alone is not enough:
+# `chat` also marks a phone reply, a Morph conversation task and a task
+# widened by "act without asking", none of which is the person whose
+# conversations they are. Never in `engine._claude_env()`, so no run the
+# panel or a listener starts inherits it.
+CONVERSATIONS_GRANT = "BRAIN_CONVERSATIONS"
+# And the secret that goes with it, because the panel's own routes that
+# read conversations (`server._conversations_gate`), or drive one
+# (`server._drive_gate`, #1932), answer anything on
+# loopback, and a run with a shell can ask them: a key made fresh each time
+# the panel starts, held in memory, written root-only for
+# brain-terminal-start and the voice pool (root, both), and handed in the
+# environment beside the grant — never on a command line, which `ps` shows
+# every user. The MCP server and the context hook send it as the header.
+CONVERSATIONS_KEY_ENV = "BRAIN_CONVERSATIONS_KEY"
+CONVERSATIONS_KEY_HEADER = "X-Brain-Conversations"
+CONVERSATIONS_KEY_FILE = os.environ.get("BRAIN_CONVERSATIONS_KEY_FILE",
+                                        "/run/brain-conversations.key")
+_CONVERSATIONS_KEY: list[str] = []
+
+
+def conversations_key() -> str:
+    """This panel's key (`CONVERSATIONS_KEY_ENV`), made on first use. A
+    file that cannot be written costs the terminal and voice their search,
+    never the chat's, which is handed the key from memory."""
+    if not _CONVERSATIONS_KEY:
+        key = base64.urlsafe_b64encode(os.urandom(32)).decode().rstrip("=")
+        try:
+            atomic_write.write_text(CONVERSATIONS_KEY_FILE, key + "\n",
+                                    mode=0o600)
+        except OSError as exc:
+            log.warning("conversations key not written (%s): the terminal "
+                        "and voice cannot search past conversations", exc)
+        _CONVERSATIONS_KEY.append(key)
+    return _CONVERSATIONS_KEY[0]
+
+
 def conversation_settings() -> dict:
     """What every conversation in Ask carries in its own settings, on
     either face: the per-message context hook, named only when its script
@@ -968,6 +1008,11 @@ class ChatSession:
         # nothing more specific landed in whatever another device opened
         # last. The key never changes for the life of the object.
         self.key = uuid.uuid4().hex
+        # Whether this process may read the household's past conversations
+        # (`CONVERSATIONS_GRANT`): only a conversation the registry holds
+        # for the person at the panel, never one made elsewhere (the
+        # doctor's check), which is why the default is no.
+        self.reads_conversations = False
         # What the CLI says about itself at startup: the model it resolved,
         # the directory it considers the project (which is what
         # `claude --resume` keys conversations by), its version, and whether
@@ -1612,7 +1657,10 @@ class ChatSession:
             stderr=asyncio.subprocess.PIPE,
             # `chat` is a channel somebody is watching: the action gate
             # may ask here, where an unattended run is refused instead.
-            env={**engine._claude_env(), "BRAIN_CHANNEL": "chat"},
+            env={**engine._claude_env(), "BRAIN_CHANNEL": "chat",
+                 **({CONVERSATIONS_GRANT: "1",
+                     CONVERSATIONS_KEY_ENV: conversations_key()}
+                    if self.reads_conversations else {})},
             limit=1024 * 1024,
         )
         # What this process actually runs, as distinct from what the panel
@@ -2924,6 +2972,8 @@ class SessionRegistry:
         session._on_change = lambda _s: self._broadcast()
         session._on_ask = self._announce_ask
         session._on_reply = lambda s: self.on_reply(s) if self.on_reply else None
+        # The registry's conversations are the person's at the panel.
+        session.reads_conversations = True
         self._sessions.append(session)
         self._trim_idle()
         return session

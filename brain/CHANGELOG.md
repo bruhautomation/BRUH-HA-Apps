@@ -2,13 +2,44 @@
 
 All notable changes to **brAIn**, newest first. This project adheres to [Semantic Versioning](https://semver.org).
 
-## 5.5.117
+## 5.5.120
 
 ### Added
 
 - New `brain.*` actions for your own automations and scripts, all plain code with no Claude run: **Turn on for a while** and **Turn off for a while** (an automation turned off for an hour is a snooze; it survives a restart, and a change by hand wins), **List holds** and **Cancel a hold**, **Step up or down** (brightness, colour temperature, a thermostat's target, a cover's position, volume, a fan's speed, a number), **Next or previous mode**, **List repairs** and **Ignore repairs** in bulk, **Install waiting updates** (a preview by default), **Turn polling on or off**, and **Re-interview a Z-Wave node**.
 - brAIn's first triggers and conditions in the automation editor: **Gone quiet** (`brain.stale`, an entity that has not reported for a while even if its value never changed) and **Came back** (`brain.recovered`), and the conditions **Cooldown**, **Chance** and **Is available**. They need a Home Assistant that lists integration triggers and conditions (tested on 2026.2).
 - A house check for automations and scripts that target a device, area, floor or label that no longer exists, which Home Assistant runs against nothing without a word. Floors and labels are only judged when their lists could be read.
+
+## 5.5.119
+
+### Security
+
+- The panel's routes that drive a conversation (send, stop, start, hand off, change model, answer an approval card, delete, close, Ask, Discuss, opening a terminal window) and the panel's own relay to the terminal answer only the panel page itself, or a process brAIn gave its key. Another process inside the add-on could type into your open chat or your terminal over the local network (#1932).
+
+### Fixed
+
+- A conversation continued in the terminal from the chat can search your past conversations and gets their digests, as a fresh terminal does.
+
+## 5.5.118
+
+### Security
+
+- The panel's chat routes that return what was said in a conversation answer only the panel page itself (through Home Assistant) and the processes brAIn gives a per-start key: its own chat sessions for the person at the panel, the terminal, and Home Assistant's MCP Server for an administrator. Another run inside the add-on asking over the local network is refused (#1931).
+
+### Changed
+
+- The docs say who may search past conversations: the panel, its chat and terminal, and an administrator through Home Assistant's MCP Server; not Morph's Ask, phone replies, tasks or voice (#1931).
+
+## 5.5.117
+
+### Added
+
+- A new chat or terminal conversation knows what you talked about lately, from short digests of your own conversations built without a model run, and brAIn can search your past chat and terminal conversations (#1916).
+- Claude desktop and claude.ai can ask brAIn what it knows through Home Assistant's own Model Context Protocol Server, and administrators can search past conversations there; the setup is in the docs. It only reads: a conversation held there is not filed into brAIn's memory (#1917).
+
+### Fixed
+
+- A notes file that cannot be read is set aside whole instead of written over, so a damaged file no longer loses earlier notes; the docs describe the weekly report as a note in Insights › Notes (#1930).
 
 ## 5.5.116
 

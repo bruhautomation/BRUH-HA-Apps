@@ -12,7 +12,8 @@ renderer, which escapes everything first) and when it was left. Newest
 first, capped so the file stays small, and a `seen` stamp so the pane can
 say how many are new. Every change is one locked read-modify-write and an
 atomic replace (`atomic_write`), so two writers never lose one another's
-note.
+note. A file that is there but cannot be read is never written over: the
+next note sets it aside, whole, and starts a new one.
 """
 from __future__ import annotations
 
@@ -34,18 +35,38 @@ KINDS = ("weekly", "note")
 
 
 def _load(path: Path) -> dict:
-    """The file, or an empty one: unreadable reads as no notes yet."""
+    """The file, or an empty one. No file yet is no notes yet; a file that
+    is there but cannot be read or parsed is said with ``unreadable``, so
+    a writer sets it aside (`_set_aside`) instead of writing over every
+    earlier note with what little it holds."""
     import json  # noqa: PLC0415 — only here
 
+    empty = {"notes": [], "seen": 0.0}
     try:
         data = json.loads(path.read_text(encoding="utf-8"))
-    except (OSError, ValueError):
-        return {"notes": [], "seen": 0}
-    if not isinstance(data, dict):
-        return {"notes": [], "seen": 0}
+    except FileNotFoundError:
+        return empty
+    except (OSError, ValueError) as exc:
+        log.warning("the notes file cannot be read: %s", exc)
+        return {**empty, "unreadable": True}
+    if not isinstance(data, dict) or not isinstance(data.get("notes", []), list):
+        log.warning("the notes file is not the shape brAIn writes")
+        return {**empty, "unreadable": True}
     notes = [n for n in data.get("notes") or [] if isinstance(n, dict) and n.get("id")]
     seen = data.get("seen")
     return {"notes": notes, "seen": float(seen) if isinstance(seen, (int, float)) else 0.0}
+
+
+def _set_aside(path: Path, now: float) -> None:
+    """Move an unreadable notes file out of the way, kept whole beside it
+    (`notes.json.unreadable-<ms>`), so the next write starts a new file
+    rather than replacing it. Raises OSError when it cannot be moved: the
+    caller then writes nothing."""
+    aside = path.with_name(f"{path.name}.unreadable-{int(now * 1000)}")
+    if os.path.lexists(aside):
+        raise OSError(f"{aside.name} is already there")
+    os.rename(path, aside)
+    log.warning("set the unreadable notes file aside as %s", aside.name)
 
 
 def _shape(note: dict) -> dict:
@@ -83,6 +104,8 @@ def add(title: str, body: str, *, kind: str = "note", now: float | None = None,
     try:
         with atomic_write.locked(target):
             data = _load(target)
+            if data.get("unreadable"):
+                _set_aside(target, now)
             notes = [n for n in data["notes"] if n.get("id") != note["id"]] + [note]
             notes.sort(key=lambda n: int(n.get("at") or 0))
             atomic_write.write_json(target, {"notes": notes[-MAX_NOTES:], "seen": data["seen"]})
@@ -93,11 +116,14 @@ def add(title: str, body: str, *, kind: str = "note", now: float | None = None,
 
 
 def mark_seen(now: float | None = None, path: Path | None = None) -> None:
-    """The pane was opened: every note so far is no longer new."""
+    """The pane was opened: every note so far is no longer new. A file that
+    cannot be read is left as it is: there is nothing in it to mark."""
     target = path or NOTES_FILE
     try:
         with atomic_write.locked(target):
             data = _load(target)
+            if data.get("unreadable"):
+                return
             atomic_write.write_json(target, {"notes": data["notes"],
                                              "seen": time.time() if now is None else float(now)})
     except OSError as exc:

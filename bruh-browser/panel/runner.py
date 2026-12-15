@@ -444,8 +444,6 @@ def describe_direct(short: str, args: dict) -> str:
     drawn as text wherever it is shown."""
     if short == "open_url":
         return f"Opening {str(args.get('url') or 'a page')[:90]}"
-    if short == "page_text":
-        return "Reading the page's text"
     action = str(args.get("action") or "")
     target = " ".join(str(args.get("target") or "").split())[:80]
     if action.endswith("_click"):

@@ -184,6 +184,7 @@ import checks
 import cli_commands
 import conditions
 import context_map
+import conversation_digest
 import conversations
 import camera_policy
 import corrections
@@ -4888,8 +4889,9 @@ TRANSCRIPTS_FIRST_DELAY_S = 30
 
 async def _transcripts_loop():
     """Age background runs' transcripts in /config's folder, so a person's
-    conversations list first in the terminal's /resume. A stat per recent
-    file and one ledger read a pass."""
+    conversations list first in the terminal's /resume, and keep the
+    recent conversations' digests read. A stat per recent file and one
+    ledger read a pass, and a transcript read only when it changed."""
     await asyncio.sleep(TRANSCRIPTS_FIRST_DELAY_S)
     while True:
         _beat("transcripts")
@@ -4900,6 +4902,15 @@ async def _transcripts_loop():
             raise
         except Exception as exc:  # noqa: BLE001 — the loop outlives a pass
             log.warning("transcript ageing pass failed: %s", exc)
+        try:
+            # Digest what changed since the last pass, so a new
+            # conversation's first message finds the recent ones read.
+            await asyncio.to_thread(conversation_digest.recent,
+                                    chat_session.WORK_DIR)
+        except asyncio.CancelledError:
+            raise
+        except Exception as exc:  # noqa: BLE001 — the loop outlives a pass
+            log.debug("conversation digest pass failed: %s", exc)
         await asyncio.sleep(TRANSCRIPTS_POLL_S)
 
 
@@ -29122,6 +29133,7 @@ async def h_finding_discuss(request: web.Request) -> web.Response:
     decides the process's argv (`chat_session.DISCUSS_ASK`): a discussion
     is spawned asking before it acts, not respawned into it.
     """
+    _drive_gate(request)
     finding = _finding_or_404(request)
     if settings_store.load().get("terminal_ui") == "classic":
         # Ask is Claude Code's own terminal: the finding opens there as a new
@@ -29199,6 +29211,7 @@ async def h_ask(request: web.Request) -> web.Response:
     conversation starts with the prompt; on the classic face a terminal
     window opens on it, as it always did.
     """
+    _drive_gate(request)
     body = await _json_body(request)
     prompt = str(body.get("prompt") or "").strip()
     if not prompt:
@@ -32690,6 +32703,7 @@ async def h_instruction_reset(request: web.Request) -> web.Response:
 async def h_terminal_open(request: web.Request) -> web.Response:
     """POST {session_id?, prompt?}: open the terminal on a conversation, or
     on a new one that starts with these words."""
+    _drive_gate(request)
     try:
         body = await request.json()
     except (ValueError, UnicodeDecodeError):
@@ -32820,6 +32834,47 @@ def _chat_context(prompt: str, session_id: str = "") -> str:
             "before you rely on it:\n" + block)
 
 
+def _reads_conversations(request: web.Request) -> bool:
+    """May this request read the household's conversations? The panel page
+    may (it comes through ingress, `ownership.from_ingress`), and so may a
+    process holding the conversations key (`chat_session.conversations_key`:
+    the person's own chat and terminal, their MCP server and context hook,
+    and the voice pool for the LLM API's administrator-checked tool). Not
+    a run that only reached loopback, or this container's own address."""
+    if ownership.from_ingress(request):
+        return True
+    given = request.headers.get(chat_session.CONVERSATIONS_KEY_HEADER, "")
+    return bool(given) and secrets.compare_digest(
+        given.encode(), chat_session.conversations_key().encode())
+
+
+CONVERSATIONS_READ_REFUSED = ("past conversations are read only from the "
+                              "brAIn panel, or by the person's own chat and "
+                              "terminal")
+# The routes that DRIVE a person's conversation (#1932): send into it, stop,
+# start or hand one off, change its model, answer its approval card, close
+# or delete one, ask in a new one, or type into the terminal. Each of them
+# reaches a process that holds the key and the grant (a chat the registry
+# spawns, the terminal's Claude), so one a run could press would hand it
+# everything the key keeps from it.
+CONVERSATIONS_DRIVE_REFUSED = ("a conversation is driven only from the brAIn "
+                               "panel")
+
+
+def _conversations_gate(request: web.Request,
+                        refused: str = CONVERSATIONS_READ_REFUSED) -> None:
+    """Refuse a route that returns what was said (#1931), or that drives a
+    conversation (#1932, `CONVERSATIONS_DRIVE_REFUSED`), to anything
+    `_reads_conversations` does not let in."""
+    if not _reads_conversations(request):
+        raise web.HTTPForbidden(text=refused)
+
+
+def _drive_gate(request: web.Request) -> None:
+    """`_conversations_gate` for a route that drives a conversation."""
+    _conversations_gate(request, CONVERSATIONS_DRIVE_REFUSED)
+
+
 async def h_chat_context(request: web.Request) -> web.Response:
     """The chat's `UserPromptSubmit` hook asks here, once per message.
 
@@ -32831,6 +32886,18 @@ async def h_chat_context(request: web.Request) -> web.Response:
     """
     body = await _json_body(request)
     session_id = str(body.get("session_id") or "")
+    # What the household said lately in the chat and the terminal, read
+    # beside the facts rather than after them: the hook waits two seconds
+    # in all, and a cold read of a long transcript must not cost the facts.
+    loop = asyncio.get_running_loop()
+    deadline = loop.time() + CHAT_RECENT_WAIT_S
+    # Only for a conversation that carries the grant (the panel's chat for
+    # the person at it, the terminal), the same one `search_conversations`
+    # asks for; the hook reports it from the CLI's environment.
+    granted = body.get("conversations") is True and _reads_conversations(
+        request)
+    recent = asyncio.create_task(asyncio.to_thread(
+        _recent_conversations, session_id if granted else ""))
     text = await asyncio.to_thread(_chat_context, str(body.get("prompt") or ""),
                                    session_id)
     # Who this conversation is with, when the panel's send knew: their
@@ -32840,7 +32907,74 @@ async def h_chat_context(request: web.Request) -> web.Response:
     profile = await asyncio.to_thread(_profile_for, session_id, speaker)
     if profile:
         text = profile + ("\n\n" + text if text else "")
+    # The digests wait only for what is left of their own budget, counted
+    # from when this request came in: facts that took that long already
+    # are answered at once, never held for the digests.
+    left = deadline - loop.time()
+    digests = None
+    if recent.done():
+        digests = recent.result()
+    elif left > 0:
+        try:
+            digests = await asyncio.wait_for(asyncio.shield(recent), left)
+        except asyncio.TimeoutError:
+            pass
+    # A read not finished in time still runs to the end in its thread, so
+    # the digests are cached for the next message, which is handed them.
+    room = CHAT_CONTEXT_TOTAL - len(text) - 2
+    said = conversation_digest.block(digests or [], max_chars=min(
+        conversation_digest.BLOCK_MAX_CHARS, room)) if room > 0 else ""
+    if session_id and (said or digests == []):
+        # Said, or nothing to say: once per conversation either way.
+        _RECENT_GIVEN[session_id] = True
+        while len(_RECENT_GIVEN) > CHAT_CONTEXT_SESSIONS:
+            _RECENT_GIVEN.popitem(last=False)
+    if said:
+        text = (text + "\n\n" if text else "") + said
     return web.json_response({"context": text})
+
+
+# What the hook passes on at most (`brain-chat-context.py`'s MAX_CONTEXT):
+# the recent conversations take only the room the profile and the facts
+# leave, so the hook never cuts them mid-line.
+CHAT_CONTEXT_TOTAL = 4000
+# How long after a message's context was asked for it still waits on
+# reading the recent conversations (from the request, not from the facts).
+CHAT_RECENT_WAIT_S = 1.0
+# Conversations already handed the recent digests, so they are said once.
+_RECENT_GIVEN: "collections.OrderedDict[str, bool]" = collections.OrderedDict()
+
+
+def _recent_conversations(session_id: str) -> list[dict]:
+    """Digests of the person's other conversations from the last day and a
+    half, for a conversation not yet handed them (`conversation_digest`).
+    Built in code from the transcripts: no model run, a person's
+    conversations only. [] for anything else; never raises."""
+    if not session_id or session_id in _RECENT_GIVEN:
+        return []
+    try:
+        return conversation_digest.recent(chat_session.WORK_DIR,
+                                          exclude=session_id)
+    except Exception as exc:  # noqa: BLE001 — continuity is a nicety
+        log.debug("could not read the recent conversations: %s", exc)
+        return []
+
+
+async def h_conversations_search(request: web.Request) -> web.Response:
+    """A person's past conversations by their words, for the MCP tool
+    `search_conversations` and the LLM API's `brain_conversations` (whose
+    callers decide who may ask). Only conversations a person had, never a
+    background run's, and only what was said, never tool traffic."""
+    _conversations_gate(request)
+    query = str(request.query.get("q") or "")[:200]
+    try:
+        limit = max(1, min(20, int(request.query.get("limit") or 8)))
+        days = max(0.0, min(400.0, float(request.query.get("days") or 0)))
+    except ValueError:
+        raise web.HTTPBadRequest(text="limit and days are numbers") from None
+    rows = await asyncio.to_thread(conversation_digest.search,
+                                   chat_session.WORK_DIR, query, limit, days)
+    return web.json_response({"conversations": rows})
 
 
 # ---- Memory › People and ⚙ › Sources ------------------------------------
@@ -33107,6 +33241,7 @@ def _context_sources() -> dict:
         encoding="utf-8", errors="replace"))
     src["context_hook"] = bool(chat_session.conversation_settings())
     src["chat_context_chars"] = CHAT_CONTEXT_CHARS
+    src["recent_conversations_chars"] = conversation_digest.BLOCK_MAX_CHARS
     src["mcp_tools"] = context_map.mcp_tool_names()
     src["analyst_tools"] = list(engine.ANALYST_TOOLS)
     src["gather_mode"] = read(eff_gather_mode, "search")
@@ -33413,7 +33548,8 @@ async def h_chat_stream(request: web.Request) -> web.StreamResponse:
     a reconnect that has to stitch two requests together is a reconnect that
     drops an event eventually.
 
-    It never answers with an error status. Opening Ask is the first thing
+    It never answers with an error status, past the 403 to a caller that
+    may not read conversations (`_conversations_gate`). Opening Ask is the first thing
     that asks for the attached session, which on a fresh install or after
     a close is a conversation nobody has started — and an error there is
     the panel's EventSource retrying into the same answer, logged as a
@@ -33421,6 +33557,8 @@ async def h_chat_stream(request: web.Request) -> web.StreamResponse:
     Whatever goes wrong building the session or its snapshot is answered
     with an empty snapshot carrying the reason, on a 200 stream.
     """
+    _conversations_gate(request)
+
     def empty(exc: Exception) -> dict:
         log.warning("chat stream: no session to show yet: %s", exc)
         return {"type": "snapshot", "session_id": None, "events": [],
@@ -33565,6 +33703,7 @@ def _exc_text(exc: BaseException) -> str:
 
 
 async def h_chat_send(request: web.Request) -> web.Response:
+    _drive_gate(request)
     body = await request.json()
     if not isinstance(body, dict):
         raise web.HTTPBadRequest(text="expected an object")
@@ -33593,6 +33732,7 @@ async def h_chat_send(request: web.Request) -> web.Response:
 
 
 async def h_chat_stop(request: web.Request) -> web.Response:
+    _drive_gate(request)
     session = await _chat_for(await _json_body(request))
     return web.json_response(await session.interrupt())
 
@@ -33604,6 +33744,7 @@ async def h_chat_new(request: web.Request) -> web.Response:
     rather than spending a slot on a second empty process — see
     ``SessionRegistry.new``.
     """
+    _drive_gate(request)
     body = await _json_body(request)
     registry = _chat_registry()
     # The asking viewer's own conversation, so "reuse the empty one" reuses
@@ -33618,6 +33759,7 @@ async def h_chat_new(request: web.Request) -> web.Response:
 async def h_chat_handoff(request: web.Request) -> web.Response:
     """Stop the chat session and hand it to the classic terminal — the
     viewer's own conversation when it names one."""
+    _drive_gate(request)
     session = await _chat_for(await _json_body(request))
     return web.json_response(await session.handoff())
 
@@ -33637,6 +33779,7 @@ async def h_chat_conversations(request: web.Request) -> web.Response:
     is, and ``?source=`` picks which to show; the default is yours, because
     the rail is a list of your conversations.
     """
+    _conversations_gate(request)
     registry = _chat_registry()
     session = _chat()
     wanted = request.query.get("source", "you")
@@ -33711,6 +33854,7 @@ async def h_chat_conversations(request: web.Request) -> web.Response:
 
 async def h_terminal_select(request: web.Request) -> web.Response:
     """POST {window_id}: bring one of brAIn's terminal windows forward."""
+    _drive_gate(request)
     body = await _json_body(request)
     window_id = str(body.get("window_id") or "")
     selected = await asyncio.to_thread(
@@ -33805,6 +33949,7 @@ async def h_chat_adopt(request: web.Request) -> web.Response:
     The terminal's Claude is left completely alone — it is somebody's shell
     and killing it is not ours to do.
     """
+    _conversations_gate(request)
     registry = _chat_registry()
     attached = _chat()
     held_elsewhere = {s.session_id for s in registry.sessions()
@@ -33864,6 +34009,7 @@ async def h_chat_model(request: web.Request) -> web.Response:
     restart — the model is an argv flag — with ``--resume`` carrying the
     conversation across, the same way stopping an old CLI already does.
     """
+    _drive_gate(request)
     body = await request.json()
     if not isinstance(body, dict):
         raise web.HTTPBadRequest(text="expected an object")
@@ -33905,6 +34051,7 @@ async def h_chat_permission(request: web.Request) -> web.Response:
     that has been withdrawn, timed out or already answered is refused
     rather than guessed about.
     """
+    _drive_gate(request)
     body = await request.json()
     if not isinstance(body, dict):
         raise web.HTTPBadRequest(text="expected an object")
@@ -33954,6 +34101,7 @@ async def h_chat_conversation_delete(request: web.Request) -> web.Response:
     the close route, because a refusal with no way to satisfy it is a dead
     end.
     """
+    _drive_gate(request)
     registry = _chat_registry()
     session_id = request.match_info["id"]
     if registry.get(session_id) is not None:
@@ -33978,6 +34126,7 @@ async def h_chat_conversations_delete(request: web.Request) -> web.Response:
     was in it teaches people to deselect one row by trial and error. What
     was skipped is reported, so the toast can say it.
     """
+    _drive_gate(request)
     body = await request.json()
     if not isinstance(body, dict) or not isinstance(body.get("ids"), list):
         raise web.HTTPBadRequest(text="expected {ids: [...]}")
@@ -34020,6 +34169,7 @@ async def h_chat_conversation_view(request: web.Request) -> web.Response:
     panel opens a reader instead — the same replay pipeline the resume path
     uses, minus the process.
     """
+    _conversations_gate(request)
     session_id = request.match_info["id"]
     events = await asyncio.to_thread(
         conversations.transcript, engine.CLAUDE_HOME, session_id)
@@ -34039,6 +34189,7 @@ async def h_chat_resume(request: web.Request) -> web.Response:
     (every live chat busy, nothing idle to evict), which says so in those
     words rather than blaming the answer you can still see.
     """
+    _conversations_gate(request)
     body = await request.json()
     if not isinstance(body, dict):
         raise web.HTTPBadRequest(text="expected an object")
@@ -34090,6 +34241,7 @@ async def h_chat_session_close(request: web.Request) -> web.Response:
     deleting a conversation is refused while something is holding it open,
     and a refusal with no way to satisfy it is a dead end.
     """
+    _drive_gate(request)
     closed = await _chat_registry().close(request.match_info["id"])
     return web.json_response({"ok": True, "closed": closed})
 
@@ -34130,6 +34282,7 @@ async def h_chat_state(request: web.Request) -> web.Response:
 
     ``?session_key=`` / ``?session_id=`` name the viewer's own conversation,
     as the stream's do."""
+    _conversations_gate(request)
     return web.json_response(_chat_snapshot(await _chat_for(request.query)))
 
 
@@ -34730,6 +34883,7 @@ def make_app() -> web.Application:
     app.router.add_get("/api/chat/conversations", h_chat_conversations)
     app.router.add_post("/api/chat/adopt", h_chat_adopt)
     app.router.add_post("/api/chat/context", h_chat_context)
+    app.router.add_get("/api/conversations/search", h_conversations_search)
     app.router.add_post("/api/own", h_own)
     app.router.add_post("/api/chat/resume", h_chat_resume)
     app.router.add_post("/api/chat/model", h_chat_model)
@@ -34744,7 +34898,7 @@ def make_app() -> web.Application:
 
     # The terminal tab: /terminal/ is reverse-proxied through to ttyd
     # so the whole add-on lives behind one ingress port.
-    terminal_proxy.setup(app)
+    terminal_proxy.setup(app, gate=_drive_gate)
     # The phone's microphone, for Claude Code's own /voice in the terminal.
     voice_mic.setup(app)
     # ESPHome devices: their YAML here, their builds on the dashboard.
@@ -35054,5 +35208,8 @@ def make_app() -> web.Application:
 
 if __name__ == "__main__":
     INSIGHTS_DIR.mkdir(parents=True, exist_ok=True)
+    # Made now, before anything can ask: brain-terminal-start and the voice
+    # pool read it from its file.
+    chat_session.conversations_key()
     web.run_app(make_app(), host=BIND_HOST, port=BIND_PORT, print=None,
                 access_log_class=QuietAccessLogger)

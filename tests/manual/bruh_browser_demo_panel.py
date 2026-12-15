@@ -117,7 +117,7 @@ def main():
             for n, t in enumerate(titles, 1)]
     chrome = FakeChrome()
     errs = errands.Errands(WORKDIR / "tasks.json", play, server.options,
-                           before_run=lambda: None, browsers=None, profiles=None)
+                           before_run=lambda *_: None, browsers=None, profiles=None)
     errs.start()
     app = server.build_app(chrome, errs, ticker=False)
 

@@ -1268,6 +1268,21 @@ simply because you prefer it.
   message you send brings in the facts brAIn has about what you mentioned, each
   once per conversation. If the panel is busy or down, the chat still works — it
   just starts without the brief.
+- **It remembers what you talked about.** A new chat or terminal conversation is
+  handed, with its first message, a few lines of each of your other
+  conversations from the last day and a half (what you said last and brAIn's
+  last answer), read from the transcripts without a Claude run, so "what did we
+  talk about this morning in the terminal?" has an answer. Older ones brAIn
+  finds with `search_conversations`. Only conversations a person had are read,
+  never brAIn's own background runs or voice, and brAIn's cards, tasks and voice
+  are never handed them. Only the chat and terminal you type into here can
+  search them (and, for an administrator, Claude desktop through Home
+  Assistant's MCP Server); Morph's Ask and phone replies cannot.
+  The panel refuses requests for conversations from anything without the
+  chat's key, but that is not a wall between Claude runs: every run is the
+  same `claude` user, and one given an unrestricted shell (a task or phone
+  reply with *Let brAIn act without asking* on) can read the conversation
+  files on disk directly.
 - **Built for a phone**, not merely tolerable on one: a key toolbar that stays above
   the software keyboard, working copy/paste, swipe-scroll, an iOS dictation fix, and
   a top bar that folds away while you're typing so the terminal gets the screen.
@@ -1470,17 +1485,47 @@ write it for you if you ask).
 Another conversation agent — OpenAI's, Google's, a local model, or the
 Model Context Protocol server integration handing tools to an outside client —
 can be given **brAIn measurements** under that agent's own **Control Home
-Assistant** setting (Home Assistant 2024.6 and later). It offers three
+Assistant** setting (Home Assistant 2024.6 and later). It offers four
 questions, all of which only read: `brain_what_is_normal` (what an entity
 normally reads at this hour of the week and how far it is from that now),
 `brain_recall` (what brAIn remembers about something, with who taught it and
-when) and `brain_explain_change` (what changed an entity recently — an
-automation, a person, a voice command or brAIn). Each is answered by the
+when), `brain_explain_change` (what changed an entity recently — an
+automation, a person, a voice command or brAIn) and `brain_conversations`
+(what was said with brAIn in its chat and terminal: a short digest of each
+matching conversation, with snippets). Each is answered by the
 same code brAIn's own runs use. The entity being asked about has to be
 exposed to that assistant (Settings → Voice assistants → **Expose**), facts
 about entities it cannot see are left out of what `brain_recall` returns,
 and an exposure that cannot be checked is refused rather than answered. It
 is served by the voice worker pool, so it needs `assist_fast_mode` left on.
+`brain_conversations` reads only conversations a person had, never brAIn's
+own background runs. It is offered and answered only through Home
+Assistant's **Model Context Protocol Server** (below), and only when the
+person signed in there is a Home Assistant administrator. Another agent
+(OpenAI's, Google's, a local model) is not offered it and is refused it,
+because what was said with brAIn would then go to that agent's provider; so
+are a voice satellite, an automation and anybody who is not an administrator.
+
+#### brAIn's memory in Claude desktop and claude.ai
+
+Claude desktop and claude.ai can ask brAIn what it knows through Home
+Assistant's own **Model Context Protocol Server** integration, behind Home
+Assistant's own sign-in. Nothing new is opened on the add-on.
+
+1. In Home Assistant, Settings → Devices & services → **Add integration** →
+   **Model Context Protocol Server**. When it asks which API to serve, pick
+   **brAIn measurements** (with **Assist** as well, if you also want to
+   control devices from there).
+2. In Claude, add a custom connector with the address that integration shows
+   (`https://<your Home Assistant>/api/mcp`) and sign in to Home Assistant
+   when asked, as an administrator if you want conversation search.
+3. Ask, for example, "what does brAIn know about the back door?"
+   (`brain_recall`) or "what did I talk about with brAIn this week?"
+   (`brain_conversations`).
+
+It only reads. A conversation in Claude desktop or claude.ai is not filed into
+brAIn's memory, and brAIn's chat and terminal do not see it: tell brAIn in its
+own chat or terminal anything you want it to keep.
 
 #### The events, in one place
 
@@ -1738,11 +1783,13 @@ rather than delivering breakfast at lunchtime.
 
 ### One report a week
 
-Turn on **Send a weekly report** and brAIn sends one message a week — by
-default on a Sunday, at the same hour the brief would go. It arrives titled *brAIn: your
-week*. It is the report
-meant for everybody in the house, so the notify service to point it at is
-usually `notify.notify`.
+Turn on **Send a weekly report** and brAIn writes one report a week — by
+default on a Sunday, at the same hour the brief would go. The report is a
+note, *Your week*, kept in **Insights › Notes**, where it can be read whole
+and read again later. Your phone is only told it is there (*brAIn left a
+note: Your week*), and a tap opens it. It is the report meant for everybody
+in the house, so the notify service to point it at is usually
+`notify.notify`.
 
 It carries four things: what you used against the week before, what was found
 and what was answered, what brAIn learned, and **one thing to do this week**.
@@ -1771,13 +1818,13 @@ So every section is gathered and capped before Claude runs, and Claude's job
 is to say those things rather than to choose them.
 
 A week with nothing in it — nothing found, nothing answered, nothing learned
-and no meter to read — sends nothing. And unlike the brief, a report that
+and no meter to read — leaves no note and sends nothing. And unlike the brief, a report that
 missed its hour still goes out later that day: a weekly report on Sunday
 afternoon is still that week's, and skipping a week to protect an hour is the
 wrong trade.
 
 `brain weekly` prints what this week holds without sending; `brain weekly
-send` sends one now — which **moves the week**, so the next scheduled report
+send` writes one now — which **moves the week**, so the next scheduled report
 is a week from now rather than a week from Sunday.
 
 ### A deep review, when you ask for one
@@ -4570,7 +4617,7 @@ the Ask tab itself), because it changes nothing about how the add-on runs.
 | `notify_quiet_end` | string | `7` | The hour held findings are delivered. A window that crosses midnight (22 to 7) is the normal case. Set both the same, or both empty, for no quiet hours. |
 | `morning_brief` | bool | `false` | One short message a day, at the hour your home actually starts moving, and only when there is something to say. Each one sent costs a Claude turn; a quiet morning costs nothing. Needs `findings_notify_service` set. |
 | `morning_brief_hour` | string | `7` | When to send it until brAIn has measured your home's own hour (10 weekdays, so about two weeks), or if your days are too irregular for there to be one. |
-| `weekly_report` | bool | `false` | One message a week: what the house used against the week before, what was found and answered, what brAIn learned, and the one thing worth doing. Needs `findings_notify_service` set — point it at `notify.notify` and it reaches everybody. |
+| `weekly_report` | bool | `false` | One report a week, kept as a note in Insights › Notes, with a push saying it is there: what the house used against the week before, what was found and answered, what brAIn learned, and the one thing worth doing. Needs `findings_notify_service` set — point it at `notify.notify` and it reaches everybody. |
 | `weekly_report_day` | list | `sunday` | Which day it goes out. The hour is `morning_brief_hour`, or your home's own measured hour once brAIn knows it. |
 
 ### ESPHome

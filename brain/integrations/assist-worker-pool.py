@@ -298,6 +298,8 @@ def voice_env(denied_csv: str, access: dict) -> dict:
     env["BRAIN_EXPOSED_ONLY"] = "1" if access["exposed_only"] else "0"
     env["BRAIN_ASSIST_ACCESS"] = access["level"]
     env["BRAIN_CHANNEL"] = "voice"
+    env.pop("BRAIN_CONVERSATIONS", None)   # never voice's (search_conversations)
+    env.pop("BRAIN_CONVERSATIONS_KEY", None)
     return env
 
 
@@ -1788,7 +1790,7 @@ def write_pool_status(pool) -> None:
 # — and never anything that acts. Exposure is the integration's to check,
 # because it is Home Assistant that knows which assistant is asking.
 LLM_TOOL_PATH = "/llm/tool"
-LLM_TOOLS = ("what_is_normal", "recall", "explain_change")
+LLM_TOOLS = ("what_is_normal", "recall", "explain_change", "conversations")
 _ENTITY_ARG_RE = re.compile(r"^[a-z0-9_]+\.[a-z0-9_]+$")
 
 
@@ -1815,6 +1817,28 @@ def llm_tool(name: str, args: dict) -> dict:
         return {"error": f"{name!r} is not one of brAIn's tools here"}
     try:
         mcp = _mcp_module()
+        if name == "conversations":
+            # The panel's search over a person's past chat and terminal
+            # conversations (digests, never tool traffic, never a background
+            # run's), asked of the panel directly: the MCP tool answers only
+            # on the chat and terminal channels, and this process is voice's.
+            # Who may ask (an administrator) is the integration's to check.
+            # The panel's key is read from its root-only file: this process
+            # is root, and the voice runs it starts are not handed it.
+            import urllib.parse  # noqa: PLC0415
+            params = urllib.parse.urlencode({
+                "q": str(args.get("query") or "")[:200],
+                "days": _bounded_int(args.get("days"), 0, 0, 400),
+                "limit": _bounded_int(args.get("limit"), 6, 1, 10)})
+            try:
+                with open(mcp.CONVERSATIONS_KEY_FILE, encoding="utf-8") as fh:
+                    key = fh.read().strip()
+            except OSError:
+                key = ""
+            got = mcp.conversations_search(params, key)
+            if isinstance(got, dict) and got.get("error"):
+                return got
+            return {"conversations": (got or {}).get("conversations") or []}
         if name == "recall":
             return mcp.recall(query=str(args.get("query") or "")[:200],
                               subject=str(args.get("subject") or "")[:255],
