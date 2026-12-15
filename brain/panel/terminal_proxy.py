@@ -281,9 +281,27 @@ async def _proxy_ws(request: web.Request, url: str) -> web.StreamResponse:
     return client
 
 
+# The parts of ttyd that ARE the session: its websocket (every keystroke)
+# and `token`, what the page fetches to open it.
+SESSION_PATHS = frozenset({"token"})
+
+
+def _is_session(request: web.Request) -> bool:
+    return (request.headers.get("Upgrade", "").lower() == "websocket"
+            or request.match_info.get("path", "") in SESSION_PATHS)
+
+
 async def handle(request: web.Request) -> web.StreamResponse:
     if not _enabled():
         return web.Response(text=DISABLED_PAGE, content_type="text/html")
+    # The panel's port answers anything on loopback, and typing into the
+    # person's terminal is typing into a Claude that holds the conversations
+    # key (#1932): the session is the panel page's (ingress) or a key
+    # holder's, through the panel's own check (`server._drive_gate`, handed
+    # to `setup`). ttyd's page and scripts stay open: they are its bundle.
+    gate = request.app.get("terminal_gate")
+    if gate is not None and _is_session(request):
+        gate(request)
     return await _relay(request, _upstream_url(request))
 
 
@@ -336,8 +354,11 @@ async def _relay(request: web.Request, url: str) -> web.StreamResponse:
         )
 
 
-def setup(app: web.Application) -> None:
-    """Register the /terminal routes and the upstream client session."""
+def setup(app: web.Application, gate=None) -> None:
+    """Register the /terminal routes and the upstream client session.
+    ``gate(request)`` raises for a caller that may not drive the person's
+    terminal session (`handle`); the direct port asks its password instead."""
+    app["terminal_gate"] = gate
 
     async def _open(app: web.Application) -> None:
         # No total timeout: terminal sessions are long-lived by nature.

@@ -569,7 +569,8 @@ CONTEXT_HOOK_TIMEOUT = 5
 # panel or a listener starts inherits it.
 CONVERSATIONS_GRANT = "BRAIN_CONVERSATIONS"
 # And the secret that goes with it, because the panel's own routes that
-# read conversations (`server._conversations_gate`) answer anything on
+# read conversations (`server._conversations_gate`), or drive one
+# (`server._drive_gate`, #1932), answer anything on
 # loopback, and a run with a shell can ask them: a key made fresh each time
 # the panel starts, held in memory, written root-only for
 # brain-terminal-start and the voice pool (root, both), and handed in the

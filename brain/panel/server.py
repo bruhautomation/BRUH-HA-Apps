@@ -29133,6 +29133,7 @@ async def h_finding_discuss(request: web.Request) -> web.Response:
     decides the process's argv (`chat_session.DISCUSS_ASK`): a discussion
     is spawned asking before it acts, not respawned into it.
     """
+    _drive_gate(request)
     finding = _finding_or_404(request)
     if settings_store.load().get("terminal_ui") == "classic":
         # Ask is Claude Code's own terminal: the finding opens there as a new
@@ -29210,6 +29211,7 @@ async def h_ask(request: web.Request) -> web.Response:
     conversation starts with the prompt; on the classic face a terminal
     window opens on it, as it always did.
     """
+    _drive_gate(request)
     body = await _json_body(request)
     prompt = str(body.get("prompt") or "").strip()
     if not prompt:
@@ -32701,6 +32703,7 @@ async def h_instruction_reset(request: web.Request) -> web.Response:
 async def h_terminal_open(request: web.Request) -> web.Response:
     """POST {session_id?, prompt?}: open the terminal on a conversation, or
     on a new one that starts with these words."""
+    _drive_gate(request)
     try:
         body = await request.json()
     except (ValueError, UnicodeDecodeError):
@@ -32845,13 +32848,31 @@ def _reads_conversations(request: web.Request) -> bool:
         given.encode(), chat_session.conversations_key().encode())
 
 
-def _conversations_gate(request: web.Request) -> None:
-    """Refuse a route that returns what was said (#1931) to anything
+CONVERSATIONS_READ_REFUSED = ("past conversations are read only from the "
+                              "brAIn panel, or by the person's own chat and "
+                              "terminal")
+# The routes that DRIVE a person's conversation (#1932): send into it, stop,
+# start or hand one off, change its model, answer its approval card, close
+# or delete one, ask in a new one, or type into the terminal. Each of them
+# reaches a process that holds the key and the grant (a chat the registry
+# spawns, the terminal's Claude), so one a run could press would hand it
+# everything the key keeps from it.
+CONVERSATIONS_DRIVE_REFUSED = ("a conversation is driven only from the brAIn "
+                               "panel")
+
+
+def _conversations_gate(request: web.Request,
+                        refused: str = CONVERSATIONS_READ_REFUSED) -> None:
+    """Refuse a route that returns what was said (#1931), or that drives a
+    conversation (#1932, `CONVERSATIONS_DRIVE_REFUSED`), to anything
     `_reads_conversations` does not let in."""
     if not _reads_conversations(request):
-        raise web.HTTPForbidden(text=(
-            "past conversations are read only from the brAIn panel, or by "
-            "the person's own chat and terminal"))
+        raise web.HTTPForbidden(text=refused)
+
+
+def _drive_gate(request: web.Request) -> None:
+    """`_conversations_gate` for a route that drives a conversation."""
+    _conversations_gate(request, CONVERSATIONS_DRIVE_REFUSED)
 
 
 async def h_chat_context(request: web.Request) -> web.Response:
@@ -33682,6 +33703,7 @@ def _exc_text(exc: BaseException) -> str:
 
 
 async def h_chat_send(request: web.Request) -> web.Response:
+    _drive_gate(request)
     body = await request.json()
     if not isinstance(body, dict):
         raise web.HTTPBadRequest(text="expected an object")
@@ -33710,6 +33732,7 @@ async def h_chat_send(request: web.Request) -> web.Response:
 
 
 async def h_chat_stop(request: web.Request) -> web.Response:
+    _drive_gate(request)
     session = await _chat_for(await _json_body(request))
     return web.json_response(await session.interrupt())
 
@@ -33721,6 +33744,7 @@ async def h_chat_new(request: web.Request) -> web.Response:
     rather than spending a slot on a second empty process — see
     ``SessionRegistry.new``.
     """
+    _drive_gate(request)
     body = await _json_body(request)
     registry = _chat_registry()
     # The asking viewer's own conversation, so "reuse the empty one" reuses
@@ -33735,6 +33759,7 @@ async def h_chat_new(request: web.Request) -> web.Response:
 async def h_chat_handoff(request: web.Request) -> web.Response:
     """Stop the chat session and hand it to the classic terminal — the
     viewer's own conversation when it names one."""
+    _drive_gate(request)
     session = await _chat_for(await _json_body(request))
     return web.json_response(await session.handoff())
 
@@ -33829,6 +33854,7 @@ async def h_chat_conversations(request: web.Request) -> web.Response:
 
 async def h_terminal_select(request: web.Request) -> web.Response:
     """POST {window_id}: bring one of brAIn's terminal windows forward."""
+    _drive_gate(request)
     body = await _json_body(request)
     window_id = str(body.get("window_id") or "")
     selected = await asyncio.to_thread(
@@ -33983,6 +34009,7 @@ async def h_chat_model(request: web.Request) -> web.Response:
     restart — the model is an argv flag — with ``--resume`` carrying the
     conversation across, the same way stopping an old CLI already does.
     """
+    _drive_gate(request)
     body = await request.json()
     if not isinstance(body, dict):
         raise web.HTTPBadRequest(text="expected an object")
@@ -34024,6 +34051,7 @@ async def h_chat_permission(request: web.Request) -> web.Response:
     that has been withdrawn, timed out or already answered is refused
     rather than guessed about.
     """
+    _drive_gate(request)
     body = await request.json()
     if not isinstance(body, dict):
         raise web.HTTPBadRequest(text="expected an object")
@@ -34073,6 +34101,7 @@ async def h_chat_conversation_delete(request: web.Request) -> web.Response:
     the close route, because a refusal with no way to satisfy it is a dead
     end.
     """
+    _drive_gate(request)
     registry = _chat_registry()
     session_id = request.match_info["id"]
     if registry.get(session_id) is not None:
@@ -34097,6 +34126,7 @@ async def h_chat_conversations_delete(request: web.Request) -> web.Response:
     was in it teaches people to deselect one row by trial and error. What
     was skipped is reported, so the toast can say it.
     """
+    _drive_gate(request)
     body = await request.json()
     if not isinstance(body, dict) or not isinstance(body.get("ids"), list):
         raise web.HTTPBadRequest(text="expected {ids: [...]}")
@@ -34211,6 +34241,7 @@ async def h_chat_session_close(request: web.Request) -> web.Response:
     deleting a conversation is refused while something is holding it open,
     and a refusal with no way to satisfy it is a dead end.
     """
+    _drive_gate(request)
     closed = await _chat_registry().close(request.match_info["id"])
     return web.json_response({"ok": True, "closed": closed})
 
@@ -34867,7 +34898,7 @@ def make_app() -> web.Application:
 
     # The terminal tab: /terminal/ is reverse-proxied through to ttyd
     # so the whole add-on lives behind one ingress port.
-    terminal_proxy.setup(app)
+    terminal_proxy.setup(app, gate=_drive_gate)
     # The phone's microphone, for Claude Code's own /voice in the terminal.
     voice_mic.setup(app)
     # ESPHome devices: their YAML here, their builds on the dashboard.
