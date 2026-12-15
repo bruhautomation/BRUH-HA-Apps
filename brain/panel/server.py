@@ -14772,6 +14772,12 @@ def _measurement_signals(snapshot: dict, now: float) -> int:
             continue
         if house.withheld_by(eid, "base.unusual") is not None:
             continue
+        # A sensor the household called broken, or one of brAIn's own, is
+        # no line in a batch (#1935) — unless it crossed the freezing limit,
+        # which `base.unusual` raises whatever was said.
+        if ctx.is_set_aside(eid) and not checks.baseline.crosses_safety_limit(
+                st, baseline):
+            continue
         found = baselines.deviation(value, baseline, bucket)
         if not found or abs(found["sigmas"]) < MEASURED_SPREADS:
             continue
@@ -15142,9 +15148,24 @@ def _signal_context() -> signals.RegistryContext:
         return _SIGNAL_CTX["ctx"]
     _SIGNAL_CTX["ctx"] = signals.RegistryContext(
         patterns, _known_entity_ids(), built_at=now,
-        added_safety=_world_safety_roles())
+        added_safety=_world_safety_roles(), set_aside=_set_aside_ids())
     _SIGNAL_CTX["at"] = now
     return _SIGNAL_CTX["ctx"]
+
+
+def _set_aside_ids() -> frozenset[str]:
+    """The entities whose changes start no look and join none (#1935):
+    every entity of a device the household settled (`_settled_devices`,
+    whose floors keep a leak, smoke or gas sensor, a lock, an alarm and a
+    protected entity out) and the `brain` integration's own entities, as
+    the last checks pass read the registry. Unreadable is empty: the cost
+    of the wrong answer is a look about something brAIn could ignore."""
+    out: set[str] = set(_FACTS_CTX.get("self_entities") or ())
+    try:
+        out.update(_settled_devices()[0])
+    except Exception as exc:  # noqa: BLE001
+        log.debug("could not read the settled devices: %s", exc)
+    return frozenset(out)
 
 
 def _signal_entities(signal: dict) -> list[str]:
@@ -19506,9 +19527,14 @@ async def run_checks(reason: str = "schedule") -> dict:
                 (snapshot.get("actions") or {}).get("overrides") or [],
                 signals.from_override, started, _signal_context())
             handed += _measurement_signals(snapshot, started)
-            _resident_offer(signals.from_time(
-                f"checks pass ({reason})", started,
-                text=f"a house-checks pass ran and filed {len(created)} row(s)"))
+            # The pass itself, as a moment, only when it filed something
+            # (#1935): a pass that filed nothing has nothing for a look to
+            # read beside it, and offered alone it started a look.
+            if created:
+                _resident_offer(signals.from_time(
+                    f"checks pass ({reason})", started,
+                    text=f"a house-checks pass ran and filed {len(created)} "
+                         "row(s)"))
         except Exception as exc:  # noqa: BLE001 — the findings are filed
             # either way; a hand-off that fell over must not also take out
             # the pass that found them.
@@ -35297,7 +35323,10 @@ def make_app() -> web.Application:
             # Binary sensors a confident entity reading made safety
             # sensors. It can only add: a device class wins whatever this
             # says (`signals.RegistryContext.safety_class_of`).
-            safety_roles=_world_safety_roles)
+            safety_roles=_world_safety_roles,
+            # A sensor the household called broken, and brAIn's own
+            # entities, start no look (#1935).
+            set_aside_ids=_set_aside_ids)
         await EVENT_BUS.start()
         app["tasks"]["resident"] = _supervise(
             "resident", _resident_loop(),
