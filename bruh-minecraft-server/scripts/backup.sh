@@ -12,7 +12,9 @@
 # Always:
 #   * Calls save-off + save-all flush before copying so worlds are consistent.
 #   * Calls save-on afterwards so the server resumes saving.
-#   * Prunes old archives past BACKUP_KEEP_COUNT.
+#   * Prunes past BACKUP_KEEP_COUNT (never on a before-a-restore backup):
+#     old archives in tar mode; in git mode only quiet scheduled snapshots
+#     (scripts/prune_snapshots.py).
 # ============================================================================
 
 set -o pipefail
@@ -153,20 +155,21 @@ World size: ${size}"
         return 1
     fi
     log "Committed snapshot $(git -C "${repo}" rev-parse --short HEAD)"
+}
 
-    # Trim history past keep-count (best effort — rewrites refs, not blobs)
-    local keep="${BACKUP_KEEP_COUNT}"
-    local total
-    total=$(git -C "${repo}" rev-list --count HEAD)
-    if [ "${total}" -gt "${keep}" ]; then
-        local drop=$((total - keep))
-        log "Pruning ${drop} old commits (keeping ${keep})"
-        local new_root
-        new_root=$(git -C "${repo}" rev-list --max-parents=0 HEAD~${drop} 2>/dev/null | head -n1 || true)
-        if [ -n "${new_root}" ]; then
-            git -C "${repo}" update-ref refs/heads/main "${new_root}" 2>/dev/null || true
-        fi
-    fi
+# Thin the snapshot history (#2002). The old prune here moved refs/heads/main
+# to the first snapshot ever taken (and did nothing on a `master` repository).
+# prune_snapshots.py keeps the newest BACKUP_KEEP_COUNT, everything around
+# play and every snapshot of another kind, on whatever branch the repository
+# uses, and moves the branch only once the rewritten newest snapshot is the
+# same world. A prune that fails leaves history as it was; the backup still
+# counts.
+prune_git() {
+    local repo="${MC_BACKUP_DIR}/git"
+    [ -d "${repo}/.git" ] || return 0
+    python3 "${SCRIPTS_DIR}/prune_snapshots.py" --repo "${repo}" --keep "${BACKUP_KEEP_COUNT}" 2>&1 \
+        | while IFS= read -r line; do log "${line}"; done
+    return 0
 }
 
 backup_worlds_tar() {
@@ -187,8 +190,10 @@ backup_worlds_tar() {
         return 1
     fi
     log "Archive size $(du -h "${out}" | cut -f1)"
+}
 
-    # Prune
+prune_tar() {
+    local archives="${MC_BACKUP_DIR}/archives"
     mapfile -t all_archives < <(ls -1t "${archives}"/world-*.tar.gz 2>/dev/null || true)
     local keep="${BACKUP_KEEP_COUNT}"
     if [ "${#all_archives[@]}" -gt "${keep}" ]; then
@@ -225,6 +230,15 @@ main() {
     if [ "${rc}" -ne 0 ]; then
         log "Backup FAILED"
         return "${rc}"
+    fi
+    # After saving is back on, so a long prune never holds the world unsaved.
+    # Never before a restore: the snapshot being restored must still be there.
+    if [ "${BACKUP_KIND:-manual}" != "before a restore" ]; then
+        if [ "${BACKUP_USE_GIT}" = "true" ]; then
+            prune_git
+        else
+            prune_tar
+        fi
     fi
     return 0
 }

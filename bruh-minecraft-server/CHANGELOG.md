@@ -5,6 +5,12 @@ All notable changes to the **BRUH Minecraft Server** add-on are documented here.
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and this
 project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## 1.20.11
+
+### Fixed
+
+- Snapshot pruning no longer resets the world's backup history to its first snapshot. It keeps the newest snapshots, every snapshot taken during or around play, and every snapshot taken by hand, before a restore or before a world change, whatever the backup repository's branch is called. Only quiet hours with nobody online are thinned, the history before each prune is kept until the next one, and a backup taken before a restore never prunes (#2002).
+
 ## 1.20.10
 
 ### Added

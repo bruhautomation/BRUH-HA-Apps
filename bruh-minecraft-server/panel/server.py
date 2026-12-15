@@ -1493,15 +1493,12 @@ async def api_backups_list(request: web.Request) -> web.Response:
         for rec in out_b.decode("utf-8", "replace").split("\x1e"):
             parts = rec.strip("\n").split("\x1f")
             if len(parts) == 4:
-                # The commit body carries "Kind: scheduled | manual | before a
-                # world change" (older snapshots have none: kind stays "").
-                kind = re.search(r"^Kind: (.{1,40})$", parts[3], re.M)
-                on = re.search(r"^Players online at backup: (\d{1,4})$", parts[3], re.M)
+                # The kind and player count, read the way pruning reads them.
+                kind, players = snapshots.record(parts[3])
                 # Who was on and the world's size are written from 2026-12
                 # on; an older snapshot has neither (None: not recorded).
                 who = re.search(r"^Players online names: (.{1,2000})$", parts[3], re.M)
                 size = re.search(r"^World size: (\d{1,15})$", parts[3], re.M)
-                players = int(on.group(1)) if on else None
                 names = None
                 if players == 0:
                     names = []
@@ -1510,7 +1507,7 @@ async def api_backups_list(request: web.Request) -> web.Response:
                              if VALID_PLAYER_NAME.match(n.strip())]
                 result["git"].append({
                     "sha": parts[0], "ts": int(parts[1]), "subject": parts[2],
-                    "kind": kind.group(1) if kind else "",
+                    "kind": kind,
                     "players": players,
                     "online": names,
                     "size": int(size.group(1)) if size else None,
@@ -1536,16 +1533,12 @@ async def _backup_before_restore() -> str:
     the newest snapshot already holds this state), else the reason, and
     then nothing is restored.
     """
-    # One more than the usual number kept, so this backup's pruning never
-    # takes the archive that is about to be restored.
-    try:
-        keep = int(os.environ.get("BACKUP_KEEP_COUNT", "48")) + 1
-    except ValueError:
-        keep = 49
+    # backup.sh prunes nothing on this kind, so the snapshot or archive
+    # about to be restored is still there afterwards.
     proc = await asyncio.create_subprocess_exec(
         str(SCRIPTS_DIR / "backup.sh"),
         stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.STDOUT,
-        env={**os.environ, "BACKUP_KIND": "before a restore", "BACKUP_KEEP_COUNT": str(keep)})
+        env={**os.environ, "BACKUP_KIND": "before a restore"})
     out_b, _ = await proc.communicate()
     if proc.returncode == 0:
         return ""
