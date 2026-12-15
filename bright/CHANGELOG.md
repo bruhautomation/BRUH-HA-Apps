@@ -5,6 +5,20 @@ All notable changes to the **BRight** add-on are documented here.
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and this
 project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## 0.24.11
+
+### Changed
+
+- Found bulbs that are not on the Light Map are now listed by room to tick and add, joining the map in their room; the screen says they will play in every show, and there is no longer an "Add all" button (#1974).
+- Effects › Put it in a show now asks for the song, then the scene, with the Add button underneath and off until both are chosen (#1975).
+- The Light Map now opens zoomed to your lights, with a button to show the whole home, and each light is its own tappable dot instead of a numbered pile (#1977).
+
+### Fixed
+
+- The Lab's Latency report shows the bulbs and switch lights already measured as soon as the tab opens, and says which check to run when nothing has been measured yet (#1973).
+- A short cut named by a song's title is now listed as a clip of that song even when the full track's name carries "Artist ft. Someone - " or a bracketed mix name, so a party plays it once (#1976).
+- Party and Shows no longer preselect a calibrated speaker that has left Home Assistant; they say it is gone and ask for another speaker or a new calibration (#1978).
+
 ## 0.24.10
 
 ### Changed
