@@ -1397,6 +1397,16 @@ automation's trace instead of coming back as though Claude had said it.
 `brain.ask` never hands back an answer with `data` missing because the run failed:
 it raises. When the reason is a sign-in, it names the button that fixes it
 (**⚙ → Claude account → Sign in again** in the panel).
+
+One refusal is not a failure: when an automation calls `brain.ask` or
+`brain.run_task` while brAIn is paused for Claude's usage limit, its automatic
+runs are switched off, or the usage budget is spent, nothing runs and the call
+**does not raise**, so the automation is not reported as broken. Its response
+says `held: true` with a `reason` (`rate_limited`, `paused` or `budget`) and the
+sentence in `message`, and `data` is empty; brAIn also fires a
+`brain_task_held` event with the same fields. Branch on `held` (or trigger on
+the event) if the automation needs to know.
+
 #### How much a task is allowed to touch
 
 `brain.run_task` runs Claude in `/config` with the project's own permissions
