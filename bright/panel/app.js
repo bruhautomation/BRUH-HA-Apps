@@ -179,18 +179,28 @@
   // goes on a small line under the select, and the speaker is not listed a
   // second time under its own name: picking it by id plays the same
   // speaker, so an id equal to the best one selects the empty choice.
+  // A calibration outlives the speaker it measured: a profile the server
+  // found missing from Home Assistant (`present: false`) is never offered
+  // or preselected. Shows and Party then say the best calibrated speaker
+  // is gone and ask for another one or a new calibration.
   function fillPlayerSelect(select, profiles, previous, withOffset, bestDefault) {
-    const have = (profiles || []).length > 0;
-    if (have) knownSpeakers = profiles.slice();
-    const best = bestDefault ? bestSpeaker(profiles) : null;
+    const all = profiles || [];
+    const here = all.filter((p) => p.present !== false);
+    const have = here.length > 0;
+    if (all.length) knownSpeakers = all.slice();
+    const newest = bestDefault ? bestSpeaker(all) : null;
+    const gone = newest && newest.present === false ? newest : null;
+    const best = gone ? null : newest;
     select.innerHTML = "";
     const blank = document.createElement("option");
     blank.value = "";
-    blank.textContent = !have ? "No speaker calibrated yet"
+    blank.textContent = !have
+      ? (all.length ? "No calibrated speaker in Home Assistant"
+        : "No speaker calibrated yet")
       : best ? speakerName(best)
-        : bestDefault ? "Best calibrated speaker" : "Choose a speaker";
+        : bestDefault && !gone ? "Best calibrated speaker" : "Choose a speaker";
     select.appendChild(blank);
-    for (const profile of profiles || []) {
+    for (const profile of here) {
       if (best && profile.entity_id === best.entity_id) continue;
       const option = document.createElement("option");
       option.value = profile.entity_id;
@@ -202,6 +212,7 @@
     select.disabled = !have;
     if (bestDefault) {
       select.dataset.best = best ? best.entity_id : "";
+      select.dataset.gone = gone ? speakerName(gone) : "";
       speakerWhy(select);
       if (!select.dataset.why) {
         select.dataset.why = "1";
@@ -211,21 +222,33 @@
     const host = select.closest("label") || select;
     let note = host.parentNode.querySelector(
       ':scope > .player-note[data-for="' + select.id + '"]');
-    if (!have && !note) {
+    const calibrate = !have || gone;
+    if (calibrate && !note) {
       note = document.createElement("button");
       note.type = "button";
       note.className = "btn small player-note";
       note.dataset.for = select.id;
-      note.textContent = "Calibrate a speaker first →";
       note.addEventListener("click", () => {
         const tab = document.querySelector('.tab[data-tab="calibrate"]');
         if (tab) tab.click();
       });
       host.after(note);
-    } else if (have && note) {
+    } else if (!calibrate && note) {
       note.remove();
     }
+    if (note && calibrate) {
+      note.textContent = have ? "Calibrate a speaker →"
+        : "Calibrate a speaker first →";
+    }
     return have;
+  }
+
+  // Whether a Shows or Party picker names a speaker to play on: one chosen,
+  // or a best calibrated one that is still in Home Assistant. An empty
+  // choice is sent as no speaker and the server falls back to the newest
+  // calibration, which is the gone one when the picker says so.
+  function speakerChosen(select) {
+    return Boolean(select.value || select.dataset.best);
   }
 
   // Choose a speaker by id on a picker filled with `bestDefault`: the best
@@ -251,9 +274,12 @@
       why.dataset.for = select.id;
       select.after(why);
     }
-    why.textContent = !select.disabled && !select.value && select.dataset.best
-      ? "Best calibrated: the speaker measured most recently."
-      : "";
+    why.textContent = select.value ? ""
+      : select.dataset.gone
+        ? "The best calibrated speaker, " + select.dataset.gone + ", is no " +
+          "longer in Home Assistant. Choose another speaker, or calibrate one."
+        : !select.disabled && select.dataset.best
+          ? "Best calibrated: the speaker measured most recently." : "";
     why.hidden = !why.textContent;
   }
 
@@ -373,6 +399,7 @@
     try {
       const body = await post("api/lifx/discover");
       renderDevices(body.devices || []);
+      renderLabReport();
       // The beat test's bulb picker is built from this same list, and
       // discovery is the first thing anybody does on this tab — so a
       // picker loaded before the bulbs were found stayed empty, sent no
@@ -402,6 +429,7 @@
         const stats = await post("api/lifx/probe", { serial });
         markProbe(row, stats);
         tidyDevices();
+        renderLabReport();
       } else if (button.dataset.act === "rate") {
         out.textContent = "rate ramp running (~12s)…";
         const started = await post("api/lifx/rate-test", { serial });
@@ -479,6 +507,7 @@
       if (out.textContent === "Checking…") out.textContent = "";
     }
     tidyDevices();
+    renderLabReport();
     status.textContent = (probeAllStop ? "Stopped after " : "Checked ") + done +
       " bulb" + (done === 1 ? "" : "s") + ".";
     probeAllRunning = false;
@@ -490,6 +519,7 @@
   api("api/lifx/devices").then((body) => {
     if ((body.devices || []).length) renderDevices(body.devices);
   }).catch(() => {});
+  renderLabReport();
 
   // ------------------------------------------------------------------
   // Lab: HA service-call latency
@@ -534,6 +564,7 @@
         out.textContent = r.entity_id + ": p50 " + r.p50_ms + "ms · max " +
           r.max_ms + "ms · " + r.timeouts + " timeouts (" +
           r.samples_ms.join(", ") + ")";
+        renderLabReport();
       } else {
         out.textContent = "probe failed: " +
           (job.error || (job.result && job.result.error));
@@ -565,6 +596,59 @@
     dot.style.left = "clamp(24px, " + (x * 100) + "%, calc(100% - 24px))";
     dot.style.top = "clamp(24px, " + (y * 100) + "%, calc(100% - 42px))";
   }
+
+  // A Light Map dot, at its stored place as the floor's view shows it.
+  function placeMapDot(dot, x, y) {
+    const at = toView(x, y);
+    placeDot(dot, at.x, at.y);
+  }
+
+  // What part of the home the floor shows. On a phone the whole home is a
+  // 350px square, and a room's fourteen lights in one corner of it were
+  // two dots and four numbered piles beside a large empty floor that could
+  // not be read or checked. So the floor opens zoomed to the lights on the
+  // map (all of them, so a light still on the import spot is never off
+  // screen), and a button under it shows the whole home or zooms back.
+  // The view is square in map units, so the room keeps its shape, and it
+  // changes only the drawing: a light's stored place is always whole-home.
+  const WHOLE_VIEW = { x0: 0, y0: 0, span: 1 };
+  let mapView = WHOLE_VIEW;
+  let mapZoomable = false;
+  let mapZoomWanted = true;   // false once "Show the whole home" is pressed
+  function chooseMapView() {
+    const fixtures = mapData.fixtures;
+    mapZoomable = false;
+    mapView = WHOLE_VIEW;
+    if (!fixtures.length) return;
+    const xs = fixtures.map((f) => f.x);
+    const ys = fixtures.map((f) => f.y);
+    const lo = { x: Math.min(...xs), y: Math.min(...ys) };
+    const hi = { x: Math.max(...xs), y: Math.max(...ys) };
+    // Room round the lights for a dot and its name at the edges.
+    const span = Math.max(hi.x - lo.x, hi.y - lo.y) * 1.3 + 0.12;
+    if (span >= 0.8) return;
+    mapZoomable = true;
+    if (!mapZoomWanted) return;
+    const fit = (low, high) => Math.min(1 - span,
+      Math.max(0, (low + high) / 2 - span / 2));
+    mapView = { x0: fit(lo.x, hi.x), y0: fit(lo.y, hi.y), span };
+  }
+  function toView(x, y) {
+    return { x: (x - mapView.x0) / mapView.span, y: (y - mapView.y0) / mapView.span };
+  }
+  function fromView(x, y) {
+    return { x: mapView.x0 + x * mapView.span, y: mapView.y0 + y * mapView.span };
+  }
+  function renderMapZoom() {
+    const button = $("btnMapZoom");
+    button.hidden = !mapZoomable;
+    button.textContent = mapView === WHOLE_VIEW ? "Zoom to the lights"
+      : "Show the whole home";
+  }
+  $("btnMapZoom").addEventListener("click", () => {
+    mapZoomWanted = mapView === WHOLE_VIEW;
+    renderMap();
+  });
 
   function fixtureById(id) {
     return mapData.fixtures.find((f) => f.id === id) || null;
@@ -622,7 +706,9 @@
         ? "Tap a light to select it, then drag it where it is in the " +
           "room — left ↔ right matters most." + (piled
           ? " A numbered dot is several lights on one spot: tap it to " +
-            "list them." : "")
+            "list them." : "") + (mapNamesHidden
+          ? " A light with no name beside it is named here when you tap it."
+          : "")
         : "No lights yet — add discovered bulbs or a switch light.";
       bar.appendChild(hint);
       return;
@@ -692,56 +778,100 @@
   // Tapping it lists them; the one you pick is drawn on its own, beside the
   // pile, where it can be dragged away. Distance is measured in pixels on
   // the floor as drawn, so it is redone whenever the floor changes size.
-  const CLUSTER_PX = 40;
+  const CLUSTER_PX = 44;
   let openCluster = null;   // ids listed in the pick bar, or null
+  let mapNamesHidden = 0;   // lights drawn without their name (no room)
+
+  // How far apart two lights are drawn, in pixels on the floor as shown.
+  function pxApart(a, b, floor) {
+    const w = floor.clientWidth || 340;
+    const h = floor.clientHeight || 340;
+    return Math.hypot((a.x - b.x) / mapView.span * w,
+      (a.y - b.y) / mapView.span * h);
+  }
 
   function clusterFixtures(fixtures, radius) {
     const reach = radius || CLUSTER_PX;
     const floor = $("mapFloor");
-    const w = floor.clientWidth || 340;
-    const h = floor.clientHeight || 340;
     const groups = [];
     for (const fixture of fixtures) {
       if (fixture.id === selectedFixture) { groups.push([fixture]); continue; }
       const home = groups.find((g) => g[0].id !== selectedFixture &&
-        Math.hypot((g[0].x - fixture.x) * w, (g[0].y - fixture.y) * h) < reach);
+        pxApart(g[0], fixture, floor) < reach);
       if (home) home.push(fixture); else groups.push([fixture]);
     }
     return groups;
   }
 
   // Names that would print over each other are not left to. Each label tries
-  // under its dot, then over it; one that fits neither way means its light is
-  // too close to a neighbour to be told apart on this floor, so the floor is
-  // redrawn with a wider pile radius until every name is readable.
+  // its full name under its dot, then over it, then its short name (less
+  // the words it shares with other lights, "Kitchen 10" read as "10") the
+  // same two ways. A name that fits none of those is not drawn: the light
+  // keeps its own dot, a tap names it on the bar above (a pile keeps its
+  // count and a tap lists its lights), and its row names it in the list. Folding such a light into a pile instead made a room's
+  // fourteen lights four numbered dots on a phone, none of them tappable
+  // as a light. Answers how many names were left off.
   function placeLabels(floor) {
     const area = floor.getBoundingClientRect();
-    if (!area.width) return true;
-    const taken = Array.from(floor.querySelectorAll(".map-dot")).map(
-      (d) => d.getBoundingClientRect());
+    if (!area.width) return 0;
+    const dots = Array.from(floor.querySelectorAll(".map-dot"));
+    const taken = dots.map((d) => d.getBoundingClientRect());
     const placed = [];
     const clash = (a, b) => a.left < b.right && b.left < a.right &&
       a.top < b.bottom && b.top < a.bottom;
-    let all = true;
-    for (const label of floor.querySelectorAll(".dot-name")) {
-      const ownIndex = Array.from(floor.querySelectorAll('.map-dot')).indexOf(label.parentElement);
+    let hidden = 0;
+    // The selected light's name first: it is the one being looked at.
+    const order = dots.slice().sort((x, y) =>
+      y.classList.contains("selected") - x.classList.contains("selected"));
+    for (const dot of order) {
+      const label = dot.querySelector(".dot-name");
+      if (!label) continue;
+      const ownIndex = dots.indexOf(dot);
+      const full = label.dataset.full;
+      const names = [full];
+      if (label.dataset.short && label.dataset.short !== full) {
+        names.push(label.dataset.short);
+      }
       let fit = false;
-      for (const above of [false, true]) {
-        label.classList.toggle("above", above);
-        const box = label.getBoundingClientRect();
-        const inside = box.left >= area.left && box.right <= area.right &&
-          box.top >= area.top && box.bottom <= area.bottom;
-        const free = !placed.some((o) => clash(box, o)) &&
-          !taken.some((o, i) => i !== ownIndex && clash(box, o));
-        if (inside && free) { placed.push(box); fit = true; break; }
+      for (const name of names) {
+        if (full !== undefined) label.textContent = name;
+        for (const above of [false, true]) {
+          label.classList.toggle("above", above);
+          const box = label.getBoundingClientRect();
+          const inside = box.left >= area.left && box.right <= area.right &&
+            box.top >= area.top && box.bottom <= area.bottom;
+          const free = !placed.some((o) => clash(box, o)) &&
+            !taken.some((o, i) => i !== ownIndex && clash(box, o));
+          if (inside && free) { placed.push(box); fit = true; break; }
+        }
+        if (fit || full === undefined) break;
       }
       if (!fit) {
         label.classList.remove("above");
-        placed.push(label.getBoundingClientRect());
-        all = false;
+        if (full !== undefined) label.textContent = full;
+        // A pile keeps its count, and a tap lists its lights.
+        label.hidden = true;
+        hidden += 1;
       }
     }
-    return all;
+    return hidden;
+  }
+
+  // A light's name less the leading words another light's name also
+  // starts with: "Kitchen 10" beside "Kitchen 9" is "10".
+  function shortName(fixture, fixtures) {
+    const words = (label) => String(label || "").split(/\s+/).filter(Boolean);
+    const mine = words(fixture.label);
+    let drop = 0;
+    for (const other of fixtures) {
+      if (other.id === fixture.id) continue;
+      const theirs = words(other.label);
+      let same = 0;
+      while (same < mine.length - 1 && same < theirs.length &&
+        mine[same].toLowerCase() === theirs[same].toLowerCase()) same += 1;
+      drop = Math.max(drop, same);
+    }
+    return mine.slice(drop).join(" ");
   }
 
   // What a pile says under its count: the zone its lights share, or the
@@ -765,9 +895,9 @@
   }
 
   function renderMap() {
-    for (const radius of [CLUSTER_PX, 60, 80, 105, 140, 200]) {
-      if (drawMap(radius)) return;
-    }
+    chooseMapView();
+    drawMap(CLUSTER_PX);
+    renderMapZoom();
   }
 
   function drawMap(radius) {
@@ -780,9 +910,10 @@
       if (group.length > 1) {
         const first = group[0];
         const pile = document.createElement("div");
+        const seen = toView(first.x, first.y);
         pile.className = "map-dot cluster" +
-          (first.x > 0.85 ? " edge-right" : first.x < 0.15 ? " edge-left" : "");
-        placeDot(pile, first.x, first.y);
+          (seen.x > 0.85 ? " edge-right" : seen.x < 0.15 ? " edge-left" : "");
+        placeMapDot(pile, first.x, first.y);
         pile.dataset.cluster = group.map((f) => f.id).join("|");
         if (openCluster && openCluster.join("|") === pile.dataset.cluster) {
           pile.classList.add("open");
@@ -803,15 +934,15 @@
       // The name hangs under the dot and is wider than it. Near an edge it
       // would hang off the floor, which clips — so at the edges it hangs
       // inward instead. A clipped name is a name nobody can read.
-      const edge = fixture.x > 0.85 ? " edge-right"
-        : fixture.x < 0.15 ? " edge-left" : "";
+      const seen = toView(fixture.x, fixture.y);
+      const edge = seen.x > 0.85 ? " edge-right"
+        : seen.x < 0.15 ? " edge-left" : "";
       dot.className = "map-dot" + edge +
         (fixture.reachable === false ? " unreachable" : "") +
         (fixture.id === selectedFixture ? " selected" : "");
       const piled = fixture.id === selectedFixture && groups.some(
-        (g) => g.length > 1 && Math.hypot((g[0].x - fixture.x) * (floor.clientWidth || 340),
-          (g[0].y - fixture.y) * (floor.clientHeight || 340)) < radius);
-      placeDot(dot, fixture.x, fixture.y);
+        (g) => g.length > 1 && pxApart(g[0], fixture, floor) < radius);
+      placeMapDot(dot, fixture.x, fixture.y);
       if (piled) dot.style.transform = "translate(0, -52px)";
       dot.dataset.id = fixture.id;
       const glyph = document.createElement("span");
@@ -822,14 +953,15 @@
       const name = document.createElement("span");
       name.className = "dot-name";
       name.textContent = fixture.label;
+      name.dataset.full = fixture.label;
+      name.dataset.short = shortName(fixture, mapData.fixtures);
       dot.appendChild(glyph);
       dot.appendChild(name);
       floor.appendChild(dot);
     }
-    const labelsFit = placeLabels(floor);
+    mapNamesHidden = placeLabels(floor);
     renderMapList();
     renderSelection();
-    return labelsFit;
   }
 
   window.addEventListener("resize", () => {
@@ -877,7 +1009,6 @@
     }
     $("mapListSummary").textContent = verdict.join(" · ");
     renderRoleMarks();
-    renderMapMissing();
     renderZoneSuggestion();
     search.hidden = fixtures.length < MAP_SEARCH_FROM;
     const wanted = search.hidden ? "" : search.value.trim().toLowerCase();
@@ -982,24 +1113,6 @@
   }
 
   $("mapSearch").addEventListener("input", renderMapList);
-
-  // How many discovered bulbs are not on the map, from the same answer the
-  // Add lights picker reads. Null until it has been asked.
-  let mapMissing = 0;
-
-  // Bulbs BRight has found that the map does not have yet play in no show,
-  // so the count carries the one press that fixes it, beside it.
-  function renderMapMissing() {
-    const box = $("mapMissing");
-    box.hidden = !mapMissing;
-    if (!mapMissing) return;
-    $("mapMissingText").textContent = mapMissing +
-      (mapMissing === 1 ? " found bulb is" : " found bulbs are") +
-      " not on the map, so " + (mapMissing === 1 ? "it plays" : "they play") +
-      " in no show.";
-    $("btnImportLifx").textContent = mapMissing === 1
-      ? "Add it to the map" : "Add all " + mapMissing + " to the map";
-  }
 
   // Zones read off the names. A house that names its lights "Kitchen 1",
   // "Kitchen pendant", "Lounge 3" has already said which room each is in;
@@ -1233,10 +1346,10 @@
 
     function positionIn(event) {
       const rect = floor.getBoundingClientRect();
-      return {
-        x: Math.min(1, Math.max(0, (event.clientX - rect.left) / rect.width)),
-        y: Math.min(1, Math.max(0, (event.clientY - rect.top) / rect.height)),
-      };
+      const at = fromView(
+        Math.min(1, Math.max(0, (event.clientX - rect.left) / rect.width)),
+        Math.min(1, Math.max(0, (event.clientY - rect.top) / rect.height)));
+      return { x: Math.min(1, Math.max(0, at.x)), y: Math.min(1, Math.max(0, at.y)) };
     }
 
     // A pile is tapped, not dragged: it is several lights, and the tap
@@ -1272,7 +1385,7 @@
       if (!travelled) return;
       const at = positionIn(event);
       dragging.style.transform = "";
-      placeDot(dragging, at.x, at.y);
+      placeMapDot(dragging, at.x, at.y);
     });
     floor.addEventListener("pointerup", (event) => {
       if (!dragging) return;
@@ -1306,21 +1419,6 @@
     }
   });
 
-
-  $("btnImportLifx").addEventListener("click", async () => {
-    try {
-      const result = await post("api/map/import-lifx", {});
-      $("mapStatus").textContent = result.added
-        ? result.added + (result.added === 1 ? " bulb" : " bulbs") +
-          " added in the middle of the map — drag each into place and set its role"
-        : "Nothing new to add.";
-      await loadMap();
-      loadBulbCandidates();
-      $("mapStatus").scrollIntoView({ block: "nearest" });
-    } catch (error) {
-      $("mapStatus").textContent = error.message;
-    }
-  });
 
   $("btnAddAux").addEventListener("click", async () => {
     const form = $("auxForm");
@@ -1646,6 +1744,11 @@
       } else if (button.dataset.act === "play"
                  || button.dataset.act === "sync") {
         // Empty is "the best calibrated speaker", which the server picks.
+        if (!speakerChosen($("showPlayer"))) {
+          status.textContent = "Choose a speaker first.";
+          $("showPlayer").focus();
+          return;
+        }
         const player = $("showPlayer").value;
         showPlayerRemember(player);
         const route = button.dataset.act === "sync"
@@ -1698,6 +1801,11 @@
 
   $("btnPartyStart").addEventListener("click", async () => {
     const status = $("partyStatus");
+    if (!speakerChosen($("partyPlayer"))) {
+      status.textContent = "Choose a speaker first.";
+      $("partyPlayer").focus();
+      return;
+    }
     try {
       // What is on screen IS the party. There is no saved-versus-ad-hoc
       // mode any more: a saved party was only ever a NAME on this set of
@@ -2126,39 +2234,63 @@
   // A short cut of a song (a drop, kept in a folder of its own) named by
   // the song's title alone, beside the full song named "Artist - Title" or
   // tagged with that title. Every name a track goes by is tidied (any case,
-  // letters and digits only): its file name, its title tag, its file name
-  // less an "Artist - " prefix or less its artist tag. A cut matches a full
-  // song when it is under 80% of the song's length, one of its names is
-  // one of the song's names (or one letter off, for names of six letters
-  // or more), and the tempo agrees within 1.5% (or is heard at double or
-  // half, which a beat tracker does on a short cut). Two tracks that both
-  // name an artist (a tag, or an "Artist - " file name) and name different
-  // ones are never paired: "Home" by one artist is not a cut of "Home" by
-  // another. A cut that matches two songs matches neither, so two songs
-  // are never merged on a guess.
+  // letters and digits only): its file name and its title tag, each also
+  // less an "Artist - " prefix, less its artist tag, and less a bracketed
+  // part ("(Some Mix)", "[Edit]"). A cut matches a full song when it is
+  // under 80% of the song's length, one of its names is one of the song's
+  // names (or one letter off, for names of six letters or more), and the
+  // tempo agrees within 1.5% (or is heard at double or half, which a beat
+  // tracker does on a short cut). A name with its brackets kept is tried
+  // first, so a cut that says which mix it is pairs with that mix; two
+  // tracks whose brackets both name a mix and name different ones are two
+  // mixes and never paired. Two tracks that both name an artist (a tag, or
+  // an "Artist - " file name; a "ft. Someone" part is not the artist) and
+  // name different ones are never paired: "Home" by one artist is not a
+  // cut of "Home" by another. A cut that matches two songs matches
+  // neither, so two songs are never merged on a guess.
   // Returns cut hash -> the full track.
   function findNamedCuts(tracks) {
     const norm = (text) => String(text || "").normalize("NFKC").toLowerCase()
       .replace(/[^\p{L}\p{M}\p{N}]+/gu, "");
+    const BRACKETS = /\s*[([][^()[\]]*[)\]]/g;
+    const DASH = /\s+[-\u2013\u2014]\s+/;
+    const words = (text) => String(text || "").replace(/_+/g, " ").trim();
+    // The names a track goes by, with its brackets (`full`) and without
+    // (`bare`, which holds `full` too).
     const namesOf = (t) => {
       const m = t.summary || {};
-      const raw = [t.name, m.title];
-      const dash = String(t.name || "").split(/\s+[-\u2013\u2014]\s+/);
-      if (dash.length > 1) raw.push(dash.slice(1).join(" "));
-      if (m.artist) {
-        const artist = norm(m.artist);
-        const bare = norm(t.name);
-        if (bare.startsWith(artist)) raw.push(bare.slice(artist.length));
+      const raw = [];
+      for (const name of [words(t.name), words(m.title)]) {
+        if (!name) continue;
+        raw.push(name);
+        const dash = name.split(DASH);
+        if (dash.length > 1) raw.push(dash.slice(1).join(" "));
+        if (m.artist) {
+          const artist = norm(m.artist);
+          const bare = norm(name);
+          if (artist && bare.startsWith(artist)) raw.push(bare.slice(artist.length));
+        }
       }
-      return new Set(raw.map(norm).filter((k) => k.length >= 3));
+      const keep = (list) => new Set(list.map(norm).filter((k) => k.length >= 3));
+      const full = keep(raw);
+      const bare = keep(raw.concat(raw.map((n) => String(n).replace(BRACKETS, ""))));
+      return { full, bare };
+    };
+    // What its brackets say ("somemix"), or empty.
+    const mixOf = (t) => {
+      const m = t.summary || {};
+      const found = (words(t.name) + " " + words(m.title)).match(BRACKETS) || [];
+      return new Set(found.map(norm).filter(Boolean));
     };
     // Who a track is by: its artist tag, or else the "Artist - " part of
-    // its file name. Empty when it says neither.
+    // its file name, less any "ft. Someone". Empty when it says neither.
     const artistOf = (t) => {
       const m = t.summary || {};
-      if (m.artist) return norm(m.artist);
-      const dash = String(t.name || "").split(/\s+[-\u2013\u2014]\s+/);
-      return dash.length > 1 ? norm(dash[0]) : "";
+      const lead = (text) => norm(String(text).split(
+        /\s+(?:ft\.?|feat\.?|featuring)\s+/i)[0]);
+      if (m.artist) return lead(m.artist);
+      const dash = words(t.name).split(DASH);
+      return dash.length > 1 ? lead(dash[0]) : "";
     };
     const oneOff = (a, b) => {
       if (Math.abs(a.length - b.length) > 1 || Math.min(a.length, b.length) < 6) {
@@ -2181,21 +2313,30 @@
     const sameTempo = (x, y) => [1, 2, 0.5].some((k) =>
       Math.abs((x * k) / y - 1) < 0.015);
     const heard = tracks.filter((t) => t.summary && t.summary.duration &&
-      t.summary.bpm).map((t) => ({ t, names: namesOf(t), by: artistOf(t) }));
+      t.summary.bpm).map((t) => ({ t, names: namesOf(t), by: artistOf(t),
+                                     mix: mixOf(t) }));
+    const shared = (a, b) => {
+      for (const x of a) for (const y of b) if (x === y || oneOff(x, y)) return true;
+      return false;
+    };
     const result = new Map();
     for (const cut of heard) {
-      const found = heard.filter((full) => {
+      const fits = heard.filter((full) => {
         const c = cut.t.summary;
         const f = full.t.summary;
         if (full === cut || c.duration >= f.duration * 0.8) return false;
         if (!sameTempo(c.bpm, f.bpm)) return false;
         // Two artists are two songs, whatever the title.
         if (cut.by && full.by && cut.by !== full.by) return false;
-        for (const a of cut.names) {
-          for (const b of full.names) if (a === b || oneOff(a, b)) return true;
-        }
-        return false;
+        // Two named mixes that differ are two recordings.
+        if (cut.mix.size && full.mix.size &&
+            !Array.from(cut.mix).some((m) => full.mix.has(m))) return false;
+        return true;
       });
+      let found = fits.filter((full) => shared(cut.names.full, full.names.full));
+      if (!found.length) {
+        found = fits.filter((full) => shared(cut.names.bare, full.names.bare));
+      }
       if (found.length === 1) result.set(cut.t.hash, found[0].t);
     }
     return result;
@@ -3025,7 +3166,8 @@
           '<button class="btn small" data-act="nudge">Save</button>' +
           '<button class="btn small" data-act="forget" ' +
           'aria-label="Delete this calibration">✕</button></div>';
-        row.querySelector(".row-main span").textContent = describeProfile(profile);
+        row.querySelector(".row-main span").textContent = describeProfile(profile) +
+          (profile.present === false ? " · no longer in Home Assistant" : "");
         row.querySelector(".nudge").value = profile.adjust_ms || 0;
         row.dataset.entity = profile.entity_id;
         list.appendChild(row);
@@ -3074,14 +3216,80 @@
   // ------------------------------------------------------------------
   // Lab: the report
   // ------------------------------------------------------------------
-  $("btnReport").addEventListener("click", async () => {
+  // Every measurement the Lab holds, as soon as the tab has it: the bulbs
+  // that have been checked (with the numbers behind their verdict) and the
+  // switch lights timed through Home Assistant. It used to be raw JSON
+  // behind a Refresh press and said "Run some probes first" beside a list
+  // of bulbs already checked. With nothing of a kind measured, it says
+  // which check fills that part in.
+  async function renderLabReport() {
+    const box = $("labReport");
+    let report;
     try {
-      const report = await api("api/lab/report");
-      $("labReport").textContent = JSON.stringify(report, null, 2);
+      report = await api("api/lab/report");
     } catch (error) {
-      $("labReport").textContent = "failed: " + error.message;
+      box.innerHTML = "";
+      const failed = document.createElement("p");
+      failed.className = "muted";
+      failed.textContent = "Could not read the measurements: " + error.message;
+      box.appendChild(failed);
+      return;
     }
-  });
+    box.innerHTML = "";
+    const line = (text, cls) => {
+      const p = document.createElement("p");
+      p.className = cls || "small";
+      p.textContent = text;
+      box.appendChild(p);
+      return p;
+    };
+    const row = (name, numbers) => {
+      const r = document.createElement("div");
+      r.className = "row slim";
+      r.innerHTML = '<div class="row-main"><strong></strong>' +
+        '<span class="row-note"></span></div>';
+      r.querySelector("strong").textContent = name;
+      r.querySelector(".row-note").textContent = numbers;
+      box.appendChild(r);
+    };
+    const bulbs = report.lifx || [];
+    const checked = bulbs.filter((b) => b.rtt && b.rtt.p50_ms !== undefined);
+    const head = document.createElement("h4");
+    head.textContent = "LIFX bulbs";
+    box.appendChild(head);
+    if (!bulbs.length) {
+      line("No bulbs found yet: Discover bulbs above finds them, then Check " +
+        "times each one.", "muted small");
+    } else if (!checked.length) {
+      line("None of " + bulbs.length + " checked yet: Check on a bulb above, " +
+        "or Probe all unprobed, times the echo every cue is timed from.",
+      "muted small");
+    } else {
+      line(checked.length + " of " + bulbs.length + " checked. Typical and " +
+        "slowest echo, and messages lost:", "muted small");
+      for (const bulb of checked) {
+        const rtt = bulb.rtt;
+        const lost = Math.round((rtt.loss || 0) * 100);
+        row(bulb.label || bulb.serial, Math.round(rtt.p50_ms) + " ms typical · " +
+          Math.round(rtt.p95_ms) + " ms slowest · " +
+          (lost ? lost + "% lost" : "none lost"));
+      }
+    }
+    const aux = Object.values(report.ha_service_calls || {})
+      .filter((r) => r && r.p50_ms !== undefined);
+    const auxHead = document.createElement("h4");
+    auxHead.textContent = "Switch lights through Home Assistant";
+    box.appendChild(auxHead);
+    if (!aux.length) {
+      line("None measured yet: Measure latency under Aux lights times one.",
+        "muted small");
+    }
+    for (const result of aux) {
+      row(speakerName({ entity_id: result.entity_id }), Math.round(result.p50_ms) + " ms typical · " +
+        Math.round(result.max_ms) + " ms slowest" + (result.timeouts
+        ? " · " + result.timeouts + " did not answer" : ""));
+    }
+  }
 
   // ------------------------------------------------------------------
   // What the lights are doing right now.
@@ -3425,77 +3633,170 @@
   watchRunState();
 
   // ------------------------------------------------------------------
-  // Light Map: add one discovered bulb at a time
+  // Light Map: add found bulbs, by room
+  //
+  // A bulb on the map plays in every show. The press that put all 49
+  // found bulbs on it said neither where they were nor that, so the found
+  // bulbs are listed by their Home Assistant room (one closed fold each,
+  // with a tick for the room, as Test mode's bulbs are) and only what is
+  // ticked is added, in its room as its zone. Nothing is ticked to start.
   // ------------------------------------------------------------------
+  const NO_ROOM = "No room in Home Assistant";
   async function loadBulbCandidates() {
-    const select = $("bulbCandidate");
+    const rooms = $("bulbRooms");
     const roles = $("bulbRole");
+    let body;
     try {
-      const body = await api("api/map/candidates");
-      mapMissing = (body.candidates || []).length;
-      renderMapMissing();
-      select.innerHTML = "";
-      if (!(body.candidates || []).length) {
-        const option = document.createElement("option");
-        option.value = "";
-        option.textContent = body.discovered
-          ? "All found bulbs are on the map"
-          : "No bulbs found yet (Lab › Discover)";
-        select.appendChild(option);
-      } else {
-        const first = document.createElement("option");
-        first.value = "";
-        first.textContent = "— pick a bulb —";
-        select.appendChild(first);
-        for (const bulb of body.candidates) {
-          const option = document.createElement("option");
-          option.value = bulb.serial;
-          option.textContent = bulb.label + " (" + bulb.serial + ")";
-          select.appendChild(option);
-        }
-      }
-      if (!roles.options.length) {
-        for (const role of body.roles || []) {
-          const option = document.createElement("option");
-          option.value = role;
-          option.textContent = role;
-          option.selected = role === "lamp";
-          roles.appendChild(option);
-        }
-      }
+      body = await api("api/map/candidates");
     } catch (error) {
-      select.innerHTML = '<option value="">failed: ' + error.message +
-        "</option>";
-    }
-  }
-
-  $("btnRefreshBulbs").addEventListener("click", loadBulbCandidates);
-
-  $("btnAddBulb").addEventListener("click", async () => {
-    const serial = $("bulbCandidate").value;
-    if (!serial) {
-      $("mapStatus").textContent = "Pick a bulb from the list first.";
+      $("bulbAddLead").textContent = "Could not list the found bulbs: " +
+        error.message;
       return;
     }
-    const label = $("bulbCandidate").selectedOptions[0].textContent
-      .replace(/\s*\([0-9a-f]{12}\)$/, "");
+    const was = new Set(Array.from(
+      rooms.querySelectorAll("input[data-serial]:checked"))
+      .map((input) => input.dataset.serial));
+    const opened = new Set(Array.from(rooms.querySelectorAll(".sync-group[open]"))
+      .map((g) => g.dataset.zone));
+    const candidates = body.candidates || [];
+    if (!roles.options.length) {
+      for (const role of body.roles || []) {
+        const option = document.createElement("option");
+        option.value = role;
+        option.textContent = role;
+        option.selected = role === "lamp";
+        roles.appendChild(option);
+      }
+    }
+    rooms.innerHTML = "";
+    $("bulbAddRow").hidden = !candidates.length;
+    if (!candidates.length) {
+      $("bulbAddLead").textContent = body.discovered
+        ? "Every found bulb is on the map."
+        : "No bulbs found yet: Lab › Discover bulbs finds them.";
+      bulbAddCount();
+      return;
+    }
+    const n = candidates.length;
+    $("bulbAddLead").textContent = n + (n === 1 ? " found bulb is" :
+      " found bulbs are") + " not on the map and play in no show. Tick a " +
+      "room or a bulb to add it; it joins the map in its room.";
+    const groups = new Map();
+    for (const bulb of candidates) {
+      const room = String(bulb.area || "").trim();
+      if (!groups.has(room)) groups.set(room, []);
+      groups.get(room).push(bulb);
+    }
+    const order = Array.from(groups.keys()).sort((x, y) =>
+      (x === "") - (y === "") || x.localeCompare(y));
+    for (const room of order) {
+      const group = document.createElement("details");
+      group.className = "sync-group";
+      group.dataset.zone = room;
+      group.open = opened.has(room);
+      const head = document.createElement("summary");
+      const tick = document.createElement("input");
+      tick.type = "checkbox";
+      tick.className = "sync-group-tick";
+      const name = room || NO_ROOM;
+      tick.setAttribute("aria-label", "Every found bulb in " + name);
+      const hit = document.createElement("label");
+      hit.className = "sync-group-hit";
+      hit.appendChild(tick);
+      const title = document.createElement("span");
+      title.className = "sync-group-name";
+      title.textContent = name;
+      const count = document.createElement("span");
+      count.className = "muted small sync-group-count";
+      const fold = document.createElement("span");
+      fold.className = "fold-label";
+      fold.dataset.show = "Show";
+      fold.dataset.hide = "Hide";
+      head.append(hit, title, count, fold);
+      const box = document.createElement("div");
+      box.className = "fx-fixtures";
+      group.append(head, box);
+      for (const bulb of groups.get(room)) {
+        const label = document.createElement("label");
+        label.className = "fx-fixture";
+        const check = document.createElement("input");
+        check.type = "checkbox";
+        check.dataset.serial = bulb.serial;
+        check.dataset.room = room;
+        check.checked = was.has(bulb.serial);
+        const text = document.createElement("span");
+        text.textContent = bulb.label;
+        label.append(check, text);
+        box.appendChild(label);
+      }
+      rooms.appendChild(group);
+    }
+    bulbAddCount();
+  }
+
+  // Each room's count and tick follow its bulbs; the button and the line
+  // under it say how many will be added, and that they will play in every
+  // show.
+  function bulbAddCount() {
+    const rooms = $("bulbRooms");
+    const all = Array.from(rooms.querySelectorAll("input[data-serial]"));
+    for (const group of rooms.querySelectorAll(".sync-group")) {
+      const boxes = Array.from(group.querySelectorAll("input[data-serial]"));
+      const ticked = boxes.filter((input) => input.checked).length;
+      const tick = group.querySelector(".sync-group-tick");
+      tick.checked = ticked === boxes.length;
+      tick.indeterminate = ticked > 0 && ticked < boxes.length;
+      group.querySelector(".sync-group-count").textContent = ticked
+        ? ticked + " of " + boxes.length + " ticked" : String(boxes.length);
+    }
+    const on = all.filter((input) => input.checked).length;
+    const button = $("btnAddBulbs");
+    button.disabled = !on;
+    button.textContent = on ? "Add " + on + " to the map" : "Add to the map";
+    const note = $("bulbAddNote");
+    note.hidden = !on;
+    note.textContent = on === all.length && on > 1
+      ? "All " + on + " found bulbs will play in every show."
+      : on === 1 ? "This light will play in every show."
+        : "These " + on + " lights will play in every show.";
+  }
+
+  $("bulbRooms").addEventListener("change", (event) => {
+    const tick = event.target.closest(".sync-group-tick");
+    if (tick) {
+      for (const input of tick.closest(".sync-group")
+        .querySelectorAll("input[data-serial]")) {
+        input.checked = tick.checked;
+      }
+    }
+    bulbAddCount();
+  });
+
+  $("btnAddBulbs").addEventListener("click", async () => {
+    const ticked = Array.from(
+      $("bulbRooms").querySelectorAll("input[data-serial]:checked"));
+    if (!ticked.length) return;
+    const zones = {};
+    for (const input of ticked) {
+      if (input.dataset.room) zones[input.dataset.serial] = input.dataset.room;
+    }
+    const button = $("btnAddBulbs");
+    button.disabled = true;
     try {
-      await post("api/map/add-lifx", {
-        serial,
-        role: $("bulbRole").value,
-        zone: $("bulbZone").value,
-        label,
-        // Dropped near the middle but not ON it, so two bulbs added in a
-        // row do not land on top of each other and look like one light.
-        x: 0.35 + Math.random() * 0.3,
-        y: 0.35 + Math.random() * 0.3,
+      const result = await post("api/map/import-lifx", {
+        serials: ticked.map((input) => input.dataset.serial),
+        zones, role: $("bulbRole").value,
       });
-      $("mapStatus").textContent = label +
-        " added — drag it to where it actually is.";
-      $("bulbZone").value = "";
+      $("mapStatus").textContent = result.added
+        ? result.added + (result.added === 1 ? " light" : " lights") +
+          " added in the middle of the map: drag each where it is in the room."
+        : "Nothing new to add.";
+      for (const input of ticked) input.checked = false;
       await Promise.all([loadMap(), loadBulbCandidates()]);
+      $("mapStatus").scrollIntoView({ block: "nearest" });
     } catch (error) {
       $("mapStatus").textContent = error.message;
+      bulbAddCount();
     }
   });
 
@@ -4266,21 +4567,33 @@
       const lib = await api("api/library");
       const select = $("fxShowTrack");
       const previous = select.value;
-      select.innerHTML = '<option value="">— compiled track —</option>';
-      for (const track of (lib.tracks || []).filter((t) => t.show)) {
+      const withShow = (lib.tracks || []).filter((t) => t.show);
+      select.innerHTML = '<option value="">' + (withShow.length
+        ? "Choose a song" : "No song has a show yet") + "</option>";
+      for (const track of withShow) {
         const option = document.createElement("option");
         option.value = track.hash;
         option.textContent = displayName(track);
         option.selected = track.hash === previous;
         select.appendChild(option);
       }
+      if (select.value !== previous) loadFxShowScenes();
     } catch (error) { /* the picker stays as it was */ }
   }
 
-  $("fxShowTrack").addEventListener("change", async () => {
+  // Add is on only once a song and one of its scenes are chosen.
+  function fxAddReady() {
+    $("btnFxAddToShow").disabled =
+      !$("fxShowTrack").value || $("fxShowScene").value === "";
+  }
+
+  async function loadFxShowScenes() {
     const select = $("fxShowScene");
-    select.innerHTML = '<option value="">— scene —</option>';
     const hash = $("fxShowTrack").value;
+    select.innerHTML = '<option value="">' +
+      (hash ? "Choose a scene" : "Choose a song first") + "</option>";
+    select.disabled = !hash;
+    fxAddReady();
     if (!hash) return;
     try {
       const body = await api("api/show/" + hash + "/script");
@@ -4288,21 +4601,24 @@
       scenes.forEach((scene, index) => {
         const option = document.createElement("option");
         option.value = String(index);
-        option.textContent = index + ": " + (scene.mood || scene.kind) +
-          " (" + Math.round(scene.start) + "–" + Math.round(scene.end) + "s)";
+        option.textContent = (scene.mood || scene.kind) + ", " +
+          clock(scene.start) + "–" + clock(scene.end);
         select.appendChild(option);
       });
     } catch (error) {
       $("fxAddStatus").textContent = error.message;
     }
-  });
+  }
+
+  $("fxShowTrack").addEventListener("change", loadFxShowScenes);
+  $("fxShowScene").addEventListener("change", fxAddReady);
 
   $("btnFxAddToShow").addEventListener("click", async () => {
     const hash = $("fxShowTrack").value;
     const index = $("fxShowScene").value;
     const status = $("fxAddStatus");
     if (!hash || index === "") {
-      status.textContent = "Pick a compiled track and one of its scenes.";
+      status.textContent = "Choose a song and one of its scenes.";
       return;
     }
     try {

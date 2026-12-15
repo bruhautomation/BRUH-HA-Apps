@@ -1284,9 +1284,6 @@ body.mn-open .foot { display: none; }
 .list-group-head[hidden] { display: none; }
 .list-group-head h4 { margin: 0; font-size: var(--fs-body); line-height: var(--lh-body); }
 .list-group-head p { margin: 0; }
-.map-missing { display: flex; flex-wrap: wrap; align-items: center; gap: var(--sp-2) var(--sp-3); }
-.map-missing[hidden] { display: none; }
-.map-missing p { margin: 0; flex: 0 1 auto; }
 .map-zone-head { font-size: var(--fs-body); line-height: var(--lh-body); color: var(--muted); margin: var(--sp-3) 0 var(--sp-1); }
 #mapListSummary { margin: 0 0 var(--sp-2); }
 /* A row is a tap that selects its light (its role and Remove are on the
@@ -1295,8 +1292,13 @@ body.mn-open .foot { display: none; }
 .btn-remove[data-armed] { background: var(--bad); color: #fff; }
 .map-add { display: flex; flex-direction: column; gap: var(--sp-3); }
 .map-add h4 { margin: 0; }
-.map-add .demo-controls[hidden] { display: none; }
-#bulbCandidate { max-width: 100%; }
+.map-add .demo-controls[hidden], .map-add p[hidden] { display: none; }
+.map-add p { margin: 0; }
+/* Zoom to the lights / show the whole home, under the floor (a phone's
+   floor starts zoomed to the lights). */
+.map-zoom { margin-top: var(--sp-2); }
+.map-zoom[hidden] { display: none; }
+.dot-name[hidden] { display: none; }
 /* The bulb list's one-line verdict, before any row. */
 .lifx-summary { margin: 0; font-size: var(--fs-body); }
 .lifx-unchecked[hidden] { display: none; }

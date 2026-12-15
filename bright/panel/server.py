@@ -796,20 +796,43 @@ async def h_map_areas(request: web.Request) -> web.Response:
 
     Answers `{"areas": {fixture id: area name}}` for lights that have one.
     """
-    areas, devices, entities = await asyncio.gather(
-        ha_ws.command({"type": "config/area_registry/list"}),
-        ha_ws.command({"type": "config/device_registry/list"}),
-        ha_ws.command({"type": "config/entity_registry/list"}))
-    if any("error" in r for r in (areas, devices, entities)):
+    registries = await _area_registries()
+    if registries is None:
         return web.json_response({"areas": {}})
     return web.json_response({"areas": _fixture_areas(
-        light_map.load()["fixtures"], areas.get("result") or [],
-        devices.get("result") or [], entities.get("result") or [])})
+        light_map.load()["fixtures"], *registries)})
+
+
+async def _area_registries(timeout: float = ha_ws.TIMEOUT):
+    """Home Assistant's area, device and entity registries, or None when it
+    cannot be asked. Best effort: every caller has an answer without them."""
+    areas, devices, entities = await asyncio.gather(
+        ha_ws.command({"type": "config/area_registry/list"}, timeout=timeout),
+        ha_ws.command({"type": "config/device_registry/list"}, timeout=timeout),
+        ha_ws.command({"type": "config/entity_registry/list"}, timeout=timeout))
+    if any("error" in r for r in (areas, devices, entities)):
+        return None
+    return (areas.get("result") or [], devices.get("result") or [],
+            entities.get("result") or [])
 
 
 def _fixture_areas(fixtures: list[dict], areas: list, devices: list,
                    entities: list) -> dict[str, str]:
     """Map each fixture id to its Home Assistant area name, where it has one."""
+    by_serial, by_entity = _area_index(areas, devices, entities)
+    out = {}
+    for fixture in fixtures:
+        area = (by_serial.get(str(fixture.get("serial") or "").lower())
+                if fixture.get("kind") == "lifx"
+                else by_entity.get(fixture.get("entity_id")))
+        if area:
+            out[fixture["id"]] = area
+    return out
+
+
+def _area_index(areas: list, devices: list,
+                entities: list) -> tuple[dict[str, str], dict[str, str]]:
+    """Area names by bulb serial (from a device's connections) and by entity."""
     names = {a.get("area_id"): str(a.get("name") or "").strip() for a in areas}
     by_serial: dict[str, str] = {}
     device_area: dict[str, str] = {}
@@ -829,14 +852,7 @@ def _fixture_areas(fixtures: list[dict], areas: list, devices: list,
                 or device_area.get(entity.get("device_id")) or "")
         if area:
             by_entity[entity.get("entity_id")] = area
-    out = {}
-    for fixture in fixtures:
-        area = (by_serial.get(str(fixture.get("serial") or "").lower())
-                if fixture.get("kind") == "lifx"
-                else by_entity.get(fixture.get("entity_id")))
-        if area:
-            out[fixture["id"]] = area
-    return out
+    return by_serial, by_entity
 
 
 async def h_map_remove(request: web.Request) -> web.Response:
@@ -846,28 +862,48 @@ async def h_map_remove(request: web.Request) -> web.Response:
 
 
 async def h_map_import_lifx(request: web.Request) -> web.Response:
-    added = light_map.merge_lifx(ENGINE.devices)
+    """Put found bulbs on the map: the ones named in `serials`, or every
+    one when none is named. A light on the map plays in every show, so the
+    panel names them first, grouped by room, and sends the ones ticked.
+    `zones` (serial -> zone, the room the panel showed) and `role` ride
+    along; a room name the map cannot hold as a zone is left off."""
+    body = await _json_body(request)
+    wanted = body.get("serials")
+    devices = ENGINE.devices
+    if isinstance(wanted, list):
+        wanted = {str(s).lower() for s in wanted}
+        devices = {k: v for k, v in devices.items() if k in wanted}
+    zones = body.get("zones") if isinstance(body.get("zones"), dict) else {}
+    role = body.get("role") if body.get("role") in light_map.ROLES else "lamp"
+    added = light_map.merge_lifx(
+        devices, zones={str(k).lower(): str(v) for k, v in zones.items()},
+        role=role)
     return web.json_response({"added": added})
 
 
 async def h_map_candidates(request: web.Request) -> web.Response:
-    """Discovered bulbs that are not on the map yet.
+    """Discovered bulbs that are not on the map yet, each with the room
+    Home Assistant has it in (empty when it has none, or cannot be asked).
 
-    "Add discovered bulbs" adds every one of them at once, which is the
-    right button for a first run and the wrong one after that: it drops
-    six lamps on the middle of the floor plan named after their serials.
-    This is what the picker reads — one bulb at a time, with a role and a
-    zone chosen as it goes on.
+    The panel lists them by room so a person adds the rooms they mean: a
+    bulb on the map plays in every show, and "add all 49" put the whole
+    house in every show without saying where any of them were.
     """
     known = {f.get("serial") for f in light_map.load()["fixtures"]
              if f.get("kind") == "lifx"}
+    missing = sorted(s for s in ENGINE.devices if s not in known)
+    by_serial: dict[str, str] = {}
+    if missing:
+        registries = await _area_registries(timeout=3.0)
+        if registries is not None:
+            by_serial, _ = _area_index(*registries)
     candidates = [
         {"serial": serial,
-         "label": device.get("label") or serial,
-         "ip": device.get("ip"),
-         "rtt": device.get("rtt")}
-        for serial, device in sorted(ENGINE.devices.items())
-        if serial not in known
+         "label": ENGINE.devices[serial].get("label") or serial,
+         "ip": ENGINE.devices[serial].get("ip"),
+         "rtt": ENGINE.devices[serial].get("rtt"),
+         "area": by_serial.get(serial, "")}
+        for serial in missing
     ]
     return web.json_response({"candidates": candidates,
                              "discovered": len(ENGINE.devices),
@@ -3257,10 +3293,16 @@ async def h_cal_profiles(request: web.Request) -> web.Response:
         registry = await _speaker_registry()
     labels = _speaker_labels(profiles, _SPEAKER_NAMES, registry["areas"],
                              registry["devices"], registry["entities"])
+    # Whether Home Assistant still has the speaker, said only when it was
+    # asked and answered: a calibration outlives the speaker it measured,
+    # and Shows and Party must not preselect one that is gone.
+    here = None if error else {s.get("entity_id") for s in states}
     for profile in profiles:
         label = labels.get(profile.get("entity_id"))
         if label:
             profile["name"] = label
+        if here is not None:
+            profile["present"] = profile.get("entity_id") in here
     return web.json_response({"profiles": profiles})
 
 
