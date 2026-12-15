@@ -117,6 +117,11 @@ SCHEMA = {
     "properties": {
         "outcome": {"type": "string", "enum": ["done", "needs_you", "failed"]},
         "report": {"type": "string"},
+        # What was asked, in the household's own words, as a name ("men's
+        # size 12 shoes"), and what was found ("Trail runner, men's 12, 89.00
+        # USD"): the status line's title and summary (`tasks.title_from`).
+        "title": {"type": "string"},
+        "found": {"type": "string"},
         "needs_you": {"type": "string"},
         "question": {
             "type": "object",
@@ -140,6 +145,7 @@ SCHEMA = {
         },
         "cart": {
             "type": "object",
+            "required": ["signed_in"],
             "properties": {
                 "store": {"type": "string"},
                 "items": {"type": "array", "items": {
@@ -158,6 +164,10 @@ SCHEMA = {
                 "total": {"type": "number"},
                 "currency": {"type": "string"},
                 "on_review_page": {"type": "boolean"},
+                # Whether the review page shows the household's account
+                # signed in. A signed-out cart is never offered for approval
+                # (`tasks.not_buyable`).
+                "signed_in": {"type": "boolean"},
             },
         },
         "order_placed": {"type": "boolean"},
@@ -512,7 +522,8 @@ def clean_cart(raw) -> dict | None:
             "delivery": str(raw.get("delivery") or "")[:200],
             "total": _number(raw.get("total")),
             "currency": str(raw.get("currency") or "")[:8],
-            "on_review_page": bool(raw.get("on_review_page"))}
+            "on_review_page": bool(raw.get("on_review_page")),
+            "signed_in": raw["signed_in"] if isinstance(raw.get("signed_in"), bool) else None}
 
 
 def clean_question(raw, fallback: str = "") -> dict:
@@ -640,7 +651,7 @@ def _run(task: dict, cfg: RunConfig, on_progress, stop) -> dict:
                                 stdin=subprocess.PIPE, stdout=subprocess.PIPE,
                                 stderr=subprocess.PIPE, start_new_session=True)
     except (OSError, KeyError) as exc:
-        out["error"] = f"Claude Code could not be started: {exc}"
+        out.update(error=f"Claude Code could not be started: {exc}", failure="no_start")
         return out
     try:
         proc.stdin.write(prompt.encode())
@@ -767,9 +778,10 @@ def _run(task: dict, cfg: RunConfig, on_progress, stop) -> dict:
     if ended_by == "timeout":
         out["error"] = (f"The errand took longer than {cfg.timeout_s // 60} minutes "
                         "(the task_timeout_minutes option) and was stopped.")
+        out["failure"] = "timed_out"
         return out
     if fatal:
-        out.update(setup_step=fatal[0], error=fatal[1])
+        out.update(setup_step=fatal[0], error=fatal[1], failure="setup")
         return out
     if blocked:
         out.update(state="needs_you", needs_you=blocked, setup_step=4,
@@ -786,10 +798,11 @@ def _run(task: dict, cfg: RunConfig, on_progress, stop) -> dict:
         tail = " ".join(err_tail[-6:])
         found = diagnose(tail)
         if found:
-            out.update(setup_step=found[0], error=found[1])
+            out.update(setup_step=found[0], error=found[1], failure="setup")
         else:
             out["error"] = (f"Claude Code ended (exit {proc.returncode}) without an "
                             f"answer. Its last words: {tail[-600:] or 'none'}")
+            out["failure"] = "no_answer"
         return out
 
     out["session_id"] = str(result.get("session_id") or out["session_id"])
@@ -811,9 +824,10 @@ def _run(task: dict, cfg: RunConfig, on_progress, stop) -> dict:
     if result.get("is_error") or subtype not in ("success", ""):
         found = diagnose(text + " " + " ".join(err_tail[-6:]))
         if found:
-            out.update(setup_step=found[0], error=found[1])
+            out.update(setup_step=found[0], error=found[1], failure="setup")
         else:
             out["error"] = f"The errand failed: {(text or subtype)[:600]}"
+            out["failure"] = "run_error"
         return out
     data = result.get("structured_output")
     if isinstance(data, dict):
@@ -833,8 +847,11 @@ def _run(task: dict, cfg: RunConfig, on_progress, stop) -> dict:
             out["profile"] = profiles.clean_profile(data.get("profile"))
         out["order_placed"] = bool(data.get("order_placed"))
         out["order_number"] = str(data.get("order_number") or "")[:80]
+        out["title"] = str(data.get("title") or "")
+        out["found"] = str(data.get("found") or "")
         if outcome == "failed":
             out["error"] = out["answer"][:1000] or "The errand could not be done."
+            out["failure"] = "reported"
         if outcome == "needs_you" and not out["needs_you"]:
             out["needs_you"] = out["answer"][:1000]
     else:

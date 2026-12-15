@@ -1,5 +1,18 @@
 # Changelog
 
+## 0.5.12
+
+### Changed
+
+- While every printer is busy, Files says which one and roughly when it will be free, and that a print sent now is refused (#1967).
+- Designed parts in Files show just the file name under the title, without the "Design name · file" label (#1969).
+
+### Fixed
+
+- A print whose plate name repeats the end of its project's name shows that name once, and on the card it gets its own full-width line instead of four lines beside Pause (#1965).
+- Files that arrived with link-style names ("Part+Name", "%20") are titled in plain words, with the original file name unchanged underneath (#1966).
+- Failure detection states the next look and its reason once, worded as still to come ("Once the first layer is down …") (#1968).
+
 ## 0.5.11
 
 ### Fixed
