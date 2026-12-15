@@ -1002,11 +1002,9 @@ def compose_brief(body: str) -> tuple[str, str]:
     return f"{assistant()} this morning", textclip.shorten(str(body or "").strip(), MESSAGE_MAX)
 
 
-def compose_note(title: str) -> tuple[str, str]:
-    """A note left in Insights › Notes (#1902): the push names it and says
-    nothing more, because a phone notification is no place to read
-    something long, and a tap opens the note itself."""
-    return f"{assistant()} left a note", textclip.shorten(" ".join(str(title or "").split()), MESSAGE_MAX)
+def compose_weekly(body: str) -> tuple[str, str]:
+    """The weekly report, likewise."""
+    return f"{assistant()}: your week", textclip.shorten(str(body or "").strip(), MESSAGE_MAX)
 
 
 __all__ = [
@@ -1023,6 +1021,6 @@ __all__ = [
     "tier_of", "urgency_of", "worth_sending",
     "HOLD_MAX_S", "SAID_ONCE_S", "said_before", "TITLE_MAX", "WORDS_MAX",
     "compose_brief",
-    "compose_released", "compose_note", "held_until", "hold_timed",
+    "compose_released", "compose_weekly", "held_until", "hold_timed",
     "next_hold_at",
 ]

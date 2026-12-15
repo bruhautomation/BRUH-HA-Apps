@@ -2,6 +2,12 @@
 
 All notable changes to **brAIn**, newest first. This project adheres to [Semantic Versioning](https://semver.org).
 
+## 5.5.113
+
+### Removed
+
+- Reverted brAIn 5.5.105 (BRUH-HA-Apps #943): the Notes pane in Insights and the Morph section rail sitting flush under brAIn's header are taken out again. The development loop's monitor found a test run with a plugin switched off in the run that made it, and its rule is to revert such a change and make it again from a clean run (#1900, #1902).
+
 ## 5.5.112
 
 ### Removed

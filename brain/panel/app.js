@@ -2853,8 +2853,6 @@ function noteChatHandoffs() {
 // sign-in finishing.
 async function refreshStatus(fresh) {
   state.status = await api(fresh ? "api/status?fresh=1" : "api/status");
-  // A new note shows as a count on the Notes segment within a minute.
-  if (Date.now() - notesState.at > NOTES_POLL_MS) refreshNotes();
   noteChatHandoffs();
   renderIfChanged();
   // The dot reads the status line's own state, which the render key above
@@ -11074,7 +11072,15 @@ function renderBrief(box, data) {
       "Nothing was worth saying this morning. The brief only goes out when "
       + "something has changed."));
   }
-  // The week's report is a note in Insights › Notes (#1902), not here.
+  // The week's report rides under it when there is one: same kind of thing,
+  // a different window, and nowhere else to read it back.
+  const weekly = data.weekly || {};
+  const wtext = String(weekly.text || "").trim();
+  if (weekly.enabled && wtext) {
+    box.appendChild(el("div", "kbriefwhen",
+      weekly.last_sent ? `This week — ${dateAt(weekly.last_sent)}` : "This week"));
+    box.appendChild(el("p", "kbrieftext", wtext));
+  }
 }
 
 // One drill-down at a time: two open at once turns a list of seven answers
@@ -13814,7 +13820,7 @@ let currentView = "insights";
 // The groups that navigate on the segmented control under the bar, and the
 // panes in each, in the order the control shows them.
 const SEG_GROUPS = {
-  insights: ["insights", "findings", "notes", "archive"],
+  insights: ["insights", "findings", "archive"],
   memory: ["memory", "people", "activity", "housebook"],
 };
 
@@ -13891,83 +13897,6 @@ function syncSegNav(name = currentView) {
   });
   if (sel) sel.value = name;
 }
-// ---------------------------------------------------------------- notes
-// What brAIn has to say at length (#1902; `notes_store.py`): the weekly
-// report and any other note, newest first, each body drawn by the page's
-// own markdown renderer (everything escaped first). A phone is only told
-// that a note is here, and its tap opens this pane (`?open=notes`). The
-// Notes segment counts the notes that arrived since the pane was last
-// opened; those are open and marked New, the older ones folded to their
-// title and day.
-const notesState = { notes: null, unread: 0, seen: 0, error: "", shownSeen: null, at: 0 };
-const NOTES_POLL_MS = 60000;
-
-async function refreshNotes() {
-  notesState.at = Date.now();
-  try {
-    const d = await api("api/notes");
-    notesState.notes = Array.isArray(d.notes) ? d.notes : [];
-    notesState.unread = Number(d.unread) || 0;
-    notesState.seen = Number(d.seen) || 0;
-    notesState.error = "";
-  } catch (e) {
-    notesState.error = e.message;
-  }
-  if (currentView === "notes") {
-    // Opened: what was new stays marked New while the pane is up, and the
-    // count goes.
-    if (notesState.shownSeen === null) notesState.shownSeen = notesState.seen;
-    if (notesState.unread) {
-      notesState.unread = 0;
-      api("api/notes/seen", { method: "POST" }).catch(() => {});
-    }
-    renderNotes();
-  }
-  syncNotesCount();
-}
-
-function syncNotesCount() {
-  const seg = $("#segNotesCount");
-  const n = notesState.unread;
-  if (seg) { seg.textContent = n ? String(n) : ""; seg.hidden = !n; }
-}
-
-function renderNotes() {
-  const list = $("#notesList");
-  if (!list) return;
-  list.textContent = "";
-  const notes = notesState.notes;
-  if (notes === null) {
-    list.appendChild(el("p", "archhint", notesState.error
-      ? `The notes could not be read: ${notesState.error}` : "Reading the notes…"));
-    return;
-  }
-  if (!notes.length) {
-    const empty = el("div", "emptystate");
-    empty.appendChild(el("p", null, "No notes yet. brAIn leaves one when it has "
-      + "something longer to say, like the weekly report."));
-    list.appendChild(empty);
-    return;
-  }
-  const seen = notesState.shownSeen === null ? notesState.seen : notesState.shownSeen;
-  notes.forEach((n, i) => {
-    const fresh = Number(n.at) > seen;
-    const item = document.createElement("details");
-    item.className = "note";
-    item.open = i === 0 || fresh;
-    const head = el("summary", "notehead");
-    head.appendChild(el("span", "notetitle", n.title));
-    const when = el("span", "notewhen", `${dateAt(n.at)}, ${clockAt(n.at)}`);
-    if (fresh) when.prepend(el("b", "notenew", "New"));
-    head.appendChild(when);
-    const body = document.createElement("article");
-    body.className = "notebody docsbody";
-    body.innerHTML = renderMarkdown(String(n.body || ""));
-    item.append(head, body);
-    list.appendChild(item);
-  });
-}
-
 function switchView(name) {
   // Home is the Morph dashboard, drawn by brAIn's shell over this page.
   // Outside the shell (this page opened on its own) the press opens the
@@ -14063,7 +13992,6 @@ function switchView(name) {
   }
   if (name === "people") loadPeople();
   if (name === "docs") renderDocs();
-  if (name === "notes") { notesState.shownSeen = null; renderNotes(); refreshNotes(); }
   // Re-fetched on every entry rather than kept: the window ends "now", and
   // a timeline showing the state of the house when you last looked is the
   // one thing a timeline may not do.
@@ -14095,10 +14023,6 @@ $("#segNavSel")?.addEventListener("change", (ev) =>
   switchView(ev.currentTarget.value));
 syncTabs(currentView);
 syncSegNav(currentView);
-// A link to one pane (`?open=notes`: the push about a new note, through
-// the shell or this page on its own) opens on it, once the whole page has
-// been read (a pane switch reaches state declared further down).
-if (new URLSearchParams(location.search).get("open") === "notes") setTimeout(() => switchView("notes"), 0);
 
 // Add one by hand. Nothing here is required beyond the sentence: a to-do
 // list that made you pick a severity before it would take a note is a form,
@@ -14227,9 +14151,7 @@ function shellUrl() {
   return f.shell_url || "/brain";
 }
 
-// `slide`: the header's slide as it starts; the shell is told when, on the
-// clock both pages share, so Home's slide starts that far in.
-function shellBars(slide) {
+function shellBars() {
   if (!SHELL) return;
   const bar = document.querySelector(".topbar");
   const tabs = document.querySelector(".viewtabs");
@@ -14241,8 +14163,7 @@ function shellBars(slide) {
   // ends above it.
   const fixed = tabs && getComputedStyle(tabs).position === "fixed";
   const bottom = fixed ? Math.round(tabs.getBoundingClientRect().height) : 0;
-  const at = slide && typeof slide.startTime === "number" ? performance.timeOrigin + slide.startTime : 0;
-  shellPost({ bars: { top, bottom, hidden: shellBar.hidden, ...(at ? { at } : {}) } });
+  shellPost({ bars: { top, bottom, hidden: shellBar.hidden } });
 }
 
 // A popover or a dialog opened while Home is in front has to come over the
@@ -14428,16 +14349,7 @@ function setBarHidden(hidden) {
   // starting point (`shellScrolled`), or the row fed itself in and out.
   shellBar.calm = performance.now() + 450;
   document.documentElement.classList.toggle("bar-hidden", hidden);
-  // Home slides with the header, so the shell hears of it only once the
-  // header's slide has really started (#1900). The browser starts that
-  // slide a frame or two after the class changes; told at once, Home led
-  // the header by up to 18px through the slide, under it going up and
-  // short of it coming back.
-  const bar = document.querySelector(".topbar");
-  const slide = bar && typeof bar.getAnimations === "function"
-    ? bar.getAnimations().find((a) => a.transitionProperty === "transform") : null;
-  if (slide && slide.ready) slide.ready.then(() => shellBars(slide), () => shellBars());
-  else shellBars();
+  shellBars();
 }
 
 // A scroll position, from this page or from Morph's: down past the header

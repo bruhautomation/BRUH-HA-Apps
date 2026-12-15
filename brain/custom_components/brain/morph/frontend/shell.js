@@ -63,14 +63,6 @@ const PROPS = ['hass', 'narrow', 'route', 'panel'];
 const GROUND = { dark: '#0A0C0E', medium: '#2A2D31', light: '#ECEBE6' };
 const MENU_ICON = '<svg viewBox="0 0 24 24" width="22" height="22" aria-hidden="true"><path d="M4 7h16M4 12h16M4 17h16" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/></svg>';
 
-// The pane of brAIn's page a link names (`/brain?open=notes`): one of the
-// panes a link may open, or nothing.
-const DEEP_VIEWS = ['notes'];
-function deepView() {
-  const v = new URLSearchParams(location.search).get('open') || '';
-  return DEEP_VIEWS.includes(v) ? v : '';
-}
-
 function setCookie(session) {
   document.cookie = `ingress_session=${session};path=/api/hassio_ingress/;SameSite=Strict${location.protocol === 'https:' ? ';Secure' : ''}`;
 }
@@ -107,9 +99,6 @@ class BrainShell extends HTMLElement {
       this.post({ scroll: Math.max(0, Number(d.y) || 0), ...(Number.isFinite(max) ? { max: Math.max(0, max) } : {}), ...(d.hold ? { hold: true } : {}) });
     };
     this._onResize = () => { this.fit(); if (this.info) this.sync(); };
-    // A link to one of brAIn's panes (`?open=notes`, the push about a new
-    // note, #1902) while the panel is already open: the pane is shown.
-    this._onLocation = () => { const v = deepView(); if (v && this.hasFrame()) this.openInFrame(v); };
     // Home Assistant's own page never scrolls under this panel (#689): a
     // scroll of the window or of anything holding the panel goes straight
     // back. Passive, and only on what is above the panel, never inside it.
@@ -255,7 +244,6 @@ class BrainShell extends HTMLElement {
     this.addEventListener('morph-chrome', this._onChrome);
     this.addEventListener('morph-scroll', this._onScroll);
     window.addEventListener('resize', this._onResize);
-    window.addEventListener('location-changed', this._onLocation);
     if (!this._drawn) this.draw();
     this.holdOuter();
     this.fit();
@@ -272,7 +260,6 @@ class BrainShell extends HTMLElement {
     this.removeEventListener('morph-chrome', this._onChrome);
     this.removeEventListener('morph-scroll', this._onScroll);
     window.removeEventListener('resize', this._onResize);
-    window.removeEventListener('location-changed', this._onLocation);
     document.removeEventListener('visibilitychange', this._onVisible);
     window.removeEventListener('orientationchange', this._onVisible);
     this.unwatchPlace();
@@ -293,9 +280,9 @@ class BrainShell extends HTMLElement {
 .inset.foot{height:env(safe-area-inset-bottom,0px)}
 iframe{position:absolute;inset:0;width:100%;height:100%;border:0;display:block;background:transparent;z-index:1}
 iframe[hidden]{display:none}
-.home{position:absolute;left:0;right:0;top:var(--brain-top,0px);bottom:var(--brain-bottom,0px);z-index:2;overflow:hidden;overscroll-behavior:none;--morph-h:calc(100vh - var(--brain-shell-top,0px) - var(--brain-top,0px) - var(--brain-bottom,0px));--morph-h:calc(100dvh - var(--brain-shell-top,0px) - var(--brain-top,0px) - var(--brain-bottom,0px));--morph-rail-h:calc(var(--morph-h) - var(--morph-rail-top,0px) - var(--morph-rail-foot,14px));--morph-rail-ease:none}
+.home{position:absolute;left:0;right:0;top:var(--brain-top,0px);bottom:var(--brain-bottom,0px);z-index:2;overflow:hidden;overscroll-behavior:none;--morph-h:calc(100vh - var(--brain-shell-top,0px) - var(--brain-top,0px) - var(--brain-bottom,0px));--morph-h:calc(100dvh - var(--brain-shell-top,0px) - var(--brain-top,0px) - var(--brain-bottom,0px));--morph-rail-h:calc(var(--morph-h) - var(--morph-rail-top,12px) - var(--morph-rail-foot,14px));--morph-rail-ease:none}
 .home[hidden]{display:none}
-.home.slide{transition:top .22s ease var(--slide-ago,0s);--morph-rail-ease:height .22s ease var(--slide-ago,0s)}
+.home.slide{transition:top .22s ease;--morph-rail-ease:height .22s ease}
 @media (prefers-reduced-motion:reduce){.home.slide{transition:none;--morph-rail-ease:none}}
 :host(.raised) iframe{z-index:3}
 .say{position:absolute;inset:0;display:flex;align-items:center;justify-content:center;padding:24px;text-align:center;font:16px/1.5 system-ui,sans-serif;color:var(--primary-text-color,#e6e6e6)}
@@ -417,7 +404,7 @@ iframe[hidden]{display:none}
       return;
     }
     this._starting = false;
-    this.view = this.morphOn() && !deepView() ? 'home' : 'panel';
+    this.view = this.morphOn() ? 'home' : 'panel';
     if (this.info.admin && this.info.ingress_url) {
       await this.openFrame();
     } else if (this.info.admin) {
@@ -455,8 +442,7 @@ iframe[hidden]{display:none}
     // ?nohouse=1 on brAIn's sidebar address is the page's safe mode: the
     // house's own layer (/config/.brain/ui) is skipped inside the frame too.
     const nohouse = /[?&]nohouse=1(?:&|$)/.test(location.search) ? '&nohouse=1' : '';
-    const open = deepView();
-    this.frame.src = `${this.info.ingress_url}?shell=1${nohouse}${open ? `&open=${open}` : ''}`;
+    this.frame.src = `${this.info.ingress_url}?shell=1${nohouse}`;
     this.frame.hidden = false;
     this.say('');
     this.armWait();
@@ -531,17 +517,16 @@ iframe[hidden]{display:none}
       top = this._stallH;
     }
     this.style.setProperty('--brain-top', `${top}px`);
-    // Morph's section rail (scrub.js) runs from flush under the header
-    // (#1900) to 14px over the foot of the screen (#1849, #1850). Home
-    // starts at the header, so with a header the top safe area is already
-    // covered and the rail starts at Home's own top; without one it starts
-    // 12px under the safe area. The home indicator's strip is not covered,
-    // unless brAIn's own bar lies along the bottom. These are the header's real values, never a position read
+    // Morph's section rail (scrub.js) runs from 12px under the header to
+    // 14px over the foot of the screen (#1849, #1850). Home starts at the
+    // header, so with a header the top safe area is already covered; the
+    // home indicator's strip is not, unless brAIn's own bar lies along the
+    // bottom. These are the header's real values, never a position read
     // while it slides: as the tab row hides or comes back, Home's top
     // slides (.home.slide) and the rail's height eases by as much over the
     // same 0.22 s, so the rail's top follows the header and its foot stays.
     const bottomBar = framed && !stall && this.bars.bottom > 0;
-    this.style.setProperty('--morph-rail-top', `${top > 0 ? 0 : 12 + this.inset()}px`);
+    this.style.setProperty('--morph-rail-top', `${12 + (top > 0 ? 0 : this.inset())}px`);
     this.style.setProperty('--morph-rail-foot', `${14 + (bottomBar ? 0 : this.insetBottom())}px`);
     this.style.setProperty('--brain-bottom', `${framed && !stall ? this.bars.bottom : 0}px`);
     this.classList.toggle('raised', !!(home && framed && !stall && this.raised));
@@ -596,10 +581,6 @@ iframe[hidden]{display:none}
       // no change and leaves a slide running: taking the class off cut the
       // section rail's eased height short, and its foot jumped (#1850).
       if (hidden !== !!this.bars.hidden) {
-        // The header's slide is already under way when this arrives (`at`,
-        // when it started): Home's starts as far in, so the two move as one.
-        const ago = Number(d.bars.at) > 0 ? performance.timeOrigin + performance.now() - Number(d.bars.at) : 0;
-        this.homeEl.style.setProperty('--slide-ago', `${-Math.round(Math.max(0, Math.min(200, ago)))}ms`);
         this.homeEl.classList.add('slide');
         clearTimeout(this._slideT);
         this._slideT = setTimeout(() => this.homeEl.classList.remove('slide'), 300);
