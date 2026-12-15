@@ -5,6 +5,22 @@ All notable changes to the **BRUH Minecraft Server** add-on are documented here.
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and this
 project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## 1.20.10
+
+### Added
+
+- Every enabled plugin, mod and data pack has Turn off beside Remove; a data pack turned off is set aside without being deleted and comes back with Turn on (#1980).
+- Players says at the top whether the whitelist is on, with one button to turn it on or off (#1983).
+
+### Changed
+
+- Data packs say who made them and what they do (for example "Made by brAIn · runs arena and themed areas"); the add-on's own companion pack says why it stays; and Remove names what will stop working (#1979).
+- Backups reaches back about seven weeks: hours with nobody on fold into one row a day, and snapshots taken during play, just before it and just after it are tagged, with who was on. Nothing in the history is deleted (#1981).
+
+### Fixed
+
+- Worlds shows the world's own size, the same figure as Backups, with the total including the server and its plugins under it (#1982).
+
 ## 1.20.9
 
 ### Added
