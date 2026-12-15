@@ -28,6 +28,7 @@ from __future__ import annotations
 import json
 import logging
 import re
+import time
 from pathlib import Path
 
 import atomic_write
@@ -47,7 +48,6 @@ TEXT_PREFIX = "Is this fixed now: "
 LEGACY_TEXT_PREFIX = "Was this fixed: "
 _LEGACY_FP_RE = re.compile(r"^[0-9a-f]{8,64}$")
 VERIFY_STREAMS = frozenset({"look", "unmet"})
-MAX_PER_PASS = 1
 MAX_STATE = 300
 # How long an unanswered question stays on Today. Past it the question is
 # a leftover nobody recognises (#605): it is withdrawn, nothing is posted.
@@ -97,32 +97,58 @@ def live_version(addon: str, integration: dict | None) -> str:
     return str(addon or "")
 
 
-def due(items: dict, version: str, state: dict, live_ts: set[int],
-        products: dict | None = None) -> list[dict]:
-    """The reports of the next question due (`due_groups`), flattened."""
-    return [e for group in due_groups(items, version, state, live_ts, products)
-            for e in group]
-
-
-def area_of(entry: dict) -> tuple[str, str, str]:
-    """What one question covers: the add-on, the release and the place the
-    reports were made ("Chat", "Today"; "" for the owner's own requests)."""
-    return (product_of(entry), str(entry.get("fixed_in") or ""),
-            _title_and_place(entry)[1].casefold())
-
-
-def due_groups(items: dict, version: str, state: dict, live_ts: set[int],
-               products: dict | None = None) -> list[list[dict]]:
-    """The fixed reports whose fix this house now runs and nobody has been
-    asked about under that release, one list per question: the fixes one
-    release made to one area are asked about together (#535), five cards
-    about one update being five interruptions with one answer. A fix whose
-    release is unknown is never asked about: "is x.y.z here" has no answer
-    when x.y.z is. ``version`` is brAIn's RUNNING release (`live_version`)."""
-    groups: dict[tuple, list[dict]] = {}
+def due_lines(items: dict, version: str, state: dict, live_ts: set[int],
+               products: dict | None = None) -> list[tuple[dict, dict]]:
+    """``(report, words)`` for every fix this house now runs that is due a
+    line on *Updates to check* (#1944): one a person can try by hand
+    (`tryable`), that no later report about the same thing has replaced
+    (`superseded`), and that can be said in everyday words (`line_words`).
+    A fix whose release is unknown is never asked about: "is x.y.z here"
+    has no answer when x.y.z is. ``version`` is brAIn's RUNNING release
+    (`live_version`)."""
+    out = []
     for entry in _eligible(items, version, state, live_ts, products):
-        groups.setdefault(area_of(entry), []).append(entry)
-    return list(groups.values())[:MAX_PER_PASS]
+        if not tryable(entry) or superseded(entry, items):
+            continue
+        words = line_words(entry)
+        if words:
+            out.append((entry, words))
+    return out
+
+
+def tryable(entry: dict) -> bool:
+    """Whether a person can try the change by hand: a thing the chat could
+    not do (asked again in Ask), or a request whose fix is on a screen
+    (the report's own ``ux``, which the run that wrote it set from its
+    typed ``ui`` field). A fix to a prompt, a check's wording or the
+    machinery behind the screen is not something anybody can press and
+    see, so it is never asked about."""
+    stream = str((entry or {}).get("stream") or "")
+    return stream == "unmet" or (stream == "look" and entry.get("ux") is True)
+
+
+def symptom_of(entry: dict) -> tuple[str, str]:
+    """What a report is about, for telling a later report on the same
+    thing: its add-on and its own title, folded."""
+    title = _title_and_place(entry or {})[0]
+    folded = re.sub(r"[^\w ]+", " ", _household_terms(title).casefold())
+    return product_of(entry or {}), " ".join(folded.split())
+
+
+def superseded(entry: dict, items: dict) -> bool:
+    """Whether a LATER report about the same thing has replaced this one:
+    filed after it, so either the thing came back (and the old fix is not
+    the answer) or it was fixed again (and that fix is the one to try)."""
+    key = symptom_of(entry)
+    if not key[1]:
+        return False
+    since = float(entry.get("first_seen") or 0)
+    return any(
+        isinstance(other, dict) and other is not entry
+        and other.get("fp") != entry.get("fp")
+        and float(other.get("first_seen") or 0) > since
+        and symptom_of(other) == key
+        for other in (items or {}).values())
 
 
 def _eligible(items: dict, version: str, state: dict, live_ts: set[int],
@@ -147,7 +173,7 @@ def _eligible(items: dict, version: str, state: dict, live_ts: set[int],
 
 
 def moot(entry: dict | None, rec: dict | None,
-         now: float | None = None) -> str:
+         now: float | None = None, items: dict | None = None) -> str:
     """Why an open question is about a fix that is no longer the fix, or
     "" while it still stands: the report has gone from the queue, was
     reopened, or was fixed again in a newer release (which is asked about
@@ -165,6 +191,8 @@ def moot(entry: dict | None, rec: dict | None,
         return "the report is no longer on brAIn's list"
     if entry.get("verdict") != "fixed":
         return "the report was reopened, so the fix is being looked at again"
+    if items is not None and superseded(entry, items):
+        return "a later report about the same thing replaced it"
     asked_for = str(rec.get("fixed_in") or "")
     fixed_in = str(entry.get("fixed_in") or "")
     if asked_for and fixed_in and asked_for != fixed_in:
@@ -246,7 +274,12 @@ _HOUSEHOLD_TERMS = (
 )
 _INTERNAL_LEFT_RE = re.compile(
     r"\b(?:ingress|iframe|quick[\s-]+run|websocket|endpoint|subprocess|"
-    r"payload|\d+\s*s\s+(?:limit|cap|timeout))\b", re.I)
+    r"payload|\d+\s*s\s+(?:limit|cap|timeout))\b"
+    # A protocol, a wire format or a release number (#1944): what a line on
+    # Updates to check may not name, because a person trying the change by
+    # hand meets none of them on the screen.
+    r"|\b(?:MQTT|HTTPS?|SSE|REST|JSON|YAML|API|URL|MCP|CLI|OAuth|TLS|UDP|TCP)\b"
+    r"|\bv?\d+\.\d+(?:\.\d+)+\b", re.I)
 
 
 def _household_terms(text: str) -> str:
@@ -281,47 +314,37 @@ def _done_when(entry: dict) -> str:
     return clip(said.rstrip(" ."), 240) if said else ""
 
 
-def _checking(entry: dict, place: str, product: str, what: str = "") -> str:
-    """What brAIn could not check itself, and the one thing to try (#605,
-    #830), in the words of the screen: Ask, not "the chat", and no stream
-    or component name.
+def _try_step(entry: dict, place: str, product: str, what: str = "") -> str:
+    """The one concrete thing to try (#605, #830, #1944), in the words of
+    the screen: Ask, not "the chat", and no stream or component name.
 
-    Only the owner's own requests and the chat's unmet ones are ever asked
-    (`VERIFY_STREAMS`), and neither has an error brAIn can watch for: a
-    fault that stops recurring is said on its own report, never asked. So
-    the card says which it is and one concrete thing to try — the report's
-    own "Done when" as what to look for, the owner's own words as what to
-    ask again — and what the person will see when it is fixed."""
+    A thing the chat could not do is asked again in Ask; anything else is
+    tried where it is, with the report's own "Done when" as what to look
+    for, or else what was reported as what should no longer happen."""
     stream = str(entry.get("stream") or "")
     bar = _done_when(entry)
     if stream == "unmet":
-        cannot = ("brAIn cannot check this one itself: it could not do "
-                  "this when you asked in Ask, and only asking again shows "
-                  "whether it can now.")
         asked = _household_sentences(_plain_sentences(
             _field(entry, "owner_words", _OWNER_RE))).rstrip(" .")
-        step = (f"Try this: in Ask, ask again: “{clip(asked, 160)}”."
-                if asked else "Try this: ask the same thing in Ask again.")
-        step += (f" You will see: {bar}." if bar else
-                 " It is fixed when brAIn does what you asked.")
-        return f"{cannot} {step}"
+        step = (f"In Ask, ask again: “{clip(asked, 160)}”."
+                if asked else "Ask the same thing in Ask again.")
+        return step + (f" You will see: {bar}." if bar else
+                       " It works when brAIn does what you asked.")
     where = _household_place(place or ("" if product == "brAIn"
                                        else product))
-    cannot = ("brAIn cannot check this one itself: it is about what you "
-              "see and use, which brAIn has no error to watch for.")
-    opening = f"Try this: open {where} and " if where else "Try this: "
+    opening = f"Open {where} and " if where else ""
     if bar:
         one = len(_SENTENCE_RE.split(bar)) == 1
-        step = (f"{opening}check that {bar[:1].lower() + bar[1:]}." if one
-                else f"{opening}check this: {bar}.")
+        step = (f"check that {bar[:1].lower() + bar[1:]}." if one
+                else f"check this: {bar}.")
     elif what:
-        step = (f"{opening}check whether this still happens: "
-                f"{what[:1].lower() + what[1:]}. It is fixed when it no "
+        step = (f"check whether this still happens: "
+                f"{what[:1].lower() + what[1:]}. It works when it no "
                 "longer does.")
     else:
-        step = (f"{opening}do what you reported again. It is fixed when it "
-                "does what you asked.")
-    return f"{cannot} {step}"
+        step = "do what you reported again. It works when it does what you asked."
+    step = opening + step
+    return step[:1].upper() + step[1:]
 
 
 def _household_place(place: str) -> str:
@@ -329,123 +352,108 @@ def _household_place(place: str) -> str:
     return "Ask" if str(place or "").strip().casefold() == "chat" else place
 
 
-def _reported(entry: dict) -> str:
-    """Where and when the report was made, for a question that has been
-    waiting: "You reported this on brAIn 4.0.9." ("" when unknown)."""
-    release = str(entry.get("version") or "")
-    if not version_tuple(release):
+def _everyday(text: str) -> str:
+    """``text`` when a person reads it as it is — no code, no internal or
+    protocol term, no release number — else ""."""
+    text = " ".join(str(text or "").split()).strip()
+    if not text or _DEVELOPER_RE.search(text) or _INTERNAL_LEFT_RE.search(text):
         return ""
-    product = product_of(entry)
-    return f"You reported this on {product} {release}."
+    return text
 
 
-def question_row(entry: dict) -> dict:
-    """The question, named by the report's own title and where it was.
+# The longest a line's two halves may be: one line each on a card.
+CHANGE_CHARS = 160
+TRY_CHARS = 400
 
-    It used to be named by the report's fingerprint with the release as
-    its subject — "Was this fixed: 70766c7a7025546b (brAIn 3.8.6)" — which
-    is the dedupe key on the screen. The fingerprint stays in the ledger
-    (`record_asked`); what a person reads is the report.
 
-    The text is the report's title, cut on a word (with "…" only when it
-    was cut) so the whole row fits the store's cap; the detail is the
-    report itself, less any sentence written for a developer, and where to
-    look. Nothing explains where an answer goes: the buttons say that.
-    """
-    fixed_in = str(entry.get("fixed_in") or "")
+def line_words(entry: dict) -> dict | None:
+    """``{"change", "try"}`` for one line on *Updates to check*: what the
+    update changed, in everyday words, and one concrete thing to try — or
+    None when the change cannot be said without a tool, protocol or
+    version name, which is a change nobody tries by hand.
+
+    The change is the report's own title in the screen's words, else its
+    first plain sentence. The try step is `_try_step`, held to the same
+    bar; a step that cannot be said plainly falls back to the plain "do
+    what you reported again"."""
+    if not isinstance(entry, dict):
+        return None
     product = product_of(entry)
     title, place = _title_and_place(entry)
-    # The report's words as the screen says them (#830): "the message box
-    # in Ask", never "the chat composer in the ingress iframe".
-    title = _household_terms(title)
     place = _household_place(clip(place, 60).strip())
-    in_place = (f" ({place})" if place and place.casefold()
-                not in title.casefold() else "")
-    tail = f" — after the {product} {fixed_in} update"
-    room = TEXT_CHARS - len(TEXT_PREFIX) - len(in_place) - len(tail)
-    named = clip(title, max(room, 20))
     what = _household_sentences(
         _plain_sentences(entry.get("what") or "")).rstrip(" .")
-    if not what:
-        what = _household_sentences(_plain_sentences(title)).rstrip(" .")
-    look = place or (product if product != "brAIn" or not title
-                     or _DEVELOPER_RE.search(title) else title)
-    # "Where to look: brAIn" on brAIn's own screen names no place (#562).
-    look = "" if look == "brAIn" else look
-    detail = " ".join(p for p in (
-        f"{what[:1].upper() + what[1:]}." if what else "",
-        _reported(entry),
-        (f"{product} {fixed_in} was installed here to fix it."
-         if fixed_in else f"A {product} update was installed here to fix it."),
-        # A place the step names is not said twice, and a title is no place.
-        f"Where to look: {product}." if not place and product != "brAIn"
-        else "",
-        _checking(entry, place, product, what)) if p)
+    change = _everyday(_household_terms(title).rstrip(" ."))
+    if not change and what:
+        change = _everyday(_SENTENCE_RE.split(what)[0].rstrip(" ."))
+    if not change:
+        return None
+    if product != "brAIn":
+        change = f"{product}: {change}"
+    step = _everyday(_try_step(entry, place, product, what))
+    if not step:
+        step = _everyday(_try_step({"stream": entry.get("stream")}, place, product))
+    if not step:
+        return None
+    return {"change": clip(change[:1].upper() + change[1:], CHANGE_CHARS),
+            "try": clip(step, TRY_CHARS)}
+
+
+# The one item every line sits on (#1944). The text is the store's key and
+# is written by code (`SUBJECT_FOLD_EXCLUDED`), so the plain-words pass
+# leaves it alone and a row is found by it.
+ROW_TEXT = "Updates to check"
+ROW_CLAIM = "Updates to check"
+
+
+def is_row(finding: dict) -> bool:
+    """Whether a live question row is the one *Updates to check* item, as
+    opposed to a question filed one release at a time before it."""
+    return str((finding or {}).get("text") or "").startswith(ROW_TEXT)
+
+
+def row_for(lines: list[dict], now: float) -> dict:
+    """The one *Updates to check* row, for `findings_store.add_case`.
+
+    Its text carries the first change and the day it was filed, so a later
+    item is a new row rather than one the settled ledger suppresses (the
+    store drops a text somebody already answered). The lines themselves
+    are not on the row: they are the ledger's (`lines`), so a release that
+    lands while the item is up adds its lines to the same item."""
+    first = str((lines[0] if lines else {}).get("change") or "")
+    day = time.strftime("%d %b", time.localtime(now)).lstrip("0")
     return {
-        # Stable per fix: the report's words and the release it was fixed
-        # in, so the store's dedupe and the settled ledger let the same
-        # report be asked about again only under a NEW fix. The release
-        # rides at the end, never as the subject.
-        "text": f"{TEXT_PREFIX}{named}{in_place}{tail}",
-        "claim": f"Is this fixed now: “{clip(title, 160)}”{in_place}?",
-        "detail": detail,
+        "text": clip(f"{ROW_TEXT}: {first} ({day})", TEXT_CHARS),
+        "claim": ROW_CLAIM,
+        "detail": ("Recent updates changed these things you asked about. "
+                   "Try each one and say whether it works now."),
         "kind": "question", "severity": "info", "stakes": "low",
         "fixable": False, "source": SOURCE, "source_title": SOURCE_TITLE,
         "entity_id": "", "evidence": [],
     }
 
 
-def group_row(entries: list[dict]) -> dict:
-    """One question for the fixes one release made to one area.
-
-    A single report is the question it always was (`question_row`). Several
-    are one row naming the release and the place once, its detail listing
-    what changed — each change once, however many reports asked for it.
-    """
-    entries = [e for e in entries if isinstance(e, dict)]
-    if len(entries) == 1:
-        return question_row(entries[0])
-    first = entries[0]
-    fixed_in = str(first.get("fixed_in") or "")
-    product = product_of(first)
-    titles: list[str] = []
-    place = ""
-    for entry in entries:
-        title, where = _title_and_place(entry)
-        title = _household_terms(title)
-        place = place or where
-        plain = _plain_sentences(title).rstrip(" .") or title
-        if plain and plain.casefold() not in {t.casefold() for t in titles}:
-            titles.append(plain)
-    if len(titles) == 1:
-        return question_row(first)
-    place = _household_place(clip(place, 60).strip())
-    in_place = f" ({place})" if place else ""
-    tail = f" — after the {product} {fixed_in} update"
-    more = f" and {len(titles) - 1} more"
-    room = TEXT_CHARS - len(TEXT_PREFIX) - len(more) - len(in_place) - len(tail)
-    listed = "; ".join(clip(t, 120) for t in titles)
-    quoted = [f"“{clip(t, 70)}”" for t in titles[:2]]
-    named = (" and ".join(quoted) if len(titles) == 2 else
-             f"{quoted[0]}, {quoted[1]} and {len(titles) - 2} more")
-    look = place or ("" if product == "brAIn" else product)
-    detail = " ".join(p for p in (
-        f"{product} {fixed_in} was installed here to fix these: "
-        f"{listed}.",
-        f"Where to look: {_household_place(look)}." if look else "",
-        _checking({"stream": first.get("stream")}, place, product)) if p)
-    return {
-        # Stable per question: the first change, how many others, the place
-        # and the release — so a later question about the same release and
-        # place is a different row, not one the settled ledger suppresses.
-        "text": f"{TEXT_PREFIX}{clip(titles[0], max(room, 20))}{more}"
-                f"{in_place}{tail}",
-        "claim": f"Are these fixed now{in_place}: {named}?",
-        "detail": detail,
-        "kind": "question", "severity": "info", "stakes": "low",
-        "fixable": False, "source": SOURCE, "source_title": SOURCE_TITLE,
-        "entity_id": "", "evidence": [],
-    }
+def lines(state: dict, ts: int, items: dict | None = None) -> list[dict]:
+    """The lines on the item filed as ``ts``, oldest first, each
+    ``{"id", "change", "try", "answer", "by", "note"}``. A withdrawn line
+    (`record_moot`) is left out. The words are the ones recorded when the
+    line was asked; a line filed before they were is worded from its
+    report now, and skipped when it cannot be."""
+    out = []
+    for fp, rec in sorted(((fp, rec) for fp, rec in (state or {}).items()
+                           if isinstance(rec, dict) and rec.get("ts") == ts),
+                          key=lambda kv: float(kv[1].get("at") or 0)):
+        if rec.get("answer") == "moot":
+            continue
+        words = ({"change": rec["change"], "try": rec.get("try") or ""}
+                 if rec.get("change") else line_words((items or {}).get(fp)))
+        if not words:
+            continue
+        out.append({"id": fp, "change": words["change"], "try": words["try"],
+                    "answer": str(rec.get("answer") or ""),
+                    "by": str(rec.get("by") or ""),
+                    "note": str(rec.get("note") or "")})
+    return out
 
 
 def fps_for_finding(state: dict, finding: dict) -> list[str]:
@@ -462,11 +470,22 @@ def fps_for_finding(state: dict, finding: dict) -> list[str]:
 
 
 def record_asked(state: dict, fp: str, ts: int, fixed_in: str, now: float,
-                 *, text: str = "") -> dict:
+                 *, text: str = "", words: dict | None = None) -> dict:
     state[fp] = {"ts": int(ts), "at": int(now), "fixed_in": str(fixed_in),
                  "answer": ""}
     if text:
         state[fp]["text"] = str(text)[:400]
+    if words:
+        state[fp]["change"] = str(words.get("change") or "")[:CHANGE_CHARS + 2]
+        state[fp]["try"] = str(words.get("try") or "")[:TRY_CHARS + 2]
+    return state
+
+
+def move_line(state: dict, fp: str, ts: int) -> dict:
+    """A line asked on an older question row, moved onto the one item."""
+    rec = state.get(fp)
+    if isinstance(rec, dict):
+        state[fp] = {**rec, "ts": int(ts)}
     return state
 
 
@@ -489,10 +508,15 @@ def fp_for_finding(state: dict, finding: dict) -> str:
     return ""
 
 
-def record_answer(state: dict, fp: str, accepted: bool, now: float) -> dict:
+def record_answer(state: dict, fp: str, accepted: bool, now: float, *,
+                  by: str = "owner", note: str = "") -> dict:
+    """One line answered: by the owner's press, or by brAIn's own check
+    when the owner asked brAIn to check (#1948), with what it found."""
     rec = dict(state.get(fp) or {})
     rec["answer"] = "held" if accepted else "not_fixed"
     rec["answered_at"] = int(now)
+    rec["by"] = "brain" if by == "brain" else "owner"
+    rec["note"] = clip(" ".join(str(note or "").split()), 300)
     state[fp] = rec
     return state
 
@@ -514,6 +538,7 @@ def forget_answer(state: dict, fp: str) -> dict:
     rec = dict(state.get(fp) or {})
     if rec:
         rec["answer"] = ""
-        rec.pop("answered_at", None)
+        for key in ("answered_at", "by", "note"):
+            rec.pop(key, None)
         state[fp] = rec
     return state
