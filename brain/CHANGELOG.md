@@ -2,6 +2,21 @@
 
 All notable changes to **brAIn**, newest first. This project adheres to [Semantic Versioning](https://semver.org).
 
+## 5.5.127
+
+### Added
+
+- `screenshot_panel` and the development loop's screens can now photograph BRUH Browser's page (Errands, Setup, How this works) at phone and laptop width, without its live screen and with every change held back. A BRUH Browser older than 0.4.4 is reported as "BRUH Browser 0.4.4 or later lets brAIn photograph its page", never as a picture of an error page (#1955).
+
+### Changed
+
+- BRUH Browser's status entity names the last errand in your own words and says what it found and the total, falling back to the old wording for an older BRUH Browser. A cart BRUH Browser found but cannot buy is reported as findings only, never "ready to buy" (#1953).
+
+### Fixed
+
+- An errand that was stopped, timed out or dropped by a restart now shows that outcome and the errand's title on BRUH Browser's status entity (a new `stopped` state, no longer "idle") until the next errand starts (#1956).
+- To Do no longer keeps tasks about a night that has passed alongside other chores, shows one task per device even when a report names the device only in its list, and no longer puts an entity's own name in front of a task that already names its device (#1988).
+
 ## 5.5.126
 
 ### Changed
