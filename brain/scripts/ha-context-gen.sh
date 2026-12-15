@@ -686,7 +686,6 @@ a sentence rather than inventing a number.
 - \`door_habits\` - how often a door or window is usually open at a given hour
 - \`habits\` - what somebody does by hand with an entity, and when
 - \`recall\` - the facts brAIn has filed about the home, with who taught them and when
-- \`search_conversations\` - what was said in earlier chats and terminal sessions with the household (chat and terminal only)
 - \`explain_change\` / \`get_activity\` - who or what changed something, and what happened lately
 - \`get_findings\` - what brAIn has already raised and is waiting on somebody for
 - \`get_health\` - whether brAIn itself is working, and what is wrong if not

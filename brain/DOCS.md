@@ -1447,32 +1447,6 @@ about entities it cannot see are left out of what `brain_recall` returns,
 and an exposure that cannot be checked is refused rather than answered. It
 is served by the voice worker pool, so it needs `assist_fast_mode` left on.
 
-A fourth, `brain_conversations`, reads what was said with brAIn in its chat
-and terminal (a short digest of each matching conversation, with snippets).
-It reads only conversations a person had, never brAIn's own background runs,
-and it answers only when the person signed in is a Home Assistant
-administrator.
-
-#### brAIn's memory in Claude desktop and claude.ai
-
-Claude desktop and claude.ai can ask brAIn what it knows through Home
-Assistant's own **Model Context Protocol Server** integration, behind Home
-Assistant's own sign-in. Nothing new is opened on the add-on.
-
-1. In Home Assistant, Settings → Devices & services → **Add integration** →
-   **Model Context Protocol Server**. When it asks which API to serve, pick
-   **brAIn measurements** (with **Assist** as well, if you also want device
-   control there).
-2. In Claude, add a custom connector with the address that integration shows
-   (`https://<your Home Assistant>/api/mcp`) and sign in to Home Assistant
-   when asked.
-3. Ask, for example, "what does brAIn know about the garage heater?"
-   (`brain_recall`) or "what did I talk about with brAIn this week?"
-   (`brain_conversations`, administrators only).
-
-This reads only. A desktop conversation is not filed into brAIn's memory:
-tell brAIn in its own chat or terminal anything you want it to keep.
-
 #### The events, in one place
 
 Every event brAIn fires carries the thing it is about, so an automation can
