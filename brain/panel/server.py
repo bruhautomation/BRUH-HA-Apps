@@ -24349,6 +24349,15 @@ async def h_devloop_screenshot(request: web.Request) -> web.Response:
         shots = result.get("shots") or []
         missing = [e for e in result.get("errors") or []
                    if isinstance(e, dict) and e.get("missing")]
+        refused = [e for e in result.get("errors") or []
+                   if isinstance(e, dict) and e.get("refused")]
+        if not shots and refused:
+            # An add-on too old to let brAIn read its page: unreached, said
+            # plainly, as `locate` says it when the version is known.
+            return web.json_response({
+                "error": f"{target['product']} cannot be photographed: "
+                         + _error_text(refused[0]).split(": ", 1)[-1],
+                "screens": listing}, status=404)
         if not shots and missing:
             # Not a fault: the page simply has no such card. Said, so the
             # chat can ask for the right one.

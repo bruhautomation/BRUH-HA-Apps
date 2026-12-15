@@ -152,6 +152,11 @@ class MissingElement(RuntimeError):
     """The page has nothing with the id asked for — an answer, not a fault."""
 
 
+class PanelRefused(RuntimeError):
+    """An add-on's page refused the token it is read with (one too old to
+    allow it): a reason the add-on is not reached, never a picture."""
+
+
 def parse_focus(screen: str, element: str = "", press: str = "") -> tuple[str, dict | None, str]:
     """``(screen, focus, why)`` from what the chat asked for: a screen name
     that may end in ``#<id>``, an ``element`` id beside it, and a press
@@ -750,6 +755,9 @@ class CDP:
         # Per tab, (origin, Authorization) for a panel read with its token
         # (BRUH Browser's): added only to requests to that origin.
         self.auth: dict[str, tuple[str, str]] = {}
+        # Per such tab, the status its page's own document was answered
+        # with: a panel that refuses the token is said, not photographed.
+        self.doc_status: dict[str, int] = {}
         self._tasks: set[asyncio.Task] = set()
         self.reader = asyncio.create_task(self._read())
 
@@ -780,6 +788,10 @@ class CDP:
                 self.inflight.discard(params.get("requestId", ""))
                 self.last_net = time.monotonic()
             elif method == "Network.responseReceived":
+                sid = data.get("sessionId") or ""
+                if (sid in self.auth and sid not in self.doc_status
+                        and params.get("type") == "Document"):
+                    self.doc_status[sid] = int((params.get("response") or {}).get("status") or 0)
                 # A stream never finishes; once it answers it is not "loading".
                 if "event-stream" in str((params.get("response") or {}).get("mimeType")):
                     self.inflight.discard(params.get("requestId", ""))
@@ -1238,7 +1250,8 @@ async def capture(out_dir: Path, *, confidential: list[str], aliases,
                             left.append(str(tgt.get("key") or product))
                             unfinished.append(product)
                             continue
-                        auth = (_origin_of(tgt.get("url") or ""), header)
+                        auth = (_origin_of(tgt.get("url") or ""), header,
+                                str(tgt.get("refused") or ""))
                     sockets = bool(tgt.get("sockets"))
                     todo = [(v, scr) for v in all_views for scr in tgt.get("screens") or []]
                     started = time.monotonic()
@@ -1275,6 +1288,12 @@ async def capture(out_dir: Path, *, confidential: list[str], aliases,
                             errors.append({"product": product,
                                            "missing": True, "text": said(exc)[:200]})
                             continue
+                        except PanelRefused as exc:
+                            # Every screen of it would say the same: said
+                            # once, and the rest are not tried.
+                            errors.append({"product": product, "refused": True,
+                                           "text": f"{product}: {said(exc)}"[:200]})
+                            break
                         except asyncio.TimeoutError:
                             # Cut short by the pass's own end, the screen is
                             # not done: its target is left for the next pass.
@@ -1323,7 +1342,7 @@ async def _one(cdp: CDP, url: str, slug: str, label: str, script: str,
                guard: list | None = None, focus: dict | None = None,
                init: str = "", sockets: bool = False, inset: int = 0,
                after: str = "", layout: bool = False,
-               auth: tuple[str, str] | None = None) -> dict:
+               auth: tuple | None = None) -> dict:
     """One screen in its own tab, so nothing a previous screen left open
     (a dialog, a scroll position) is in this picture. With ``guard`` (the
     reads it lets through) every other write is failed in the browser and
@@ -1344,7 +1363,7 @@ async def _one(cdp: CDP, url: str, slug: str, label: str, script: str,
         if guard is not None:
             cdp.guards[session] = guard
             if auth and auth[0]:
-                cdp.auth[session] = auth
+                cdp.auth[session] = (auth[0], auth[1])
             if sockets:
                 await cdp.call("Page.addScriptToEvaluateOnNewDocument",
                                {"source": _HA_SOCKET_GUARD_JS}, session)
@@ -1382,6 +1401,11 @@ async def _one(cdp: CDP, url: str, slug: str, label: str, script: str,
         cdp.last_net = time.monotonic()
         await cdp.call("Page.navigate", {"url": url}, session, timeout=NAV_TIMEOUT_S)
         await cdp.settle()
+        if session in cdp.auth and cdp.doc_status.get(session, 0) >= 400:
+            # An add-on too old to let its token read the page: its error
+            # page is no picture of the screen.
+            raise PanelRefused(str((auth or ("", "", ""))[2] or
+                                   f"its page answered {cdp.doc_status[session]}"))
         if script:
             res = await cdp.call("Runtime.evaluate", {
                 "expression": f"Promise.resolve({script})", "awaitPromise": True},
@@ -1461,6 +1485,7 @@ async def _one(cdp: CDP, url: str, slug: str, label: str, script: str,
     finally:
         cdp.guards.pop(session, None)
         cdp.auth.pop(session, None)
+        cdp.doc_status.pop(session, None)
         cdp.held.pop(session, None)
         cdp.answers_left.pop(session, None)
         try:

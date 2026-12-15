@@ -141,6 +141,10 @@ PANELS: dict[str, dict] = {
     # nothing here, because its socket is held back like every other.
     "bruh-browser": {
         "token_file": BROWSER_TOKEN_FILE,
+        # Its token reads the page from this release on; an older one
+        # answers 403, which is a reason, never a picture of an error.
+        "min_version": "0.4.4",
+        "refused": "BRUH Browser 0.4.4 or later lets brAIn photograph its page",
         "screens": [
             ("errands", "Errands", ("path", "/")),
             ("setup", "Setup", ("click", "#setupToggle")),
@@ -311,6 +315,9 @@ def locate(get) -> dict:
         if not url:
             out["unreached"][name] = "the Supervisor did not say where its panel is"
             continue
+        if panel.get("min_version") and older(info.get("version"), panel["min_version"]):
+            out["unreached"][name] = str(panel.get("refused") or "it is too old")
+            continue
         if panel.get("token_file") and not auth_header(panel["token_file"]):
             out["unreached"][name] = "it has not written its token for brAIn yet"
             continue
@@ -333,7 +340,19 @@ def target(key: str, product: str, url: str) -> dict:
                             "url": url, "script": screen_script(how)})
     return {"key": key, "product": product, "url": url, "guard": True,
             "reads": list(panel.get("reads") or []), "screens": screens,
-            **({"token_file": panel["token_file"]} if panel.get("token_file") else {})}
+            **({"token_file": panel["token_file"],
+                "refused": str(panel.get("refused") or "")}
+               if panel.get("token_file") else {})}
+
+
+def older(version, than: str) -> bool:
+    """Whether an add-on's version is under ``than``; a version that cannot
+    be read is not called older (the page's own answer then decides)."""
+    def parts(v):
+        nums = re.findall(r"\d+", str(v or ""))[:3]
+        return tuple(int(n) for n in nums) if nums else None
+    have, want = parts(version), parts(than)
+    return bool(have and want and have < want)
 
 
 def auth_header(path: str) -> str:
