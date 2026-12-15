@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.2.16
+
+### Fixed
+
+- After a restart with an appliance still unreachable, Problem stays on and the offline-since time is kept instead of starting again, and the last error reported before it went offline is still shown on Error and Problem (#1984).
+- Error and Cooking read unknown for an appliance that has not reported anything yet, instead of "none" and off (#1986).
+
 ## 0.2.15
 
 ### Fixed
