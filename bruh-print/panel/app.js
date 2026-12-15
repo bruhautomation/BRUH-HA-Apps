@@ -259,8 +259,8 @@ function renderBar() {
     chip.setAttribute('data-tip', stock
       ? `${roll.side} roll: ${stock.name} ${stock.label}. `
         + (S.settings.track_remaining === false
-          ? 'Not counting what is left. '
-          : (roll.remaining > 0 ? `About ${roll.remaining} left`
+          ? 'Not counting labels. '
+          : (roll.remaining > 0 ? `About ${roll.remaining} remaining`
             + (roll.low ? ', running low. ' : '. ') : 'Not counted yet. '))
         + 'Press to change.'
       : `BRUH Print does not know what is in the ${roll.side} roll. Press to say.`);
@@ -286,8 +286,15 @@ function bayWords(roll, twin) {
   /* A counted roll says how many are left wherever the rolls are on
    * screen (#1551); it turns warm when it runs low. */
   if (roll.loaded && S.settings.track_remaining !== false && roll.remaining > 0)
-    parts.push(el('span', roll.low ? 'rlow' : 'rcount', `${roll.remaining} left`));
+    parts.push(el('span', roll.low ? 'rlow' : 'rcount', labelCount(roll.remaining)));
   return parts;
+}
+
+/* A roll's count in a status chip: "350 labels". It said "350 left", and
+ * beside "Left" or "Right" that read as a side (#1971); "remaining" is the
+ * longer word the Printer tab can afford and the wide bar cannot. */
+function labelCount(count) {
+  return `${count} label${count === 1 ? '' : 's'}`;
 }
 
 /* The phone's status chip: one control, because all three were one control
@@ -323,7 +330,7 @@ function renderOneChip() {
         line.append(el('span', 'rname', stock ? stock.name : 'Nothing loaded'));
       }
       if (counted(mine))
-        line.append(el('span', mine.low ? 'rlow' : 'rcount', `${mine.remaining} left`));
+        line.append(el('span', mine.low ? 'rlow' : 'rcount', labelCount(mine.remaining)));
       const other = rolls.find((roll) => roll !== mine);
       if (other && counted(other) && other.low)
         line.append(el('span', 'rlow', `${other.side === 'left' ? 'Left' : 'Right'} roll low`));
@@ -346,7 +353,7 @@ function renderOneChip() {
     + (twin && S.printer ? `. Text prints on the ${active} roll`
       + S.rolls.filter((roll) => roll.loaded && roll.remaining > 0
           && S.settings.track_remaining !== false)
-        .map((roll) => `, the ${roll.side} has about ${roll.remaining} left`).join('')
+        .map((roll) => `, the ${roll.side} roll has about ${roll.remaining} remaining`).join('')
       : '')
     + '. Press for the Printer tab.');
 }
@@ -1906,7 +1913,7 @@ function countBlock(roll, stock) {
       await post(`/api/roll/${roll.side}`,
                  { stock: stock.id, remaining: Math.round(count) });
       await loadState(); renderPrinter(); renderBar();
-      toast(`The ${roll.side} roll: about ${Math.round(count)} left.`, 'good');
+      toast(`The ${roll.side} roll: about ${Math.round(count)} remaining.`, 'good');
     } catch (error) { fail(error); }
   };
   if (!counting) {
@@ -1915,7 +1922,10 @@ function countBlock(roll, stock) {
      * "tell me how many are on it" was a 28px target that did not read as
      * one. The line beside it says why there is no number. */
     const row = el('div', 'btnline');
-    const set = el('button', 'btn', 'Set labels left');
+    /* "Count", not "Set labels left" (#1971): under a "Right roll" heading
+     * "left" read as the side, so no count in this panel or the card says
+     * "left" for what remains. */
+    const set = el('button', 'btn', 'Count this roll');
     set.setAttribute('data-tip',
       'BRUH Print counts down from the number you give, so you can see when '
       + 'a roll is running low. The printer itself cannot tell.');
@@ -1936,7 +1946,7 @@ function countBlock(roll, stock) {
   const fillEl = el('i');
   fillEl.style.width = clamp(roll.remaining / full * 100, 0, 100) + '%';
   bar.append(fillEl);
-  gauge.append(bar, el('span', 'est', `About ${roll.remaining} left`
+  gauge.append(bar, el('span', 'est', `About ${roll.remaining} remaining`
     + (roll.low ? ' \u2014 running low' : '') + ' \u2014 press to correct'));
   gauge.setAttribute('data-tip',
     'An estimate, counted down from what you set when you loaded the '
@@ -2272,7 +2282,7 @@ function renderPrinter() {
       'On by default. Printing a 2.25" raster onto a 0.56" roll runs across '
       + 'the liner, once per copy.'],
     ['quick_uppercase', 'Quick labels are UPPERCASE', ''],
-    ['track_remaining', 'Keep an estimate of how many labels are left',
+    ['track_remaining', 'Keep an estimate of how many labels remain on each roll',
       'Counted down from whatever you set when you loaded the roll. Nothing '
       + 'on a LabelWriter reports the real level, so it is only as good as '
       + 'the last time you told it. Turn this off to just print.'],

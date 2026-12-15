@@ -1338,4 +1338,14 @@ details[open] > summary .chev { transform: rotate(90deg); }
 @media (max-width: 639.98px) {
   .world-actions { min-width: 0; }
 }
-}
+/* A snapshot taken while somebody played, and the ones just before and
+   after it, stand out in the Backups list (#1981). */
+.snap-tag-play { color: var(--accent-ink); }
+.snap-tag-around { color: var(--accent-ink); border-style: dashed; }
+.snap.snap-play { box-shadow: inset 4px 0 0 var(--accent-ink); }
+.snap.snap-around { box-shadow: inset 4px 0 0 color-mix(in srgb, var(--accent-ink) 45%, transparent); }
+/* Whether the whitelist is enforced, at the top of Players (#1983). */
+.whitelist-bar { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: var(--sp-2) var(--sp-3); padding: var(--sp-2) var(--card-pad); margin-bottom: var(--sp-3); background: var(--bg-card); border: 1px solid var(--border); border-radius: var(--card-radius); box-shadow: inset 4px 0 0 var(--warn-ink); }
+.whitelist-bar.is-on { box-shadow: inset 4px 0 0 var(--accent-ink); }
+.whitelist-bar p { margin: 0; flex: 1 1 16rem; }
+.whitelist-bar .btn { flex: none; }

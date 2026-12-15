@@ -5,5 +5,11 @@
     "supported_formats": {"min_inclusive": 48, "max_inclusive": 1000},
     "min_format": 48,
     "max_format": 1000
+  },
+  "bruh": {
+    "by": "BRUH Minecraft",
+    "title": "Companion's spyglass",
+    "runs": "lets the companion see what a player points at with a spyglass",
+    "stops": "The companion can no longer see what a player points at with a spyglass."
   }
 }
