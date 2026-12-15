@@ -1,10 +1,11 @@
 #!/usr/bin/env python3
-"""The Backups tab's list of git snapshots: weeks of history on one screen.
+"""The Backups tab's list of git snapshots, and which ones pruning keeps.
 
 The watcher takes a snapshot every hour whether anybody played or not, so
-the newest hundred were a few days of "nobody online". This only chooses
-what is LISTED; every snapshot stays in the repository as it was (no
-history is deleted or rewritten here).
+the newest hundred were a few days of "nobody online". `listing` only
+chooses what is LISTED. `prune_plan` is the one rule for what
+`scripts/prune_snapshots.py` may take out of history, and it never takes a
+snapshot the list holds up as worth keeping.
 
 * Every snapshot taken while somebody was on is listed, and so is the one
   just before and just after each stretch of play (how the world was before
@@ -17,11 +18,23 @@ history is deleted or rewritten here).
 """
 from __future__ import annotations
 
+import re
 from typing import Any
 
 # How many commits the Backups tab reads from git: hourly, about seven weeks.
 READ_LIMIT = 1200
 QUIET_KINDS = ("", "scheduled")
+
+
+def record(body: str) -> tuple[str, int | None]:
+    """The kind and the player count a snapshot's commit body carries.
+
+    "Kind: scheduled | manual | before a restore | before a world change"
+    (older snapshots have none: ""), and "Players online at backup: N"
+    (None when it was not recorded, or the server did not answer)."""
+    kind = re.search(r"^Kind: (.{1,40})$", body, re.M)
+    on = re.search(r"^Players online at backup: (\d{1,4})$", body, re.M)
+    return (kind.group(1) if kind else "", int(on.group(1)) if on else None)
 
 
 def _played(c: dict) -> bool:
@@ -76,4 +89,41 @@ def listing(commits: list[dict[str, Any]], tz_offset_min: int = 0,
             "git_oldest": int(commits[-1]["ts"]) if commits else None}
 
 
-__all__ = ["listing", "READ_LIMIT"]
+def prune_plan(commits: list[dict[str, Any]], keep: int) -> list[str | None]:
+    """Why each snapshot is kept, or None for one pruning may drop.
+
+    `commits` newest first. Kept: the newest `keep`; every one taken while
+    somebody was on and the one just before and just after each stretch of
+    play; every one somebody asked for or taken before a restore or a world
+    change; and every one whose players were not recorded (nobody can say
+    it was quiet). Only a scheduled (or kind-less) snapshot that recorded
+    nobody online, older than the newest `keep` and not beside play, goes.
+    """
+    keep = max(1, int(keep))
+    n = len(commits)
+    beside: dict[int, str] = {}
+    for i, c in enumerate(commits):
+        if _played(c):
+            if i > 0:
+                beside.setdefault(i - 1, "after play")
+            if i + 1 < n:
+                beside.setdefault(i + 1, "before play")
+    why: list[str | None] = []
+    for i, c in enumerate(commits):
+        kind = str(c.get("kind") or "")
+        if i < keep:
+            why.append("newest")
+        elif c.get("players") is None:
+            why.append("players not recorded")
+        elif _played(c):
+            why.append("played")
+        elif kind not in QUIET_KINDS:
+            why.append(kind)
+        elif i in beside:
+            why.append(beside[i])
+        else:
+            why.append(None)
+    return why
+
+
+__all__ = ["listing", "prune_plan", "record", "READ_LIMIT"]

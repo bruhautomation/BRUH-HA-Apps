@@ -186,7 +186,9 @@ options:
   # backup_interval_minutes: how often the watcher snapshots the world.
   # Default 60. Lower = more frequent safety net, more disk churn. Range 5–1440.
   backup_interval_minutes: 60
-  # backup_keep_count: how many snapshots to retain before pruning the oldest.
+  # backup_keep_count: how many of the newest snapshots are always kept; older
+  # quiet scheduled ones are pruned (play, manual and before-a-restore/world
+  # change snapshots never are).
   # Default 48 (≈ 2 days at hourly backups). Range 1–500.
   backup_keep_count: 48
   # backup_use_git: store backups as incremental git commits (space-efficient,

@@ -298,7 +298,7 @@ RCON is always enabled on port `25575` and bound to `127.0.0.1`. The password ne
 
 Two modes:
 
-- **git** — worlds are rsynced into a git repo at `/config/minecraft-backups/git/` and committed with a timestamped message. The `backup_keep_count` oldest commits are pruned on each run.
+- **git** — worlds are rsynced into a git repo at `/config/minecraft-backups/git/` and committed with a timestamped message. The newest `backup_keep_count` snapshots are always kept; older ones are pruned only when nobody was online and nobody asked for them, so every snapshot taken during or just around play, by hand, or before a restore or a world change stays. Pruning works on whatever branch the repository uses, moves the branch only after checking the newest snapshot is unchanged, and leaves the history as it was before at `refs/bruh-minecraft/before-prune` until the next backup. `scripts/prune_snapshots.py --repo /config/minecraft-backups/git --keep 48 --dry-run` lists what would be kept and dropped without changing anything.
 - **tar.gz archives** — timestamped gzip tarballs are written to `/config/minecraft-backups/archives/` and the oldest-past-`backup_keep_count` are removed.
 
 You can trigger a one-shot backup at any time:

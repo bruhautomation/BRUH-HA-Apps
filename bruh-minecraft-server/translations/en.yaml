@@ -70,8 +70,11 @@ configuration:
   backup_keep_count:
     name: Backups to keep
     description: >-
-      How many snapshots to retain before the oldest are pruned. 48 is
-      about two days at hourly backups.
+      How many of the newest snapshots are always kept. Older ones are
+      pruned only when nobody was online and nobody asked for them;
+      snapshots taken during or around play, by hand, or before a restore
+      or a world change are always kept. 48 is about two days at hourly
+      backups.
   backup_use_git:
     name: Incremental backups
     description: >-
