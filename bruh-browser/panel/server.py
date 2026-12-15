@@ -23,11 +23,7 @@ handled the login, so a person presses it), never "I've done it" on an
 answer, never Buy this or Don't buy (a person with the cart in front of them
 presses those), and never says which Chrome is this add-on's own. The screen
 and its websocket are ingress-only: the live browser is signed in to the
-household's shops. The token may also READ the page (a GET or HEAD of
-anything but the screen and the saved sign-ins, `PAGE_READ_REFUSED`): that is
-how brAIn photographs this page for its screenshot_panel tool and the
-development loop's screens, with every write and socket held back in its
-own browser.
+household's shops.
 """
 from __future__ import annotations
 
@@ -73,9 +69,6 @@ TOKEN_ROUTES = ("/api/tasks", "/api/browsers", "/api/profiles")
 # What only a person on the panel's page may press, token or no token.
 PANEL_ONLY = ("/continue", "/buy", "/decline", "/human-yes", "/api/browsers/own",
               "/api/profiles/remove", "/api/profiles/clear")
-# What a token holder's read of the page never reaches: the live screen (the
-# household's signed-in shops) and the saved sign-ins.
-PAGE_READ_REFUSED = ("/websockify", "/api/sign-ins")
 
 # Debian bookworm's aiohttp (3.8) has no web.AppKey; a newer one warns
 # about a plain string key. BRUH Bambu Studio's answer, copied.
@@ -155,15 +148,12 @@ async def guard(request, handler):
     if (path.startswith(TOKEN_ROUTES) and not path.endswith(PANEL_ONLY)
             and token_ok(header)):
         return await handler(request)
-    if (request.method in ("GET", "HEAD") and not path.startswith(PAGE_READ_REFUSED)
-            and token_ok(header)):
-        return await handler(request)
     if header and not token_ok(header):
         return _err("That is not BRUH Browser's token.", 401)
     if header and path.endswith(PANEL_ONLY):
         return _err("A person presses that on BRUH Browser's page in the sidebar.", 403)
     if header:
-        return _err("The token reaches the errand routes and reads of this page only; the rest is the sidebar's.", 403)
+        return _err("The token reaches the errand routes only; the rest is the sidebar's.", 403)
     return _err("BRUH Browser answers Home Assistant's sidebar and brAIn only.", 403)
 
 
