@@ -571,6 +571,15 @@ def _problem_row(case: dict, lead: dict, prefill: str = "",
     return out[:MAX_VISIBLE]
 
 
+def replied(case: dict) -> bool:
+    """Whether somebody replied under this card and brAIn answered: the
+    thread's last turn is brAIn's, after one of theirs (#1990). Read off
+    who said each turn, never off the words."""
+    turns = [t for t in case.get("thread") or [] if isinstance(t, dict)]
+    return (len(turns) >= 2 and turns[-1].get("who") == "brain"
+            and any(t.get("who") == "you" for t in turns[:-1]))
+
+
 def answers(case: dict) -> list[dict]:
     """The visible presses for this case, in order, primary first.
 
@@ -709,6 +718,33 @@ def answers(case: dict) -> list[dict]:
         # "later"; Ignore is the way to say the step is wrong.
         return [_done(key, primary=True, note=True), _todo(cid),
                 _snooze(cid), _wrong(cid)]
+
+    if sit == "question" and isinstance(case.get("checks"), list) and case["checks"]:
+        # *Updates to check* (#1944): every line carries its own Yes and
+        # No, so the card's row is what is left — put it off, or say none
+        # of it fits — and once every line has an answer, Done closes it.
+        if all(c.get("answer") for c in case["checks"]):
+            return [_answer("ack", "Done", "Close this card. The answers "
+                            "stand; each line's Undo goes with it.",
+                            route=f"/api/case/{cid}/do", primary=True,
+                            done="Closed")]
+        return [_snooze(cid), _not_applicable(cid)]
+
+    if sit == "question" and replied(case):
+        # Somebody replied and brAIn answered without settling it (#1990):
+        # Yes is no longer the one press the card leads with, because the
+        # reply did not confirm it, and the rest of the row moves behind
+        # the ⋯ — Yes · No · Respond, the reply above them.
+        return [
+            _answer("yes", "Yes", "That's right. It becomes a plain fact "
+                    "in memory.", route=f"/api/case/{cid}/do",
+                    request=("confirm" if (case.get("origin") or {}).get(
+                        "store") == "findings" else None),
+                    done="Filed into memory"),
+            _answer("no", "No", "Not right — say why if you can.",
+                    route=f"/api/case/{cid}/wrong", request="wrong",
+                    note=True, done="Noted"),
+        ]
 
     if sit == "question":
         return [
@@ -869,6 +905,19 @@ def who_acts(case: dict, name: str = DEFAULT_NAME,
     Decided from the primary press `answers` already chose, never from the
     case a second time."""
     rows = answers(case) if visible is None else visible
+    if situation(case) == "question" and case.get("checks"):
+        # *Updates to check*: the lines are the answers (#1944, #1948).
+        name = " ".join(str(name or "").split()) or DEFAULT_NAME
+        if all(c.get("answer") for c in case["checks"]):
+            return {"who": "told", "line": "Every change has an answer.",
+                    "press": "Done"}
+        return {"who": "answer", "line": "Try each change and answer it.",
+                "press": ""}
+    if situation(case) == "question" and replied(case):
+        name = " ".join(str(name or "").split()) or DEFAULT_NAME
+        return {"who": "answer",
+                "line": f"{name} replied. Yes or No still settles it.",
+                "press": ""}
     lead = next((a for a in rows if a.get("primary")), rows[0] if rows else None)
     if not lead:
         return None
@@ -1153,6 +1202,10 @@ def more(case: dict, visible: list[dict], overflow: list[dict]) -> list[dict]:
     key = _finding_key(case)
     kind = case.get("kind")
     cid = str(case.get("id") or "")
+    if sit == "question" and replied(case) and not case.get("checks"):
+        # What a replied question's row moved behind the ⋯ (#1990).
+        add(_snooze(cid, question=store == "hypotheses"))
+        add(_not_applicable(cid))
     if store == "findings":
         if sit in ("planning", "fixing", "change"):
             add(_ask(key))
@@ -1258,4 +1311,4 @@ __all__ = ["AUTOMATION_PREFIX", "CHECK_SITUATIONS", "CHIPS", "CHIP_WORDS",
            "ANSWER_WITH", "SITUATIONS", "WHO", "asks_for_hands", "WHO_LINES", "WHO_OF_VERB", "REQUEST_LABELS",
            "answers", "can_stop_watching", "request_view", "who_acts", "who_line", "as_morph_question", "chip", "is_security", "feed_key", "group", "more",
            "morph_question", "plan_is_legacy", "plan_refused", "reason_chips", "request_answers",
-           "situation"]
+           "replied", "situation"]

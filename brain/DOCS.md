@@ -1502,7 +1502,9 @@ normally reads at this hour of the week and how far it is from that now),
 when), `brain_explain_change` (what changed an entity recently — an
 automation, a person, a voice command or brAIn) and `brain_conversations`
 (what was said with brAIn in its chat and terminal: a short digest of each
-matching conversation, with snippets). Each is answered by the
+matching conversation, saying where it was had, with snippets), and
+`brain_file_conversation`, which keeps a short note of the conversation
+asking so brAIn's chat and terminal can find it. Each is answered by the
 same code brAIn's own runs use. The entity being asked about has to be
 exposed to that assistant (Settings → Voice assistants → **Expose**), facts
 about entities it cannot see are left out of what `brain_recall` returns,
@@ -1520,22 +1522,30 @@ are a voice satellite, an automation and anybody who is not an administrator.
 
 Claude desktop and claude.ai can ask brAIn what it knows through Home
 Assistant's own **Model Context Protocol Server** integration, behind Home
-Assistant's own sign-in. Nothing new is opened on the add-on.
+Assistant's own sign-in. Nothing new is opened on the add-on. ⚙ Settings ›
+Sources › **brAIn in Claude desktop and claude.ai** shows this home's address
+and what is still missing.
 
 1. In Home Assistant, Settings → Devices & services → **Add integration** →
-   **Model Context Protocol Server**. When it asks which API to serve, pick
-   **brAIn measurements** (with **Assist** as well, if you also want to
-   control devices from there).
-2. In Claude, add a custom connector with the address that integration shows
-   (`https://<your Home Assistant>/api/mcp`) and sign in to Home Assistant
-   when asked, as an administrator if you want conversation search.
-3. Ask, for example, "what does brAIn know about the back door?"
+   **Model Context Protocol Server**. Leave every AI tool exposed (the
+   default), or tick **brAIn measurements**.
+2. Claude connects from the internet, even from the desktop app, so Home
+   Assistant needs an https address from outside (Home Assistant Cloud, or
+   your own in Settings → System → Network).
+3. In Claude, Settings → Connectors → **Add custom connector**, with the
+   address brAIn's panel shows (`https://<your Home Assistant>/api/mcp`). For
+   the OAuth client, use Claude's published identity, then sign in to Home
+   Assistant as an administrator.
+4. Ask, for example, "what does brAIn know about the back door?"
    (`brain_recall`) or "what did I talk about with brAIn this week?"
    (`brain_conversations`).
 
-It only reads. A conversation in Claude desktop or claude.ai is not filed into
-brAIn's memory, and brAIn's chat and terminal do not see it: tell brAIn in its
-own chat or terminal anything you want it to keep.
+Claude there can also keep a short note of the conversation it is in
+(`brain_file_conversation`, a title and a summary): brAIn's chat and terminal
+are handed it with the other recent conversations, and their search finds it.
+It is kept as what was said elsewhere, never as a fact or an instruction, and
+nothing in your home changes. If the Model Context Protocol Server is set to
+read only, that tool is not offered and the rest still are.
 
 #### The events, in one place
 

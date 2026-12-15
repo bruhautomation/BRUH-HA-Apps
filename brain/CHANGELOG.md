@@ -2,6 +2,50 @@
 
 All notable changes to **brAIn**, newest first. This project adheres to [Semantic Versioning](https://semver.org).
 
+## 5.5.124
+
+### Added
+
+- Claude desktop and claude.ai can now keep a short note of a conversation for brAIn's chat and terminal to find (only through Home Assistant's MCP Server, and only for an administrator). ⚙ › Sources shows your home's connector address with a Copy button and whether the MCP Server is set up, and brAIn's read tools now say they are read-only, so they still appear when the MCP Server is set to read only (#1917).
+
+### Changed
+
+- brAIn's chat and terminal now know whether an earlier conversation happened in the terminal or the chat, and searching past conversations can be limited to either (#1916).
+
+### Fixed
+
+- Chats has a **Show older chats** button, so conversations from weeks ago stay reachable, and brAIn's background runs no longer turn up among your own chats after three weeks (#1919).
+- Every terminal window brAIn starts now says which conversation it holds, including the terminal's first window. Switching to the chat on a conversation the terminal still has asks first, because anything typed or waiting for your OK in the terminal is lost; No takes you to the terminal (#1915).
+
+## 5.5.123
+
+### Added
+
+- Insights › Cards has a **+ New insight** button that opens the New insight dialog. It is the only add button, it shows on Cards only, and it sits fully on screen on a phone and a laptop (#1945, #1987).
+
+### Changed
+
+- Needs you shows every question and every card in every group, with nothing hidden behind "Show more" or "more questions after this one" (#1946).
+- The "Is this fixed now" questions are now one **Updates to check** item. Each change is in everyday words with one thing to try and its own Yes and No. A change a later report replaced, or one that cannot be tried by hand, is not asked about (#1944).
+- Saying "you check" under Updates to check lets brAIn try the changes itself and record what it found on each line, with Undo, without you pressing Yes or No (#1948).
+- After you reply to a question and brAIn answers, the reply shows above the buttons, Yes is no longer the main button, and the card shows at most three buttons plus the ⋯ (#1990).
+
+### Fixed
+
+- Pressing a button on a card that was already dealt with somewhere else removes the card at once and says so in a plain sentence, instead of "no such case" (#1947).
+- A report saved from a chat answer keeps its own title, gets no verdict about the house, and no longer puts a stray chat sentence in the "All quiet" line (#1941).
+
+## 5.5.122
+
+### Added
+
+- ⚙ › Sources now takes Claude skills: a skill's zip or SKILL.md, a pasted SKILL.md, or the skills in a claude.ai export. Each is listed with where it came from, and only its name and what it is for are kept, never its instructions (#1905, #1949).
+
+### Fixed
+
+- Memory › People now brings in the household's earlier people notes once: every line is dated and marked as from the earlier notes, people without a Home Assistant person get a profile of their own, and **Delete the old files** removes those files once everything in them is on a profile. An empty profile now says so and is listed last (#1904, #1949).
+- Under ⚙ › Features › Learning loop, a loop that has learned nothing for two weeks now says it has stalled, or what it is waiting on. Curiosity again asks about a habit it could not explain once there have been six more presses since it asked; before, once its 60-day record was full, it stayed silent for good (#1906, #1949).
+
 ## 5.5.121
 
 ### Added

@@ -22,11 +22,17 @@ of those agents ask it four questions, all read-only:
   automation). ``recall`` can be filtered per assistant; a conversation
   cannot, so it is not handed to one.
 
+And one that keeps, behind the same two gates: ``file_conversation`` — a
+digest (a title and a summary) of the conversation asking, kept where
+brAIn's chat, terminal and ``conversations`` find it (#1917). It changes
+nothing in the house and is not a fact: it is read back only as what was
+said elsewhere.
+
 Home Assistant's own Model Context Protocol Server integration serves this
 API to an outside client (Claude desktop, claude.ai) behind Home
 Assistant's own sign-in, with nothing new opened on the add-on; DOCS.md ›
-*brAIn's memory in Claude desktop and claude.ai* says how. Nothing here
-writes: a conversation held there is not filed into brAIn's memory.
+*brAIn's memory in Claude desktop and claude.ai* says how, and ⚙ › Account
+in brAIn's panel shows this house's address for it.
 
 Each is answered by the MCP server's own function (through the add-on's
 API, `bridge.async_llm_tool`), so a measurement has one implementation
@@ -57,10 +63,13 @@ API_NAME = "brAIn measurements"
 API_PROMPT = (
     "brAIn has measured this home over weeks. Use brain_what_is_normal to "
     "tell an ordinary reading from an odd one, brain_explain_change to say "
-    "why something changed (an automation, a person, brAIn), and "
+    "why something changed (an automation, a person, brAIn), "
     "brain_recall for what the household has told brAIn, and "
     "brain_conversations for what was said with brAIn in its chat and "
-    "terminal. These tools only read; they change nothing.")
+    "terminal. These change nothing. When this conversation settles "
+    "something worth keeping, or the person asks, file a short digest of "
+    "it with brain_file_conversation so brAIn's own chat and terminal can "
+    "find it later.")
 API_PROMPT_NO_CONVERSATIONS = (
     "brAIn has measured this home over weeks. Use brain_what_is_normal to "
     "tell an ordinary reading from an odd one, brain_explain_change to say "
@@ -131,6 +140,12 @@ async def _is_admin(hass, user_id: str | None) -> bool:
 CONVERSATIONS_PLATFORMS = frozenset({"mcp_server"})
 
 
+# The tools that only Home Assistant's MCP Server, for an administrator, is
+# offered and answered: reading the household's conversations, and keeping
+# a digest of the one asking.
+CONVERSATION_TOOLS = frozenset({"conversations", "file_conversation"})
+
+
 def _conversations_reachable(platform) -> bool:
     return isinstance(platform, str) and platform in CONVERSATIONS_PLATFORMS
 
@@ -142,14 +157,14 @@ async def call_tool(hass, name: str, args: dict, assistant: str,
     then the add-on."""
     from . import _get_bridge  # noqa: PLC0415 — local import: avoid cycle
 
-    if name == "conversations":
+    if name in CONVERSATION_TOOLS:
         if not _conversations_reachable(platform):
-            return {"error": ("brAIn's past conversations are only read "
+            return {"error": ("brAIn's conversations are only read or kept "
                               "through Home Assistant's MCP Server, never "
                               "handed to another assistant's provider.")}
         if not await _is_admin(hass, user_id):
-            return {"error": ("brAIn's past conversations are only read for "
-                              "a Home Assistant administrator.")}
+            return {"error": ("brAIn's conversations are only read or kept "
+                              "for a Home Assistant administrator.")}
     if name in ("what_is_normal", "explain_change"):
         entity = str((args or {}).get("entity_id") or "")
         refused = entity_refusal(hass, assistant, entity)
@@ -165,13 +180,36 @@ async def call_tool(hass, name: str, args: dict, assistant: str,
     return result
 
 
+def _annotations(read_only: bool):
+    """What a tool says it does, for the cores that ask (`llm.ToolAnnotations`;
+    None on a core without it). Home Assistant's MCP Server serves only the
+    tools marked read-only when its entry is set read-only, and the default
+    is "not read-only, destructive": unmarked, every brAIn tool vanished
+    from a read-only server and the rest reached Claude as destructive
+    (#1917). The reads say so; `file_conversation` keeps a note and touches
+    nothing else."""
+    annotations = getattr(llm, "ToolAnnotations", None)
+    if annotations is None:
+        return None
+    try:
+        return annotations(read_only=read_only, destructive=False,
+                           idempotent=read_only, open_world=False)
+    except TypeError:
+        return None
+
+
 def _tools():
-    """The four tools, as Home Assistant LLM `Tool` objects."""
+    """The tools, as Home Assistant LLM `Tool` objects."""
+    reads = _annotations(True)
+    keeps = _annotations(False)
+
     class _BrainTool(llm.Tool):
         # The add-on's own name for the measurement. The name other agents
         # see carries a `brain_` prefix, so it cannot collide with Home
         # Assistant's own tools.
         tool_id = ""
+        if reads is not None:
+            annotations = reads
 
         async def async_call(self, hass, tool_input, llm_context):
             assistant = getattr(llm_context, "assistant", None) or "conversation"
@@ -219,9 +257,26 @@ def _tools():
                        "only. Read-only.")
         parameters = vol.Schema({vol.Optional("query"): str,
                                  vol.Optional("days"): int,
-                                 vol.Optional("limit"): int})
+                                 vol.Optional("limit"): int,
+                                 vol.Optional("where"): vol.In(
+                                     ["terminal", "chat", "desktop"])})
 
-    return [WhatIsNormal(), Recall(), ExplainChange(), Conversations()]
+    class FileConversation(_BrainTool):
+        tool_id = "file_conversation"
+        name = "brain_file_conversation"
+        description = ("Keep a short digest of THIS conversation with brAIn, "
+                       "so its chat and terminal (and brain_conversations) "
+                       "can find what was said or decided here. A title of a "
+                       "few words and a summary of a few sentences. Through "
+                       "Home Assistant's MCP Server, for an administrator "
+                       "only. Changes nothing in the home.")
+        parameters = vol.Schema({vol.Required("title"): str,
+                                 vol.Required("summary"): str})
+        if keeps is not None:
+            annotations = keeps
+
+    return [WhatIsNormal(), Recall(), ExplainChange(), Conversations(),
+            FileConversation()]
 
 
 def _make_api(hass):
@@ -234,7 +289,8 @@ def _make_api(hass):
             if _conversations_reachable(getattr(llm_context, "platform", None)):
                 offered, prompt = tools, API_PROMPT
             else:
-                offered = [t for t in tools if t.tool_id != "conversations"]
+                offered = [t for t in tools
+                           if t.tool_id not in CONVERSATION_TOOLS]
                 prompt = API_PROMPT_NO_CONVERSATIONS
             return llm.APIInstance(api=self, api_prompt=prompt,
                                    llm_context=llm_context, tools=offered)
@@ -294,6 +350,7 @@ def async_unregister(data: dict) -> None:
             _LOGGER.debug("could not unregister brAIn's LLM API: %s", exc)
 
 
-__all__ = ["API_ID", "API_NAME", "DATA_KEY", "async_ensure_registered",
+__all__ = ["API_ID", "API_NAME", "CONVERSATION_TOOLS", "DATA_KEY",
+           "async_ensure_registered",
            "async_register", "async_unregister", "call_tool",
            "entity_refusal", "filter_facts"]
