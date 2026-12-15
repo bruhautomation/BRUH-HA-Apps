@@ -60,6 +60,16 @@ load_config() {
     BROWSER_LOG_LEVEL=$(bashio::config 'log_level' 'info')
     BROWSER_DEFAULT_CONTROL=$(bashio::config 'default_control' 'direct')
     BROWSER_NOTIFY_STUCK=$(bashio::config 'notify_when_stuck' 'true')
+    # Home Assistant's own time zone, so a page's clock agrees with where the
+    # house (and the address the sites see) is: a browser in UTC with a
+    # home address elsewhere is the first thing a bot check compares.
+    local zone
+    zone=$(bashio::info.timezone 2>/dev/null || true)
+    if [ -n "${zone}" ] && [ -f "/usr/share/zoneinfo/${zone}" ]; then
+        export TZ="${zone}"
+    else
+        bashio::log.warning "Could not read Home Assistant's time zone; the browser keeps UTC."
+    fi
     export BROWSER_DEFAULT_CONTROL BROWSER_NOTIFY_STUCK
     export BROWSER_MODEL BROWSER_MAX_TURNS BROWSER_TIMEOUT_MINUTES \
            BROWSER_TOLERANCE_PERCENT SCREEN_RESOLUTION BROWSER_LOG_LEVEL
@@ -138,6 +148,12 @@ prepare_filesystem() {
     # A container restart leaves Chrome's single-instance lock behind, and a
     # Chrome that finds it refuses to start ("profile in use").
     rm -f /data/home/.config/google-chrome/Singleton{Lock,Socket,Cookie} 2>/dev/null || true
+    rm -f /data/home/anonymous/*/Singleton{Lock,Socket,Cookie} 2>/dev/null || true
+    # Saved sign-ins (panel/vault.py): this add-on's user alone, out of backups.
+    mkdir -p /data/secrets
+    chown -R browser:browser /data/secrets
+    chmod 0700 /data/secrets
+    find /data/secrets -type f -exec chmod 0600 {} + 2>/dev/null || true
     # openbox reads its config from the user's home.
     mkdir -p /data/home/.config/openbox
     cp -f "${BROWSER_HOME}/openbox-rc.xml" /data/home/.config/openbox/rc.xml

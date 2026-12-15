@@ -743,12 +743,123 @@ function renderPill(data) {
   stop.dataset.task = stoppable ? cur.id : "";
 }
 
+// ------------------------------------------------------- what's new ---
+// CHANGELOG.md as the panel serves it; **bold** and `code` drawn as such,
+// everything else as text.
+function inline(text) {
+  const out = [];
+  for (const [i, part] of String(text).split(/(\*\*[^*]+\*\*|`[^`]+`)/).entries()) {
+    if (!part) continue;
+    if (i % 2 && part.startsWith("**")) out.push(el("strong", { text: part.slice(2, -2) }));
+    else if (i % 2) out.push(el("code", { text: part.slice(1, -1) }));
+    else out.push(part);
+  }
+  return out;
+}
+
+async function openChanges() {
+  const box = $("#changesBody");
+  const dialog = $("#changes");
+  box.replaceChildren(el("p", { class: "muted", text: "Loading…" }));
+  if (!dialog.open) dialog.showModal();
+  try {
+    const data = await api("api/changelog");
+    $("#changesVersion").textContent = data.version && data.version !== "dev" ? `Installed ${data.version}` : "";
+    box.replaceChildren(...(data.releases || []).map((r) => el("section", { class: "release" },
+      el("h3", { text: r.version }),
+      r.groups.flatMap((g) => [g.kind ? el("h4", { text: g.kind }) : null,
+        el("ul", {}, g.items.map((item) => el("li", {}, inline(item))))]))));
+    if (!box.children.length) box.replaceChildren(el("p", { class: "muted", text: "No changes are listed." }));
+  } catch (err) {
+    box.replaceChildren(el("p", { text: err.message }));
+  }
+}
+
+// ---------------------------------------------------------- sign-ins ---
+// Passwords go in through the form and never come back: the list shows the
+// site, label and username, and whether a password is saved.
+async function loadSignIns() {
+  try {
+    renderSignIns((await api("api/sign-ins")).sign_ins || []);
+  } catch (err) {
+    $("#signInsList").replaceChildren(el("li", {}, el("span", { class: "muted", text: err.message })));
+  }
+}
+
+function renderSignIns(rows) {
+  state.signIns = rows;
+  $("#signInsCount").textContent = rows.length ? `${rows.length} saved` : "None yet";
+  $("#signInsList").replaceChildren(...rows.map((r) => {
+    const armed = state.removingSignIn === r.id;
+    return el("li", {},
+      el("div", { class: "what" },
+        el("strong", { text: r.site }),
+        el("span", { class: "sub", text: [r.username, r.label, r.has_password ? "password saved" : "no password"].filter(Boolean).join(" · ") })),
+      el("div", { class: "actions" },
+        armed ? null : el("button", { type: "button", class: "ghost small", onclick: () => editSignIn(r) }, "Change"),
+        el("button", { type: "button", class: "ghost small danger-ink", onclick: () => removeSignIn(r, armed) },
+          armed ? `Remove ${r.site}` : "Remove"),
+        armed ? el("button", { type: "button", class: "ghost small", onclick: () => { state.removingSignIn = null; renderSignIns(state.signIns); } }, "Not now") : null));
+  }));
+}
+
+function editSignIn(row) {
+  const form = $("#signInForm");
+  state.editingSignIn = row ? row.id : null;
+  form.reset();
+  if (row) {
+    form.site.value = row.site;
+    form.username.value = row.username;
+    form.label.value = row.label || "";
+  }
+  $("#signInFormTitle").textContent = row ? `Change the sign-in for ${row.site}` : "Add a sign-in";
+  $("#signInPasswordLabel").textContent = row ? "New password (leave empty to keep the saved one)" : "Password";
+  $("#signInCancel").hidden = !row;
+  if (row) form.site.focus();
+}
+
+async function removeSignIn(row, armed) {
+  if (!armed) { state.removingSignIn = row.id; renderSignIns(state.signIns); return; }
+  state.removingSignIn = null;
+  try {
+    await api("api/sign-ins/remove", { id: row.id });
+    toast(`Removed the sign-in for ${row.site}.`);
+    if (state.editingSignIn === row.id) editSignIn(null);
+  } catch (err) { toast(err.message); }
+  loadSignIns();
+}
+
+$("#signInForm").addEventListener("submit", async (e) => {
+  e.preventDefault();
+  const form = e.target;
+  $("#signInSave").disabled = true;
+  try {
+    const saved = (await api("api/sign-ins", {
+      id: state.editingSignIn || "", site: form.site.value, username: form.username.value,
+      password: form.password.value, label: form.label.value })).sign_in;
+    toast(`Saved the sign-in for ${saved.site}.`);
+    editSignIn(null);
+    loadSignIns();
+  } catch (err) {
+    toast(err.message);
+  } finally {
+    form.password.value = "";
+    $("#signInSave").disabled = false;
+  }
+});
+$("#signInCancel").addEventListener("click", () => editSignIn(null));
+$("#signInsCard").addEventListener("toggle", () => { if ($("#signInsCard").open) loadSignIns(); });
+$("#versionBtn").addEventListener("click", openChanges);
+$("#changesClose").addEventListener("click", () => $("#changes").close());
+$("#changes").addEventListener("click", (e) => { if (e.target === $("#changes")) $("#changes").close(); });
+
 // ----------------------------------------------------------- refresh ---
 async function refresh() {
   clearTimeout(refresh.timer);
   try {
     const data = await api("api/state");
     state.data = data;
+    if (data.version && data.version !== "dev") $("#versionBtn").textContent = `v${data.version}`;
     redraw();
     renderBrowsers(data.browsers);
     renderProfiles(data.profiles || []);
@@ -803,3 +914,4 @@ $("#setupToggle").addEventListener("click", () => {
   if (state.setupOpen) $("#setup").scrollIntoView({ behavior: "smooth", block: "start" });
 });
 refresh();
+loadSignIns();

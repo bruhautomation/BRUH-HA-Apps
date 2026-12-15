@@ -11,6 +11,7 @@
 <header class="bar">
   <div class="bar-in">
     <div class="brand"><strong>BRUH</strong> Browser</div>
+    <button type="button" id="versionBtn" class="ghost small" aria-haspopup="dialog" title="What's new">What's new</button>
     <span id="pill" class="pill">Loading…</span>
     <span class="bar-gap"></span>
     <button type="button" id="stopNow" class="danger" hidden>Stop</button>
@@ -124,6 +125,25 @@
       </div>
     </details>
 
+    <details id="signInsCard" class="card fold" aria-labelledby="signInsTitle">
+      <summary><h2 id="signInsTitle">Saved sign-ins</h2><span id="signInsCount" class="count"></span></summary>
+      <div id="signInsBody">
+        <p class="muted">For errands driven <em>like a person</em>. When a site asks to sign in, the errand types the username and password saved here, and only on that site's own secure page: it checks the address first. The errand never sees a password; it is typed in for it. Saved only in this app, readable by nobody else, and left out of Home Assistant backups, so enter them again after a restore.</p>
+        <ul id="signInsList" class="rows"></ul>
+        <form id="signInForm" class="signin-form" autocomplete="off">
+          <h3 id="signInFormTitle">Add a sign-in</h3>
+          <label>Site<input name="site" maxlength="253" placeholder="amazon.com" required></label>
+          <label>Username or email<input name="username" maxlength="200" autocomplete="off" required></label>
+          <label><span id="signInPasswordLabel">Password</span><input name="password" type="password" maxlength="200" autocomplete="new-password"></label>
+          <label>Label (optional)<input name="label" maxlength="60" placeholder="for example: Ben's account"></label>
+          <div class="actions">
+            <button type="submit" id="signInSave">Save</button>
+            <button type="button" id="signInCancel" class="ghost" hidden>Cancel</button>
+          </div>
+        </form>
+      </div>
+    </details>
+
     <details id="profilesCard" class="card fold" aria-labelledby="profilesTitle">
       <summary><h2 id="profilesTitle">Your shopping profile</h2><span id="profilesCount" class="count"></span></summary>
       <div id="profilesBody"></div>
@@ -140,6 +160,15 @@
     </details>
   </div>
 </main>
+
+<dialog id="changes" class="changes" aria-labelledby="changesTitle">
+  <div class="changes-head">
+    <h2 id="changesTitle">What's new</h2>
+    <span id="changesVersion" class="pill"></span>
+    <button type="button" id="changesClose" class="ghost small">Close</button>
+  </div>
+  <div id="changesBody" class="changes-body"></div>
+</dialog>
 
 <div id="toast" class="toast" role="status" hidden></div>
 <script src="app.js"></script>

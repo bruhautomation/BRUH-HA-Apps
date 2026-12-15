@@ -1,7 +1,7 @@
 ---
 name: "BRUH Browser"
 description: "brAIn's hands on the web: a real Google Chrome with Anthropic's Claude in Chrome extension, so brAIn can run errands on websites for you (a grocery cart first). Builds carts and stops for your approval before any purchase. Requires brAIn and a paid Claude plan."
-version: "0.4.1"
+version: "0.4.2"
 slug: "bruh-browser"
 init: false
 
@@ -96,9 +96,11 @@ map:
 # extension's claude.ai sign-in, and Claude Code's own login: all of them
 # are credentials, and backups are unencrypted unless somebody opts in. So
 # the whole home stays out, and signing in again after a restore is the
-# price. The errand history (/data/tasks.json) is kept.
+# price. The saved sign-ins (/data/secrets) stay out for the same reason.
+# The errand history (/data/tasks.json) is kept.
 backup_exclude:
   - "home/**"
+  - "secrets/**"
   - "run/**"
 
 # `default` reads /supervisor/info, to refuse to start without brAIn.

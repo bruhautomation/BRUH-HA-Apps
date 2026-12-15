@@ -444,6 +444,12 @@ def describe_direct(short: str, args: dict) -> str:
     drawn as text wherever it is shown."""
     if short == "open_url":
         return f"Opening {str(args.get('url') or 'a page')[:90]}"
+    if short == "saved_sign_ins":
+        return "Looking at the saved sign-ins"
+    if short == "sign_in":
+        # Never the value: it is not in the arguments, and this says which field.
+        field = "password" if args.get("field") == "password" else "username"
+        return f"Typing the saved {field}"
     action = str(args.get("action") or "")
     target = " ".join(str(args.get("target") or "").split())[:80]
     if action.endswith("_click"):

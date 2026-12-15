@@ -1,5 +1,16 @@
 # Changelog
 
+## 0.4.2
+
+### Added
+
+- **Saved sign-ins.** A new section on the page keeps usernames and passwords for sites. An errand driven like a person signs in with them: it checks the address bar first and types a sign-in only on that site's own secure page. The errand never sees a password, which is typed in for it. Nothing reads them back out: not the page, not brAIn, not the errand's report. They are left out of Home Assistant backups.
+- **What's new.** The version in the header opens this list of changes.
+
+### Changed
+
+- The browser now uses Home Assistant's time zone instead of UTC, so a page's clock agrees with where the house is.
+
 ## 0.4.1
 
 ### Changed

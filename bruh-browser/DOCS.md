@@ -251,6 +251,31 @@ approval.
   line;
   the first is that no errand is ever told it may buy without your yes.
 
+## Saved sign-ins
+
+Open **Saved sign-ins** on the page and add a site (`amazon.com`), its
+username or email, and its password. An errand driven like a person signs
+in with them:
+
+- It sees each sign-in's site and username, **never the password**. When it
+  needs one, it points at the field and the add-on types the password in
+  for it, key by key like any other typing. The password is not in the
+  errand's log or report, and nothing on the page or in brAIn reads it back.
+- **Only on the sign-in's own site.** Before typing, it reads the address
+  bar and types only on a secure (https) page of that site or one of its
+  subdomains (`amazon.com` covers `www.amazon.com`). A look-alike address
+  or a page that asks for your Amazon password elsewhere gets nothing.
+- A code sent to your phone or email, or a CAPTCHA, still stops the errand
+  and asks you.
+- They are kept in this add-on only, readable by its own user, and left out
+  of Home Assistant backups (which are unencrypted unless you choose
+  otherwise): enter them again after a restore. They are not encrypted on
+  disk.
+- They are for the "like a person" way only; the Claude extension does not
+  use them.
+
+The **version in the header** opens what changed in each release.
+
 ## Your shopping profile
 
 Ask brAIn to look at your old orders at a store ("look at my old Walmart
