@@ -205,7 +205,9 @@ def candidates(facts: dict) -> list[dict]:
                     "weight": WEIGHTS[kind] if weight is None else weight,
                     "remaining_min": layers[at - 1].get("remaining_min")})
 
-    add("first_layer", 2, "The first layer is down — most failed prints fail here: " +
+    # Said before the look as well as after it, so worded for both: the
+    # first layer is not down yet while the look is still to come.
+    add("first_layer", 2, "Once the first layer is down — most failed prints fail there: " +
                           "not sticking, bare patches, a nozzle too high or too low.")
     early = next((l["n"] for l in layers if (l["z"] or 0) >= 1.6), min(total, 8))
     if early > 3:
@@ -324,7 +326,7 @@ def estimated(total_layers: int | None, sensitivity: str = "medium") -> dict:
     total = int(total_layers or 0)
     budget = BUDGETS.get(sensitivity, BUDGETS["medium"])
     points = [{"layer": 2, "kind": "first_layer", "weight": WEIGHTS["first_layer"],
-               "reason": "The first layer is down — most failed prints fail here."}]
+               "reason": "Once the first layer is down — most failed prints fail there."}]
     if total >= 12:
         points.append({"layer": min(8, total // 3), "kind": "early", "weight": WEIGHTS["early"],
                        "reason": "A few millimetres up: a part that will come loose usually has by now."})

@@ -1080,7 +1080,9 @@ class PrinterWatch:
             nxt = next((p for p in points if p.get("state") == "planned"), None)
             last = rec.get("checks", [])[-1] if rec.get("checks") else None
             if status in ("watching", "looking") and nxt:
-                sentence = f"Watching. Next look at layer {nxt['layer']}: {nxt['reason']}"
+                # The next look and why, said once: the panel's timeline
+                # leaves its own "Next" line out while this says it.
+                sentence = f"Watching. Next look at layer {nxt['layer']}. {nxt['reason']}"
             elif status == "unsure":
                 # Which look, and when the next one is: the plan's own reason
                 # for it would only repeat this.

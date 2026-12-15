@@ -234,11 +234,38 @@ function drawableText(text) {
 // loads on its own and imports nothing. `fallback` is said when no character
 // of the name can be drawn on this device.
 function printName(name, fallback = "This print") {
-  const text = String(name || "").split(/[\\/]/).pop()
-    .replace(/\.(gcode\.3mf|gcode|3mf|stl|step|stp|obj|amf)$/i, "")
+  const text = repeatedTail(urlDecoded(String(name || "").split(/[\\/]/).pop()
+    .replace(/\.(gcode\.3mf|gcode|3mf|stl|step|stp|obj|amf)$/i, ""))
     .replace(/-\d{8}-\d{6}$/, "").replace(/\s*\(\d+\)$/, "")
-    .replace(/_+/g, " ").replace(/\s+/g, " ").trim();
+    .replace(/_+/g, " ").replace(/\s+/g, " ").trim());
   return drawableText(text) || fallback;
+}
+
+// A name that came through a link keeps the link's escapes
+// ("19i+Reinforced+Blank", "Clip%20v2"): one with no space in it and a "+"
+// or a %-escape is read as a link's, for display only. A name with spaces
+// keeps its "+" ("M3+M4 spacer").
+function urlDecoded(text) {
+  if (/\s/.test(text) || !/\+|%[0-9a-f]{2}/i.test(text)) return text;
+  try { return decodeURIComponent(text.replace(/\+/g, " ")); } catch (_) { return text.replace(/\+/g, " "); }
+}
+
+// A plate whose name is already the end of its project's name comes back
+// from the printer with it twice ("Box A02 Lid Lid", "Box Lid - Lid"): the
+// repeat (with a dash between) is said once. Only a repeat holding a letter
+// goes, so a size like "Spacer 10 10" stays.
+function repeatedTail(text) {
+  const w = text.split(" ");
+  for (let k = Math.floor(w.length / 2); k >= 1; k--) {
+    const end = w.length - k;
+    const sep = end > 0 && /^[-–—·:|]+$/.test(w[end - 1]) ? 1 : 0;
+    if (end - sep - k < 0) continue;
+    const tail = w.slice(end).join(" ");
+    if (/\p{L}/u.test(tail) && tail.toLowerCase() === w.slice(end - sep - k, end - sep).join(" ").toLowerCase()) {
+      return w.slice(0, end - sep).join(" ");
+    }
+  }
+  return text;
 }
 
 // A print running from a plate of a project, when its name cannot be shown.
@@ -868,11 +895,14 @@ function watchTimeline(p, w) {
   const done = points.filter((c) => c.state === "done").length;
   const blinds = points.filter((c) => c.state === "done" && c.decision === "blind").length;
   const next = points.find((c) => c.state === "planned");
-  if (next) say(next);
+  // While detection is watching, its status line above already says the
+  // next look and why (the watcher's sentence): this line waits for a dot
+  // to be pressed rather than say it a second time.
+  const said = ["watching", "looking"].includes(w.status);
+  if (next && !said) { say(next); reason.prepend("Next: "); }
   // A plan whose looks mostly could not see was not done in any sense a
   // person means: the notice up front says so, and this line says nothing.
-  else reason.textContent = done && blinds * 2 <= done ? "Every planned look is done." : "";
-  if (next) reason.prepend("Next: ");
+  else if (!next) reason.textContent = done && blinds * 2 <= done ? "Every planned look is done." : "";
   // Looks are counted as brAIn runs: the planned ones, and the extra looks a
   // sudden change, the printer's own camera or a doubt asked for.
   const used = (w.looks && w.looks.used) || 0;
@@ -1473,7 +1503,23 @@ function jobDone(j) {
   return j.note || j.phase || "done";
 }
 
+// While every printer that is online is busy, Files says so above the list:
+// Print and Slice & print look the same as ever, and a print started now
+// would be refused once it reached the printer ("… is already printing").
+function busyLine() {
+  const online = ((state.data && state.data.printers) || []).filter((p) => p.online);
+  const busy = online.filter((p) => p.printing || p.state === "pause");
+  if (!online.length || busy.length < online.length) return "";
+  const says = busy.map((p) => p.state === "pause" ? `${p.name} has a paused print`
+    : p.remaining_min ? `${p.name} is printing, free about ${clock(p.remaining_min)}` : `${p.name} is printing`);
+  const list = says.length > 1 ? `${says.slice(0, -1).join(", ")} and ${says[says.length - 1]}` : says[0];
+  return `${list}. A print sent now is refused; start it once ${busy.length > 1 ? "one is" : "it is"} free.`;
+}
+
 function renderJobs() {
+  const line = busyLine();
+  const busyBox = $("#printerBusy");
+  if (busyBox) { busyBox.textContent = line; busyBox.hidden = !line; }
   const jobs = ((state.data && state.data.jobs) || []).filter((j) => j.kind !== "scan");
   $("#jobList").replaceChildren(...jobs.slice(0, 5).map((j) => el("p", { class: `jobline ${j.state}` },
     el("b", {}, `${JOB_VERB[j.kind] || "Job"} `),
@@ -1595,14 +1641,17 @@ function renderFiles() {
     // The file's own name under the title wherever the title alone does not
     // name it: a row that shares its title with another (a part's STL beside
     // its 3MF), a title that reads differently from the file's name (a slice's
-    // time stamp, a download's " (1)"), and a designed part, whose title is
-    // its design name. A chip with the format beside the same title was too
-    // small to tell rows apart.
+    // time stamp, a download's " (1)", a designed part's design name), said
+    // as the bare file name. A chip with the format beside the same title was
+    // too small to tell rows apart.
     const shared = groups.get(sameKey(title)).length > 1;
     // Only the characters this device can draw, as the title (printName).
     const base = drawableText(fileBase(f));
-    const named = sameKey(base.replace(/\.(gcode\.3mf|gcode|3mf|stl|step|stp|obj|amf)$/i, "")) === sameKey(title);
-    const sub = !base ? null : designed ? `Design name · file ${base}` : shared || !named ? base : null;
+    // A name read from a link's escapes ("19i+Reinforced+Blank") is not the
+    // file's own name either, so the file's name stays under it.
+    const stem = base.replace(/\.(gcode\.3mf|gcode|3mf|stl|step|stp|obj|amf)$/i, "");
+    const named = sameKey(stem) === sameKey(title) && urlDecoded(stem) === stem;
+    const sub = !base ? null : shared || !named ? base : null;
     if (f.plates && f.plates.length > 1) badges.push(el("span", { class: "pill" }, `${f.plates.length} plates`));
     if (designed) badges.push(el("span", { class: "pill ghost" }, `Designed with brAIn · v${f.version}`));
     const folder = !designed && f.path.includes("/") ? f.path.slice(0, f.path.lastIndexOf("/")) : null;

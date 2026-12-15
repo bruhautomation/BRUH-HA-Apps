@@ -100,10 +100,14 @@ def remove(fixture_id: str) -> bool:
     return True
 
 
-def merge_lifx(devices: dict[str, dict]) -> int:
-    """Every discovered bulb becomes a fixture (default role: lamp) unless
-    the map already knows it — discovery must never overwrite a person's
-    placement."""
+def merge_lifx(devices: dict[str, dict], *, zones: dict[str, str] | None = None,
+               role: str = "lamp") -> int:
+    """Every bulb in `devices` becomes a fixture unless the map already
+    knows it — discovery must never overwrite a person's placement. `zones`
+    gives a bulb its zone by serial; a name the map cannot hold as a zone
+    is tidied to one it can, or left off."""
+    if role not in ROLES:
+        role = "lamp"
     data = load()
     known = {f.get("serial") for f in data["fixtures"] if f.get("kind") == "lifx"}
     added = 0
@@ -115,8 +119,8 @@ def merge_lifx(devices: dict[str, dict]) -> int:
             "kind": "lifx",
             "serial": serial,
             "label": device.get("label") or serial,
-            "role": "lamp",
-            "zone": "",
+            "role": role,
+            "zone": _as_zone((zones or {}).get(serial, "")),
             "x": 0.5,
             "y": 0.5,
         })
@@ -124,6 +128,13 @@ def merge_lifx(devices: dict[str, dict]) -> int:
     if added:
         _save(data)
     return added
+
+
+def _as_zone(name: str) -> str:
+    """A room name as a zone: the characters a zone may hold, 32 at most."""
+    zone = re.sub(r"[^A-Za-z0-9 _-]+", "", str(name or ""))
+    zone = re.sub(r"\s+", " ", zone).strip()[:32].strip()
+    return zone if _ZONE_RE.fullmatch(zone) else ""
 
 
 def lifx_fixtures(devices: dict[str, dict]) -> list[dict]:
