@@ -2,6 +2,12 @@
 
 All notable changes to **brAIn**, newest first. This project adheres to [Semantic Versioning](https://semver.org).
 
+## 5.5.128
+
+### Fixed
+
+- On a phone the buttons in a pane's heading (New insight, House book's Add, Knowledge's clean-up) are a full finger tall even when the browser reports a mouse (#2014).
+
 ## 5.5.127
 
 ### Added
