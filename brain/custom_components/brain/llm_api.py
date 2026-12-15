@@ -13,10 +13,14 @@ of those agents ask it four questions, all read-only:
 * ``explain_change`` — why an entity is the way it is: its recent changes
   and what caused each;
 * ``conversations`` — what the household said with brAIn in its chat and
-  terminal (digests and snippets of a person's conversations only), and
-  only for a Home Assistant administrator: a conversation is the person's,
-  and a caller signed in as anybody else, or as nobody (a satellite, an
-  automation), is told so.
+  terminal (digests and snippets of a person's conversations only), only
+  through Home Assistant's own MCP Server and only for a Home Assistant
+  administrator. A conversation is the person's, and until now went only
+  to Claude: an agent of another provider (OpenAI's, Google's, a local
+  model) with this API is not offered the tool and is refused it, and so
+  is a caller signed in as anybody else, or as nobody (a satellite, an
+  automation). ``recall`` can be filtered per assistant; a conversation
+  cannot, so it is not handed to one.
 
 Home Assistant's own Model Context Protocol Server integration serves this
 API to an outside client (Claude desktop, claude.ai) behind Home
@@ -57,6 +61,12 @@ API_PROMPT = (
     "brain_recall for what the household has told brAIn, and "
     "brain_conversations for what was said with brAIn in its chat and "
     "terminal. These tools only read; they change nothing.")
+API_PROMPT_NO_CONVERSATIONS = (
+    "brAIn has measured this home over weeks. Use brain_what_is_normal to "
+    "tell an ordinary reading from an odd one, brain_explain_change to say "
+    "why something changed (an automation, a person, brAIn), and "
+    "brain_recall for what the household has told brAIn. These tools only "
+    "read; they change nothing.")
 
 
 def _should_expose(hass, assistant: str, entity_id: str) -> bool | None:
@@ -114,15 +124,32 @@ async def _is_admin(hass, user_id: str | None) -> bool:
     return bool(user is not None and getattr(user, "is_admin", False))
 
 
+# The one caller `conversations` answers: Home Assistant's own MCP Server
+# integration, which builds its LLMContext with `platform=DOMAIN`
+# ("mcp_server", homeassistant/components/mcp_server/http.py) and the
+# signed-in user's Context. Any other platform, or none, is refused.
+CONVERSATIONS_PLATFORMS = frozenset({"mcp_server"})
+
+
+def _conversations_reachable(platform) -> bool:
+    return isinstance(platform, str) and platform in CONVERSATIONS_PLATFORMS
+
+
 async def call_tool(hass, name: str, args: dict, assistant: str,
-                    user_id: str | None = None) -> dict:
+                    user_id: str | None = None,
+                    platform: str | None = None) -> dict:
     """One measurement for one assistant: who may ask and exposure first,
     then the add-on."""
     from . import _get_bridge  # noqa: PLC0415 — local import: avoid cycle
 
-    if name == "conversations" and not await _is_admin(hass, user_id):
-        return {"error": ("brAIn's past conversations are only read for a "
-                          "Home Assistant administrator.")}
+    if name == "conversations":
+        if not _conversations_reachable(platform):
+            return {"error": ("brAIn's past conversations are only read "
+                              "through Home Assistant's MCP Server, never "
+                              "handed to another assistant's provider.")}
+        if not await _is_admin(hass, user_id):
+            return {"error": ("brAIn's past conversations are only read for "
+                              "a Home Assistant administrator.")}
     if name in ("what_is_normal", "explain_change"):
         entity = str((args or {}).get("entity_id") or "")
         refused = entity_refusal(hass, assistant, entity)
@@ -153,7 +180,8 @@ def _tools():
             context = getattr(llm_context, "context", None)
             return await call_tool(hass, self.tool_id,
                                    dict(getattr(tool_input, "tool_args", {}) or {}),
-                                   assistant, getattr(context, "user_id", None))
+                                   assistant, getattr(context, "user_id", None),
+                                   getattr(llm_context, "platform", None))
 
     class WhatIsNormal(_BrainTool):
         tool_id = "what_is_normal"
@@ -186,8 +214,9 @@ def _tools():
         name = "brain_conversations"
         description = ("What the household said with brAIn in its chat and "
                        "terminal: digests of past conversations whose words "
-                       "match, newest first (no query: the newest). For a "
-                       "Home Assistant administrator only. Read-only.")
+                       "match, newest first (no query: the newest). Through "
+                       "Home Assistant's MCP Server, for an administrator "
+                       "only. Read-only.")
         parameters = vol.Schema({vol.Optional("query"): str,
                                  vol.Optional("days"): int,
                                  vol.Optional("limit"): int})
@@ -200,8 +229,15 @@ def _make_api(hass):
 
     class BrainMeasurementsAPI(llm.API):
         async def async_get_api_instance(self, llm_context):
-            return llm.APIInstance(api=self, api_prompt=API_PROMPT,
-                                   llm_context=llm_context, tools=tools)
+            # The conversation search is offered only where it may answer
+            # (`call_tool` refuses it anywhere else as well).
+            if _conversations_reachable(getattr(llm_context, "platform", None)):
+                offered, prompt = tools, API_PROMPT
+            else:
+                offered = [t for t in tools if t.tool_id != "conversations"]
+                prompt = API_PROMPT_NO_CONVERSATIONS
+            return llm.APIInstance(api=self, api_prompt=prompt,
+                                   llm_context=llm_context, tools=offered)
 
     return BrainMeasurementsAPI(hass=hass, id=API_ID, name=API_NAME)
 

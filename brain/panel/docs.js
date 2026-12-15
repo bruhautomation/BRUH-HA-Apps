@@ -3632,9 +3632,12 @@ about entities it cannot see are left out of what \`brain_recall\` returns,
 and an exposure that cannot be checked is refused rather than answered. It
 is served by the voice worker pool, so it needs \`assist_fast_mode\` left on.
 \`brain_conversations\` reads only conversations a person had, never brAIn's
-own background runs, and answers only when the person signed in is a Home
-Assistant administrator: a voice satellite, an automation or anybody else is
-told so.
+own background runs. It is offered and answered only through Home
+Assistant's **Model Context Protocol Server** (below), and only when the
+person signed in there is a Home Assistant administrator. Another agent
+(OpenAI's, Google's, a local model) is not offered it and is refused it,
+because what was said with brAIn would then go to that agent's provider; so
+are a voice satellite, an automation and anybody who is not an administrator.
 
 ## brAIn's memory in Claude desktop and claude.ai
 

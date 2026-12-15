@@ -32845,6 +32845,8 @@ async def h_chat_context(request: web.Request) -> web.Response:
     # What the household said lately in the chat and the terminal, read
     # beside the facts rather than after them: the hook waits two seconds
     # in all, and a cold read of a long transcript must not cost the facts.
+    loop = asyncio.get_running_loop()
+    deadline = loop.time() + CHAT_RECENT_WAIT_S
     recent = asyncio.create_task(
         asyncio.to_thread(_recent_conversations, session_id))
     text = await asyncio.to_thread(_chat_context, str(body.get("prompt") or ""),
@@ -32856,13 +32858,20 @@ async def h_chat_context(request: web.Request) -> web.Response:
     profile = await asyncio.to_thread(_profile_for, session_id, speaker)
     if profile:
         text = profile + ("\n\n" + text if text else "")
-    try:
-        digests = await asyncio.wait_for(asyncio.shield(recent),
-                                         CHAT_RECENT_WAIT_S)
-    except asyncio.TimeoutError:
-        # Still read to the end in its thread, so the digests are cached
-        # for the next message, which is handed them instead.
-        digests = None
+    # The digests wait only for what is left of their own budget, counted
+    # from when this request came in: facts that took that long already
+    # are answered at once, never held for the digests.
+    left = deadline - loop.time()
+    digests = None
+    if recent.done():
+        digests = recent.result()
+    elif left > 0:
+        try:
+            digests = await asyncio.wait_for(asyncio.shield(recent), left)
+        except asyncio.TimeoutError:
+            pass
+    # A read not finished in time still runs to the end in its thread, so
+    # the digests are cached for the next message, which is handed them.
     room = CHAT_CONTEXT_TOTAL - len(text) - 2
     said = conversation_digest.block(digests or [], max_chars=min(
         conversation_digest.BLOCK_MAX_CHARS, room)) if room > 0 else ""
@@ -32880,7 +32889,8 @@ async def h_chat_context(request: web.Request) -> web.Response:
 # the recent conversations take only the room the profile and the facts
 # leave, so the hook never cuts them mid-line.
 CHAT_CONTEXT_TOTAL = 4000
-# How long a message's context waits on reading the recent conversations.
+# How long after a message's context was asked for it still waits on
+# reading the recent conversations (from the request, not from the facts).
 CHAT_RECENT_WAIT_S = 1.0
 # Conversations already handed the recent digests, so they are said once.
 _RECENT_GIVEN: "collections.OrderedDict[str, bool]" = collections.OrderedDict()
