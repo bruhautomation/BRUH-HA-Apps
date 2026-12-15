@@ -109,7 +109,7 @@ def claude_md_split(text: str) -> dict:
 # there is counted the day it lands — under "Other" until it is named here,
 # which the test refuses for any tool a card or an investigation may call.
 _GROUPS: tuple[tuple[str, re.Pattern], ...] = (
-    ("What brAIn remembers", re.compile(r"^(recall|remember_fact|search_conversations)$")),
+    ("What brAIn remembers", re.compile(r"^(recall|remember_fact)$")),
     ("Changing the house", re.compile(
         r"^(control_\w+|call_service|activate_scene|run_script|fire_event|"
         r"timed_action|reload_config|send_notification|set_\w+|show_switch_as|"

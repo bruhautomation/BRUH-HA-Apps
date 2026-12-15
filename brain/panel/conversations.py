@@ -590,132 +590,6 @@ def _first_prompt(path: Path, fold: bool = True) -> str:
     return ""
 
 
-# A person's conversations kept past Claude Code's own clean-up. The CLI
-# deletes every transcript older than its `cleanupPeriodDays` (30) when it
-# starts, and in /config that is everyone's: background runs file about
-# fifty a day there beside the person's few. So each conversation of the
-# person's (an unclaimed id, `run_sources`) is hard-linked here as the
-# listing meets it — the same file, so nothing is copied and every later
-# turn is in both — and outlives the CLI's delete. Read back by `listing`,
-# `transcript` and `restore_archived` (a resume puts it back for the CLI).
-# Claimed ids are never kept, and one claimed after it was kept (the
-# automation listener claims after its run) is dropped when next met.
-ARCHIVE_DIR = os.environ.get("BRAIN_CHAT_ARCHIVE", "/data/chat-archive")
-# The newest this many are kept; a link costs nothing while the CLI still
-# holds the file, so the cap only ever bites on conversations it pruned.
-ARCHIVE_MAX = int(os.environ.get("BRAIN_CHAT_ARCHIVE_MAX", "600"))
-
-
-def _archive_for(cwd: str) -> Path:
-    return Path(ARCHIVE_DIR) / _escape(cwd)
-
-
-def _keep(path: Path, archive: Path) -> None:
-    """Link one person transcript into the archive (copy across devices)."""
-    target = archive / path.name
-    try:
-        if target.exists():
-            if os.path.samefile(target, path):
-                return
-            if target.stat().st_size >= path.stat().st_size:
-                return
-            target.unlink()
-        archive.mkdir(parents=True, exist_ok=True)
-        try:
-            os.link(path, target)
-        except OSError:
-            shutil.copy2(path, target)
-    except OSError:
-        # Keeping is a nicety: the CLI still holds the conversation today.
-        pass
-
-
-def _prune_archive(archive: Path, claimed: dict) -> None:
-    """Claimed ids out, and the oldest past the cap."""
-    try:
-        entries = sorted(archive.glob("*.jsonl"),
-                         key=lambda p: p.stat().st_mtime, reverse=True)
-    except OSError:
-        return
-    for i, path in enumerate(entries):
-        if i >= ARCHIVE_MAX or path.stem in claimed:
-            try:
-                path.unlink()
-            except OSError:
-                pass
-
-
-def _sessions_with_archive(cwd: str, directory: Path,
-                           default_source: str) -> tuple[list[Path], dict]:
-    """Every transcript to consider, newest file first, and the claims.
-
-    In a directory where an unclaimed id is a person's ("you"), the
-    person's transcripts are kept in the archive as they are met, and those
-    the CLI has since deleted are listed from there."""
-    paths = _iter_sessions(directory)
-    claimed = run_sources.lookup(p.stem for p in paths)
-    if default_source != "you":
-        return paths, claimed
-    archive = _archive_for(cwd)
-    present = {p.stem for p in paths}
-    for path in paths:
-        if path.stem not in claimed:
-            _keep(path, archive)
-    if archive.is_dir():
-        gone = [p for p in _iter_sessions(archive) if p.stem not in present]
-        if gone:
-            claimed.update(run_sources.lookup(p.stem for p in gone))
-            paths = sorted(paths + gone, key=_mtime, reverse=True)
-        _prune_archive(archive, claimed)
-    return paths, claimed
-
-
-def _mtime(path: Path) -> float:
-    try:
-        return path.stat().st_mtime
-    except OSError:
-        return 0.0
-
-
-def locate(cwd: str, session_id: str) -> Path | None:
-    """One conversation's transcript: the CLI's, else the archive's."""
-    if not _SESSION_ID_RE.fullmatch(session_id or ""):
-        return None
-    directory = project_dir(cwd)
-    if directory is not None:
-        path = directory / f"{session_id}.jsonl"
-        if path.is_file():
-            return path
-    kept = _archive_for(cwd) / f"{session_id}.jsonl"
-    return kept if kept.is_file() else None
-
-
-def restore_archived(cwd: str, session_id: str) -> bool:
-    """Put a conversation the CLI deleted back where `--resume` looks.
-
-    Linked back (copied across devices) and stamped now, so the CLI's own
-    clean-up does not take it again on the start that resumes it. True when
-    it is there to resume."""
-    directory = project_dir(cwd)
-    kept = _archive_for(cwd) / f"{session_id}.jsonl"
-    if directory is None or not _SESSION_ID_RE.fullmatch(session_id or ""):
-        return False
-    path = directory / f"{session_id}.jsonl"
-    if path.is_file():
-        return True
-    if not kept.is_file():
-        return False
-    try:
-        try:
-            os.link(kept, path)
-        except OSError:
-            shutil.copy2(kept, path)
-        os.utime(path)
-    except OSError:
-        return False
-    return True
-
-
 def listing(cwd: str, limit: int = 30,
             sources: tuple[str, ...] | None = None,
             default_source: str = "you") -> list[dict]:
@@ -755,20 +629,8 @@ def listing(cwd: str, limit: int = 30,
     # thousand voice sessions must not turn one listing into ten thousand
     # title reads. Unfiltered still over-scans (LIST_SCAN, not limit) so
     # the activity sort below has room to demote touched-but-idle files.
-    #
-    # **The cap counts rows the filter keeps, not files.** It counted every
-    # file, and background runs write about fifty a day into /config's
-    # folder, so the newest 400 files were about a week: a person's
-    # conversation from ten days ago was never read, and the Chats list and
-    # the archive lost it. Whose a file is costs one ledger read for the
-    # whole folder (the claims, by id), so files the filter drops are
-    # skipped before any of them is opened.
     scan_cap = MAX_FILTER_SCAN if wanted is not None else LIST_SCAN
-    paths, claimed = _sessions_with_archive(cwd, directory, default_source)
-    for path in paths:
-        if wanted is not None \
-                and claimed.get(path.stem, default_source) not in wanted:
-            continue
+    for path in _iter_sessions(directory):
         try:
             stat = path.stat()
         except OSError:
@@ -782,6 +644,7 @@ def listing(cwd: str, limit: int = 30,
         if len(rows) >= scan_cap:
             break
     rows.sort(key=lambda r: r["modified"], reverse=True)
+    claimed = run_sources.lookup(row["id"] for row in rows)   # one read, not one per row
     named = run_sources.titles(row["id"] for row in rows)
     out = []
     for row in rows:
@@ -1024,18 +887,14 @@ def delete(cwd: str, session_id: str) -> dict | None:
     validated the same way ``transcript`` validates it, because it becomes
     a path either way.
     """
-    path = locate(cwd, session_id)
-    if path is None:
+    if not _SESSION_ID_RE.fullmatch(session_id or ""):
         return None
-    # The archive's link goes too, or a deleted conversation comes back
-    # from there on the next listing. Undo puts the CLI's file back and the
-    # next listing links it again.
-    kept = _archive_for(cwd) / f"{session_id}.jsonl"
-    if kept != path:
-        try:
-            kept.unlink()
-        except OSError:
-            pass
+    directory = project_dir(cwd)
+    if directory is None:
+        return None
+    path = directory / f"{session_id}.jsonl"
+    if not path.is_file():
+        return None
     trash = Path(TRASH_DIR)
     try:
         trash.mkdir(parents=True, exist_ok=True)
@@ -1116,11 +975,15 @@ def transcript(cwd: str, session_id: str, limit: int = REPLAY_EVENTS) -> list[di
     conversation: the CLI's stored messages are the same shapes it streams,
     so they render through exactly the same code path as a live turn.
     """
+    directory = project_dir(cwd)
+    if directory is None:
+        return []
     # Session ids are UUIDs and this becomes a path — refuse anything that
-    # could climb out of the directory rather than sanitising it (`locate`).
-    # A conversation the CLI has deleted is read from the archive.
-    path = locate(cwd, session_id)
-    if path is None:
+    # could climb out of the directory rather than sanitising it.
+    if not re.fullmatch(r"[A-Za-z0-9._-]{1,120}", session_id or ""):
+        return []
+    path = directory / f"{session_id}.jsonl"
+    if not path.is_file():
         return []
     events: list[dict] = []
     try:

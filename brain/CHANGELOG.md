@@ -2,6 +2,12 @@
 
 All notable changes to **brAIn**, newest first. This project adheres to [Semantic Versioning](https://semver.org).
 
+## 5.5.111
+
+### Removed
+
+- Reverted brAIn 5.5.109 (BRUH-HA-Apps #948): conversations that carry over, one tmux server for the panel and the terminal, the Model Context Protocol read-only tools, the longer-kept Chats list and the terminal password moved off ttyd's command line are taken out again. The development loop's monitor found a test run with a plugin switched off in the run that made it, and its rule is to revert such a change and make it again from a clean run (#1915, #1916, #1917, #1918, #1919).
+
 ## 5.5.110
 
 ### Added
