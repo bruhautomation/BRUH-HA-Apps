@@ -146,6 +146,22 @@ if [ -n "$first_prompt" ]; then
     set -- "$@" "$first_prompt"
 fi
 
+# The person at the terminal may read the household's past conversations
+# (`search_conversations`, which asks for this grant and not only for the
+# channel: `chat` also marks phone replies and tasks). Set here, for the
+# terminal's own Claude, and nowhere a task or a listener starts one. The
+# panel's key goes with it (its routes ask for it, #1931): read with the
+# shell's own redirection from the root-only file the panel writes, so it is
+# never on a command line, and handed to Claude in the environment. Before
+# either launch below: a conversation Continue handed over (`--resume`) is
+# the person's terminal as much as a fresh one is.
+export BRAIN_CONVERSATIONS=1
+conv_key_file="${BRAIN_CONVERSATIONS_KEY_FILE:-/run/brain-conversations.key}"
+if [ -r "$conv_key_file" ]; then
+    read -r BRAIN_CONVERSATIONS_KEY < "$conv_key_file" || true
+    export BRAIN_CONVERSATIONS_KEY
+fi
+
 if [ -n "$resume_id" ]; then
     # --resume can fail (the CLI pruned it, or it is from an incompatible
     # version). Falling through to a normal session beats a terminal that
@@ -154,16 +170,4 @@ if [ -n "$resume_id" ]; then
     echo "That conversation could not be resumed — starting a new session."
 fi
 
-# The person at the terminal may read the household's past conversations
-# (`search_conversations`, which asks for this grant and not only for the
-# channel: `chat` also marks phone replies and tasks). Set here, for the
-# terminal's own Claude, and nowhere a task or a listener starts one. The
-# panel's key goes with it (its routes ask for it, #1931): read with the
-# shell's own redirection from the root-only file the panel writes, so it is
-# never on a command line, and handed to Claude in the environment.
-export BRAIN_CONVERSATIONS=1
-if [ -r /run/brain-conversations.key ]; then
-    read -r BRAIN_CONVERSATIONS_KEY < /run/brain-conversations.key || true
-    export BRAIN_CONVERSATIONS_KEY
-fi
 exec "$CLAUDE_RUN" "$@"

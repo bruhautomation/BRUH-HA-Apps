@@ -2,6 +2,16 @@
 
 All notable changes to **brAIn**, newest first. This project adheres to [Semantic Versioning](https://semver.org).
 
+## 5.5.119
+
+### Security
+
+- The panel's routes that drive a conversation (send, stop, start, hand off, change model, answer an approval card, delete, close, Ask, Discuss, opening a terminal window) and the panel's own relay to the terminal answer only the panel page itself, or a process brAIn gave its key. Another process inside the add-on could type into your open chat or your terminal over the local network (#1932).
+
+### Fixed
+
+- A conversation continued in the terminal from the chat can search your past conversations and gets their digests, as a fresh terminal does.
+
 ## 5.5.118
 
 ### Security
