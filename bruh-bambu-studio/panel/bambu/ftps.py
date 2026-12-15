@@ -37,12 +37,15 @@ from __future__ import annotations
 
 import calendar
 import ftplib
+import logging
 import os
 import posixpath
 import re
 import socket
 import ssl
 import time
+
+log = logging.getLogger("bruh_bambu")
 
 PORT = 990
 USER = "bblp"
@@ -64,18 +67,24 @@ CHUNK = 64 * 1024
 SAFE_NAME = re.compile(r"^[A-Za-z0-9][A-Za-z0-9 ._()+-]{0,120}$")
 
 
-def _context() -> ssl.SSLContext:
+def _context(tls12: bool = False) -> ssl.SSLContext:
     context = ssl.create_default_context()
     context.check_hostname = False
     context.verify_mode = ssl.CERT_NONE
+    if tls12:
+        context.maximum_version = ssl.TLSVersion.TLSv1_2
     return context
+
+
+class UploadError(RuntimeError):
+    """An upload the printer did not take, in words a person can act on."""
 
 
 class ImplicitFTPS(ftplib.FTP_TLS):
     """FTP_TLS that wraps the control socket on connect."""
 
-    def __init__(self, *args, **kwargs):
-        super().__init__(*args, context=_context(), **kwargs)
+    def __init__(self, *args, tls12: bool = False, **kwargs):
+        super().__init__(*args, context=_context(tls12), **kwargs)
         self._sock = None
 
     @property
@@ -133,7 +142,7 @@ def listing_time(date: str | None, now: float | None = None) -> float | None:
         return None
 
 
-def _finish_upload(conn, wait: float = FINISH_WAIT) -> None:
+def _finish_upload(conn, wait: float = FINISH_WAIT) -> str:
     """End an upload's data channel the way TLS says a stream ends, without
     hanging and without a reset (see the module's notes).
 
@@ -144,18 +153,26 @@ def _finish_upload(conn, wait: float = FINISH_WAIT) -> None:
     own close_notify) is read off so the close is not a reset. After
     SSLSocket.shutdown the socket is plain TCP: what is read here is TLS
     records, and they are thrown away.
+
+    Returns how the printer took the close_notify, for the upload's log
+    line: "answered", "sent, no answer", "sent, then <error>", or "plain" off TLS.
     """
+    closed = "plain"
     if isinstance(conn, ssl.SSLSocket):
         try:
             conn.settimeout(min(CLOSE_NOTIFY_WAIT, wait))
             conn.unwrap()
-        except (OSError, ValueError):
-            pass  # no answer in time, or the far end already gone: it was sent
+            closed = "answered"
+        except TimeoutError:
+            closed = "sent, no answer"  # a P1 or A1 never answers
+        except (OSError, ValueError) as exc:
+            # The far end closed first, or was already gone.
+            closed = f"sent, then {exc.__class__.__name__}"
     try:
         conn.shutdown(socket.SHUT_WR)
     except OSError:
         conn.close()  # already closed by the far end
-        return
+        return closed
     deadline = time.monotonic() + wait
     try:
         while True:
@@ -169,6 +186,40 @@ def _finish_upload(conn, wait: float = FINISH_WAIT) -> None:
         pass  # a timeout or a reset after the FIN: what was sent was sent
     finally:
         conn.close()
+    return closed
+
+
+def _tls_words(sock) -> str:
+    try:
+        cipher = sock.cipher()
+        return f"{sock.version()} {cipher[0] if cipher else ''}".strip()
+    except (OSError, AttributeError, ValueError):
+        return "unknown"
+
+
+def _attempt_words(seen: dict) -> str:
+    """One attempt of an upload as one line for the log and the error."""
+    if "control" not in seen:
+        return f"{seen.get('tls')}, {seen.get('error')}."
+    bits = [f"control {seen['control']}"]
+    if "data" in seen:
+        bits.append(f"data {seen['data']}"
+                    + {True: " (session resumed)", False: " (NEW session)"}.get(
+                        seen.get("resumed"), ""))
+    if "sent" in seen:
+        bits.append(f"sent {seen['sent']} bytes")
+    if "close_notify" in seen:
+        bits.append(f"close_notify {seen['close_notify']}")
+    if "reply" in seen:
+        bits.append(f"printer said {seen['reply']!r}")
+    if "error" in seen:
+        bits.append(f"printer said {seen['error']!r}")
+        stored = seen.get("stored")
+        bits.append("the file is not on its storage" if stored is None
+                    else f"its storage holds {stored} bytes of it")
+        if seen.get("ok"):
+            bits.append("so the upload is whole and was accepted")
+    return ", ".join(bits) + "."
 
 
 class Storage:
@@ -178,9 +229,12 @@ class Storage:
                  timeout: int = TIMEOUT):
         self.host, self.code, self.port, self.timeout = host, access_code, port, timeout
         self.ftp: ImplicitFTPS | None = None
+        self.tls12 = False
+        # What each attempt of the last upload saw, for the log and the error.
+        self.attempts: list[dict] = []
 
     def _connect(self) -> ImplicitFTPS:
-        ftp = ImplicitFTPS(timeout=self.timeout)
+        ftp = ImplicitFTPS(timeout=self.timeout, tls12=self.tls12)
         ftp.connect(self.host, self.port, timeout=self.timeout)
         ftp.login(USER, self.code)
         ftp.prot_p()
@@ -215,25 +269,79 @@ class Storage:
         return out
 
     def upload(self, local_path: str, name: str, progress=None) -> int:
+        """Store a file on the printer, and say in the log what happened.
+
+        Every attempt logs one line: the TLS version and cipher of both
+        channels, whether the data channel resumed the session, how the
+        printer took the close_notify, and its answer. A printer that
+        refuses an upload it nevertheless holds whole (the 426 of #949 is
+        about how the connection ended, not what arrived) is believed by
+        the size of the file on its storage. Otherwise one more attempt is
+        made on a fresh session capped at TLS 1.2, and after that the
+        failure is raised with every attempt in it.
+        """
         name = safe_name(name)
         total = os.path.getsize(local_path)
-        sent = 0
-        self.ftp.voidcmd("TYPE I")
-        conn = self.ftp.transfercmd(f"STOR {name}")
+        self.attempts = []
+        for tls12 in (False, True):
+            if tls12:
+                self._reopen()
+                self.tls12 = True
+                try:
+                    self.ftp = self._connect()
+                except (OSError, EOFError, ftplib.Error) as exc:
+                    self.attempts.append({"tls": "capped at TLSv1.2",
+                                          "error": f"could not connect: {exc}"})
+                    break
+            seen = self._upload_once(local_path, name, total, progress)
+            self.attempts.append(seen)
+            log.info("Upload of %s (%d bytes) to %s: %s", name, total, self.host,
+                     _attempt_words(seen))
+            if seen.get("ok"):
+                return total
+        raise UploadError(
+            f"The printer did not take the upload of {name}. "
+            + " Then: ".join(_attempt_words(seen) for seen in self.attempts))
+
+    def _upload_once(self, local_path: str, name: str, total: int, progress) -> dict:
+        seen: dict = {"control": _tls_words(self.ftp.sock)}
         try:
-            with open(local_path, "rb") as handle:
-                while True:
-                    block = handle.read(CHUNK)
-                    if not block:
-                        break
-                    conn.sendall(block)
-                    sent += len(block)
-                    if progress:
-                        progress(sent, total)
-        finally:
-            _finish_upload(conn)
-        self.ftp.voidresp()
-        return sent
+            self.ftp.voidcmd("TYPE I")
+            conn = self.ftp.transfercmd(f"STOR {name}")
+            seen["data"] = _tls_words(conn)
+            seen["resumed"] = getattr(conn, "session_reused", None)
+            sent = 0
+            try:
+                with open(local_path, "rb") as handle:
+                    while True:
+                        block = handle.read(CHUNK)
+                        if not block:
+                            break
+                        conn.sendall(block)
+                        sent += len(block)
+                        if progress:
+                            progress(sent, total)
+            finally:
+                seen["sent"] = sent
+                seen["close_notify"] = _finish_upload(conn)
+            seen["reply"] = self.ftp.voidresp().strip()
+            seen["ok"] = True
+        except (OSError, EOFError, ftplib.Error) as exc:
+            seen["error"] = str(exc).strip() or exc.__class__.__name__
+            # The printer may hold the whole file all the same.
+            seen["stored"] = self._stored_size(name)
+            if seen["stored"] == total and seen.get("sent") == total:
+                seen["ok"] = True
+        return seen
+
+    def _stored_size(self, name: str) -> int | None:
+        try:
+            for row in self.listing():
+                if row["name"] == name and not row["dir"]:
+                    return row["size"]
+        except (OSError, EOFError, ftplib.Error, AttributeError):
+            pass  # a session the failure left unusable cannot answer
+        return None
 
     def delete(self, name: str) -> None:
         self.ftp.delete(safe_name(name))

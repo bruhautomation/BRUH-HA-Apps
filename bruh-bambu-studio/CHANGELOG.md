@@ -2,7 +2,14 @@
 
 ## 0.5.13
 
+### Added
+
+- Every upload to a printer writes one line in the add-on's log: the encryption each connection used, how the printer ended the connection, and the printer's answer. A failed print job's message carries the same details, so a report can quote them (#949).
+
 ### Fixed
+
+- A print whose upload the printer refused now ends as a failed job with the printer's words. Before, the job stayed at "uploading" forever and the error was only in the log (#949).
+- An upload the printer refuses is checked against the printer's storage: if the whole file is there, the print goes ahead. If it is not, the upload is tried once more with older encryption (TLS 1.2) before the job fails (#949).
 
 - Sending a print to an X1 Carbon should no longer fail at 100% with "426 Failure reading network stream"; the fix in 0.5.11 did not hold on a real printer. The panel ended the upload's connection without the closing message an encrypted connection is meant to end with, and the X1 Carbon treats that as a file cut short. The panel now sends that message, waits a few seconds for the printer's answer without depending on it, and then closes the connection (#949).
 
