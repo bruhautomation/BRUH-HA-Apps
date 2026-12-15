@@ -2180,6 +2180,13 @@ def simulate_automation(config, days=7):
 # The faces a person types into. Past conversations are theirs: a card, a
 # task, a game or voice (a guest may be speaking) is not handed them.
 CONVERSATION_CHANNELS = frozenset({"chat", "terminal"})
+# And the grant, because the channel says only that somebody is watching:
+# `chat` also marks a phone reply with "act without asking" on (its answer
+# goes to every phone), a Morph conversation task and a task widened to the
+# chat. Set only on the panel's chat processes for the person at the panel
+# (`chat_session.CONVERSATIONS_GRANT`) and by brain-terminal-start; dropped
+# by `engine._claude_env`, the listeners and the voice pool.
+CONVERSATIONS_GRANT = "BRAIN_CONVERSATIONS"
 
 
 def search_conversations(query="", days=0, limit=8):
@@ -2188,7 +2195,8 @@ def search_conversations(query="", days=0, limit=8):
     things the person said, brAIn's last answer) with snippets of where the
     words matched. Only conversations a person had, never a background
     run's, and only on the chat and the terminal."""
-    if _channel() not in CONVERSATION_CHANNELS:
+    if _channel() not in CONVERSATION_CHANNELS \
+            or os.environ.get(CONVERSATIONS_GRANT, "") != "1":
         return {"error": ("past conversations are only read in the brAIn "
                           "chat and terminal, by the person having them")}
     try:

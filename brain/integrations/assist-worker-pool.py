@@ -298,6 +298,7 @@ def voice_env(denied_csv: str, access: dict) -> dict:
     env["BRAIN_EXPOSED_ONLY"] = "1" if access["exposed_only"] else "0"
     env["BRAIN_ASSIST_ACCESS"] = access["level"]
     env["BRAIN_CHANNEL"] = "voice"
+    env.pop("BRAIN_CONVERSATIONS", None)   # never voice's (search_conversations)
     return env
 
 

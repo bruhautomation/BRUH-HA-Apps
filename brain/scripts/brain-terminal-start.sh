@@ -154,4 +154,9 @@ if [ -n "$resume_id" ]; then
     echo "That conversation could not be resumed — starting a new session."
 fi
 
+# The person at the terminal may read the household's past conversations
+# (`search_conversations`, which asks for this grant and not only for the
+# channel: `chat` also marks phone replies and tasks). Set here, for the
+# terminal's own Claude, and nowhere a task or a listener starts one.
+export BRAIN_CONVERSATIONS=1
 exec "$CLAUDE_RUN" "$@"

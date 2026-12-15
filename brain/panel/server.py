@@ -32847,8 +32847,12 @@ async def h_chat_context(request: web.Request) -> web.Response:
     # in all, and a cold read of a long transcript must not cost the facts.
     loop = asyncio.get_running_loop()
     deadline = loop.time() + CHAT_RECENT_WAIT_S
-    recent = asyncio.create_task(
-        asyncio.to_thread(_recent_conversations, session_id))
+    # Only for a conversation that carries the grant (the panel's chat for
+    # the person at it, the terminal), the same one `search_conversations`
+    # asks for; the hook reports it from the CLI's environment.
+    granted = body.get("conversations") is True
+    recent = asyncio.create_task(asyncio.to_thread(
+        _recent_conversations, session_id if granted else ""))
     text = await asyncio.to_thread(_chat_context, str(body.get("prompt") or ""),
                                    session_id)
     # Who this conversation is with, when the panel's send knew: their
