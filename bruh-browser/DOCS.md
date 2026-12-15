@@ -44,6 +44,12 @@ nobody does.
   and needs only Claude Code signed in (step 3 below, which happens by
   itself when brAIn is signed in with your Claude account). No extension.
   It is slower than the extension, because each step is a look and a move.
+  It reaches Chrome only through the mouse and the keyboard, and at a
+  person's pace: the pointer travels a curved path and rests before it
+  clicks, keys are typed one at a time, the wheel turns a notch at a time,
+  and an address is opened with ctrl+t and typed in. Nothing is handed to
+  Chrome any other way (no clipboard, no scripts in the page, no debugging
+  port).
 - **Claude extension.** Anthropic's Claude in Chrome extension reads pages
   directly. It is quicker where it is allowed, needs all five setup steps,
   and can also drive a Chrome on another computer.

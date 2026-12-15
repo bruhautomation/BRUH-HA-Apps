@@ -1,5 +1,15 @@
 # Changelog
 
+## 0.4.1
+
+### Changed
+
+- **Like a person now means only a mouse and a keyboard, used at a person's pace.** The pointer travels a curved, eased path (sometimes a little past and back) and rests before it clicks; buttons and keys are held as a finger holds them; text is typed one key at a time at an uneven pace, with Shift pressed as its own key; the wheel turns a notch at a time. An address is opened by pressing ctrl+t, typing it and pressing Return, instead of being handed to Chrome on its command line.
+
+### Removed
+
+- The page-text shortcut of the "like a person" way (select all, copy, read the clipboard). Pages are read from the screen, by scrolling and zooming, as a person reads them. One call types at most 800 characters.
+
 ## 0.4.0
 
 ### Added
