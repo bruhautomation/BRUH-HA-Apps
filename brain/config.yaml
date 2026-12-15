@@ -51,10 +51,10 @@ panel_admin: true
 # reverse-proxies /terminal/ to ttyd over loopback), so the default is off
 # and a user who wants a kiosk assigns a port in the Network panel.
 #
-# ttyd requires HTTP Basic auth either way now: run.sh generates the
-# password into /data/terminal-credential and the panel presents it
-# upstream, so turning the port on is no longer the same as turning
-# authentication off.
+# The port asks for HTTP Basic auth either way: run.sh generates the
+# password into /data/terminal-credential (root-only), and the panel, which
+# answers this port, checks it before relaying to ttyd's root-only socket.
+# ttyd itself is never given the password, so no command line carries it.
 ports:
   7681/tcp: null
 ports_description:

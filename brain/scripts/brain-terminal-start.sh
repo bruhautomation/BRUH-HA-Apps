@@ -162,7 +162,38 @@ if [ -r "$conv_key_file" ]; then
     export BRAIN_CONVERSATIONS_KEY
 fi
 
+# Which conversation this window holds, on the window itself (#1915): the
+# panel reads `@brain_session` to know a conversation is open here, so the
+# chat brings this window forward or takes the conversation back instead of
+# resuming it a second time beside it. The terminal's first window, which
+# ttyd starts, was the one window that never said. A new conversation gets
+# its id here (`--session-id`) so it can be said before the CLI starts; a
+# `-c`/`-r` launch from the picker picks its own, and the SessionStart hook
+# (`brain-chat-context.py --session-start`) tags it, and any /resume or
+# /clear after, once the CLI knows. Only on the terminal's own tmux (this
+# script runs as root there); anywhere else the tmux call fails quietly.
+tag_window() {
+    [ -n "${TMUX:-}" ] && [ -n "${TMUX_PANE:-}" ] || return 0
+    if [ -n "$1" ]; then
+        tmux set-option -w -t "$TMUX_PANE" @brain_session "$1" >/dev/null 2>&1 || true
+    else
+        tmux set-option -w -u -t "$TMUX_PANE" @brain_session >/dev/null 2>&1 || true
+    fi
+}
+picks_its_own=0
+for arg in "$@"; do
+    case "$arg" in
+        -c|--continue|-r|--resume|--resume=*|--session-id|--session-id=*) picks_its_own=1 ;;
+    esac
+done
+new_session() {
+    new_id=""
+    [ "$picks_its_own" = 1 ] || new_id=$(cat /proc/sys/kernel/random/uuid 2>/dev/null || true)
+    tag_window "$new_id"
+}
+
 if [ -n "$resume_id" ]; then
+    tag_window "$resume_id"
     # --resume can fail (the CLI pruned it, or it is from an incompatible
     # version). Falling through to a normal session beats a terminal that
     # exits on open.
@@ -170,4 +201,8 @@ if [ -n "$resume_id" ]; then
     echo "That conversation could not be resumed — starting a new session."
 fi
 
+new_session
+if [ -n "$new_id" ]; then
+    exec "$CLAUDE_RUN" --session-id "$new_id" "$@"
+fi
 exec "$CLAUDE_RUN" "$@"

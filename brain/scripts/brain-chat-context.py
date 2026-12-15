@@ -79,9 +79,36 @@ def context_for(prompt: str, session_id: str = "") -> str:
     return str(text or "")[:MAX_CONTEXT]
 
 
+def session_start(event: dict) -> None:
+    """``--session-start``, the terminal's SessionStart hook: tell the panel
+    which conversation the Claude in this tmux pane holds now (a start, a
+    /resume, a /clear), so the chat never resumes it beside the terminal
+    (`server.h_terminal_holds`, #1915). Prints nothing; a panel that does not
+    answer costs only the tag."""
+    pane = os.environ.get("TMUX_PANE", "")
+    session_id = event.get("session_id") if isinstance(event, dict) else ""
+    if not pane or not isinstance(session_id, str) or not session_id:
+        return
+    request = urllib.request.Request(
+        f"{PANEL_URL}/api/terminal/holds", method="POST",
+        data=json.dumps({"pane": pane, "session_id": session_id[:128]}).encode(),
+        headers={"Content-Type": "application/json",
+                 "X-Brain-Conversations": os.environ.get(
+                     "BRAIN_CONVERSATIONS_KEY", "")})
+    opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))
+    with opener.open(request, timeout=BUDGET_S):
+        pass
+
+
 def main(stdin=None, stdout=None) -> int:
     stdin = stdin or sys.stdin
     stdout = stdout or sys.stdout
+    if "--session-start" in sys.argv[1:]:
+        try:
+            session_start(json.loads(stdin.read() or "{}"))
+        except Exception:  # noqa: BLE001 — a hook that fails adds nothing
+            pass
+        return 0
     try:
         event = json.loads(stdin.read() or "{}")
         prompt = event.get("prompt") if isinstance(event, dict) else ""

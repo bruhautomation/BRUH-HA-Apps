@@ -2623,10 +2623,14 @@ def _tmux_target() -> str | None:
 def terminal_windows() -> list[dict]:
     """brAIn's windows in the terminal, read off tmux itself.
 
-    Only windows brAIn opened (they carry a nonce): somebody's own shell is
-    theirs, and is never listed, counted or closed. ``session_id`` is the
-    conversation the window resumed, empty for one that started a new
-    conversation with a first message.
+    Windows brAIn opened (they carry a nonce, ``own``) and every window
+    whose Claude said which conversation it holds (``session_id``, set by
+    brain-terminal-start as it starts the CLI and by the terminal's
+    SessionStart hook on a /resume or /clear, `tag_terminal_pane`): the
+    terminal's first window, which ttyd starts, is one of those, and was
+    invisible here, so the chat resumed its conversation beside it (#1915).
+    Somebody's own shell carries neither and is never listed. Only ``own``
+    windows are ever closed or counted against a cap.
     """
     proc = _tmux(["list-windows", "-a", "-F", _WINDOW_FIELDS])
     if proc is None or proc.returncode != 0:
@@ -2635,7 +2639,7 @@ def terminal_windows() -> list[dict]:
     now = time.time()
     for line in proc.stdout.splitlines():
         parts = line.split("\t")
-        if len(parts) < 8 or not parts[4]:
+        if len(parts) < 8 or not (parts[4] or safe_id(parts[3])):
             continue
         try:
             activity = float(parts[6] or 0)
@@ -2644,6 +2648,7 @@ def terminal_windows() -> list[dict]:
         sid = parts[3] if safe_id(parts[3]) else ""
         out.append({"tmux_session": parts[0], "window_id": parts[1],
                     "index": parts[2], "session_id": sid, "nonce": parts[4],
+                    "own": bool(parts[4]),
                     "active": parts[5] == "1", "activity": activity,
                     "idle_s": max(0.0, now - activity) if activity else 0.0,
                     "command": parts[7]})
@@ -2670,9 +2675,51 @@ def select_terminal_window(window_id: str) -> bool:
 
 def close_terminal_window(window_id: str) -> bool:
     """Close one of brAIn's windows (never anybody else's)."""
-    if not any(w["window_id"] == window_id for w in terminal_windows()):
+    if not any(w["window_id"] == window_id and w["own"]
+               for w in terminal_windows()):
         return False
     proc = _tmux(["kill-window", "-t", window_id])
+    return proc is not None and proc.returncode == 0
+
+
+# How long a terminal window must have printed nothing before the chat may
+# take its conversation back (`release_terminal_window`): tmux cannot see
+# whether Claude is mid-answer, and output is the sign it is.
+RELEASE_IDLE_S = float(os.environ.get("BRAIN_TERMINAL_RELEASE_IDLE_S", "5"))
+TERMINAL_BUSY = ("The terminal is still answering in this conversation. Let it "
+                 "finish there, then switch.")
+
+
+def release_terminal_window(window: dict) -> bool:
+    """Hand a conversation back from the terminal to the chat: the mirror
+    of `handoff`, which stops the chat's process before the terminal
+    resumes it. The Claude in that window is ended and a fresh terminal
+    session starts in its place (`brain-terminal-start --no-handoff`), so
+    the window stays and one conversation never has two processes (#1915).
+    Refused (False) while the window is still printing."""
+    if float(window.get("idle_s") or 0) < RELEASE_IDLE_S:
+        return False
+    window_id = str(window.get("window_id") or "")
+    if not re.fullmatch(r"@\d+", window_id):
+        return False
+    _tmux(["set-option", "-w", "-u", "-t", window_id, WINDOW_SESSION_OPT])
+    proc = _tmux(["respawn-pane", "-k", "-t", window_id, "-c", WORK_DIR,
+                  TERMINAL_START, "--no-handoff"], timeout=10)
+    return proc is not None and proc.returncode == 0
+
+
+def tag_terminal_pane(pane: str, session_id: str) -> bool:
+    """Record which conversation the Claude in one terminal pane holds, as
+    the terminal's SessionStart hook reports it (a /resume or /clear inside
+    the CLI changes it). Only a pane on the terminal's own server."""
+    if not re.fullmatch(r"%\d+", pane or "") or not safe_id(session_id):
+        return False
+    proc = _tmux(["display-message", "-p", "-t", pane, "#{window_id}"])
+    window = proc.stdout.strip() if proc is not None and proc.returncode == 0 else ""
+    if not re.fullmatch(r"@\d+", window):
+        return False
+    proc = _tmux(["set-option", "-w", "-t", window, WINDOW_SESSION_OPT,
+                  session_id])
     return proc is not None and proc.returncode == 0
 
 
@@ -3277,7 +3324,8 @@ class SessionRegistry:
         opened are ever candidates. The conversation stays Claude Code's,
         and the list reopens it.
         """
-        idle = [w for w in windows if w["idle_s"] >= TERMINAL_IDLE_S]
+        idle = [w for w in windows
+                if w.get("own") and w["idle_s"] >= TERMINAL_IDLE_S]
         if not idle:
             return False
         victim = max(idle, key=lambda w: w["idle_s"])
@@ -3307,8 +3355,8 @@ class SessionRegistry:
             others, idle = self._idle_others(target)
             # brAIn's terminal windows are Claude processes too, and count
             # against a person's cap like any chat.
-            windows = await asyncio.to_thread(terminal_windows) \
-                if len(others) < cap else []
+            windows = [w for w in await asyncio.to_thread(terminal_windows)
+                       if w["own"]] if len(others) < cap else []
             if len(others) + len(windows) < cap:
                 break
             if not idle:

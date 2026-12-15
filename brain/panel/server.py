@@ -31618,6 +31618,16 @@ def _terminal_settings() -> dict:
     """The terminal session's own `--settings`, built from what the chat's
     spawn is built from."""
     out = chat_session.conversation_settings()
+    # The terminal's Claude says which conversation its pane holds on every
+    # start, /resume and /clear (`h_terminal_holds`, #1915); the chat's
+    # processes are the panel's own and need no such word.
+    hook = chat_session.CONTEXT_HOOK or ""
+    if hook and os.path.isfile(hook):
+        out.setdefault("hooks", {})["SessionStart"] = [{"hooks": [{
+            "type": "command",
+            "command": f"python3 {hook} --session-start",
+            "timeout": chat_session.CONTEXT_HOOK_TIMEOUT,
+        }]}]
     # Always, where the chat adds it only in bypass: a deny the project file
     # already holds costs nothing when the session asks, and the terminal's
     # switch is read by the start script, after this file was written.
@@ -33950,6 +33960,20 @@ CHATS_PAGE = 30
 CHATS_MAX = 400
 
 
+async def h_terminal_holds(request: web.Request) -> web.Response:
+    """POST {pane, session_id}: the terminal's SessionStart hook says which
+    conversation the Claude in its pane now holds (`brain-chat-context.py
+    --session-start`), so a /resume or /clear inside the CLI keeps the
+    window's tag true and the chat never resumes it beside the terminal
+    (#1915). The terminal's Claude holds the key; nothing else may tag."""
+    _conversations_gate(request)
+    body = await _json_body(request)
+    tagged = await asyncio.to_thread(
+        chat_session.tag_terminal_pane, str(body.get("pane") or ""),
+        str(body.get("session_id") or ""))
+    return web.json_response({"ok": bool(tagged)})
+
+
 async def h_terminal_select(request: web.Request) -> web.Response:
     """POST {window_id}: bring one of brAIn's terminal windows forward."""
     _drive_gate(request)
@@ -34020,6 +34044,18 @@ def _conversation_source_counts() -> list[dict]:
     return out
 
 
+async def _take_back_from_terminal(session_id: str) -> None:
+    """Before the chat takes up a conversation a terminal window still runs
+    (the window Continue opened, or the terminal's own first window): end
+    that Claude first, the way `handoff` stops the chat's before the
+    terminal resumes it. Taking it up beside the terminal's process forked
+    the conversation (#1915). Refused while the terminal is answering."""
+    window = await asyncio.to_thread(chat_session.terminal_holds, session_id)
+    if window is not None and not await asyncio.to_thread(
+            chat_session.release_terminal_window, window):
+        raise web.HTTPConflict(reason=chat_session.TERMINAL_BUSY)
+
+
 async def h_chat_adopt(request: web.Request) -> web.Response:
     """Take up whatever the classic terminal was last doing.
 
@@ -34044,8 +34080,8 @@ async def h_chat_adopt(request: web.Request) -> web.Response:
     conversation already held is attached rather than spawned twice, and
     nothing is stopped to make the switch: a chat mid-answer goes on
     answering in the background, which is why this no longer refuses one.
-    The terminal's Claude is left completely alone — it is somebody's shell
-    and killing it is not ours to do.
+    The terminal's Claude is ended only when it holds the very conversation
+    being taken up (`_take_back_from_terminal`, #1915), and its window stays.
     """
     _conversations_gate(request)
     registry = _chat_registry()
@@ -34066,6 +34102,7 @@ async def h_chat_adopt(request: web.Request) -> web.Response:
         # read as "nothing to take up" — and the pane went on showing the
         # scrollback from before the handoff, with the terminal's turns
         # missing. Nothing is running here to lose, so re-read it.
+        await _take_back_from_terminal(chosen["id"])
         replay = await asyncio.to_thread(
             conversations.transcript, chat_session.WORK_DIR, chosen["id"])
         try:
@@ -34082,6 +34119,7 @@ async def h_chat_adopt(request: web.Request) -> web.Response:
         # switching is then just a change of renderer, which is the point.
         return web.json_response({"ok": True, "adopted": False,
                                   "session_id": attached.session_id})
+    await _take_back_from_terminal(chosen["id"])
     replay = []
     if registry.get(chosen["id"]) is None:
         replay = await asyncio.to_thread(
@@ -35094,6 +35132,7 @@ def make_app() -> web.Application:
     app.router.add_get("/api/conversations/search", h_conversations_search)
     app.router.add_post("/api/conversations/file", h_conversations_file)
     app.router.add_get("/api/claude-connector", h_claude_connector)
+    app.router.add_post("/api/terminal/holds", h_terminal_holds)
     app.router.add_post("/api/own", h_own)
     app.router.add_post("/api/chat/resume", h_chat_resume)
     app.router.add_post("/api/chat/model", h_chat_model)
