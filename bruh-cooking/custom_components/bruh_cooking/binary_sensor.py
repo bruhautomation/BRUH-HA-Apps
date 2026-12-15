@@ -80,12 +80,15 @@ class BrevilleBinarySensor(BrevilleEntity, BinarySensorEntity):
             return self.appliance.on_account
         return super().available
 
+    def _has_error(self) -> bool:
+        return self.coordinator.error(self.appliance) not in ("none", None)
+
     @property
     def extra_state_attributes(self) -> dict[str, Any] | None:
         key = self.entity_description.key
         if key == "cooking" and not self.coordinator.in_contact(self.appliance):
             return self.coordinator.last_known(self.appliance)
-        if key == "problem" and self.appliance.status.error == "none":
+        if key == "problem" and not self._has_error():
             # Out of contact with no error behind it: why, since when and what
             # to try, on this entity, so a read of it alone says the appliance
             # cannot be heard (cause: offline). It turns on for that once the
@@ -101,11 +104,15 @@ class BrevilleBinarySensor(BrevilleEntity, BinarySensorEntity):
         if self.entity_description.key == "cooking" and not self.coordinator.in_contact(appliance):
             # The last known value, marked as old: on when a cook was open as
             # contact went (the status sensor's offline_reason says it may have
-            # ended since), otherwise off.
+            # ended since), otherwise off; unknown when it has never been heard
+            # from and no cook is kept.
+            if self.coordinator.nothing_known(appliance):
+                return None
             return self.coordinator.cook_open(appliance)
-        if self.entity_description.key == "problem" and self.coordinator.offline_problem(appliance):
-            # Out of contact past OFFLINE_PROBLEM_AFTER is a problem too: nothing
-            # can be started, watched or stopped from here. Its offline_since,
+        if self.entity_description.key == "problem":
+            # The error last reported (kept while it is offline, and across a
+            # restart), or out of contact past OFFLINE_PROBLEM_AFTER
+            # (offline_problem): nothing can be started, watched or stopped from here. Its offline_since,
             # offline_reason and offline_to_try say since when, why and what to try.
-            return True
+            return self._has_error() or self.coordinator.offline_problem(appliance)
         return self.entity_description.value_fn(appliance)
