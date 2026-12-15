@@ -213,7 +213,7 @@ p { margin: 0; }
   line-height: var(--lh-body); }
 .roll-chip .rname:first-child { grid-row: 1; }
 .roll-chip .rtag::before { content: "\00b7\00a0"; color: var(--ink-3); font-weight: 400; }
-/* The phone's one chip: one line, "Text prints on: Left roll · 995 left"
+/* The phone's one chip: one line, "Text prints on: Left roll · 995 labels"
  * (#1804), so the bar is one row at 390px. */
 .chip-one #statusText { display: grid; min-width: 0; text-align: left; }
 .chip-one .bayline { display: flex; gap: var(--sp-1); align-items: baseline; min-width: 0;
@@ -918,14 +918,11 @@ input[type="checkbox"] { width: 20px; height: 20px; min-height: 0; }
    * new shape to solve it. */
   .quick-see { grid-column: 2; grid-row: 1 / span 2; }
   /* Full width is a phone's shape. A 700px Print button is not a bigger
-   * target, it is a button that has lost its edges. And the order flips:
-   * on a phone Print comes before the secondary controls because it is what
-   * you do next after looking at the preview, but on a wide screen the
-   * whole form is open beside the picture and an action above the settings
-   * it acts on reads as a step out of sequence. */
-  .quick-do > .printrow { order: 2; }
+   * target, it is a button that has lost its edges. Print stays directly
+   * under the box you type in, as on a phone, with the options after it:
+   * an order flip that put the open options first pushed Print 400px away
+   * from the text and the picture (#1972). */
   .printrow > .btn.wide { width: auto; justify-self: start; }
-  .quick-more { order: 1; }
 }
 
 /* ── The design bar's sheet ──────────────────────────────────────────── */
