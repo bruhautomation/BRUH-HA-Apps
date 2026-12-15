@@ -13924,6 +13924,7 @@ async function refreshNotes() {
     renderNotes();
   }
   syncNotesCount();
+  refreshBacklog();
 }
 
 function syncNotesCount() {
@@ -13965,6 +13966,125 @@ function renderNotes() {
     body.innerHTML = renderMarkdown(String(n.body || ""));
     item.append(head, body);
     list.appendChild(item);
+  });
+}
+
+// brAIn's own list (#1903; `backlog.py`, `/api/backlog`): what it works
+// next, one item a night while the house is quiet; what only the household
+// can pick up (a chat request left unfinished, found from the conversation's
+// shape); and what the nightly step did lately, each change undone from
+// History › Changes. Drawn above the notes because the weekly note lists
+// what shipped from it.
+const backlogState = { data: null, error: "" };
+
+async function refreshBacklog() {
+  try {
+    backlogState.data = await api("api/backlog");
+    backlogState.error = "";
+  } catch (e) {
+    backlogState.error = e.message;
+  }
+  if (currentView === "notes") renderBacklog();
+}
+
+const BACKLOG_DONE = {
+  applied: "Done on its own",
+  offered: "Offered to you",
+  refused: "Left for you",
+  failed: "Could not finish",
+};
+
+function backlogRow(title, lines, acts, cls) {
+  const li = el("li", "backlogrow" + (cls ? " " + cls : ""));
+  li.appendChild(el("div", "backlogwhat", title));
+  lines.filter(Boolean).forEach((line) => {
+    const p = el("p", "backlogline");
+    if (Array.isArray(line)) {
+      p.appendChild(el("b", null, line[0]));
+      p.appendChild(document.createTextNode(" " + line[1]));
+    } else {
+      p.textContent = line;
+    }
+    li.appendChild(p);
+  });
+  if (acts.length) {
+    const box = el("div", "backlogacts");
+    acts.forEach((a) => box.appendChild(a));
+    li.appendChild(box);
+  }
+  return li;
+}
+
+function backlogPress(label, cls, fn) {
+  const btn = el("button", "btn small" + (cls ? " " + cls : ""), label);
+  btn.type = "button";
+  btn.addEventListener("click", () => fn(btn));
+  return btn;
+}
+
+function renderBacklog() {
+  const box = $("#backlogBox");
+  if (!box) return;
+  const d = backlogState.data;
+  box.hidden = !d;
+  if (!d) return;
+  const name = d.name || "brAIn";
+  $("#backlogTitle").textContent = `${name}'s own list`;
+  const sub = !d.on
+    ? `The Learning loop is off in ⚙ › Features, so ${name} keeps this list but works none of it.`
+    : d.acts
+      ? `${name} works the top item one night at a time while the house is quiet, and every change can be undone from History.`
+      : `${name} works the top item one night at a time. “Let ${name} act without asking” is off, so each one is offered to you rather than done.`;
+  $("#backlogSub").textContent = d.when && d.on ? `${sub} Not tonight yet: ${d.when}.` : sub;
+  const list = $("#backlogList");
+  list.textContent = "";
+  const items = d.items || [];
+  if (!items.length) {
+    list.appendChild(el("li", "backlogline", "Nothing on it right now. Habits, routines and anything left unfinished in the chat land here."));
+  }
+  items.forEach((it) => {
+    const acts = [];
+    const lines = [];
+    if (it.kind === "chat") {
+      lines.push(["Left unfinished in the chat.", it.why]);
+      acts.push(backlogPress("Pick up in Ask", "primary", () => {
+        switchView("terminal");
+        resumeConversation({ id: it.session_id });
+      }));
+      acts.push(backlogPress("Drop it", "ghost", async (btn) => {
+        btn.disabled = true;
+        try {
+          backlogState.data = await api("api/backlog/drop", {
+            method: "POST", body: JSON.stringify({ id: it.id }) });
+          renderBacklog();
+        } catch (e) { toast(e.message); btn.disabled = false; }
+      }));
+    } else {
+      lines.push(it.id === d.next ? ["Next.", it.why] : it.why);
+      if (!it.workable && it.needs) lines.push(it.needs);
+      acts.push(backlogPress("See it", "ghost", () => switchView("findings")));
+    }
+    list.appendChild(backlogRow(it.title, lines, acts, it.id === d.next ? "next" : ""));
+  });
+  const done = d.done || [];
+  const doneBox = $("#backlogDoneBox");
+  doneBox.hidden = !done.length;
+  const dlist = $("#backlogDone");
+  dlist.textContent = "";
+  done.forEach((r) => {
+    const acts = r.outcome === "applied"
+      ? [backlogPress("Undo in History", "ghost", () => {
+        todayState.histFilter = "changes";
+        todayState.histPicked = true;
+        switchView("archive");
+      })] : [];
+    dlist.appendChild(backlogRow(r.title, [
+      [BACKLOG_DONE[r.outcome] || "Done", `${dateAt(r.at)}, ${clockAt(r.at)}.`],
+      // The reason is a clause in code ("a house rule says …"); a line
+      // on its own reads as a sentence.
+      r.outcome === "applied" || !r.reason ? ""
+        : r.reason.charAt(0).toUpperCase() + r.reason.slice(1).replace(/\.?$/, "."),
+    ], acts));
   });
 }
 

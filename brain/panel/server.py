@@ -151,6 +151,7 @@ import answers as answers_mod
 import appliances
 import atomic_write
 import automation_writer
+import backlog
 import baselines
 import brain_status
 import brief
@@ -2305,17 +2306,42 @@ def _rhythm_diagnostics() -> dict:
     }
 
 
-def _learning_diagnostics() -> dict:
+# A study request older than this that has not started was never picked
+# up: requests run one after another, and five onboarding sessions of the
+# longest allowed length end well inside it.
+STUDY_WAIT_S = 6 * 3600
+
+
+def _learning_diagnostics(curious: dict | None = None,
+                          settings: dict | None = None,
+                          now: float | None = None) -> dict:
     """When each learning loop last PRODUCED something, for the health
     verdict's stall rule (`health._learning_problems`): curiosity's last
-    answer that was filed, the newest built-in study topic studied, and the
+    answer that was filed, the newest study that finished (a built-in
+    topic's stamp, or a session the journal says ended well), and the
     consolidator's newest change to memory. `off` is the household's
     switch (⚙ › Features › Learning loop; curiosity also has its own
     option), and a loop switched off is never flagged. `since` is the
     oldest memory version kept, so a loop that has never produced anything
-    is judged against how long brAIn has been learning. Never raises: a
-    store that cannot be read is a field left out."""
+    is judged against how long brAIn has been learning.
+
+    Curiosity and study also say whether they had anything to do (`idle`)
+    and, when they did, what is holding them (`holding`, a sentence), so a
+    quiet loop is not called stalled (#1925, #1926). Study runs only when
+    someone asks (the `brain.study` service, the ask bar, a chat, `brain
+    learn`): nothing schedules it, so a long gap is nobody asking. It is
+    due when a request has waited without starting or a session asked for
+    in the last fortnight failed. Curiosity is due when the manual-action
+    ledger holds a question it may ask (`curious["due"]`) or an asking in
+    the fortnight failed; with every subject settled or waiting for more
+    evidence it had nothing to wonder about. The consolidator keeps the
+    plain rule. Never raises: a store that cannot be read is a field left
+    out."""
     import memory_history  # noqa: PLC0415 — only this reader needs it
+    now = time.time() if now is None else now
+    if curious is None:
+        curious = _curiosity_diagnostics()
+    window = now - health.LEARNING_STALL_DAYS * 86400
     try:
         learning = features.learning_on()
     except Exception:  # noqa: BLE001 — unreadable is on, the visible way
@@ -2323,14 +2349,41 @@ def _learning_diagnostics() -> dict:
     out: dict = {"curiosity": {"off": not (learning and _curiosity_enabled())},
                  "study": {"off": not learning},
                  "consolidator": {"off": not learning}}
+    failed_asks: list[dict] = []
     try:
         log_rows = curiosity.load().get("log") or []
         filed = [int(r.get("ts") or 0) for r in log_rows
-                 if r.get("filed") or r.get("status") in ("explained", "guessed")]
+                 if r.get("filed") in ("memory", "hypothesis")
+                 or r.get("status") in ("explained", "guessed")]
         if filed:
             out["curiosity"]["last"] = max(filed)
+        failed_asks = [r for r in log_rows if r.get("status") == "failed"
+                       and int(r.get("ts") or 0) >= max(
+                           window, out["curiosity"].get("last", 0))]
     except Exception as exc:  # noqa: BLE001
         log.debug("learning: curiosity unreadable: %s", exc)
+    if isinstance(curious, dict) and "due" in curious:
+        cur = out["curiosity"]
+        cur["idle"] = not curious["due"] and not failed_asks
+        cur["holding"] = ""
+        if curious["due"]:
+            try:
+                cur["holding"] = _resident_gate(
+                    settings if settings is not None
+                    else settings_store.load())
+            except Exception as exc:  # noqa: BLE001
+                log.debug("learning: run gate unreadable: %s", exc)
+            if not cur["holding"] and hypotheses.budget() <= 0:
+                cur["holding"] = ("every slot for brAIn's guesses is taken "
+                                  "by one waiting for an answer in Needs you, "
+                                  "and it asks nothing new until one is "
+                                  "answered or expires")
+        if not cur["holding"] and failed_asks:
+            why = str(failed_asks[-1].get("error") or "").strip()
+            cur["holding"] = ("its last asking failed" if len(failed_asks) == 1
+                              else f"its last {len(failed_asks)} askings failed")
+            cur["holding"] += (
+                f" ({journal.scrub(why)[:160]})" if why else "")
     try:
         topics = json.loads((MEMORY_DIR / "curriculum.json").read_text(
             encoding="utf-8"))
@@ -2340,6 +2393,38 @@ def _learning_diagnostics() -> dict:
             out["study"]["last"] = max(stamps)
     except (OSError, ValueError, AttributeError):
         pass
+    try:
+        study = out["study"]
+        runs = [r for r in journal.tail(journal.MAX_LINES)
+                if r.get("source") == "study"]
+        ended = [int(float(r.get("ts") or 0)) for r in runs if r.get("ok")]
+        if ended:
+            study["last"] = max(study.get("last", 0), max(ended))
+        failed = [r for r in runs if not r.get("ok")
+                  and float(r.get("ts") or 0) >= max(window,
+                                                     study.get("last", 0))]
+        try:
+            waiting = [p.stat().st_mtime for p in
+                       onboarding.STUDY_REQUESTS_DIR.glob("*.json")]
+        except OSError:
+            waiting = []
+        stuck = [t for t in waiting if now - t > STUDY_WAIT_S]
+        study["idle"] = not failed and not stuck
+        study["holding"] = ""
+        if stuck:
+            study["holding"] = (
+                f"{len(stuck)} study request{'' if len(stuck) == 1 else 's'} "
+                f"from {health._day(min(stuck))} never started, so nothing is "
+                "picking requests up (the study watcher)")
+        elif failed:
+            why = str(failed[-1].get("error") or "").strip()
+            study["holding"] = (
+                "the last study session asked for failed" if len(failed) == 1
+                else f"the last {len(failed)} study sessions asked for failed")
+            study["holding"] += (
+                f" ({journal.scrub(why)[:160]})" if why else "")
+    except Exception as exc:  # noqa: BLE001
+        log.debug("learning: study activity unreadable: %s", exc)
     try:
         kept = memory_history.versions()
         if kept:
@@ -2386,6 +2471,9 @@ def _curiosity_diagnostics() -> dict:
             # (the memory queue's rule).
             "curious_about": ranked[:8],
             "curious_total": len(ranked),
+            # What it may ask now or once today's or this week's question
+            # is spent: the learning stall rule's "had something to do".
+            "due": sum(1 for r in ranked if r.get("why") or r.get("hold")),
             "learned": curiosity.recent(store, 8),
         }
     except Exception as exc:  # noqa: BLE001 — a section that took the
@@ -2536,6 +2624,10 @@ async def _weekly_state(now: float) -> dict:
         limit=usage_pressure.report_lines(
             tally, await asyncio.to_thread(settings_store.load)))
     state["limit_tally"] = tally
+    # What the nightly step changed on its own this week, in code: the
+    # note's closing list (`backlog.shipped_section`), never paraphrased.
+    state["own_work"] = backlog.shipped(
+        (await asyncio.to_thread(backlog.load))["log"], since, now)
     return state
 
 
@@ -2676,6 +2768,8 @@ async def _send_weekly(now: float, *, pressed: bool = False) -> str:
         WEEKLY_STATE["last_error"] = "the reply was too short to send"
         log.warning("weekly report: %s", WEEKLY_STATE["last_error"])
         return ""
+    body += backlog.shipped_section(state.get("own_work") or [],
+                                    personality.assistant_name())
 
     WEEKLY_STATE["last_error"] = ""
     WEEKLY_STATE["last_text"] = body
@@ -5093,7 +5187,350 @@ async def _heal_loop():
             raise
         except Exception as exc:  # noqa: BLE001 — the loop outlives a pass
             log.warning("healing loop failed: %s", exc)
+        # The same night, the same window: one item off brAIn's own list
+        # (`run_own_work`), whatever `self_healing` says.
+        try:
+            await _own_work_tick(time.time())
+        except asyncio.CancelledError:
+            raise
+        except Exception as exc:  # noqa: BLE001 — the loop outlives a step
+            log.warning("own list tick failed: %s", exc)
         await asyncio.sleep(HEAL_POLL_S)
+
+
+# -- brAIn's own list, worked one item a night (#1903; `backlog.py`) --------
+
+OWN_WORK_STATE: dict = {"running": False, "last": None}
+OWN_WORK_SOURCE = "own_work"
+
+
+# Keys a script step may carry that call nothing themselves (`_own_steps`).
+_OWN_QUIET_KEYS = frozenset({
+    "alias", "enabled", "continue_on_error", "delay", "wait_template",
+    "wait_for_trigger", "timeout", "condition", "conditions", "variables",
+    "stop", "error", "response_variable", "if", "data", "target",
+    "entity_id", "metadata"})
+_OWN_NESTED_KEYS = ("sequence", "default", "then", "else", "parallel")
+# Keys that make a step run something, so a `condition:` beside one is
+# not a plain condition step.
+_OWN_RUN_KEYS = frozenset(_OWN_NESTED_KEYS) | {
+    "choose", "repeat", "if", "scene", "event", "action", "service",
+    "sequence", "wait_for_trigger", "stop"}
+
+
+def _own_steps(config) -> tuple[list[dict], bool]:
+    """Every step of an automation that calls something, as the
+    `call_service` the gate's own consequence reader takes, nested steps
+    (`choose`, `if`, `repeat`, `sequence`, `parallel`) included — and
+    whether any step was one the floors cannot read (a device action, a
+    `scene:` shorthand, an event, a call with no domain). An unreadable
+    step is never allowed unattended: the floors cannot say it is safe."""
+    out: list[dict] = []
+    unreadable = False
+
+    def seq(node):
+        if node is None:
+            return
+        for item in node if isinstance(node, list) else [node]:
+            step(item)
+
+    def step(node):
+        nonlocal unreadable
+        if not isinstance(node, dict):
+            unreadable = True
+            return
+        call = node.get("action") or node.get("service")
+        if not call and "condition" in node:
+            # A condition step (`condition: state`, `and`, `template`…)
+            # only reads the house; its own keys are the test's. One that
+            # also carries something that could run (a nested sequence, a
+            # scene, an event) is not one the floors can vouch for.
+            if set(node) & _OWN_RUN_KEYS:
+                unreadable = True
+            return
+        if call:
+            call = str(call)
+            if "." not in call:
+                unreadable = True
+                return
+            domain, service = call.split(".", 1)
+            data = dict(node.get("data") or {}) \
+                if isinstance(node.get("data"), dict) else {}
+            for key in ("target", "entity_id"):
+                value = node.get(key)
+                if isinstance(value, dict):
+                    data.update(value)
+                elif value:
+                    data["entity_id"] = value
+            out.append({"domain": domain, "service": service, "data": data})
+            return
+        for key in _OWN_NESTED_KEYS:
+            seq(node.get(key))
+        choose = node.get("choose")
+        for option in choose if isinstance(choose, list) else (
+                [choose] if choose else []):
+            seq(option.get("sequence") if isinstance(option, dict) else option)
+        if isinstance(node.get("repeat"), dict):
+            seq(node["repeat"].get("sequence"))
+        known = _OWN_QUIET_KEYS | set(_OWN_NESTED_KEYS) | {"choose", "repeat"}
+        if set(node) - known:
+            unreadable = True
+
+    if isinstance(config, dict):
+        seq(config.get("actions") if "actions" in config
+            else config.get("action"))
+    return out, unreadable
+
+
+def _live_automation(entry_id: str) -> dict | None:
+    """The entry in automations.yaml with this id, read now, parsed the way
+    the checks snapshot parses it (Home Assistant's tags tolerated)."""
+    from checks._util import load_yaml_file  # noqa: PLC0415
+
+    data = load_yaml_file(os.path.join(automation_writer.CONFIG_DIR,
+                                       automation_writer.AUTOMATIONS_FILE))
+    found = [e for e in data or [] if isinstance(e, dict)
+             and str(e.get("id") or "") == entry_id] \
+        if isinstance(data, list) else []
+    return found[0] if len(found) == 1 else None
+
+
+def _own_rebase(row: dict) -> tuple[dict | None, str]:
+    """A proposal that edits somebody's automation, made true of the entry
+    as it is NOW, or `(None, why)`.
+
+    The row's config is the whole automation as it was when offered, and
+    the accept splices it over the live entry — so a hand edit since, or a
+    second change brAIn applied to the same routine, would be silently
+    undone. A routine addition (`adds`) is re-derived onto the live entry
+    (so a second habit on the same routine still lands beside the first);
+    anything else must find the entry exactly as it was built from
+    (`built_from`), or nothing is written."""
+    if not row.get("edits"):
+        return row, ""
+    live = _live_automation(str(row["edits"]))
+    if live is None:
+        return None, ("the automation it changes is no longer in "
+                      "automations.yaml as one entry, so brAIn did not write it")
+    adds = row.get("adds") if isinstance(row.get("adds"), dict) else None
+    if adds:
+        entity = str(adds.get("entity_id") or "")
+        if routines._mentions(live, entity):
+            return None, "the routine already does this"
+        config = routines.with_action(live, str(adds.get("service") or ""),
+                                      entity)
+        if config != row.get("config"):
+            row = proposals.rebase(int(row["ts"]), config) or row
+            if row.get("config") != config:
+                return None, "brAIn could not bring the offer up to date"
+        return row, ""
+    if not row.get("built_from") or \
+            proposals.config_digest(live) != row["built_from"]:
+        return None, ("the automation was changed after this was offered, so "
+                      "brAIn did not write over it")
+    return row, ""
+
+
+async def _own_work_verdict(row: dict) -> tuple[str, str, bool]:
+    """May the nightly step accept this proposal on its own?
+
+    `(verdict, why, held)`. Decided in code, never by a model, in the order
+    every other path keeps: the floors (the tripwire, the protected list)
+    over every step the automation would run, then the household's own
+    house rules at the minute it would run them, then "Let brAIn act
+    without asking" — off, it is a proposal and nothing changes. `allow`
+    is the only answer that writes anything. `held` marks an answer the
+    night cannot change (a house rule that says ask)."""
+    config = row.get("config")
+    steps, unreadable = _own_steps(config)
+    if not steps:
+        return "deny", "brAIn could not read what this change would do", True
+    if unreadable:
+        # A step the floors cannot read is never allowed unattended; the
+        # household can still accept it with the press.
+        return "ask", ("it has a step brAIn cannot check against your "
+                       "protected list and house rules, so it waits for you"), True
+    triggers = (config.get("triggers") or config.get("trigger") or []) \
+        if isinstance(config, dict) else []
+    triggers = triggers if isinstance(triggers, list) else [triggers]
+    minutes = sorted({m for t in triggers for m in routines._times_of(t)}) \
+        or [_local_minute()]
+    rules = (await asyncio.to_thread(house_rules.load))["rules"]
+    tool = consequence.MCP_PREFIX + "call_service"
+    worst: tuple[str, str] | None = None
+    for step in steps:
+        try:
+            view = await asyncio.wait_for(
+                _gate_view(tool, step, False, states=False), GATE_TIMEOUT_S)
+        except Exception as exc:  # noqa: BLE001 — unread is never allow
+            return "ask", f"could not read the house: {type(exc).__name__}", \
+                False
+        cons = consequence.resolve(tool, step, view)
+        floor = gate.floors(cons, OWN_WORK_SOURCE, False)
+        if floor:
+            gate.STATE["floor"] += 1
+            return "deny", floor[1], True
+        for minute in minutes:
+            rule = house_rules.check(cons, rules, minute)
+            if rule and (worst is None or rule[0] == "deny"):
+                worst = rule
+    if worst and worst[0] == "deny":
+        return "deny", worst[1], True
+    if not _acts_without_asking():
+        return "ask", ("\u201cLet brAIn act without asking\u201d is off, so it "
+                       "waits for your yes"), False
+    if worst:
+        return "ask", worst[1], True
+    return "allow", "\u201cLet brAIn act without asking\u201d is on", False
+
+
+def _chat_leftovers(now: float) -> list[dict]:
+    """Chat requests left unfinished, read from the kept transcripts."""
+    out = []
+    base = Path(chat_session.TRANSCRIPT_DIR)
+    try:
+        paths = sorted(base.glob("*.json"))
+    except OSError:
+        return []
+    for path in paths:
+        try:
+            if now - path.stat().st_mtime > backlog.CHAT_KEEP_S:
+                continue
+            data = json.loads(path.read_text("utf-8"))
+        except (OSError, ValueError):
+            continue
+        if not isinstance(data, dict):
+            continue
+        sid = str(data.get("session_id") or path.stem)
+        if not chat_session.safe_id(sid):
+            continue
+        meta = data.get("meta") if isinstance(data.get("meta"), dict) else {}
+        fts = int(meta.get("finding_ts") or 0)
+
+        def still_open(fts=fts) -> bool:
+            row = findings_store.get(fts) if fts else None
+            return bool(row) and row.get("status") == "open"
+
+        found = backlog.unfinished(data.get("events") or [], now, still_open)
+        if found:
+            out.append(backlog.chat_item(sid, found))
+    return out
+
+
+def _backlog_listing(now: float | None = None) -> dict:
+    """The list as the panel and the nightly step read it."""
+    now = time.time() if now is None else now
+    state = backlog.load()
+    acts = _acts_without_asking()
+    listed = backlog.items(
+        proposals.listing(), _chat_leftovers(now), state["dropped"],
+        backlog.refused_ids(state["log"]),
+        () if acts else backlog.offered_ids(state["log"]))
+    return {"items": listed, "state": state, "acts": acts, "now": now}
+
+
+def _backlog_payload() -> dict:
+    got = _backlog_listing()
+    nxt = backlog.next_item(got["items"])
+    due, why = False, ""
+    try:
+        due, why = _healing_window(got["now"])
+    except Exception as exc:  # noqa: BLE001 — a dev checkout has no rhythm
+        why = str(exc)[:120]
+    return {
+        "items": got["items"],
+        "next": nxt["id"] if nxt else "",
+        "done": backlog.done(got["state"]["log"], got["now"]),
+        "acts": got["acts"],
+        "on": features.on("learning_loop"),
+        "when": "" if due else why,
+        "name": personality.assistant_name(),
+    }
+
+
+async def run_own_work(now: float | None = None) -> dict:
+    """One night's step: the next item on brAIn's own list, and only that.
+
+    The night is marked before anything is tried, so a restart does not
+    work a second item. The item is a proposal a producer composed in code;
+    accepting it is `_decide_proposal`'s accept — write, reload, verify,
+    settle, Undo — the press a person makes, marked `by` this step so
+    History says who did it."""
+    if OWN_WORK_STATE["running"]:
+        return {"error": "already running"}
+    OWN_WORK_STATE["running"] = True
+    now = time.time() if now is None else now
+    night = healing.night_key(_local_now(now))
+    try:
+        got = await asyncio.to_thread(_backlog_listing, now)
+        await asyncio.to_thread(backlog.mark_night, night)
+        item = backlog.next_item(got["items"])
+        if item is None:
+            out = {"night": night, "outcome": "nothing"}
+            OWN_WORK_STATE["last"] = out
+            return out
+        row = await asyncio.to_thread(proposals.get, item["ts"])
+        if row is None or row.get("status") not in proposals.OPEN_STATUSES:
+            out = {"night": night, "outcome": "nothing"}
+            OWN_WORK_STATE["last"] = out
+            return out
+        rebased, stale = await asyncio.to_thread(_own_rebase, row)
+        if rebased is None:
+            verdict, why, held = "ask", stale, True
+        else:
+            row = rebased
+            verdict, why, held = await _own_work_verdict(row)
+        if verdict == "allow":
+            payload, code = await _decide_proposal(
+                int(row["ts"]), "accept", by=OWN_WORK_SOURCE)
+            outcome = backlog.APPLIED if code == 200 else backlog.FAILED
+            why = "" if code == 200 else str(payload.get("error") or "")
+        elif verdict == "deny":
+            outcome = backlog.REFUSED
+        else:
+            outcome = backlog.OFFERED
+        entry = await asyncio.to_thread(backlog.record, {
+            "at": time.time(), "item": item["id"], "title": item["title"],
+            "source": item.get("source"), "outcome": outcome,
+            "reason": why, "held": held}, night)
+        journal.record(OWN_WORK_SOURCE, outcome,
+                       ok=outcome in (backlog.APPLIED, backlog.OFFERED),
+                       error="" if outcome == backlog.APPLIED else why,
+                       extra={"item": item["id"]})
+        out = {"night": night, **entry}
+        OWN_WORK_STATE["last"] = out
+        log.info("own list: %s — %s", outcome, item["title"])
+        return out
+    except Exception as exc:  # noqa: BLE001 — a bad night must not take the loop
+        log.warning("own list step failed: %s", exc)
+        return {"error": str(exc)[:300], "night": night}
+    finally:
+        OWN_WORK_STATE["running"] = False
+
+
+async def _own_work_tick(now: float) -> None:
+    """Once a night, in the window `healing` measured (quiet hours, else an
+    hour past the settle time), while the Learning loop is on."""
+    if not features.on("learning_loop"):
+        return
+    due, _why = _healing_window(now)
+    if not due:
+        return
+    night = healing.night_key(_local_now(now))
+    if (await asyncio.to_thread(backlog.load))["night"] != night:
+        await run_own_work(now)
+
+
+async def h_backlog(request: web.Request) -> web.Response:
+    return web.json_response(await asyncio.to_thread(_backlog_payload))
+
+
+async def h_backlog_drop(request: web.Request) -> web.Response:
+    """The household takes a chat request off the list."""
+    body = await _json_body(request)
+    if not await asyncio.to_thread(backlog.drop, str(body.get("id") or "")):
+        raise web.HTTPBadRequest(text="only a chat request can be dropped")
+    return web.json_response(await asyncio.to_thread(_backlog_payload))
 
 
 def _healing_diagnostics() -> dict:
@@ -18343,6 +18780,9 @@ async def _offer_conditions(snapshot: dict, now: float) -> int:
             if await asyncio.to_thread(proposals.knows, obj):
                 continue
             before = obj.pop("before_config", None)
+            # What the edit was built from, so the nightly step can tell an
+            # automation changed since from the one it was offered against.
+            obj["built_from"] = proposals.config_digest(before) if before else ""
             window = (now - REPLAY_DAYS * 86400, now)
             if before:
                 obj["replay_before"] = await _replay_config(
@@ -18353,6 +18793,46 @@ async def _offer_conditions(snapshot: dict, now: float) -> int:
                 offered += 1
     if offered:
         log.info("proposed %d condition%s from what you keep undoing",
+                 offered, "" if offered == 1 else "s")
+    return offered
+
+
+async def _offer_routine_joins(snapshot: dict, now: float) -> int:
+    """Offer each week-long habit as a step added to the routine already
+    running at that time (`routines.joins`). Returns how many landed.
+
+    Always a proposal: whether brAIn may accept it on its own is the
+    nightly step's question (`run_own_work`), asked through the same
+    floors and house rules as everything else it does unattended."""
+    import aiohttp  # noqa: PLC0415 — as `_offer_routines` does
+
+    try:
+        tz, _name = await asyncio.to_thread(baselines.house_timezone)
+        protected = automation_writer.protected_patterns()
+        found = await asyncio.to_thread(routines.joins, snapshot, None, tz,
+                                        now, protected)
+    except Exception as exc:  # noqa: BLE001 — an offer is optional
+        log.warning("could not read habits for routines: %s", exc)
+        return 0
+    offered = 0
+    async with aiohttp.ClientSession() as session:
+        for obj in found:
+            if await asyncio.to_thread(proposals.knows, obj):
+                continue
+            before = obj.pop("before_config", None)
+            # What the edit was built from, so the nightly step can tell an
+            # automation changed since from the one it was offered against.
+            obj["built_from"] = proposals.config_digest(before) if before else ""
+            window = (now - REPLAY_DAYS * 86400, now)
+            if before:
+                obj["replay_before"] = await _replay_config(
+                    session, before, window[0], window[1], tz)
+            obj["replay"] = await _replay_config(
+                session, obj["config"], window[0], window[1], tz)
+            if await asyncio.to_thread(proposals.add, obj):
+                offered += 1
+    if offered:
+        log.info("proposed %d routine addition%s from what you do by hand",
                  offered, "" if offered == 1 else "s")
     return offered
 
@@ -18991,6 +19471,12 @@ async def run_checks(reason: str = "schedule") -> dict:
             proposed += await _offer_conditions(snapshot, started)
         except Exception as exc:  # noqa: BLE001
             log.warning("could not offer conditions: %s", exc)
+        # And a habit that belongs in a routine already running then
+        # (#1907): an edit of that automation, offered like a condition.
+        try:
+            proposed += await _offer_routine_joins(snapshot, started)
+        except Exception as exc:  # noqa: BLE001
+            log.warning("could not offer routine additions: %s", exc)
         # And the fourth: the schedule that walks a room through the four
         # scenes it now has. Only once they really exist — a schedule
         # naming a scene that is not there errors at 07:00 every morning.
@@ -21762,6 +22248,7 @@ def _diagnostics_payload() -> dict:
     by `brain report`, so there is one answer to "what state is brAIn in".
     """
     settings = settings_store.load()
+    curious = _curiosity_diagnostics()
     options = addon_options.snapshot() or {}
     safe_options = {k: v for k, v in options.items()
                     if not any(w in k for w in _OPTION_SECRET_WORDS)}
@@ -21946,10 +22433,11 @@ def _diagnostics_payload() -> dict:
         # time, and "nothing to be curious about", "asked already this
         # morning" and "the loop died in March" are three silences that
         # look identical from every other surface.
-        "curiosity": _curiosity_diagnostics(),
+        "curiosity": curious,
         # When each learning loop last produced something: a loop that
-        # has gone quiet for a fortnight is a health problem (#1906).
-        "learning": _learning_diagnostics(),
+        # had work and has gone quiet for a fortnight is a health problem
+        # (#1906); one with nothing to do is not (#1925, #1926).
+        "learning": _learning_diagnostics(curious, settings),
         "proposals": _proposals_diagnostics(),
         # Numbers, not the buckets: a bug report needs to know whether
         # the house has been watched and when, not 168 fractions for
@@ -26682,8 +27170,8 @@ async def h_proposal_decide(request: web.Request) -> web.Response:
     return web.json_response(payload, status=status_code)
 
 
-async def _decide_proposal(ts: int, verb: str,
-                           note: str = "") -> tuple[dict, int]:
+async def _decide_proposal(ts: int, verb: str, note: str = "",
+                           by: str = "") -> tuple[dict, int]:
     """Accept or decline, wherever the press came from. `(payload, status)`.
 
     `_end_finding`'s rule, one store over: the Proposals tab's two buttons
@@ -26703,6 +27191,14 @@ async def _decide_proposal(ts: int, verb: str,
         if pending is None or pending.get("status") not in \
                 proposals.OPEN_STATUSES:
             return {"error": "that proposal has already been answered"}, 409
+        if pending.get("adds"):
+            # A routine addition is written onto the routine as it is now,
+            # never over a step added (or a hand edit made) since it was
+            # offered (`_own_rebase`).
+            pending, stale = await asyncio.to_thread(_own_rebase, pending)
+            if pending is None:
+                return {"error": f"brAIn did not add it: {stale}",
+                        **await asyncio.to_thread(_proposals_payload)}, 409
         started = time.time()
         applied, why = await _apply_accepted(pending)
         journal.record("proposal", "applied" if applied else "error",
@@ -26714,10 +27210,12 @@ async def _decide_proposal(ts: int, verb: str,
                     **await asyncio.to_thread(_proposals_payload)}, 409
 
     row = await asyncio.to_thread(proposals.decide, ts, status, note,
-                                  None, applied)
+                                  None, applied, by)
     if row is None:
         return {"error": "that proposal has already been answered"}, 409
-    fact = proposals.memory_line(row, status)
+    # A yes nobody pressed (`by`, the nightly step) is not something the
+    # household said, so it is not filed as their words.
+    fact = "" if by else proposals.memory_line(row, status)
     if fact:
         # The record of a suggestion answered, kept apart from what brAIn
         # knows about the house on Knowledge (#1565).
@@ -26743,7 +27241,10 @@ async def _decide_proposal(ts: int, verb: str,
         payload["undo"] = undo_store.record(
             "automation", proposal=row, written=applied,
             fact=fact, fact_source="homeowner")
-        await _announce_accepted(row, applied)
+        if not by:
+            # The nightly step does not wake anyone: what it did is in
+            # History with its Undo, on its list and in the weekly note.
+            await _announce_accepted(row, applied)
     return payload, 200
 
 
@@ -33968,6 +34469,8 @@ def make_app() -> web.Application:
     app.router.add_get("/api/case/{id}/respond", h_case_respond_result)
     app.router.add_post("/api/case/{id}/{verb}", h_case_verb)
     app.router.add_get("/api/history", h_history)
+    app.router.add_get("/api/backlog", h_backlog)
+    app.router.add_post("/api/backlog/drop", h_backlog_drop)
     app.router.add_get("/api/changes", h_changes)
     app.router.add_post("/api/changes/edit/{ts}/undo", h_change_edit_undo)
     app.router.add_post("/api/changes/call/{ts}/undo", h_change_call_undo)
