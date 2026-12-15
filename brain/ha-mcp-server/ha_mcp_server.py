@@ -1773,7 +1773,7 @@ def call_service(domain, service, data=None, return_response=False, timeout=None
 PANEL_URL = os.environ.get("BRAIN_PANEL_URL", "http://127.0.0.1:8099")
 
 
-def _panel_get(path, timeout=60):
+def _panel_get(path, timeout=60, headers=None):
     """GET one of the panel's own API endpoints over loopback.
 
     The panel is where the action miner lives, and a second copy of "who
@@ -1782,10 +1782,13 @@ def _panel_get(path, timeout=60):
     store files: one implementation, one answer. A panel that is not up is
     reported as such rather than as an empty house.
     """
-    req = urllib.request.Request(f"{PANEL_URL}{path}",
-                                 headers={"Accept": "application/json"})
+    req = urllib.request.Request(f"{PANEL_URL}{path}", headers={
+        "Accept": "application/json", **(headers or {})})
+    # Loopback, never through a proxy an environment happens to name: a
+    # request here can carry the conversations key.
+    opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))
     try:
-        with urllib.request.urlopen(req, timeout=timeout) as response:
+        with opener.open(req, timeout=timeout) as response:
             return json.loads(response.read().decode())
     except Exception as e:  # noqa: BLE001
         return {"error": f"the brAIn panel did not answer: {e}"}
@@ -2187,6 +2190,18 @@ CONVERSATION_CHANNELS = frozenset({"chat", "terminal"})
 # (`chat_session.CONVERSATIONS_GRANT`) and by brain-terminal-start; dropped
 # by `engine._claude_env`, the listeners and the voice pool.
 CONVERSATIONS_GRANT = "BRAIN_CONVERSATIONS"
+# The panel's route asks for the key that comes with the grant
+# (`chat_session.CONVERSATIONS_KEY_ENV`), so a run without it cannot just
+# ask the panel on loopback instead (#1931).
+CONVERSATIONS_KEY = "BRAIN_CONVERSATIONS_KEY"
+CONVERSATIONS_KEY_HEADER = "X-Brain-Conversations"
+CONVERSATIONS_KEY_FILE = "/run/brain-conversations.key"
+
+
+def conversations_search(params, key):
+    """The panel's conversation search, with the key that lets it answer."""
+    return _panel_get(f"/api/conversations/search?{params}",
+                      headers={CONVERSATIONS_KEY_HEADER: key})
 
 
 def search_conversations(query="", days=0, limit=8):
@@ -2206,7 +2221,8 @@ def search_conversations(query="", days=0, limit=8):
         days, limit = 0.0, 8
     params = urllib.parse.urlencode({"q": str(query or "")[:200],
                                      "days": days, "limit": limit})
-    result = _panel_get(f"/api/conversations/search?{params}")
+    result = conversations_search(params,
+                                  os.environ.get(CONVERSATIONS_KEY, ""))
     if isinstance(result, dict) and result.get("error"):
         return result
     rows = (result or {}).get("conversations") or []

@@ -568,6 +568,34 @@ CONTEXT_HOOK_TIMEOUT = 5
 # conversations they are. Never in `engine._claude_env()`, so no run the
 # panel or a listener starts inherits it.
 CONVERSATIONS_GRANT = "BRAIN_CONVERSATIONS"
+# And the secret that goes with it, because the panel's own routes that
+# read conversations (`server._conversations_gate`) answer anything on
+# loopback, and a run with a shell can ask them: a key made fresh each time
+# the panel starts, held in memory, written root-only for
+# brain-terminal-start and the voice pool (root, both), and handed in the
+# environment beside the grant — never on a command line, which `ps` shows
+# every user. The MCP server and the context hook send it as the header.
+CONVERSATIONS_KEY_ENV = "BRAIN_CONVERSATIONS_KEY"
+CONVERSATIONS_KEY_HEADER = "X-Brain-Conversations"
+CONVERSATIONS_KEY_FILE = os.environ.get("BRAIN_CONVERSATIONS_KEY_FILE",
+                                        "/run/brain-conversations.key")
+_CONVERSATIONS_KEY: list[str] = []
+
+
+def conversations_key() -> str:
+    """This panel's key (`CONVERSATIONS_KEY_ENV`), made on first use. A
+    file that cannot be written costs the terminal and voice their search,
+    never the chat's, which is handed the key from memory."""
+    if not _CONVERSATIONS_KEY:
+        key = base64.urlsafe_b64encode(os.urandom(32)).decode().rstrip("=")
+        try:
+            atomic_write.write_text(CONVERSATIONS_KEY_FILE, key + "\n",
+                                    mode=0o600)
+        except OSError as exc:
+            log.warning("conversations key not written (%s): the terminal "
+                        "and voice cannot search past conversations", exc)
+        _CONVERSATIONS_KEY.append(key)
+    return _CONVERSATIONS_KEY[0]
 
 
 def conversation_settings() -> dict:
@@ -1629,8 +1657,9 @@ class ChatSession:
             # `chat` is a channel somebody is watching: the action gate
             # may ask here, where an unattended run is refused instead.
             env={**engine._claude_env(), "BRAIN_CHANNEL": "chat",
-                 **({CONVERSATIONS_GRANT: "1"} if self.reads_conversations
-                    else {})},
+                 **({CONVERSATIONS_GRANT: "1",
+                     CONVERSATIONS_KEY_ENV: conversations_key()}
+                    if self.reads_conversations else {})},
             limit=1024 * 1024,
         )
         # What this process actually runs, as distinct from what the panel

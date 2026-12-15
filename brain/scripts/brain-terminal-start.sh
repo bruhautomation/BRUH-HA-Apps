@@ -157,6 +157,13 @@ fi
 # The person at the terminal may read the household's past conversations
 # (`search_conversations`, which asks for this grant and not only for the
 # channel: `chat` also marks phone replies and tasks). Set here, for the
-# terminal's own Claude, and nowhere a task or a listener starts one.
+# terminal's own Claude, and nowhere a task or a listener starts one. The
+# panel's key goes with it (its routes ask for it, #1931): read with the
+# shell's own redirection from the root-only file the panel writes, so it is
+# never on a command line, and handed to Claude in the environment.
 export BRAIN_CONVERSATIONS=1
+if [ -r /run/brain-conversations.key ]; then
+    read -r BRAIN_CONVERSATIONS_KEY < /run/brain-conversations.key || true
+    export BRAIN_CONVERSATIONS_KEY
+fi
 exec "$CLAUDE_RUN" "$@"

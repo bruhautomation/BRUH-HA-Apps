@@ -642,6 +642,7 @@ def _claude_env() -> dict[str, str]:
     # Reading past conversations is the panel's chat's to grant, per
     # process (`chat_session.CONVERSATIONS_GRANT`), never inherited.
     env.pop("BRAIN_CONVERSATIONS", None)
+    env.pop("BRAIN_CONVERSATIONS_KEY", None)
     env["HOME"] = CLAUDE_HOME
     # Claude Code keeps a memory of its own beside brAIn's, and it was on in
     # every session: "remember that" in the chat was written to the CLI's

@@ -2,6 +2,16 @@
 
 All notable changes to **brAIn**, newest first. This project adheres to [Semantic Versioning](https://semver.org).
 
+## 5.5.118
+
+### Security
+
+- The panel's chat routes that return what was said in a conversation answer only the panel page itself (through Home Assistant) and the processes brAIn gives a per-start key: its own chat sessions for the person at the panel, the terminal, and Home Assistant's MCP Server for an administrator. Another run inside the add-on asking over the local network is refused (#1931).
+
+### Changed
+
+- The docs say who may search past conversations: the panel, its chat and terminal, and an administrator through Home Assistant's MCP Server; not Morph's Ask, phone replies, tasks or voice (#1931).
+
 ## 5.5.117
 
 ### Added
