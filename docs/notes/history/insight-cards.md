@@ -77,3 +77,95 @@ What each rule in `docs/notes/insight-cards.md` cost to learn. None of it is nee
 - **The one thing to do this week is chosen across the week, and the rank it replaced is journaled beside it.** Three warnings about one hub never outranked anything, and a `serious` row that is a fact of the house topped every week.
 - **The weekly report says where the measured energy went, and keeps what is not a lived-in room apart** (#1324).
 - **A restart is not a new morning.** Both stamps were kept in memory only — so restarting the add-on set them to zero and the next window sent a second one, about the same morning or the same week. Restarting is the first thing anybody does after changing an option, which made that the ordinary case rather than the unlucky one.
+
+## Moved out in the December 2026 consolidation
+
+What an old release did, how a bug was found, issue numbers and measurements, taken out of `docs/notes/insight-cards.md`; each fragment is the text that was cut, word for word, under the bold rule it came from. The rule itself stayed in the note, in the present tense. Three things were also folded or regrouped: *Retrieval was measured and does not pay here* (a sub-bullet of the `slim_state` rule, written when the snapshot was the only path) now sits beside *The middle option was measured and rejected* under the `gather_mode` rule, since search by name is what superseded it; *A card about nothing happening does not take a card's place* now sits under *An all-fine card nobody asked for is a name on the quiet line*, whose later rule holds where they differed: an all-fine category card folds whether or not anything changed, and "nothing changed" decides only whether the last card is kept; and the one-paragraph notes bullet under *The weekly report is a note* was split into sub-bullets.
+
+### A card refreshes when its inputs moved, not when a timer expired
+
+> `always` being what every release before it did
+
+### A card fetches what it needs; it is not handed the house
+
+> Measured: 1,449 prompt chars where the snapshot sent ~100,000.
+
+> `snapshot` is the old single-turn path
+
+### A row in the bundle is 500 rows in the prompt, so its encoding is a cost
+
+> (72,943 → 52,086 chars on a 500-entity home)
+
+> **Retrieval was measured and does not pay here**: a two-step "index, then fetch what Claude picked" costs an index (~29k chars) *plus* the picked rows, which lands above simply sending all 500 slimmed rows; and an agentic loop re-sends its conversation every turn and can die on `--max-turns`. What retrieval would buy is *history on an asked question* — a capability argument, not a cost one.
+
+### A run that costs something has to say so, on the thing it cost it for
+
+> The card's own foot no longer shows the tokens
+
+### A check brAIn could not make is its own state, never "All quiet" and never "worth a look"
+
+> (1578, 1587, 1538; …)
+
+> A stored fine card under a failed run read as the house having been checked.
+
+> The step decides (#835 review)
+
+### Every count carries this house's usual, and a summary never says the title again in other words
+
+> (1590; …)
+
+> beside the old two-figure echo. 58 cards from the deleted card tests read the same before and after.
+
+### A card that is not all fine says what to do, and a card about nothing is not a card
+
+> beside its old verbs
+
+### A count or a sum over the history is brAIn's figure, not the model's
+
+> (#1499; …)
+
+> so it still has no figures: a category that declared its own `figures` would close that, and is the next step.
+
+### The head is Ask · ⋯ and nothing else
+
+> ⤢ is gone because a press on the card body opens it.
+
+> Tag chips and the tag editor left the card
+
+### There is no "refresh everything" control
+
+> it queued a Claude run for every card
+
+### The ask bar has two verbs
+
+> **Insights › Cards also carries "+ New insight"** — the owner's word, "card" being too generic (#1945), and the Cards view's only add press, on Cards and nowhere else on Insights (#1987) (#1923, `#newCardBtn` in `.insighthead`, `openNewInsight`, `POST /api/user_category`, which queues the first run): an owner looking for how to add a card looked on the cards and found no way, because the dialog was reachable only from an answer.
+
+> so they had kept every dialog's fields at 14px, which zooms an iPhone into the ingress frame.
+
+### The weekly report is a note, and the phone is only told it is there
+
+> (#1902; …) The owner: "notifications in general aren't great for large communication."
+
+> **A notes file that is there but cannot be read is never written over** (#1930; `notes_store._load`'s `unreadable`, `_set_aside`): it read as no notes, so the next note or the pane's `mark_seen` replaced every earlier note with one. `add` now moves it aside whole
+
+> The Knowledge brief box no longer repeats the week's text, and `/api/knowledge/house` no longer carries a `weekly` block.
+
+### The brief never retypes a time
+
+> (#1940; …) ("since 1:18 PM… correction: since 1:18 AM" reached a phone)
+
+### The weekly report says what the usage limit cost, and only suggests a lighter setting past a tenth refused
+
+> (#1672; …)
+
+### With no whole-house meter, the report says what the self-metering devices used, never a total
+
+> (#1689; …)
+
+### The weekly note lists what brAIn did on its own, in code
+
+> (#1903; …)
+
+### A report saved from a chat answer is that answer, not a verdict about the house
+
+> (#1941; …) folded, its first sentence (a line about the conversation) sat after the verdict as if it were about the house.
