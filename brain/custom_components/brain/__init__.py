@@ -1153,6 +1153,43 @@ def _failed(exc: Exception, what: str) -> HomeAssistantError:
     return HomeAssistantError(f"{what} failed: {exc}")
 
 
+# The listener's closed words for a task brAIn ITSELF held back before
+# starting it (`automation-listener.sh` `task_gate`): the account's
+# usage-limit pause, the automatic-runs switch, the usage budget. Read off
+# `BrainRunError.code`, never off the sentence.
+HELD_CODES = frozenset({"rate_limited", "paused", "budget"})
+# Fired for every such call, so an automation that wants to know can
+# trigger on it whether or not it asked for a response.
+EVENT_TASK_HELD = "brain_task_held"
+
+
+def _held(hass: HomeAssistant, call: ServiceCall, exc: Exception,
+          service: str) -> dict | None:
+    """The answer for an automation's call brAIn held back, or None.
+
+    A call no person made that brAIn's own pause or budget refused is not
+    the automation failing (#1937): raising put it in the automation's trace
+    as an error, the automation stopped there, and brAIn's own trace check
+    reported the automation as broken over brAIn's pause. It ends as a
+    skip instead, and a skip the automation can detect: the response says
+    `held: true` with the closed `reason` and the sentence, and
+    `brain_task_held` is fired with the same. `data` is None and
+    `response` is empty, so nothing reads the pause sentence as an answer.
+    Anything else — a person's call, an expired login, a timeout — still
+    raises (`_failed`).
+    """
+    if not (isinstance(exc, BrainRunError) and exc.code in HELD_CODES):
+        return None
+    if not _unattended(call):
+        return None
+    _LOGGER.info("brain.%s from an automation was not started: %s",
+                 service, exc.code)
+    hass.bus.async_fire(EVENT_TASK_HELD, {
+        "service": service, "reason": exc.code, "message": exc.text})
+    return {"response": "", "data": None, "held": True,
+            "reason": exc.code, "message": exc.text}
+
+
 def _unattended(call: ServiceCall, tools: str | None = None) -> bool:
     """True when no person made this call: an automation, a script or a
     schedule fired it (its context carries no user). Such a task is held
@@ -1204,6 +1241,9 @@ def _register_services(hass: HomeAssistant) -> None:
                 unattended=_unattended(call, tools),
             )
         except (BrainRunError, TimeoutError) as exc:
+            held = _held(hass, call, exc, "run_task")
+            if held is not None:
+                return held
             raise _failed(exc, "The task") from exc
 
         return {"response": answer["text"], "data": answer.get("data")}
@@ -1231,6 +1271,9 @@ def _register_services(hass: HomeAssistant) -> None:
                 unattended=_unattended(call, tools),
             )
         except (BrainRunError, TimeoutError) as exc:
+            held = _held(hass, call, exc, "ask")
+            if held is not None:
+                return held
             raise _failed(exc, "The question") from exc
         return {"response": answer["text"], "data": answer.get("data")}
 

@@ -236,6 +236,94 @@ def load_configs(config_dir: str = CONFIG_DIR) -> dict:
     return out
 
 
+# How far back brAIn's edit journal is read for a changed automation, and
+# how many of its newest snapshots of the two files at most: Core keeps a
+# handful of runs per automation, so a change older than a month is older
+# than every run a check could still be judging.
+DEFINITION_CHANGE_DAYS = 30
+DEFINITION_CHANGE_MAX = 40
+
+
+def _definitions(data, file: str) -> dict[str, Any]:
+    """`{trace key: config}` from one parse of automations.yaml or
+    scripts.yaml, keyed the way Core keys the runs (`automation.<id>`,
+    `script.<key>`)."""
+    out: dict[str, Any] = {}
+    if file == "automations.yaml" and isinstance(data, list):
+        for cfg in data:
+            if isinstance(cfg, dict) and cfg.get("id") not in (None, ""):
+                out[f"automation.{cfg['id']}"] = cfg
+    elif file == "scripts.yaml" and isinstance(data, dict):
+        for key, cfg in data.items():
+            out[f"script.{key}"] = cfg
+    return out
+
+
+def definition_changes(cfg: dict, now: float, *, index_path: str | None = None,
+                       snap_dir: str | None = None) -> dict[str, float]:
+    """`{trace key: epoch}`: when each automation or script was last seen to
+    have a different definition from the one in its file now.
+
+    Read off brAIn's own edit journal (`automation_writer.INDEX`, which both
+    the panel's writes and the edit-snapshot hook append to, each with a
+    copy of the file as it was BEFORE the edit): a journal line whose copy
+    holds a different definition for a key than the file holds now means the
+    definition changed at or after that line. The newest such line per key
+    is the answer, which is a lower bound and never later than the change,
+    so a run it discounts really did run on the old definition. A key the
+    journal never saw change is absent: an edit nothing recorded is not
+    guessed at. Never raises; an unreadable journal is an empty map.
+    """
+    import json
+
+    if index_path is None or snap_dir is None:
+        try:
+            import automation_writer  # noqa: PLC0415 — panel-local
+            index_path = index_path or str(automation_writer.INDEX)
+            snap_dir = snap_dir or str(automation_writer.SNAP_DIR)
+        except Exception:  # noqa: BLE001 — a dev checkout may lack it
+            return {}
+    current = {**_definitions(cfg.get("automations"), "automations.yaml"),
+               **_definitions(cfg.get("scripts"), "scripts.yaml")}
+    if not current:
+        return {}
+    cutoff = now - DEFINITION_CHANGE_DAYS * 86400
+    lines: list[dict] = []
+    try:
+        with open(index_path, encoding="utf-8") as fh:
+            for raw in fh:
+                try:
+                    entry = json.loads(raw)
+                except ValueError:
+                    continue
+                if not isinstance(entry, dict) or not entry.get("snapshot"):
+                    continue
+                name = os.path.basename(str(entry.get("path") or ""))
+                if name not in ("automations.yaml", "scripts.yaml"):
+                    continue
+                try:
+                    ts = float(entry.get("ts") or 0)
+                except (TypeError, ValueError):
+                    continue
+                if ts >= cutoff:
+                    lines.append({"ts": ts, "file": name,
+                                  "snapshot": str(entry["snapshot"])})
+    except OSError:
+        return {}
+    lines.sort(key=lambda e: e["ts"])
+    out: dict[str, float] = {}
+    for entry in lines[-DEFINITION_CHANGE_MAX:]:
+        before = _definitions(load_yaml_file(os.path.join(
+            snap_dir, os.path.basename(entry["snapshot"]))), entry["file"])
+        for key, now_cfg in current.items():
+            if not key.startswith("automation." if entry["file"] ==
+                                  "automations.yaml" else "script."):
+                continue
+            if before.get(key) != now_cfg:
+                out[key] = max(out.get(key, 0.0), entry["ts"])
+    return out
+
+
 def load_recorder_filter(config_dir: str = CONFIG_DIR) -> dict:
     """The recorder's `include`/`exclude` blocks from `configuration.yaml`,
     as `{"include": {...}, "exclude": {...}}` — `{}` when there are none or
@@ -543,6 +631,10 @@ async def collect(now: float | None = None) -> dict:
         snap["assistant_name"] = ""
     _mark("automations", cfg["automations"] is not None,
           "" if cfg["automations"] is not None else "automations.yaml not readable")
+
+    # When brAIn last saw each automation's definition change (#1939): a
+    # run on the definition before it says nothing about the one now.
+    snap["definition_changed"] = definition_changes(cfg, now)
 
     custom = load_custom_components()
     snap["custom_components"] = custom or {}

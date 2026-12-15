@@ -165,7 +165,7 @@
     },
     "run_task": {
       "name": "Run task",
-      "description": "Run a Claude task with optional completion notification.",
+      "description": "Run a Claude task with optional completion notification. When an automation calls it while brAIn is paused for usage or over its budget, nothing runs and the call does not fail: the response has held set to true and a reason, and the brain_task_held event is fired.",
       "fields": {
         "prompt": {
           "name": "Prompt",
@@ -1267,7 +1267,7 @@
     },
     "ask": {
       "name": "Ask a question",
-      "description": "Ask brAIn something about the house and get the answer back as service response data — as text, and as a JSON object when you hand it the shape you want. Read-only tools by default.",
+      "description": "Ask brAIn something about the house and get the answer back as service response data — as text, and as a JSON object when you hand it the shape you want. Read-only tools by default. When an automation calls it while brAIn is paused for usage or over its budget, nothing runs and the call does not fail: the response has held set to true and a reason, and the brain_task_held event is fired.",
       "fields": {
         "question": {
           "name": "Question",
