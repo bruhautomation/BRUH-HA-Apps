@@ -244,28 +244,6 @@ function lightMore(ctx, target, st, label) {
   return `${head}${LM_CSS}${row}`;
 }
 
-// What a device can be told, read off its live state every time the card
-// opens — a light's `effect_list`, a select's `options` — never a copy kept
-// with the card, so an effect a firmware update adds is on the card the
-// moment Home Assistant reports it (#1907). One press per choice, the
-// current one marked; a long list wraps rather than scrolling sideways.
-const MAX_CHOICES = 60;
-function choiceRow(label, entity, list, current, domain, service, key) {
-  const opts = (Array.isArray(list) ? list : []).map(String).filter((o) => o.trim()).slice(0, MAX_CHOICES);
-  if (opts.length < 2) return '';
-  return blockLabel(label) + words(opts.map((o) => svcBtn(o, domain, service, { entity_id: entity, [key]: o }, { pressed: o === current })));
-}
-const lightEffects = (ctx) => {
-  const st = ctx.st; const a = (st && st.attributes) || {};
-  if (!st || off(st)) return '';
-  return choiceRow('Effects', ctx.card.entity, a.effect_list, st.state === 'on' ? a.effect : null, 'light', 'turn_on', 'effect');
-};
-const selectChoices = (ctx) => {
-  const st = ctx.st; const d = domainOf(ctx.card.entity || '');
-  if (!st || off(st) || (d !== 'select' && d !== 'input_select')) return '';
-  return choiceRow('Options', ctx.card.entity, st.attributes.options, st.state, d, 'select_option', 'option');
-};
-
 const light = {
   item: STRIP,
   accent: (ctx) => (ctx.st && ctx.st.state === 'on' ? lightAccent(ctx.st) : 'var(--amber)'),
@@ -274,7 +252,7 @@ const light = {
     const lit = on || ctx.preview > 0;
     return stripFace({ kind: 'fill', icon: /\b(strip|led)\b/i.test(ctx.name || '') ? 'led' : 'bulb', accent: ctx.accent, active: lit, pct: on || ctx.preview != null ? p : 0, name: ctx.name, val: off(st) ? (st ? 'Unavailable' : 'Missing') : lit ? (((st.attributes || {}).supported_color_modes || []).every((m) => m === 'onoff') ? 'On' : [`${p}%`, lightTone(st)]) : 'Off', valColor: lit ? 'var(--muted)' : 'var(--quiet)', hint: ctx.hint });
   },
-  more: (ctx) => lightMore(ctx, ctx.card.entity) + lightEffects(ctx) + histBlock(ctx),
+  more: (ctx) => lightMore(ctx, ctx.card.entity) + histBlock(ctx),
   tap: (ctx) => ({ domain: 'light', service: 'toggle', data: { entity_id: ctx.card.entity } }),
   slide: (ctx) => (ctx.st && (ctx.st.attributes.supported_color_modes || []).some((m) => m !== 'onoff')
     ? { get: () => pct(ctx.st), call: (v) => (v <= 1 ? { domain: 'light', service: 'turn_off', data: { entity_id: ctx.card.entity } } : { domain: 'light', service: 'turn_on', data: { entity_id: ctx.card.entity, brightness_pct: v } }) } : null),
@@ -1326,7 +1304,7 @@ const entity = {
     const val = keep ? [own, offl] : own;
     return stripFace({ kind: 'none', sep: idle ? ' ' : ' \u00b7 ', icon: entityIcon(ctx), accent: ctx.accent, active: st && st.state === 'on' && !gone, offline: !!gone, name: ctx.name, val, valColor: gone ? 'var(--quiet)' : 'var(--muted)', hint: ctx.hint });
   },
-  more: (ctx) => selectChoices(ctx) + histBlock(ctx),
+  more: (ctx) => histBlock(ctx),
   tap: () => null,
 };
 
