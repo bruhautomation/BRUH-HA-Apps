@@ -15,7 +15,7 @@ All notable changes to **brAIn**, newest first. This project adheres to [Semanti
 ### Fixed
 
 - Chats has a **Show older chats** button, so conversations from weeks ago stay reachable, and brAIn's background runs no longer turn up among your own chats after three weeks (#1919).
-- Every terminal window now says which conversation it holds, including the terminal's first window. Switching to the chat takes a conversation over from the terminal instead of opening it a second time, and asks you to wait if the terminal is still answering (#1915).
+- Every terminal window brAIn starts now says which conversation it holds, including the terminal's first window. Switching to the chat on a conversation the terminal still has asks first, because anything typed or waiting for your OK in the terminal is lost; No takes you to the terminal (#1915).
 
 ## 5.5.123
 
