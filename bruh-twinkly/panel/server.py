@@ -423,6 +423,19 @@ async def tree_settings(request: web.Request) -> web.Response:
     data = await _body(request)
     if "manage_memory" in data:
         tree.settings["manage_memory"] = bool(data["manage_memory"])
+    if "lineup" in data:
+        # Which looks to keep, changed one at a time from My lights. Nothing
+        # is written to the lights here: the list is used the next time the
+        # memory is made room in, or when the person presses Write.
+        ids = data["lineup"] if isinstance(data["lineup"], list) else None
+        if ids is None or not all(isinstance(x, str) for x in ids):
+            return _error("lineup is a list of look ids.")
+        found = [app.looks.get(x) for x in dict.fromkeys(ids)]
+        if any(lk is None for lk in found):
+            return _error("One of those looks no longer exists. Reload the page.")
+        if len(found) > trees_mod.MAX_MOVIES:
+            return _error(f"A tree keeps at most {trees_mod.MAX_MOVIES} looks.")
+        tree.settings["lineup"] = [lk["id"] for lk in found]
     if "name" in data:
         name = " ".join(str(data["name"] or "").split())[:40]
         if name:

@@ -257,6 +257,19 @@ class Looks:
         low = str(ref or "").strip().lower()
         return [lk["name"] for lk in self.all() if low and low in lk["name"].lower()][:8]
 
+    def unused_name(self, name: str) -> str:
+        """`name`, or `name 2`, `name 3`… if a look is already called that."""
+        taken = {lk["name"].lower() for lk in self.all()}
+        if name.lower() not in taken:
+            return name
+        number = 2
+        while True:
+            suffix = f" {number}"
+            candidate = name[:NAME_MAX - len(suffix)].rstrip() + suffix
+            if candidate.lower() not in taken:
+                return candidate
+            number += 1
+
     # -- writing --
 
     def save(self, data: dict) -> dict:
@@ -270,6 +283,10 @@ class Looks:
         if existing is None:
             if len(self._mine) >= MAX_LOOKS:
                 raise ValueError(f"There are already {MAX_LOOKS} saved looks; delete one first.")
+            # A new look never takes the name of a saved one: replacing a look
+            # is saving with its id (the page asks first), so a second look
+            # by the same name would only be a second row nobody can tell apart.
+            name = self.unused_name(name)
             look_id = _new_id(name, {lk["id"] for lk in self.all()})
             entry = {"id": look_id, "created": int(time.time())}
             self._mine.append(entry)
