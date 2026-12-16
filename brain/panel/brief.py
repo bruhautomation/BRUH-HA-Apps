@@ -654,17 +654,24 @@ def _readings(text: str) -> list[tuple[float, str, int, int]]:
     return out
 
 
-def _settled(figures: list[dict]) -> list[tuple[str, set[float], set[str]]]:
-    """``[(thing, its values, their units)]``; a thing settled twice keeps
-    its last entry (what the model settled on)."""
-    by_thing: dict[str, tuple[set[float], set[str]]] = {}
+def _settled(figures: list[dict]) -> tuple[list[tuple[str, set[float]]],
+                                           list[dict]]:
+    """``([(thing, its values)], [one thing settled at two values])``.
+
+    A thing the figures give twice with different readings is the model's
+    own trace of having corrected itself; its last entry is what it
+    settled on."""
+    by_thing: dict[str, set[float]] = {}
+    twice: list[dict] = []
     for f in figures or ():
         thing = " ".join(str(f.get("thing") or "").lower().split())
-        found = _readings(str(f.get("value") or ""))
-        if thing and found:
-            by_thing[thing] = ({v for v, _u, _s, _e in found},
-                               {u for _v, u, _s, _e in found})
-    return [(t, vals, units) for t, (vals, units) in by_thing.items()]
+        values = {v for v, _u, _s, _e in _readings(str(f.get("value") or ""))}
+        if not thing or not values:
+            continue
+        if thing in by_thing and by_thing[thing] != values:
+            twice.append({"thing": thing, "said": str(f.get("value") or "")})
+        by_thing[thing] = values
+    return list(by_thing.items()), twice
 
 
 def _sentences(text: str) -> list[tuple[int, int]]:
@@ -678,86 +685,60 @@ def _sentences(text: str) -> list[tuple[int, int]]:
     return spans
 
 
+# What may stand between a value and its correction: a break in the
+# sentence (a dash, a bracket, an ellipsis) and at most two words. The
+# shape, never the words: "-12°C — actually, -15°C", "6% — sorry, 8%",
+# "-12°C (correction: -15°C)". A comma alone ("yesterday 10°C, today
+# -15°C") or a clause ("not at 6%, it is at 8%") is not one.
+_BREAK_RE = re.compile(r"[—–(…]|\s-\s|\.\.\.")
+_WORD_RE = re.compile(r"[^\W\d_]+")
+CORRECTION_GAP_WORDS = 2
+
+
 def contradicted(message: str, figures: list[dict] | None) -> list[dict]:
-    """Each reading in ``message`` that contradicts what ``figures``
-    settled for the same thing: in a sentence naming the thing, a reading
-    in a unit the thing was settled in whose value it was not settled at.
-    ``[{"thing", "said", "start", "end", "unit"}]``. A value given and then
-    corrected leaves the first value here (#2041); a reading of another
-    unit (a count, a rate, "2 hours a day") or in a sentence that does not
-    name a settled thing is never one. Prose (no figures) has none."""
+    """Where the reply corrected itself (#2041): ``[{"thing", "said"}]``.
+
+    Two shapes, both read off the schema's structure: the figures give
+    one thing twice at different values, or a sentence naming a settled
+    thing gives a reading its figures did not settle and then, straight
+    after it in the same unit, the settled one, with only a break and at
+    most two words between. History, comparisons, rates, other devices
+    and ambient readings are never flagged; and this only ever decides
+    whether to ask again, never what is sent. Prose (no figures) has
+    none."""
     text = str(message or "")
-    out: list[dict] = []
-    settled = _settled(figures or [])
+    settled, out = _settled(figures or [])
     if not settled:
         return out
     low = text.lower()
     for a, b in _sentences(text):
-        named = [(low.find(thing, a, b), thing, values, units)
-                 for thing, values, units in settled
-                 if low.find(thing, a, b) >= 0]
+        named = [(thing, values) for thing, values in settled
+                 if thing in low[a:b]]
         if not named:
             continue
-        # Several things in one sentence ("the freezer is at -15°C and the
-        # fridge at 4°C"): a reading any of them was settled at is fine.
-        values = set().union(*(n[2] for n in named))
-        units = set().union(*(n[3] for n in named))
-        for value, unit, start, end in _readings(text[a:b]):
-            if unit not in units or value in values:
+        values = set().union(*(v for _t, v in named))
+        readings = _readings(text[a:b])
+        for i, (v1, u1, _s1, e1) in enumerate(readings):
+            nxt = next((r for r in readings[i + 1:] if r[1] == u1), None)
+            if nxt is None or v1 in values or nxt[0] not in values:
                 continue
-            before = [n for n in named if n[0] <= a + start] or named
-            thing = max(before, key=lambda n: n[0])[1]
-            out.append({"thing": thing, "said": text[a + start:a + end],
-                        "start": a + start, "end": a + end,
-                        "unit": unit, "values": values})
-    out.sort(key=lambda c: c["start"])
+            between = text[a + e1:a + nxt[2]]
+            if (_BREAK_RE.search(between)
+                    and len(_WORD_RE.findall(between)) <= CORRECTION_GAP_WORDS):
+                thing = next(t for t, vals in named if nxt[0] in vals)
+                out.append({"thing": thing,
+                            "said": text[a + _s1:a + nxt[3]]})
     return out
 
 
 def contradiction_note(found: list[dict]) -> str:
-    """What the second ask is told when the message gave a reading its
-    figures had not settled (a guard that refuses changes the next
-    attempt)."""
-    said = "; ".join(f"{c['thing']} as \"{c['said']}\"" for c in found[:4])
-    return ("Your last message gave " + said + ", which is not the value "
-            "settled for it in figures. Settle each reading once, after any "
+    """What the second ask is told when the reply corrected itself (a
+    guard that refuses changes the next attempt)."""
+    said = "; ".join(f"{c['thing']}: \"{c['said']}\"" for c in found[:4])
+    return ("Your last reply corrected a reading in the same breath ("
+            + said + "). Settle each reading once in figures, after any "
             "lookup, then write the message giving it once, exactly as "
             "settled, with no value followed by a correction of it.")
-
-
-def without_corrections(message: str, found: list[dict]) -> tuple[str, list[str]]:
-    """``(message less each self-correction, [what was cut])``.
-
-    The one shape cut: a reading that contradicts its thing's settled
-    value (`contradicted`), followed in the same or the next sentence by
-    that thing's settled value in the same unit with no other reading of
-    that unit between. Everything from the wrong value up to the settled
-    one goes ("is at -12°C — actually, -15°C" → "is at -15°C"), so no
-    "actually" or "Correction:" is left behind; a bracket the cut opened
-    is closed by dropping its ")". Every other sentence, and a contradiction
-    with no correction after it, stays exactly as written."""
-    text = str(message or "")
-    cut: list[str] = []
-    for c in sorted(found or (), key=lambda c: c["start"], reverse=True):
-        if c["end"] > len(text):
-            continue
-        after = [(v, s, e) for v, u, s, e in _readings(text[c["end"]:])
-                 if u == c["unit"]]
-        if not after or after[0][0] not in c["values"]:
-            continue
-        stop = c["end"] + after[0][1]
-        span = text[c["start"]:stop]
-        if len(_SENTENCE_END_RE.findall(span)) > 1:
-            continue
-        rest = text[stop:]
-        opened = span.count("(") - span.count(")")
-        if opened > 0:
-            close = rest.find(")")
-            if close >= 0:
-                rest = rest[:close] + rest[close + 1:]
-        cut.append(span.strip())
-        text = text[:c["start"]] + rest
-    return text, cut[::-1]
 
 
 def tidy(text: str) -> str:
@@ -876,5 +857,5 @@ __all__ = [
     "clock_style", "due", "fill", "format_clock", "frame", "morning_facts",
     "SCHEMA", "contradicted", "contradiction_note", "folds_held",
     "held_line", "held_lines", "reply_of", "retry_note",
-    "without_corrections", "state_from", "tidy", "tokenise", "worth_saying",
+ "state_from", "tidy", "tokenise", "worth_saying",
 ]

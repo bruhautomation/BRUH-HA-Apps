@@ -2312,11 +2312,10 @@ async def _brief_paragraph(now: float, state: dict,
     prompt, times = brief.tokenise(brief.frame(reasons, state))
     system = await asyncio.to_thread(_voiced, brief.SYSTEM)
     # And every reading is settled in `figures` before the message is
-    # written (#2041): a message that gives a reading and then corrects it
-    # is asked for once more too. The retry never costs a reply the time
-    # check passed: the second is sent when it passes, else the first;
-    # whichever goes has any self-correction still in it cut out
-    # (`brief.without_corrections`).
+    # written (#2041): a reply that gave a reading and then corrected it
+    # is asked for once more. The brief is never cut or edited, and the
+    # retry never costs a reply the time check passed: an uncorrected
+    # reply that passes is sent, else the last one that passes, whole.
     passed: list[tuple[str, list]] = []
     strays: list[str] = []
     found: list[dict] = []
@@ -2354,12 +2353,7 @@ async def _brief_paragraph(now: float, state: dict,
         BRIEF_STATE["last_error"] = why or "no reply"
         log.warning("morning brief: %s", BRIEF_STATE["last_error"])
         return None
-    message, found = passed[-1]
-    if found:
-        message, cut = brief.without_corrections(message, found)
-        if cut:
-            log.info("morning brief: sent without its self-correction: %s",
-                     " | ".join(cut)[:400])
+    message = next((m for m, f in passed if not f), passed[-1][0])
     body, _strays = brief.fill(brief.tidy(message), times, style)
     if not body:
         BRIEF_STATE["last_error"] = "the reply was too short to send"
