@@ -114,15 +114,19 @@ const GROUP_TO_KEY: Record<string, string> = {
 };
 
 // icon key → a representative, true-to-life color for the crop glyph.
+// The glyph is drawn in this color on a tint of it, on the card, in every
+// theme, so no color is darker than blueberry's (OKLCH lightness 0.58): the
+// medium theme's grey card sits at 0.45, and a blackberry at 0.44 vanished
+// into it, tile and bar alike. A dark fruit is said by its hue, not by depth.
 const ICON_COLORS: Record<string, string> = {
   apple: '#d64545',
   pear: '#a3b557',
-  cherry: '#b3303f',
+  cherry: '#ca4651',
   peach: '#e8915b',
   blueberry: '#5a76c4',
-  blackberry: '#5d4571',
+  blackberry: '#8e6a9f',
   raspberry: '#cc4d77',
-  grape: '#7c5bbf',
+  grape: '#8464c8',
   strawberry: '#df4659',
   melon: '#e59b4a',
   watermelon: '#e35d72',
@@ -131,7 +135,7 @@ const ICON_COLORS: Record<string, string> = {
   squash: '#dd9130',
   tomato: '#df4b3a',
   pepper: '#dd5232',
-  kale: '#3f7a52',
+  kale: '#4e8a61',
   lettuce: '#7cb45c',
   basil: '#4f9a55',
   rosemary: '#5e8f74',

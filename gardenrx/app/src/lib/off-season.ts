@@ -126,20 +126,22 @@ export function offSeasonLines(input: {
       wakeInfo && wakeOn && !jobOpen ? `${wakeInfo.label} is typically around ${wakeOn}.` : '';
     // An annual at rest is finished for the year, as the Crops list says it,
     // not dormant beside the perennials of its group; the stage's description
-    // and its spring are the perennials'.
-    const finishedText = g.finished.length
-      ? `${list(g.finished)} ${g.finished.length === 1 ? 'is' : 'are'} finished for the year.`
-      : '';
-    const detail = g.resting.length
-      ? [finishedText, info.description, jobText, wakeText]
-      : [jobText];
+    // and its spring are the perennials'. A group with both names both in its
+    // heading, so the row never says one crop's news under another's name
+    // ("Rosemary · Dormant" opening with "Basil is finished for the year").
+    const detail = g.resting.length ? [info.description, jobText, wakeText] : [jobText];
     const names = list([...g.resting, ...g.finished]);
+    const title = !g.resting.length
+      ? `${list(g.finished)} · Finished for the year`
+      : g.finished.length
+        ? `${list(g.resting)} · ${info.label} · ${list(g.finished)} finished for the year`
+        : `${list(g.resting)} · ${info.label}`;
     out.push({
       key: `task-${key}`,
-      title: g.resting.length
-        ? `${list(g.resting)} · ${info.label}`
-        : `${list(g.finished)} · Finished for the year`,
-      detail: detail.filter(Boolean).join(' ') || finishedText,
+      title,
+      detail:
+        detail.filter(Boolean).join(' ') ||
+        `${list(g.finished)} ${g.finished.length === 1 ? 'is' : 'are'} finished for the year.`,
       href: '/crops',
       ...(jobOpen && info.job ? { job: { names, does: info.job.does } } : {}),
     });

@@ -95,12 +95,15 @@ async function fetchWeatherNow(): Promise<WeatherData> {
   // Current + forecast
   const forecastUrl = `https://api.open-meteo.com/v1/forecast?latitude=${LOCATION.lat}&longitude=${LOCATION.lon}&current=temperature_2m,relative_humidity_2m,wind_speed_10m,precipitation,weather_code,is_day&hourly=temperature_2m,relative_humidity_2m,wind_speed_10m,precipitation,weather_code,is_day&daily=temperature_2m_max,temperature_2m_min,precipitation_sum,precipitation_probability_max,wind_speed_10m_max,weather_code,sunrise,sunset&temperature_unit=fahrenheit&wind_speed_unit=mph&precipitation_unit=inch&forecast_days=7&timezone=${encodeURIComponent(LOCATION.timezone)}`;
 
-  // Historical precipitation (past 30 days)
+  // Historical precipitation (past 30 days), through yesterday on the
+  // garden's calendar: today's hours come from the forecast below, so a UTC
+  // "yesterday" that is already the garden's today would count them twice.
   const now = new Date();
-  const thirtyDaysAgo = new Date(now);
-  thirtyDaysAgo.setDate(thirtyDaysAgo.getDate() - 30);
-  const histStart = thirtyDaysAgo.toISOString().split('T')[0];
-  const histEnd = new Date(now.getTime() - 86400000).toISOString().split('T')[0]; // yesterday
+  const today = localStamp(now).slice(0, 10);
+  const dayBefore = (date: string, n: number) =>
+    new Date(Date.parse(`${date}T12:00:00Z`) - n * 86400000).toISOString().slice(0, 10);
+  const histStart = dayBefore(today, 30);
+  const histEnd = dayBefore(today, 1);
 
   const histUrl = `https://archive-api.open-meteo.com/v1/archive?latitude=${LOCATION.lat}&longitude=${LOCATION.lon}&start_date=${histStart}&end_date=${histEnd}&hourly=precipitation&precipitation_unit=inch&timezone=${encodeURIComponent(LOCATION.timezone)}`;
 
@@ -168,9 +171,15 @@ async function fetchWeatherNow(): Promise<WeatherData> {
       });
     }
   }
-  // Also include today's hourly precip from forecast
+  // Also include today's hours that are over, from the forecast. Its stamps
+  // are on the garden's clock, so they are compared with the garden's clock,
+  // not parsed on the server's (each hour's amount fell in the hour before its
+  // stamp, so the current hour's stamp is the last one over: `rainAhead`
+  // counts the hours after it as still to come).
+  const nowHour = localStamp(now).slice(0, 13);
   for (let i = 0; i < Math.min(24, forecast.hourly.time.length); i++) {
-    if (new Date(forecast.hourly.time[i]) <= now) {
+    const stamp: string = forecast.hourly.time[i];
+    if (stamp.slice(0, 10) === today && stamp.slice(0, 13) <= nowHour) {
       precipHistory.push({
         time: forecast.hourly.time[i],
         precipitation: forecast.hourly.precipitation[i] || 0,

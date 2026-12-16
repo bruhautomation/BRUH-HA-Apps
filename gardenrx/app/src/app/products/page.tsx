@@ -1,10 +1,11 @@
 import Link from 'next/link';
-import { Clock, CalendarClock } from 'lucide-react';
+import { Clock, CalendarClock, PackageCheck } from 'lucide-react';
 import { ProductSearch } from '@/components/product-search';
 import { ProductAvatar } from '@/components/product-avatar';
 import { avatarTypeFor } from '@/lib/product-visual';
 import { ACTIVE_PRODUCT_IDS } from '@/config/active-products';
-import type { Product, ActiveIngredient } from '@/lib/database.types';
+import type { Product, ActiveIngredient, TreatmentInventory } from '@/lib/database.types';
+import { stockAmount } from '@/lib/stock-amount';
 import { typeDot } from '@/lib/theme';
 import {
   fetchProducts,
@@ -13,6 +14,7 @@ import {
   fetchCrops,
   fetchCropUses,
   fetchCropGroups,
+  fetchInventory,
 } from '@/lib/queries';
 import { categoryForCrop } from '@/lib/crop-category';
 import { SectionTabs, TREATMENT_TABS } from '@/components/shell/section-tabs';
@@ -37,7 +39,7 @@ export default async function ProductsPage({
 }) {
   const params = await searchParams;
 
-  const [products, productIngredients, activeIngredients, crops, cropUses, cropGroups] =
+  const [products, productIngredients, activeIngredients, crops, cropUses, cropGroups, inventory] =
     await Promise.all([
       fetchProducts(),
       fetchProductIngredients(),
@@ -45,7 +47,13 @@ export default async function ProductsPage({
       fetchCrops({ activeOnly: true }),
       fetchCropUses(),
       fetchCropGroups(),
+      fetchInventory(),
     ]);
+
+  // What Your stock holds, so a catalog card says which products are already
+  // on the shelf (and how much is left) instead of only what one costs.
+  const stockByProduct = new Map<number, string>();
+  for (const inv of inventory) stockByProduct.set(inv.product_id, stockLine(inv));
 
   const activeProducts = products.filter((p) => ACTIVE_PRODUCT_IDS.has(p.id));
 
@@ -154,6 +162,7 @@ export default async function ProductsPage({
                     key={product.id}
                     product={product}
                     ingredients={ingredientsByProduct.get(product.id) ?? []}
+                    stock={stockByProduct.get(product.id) ?? null}
                   />
                 ))}
               </div>
@@ -171,12 +180,29 @@ export default async function ProductsPage({
   );
 }
 
+/** "In stock · 63% left", "In stock · 8 oz", or "Your stock · none left": the
+ *  amount Your stock shows, said short enough for a catalog card. */
+function stockLine(inv: TreatmentInventory): string {
+  const q = Number(inv.quantity) || 0;
+  if (q <= 0) return 'Your stock · none left';
+  const capacity =
+    inv.bottle_size && inv.bottle_size > 0
+      ? inv.bottle_size * (inv.bottles && inv.bottles > 0 ? inv.bottles : 1)
+      : null;
+  return capacity
+    ? `In stock · ${Math.min(100, Math.round((q / capacity) * 100))}% left`
+    : `In stock · ${stockAmount(q, inv.unit, null)}`;
+}
+
 function ProductCard({
   product,
   ingredients,
+  stock,
 }: {
   product: Product;
   ingredients: ActiveIngredient[];
+  /** The card's line from Your stock, or null when the product is not stocked. */
+  stock: string | null;
 }) {
   const rei = product.rei_hours;
   const interval = product.cover_spray_interval_days;
@@ -213,6 +239,15 @@ function ProductCard({
             label does not give is not a chip: it is one muted line saying so,
             so an empty value never looks like a reading. */}
         <div className="flex flex-wrap items-center gap-2 mt-2 tabular-nums">
+          {stock && (
+            <span
+              className="inline-flex items-center gap-1 rounded-full bg-positive/15 text-positive px-2 py-0.5 text-xs font-semibold"
+              title="Listed under Your stock"
+            >
+              <PackageCheck className="w-3 h-3" />
+              {stock}
+            </span>
+          )}
           {rei != null && (
             <span
               className="inline-flex items-center gap-1 rounded-full bg-paper-2 text-ink-2 px-2 py-0.5 text-xs font-medium"
