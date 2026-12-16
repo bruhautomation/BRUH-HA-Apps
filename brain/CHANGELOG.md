@@ -2,6 +2,16 @@
 
 All notable changes to **brAIn**, newest first. This project adheres to [Semantic Versioning](https://semver.org).
 
+## 5.5.130
+
+### Changed
+
+- Problems held overnight are said in the morning brief, each on its own "Held overnight:" line under the paragraph (one the message has no room for still goes out later), instead of going out as their own pushes beside it; a held message that does go out alone is titled with what is wrong instead of "One thing from earlier" (#2045).
+
+### Fixed
+
+- The folded "All quiet" line only ever shows a summary brAIn wrote about the state of the house; a chat reply or a note about a sign-in can no longer stand under a card's name, and the fold says how many reports are quiet (#2047).
+
 ## 5.5.129
 
 ### Changed

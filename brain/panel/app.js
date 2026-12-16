@@ -2529,7 +2529,13 @@ function quietName(c) {
   return String(c.title || "").trim() || String(c.eyebrow || "").trim() || "Report";
 }
 
+// Only a summary a scheduled run wrote about what it watches stands under a
+// name (`quiet_why`, decided by the server from where the words came from):
+// an asked card's answer, a chat answer kept before it was marked as one,
+// or a blind card's note about what could not be read is a remark about a
+// conversation or a sign-in, not the house being quiet (#2047).
 function quietWhy(c) {
+  if (c.quiet_why === false) return "";
   const text = withoutVerdictLead(String(c.summary || "").trim());
   const [lead, rest] = splitLead(text);
   return lead || rest;
@@ -2554,8 +2560,12 @@ function insightLinkList(head, cards, name, open, why) {
   return box;
 }
 
+// The head carries a plain count of what it folds, which is the line's own
+// summary: a card with no line of its own under its name is still counted.
 function quietLine(cards, nothingOpen) {
-  return insightLinkList(nothingOpen ? "All quiet" : "Also checked, nothing new",
+  const n = cards.length;
+  const count = `${n} report${n === 1 ? "" : "s"}`;
+  return insightLinkList(`${nothingOpen ? "All quiet" : "Also checked, nothing new"}: ${count}`,
     cards, quietName, (c) => openModal(c, true), quietWhy);
 }
 
