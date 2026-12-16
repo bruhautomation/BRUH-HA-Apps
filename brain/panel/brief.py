@@ -130,7 +130,9 @@ SYSTEM = prompt_kit.assemble(
   problem; the prompt says when they need nothing at all.
 - Never say something was done by hand or by a person, or that no
   automation was involved, unless a reason says so. A change with no
-  recorded cause is said without a cause.
+  recorded cause is said without a cause; where a reason names an
+  automation that can switch it on, say it may be that automation's,
+  never that it was.
 - Settle every reading before you write the message: look it up, then
   put its final value in `figures`. The message gives each reading once,
   as settled, and never gives a value and then corrects it.""",
@@ -324,8 +326,9 @@ def worth_saying(state: dict) -> list[str]:
     left = morning.get("left_on") or []
     # Two lines, because only one of them may say who: a light a person
     # is recorded switching on, and one nothing recorded a cause for (a
-    # wall switch, or an integration's own push), which is said without
-    # one (#2044).
+    # wall switch, an integration's own push, or an automation whose
+    # context was not kept), which is said without one, naming the
+    # automations that can switch it on so the reader can tell (#2044).
     for by_person, lead in (
             (True, "Left on overnight, switched on by a person: "),
             (False, "On all night, with no record of what switched it "
@@ -333,13 +336,27 @@ def worth_saying(state: dict) -> list[str]:
         rows = [r for r in left if bool(r.get("by_person")) == by_person]
         if not rows:
             continue
-        parts = [f"{row['name']} (on since {row['since']})"
+        parts = [f"{row['name']} (on since {row['since']}"
+                 + _can_switch_on(row.get("drivers")) + ")"
                  for row in rows[:MAX_NAMED]]
         more = len(rows) - MAX_NAMED
         reasons.append(lead + ", ".join(parts)
                        + (f", and {more} more" if more > 0 else ""))
 
     return reasons
+
+
+def _can_switch_on(drivers) -> str:
+    """'; "Porch LED" can switch it on' — the automations and scripts that
+    can switch a light with no recorded cause on, or "" for none. Two are
+    named; more are "or N others"."""
+    names = [f"\u201c{n}\u201d" for n in drivers or () if str(n or "").strip()]
+    if not names:
+        return ""
+    said = " or ".join(names[:2])
+    if len(names) > 2:
+        said = ", ".join(names[:2]) + f" or {len(names) - 2} others"
+    return f"; {said} can switch it on"
 
 
 def _names(names: list[str]) -> str:
@@ -403,10 +420,11 @@ def morning_facts(states: list[dict], night_actions: list[dict], now: float,
     A light is left on only when something that runs did not switch it
     on (`actions.said_cause`, off the night's logbook cause and the
     change's own context). A person is named only on that evidence
-    (`by_person`); a light with no recorded cause that an automation or
-    script in `drivers` (`actions.switched_on_by`: `{entity_id: [name]}`)
-    can switch on may well be that automation's, so it is left out
-    rather than said either way.
+    (`by_person`). A light with no recorded cause is kept and said with
+    no cause: a wall switch may well have done it. The automations and
+    scripts in `drivers` (`actions.switched_on_by`: `{entity_id: [name]}`)
+    that can switch it on ride along (`drivers`), so the line names them
+    instead of guessing either way.
     `door_pairs` is `closures.door_pairs`: a lock's door sensor its door's
     contact sensor outvotes while the lock is locked is shut (#1130); one
     that disagrees with the contact while the lock is unlocked is not
@@ -461,13 +479,13 @@ def morning_facts(states: list[dict], night_actions: list[dict], now: float,
                                      actions.change_context(st))
             if who == "house":
                 continue
-            if not who and (drivers or {}).get(eid):
-                continue
             if always_on_label((labels or {}).get(eid)):
                 continue
             left_on.append({"entity_id": eid, "name": name,
                             "since": hhmm(since), "ts": since,
-                            "by_person": who == "person"})
+                            "by_person": who == "person",
+                            "drivers": [] if who == "person" else list(
+                                (drivers or {}).get(eid) or [])})
         elif eid in entities and bucket is not None:
             import closures  # noqa: PLC0415 — only the closures branch
 
