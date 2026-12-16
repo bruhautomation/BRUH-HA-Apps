@@ -55,6 +55,7 @@ from __future__ import annotations
 
 import datetime as dt
 import json
+import math
 import os
 import re
 import time
@@ -1600,9 +1601,11 @@ def service_result(service: str) -> str:
 # "F" are never read as one.
 _TEMPERATURE_RE = re.compile(
     r"(?<![\w.])(?P<n>[-−+]?\d+(?:\.\d+)?)\s?(?P<u>°\s?[CF]|℃|℉)(?![A-Za-z])")
-# How a figure is followed by the same figure in the other unit, the way a
-# row hands a reading over ("-4 °F (−20 °C)"): a bracket or a slash.
-_SAME_FIGURE_GAP_RE = re.compile(r"\s*[(/]\s*[~≈]?\s*")
+# How far a figure said in the house's unit may sit from the exact
+# conversion and still be the same figure, rounded the way people round:
+# to a whole degree, to the nearest 5 past 50 and to the nearest 10 past
+# 150 ("400 °F (200 °C)"). A freezer's -4 °F is −20 °C, never −15 °C.
+_ROUNDED_TO = ((50.0, 0.6), (150.0, 2.6), (math.inf, 5.1))
 # The fields of a case a person reads.
 _SHOWN_FIELDS = ("claim", "text", "detail", "fix", "todo_text",
                  "memory_hint")
@@ -1620,8 +1623,12 @@ def _same_figure(a: tuple, b: tuple) -> bool:
     reading or as a difference."""
     import numfmt  # noqa: PLC0415
     (_, n, unit), (_, there, want) = a, b
-    return any(abs(float(numfmt.in_unit(n, unit, want, delta=delta)[0])
-                   - there) <= 0.6 for delta in (False, True))
+    for delta in (False, True):
+        exact = float(numfmt.in_unit(n, unit, want, delta=delta)[0])
+        within = next(t for top, t in _ROUNDED_TO if abs(exact) < top)
+        if abs(exact - there) <= within:
+            return True
+    return False
 
 
 def foreign_temperature(case: dict, house: str) -> str:
@@ -1634,9 +1641,11 @@ def foreign_temperature(case: dict, house: str) -> str:
     use: a °F freezer probe's -4 set beside a -15 °C target made a cold
     freezer a warm one. Decided from the unit written on each figure and
     Home Assistant's own unit system, never from what the words say. A
-    figure followed by the same figure in the house's unit ("-4 °F (−20
-    °C)"), or following one, is said in the house's unit and passes. With
-    no house unit known nothing is refused, as nothing is converted."""
+    figure the same field also gives in the house's unit, anywhere in it
+    and rounded as people round (`_ROUNDED_TO`: "-4 °F (about −20 °C)",
+    "68 °F, which is 20 °C", "400 °F (200 °C)"), is said in the house's
+    unit and passes. With no house unit known nothing is refused, as
+    nothing is converted."""
     import numfmt  # noqa: PLC0415
     house = numfmt.temperature_unit(house)
     if not house or not isinstance(case, dict):
@@ -1646,20 +1655,11 @@ def foreign_temperature(case: dict, house: str) -> str:
               if isinstance(a, dict) for k in ("label", "detail")]
     for text in texts:
         figures = _temperatures(text)
-        for i, fig in enumerate(figures):
+        said = [f for f in figures if f[2] == house]
+        for fig in figures:
             if not fig[2] or fig[2] == house:
                 continue
-            paired = False
-            for j in (i - 1, i + 1):
-                if not 0 <= j < len(figures) or figures[j][2] != house:
-                    continue
-                left, right = sorted((fig[0], figures[j][0]),
-                                     key=lambda m: m.start())
-                if (_SAME_FIGURE_GAP_RE.fullmatch(
-                        text[left.end():right.start()])
-                        and _same_figure(fig, figures[j])):
-                    paired = True
-            if not paired:
+            if not any(_same_figure(fig, other) for other in said):
                 return (f"It gave {fig[0].group(0).strip()} in a house that "
                         f"reads temperatures in {house}, so the comparison "
                         "it drew was not made in the house's unit.")

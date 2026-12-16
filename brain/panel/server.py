@@ -16419,6 +16419,36 @@ def _live_reading(entity: str) -> float | None:
     return _LIVE_READINGS.get(entity)
 
 
+async def _never_dropped(signal: dict, case: dict) -> bool:
+    """Whether a signal is one a look may never drop, by the predicates
+    that already decide it: the never-ignore floors (`resident.never_ignore`:
+    the safety lane's producers, a tripped detector, a protected entity),
+    the safety lane's own trips (`_is_safety_signal`), the not-news floor
+    (`resident.not_news_floor`: a leak or smoke sensor, a lock, an alarm, a
+    critical row), and a reading past the freezing
+    limit (`checks.baseline.crosses_safety_limit`, the test that lets a
+    set-aside sensor through `_measurement_signals`), read for the signal's
+    subject and the case's."""
+    if (resident.never_ignore(signal)[0] or _is_safety_signal(signal)
+            or resident.not_news_floor(signal)):
+        return True
+    subject = str(signal.get("subject") or "")
+    ids = [e for e in dict.fromkeys(
+        (subject, findings_store.case_subject(case, subject))) if e]
+    if not ids:
+        return False
+    import ha_data  # noqa: PLC0415 — deferred, as every route that needs it
+    try:
+        store = await asyncio.to_thread(baselines.load)
+        states = await ha_data.entity_states(ids)
+    except Exception as exc:  # noqa: BLE001 — unread is not safe: keep it
+        log.debug("could not read %s for the safety limit: %s", ids, exc)
+        return True
+    entities = (store or {}).get("entities") or {}
+    return any(checks.baseline.crosses_safety_limit(
+        states.get(e) or {}, entities.get(e) or {}) for e in ids)
+
+
 def _unit_of(entity: str) -> str:
     """The unit an entity reports in (`_NAMES`), or ""."""
     return str((_NAMES.get(entity) or {}).get("unit") or "")
@@ -18008,10 +18038,14 @@ async def _resident_investigate(signal: dict, now: float, thinking: str,
         return False
     # A temperature a person would read in a unit the house does not use
     # is a comparison made in that unit (#2046): a °F probe's -4 set beside
-    # a -15 °C target. Refused, with the figure on the trail; a signal the
-    # never-ignore floors hold is never dropped over its wording.
-    foreign = ("" if resident.never_ignore(signal)[0] else
-               resident.foreign_temperature(case, numfmt.house_unit()))
+    # a -15 °C target. Refused, with the figure on the trail; a safety
+    # signal is never dropped over its wording (`_never_dropped`).
+    foreign = resident.foreign_temperature(case, numfmt.house_unit())
+    if foreign and await _never_dropped(signal, case):
+        log.info("an investigation of %s wrote a temperature in a unit the "
+                 "house does not use; filed, as a safety signal: %s",
+                 signal.get("subject"), foreign)
+        foreign = ""
     if foreign:
         RESIDENT_STATE["refused"] = RESIDENT_STATE.get("refused", 0) + 1
         log.info("an investigation of %s wrote a temperature in a unit the "
