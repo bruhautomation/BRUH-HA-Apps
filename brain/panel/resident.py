@@ -953,7 +953,7 @@ CASE_SCHEMA = {
         # The one thing the person is asked to do, as the entity and the
         # action Home Assistant records when it is done (#2042): read
         # against the history, so a step that was taken and did not help
-        # is looked at again (`findings_store.asked_steps_taken`).
+        # is looked at again (`findings_store.asked_steps_due`).
         "asks_for": {
             "type": "object",
             "properties": {"entity": {"type": "string"},
@@ -1132,10 +1132,7 @@ Rules that matter more than anything about style:
 - A reading is in the unit its tool or row gives (`unit`), never the one
   its name or a generic target suggests: a °F probe's -4 is -20 °C. Compare
   a temperature with a target in the same unit (`in_house_unit` when the
-  tool gives it), and quote every figure with its unit. A temperature a
-  person reads ("claim", "detail", "fix") is in the house's unit; the
-  sensor's own figure goes in "evidence". A sensor's figure written with
-  the other unit is refused, and nothing converts it for you.
+  tool gives it), and quote every figure with its unit.
 - """ + CLAIM_RULE + """
 - """ + prompt_kit.PRIVACY + """ If the only account you can give is
   about a person rather than about the house, make no claim.
@@ -1593,85 +1590,6 @@ def service_result(service: str) -> str:
     """The state ``service`` leaves its entity in, or "" for an action
     that is seen only as a change (a toggle, a press)."""
     return SERVICE_RESULT.get(str(service or "").partition(".")[2], "")
-
-
-# A temperature written as a figure and its unit: "-4 °F", "−20°C", "4 ℉".
-# The degree sign (or the one-glyph unit) is required, so "4 F" and a
-# bare "F" are never read as one.
-_TEMP_FIGURE_RE = re.compile(
-    r"(?P<n>[-−]?\d+(?:\.\d+)?)\s?(?P<u>°\s?[CF]|℃|℉)(?![A-Za-z])")
-
-
-def _figure(m: re.Match) -> tuple[float, str]:
-    import numfmt  # noqa: PLC0415 — a leaf
-    return (float(m.group("n").replace("−", "-")),
-            numfmt.temperature_unit(m.group("u").replace(" ", "")))
-
-
-def _cited_readings(case: dict, readings: dict) -> dict[str, list[float]]:
-    """``{unit: [figure]}``: every reading the case cites for a temperature
-    sensor, in that sensor's own unit — its value now (``readings``:
-    ``{entity: (value, unit)}``) and each evidence row's figure. These are
-    readings, so a figure equal to one of them is a reading, never a
-    difference between two."""
-    import numfmt  # noqa: PLC0415
-    out: dict[str, list[float]] = {}
-    for eid, (value, unit) in (readings or {}).items():
-        unit = numfmt.temperature_unit(unit)
-        if not unit:
-            continue
-        figures = out.setdefault(unit, [])
-        try:
-            figures.append(float(value))
-        except (TypeError, ValueError):
-            pass
-        for ev in case.get("evidence") or []:
-            if not isinstance(ev, dict) or ev.get("entity") != eid:
-                continue
-            m = re.match(r"\s*([-−]?\d+(?:\.\d+)?)", str(ev.get("value") or ""))
-            if m:
-                figures.append(float(m.group(1).replace("−", "-")))
-    return out
-
-
-def _is_reading(n: float, figures) -> bool:
-    return any(abs(n - f) < 0.05 for f in figures or ())
-
-
-def mislabeled_unit(case: dict, readings: dict) -> str:
-    """Why a case is refused for quoting a reading in another unit than its
-    sensor's (#2046), or "".
-
-    A figure in the claim, detail, step or evidence that IS one of a cited
-    temperature sensor's readings (its value, or a figure its evidence
-    gave) but carries the other unit — a °F freezer probe's -4 written
-    "-4 °C" — compares a number in a unit it was never measured in, and
-    the conclusion drawn from it is about a different temperature."""
-    import numfmt  # noqa: PLC0415
-    cited = _cited_readings(case, readings)
-    if not cited:
-        return ""
-    words = " ".join(str(case.get(k) or "") for k in ("claim", "detail", "fix"))
-    words += " " + " ".join(str(ev.get("value") or "")
-                            for ev in case.get("evidence") or []
-                            if isinstance(ev, dict))
-    for m in _TEMP_FIGURE_RE.finditer(words):
-        n, said = _figure(m)
-        for unit, figures in cited.items():
-            if said == unit or not _is_reading(n, figures):
-                continue
-            there, _ = numfmt.in_unit(n, unit, said)
-            if abs(float(there) - n) < 0.5:
-                continue  # the same figure in both units (-40)
-            # The same reading quoted in its own unit elsewhere is not a
-            # relabel: only a figure the sensor gave, wearing the other unit.
-            if _is_reading(n, cited.get(said) or ()):
-                continue
-            return (f"It quoted {m.group(0).strip()} for a sensor that reads "
-                    f"in {unit}: {numfmt.number(n)}{numfmt.unit_text(unit)} "
-                    f"is {numfmt.temperature(n, unit)}, so its comparison "
-                    "was made in the wrong unit.")
-    return ""
 
 
 def safe_first(safe, detail) -> str:

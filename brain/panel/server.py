@@ -16058,23 +16058,6 @@ async def _recent_history(ids: list[str], hours: float,
         return None
 
 
-def _case_readings(case: dict) -> dict[str, tuple]:
-    """``{entity: (state now, unit)}`` for every entity a case names that
-    has a unit (`_NAMES`, the live states the bus keeps): what its figures
-    are read against (`resident.mislabeled_unit`)."""
-    ids = {str(ev.get("entity") or "") for ev in case.get("evidence") or []
-           if isinstance(ev, dict)}
-    ids.add(str(case.get("entity_id") or ""))
-    out: dict[str, tuple] = {}
-    for eid in ids:
-        unit = (_NAMES.get(eid) or {}).get("unit")
-        if not eid or not unit:
-            continue
-        live = findings_store.LIVE_STATES.get(eid) or {}
-        out[eid] = (live.get("state"), unit)
-    return out
-
-
 def _end_words(eid: str, state: str) -> str:
     """A state a case ends on, as the entity's own card says it: a door
     contact's `off` is "closed" (`episodes.EVENT_WORDS`, by device class)."""
@@ -16087,25 +16070,13 @@ def _end_words(eid: str, state: str) -> str:
 
 def _case_as_read(case: dict, signal: dict | None = None,
                   refining: dict | None = None) -> dict:
-    """A case as it is filed: each bare figure in its evidence with its
-    sensor's unit (#2046); its ending (`clears_when`) kept only when the
+    """A case as it is filed: its ending (`clears_when`) kept only when the
     row it lands on can end itself (`findings_store.may_end_itself`: never
     a safety, check or correction row, never a safety device, never a
     safety-flagged or hot signal) and the entity reads something else now,
     and then said once at the end of the step a person reads (#2048); its
     step (`asks_for`) kept only for an entity the house has (#2042)."""
     case = dict(case)
-    evidence = []
-    for ev in case.get("evidence") or []:
-        if isinstance(ev, dict):
-            unit = (_NAMES.get(str(ev.get("entity") or "")) or {}).get("unit")
-            value = str(ev.get("value") or "")
-            if unit:
-                value = numfmt.reading(value, unit)
-            ev = {**ev, "value": value}
-        evidence.append(ev)
-    if evidence:
-        case["evidence"] = evidence
     end = case.get("clears_when")
     if isinstance(end, dict):
         signal = signal or {}
@@ -16437,14 +16408,7 @@ _TRIGGER_TERMS = ("above", "below", "to", "from", "for", "at")
 
 def _trigger_words(house: House, trig: dict) -> str:
     kind = shadow.kind_of(trig) or "trigger"
-    refs = sorted(house.entity_refs(trig))
-    names = sorted(house.label(e) for e in refs)
-    # The unit the threshold is in: the one sensor's, when it has one and
-    # no attribute is read instead of the state.
-    units = {str(((house.states.get(e) or {}).get("attributes") or {})
-                 .get("unit_of_measurement") or "") for e in refs}
-    unit = (next(iter(units)) if len(units) == 1 and not trig.get("attribute")
-            else "")
+    names = sorted(house.label(e) for e in house.entity_refs(trig))
     terms = []
     for key in _TRIGGER_TERMS:
         value = trig.get(key)
@@ -16452,11 +16416,6 @@ def _trigger_words(house: House, trig: dict) -> str:
             continue
         if isinstance(value, (dict, list)):
             value = json.dumps(value, separators=(",", ":"))[:40]
-        elif key in ("above", "below") and unit:
-            # A threshold is in its sensor's unit, and said in the house's
-            # too for a temperature (#2046): "below 0" on a °F probe is
-            # not freezing.
-            value = numfmt.reading(value, unit)
         terms.append(f"{key} {value}")
     said = " ".join(bit for bit in (", ".join(names), " ".join(terms)) if bit)
     return f"{kind} {said}".strip()
@@ -18014,22 +17973,6 @@ async def _resident_investigate(signal: dict, now: float, thinking: str,
         await _outcome(signal, "refused", run_id, now, why, refines,
                        said=ungrounded)
         return False
-    # A reading quoted in a unit it was never measured in (#2046): a °F
-    # probe's -4 written as -4 °C is a comparison with a different
-    # temperature, and the case drawn from it is refused.
-    mislabeled = resident.mislabeled_unit(case, _case_readings(case))
-    if mislabeled:
-        RESIDENT_STATE["refused"] = RESIDENT_STATE.get("refused", 0) + 1
-        log.info("an investigation of %s quoted a reading in the wrong unit; "
-                 "refused: %s", signal.get("subject"), mislabeled)
-        await asyncio.to_thread(decision_trail.note_many, [{
-            "kind": "explained",
-            "subject": str(signal.get("subject") or ""),
-            "check": "resident", "reason": mislabeled,
-            "text": str(case.get("claim") or "")}], now)
-        await _outcome(signal, "refused", run_id, now, why, refines,
-                       said=mislabeled)
-        return False
     # A conclusion drawn from a sensor the owner called broken is a
     # conclusion about nothing (`corrections.known_faulty`), and a device the
     # owner has settled — finished with, broken, Stop watching — is not
@@ -18155,8 +18098,8 @@ async def _resident_investigate(signal: dict, now: float, thinking: str,
     # not answered — the look was handed the same words.
     case = await asyncio.to_thread(_cite_corrections, case,
                                    _case_subjects(signal, case))
-    # Every reading with its unit and in the house's, and the endings the
-    # case named read against the house now (#2046, #2048, #2042).
+    # The endings the case named, read against the house now (#2048,
+    # #2042).
     case = _case_as_read(case, signal, refining)
 
     if refining is not None:
