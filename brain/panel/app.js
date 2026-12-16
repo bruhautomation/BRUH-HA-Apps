@@ -784,6 +784,24 @@ function fmtWhen(epoch) {
 // is where this pill is most often the only thing on screen worth reading.
 // The dot goes warning-coloured once the budget is reached.
 const USAGE_PILL_AT = 80;
+// Near the end of the week's allowance (#2082): the dot, the bars and the
+// words turn to a warning here. 98% of the week behind a green dot read as
+// "all fine" two days before Claude stopped answering for the rest of it.
+const USAGE_WEEK_NEAR = 90;
+
+function usageWeekNear(u) {
+  return !!u && u.week_percent != null && Number(u.week_percent) >= USAGE_WEEK_NEAR;
+}
+
+// How much of the week is left and when it comes back, in words: the
+// sentence every surface says it in (the pill's disclosure, ⚙ › Model &
+// usage and its row on the list, which is where a phone reads it).
+function usageWeekWords(u) {
+  if (!u || u.week_percent == null) return "";
+  const left = Math.max(0, 100 - Math.round(Number(u.week_percent)));
+  return `${left}% of this week's Claude usage is left`
+    + (u.week_resets_at ? `; it resets ${fmtDayClock(u.week_resets_at)}` : "") + ".";
+}
 
 // With "No limit" chosen the rate-limit pause is what stops automatic work,
 // so it is news the way a reached budget is.
@@ -825,8 +843,9 @@ function renderUsageChip() {
   $("#usageChipWeekPct").textContent = hasWeek ? `${Math.round(u.week_percent)}%` : "";
   $("#usageChipWeek").classList.toggle("hidden", !hasWeek);
   const halted = !!u.blocked || usageRateLimited(u);
-  chip.classList.toggle("ok", !halted && !est);
-  chip.classList.toggle("warn", halted || est);
+  const weekNear = usageWeekNear(u);
+  chip.classList.toggle("ok", !halted && !est && !weekNear);
+  chip.classList.toggle("warn", halted || est || weekNear);
   chip.removeAttribute("title");
   chip.setAttribute("aria-label",
     `Claude usage — session ${est ? "an estimated " : ""}`
@@ -836,6 +855,7 @@ function renderUsageChip() {
       ? `. Your account's own usage has been unavailable for ${estimateFor(u.limits)}.`
       : ". Your account's own usage is unavailable.") : "")
     + (halted ? ". Automatic insights are paused until it resets." : "")
+    + (weekNear ? `. ${usageWeekWords(u).replace(/\.$/, "")}` : "")
     + ". Press for detail.");
   chip.classList.remove("hidden");
   // Keep an open disclosure honest: usage polls every few seconds.
@@ -866,6 +886,10 @@ function usagePopHtml() {
   if (u.week_percent != null) {
     rows.push(row("This week", u.week_percent,
       u.week_resets_at ? `resets ${fmtDayClock(u.week_resets_at)}` : ""));
+  }
+  if (usageWeekNear(u)) {
+    rows.push(`<p class="pnote"><b>${esc(usageWeekWords(u))}</b> Everything brAIn `
+      + `does and everything you ask it draws on the same week.</p>`);
   }
   const trouble = limitsNote(u);
   if (trouble) rows.push(trouble);
@@ -3419,6 +3443,17 @@ $("#newCardBtn").addEventListener("click", () => openNewInsight());
 // are the Details fold's; asking by hand is never paused, so it is said
 // only beside a pause.
 function usageLeadWords(usage, budgetPct, noLimit, autoOn) {
+  const said = usageLeadSentence(usage, budgetPct, noLimit, autoOn);
+  // Near the end of the week, the sentence says how much is left and when
+  // it comes back whatever else it says (#2082).
+  if (usageWeekNear(usage)) {
+    return { text: `${said.text} Only ${usageWeekWords(usage).charAt(0).toLowerCase()}`
+      + usageWeekWords(usage).slice(1), warn: true };
+  }
+  return said;
+}
+
+function usageLeadSentence(usage, budgetPct, noLimit, autoOn) {
   const u = usage || {};
   const at = (t) => (t ? ` They start again at ${fmtClock(t)}.` : "");
   const byHand = " Anything you ask brAIn still runs.";
@@ -3458,6 +3493,7 @@ function renderUsageMeter(usage, budgetPct, noLimit, autoOn) {
   const weekFill = $("#usageWeekFill");
   if (weekFill) {
     weekFill.style.width = (week == null ? 0 : Math.min(100, week)) + "%";
+    weekFill.classList.toggle("over", usageWeekNear(usage));
     weekFill.parentElement.classList.toggle("hidden", week == null);
     const weekLabel = weekFill.parentElement.previousElementSibling;
     if (weekLabel) weekLabel.classList.toggle("hidden", week == null);
@@ -3946,8 +3982,12 @@ function renderSetSummaries(data) {
     const usage = d.usage || {};
     const used = Number(usage.used_percent);
     const model = st.model ? (d.model_label || st.model) : "Chosen per job";
+    const weekNear = usageWeekNear(usage);
     setSummary("setSumUsage", model
-      + (Number.isFinite(used) ? ` · ${Math.round(used)}% of this session` : ""));
+      + (Number.isFinite(used) ? ` · ${Math.round(used)}% of this session` : "")
+      + (weekNear ? ` · ${Math.max(0, 100 - Math.round(Number(usage.week_percent)))}% of `
+        + `the week left` + (usage.week_resets_at
+          ? `, resets ${fmtDayClock(usage.week_resets_at)}` : "") : ""), weekNear);
     setSummary("setSumPermissions", st.yolo_mode === true
       ? "No limits"
       : st.dangerously_skip_permissions === true
@@ -8772,15 +8812,77 @@ function makeUpdateCard(u) {
   return card;
 }
 
-// Snooze and Ignore on a card no store owns (`today.hide`).
+// The updates brAIn has nothing to say about (`server._routine_update`: its
+// check could not tell), as ONE entry naming them (#2078). Four full cards
+// each saying "This needs you" and that brAIn could not tell were most of
+// the badge and said one thing four times; this is one decision, counted
+// once, with one press for all of them. Each one's own reason is under
+// Details, and a Wait or a checked Safe keeps its own card.
+function updateName(u) {
+  return u.title || u.entity_id;
+}
+
+function makeUpdatesFold(list) {
+  const n = list.length;
+  const names = list.map((u) => `${updateName(u)} (${u.installed || "?"} → ${u.latest || "?"})`);
+  const said = names.length < 2 ? names[0]
+    : `${names.slice(0, -1).join(", ")} and ${names[names.length - 1]}`;
+  const card = qCard({ id: "updates:routine", chip: "tidy",
+    meta: [n === 1 ? "1 update" : `${n} updates`],
+    title: n === 1 ? `Install the update for ${updateName(list[0])}`
+      : `Install ${n} updates when it suits you`,
+    body: `${said}. brAIn could not judge ${n === 1 ? "it" : "them"} for this house; `
+      + "the reason for each is under Details." });
+  const more = qDetails();
+  list.forEach((u) => qDetailLine(more, updateName(u), (u.advice || {}).reason || ""));
+  qDetailLine(more, "Note", "brAIn never installs an update itself; Apply "
+    + "is offered only on an update it checked as safe.");
+  card.appendChild(more);
+  const actions = el("div", "card-actions");
+  const btns = [];
+  const keys = list.map((u) => u.key);
+  const title = card.querySelector(".card-title").textContent;
+  const add = qButton("Add to To Do", true);
+  add.addEventListener("click", async () => {
+    btns.forEach((b) => { b.disabled = true; });
+    try {
+      takeTodo(await api("api/todo", { method: "POST", body: JSON.stringify({
+        text: n === 1 ? `Install the update for ${updateName(list[0])}`
+          : `Install ${n} updates: ${list.map(updateName).join(", ")}`,
+        detail: names.join("\n") }) }));
+      for (const key of keys) {
+        await api("api/today/hide", { method: "POST", body: JSON.stringify({
+          key, how: "listed", title }) });
+      }
+      await refreshToday();
+      renderFindings();
+      toast("Added to To Do");
+    } catch (e) {
+      toast(e.message || "that didn't work");
+      btns.forEach((b) => { b.disabled = false; });
+    }
+  });
+  btns.push(add);
+  actions.appendChild(add);
+  todayHideButtons(keys, title, btns, actions);
+  card.appendChild(actions);
+  return card;
+}
+
+// Snooze and Ignore on a card no store owns (`today.hide`). `key` may be a
+// list: the routine updates' one entry hides every one of them.
 function todayHideButtons(key, title, btns, actions) {
+  const keys = Array.isArray(key) ? key : [key];
   [["Snooze", "snoozed"], ["Ignore", "ignored"]].forEach(([label, how]) => {
     const b = qButton(label, false);
     b.addEventListener("click", async () => {
       btns.forEach((x) => { x.disabled = true; });
       try {
-        const data = await api("api/today/hide", { method: "POST",
-          body: JSON.stringify({ key, how, title }) });
+        let data = null;
+        for (const k of keys) {
+          data = await api("api/today/hide", { method: "POST",
+            body: JSON.stringify({ key: k, how, title }) });
+        }
         todayState.extras = { tidy: data.tidy, updates: data.updates || [] };
         updateFindBadge(data.open);
         renderFindings();
@@ -8888,9 +8990,12 @@ function todayCards() {
     make: () => makeIntent(r) }));
   if (extras.tidy) out.push({ id: extras.tidy.key, group: "tidy",
     make: () => makeTidyCard(extras.tidy) });
-  (extras.updates || []).forEach((u) => out.push({ id: u.key,
+  const routine = (extras.updates || []).filter((u) => u.routine);
+  (extras.updates || []).filter((u) => !u.routine).forEach((u) => out.push({ id: u.key,
     group: (u.advice || {}).verdict === "wait" ? "problems" : "tidy",
     severity: "info", make: () => makeUpdateCard(u) }));
+  if (routine.length) out.push({ id: "updates:routine", group: "tidy",
+    severity: "info", make: () => makeUpdatesFold(routine) });
   return out;
 }
 
@@ -14950,6 +15055,7 @@ const chatState = {
   defaultModel: "",  // the global model the chat defers to when unset
   defaultModelLabel: "",  // …written out, for the picker's Default row
   convs: [],       // past conversations, for the wide-screen sidebar
+  convLoad: "",    // "" until the list first lands, "ok", or "failed"
   liveSessions: {},  // session id -> {live, busy, needs_ok} for the rail's marks
   maxSessions: 0,    // how many may hold a process at once (chat_max_sessions)
   composer: null,    // {state, label, hint}: what sending into this chat will do
@@ -16892,12 +16998,19 @@ async function refreshChatRail() {
   if (!railVisible()) return;
   try {
     const data = await api(convQuery());
+    chatState.convLoad = "ok";
     chatState.convs = data.conversations || [];
     chatState.convMore = data.more === true;
     chatState.termWindows = data.terminal || [];
     chatState.convSources = data.sources || [];
   } catch (e) {
-    return;  // transient: the rail keeps whatever it last showed
+    // Transient: the rail keeps whatever it last showed. A list that has
+    // never landed says so under the welcome rather than nothing at all.
+    if (chatState.convLoad !== "ok") {
+      chatState.convLoad = "failed";
+      renderChatRail();
+    }
+    return;
   }
   // A kind remembered from a visit when it had runs, and none now (the
   // store prunes): back to your chats rather than an empty list with no
@@ -17036,6 +17149,9 @@ function railWelcome() {
   const w = src.cloneNode(true);
   w.removeAttribute("id");
   w.className = "chatempty crwelcome";
+  // The composer's own hint (its slash commands) belongs under the box
+  // that takes them, not on the page that opens Ask.
+  w.querySelectorAll(".chattip").forEach((n) => n.remove());
   w.querySelectorAll(".seed").forEach((btn) => btn.addEventListener("click", () => {
     const box = $("#chatRailInput");
     box.value = btn.dataset.fill || btn.textContent;
@@ -17056,11 +17172,24 @@ function renderChatRail() {
   list.textContent = "";
   const welcome = chatState.convSource === "you" ? railWelcome() : null;
   if (welcome) list.appendChild(welcome);
+  // The list has not landed yet (a large house takes a while to list), or
+  // could not be read: the welcome and its starters are the page (#2077),
+  // never a heading over an empty screen, and never "No chats yet" before
+  // anybody knows that.
+  if (!chatState.convs.length && chatState.convLoad !== "ok") {
+    if (chatState.convLoad === "failed") {
+      list.appendChild(el("p", "crempty", "Your earlier chats could not be listed just now."));
+    }
+    return;
+  }
   if (!chatState.convs.length && chatState.convSource !== "you") {
     list.appendChild(el("div", "crempty", "None kept."));
     return;
   }
   if (!chatState.convs.length) {
+    // The welcome above is the way to start one, starters and all; a second
+    // "Ask" under it would be the same press twice.
+    if (welcome) return;
     const empty = el("div", "crempty");
     empty.appendChild(el("p", null, "No chats yet."));
     // On the list page this is the whole screen, so the way to start one
@@ -17216,7 +17345,9 @@ function askOnList() {
 function askShow(page) {
   const list = page === "list" && askNarrow();
   document.body.classList.toggle("ask-list", list);
-  if (list) refreshChatRail();
+  // Draw what is known now, then again once the list lands: the page Ask
+  // opens on is never blank while it is being fetched.
+  if (list) { renderChatRail(); refreshChatRail(); }
   renderChatHead();
 }
 

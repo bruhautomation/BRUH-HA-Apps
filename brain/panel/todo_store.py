@@ -561,8 +561,11 @@ PAST_NOTE = "The time it was about has passed."
 # Producers whose rows are about one moment (`findings_store`'s
 # `valid_until`), for an item moved here before the item kept that date:
 # it is over once this long has gone by since it was added — the freeze
-# check looks at most a night ahead.
-DATED_SOURCES = frozenset({"check:climate.freeze"})
+# check looks at most a night ahead. The near-freezing NIGHT is
+# `climate.frost_ahead`'s row (`checks.thermal.FROST_CHECK`); 5.5.127 named
+# only `climate.freeze`, which files no dated row, so a frost-night chore
+# moved before items kept their date never lapsed (#2080).
+DATED_SOURCES = frozenset({"check:climate.frost_ahead", "check:climate.freeze"})
 DATED_LEGACY_S = 2 * 86400
 
 
@@ -582,6 +585,8 @@ def upkeep(now: float | None = None,
     * Two open items from reports about one device (``device_of``:
       ``{entity id: device id}``, the panel's names map) are one: the newer
       is folded into the older as an `also` row, keeping its settled key.
+      With no device known for either, two about one entity are one too
+      (`add`'s `_same_thing`, which upkeep did not ask: #2080).
       Never an item with a date (#1988): it lapses on its own.
 
     A person's own item (`origin` "hand") is never touched by either."""
@@ -625,6 +630,8 @@ def upkeep(now: float | None = None,
     for entry in sorted(items, key=lambda e: (int(e.get("added_at") or 0),
                                               int(e.get("id") or 0))):
         dev = str(entry.get("device") or "")
+        if not dev and entry.get("entity_id"):
+            dev = "entity:" + str(entry["entity_id"])
         if (entry.get("status", "open") == "open" and entry.get("origin") == "finding"
                 and dev and not int(entry.get("valid_until") or 0)):
             first = keep.get(dev)
