@@ -2033,6 +2033,7 @@ BRIEF_TEXT_KEY = "brief_last_text"
 BRIEF_STATE: dict = {"last_sent": schedule_store.get(BRIEF_SENT_KEY),
                      "last_text": schedule_store.get_text(BRIEF_TEXT_KEY),
                      "last_reasons": [], "last_error": "",
+                     "last_note": "",
                      # When the morning window last became a signal. In
                      # memory only: a lost stamp costs one extra line in
                      # one batch, where persisting it would be a second
@@ -2278,7 +2279,8 @@ async def _send_brief(now: float) -> str:
     system = await asyncio.to_thread(_voiced, brief.SYSTEM)
     # And every figure is settled in its own field before the message is
     # written (#2041): a message giving a figure that was not settled — a
-    # value and then its correction — is asked for once more, never sent.
+    # value and then its correction — is asked for once more, and the second
+    # reply is sent whatever this check says (noted in `last_note`).
     body, strays, loose = "", [], []
     for attempt in range(2):
         notes = ([brief.retry_note(strays)] if strays else []) + (
@@ -2299,15 +2301,23 @@ async def _send_brief(now: float) -> str:
         body, strays = brief.fill(brief.tidy(message), times, style)
         if not strays and not loose:
             break
-    if strays or loose:
+    if strays:
         BRIEF_STATE["last_error"] = (
             "the reply wrote a time of day itself instead of the measured "
-            "one, twice, so it was not sent" if strays else
-            "the reply gave a figure it had not settled (a value and its "
-            "correction), twice, so it was not sent")
+            "one, twice, so it was not sent")
         log.warning("morning brief: %s (%s)", BRIEF_STATE["last_error"],
-                    ", ".join((strays + loose)[:4]))
+                    ", ".join(strays[:4]))
         return ""
+    # The figure check buys one more ask and never the morning: a number
+    # it could not match (a count, "2 hours a day") is far likelier than a
+    # correction on a second reply told about the first, and a house with
+    # no brief is worse off than one with a loose figure. Sent, and noted.
+    BRIEF_STATE["last_note"] = ""
+    if loose and body:
+        BRIEF_STATE["last_note"] = (
+            "sent the second reply although it gave figures it had not "
+            "settled: " + ", ".join(loose[:4]))
+        log.info("morning brief: %s", BRIEF_STATE["last_note"])
     if not body:
         BRIEF_STATE["last_error"] = "the reply was too short to send"
         log.warning("morning brief: %s", BRIEF_STATE["last_error"])
@@ -2387,6 +2397,7 @@ def _rhythm_diagnostics() -> dict:
         "brief_last_sent": int(BRIEF_STATE["last_sent"]),
         "brief_last_reasons": len(BRIEF_STATE["last_reasons"]),
         "brief_last_error": BRIEF_STATE["last_error"],
+        "brief_last_note": BRIEF_STATE.get("last_note", ""),
     }
 
 

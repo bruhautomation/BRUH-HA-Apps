@@ -145,7 +145,8 @@ SYSTEM = prompt_kit.assemble(
 # BEFORE the message is written, where changing one costs nothing, and the
 # message is checked against them (`unsettled`): a figure in it that was
 # not settled, or a thing settled twice, is a draft that is asked for once
-# more and never sent as written.
+# more; the second reply is sent either way (the check costs at most one
+# ask, never the morning), with why noted.
 SCHEMA = {
     "type": "object",
     "properties": {
