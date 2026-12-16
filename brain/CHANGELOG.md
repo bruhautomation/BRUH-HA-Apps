@@ -2,6 +2,12 @@
 
 All notable changes to **brAIn**, newest first. This project adheres to [Semantic Versioning](https://semver.org).
 
+## 5.5.131
+
+### Fixed
+
+- The morning brief settles each reading before it is written, and a brief that gives a reading a wrong value and then corrects itself ("-12°C — actually, -15°C") is asked for again; if the correction is still there, only the wrong value and the correction are taken out and the rest is sent as written (#2041).
+
 ## 5.5.130
 
 ### Changed
