@@ -2,6 +2,16 @@
 
 All notable changes to **brAIn**, newest first. This project adheres to [Semantic Versioning](https://semver.org).
 
+## 5.5.136
+
+### Changed
+
+- Morph's layout-only suggestions (moving or restyling cards) are no longer shown in brAIn's Findings or counted in Needs you; they are answered on the dashboard itself with Do it, Not now or No (#2049).
+
+### Fixed
+
+- brAIn no longer spends a look on a reading that is inside its usual range, that a house rule calls normal, or that is no further out than moves earlier looks already let go twice. Safety, protected, food storage, water and security readings are always looked at (#2043).
+
 ## 5.5.135
 
 ### Added

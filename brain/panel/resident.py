@@ -2617,6 +2617,49 @@ def rejudge_due(signal: dict, now: float | None = None,
         >= WATCH_RETRY_REPEATS
 
 
+# How many earlier looks must have let a move at least this far from usual
+# go before the same move is held back without a look (#2043).
+DISMISSED_REPEATS = 2
+
+
+def settled_move(signal: dict, sigmas: float | None, *, noted: bool = False,
+                 dismissed=()) -> str:
+    """Why a live reading needs no look, or "" (#2043): the decision trail's
+    kind for it.
+
+    ``sigmas`` is the reading now, in its entity's own spreads from usual
+    (`baselines.deviation`), or None when its band cannot say. ``noted`` is
+    a house rule standing `base.unusual` down for the entity, and
+    ``dismissed`` the moves (in spreads) earlier looks let go for this
+    subject since one last kept it (`outcomes.dismissed_moves`).
+
+    * ``"usual"``: inside its usual range, the bar a reading is offered to
+      the look at (`USUAL_SPREADS`, `server.MEASURED_SPREADS`).
+    * ``"exception"``: the household said its swings are normal.
+    * ``"dismissed"``: at least `DISMISSED_REPEATS` looks let go a move on
+      the same side at least this far out; a reading further out than they
+      did is looked at again.
+
+    Never for a row a rule filed or for a signal the never-ignore guard
+    floors (safety, protected, hot, a leak or freeze producer). The caller
+    keeps food storage, the freezing limit, a drifting band and a subject
+    whose passing-over was overruled out before asking.
+    """
+    if not isinstance(signal, dict) or signal.get("finding_ts"):
+        return ""
+    if never_ignore(signal)[0]:
+        return ""
+    if noted:
+        return "exception"
+    if sigmas is None:
+        return ""
+    if abs(sigmas) < USUAL_SPREADS:
+        return "usual"
+    covered = sum(1 for s in dismissed or ()
+                  if s * sigmas > 0 and abs(s) >= abs(sigmas))
+    return "dismissed" if covered >= DISMISSED_REPEATS else ""
+
+
 # ---------------------------------------------------------------------------
 # The budget ledger
 # ---------------------------------------------------------------------------
