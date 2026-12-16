@@ -6624,10 +6624,22 @@ def holds_now(entry: dict, states: dict | None = None) -> bool:
     return False
 
 
+# The producers whose rows a named state never ends: a house check re-runs
+# its own rule, a correction is somebody's own words, and a safety-lane row
+# is never hidden on a state a model named.
+NO_SELF_END = frozenset({"correction", "safety"})
+
+
+def _may_end_itself(entry: dict) -> bool:
+    source = str(entry.get("source") or "")
+    return not (source.startswith("check:") or source in NO_SELF_END)
+
+
 def reached_its_end(entry: dict, states: dict | None = None) -> bool:
     """Whether a row's `clears_when` entity reads the state that ends it
     (#2048). Only a row a look wrote it on (never a house check, which
-    re-runs its own rule, never somebody's own words), and only off a
+    re-runs its own rule, never somebody's own words, never a safety-lane
+    row: `NO_SELF_END`), and only off a
     state the panel actually heard: an entity not heard from proves
     nothing."""
     states = LIVE_STATES if states is None else states
@@ -6636,8 +6648,7 @@ def reached_its_end(entry: dict, states: dict | None = None) -> bool:
     end = entry.get("clears_when")
     if not isinstance(end, dict):
         return False
-    source = str(entry.get("source") or "")
-    if source.startswith("check:") or source == "correction":
+    if not _may_end_itself(entry):
         return False
     live = states.get(str(end.get("entity_id") or ""))
     return (isinstance(live, dict) and bool(end.get("state"))
@@ -6659,7 +6670,8 @@ def _note_ends(items: list[dict]) -> None:
     _ENDS_ON.clear()
     for entry in items:
         end = entry.get("clears_when")
-        if isinstance(end, dict) and entry.get("status") in RETURN_CLEARS:
+        if (isinstance(end, dict) and entry.get("status") in RETURN_CLEARS
+                and _may_end_itself(entry)):
             _ENDS_ON.add(str(end.get("entity_id") or ""))
 
 
