@@ -563,6 +563,9 @@ _AUDIT_JS = r"""
   if (coarse) {
     for (const el of controls) {
       if (el.matches("p a, li a, .md a")) continue;
+      // A finger cannot press what takes no pointer events: on a phone
+      // Morph's list segments stand aside and the whole tile is the target.
+      if (getComputedStyle(el).pointerEvents === "none") continue;
       const r = el.getBoundingClientRect();
       const t = el.matches("input[type=checkbox], input[type=radio]") ? el.closest("label") || el : el;
       const tr = t.getBoundingClientRect();
