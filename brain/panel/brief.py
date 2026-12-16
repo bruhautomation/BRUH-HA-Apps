@@ -287,26 +287,22 @@ def worth_saying(state: dict) -> list[str]:
     if sick:
         reasons.append(f"brAIn itself is {sick}: {why}")
 
+    # What the quiet hours (or the dispatcher) held for the morning is not
+    # the model's to say (#2045): it rides under the paragraph in brAIn's
+    # own lines (`held_lines`), so an 80-word paragraph that left one out
+    # cannot lose it. Not handed to the model a second time either.
+    held = {int(f.get("ts") or 0) for f in state.get("held") or []}
     fresh = [f for f in state.get("new_findings") or []
-             if f.get("severity", "warning") in NEWS_SEVERITIES]
+             if f.get("severity", "warning") in NEWS_SEVERITIES
+             and int(f.get("ts") or 0) not in held]
     if fresh:
         reasons.append("New since the last brief: " + _finding_line(fresh[0]))
         for f in fresh[1:MAX_NEW]:
             reasons.append("Also new: " + _finding_line(f))
 
-    # What the quiet hours (or the dispatcher) held for the morning, folded
-    # into this one message rather than sent beside it (#2045). A row the
-    # lines above already name is not said twice.
-    named = {int(f.get("ts") or 0) for f in fresh[:MAX_NEW]}
-    held = [f for f in state.get("held") or []
-            if int(f.get("ts") or 0) not in named]
-    for f in held[:MAX_HELD]:
-        reasons.append("Held overnight for this morning: " + _finding_line(f))
-    if len(held) > MAX_HELD:
-        reasons.append(f"And {len(held) - MAX_HELD} more held overnight, "
-                       "on the Today tab.")
-
-    for f in (state.get("still_open") or [])[:MAX_STILL_OPEN]:
+    still = [f for f in state.get("still_open") or []
+             if int(f.get("ts") or 0) not in held]
+    for f in still[:MAX_STILL_OPEN]:
         days = int(max(0.0, float(state.get("now") or time.time())
                        - float(f.get("ts") or 0)) // 86400)
         waited = f"{days} day(s)" if days else "since yesterday"
@@ -388,7 +384,7 @@ def morning_facts(states: list[dict], night_actions: list[dict], now: float,
                   bucket: int | None = None, clock=None,
                   labels: dict | None = None,
                   door_pairs: dict | None = None,
-                  driven: dict | None = None) -> dict:
+                  runs: dict | None = None) -> dict:
     """What is true of the house at wake-up that somebody would act on.
 
     Two things, both read off the states the brief fetches once: a
@@ -402,9 +398,10 @@ def morning_facts(states: list[dict], night_actions: list[dict], now: float,
     own "HH:MM" and defaults to UTC for a caller with no timezone.
     `labels` is `{entity_id: [label]}` off the last checks pass; a light
     labelled "always on" is meant to be on and is not left on.
-    `driven` is `{entity_id: [automation name]}`, the automations whose
-    actions act on each entity: a light one of them drives is not left on
-    by a person unless something says a person did it (`actions.by_hand`).
+    `runs` is `{entity_id: [epoch]}`, the last run of each automation and
+    script whose steps act on the entity: a light one of them switched on
+    (it ran when the light came on) is not left on by a person unless
+    something says a person did it (`actions.by_hand`).
     `door_pairs` is `closures.door_pairs`: a lock's door sensor its door's
     contact sensor outvotes while the lock is locked is shut (#1130); one
     that disagrees with the contact while the lock is unlocked is not
@@ -425,7 +422,7 @@ def morning_facts(states: list[dict], night_actions: list[dict], now: float,
         eid = str(a.get("entity_id") or "")
         if eid.startswith("light.") and str(a.get("state")) == "on":
             last_on[eid] = str(a.get("cause") or "unattributed")
-    driven = driven or {}
+    runs = runs or {}
 
     left_on: list[dict] = []
     open_unusual: list[str] = []
@@ -457,7 +454,7 @@ def morning_facts(states: list[dict], night_actions: list[dict], now: float,
             if not LEFT_ON_HOURS <= hours <= LEFT_ON_MAX_HOURS:
                 continue
             if not actions.by_hand(last_on.get(eid, ""), st.get("context"),
-                                   driven.get(eid) or ()):
+                                   runs.get(eid) or (), at=since):
                 continue
             if always_on_label((labels or {}).get(eid)):
                 continue
@@ -715,6 +712,22 @@ def unsettled(message: str, figures: list[dict]) -> list[str]:
     return strays
 
 
+_SENTENCE_RE = re.compile(r"(?<=[.!?])\s+(?=\S)")
+
+
+def without_unsettled(message: str, figures: list[dict]) -> tuple[str, list[str]]:
+    """``(message less every sentence holding an unsettled number, [those
+    sentences])``. The one shape removed is a whole sentence with a number
+    in it that no settled figure holds (`unsettled`'s number half); every
+    other sentence stays exactly as written. What a second reply that is
+    still unsettled is sent as (#2041)."""
+    kept, removed = [], []
+    for sentence in _SENTENCE_RE.split(str(message or "").strip()):
+        numbers = [s for s in unsettled(sentence, figures) if ": " not in s]
+        (removed if numbers else kept).append(sentence)
+    return " ".join(kept).strip(), removed
+
+
 def figures_note(strays: list[str]) -> str:
     """What the second ask is told when the message gave a figure it had
     not settled, or settled one thing twice."""
@@ -762,7 +775,21 @@ def due(now: float, minute_now: int, wake_minute: float | None,
 # a house that wakes at 07:20 were two pushes twenty minutes apart, the
 # first often titled only "One thing from earlier".
 FOLD_LEAD_MIN = 60
-MAX_HELD = 4
+
+
+def held_line(row: dict) -> str:
+    """One held row as the brief says it, in brAIn's words, not the
+    model's: its own sentence (the dispatcher's title where it wrote one
+    and the row has no sentence)."""
+    text = " ".join(str(row.get("text") or row.get("title") or "").split())
+    text = text.rstrip(" .")
+    return f"Held overnight: {text}." if text else ""
+
+
+def held_lines(rows: list[dict]) -> list[str]:
+    """`held_line` for each row, in order, none empty."""
+    return [line for line in (held_line(r) for r in rows or ()
+                              if isinstance(r, dict)) if line]
 
 
 def folds_held(now: float, minute_now: int, wake_minute: float | None,
@@ -826,5 +853,6 @@ def state_from(findings: list[dict], health: dict, overnight: dict,
 __all__ = [
     "MAX_TURNS", "MAX_WORDS", "MIN_CHARS", "SYSTEM", "TIMEOUT_S",
     "clock_style", "due", "fill", "format_clock", "frame", "morning_facts",
-    "SCHEMA", "figures_note", "folds_held", "reply_of", "retry_note", "state_from", "unsettled", "tidy", "tokenise", "worth_saying",
+    "SCHEMA", "figures_note", "folds_held", "held_line", "held_lines",
+    "without_unsettled", "reply_of", "retry_note", "state_from", "unsettled", "tidy", "tokenise", "worth_saying",
 ]

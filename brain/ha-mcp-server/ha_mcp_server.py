@@ -11017,7 +11017,8 @@ TOOLS = [
             "running', and before blaming an automation for anything. A "
             "change whose cause is unattributed was NOT shown to be made by "
             "hand: when it carries driven_by, those automations or scripts "
-            "act on it, so never call it a person's doing."
+            "act on it, so check whether one ran then before calling it a "
+            "person's doing."
         ),
         "inputSchema": {
             "type": "object",

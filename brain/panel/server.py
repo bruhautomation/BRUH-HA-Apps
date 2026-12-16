@@ -2183,6 +2183,29 @@ def _about_lines(entities) -> list[str]:
     return lines
 
 
+def _driver_runs(states: list[dict]) -> dict[str, list[float]]:
+    """`{entity_id: [epoch]}` — when each automation and script that acts
+    on the entity last ran, off this morning's states (`last_triggered`),
+    matched to `_driven_names` by name. What `actions.by_hand` holds a
+    change with no recorded cause against: a rule that ran when the light
+    came on made it; one that only names it did not (#2044)."""
+    ran: dict[str, float] = {}
+    for st in states or ():
+        if not isinstance(st, dict):
+            continue
+        eid = str(st.get("entity_id") or "")
+        if not eid.startswith(("automation.", "script.")):
+            continue
+        attrs = st.get("attributes") or {}
+        at = brief._parse_iso(attrs.get("last_triggered"))
+        name = str(attrs.get("friendly_name") or "")[:80]
+        if at is not None and name:
+            ran[name] = max(at, ran.get(name, 0.0))
+    return {eid: [ran[n] for n in names if n in ran]
+            for eid, names in _driven_names().items()
+            if any(n in ran for n in names)}
+
+
 def _brief_morning(now: float, night: dict) -> dict:
     """`brief.morning_facts` over what `_brief_overnight` fetched."""
     if not night.get("states"):
@@ -2209,7 +2232,8 @@ def _brief_morning(now: float, night: dict) -> dict:
             closures_store=store, bucket=bucket, clock=clock,
             labels={eid: row.get("labels") for eid, row in _NAMES.items()
                     if isinstance(row, dict) and row.get("labels")},
-            door_pairs=dict(_DOOR_PAIRS), driven=_driven_names())
+            door_pairs=dict(_DOOR_PAIRS),
+            runs=_driver_runs(night.get("states") or []))
     except Exception as exc:  # noqa: BLE001 — a reason lost, not the brief
         log.info("brief could not read this morning: %s", exc)
         return {}
@@ -2246,12 +2270,48 @@ async def _send_brief(now: float) -> str:
 
     reasons = brief.worth_saying(state)
     BRIEF_STATE["last_reasons"] = reasons
-    if not reasons:
+    # The held rows in brAIn's own lines, under the paragraph: never left
+    # to a model that has eighty words for everything else (#2045).
+    held_rows = await asyncio.to_thread(
+        findings_store.outbound, [r for r in held if isinstance(r, dict)])
+    tail = brief.held_lines(held_rows)
+    BRIEF_STATE["last_note"] = ""
+    if not reasons and not tail:
         # The whole point. "All quiet" every morning is the message people
         # mute, and it would cost a Claude turn to produce.
         log.info("morning brief: nothing worth saying, not sent")
         return ""
+    body = await _brief_paragraph(now, state, reasons) if reasons else ""
+    if body is None:
+        if not tail:
+            return ""
+        # The paragraph failed; what was held still goes, as one message.
+        body = ""
+    text = "\n".join(([body] if body else []) + tail)
 
+    if body or not reasons:
+        BRIEF_STATE["last_error"] = ""
+    BRIEF_STATE["last_text"] = text
+    schedule_store.set_text(BRIEF_TEXT_KEY, text)
+    # Its own title, not the findings composer's "brAIn found a problem"
+    # with "[info]" in front of the paragraph.
+    message = notify_router.compose_brief(text)
+    sent = await _send_notification([{"text": text, "severity": "info"}],
+                                    message=message, kind="brief")
+    if sent and held:
+        # Out of the queue only what the sent message carries, line for
+        # line; a row its cap cut off stays for the flush.
+        said = [int(r.get("ts") or 0) for r, line in zip(
+            held_rows, (brief.held_line(r) for r in held_rows))
+            if line and line in message[1]]
+        await asyncio.to_thread(notify_router.drop, said)
+    return text
+
+
+async def _brief_paragraph(now: float, state: dict,
+                           reasons: list[str]) -> str | None:
+    """The model's paragraph for `reasons`, or None when there is none to
+    send (`BRIEF_STATE["last_error"]` says why)."""
     local = _local_now(now)
     style = await asyncio.to_thread(_clock_style)
     state["clock_style"] = style
@@ -2278,10 +2338,14 @@ async def _send_brief(now: float) -> str:
     prompt, times = brief.tokenise(brief.frame(reasons, state))
     system = await asyncio.to_thread(_voiced, brief.SYSTEM)
     # And every figure is settled in its own field before the message is
-    # written (#2041): a message giving a figure that was not settled — a
-    # value and then its correction — is asked for once more, and the second
-    # reply is sent whatever this check says (noted in `last_note`).
-    body, strays, loose = "", [], []
+    # written (#2041): a message giving a figure it did not settle — a value
+    # and then its correction — is asked for once more. A second reply
+    # still unsettled is sent without the sentences holding those numbers
+    # (`brief.without_unsettled`), else the first reply treated the same
+    # way; this check alone never withholds while anything is left.
+    replies: list[tuple[str, list | None]] = []
+    strays: list[str] = []
+    loose: list[str] = []
     for attempt in range(2):
         notes = ([brief.retry_note(strays)] if strays else []) + (
             [brief.figures_note(loose)] if loose else [])
@@ -2294,48 +2358,55 @@ async def _send_brief(now: float) -> str:
         if not result.get("ok"):
             BRIEF_STATE["last_error"] = str(result.get("error") or "no reply")
             log.warning("morning brief failed: %s", BRIEF_STATE["last_error"])
-            return ""
-        message, figures = brief.reply_of(_answer(result))
-        loose = brief.unsettled(message, figures) if message else [
-            "no message"]
-        body, strays = brief.fill(brief.tidy(message), times, style)
+            # A retry that failed as a run keeps the first reply.
+            break
+        data = _answer(result)
+        message, figures = brief.reply_of(data)
+        if not message and not isinstance(data, dict):
+            # Prose with no object (an older CLI, a reply that ignored the
+            # schema): the text, through the same time check, with no
+            # figures to hold it to.
+            message = str(result.get("text") or result.get("raw") or "")
+            figures = None
+        replies.append((message, figures))
+        loose = (brief.unsettled(message, figures)
+                 if figures is not None else [])
+        _body, strays = brief.fill(brief.tidy(message), times, style)
         if not strays and not loose:
             break
+    if not replies:
+        return None
+    message, figures = replies[-1]
+    body, strays = brief.fill(brief.tidy(message), times, style)
     if strays:
         BRIEF_STATE["last_error"] = (
             "the reply wrote a time of day itself instead of the measured "
             "one, twice, so it was not sent")
         log.warning("morning brief: %s (%s)", BRIEF_STATE["last_error"],
                     ", ".join(strays[:4]))
-        return ""
-    # The figure check buys one more ask and never the morning: a number
-    # it could not match (a count, "2 hours a day") is far likelier than a
-    # correction on a second reply told about the first, and a house with
-    # no brief is worse off than one with a loose figure. Sent, and noted.
-    BRIEF_STATE["last_note"] = ""
-    if loose and body:
+        return None
+    if figures is not None and brief.unsettled(message, figures):
+        body, removed = "", []
+        for msg, figs in reversed(replies):
+            kept, cut = brief.without_unsettled(msg, figs or [])
+            filled, typed = brief.fill(brief.tidy(kept), times, style)
+            if filled and not typed:
+                body, removed = filled, cut
+                break
+        if not body:
+            BRIEF_STATE["last_error"] = (
+                "every sentence of the reply gave a figure it had not "
+                "settled, so nothing was left to send")
+            log.warning("morning brief: %s", BRIEF_STATE["last_error"])
+            return None
         BRIEF_STATE["last_note"] = (
-            "sent the second reply although it gave figures it had not "
-            "settled: " + ", ".join(loose[:4]))
+            "sent without the sentences holding figures it had not "
+            "settled: " + " | ".join(removed)[:400])
         log.info("morning brief: %s", BRIEF_STATE["last_note"])
     if not body:
         BRIEF_STATE["last_error"] = "the reply was too short to send"
         log.warning("morning brief: %s", BRIEF_STATE["last_error"])
-        return ""
-
-    BRIEF_STATE["last_error"] = ""
-    BRIEF_STATE["last_text"] = body
-    schedule_store.set_text(BRIEF_TEXT_KEY, body)
-    # Its own title, not the findings composer's "brAIn found a problem"
-    # with "[info]" in front of the paragraph.
-    sent = await _send_notification([{"text": body, "severity": "info"}],
-                                    message=notify_router.compose_brief(body),
-                                    kind="brief")
-    if sent and held:
-        # Said in the brief: out of the queue, so the flush does not send
-        # them again on their own.
-        await asyncio.to_thread(
-            notify_router.drop, [int(r.get("ts") or 0) for r in held])
+        return None
     return body
 
 
@@ -16008,7 +16079,9 @@ def _driven_devices_map(snapshot: dict) -> dict[str, list[str]]:
                               else ()) if isinstance(b, dict)]
     for name, cfg in bodies:
         for call in shadow.would_do(cfg):
-            for dev in call.get("device_id") or ():
+            devs = call.get("device_id") or ()
+            # `shadow._call` gives one id as a string, several as a list.
+            for dev in ([devs] if isinstance(devs, str) else devs):
                 names = out.setdefault(str(dev), [])
                 if name[:80] not in names:
                     names.append(name[:80])

@@ -326,14 +326,22 @@ def context_kind(context) -> str:
     return ""
 
 
-def by_hand(cause: str = "", context=None, driven_by=()) -> bool:
+# How close to a change an automation or script acting on the entity must
+# have run to be taken as what made it, when nothing recorded a cause.
+RUN_MATCH_S = 120.0
+
+
+def by_hand(cause: str = "", context=None, runs=(), at: float | None = None) -> bool:
     """Whether a change may be said to have been made by hand.
 
     ``cause`` is the miner's (`classify`), or "" when the window holds no
-    row for the change; ``context`` the state's or event's own; and
-    ``driven_by`` the automations whose actions act on the entity. A cause
-    the logbook named decides; without one, the context does; and with
-    neither, a thing an automation acts on is not called a person's doing.
+    row for the change; ``context`` the state's or event's own; ``runs``
+    the last run times (epoch) of the automations and scripts whose steps
+    act on the entity, and ``at`` when the change happened. A cause the
+    logbook named decides; without one, the context does; and with
+    neither, one of those automations or scripts having run within
+    `RUN_MATCH_S` of the change is not called a person's doing. One that
+    merely names the entity (a switch-off at 23:00) excuses nothing.
     """
     cause = str(cause or "")
     if cause in RUN_CAUSES:
@@ -343,14 +351,18 @@ def by_hand(cause: str = "", context=None, driven_by=()) -> bool:
     kind = context_kind(context)
     if kind:
         return kind == "person"
-    return not driven_by
+    if at is None:
+        return True
+    return not any(abs(float(r) - float(at)) <= RUN_MATCH_S
+                   for r in runs or () if isinstance(r, (int, float)))
 
 
 def with_drivers(rows: list[dict], driven: dict) -> list[dict]:
     """``rows`` (mined actions) with the automations that act on each
     unattributed row's entity named on it as ``driven_by``, so a reader of
     `explain_change` or `get_activity` is not left to read a missing cause
-    as a person. ``driven`` is ``{entity_id: [automation name]}``."""
+    as a person. ``driven`` is ``{entity_id: [automation name]}``. It
+    says what acts on the entity, not that one of them made the change."""
     out = []
     for row in rows or ():
         if (isinstance(row, dict) and row.get("cause") == "unattributed"
