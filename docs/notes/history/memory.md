@@ -59,3 +59,65 @@ What each rule in `docs/notes/memory.md` cost to learn. None of it is needed to 
 - **That rewrite kept the clause that made it droppable and the verdict it had earned**. 1.49.0's rewrite took out the "ignore this line" and kept a clause stating its subject was about to be deleted, a bare epoch mid-prose and a subject — the fixer helper — the deep check was never actually creating.
 - **A drained queue is the proof the memory pipeline ran, and the stage read its silence as a fault** (`doctor.stage_memory`). The probe read "… is a diagnostic entity brAIn creates while checking itself; **it is removed again straight away**", and the consolidator's prompt says "NEVER include secrets, credentials, transient device states, or one-off commands" — a line whose second half states that its subject is about to be deleted is a transient device state written out longhand, so the pass that dropped it was the pass working. The failure ending once left the probe in the inbox, the one ending that had not been given the line that removes it.
 - The related hole was named at the time and is still open: **the drain is per pass and the filing decision is per fact, and nothing reconciles them**.
+
+## Moved out in the December 2026 consolidation
+
+What an old release did, how a bug was found and issue numbers, taken out of `docs/notes/memory.md`; each fragment is the text that was cut, word for word, under the bold rule it came from. The rule itself stayed in the note, in the present tense. Two things were also regrouped: *A Knowledge chip points somewhere the fact does not already say* and *Knowledge says a few exact shapes of brAIn's own scaffolding plainly, and never changes the stored fact* sat under *The presence loop* and now sit under *Knowledge on the page*, which is what they are about; and the stray blank line inside the people-profiles list was removed. No bullet was a duplicate of another and none contradicted another: *the profile store's lock is `atomic_write.locked`* and *Read-change-write goes through `people.change`, which takes an flock beside the store* agree, and `people.change` (`brain/panel/people.py`) takes `atomic_write.locked`.
+
+### A lock file's existence is not a lock, and its mtime is not an age
+
+> which is the bug that once stopped memory updating at all
+
+### Knowledge opens on what people taught, and what brAIn keeps by itself is a group of its own
+
+> #1565
+
+> #1741
+
+### A weather entity that is not answering is not asked, and that is not a failure
+
+> #1007
+
+### A weather entity down for a day is reported
+
+> #1515
+
+### A study finding is titled by what was studied, never by what was asked
+
+> #1854
+
+### A Knowledge chip points somewhere the fact does not already say
+
+> #1822
+
+### Knowledge says a few exact shapes of brAIn's own scaffolding plainly, and never changes the stored fact
+
+> #1870
+
+### A person is a profile, not a list of facts
+
+> #1904
+
+### The consolidator's answer is split by part, in whatever order the model printed them, and the profile store's lock is `atomic_write.locked`
+
+> #1922
+
+> Splitting on `-----VOICE-----` alone and looking for `-----PEOPLE-----` only after it put a PEOPLE part printed first or before the voice part — separator and JSON — into memory.md and filed nothing. Each separator now opens its part wherever it falls and belongs to none;
+
+> The store's own `open(…, "a")` lock failed the same way every hand-rolled lock here does: root made it 0644 first, the claude-side consolidator could not open it, wrote unlocked, and a concurrent write lost a line;
+
+### A claude.ai export is read by its shape, never by a model and never as instructions
+
+> #1905
+
+### A house's own earlier people notes are profiles, not leftovers
+
+> #1904
+
+> Before the store, a house kept one Markdown file per member there, children with no Home Assistant person among them; 5.5.106 made profiles only for `person.*` entities and filled them only from chats after the update, so Memory › People showed empty profiles while the files held the household.
+
+### A Claude skill is its name and its description, never its body
+
+> #1905
+
+> — 5.5.106 read it as memory, body included.
