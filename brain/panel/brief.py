@@ -76,9 +76,9 @@ MAX_STILL_OPEN = 2
 LEFT_ON_HOURS = 6
 LEFT_ON_MAX_HOURS = 36
 # A light an automation, a script, a scene or brAIn turned on was turned
-# on on purpose: whatever put it there knows it is on. Only a light a
-# person (or a wall switch) left on is news.
-INTENTIONAL_CAUSES = frozenset({"automation", "script", "scene", "brain"})
+# on on purpose: whatever put it there knows it is on. Who switched a
+# light on is `actions.said_cause`'s answer, and "by a person" is said
+# only on its evidence (#2044).
 MAX_NAMED = 4
 # Share of an hour a closure is normally open, under which "open now" is
 # odd. The same bar the bedtime check (`checks/evening.RARE_OPEN`) uses,
@@ -128,6 +128,9 @@ SYSTEM = prompt_kit.assemble(
 - Never tell them to sign in, log in or re-authenticate unless a reason
   says a sign-in has failed. Missing usage figures are not a sign-in
   problem; the prompt says when they need nothing at all.
+- Never say something was done by hand or by a person, or that no
+  automation was involved, unless a reason says so. A change with no
+  recorded cause is said without a cause.
 - Settle every reading before you write the message: look it up, then
   put its final value in `figures`. The message gives each reading once,
   as settled, and never gives a value and then corrects it.""",
@@ -319,14 +322,22 @@ def worth_saying(state: dict) -> list[str]:
             _names(unlocked) + (" are" if len(unlocked) > 1 else " is")
             + " unlocked right now, which is unusual for this hour here")
     left = morning.get("left_on") or []
-    if left:
+    # Two lines, because only one of them may say who: a light a person
+    # is recorded switching on, and one nothing recorded a cause for (a
+    # wall switch, or an integration's own push), which is said without
+    # one (#2044).
+    for by_person, lead in (
+            (True, "Left on overnight, switched on by a person: "),
+            (False, "On all night, with no record of what switched it "
+                    "on: ")):
+        rows = [r for r in left if bool(r.get("by_person")) == by_person]
+        if not rows:
+            continue
         parts = [f"{row['name']} (on since {row['since']})"
-                 for row in left[:MAX_NAMED]]
-        more = len(left) - MAX_NAMED
-        reasons.append(
-            "Left on overnight, switched on by hand rather than by an "
-            "automation: " + ", ".join(parts)
-            + (f", and {more} more" if more > 0 else ""))
+                 for row in rows[:MAX_NAMED]]
+        more = len(rows) - MAX_NAMED
+        reasons.append(lead + ", ".join(parts)
+                       + (f", and {more} more" if more > 0 else ""))
 
     return reasons
 
@@ -374,7 +385,8 @@ def morning_facts(states: list[dict], night_actions: list[dict], now: float,
                   *, closures_store: dict | None = None,
                   bucket: int | None = None, clock=None,
                   labels: dict | None = None,
-                  door_pairs: dict | None = None) -> dict:
+                  door_pairs: dict | None = None,
+                  drivers: dict | None = None) -> dict:
     """What is true of the house at wake-up that somebody would act on.
 
     Two things, both read off the states the brief fetches once: a
@@ -388,12 +400,21 @@ def morning_facts(states: list[dict], night_actions: list[dict], now: float,
     own "HH:MM" and defaults to UTC for a caller with no timezone.
     `labels` is `{entity_id: [label]}` off the last checks pass; a light
     labelled "always on" is meant to be on and is not left on.
+    A light is left on only when something that runs did not switch it
+    on (`actions.said_cause`, off the night's logbook cause and the
+    change's own context). A person is named only on that evidence
+    (`by_person`); a light with no recorded cause that an automation or
+    script in `drivers` (`actions.switched_on_by`: `{entity_id: [name]}`)
+    can switch on may well be that automation's, so it is left out
+    rather than said either way.
     `door_pairs` is `closures.door_pairs`: a lock's door sensor its door's
     contact sensor outvotes while the lock is locked is shut (#1130); one
     that disagrees with the contact while the lock is unlocked is not
     called open (`closures.disputed`): the lock is said as unlocked.
     """
     import datetime  # noqa: PLC0415
+
+    import actions  # noqa: PLC0415 — panel-local, pure over what it is handed
 
     def hhmm(ts: float) -> str:
         if clock is not None:
@@ -436,12 +457,17 @@ def morning_facts(states: list[dict], night_actions: list[dict], now: float,
             hours = (now - since) / 3600.0
             if not LEFT_ON_HOURS <= hours <= LEFT_ON_MAX_HOURS:
                 continue
-            if last_on.get(eid) in INTENTIONAL_CAUSES:
+            who = actions.said_cause(last_on.get(eid, ""),
+                                     actions.change_context(st))
+            if who == "house":
+                continue
+            if not who and (drivers or {}).get(eid):
                 continue
             if always_on_label((labels or {}).get(eid)):
                 continue
             left_on.append({"entity_id": eid, "name": name,
-                            "since": hhmm(since), "ts": since})
+                            "since": hhmm(since), "ts": since,
+                            "by_person": who == "person"})
         elif eid in entities and bucket is not None:
             import closures  # noqa: PLC0415 — only the closures branch
 

@@ -2208,7 +2208,8 @@ def _brief_morning(now: float, night: dict) -> dict:
             closures_store=store, bucket=bucket, clock=clock,
             labels={eid: row.get("labels") for eid, row in _NAMES.items()
                     if isinstance(row, dict) and row.get("labels")},
-            door_pairs=dict(_DOOR_PAIRS))
+            door_pairs=dict(_DOOR_PAIRS),
+            drivers=dict(_SWITCHED_ON_BY))
     except Exception as exc:  # noqa: BLE001 — a reason lost, not the brief
         log.info("brief could not read this morning: %s", exc)
         return {}
@@ -15814,6 +15815,13 @@ def _note_registry(snapshot: dict) -> None:
         _OPERATED.update(house_book.operated_by(snapshot.get("automations")))
         _SCRIPTED.clear()
         _SCRIPTED.update(house_book.scripted_by(snapshot.get("scripts")))
+        _SWITCHED_ON_BY.clear()
+        _SWITCHED_ON_BY.update(actions.switched_on_by(
+            _OPERATED, _SCRIPTED,
+            {str(row.get("id")): str(row.get("entity_id"))
+             for row in snapshot.get("entities") or ()
+             if isinstance(row, dict) and row.get("id")
+             and row.get("entity_id")}))
     except Exception as exc:  # noqa: BLE001
         log.debug("driven-by note failed: %s", exc)
     _note_world(snapshot)
@@ -16011,6 +16019,10 @@ _LIVE_READINGS: dict[str, float | None] = {}
 _OPERATED: dict[str, list[dict]] = {}
 # ...and each script's sequence (`house_book.scripted_by`, #1310).
 _SCRIPTED: dict[str, list[dict]] = {}
+# Of those, the ones with a step that can switch the entity on, device
+# actions included (`actions.switched_on_by`): what the brief reads
+# before it says who left a light on (#2044).
+_SWITCHED_ON_BY: dict[str, list[str]] = {}
 
 
 async def _recent_history(ids: list[str], hours: float,
