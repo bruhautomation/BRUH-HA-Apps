@@ -56,3 +56,83 @@ What each rule in `docs/notes/today-cards.md` cost to learn. None of it is neede
 - **The wire is files** came with Morph 1.0 / brAIn 3.0. Morph's presses were brought into Needs you's words in #452.
 - **A suggestion is a QUESTION.** Filed as an `opportunity` with its ask in `fix` and `fixable: False`, it read as a pair of hands (Add to To Do · Snooze · Ignore) with no way to say yes, and Add to To Do told Morph `todo`. `tests/test_morph_suggestion_yes.py`.
 - **A conversation task.** Leaving Morph's unclaimed filed every Morph conversation, and claiming its change requests as `automation` filed every Tell, among the person's own chats and Automation runs. `tests/test_morph_conversations_tagged.py`.
+
+## Moved out in the December 2026 consolidation
+
+What an old release did, how a bug was found, issue numbers and the examples that found them, taken out of `docs/notes/today-cards.md`; each fragment is the text that was cut, word for word, under the bold rule it came from. The rule itself stayed in the note, in the present tense. Two things were also folded or regrouped: the note said **Fix is withheld where a plan run already concluded brAIn will not make the change**, while its fix-block bullet said the ⋯'s second try after a refused plan is **Fix**; the code (`answers.answers`: the primary `_plan` is offered only `and not plan_refused(plan)`, and `answers.more` adds `_plan(key, …, label="Fix")` behind the ⋯ when `plan_refused(plan)` or `fix_failed`) holds the second, so the rule now reads **Go ahead is withheld …** and names the ⋯'s Fix; and the five bullets that trailed after *Morph's bridge* were filed under their sections (the clamp's "More" under *The screen*, the lock's door sensor and the gone card's 404 under *The answer row*, the answered question and the house-book question under *Questions*), with the clamp bullet's To Do sentence moved onto *To Do is a section of Today* and its second "More … kept across a repaint by case id" sentence, a repeat of the first, folded into it. `measure-home`'s line now says what it fails on: a fourth press behind the ⋯ (`menu.length > 3`), not a fourth button.
+
+### Today is the one screen for deciding, and it carries only what a decision needs
+
+> #1946, the owner: "Show all the cards all the time";
+
+### A security or safety finding is a Problem whatever its severity
+
+> `info` used to mean Tidy-up, which folded them away with the unused helpers.
+
+### A card's buttons are decided from the case, once, and every surface renders that list
+
+> (and since then `fix_failed`, `tidy`, `gap`, `acknowledge`, `approval` and `person_check`: …)
+
+> `todo` and `ack` joined `finding_requests.ACTIONS` for it
+
+### One row of answers on every problem, and the situation decides the reason rather than the buttons
+
+> only the labels are new
+
+### Fix is withheld where a plan run already concluded brAIn will not make the change
+
+Superseded by the code, and folded into **Go ahead is withheld where a plan run already concluded brAIn will not make the change** in the note (see above).
+
+### A fix brAIn already applied reads as fixed, not as a problem with a reply line
+
+> #1821
+
+> Respond beside Undo under a problem's title read as a problem still open.
+
+### A question brAIn asks is a question
+
+> **Questions for you shows every question** (#1946: one card with "N more questions after this one." hid the rest behind answering)
+
+### A house-book question is shown, never counted, and reads as a question
+
+> 1586
+
+> (13 were moved to To Do in one house)
+
+### Text cut by the card's clamp has a "More"
+
+> (1563; …): since #1866 it is the card's own Details … a separate More button beside Details was two expanders for one card.
+
+> **the Fix is never clamped** (#1739: it is what a person agrees to, and at 390 it was cut behind More).
+
+> **A finding's card does not carry its producer's name on its face** (#1739, …): a check's catalog title over the headline read as a rule-check ticket
+
+> after layout a "More" appears under whatever is actually cut and opens the card in place (kept across a repaint by case id)
+
+> its add box is one row with a short "Add" (1597).
+
+### A lock's door sensor that disagrees with the contact sensor is answered on the card before the lock's app
+
+> #1844
+
+### A press on a card whose case has gone answers a typed 404, and the card leaves
+
+> #1947
+
+### An answered question leads with nothing, and the reply is read above the presses
+
+> #1990
+
+### A To Do card is one headline naming the device and the job, one line under it, and nothing said twice
+
+> — a rule that skipped whatever "mostly" repeated lost "near the hub".
+
+### The list keeps itself current, and never touches a person's own item
+
+> #1824
+
+> **A date is the item's own, never shared** (#1988): … because a join kept one date for every row (or dropped it), so a frost night either outlived its night inside a chore about the same tap or took that chore with it when it lapsed.
+
+> **The device is the report's device, read from its structure** (…): … the quiet-device row is filed on no entity, so "Wake the remote" and "The remote has been offline" were two items.
+
+> **A name in front only when the words name the thing by none of its names** (`_also_names`: the entity's own name and its device's): "Button 1: The Remote has been offline" put the entity's name over words that named its device; a stored headline with that prefix is shown without it (`_renamed`).
