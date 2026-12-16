@@ -663,6 +663,14 @@ async def collect(now: float | None = None) -> dict:
         try:
             traces = await live_traces(session)
             snap["traces"] = traces or {}
+            # The definition each newest failed run ran (#2040), so a
+            # failure on a step rewritten since is not reported as today's.
+            try:
+                snap["run_configs"] = await run_configs(session, traces or {})
+            except Exception as exc:  # noqa: BLE001 — best effort
+                snap["run_configs"] = {}
+                log.debug("could not read the failed runs' definitions: %s",
+                          exc)
             _mark("traces", traces is not None,
                   "" if traces is not None else
                   "Home Assistant did not list its automation traces", core=True)
@@ -1301,6 +1309,53 @@ async def live_traces(session) -> dict[str, list] | None:
     for rows in out.values():
         rows.sort(key=lambda r: str((r.get("timestamp") or {}).get("start")
                                     or ""))
+    return out
+
+
+# How many failed runs' own definitions one pass asks Core for at most
+# (`run_configs`): one `trace/get` each, in the same round trip.
+RUN_CONFIG_MAX = 40
+
+
+async def run_configs(session, traces: dict) -> dict[str, dict]:
+    """`{trace key: {"run_id", "config"}}`: the definition the newest
+    FINISHED run of each automation or script actually ran, for those whose
+    newest run ended in an error (#2040).
+
+    `trace/list` carries no config; `trace/get` does (`BaseTrace.
+    as_extended_dict`'s `config`, the raw definition the run started with).
+    It is what tells a failure on the step as it is now from a failure on a
+    step that has since been rewritten — by Home Assistant's own editor too,
+    which brAIn's edit journal never sees. Best effort: a run Core would not
+    hand back is absent, and absent judges nothing (`automations.
+    _step_changed_since`).
+    """
+    import ha_data
+
+    wanted: list[tuple[str, dict]] = []
+    for key, rows in (traces or {}).items():
+        done = [r for r in rows or [] if isinstance(r, dict)
+                and r.get("state") != "running" and r.get("run_id")]
+        if not done:
+            continue
+        last = max(done, key=lambda r: str(
+            (r.get("timestamp") or {}).get("finish")
+            or (r.get("timestamp") or {}).get("start") or ""))
+        if not (last.get("error")
+                or last.get("script_execution") == "error"):
+            continue
+        domain, _, item = key.partition(".")
+        wanted.append((key, {"type": "trace/get", "domain": domain,
+                             "item_id": item,
+                             "run_id": str(last["run_id"])}))
+    wanted = wanted[:RUN_CONFIG_MAX]
+    if not wanted:
+        return {}
+    answers = await ha_data._ws_commands(session, [c for _, c in wanted])
+    out: dict[str, dict] = {}
+    for (key, cmd), got in zip(wanted, answers):
+        if isinstance(got, dict) and isinstance(got.get("config"), dict):
+            out[key] = {"run_id": cmd["run_id"], "config": got["config"]}
     return out
 
 

@@ -668,6 +668,80 @@ def _runs_on_current_definition(snap: dict, key: str) -> list[dict]:
     return [r for r in rows if _trace_start_ts(r) >= float(changed)]
 
 
+def _plain_data(value):
+    """``value`` as JSON would carry it, so a definition read off the YAML
+    compares with the one Core hands back over the WebSocket (a date, a
+    tuple, a number key)."""
+    try:
+        return json.loads(json.dumps(value, default=str))
+    except (TypeError, ValueError):
+        return value
+
+
+def _same_definition(ran, now) -> bool:
+    """Whether the definition a run ran is the one the file holds now.
+
+    A value the file holds as None is a tag `load_yaml_file` cannot read (a
+    `!secret`, an `!include`, an `!input`), which Core resolved before the
+    run: it matches anything, so a secret is never read as an edit."""
+    if now is None:
+        return True
+    if isinstance(now, dict) and isinstance(ran, dict):
+        return all(k in ran and _same_definition(ran[k], v)
+                   for k, v in now.items()) and all(
+            k in now for k in ran)
+    if isinstance(now, list) and isinstance(ran, list):
+        return len(now) == len(ran) and all(
+            _same_definition(a, b) for a, b in zip(ran, now))
+    return ran == now
+
+
+def _steps_in(node):
+    """Every mapping anywhere in a definition: each step, at any depth (a
+    `choose` option's, a `sequence`'s, a `then`'s), and the rest."""
+    if isinstance(node, dict):
+        yield node
+        for value in node.values():
+            yield from _steps_in(value)
+    elif isinstance(node, list):
+        for value in node:
+            yield from _steps_in(value)
+
+
+def _step_changed_since(house: House, item: dict, last: dict) -> str:
+    """Why the failed run is no verdict on the automation as it is now, or
+    "" (#2040).
+
+    The step the run stopped at is read out of the run's OWN definition
+    (`snapshot.run_configs`, Core's `trace/get`) by its path, and looked for
+    by its CONTENT in the file now: a step added or removed above it moves
+    its path and changes nothing about it, so a failure that still happens
+    is still reported. Changed means that step is nowhere in the definition
+    now — rewritten or removed. Unknown — no run config, no file entry (a
+    package), a blueprint (Core runs it expanded), a path the run's own
+    definition does not hold — is "", and the run is judged as before.
+    """
+    got = (house.snap.get("run_configs") or {}).get(str(item.get("key") or ""))
+    if not isinstance(got, dict) or str(got.get("run_id") or "") != str(
+            last.get("run_id") or ""):
+        return ""
+    ran = got.get("config")
+    cfg = _config_for(house, item)
+    if not isinstance(ran, dict) or not isinstance(cfg, dict):
+        return ""
+    if cfg.get("use_blueprint") is not None or ran.get("use_blueprint"):
+        return ""
+    ran, cfg = _plain_data(ran), _plain_data(cfg)
+    path = str(last.get("last_step") or "")
+    old_step = _walk_step(ran, path) if path else None
+    if not isinstance(old_step, dict):
+        return ""
+    if any(_same_definition(old_step, step) for step in _steps_in(cfg)):
+        return ""
+    return ("The step this run stopped at has been changed since, and it "
+            "has not run again.")
+
+
 def _trace_start(trace: dict) -> str:
     return str((trace.get("timestamp") or {}).get("start") or "")
 
@@ -1605,6 +1679,14 @@ def trace_error(snap: dict, now: float) -> list[dict]:
         attrs = (house.states.get(item["entity_id"]) or {}).get("attributes") or {}
         later = parse_ts(attrs.get("last_triggered"))
         if later is not None and later > _trace_end_ts(last) + LATER_RUN_SLACK_S:
+            continue
+        # A run on a step rewritten since is no verdict on the step there
+        # now (#2040): nothing is filed, so the open row clears, and the
+        # trail says it was fixed and has not run since.
+        changed = _step_changed_since(house, item, last)
+        if changed:
+            house.gave_up("auto.trace_error", [{"entity_id": item["entity_id"]}],
+                          changed, kind="explained")
             continue
         cause = trace_cause(house, item, last)
         if not house.should_report(item["entity_id"], "auto.trace_error",
