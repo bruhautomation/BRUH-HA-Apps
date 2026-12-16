@@ -240,14 +240,22 @@ def worth_saying(state: dict) -> list[str]:
     if sick:
         reasons.append(f"brAIn itself is {sick}: {why}")
 
+    # What the quiet hours (or the dispatcher) held for the morning is not
+    # the model's to say (#2045): it rides under the paragraph in brAIn's
+    # own lines (`held_lines`), so an 80-word paragraph that left one out
+    # cannot lose it. Not handed to the model a second time either.
+    held = {int(f.get("ts") or 0) for f in state.get("held") or []}
     fresh = [f for f in state.get("new_findings") or []
-             if f.get("severity", "warning") in NEWS_SEVERITIES]
+             if f.get("severity", "warning") in NEWS_SEVERITIES
+             and int(f.get("ts") or 0) not in held]
     if fresh:
         reasons.append("New since the last brief: " + _finding_line(fresh[0]))
         for f in fresh[1:MAX_NEW]:
             reasons.append("Also new: " + _finding_line(f))
 
-    for f in (state.get("still_open") or [])[:MAX_STILL_OPEN]:
+    still = [f for f in state.get("still_open") or []
+             if int(f.get("ts") or 0) not in held]
+    for f in still[:MAX_STILL_OPEN]:
         days = int(max(0.0, float(state.get("now") or time.time())
                        - float(f.get("ts") or 0)) // 86400)
         waited = f"{days} day(s)" if days else "since yesterday"
@@ -605,6 +613,44 @@ def due(now: float, minute_now: int, wake_minute: float | None,
     return 0 <= (minute_now - target) <= grace_min
 
 
+# How long before the brief's window opens a held message waits for it
+# rather than going out on its own (#2045): quiet hours ending at 07:00 and
+# a house that wakes at 07:20 were two pushes twenty minutes apart, the
+# first often titled only "One thing from earlier".
+FOLD_LEAD_MIN = 60
+
+
+def held_line(row: dict) -> str:
+    """One held row as the brief says it, in brAIn's words, not the
+    model's: its own sentence (the dispatcher's title where it wrote one
+    and the row has no sentence)."""
+    text = " ".join(str(row.get("text") or row.get("title") or "").split())
+    text = text.rstrip(" .")
+    return f"Held overnight: {text}." if text else ""
+
+
+def held_lines(rows: list[dict]) -> list[str]:
+    """`held_line` for each row, in order, none empty."""
+    return [line for line in (held_line(r) for r in rows or ()
+                              if isinstance(r, dict)) if line]
+
+
+def folds_held(now: float, minute_now: int, wake_minute: float | None,
+               fallback_hour: int, last_sent: float,
+               lead_min: int = FOLD_LEAD_MIN, grace_min: int = 45) -> bool:
+    """Whether a held message due now waits for this morning's brief.
+
+    From `lead_min` before the window `due` opens until it closes, while
+    the brief has not gone: the brief takes it (`worth_saying`'s held
+    lines) and it leaves as part of that one message. Outside it, or once
+    the brief has gone (or failed), the flush sends it as it always did.
+    """
+    if now - last_sent < 12 * 3600:
+        return False
+    target = wake_minute if wake_minute is not None else fallback_hour * 60
+    return -lead_min <= (minute_now - target) <= grace_min
+
+
 def state_from(findings: list[dict], health: dict, overnight: dict,
                since: float, healing: list[str] | None = None,
                morning: dict | None = None,
@@ -650,5 +696,6 @@ def state_from(findings: list[dict], health: dict, overnight: dict,
 __all__ = [
     "MAX_TURNS", "MAX_WORDS", "MIN_CHARS", "SYSTEM", "TIMEOUT_S",
     "clock_style", "due", "fill", "format_clock", "frame", "morning_facts",
+    "folds_held", "held_line", "held_lines",
     "retry_note", "state_from", "tidy", "tokenise", "worth_saying",
 ]

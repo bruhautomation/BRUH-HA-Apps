@@ -1910,6 +1910,39 @@ async def _send_notification(rows: list[dict], held: bool = False,
     return True
 
 
+def _brief_takes_held(now: float) -> bool:
+    """Whether a held message due now waits for the morning brief: the
+    brief is on with somewhere to send it, it is running, or its window
+    opens within `brief.FOLD_LEAD_MIN` and it has not gone yet. Only held
+    rows wait; an escalating row never reaches the queue."""
+    if BRIEF_STATE.get("running"):
+        return True
+    try:
+        on, fallback = _brief_enabled()
+        service, _sev = _findings_notify_target()
+        if not (on and service):
+            return False
+        local = _local_now(now)
+        return brief.folds_held(
+            now, local.hour * 60 + local.minute,
+            rhythm.wake_minute(rhythm.profile(), local), fallback,
+            BRIEF_STATE["last_sent"])
+    except Exception as exc:  # noqa: BLE001 — not knowing sends as before
+        log.debug("could not tell whether the brief takes the held: %s", exc)
+        return False
+
+
+def _with_detail(row: dict) -> dict:
+    """A queued row with its stored finding's detail and fix beside it."""
+    try:
+        stored = findings_store.get(int(row.get("ts") or 0)) or {}
+    except Exception:  # noqa: BLE001 — a row without them is still sent
+        return row
+    extra = {k: textclip.clip(str(stored.get(k) or "").strip(), 240)
+             for k in ("detail", "fix") if str(stored.get(k) or "").strip()}
+    return {**row, **extra}
+
+
 async def _flush_held_findings() -> int:
     """Send whatever the quiet hours held, as one message. Returns the count.
 
@@ -1927,6 +1960,10 @@ async def _flush_held_findings() -> int:
     rows = notify_router.take_queue(live)
     if not rows:
         return 0
+    if len(rows) == 1:
+        # Sent on its own, its sentence is the title (`held_title`), so the
+        # body carries what it found and what to do, from the stored row.
+        rows = [await asyncio.to_thread(_with_detail, rows[0])]
     await _send_notification(rows, held=True,
                              message=notify_router.compose_released(
                                  await asyncio.to_thread(
@@ -2189,20 +2226,66 @@ async def _send_brief(now: float) -> str:
         log.info("brief could not read the health verdict: %s", exc)
 
     night = await _brief_overnight(now)
+    live = await asyncio.to_thread(findings_store.list_all, "live")
     state = brief.state_from(
-        await asyncio.to_thread(findings_store.list_all, "live"),
-        verdict, {}, BRIEF_STATE["last_sent"] or (now - 86400),
+        live, verdict, {}, BRIEF_STATE["last_sent"] or (now - 86400),
         await asyncio.to_thread(_healing_brief_lines),
         morning=_brief_morning(now, night), now=now, usage=usage)
+    # What the quiet hours held for the morning is said here, in this one
+    # message, rather than pushed beside it (#2045): read, not taken, so a
+    # brief that fails leaves it for the flush. Only rows still open.
+    by_ts = {int(f.get("ts") or 0): f for f in live}
+    try:
+        held = await asyncio.to_thread(
+            notify_router.due_rows, set(by_ts), now)
+    except Exception as exc:  # noqa: BLE001 — the flush still has them
+        log.info("brief could not read the held messages: %s", exc)
+        held = []
+    state["held"] = [by_ts[int(r.get("ts") or 0)] for r in held]
 
     reasons = brief.worth_saying(state)
     BRIEF_STATE["last_reasons"] = reasons
-    if not reasons:
+    # The held rows in brAIn's own lines, under the paragraph: never left
+    # to a model that has eighty words for everything else (#2045).
+    held_rows = await asyncio.to_thread(
+        findings_store.outbound, [r for r in held if isinstance(r, dict)])
+    tail = brief.held_lines(held_rows)
+    if not reasons and not tail:
         # The whole point. "All quiet" every morning is the message people
         # mute, and it would cost a Claude turn to produce.
         log.info("morning brief: nothing worth saying, not sent")
         return ""
+    body = await _brief_paragraph(now, state, reasons) if reasons else ""
+    if body is None:
+        if not tail:
+            return ""
+        # The paragraph failed; what was held still goes, as one message.
+        body = ""
+    text = "\n".join(([body] if body else []) + tail)
 
+    if body or not reasons:
+        BRIEF_STATE["last_error"] = ""
+    BRIEF_STATE["last_text"] = text
+    schedule_store.set_text(BRIEF_TEXT_KEY, text)
+    # Its own title, not the findings composer's "brAIn found a problem"
+    # with "[info]" in front of the paragraph.
+    message = notify_router.compose_brief(text)
+    sent = await _send_notification([{"text": text, "severity": "info"}],
+                                    message=message, kind="brief")
+    if sent and held:
+        # Out of the queue only what the sent message carries, line for
+        # line; a row its cap cut off stays for the flush.
+        said = [int(r.get("ts") or 0) for r, line in zip(
+            held_rows, (brief.held_line(r) for r in held_rows))
+            if line and line in message[1]]
+        await asyncio.to_thread(notify_router.drop, said)
+    return text
+
+
+async def _brief_paragraph(now: float, state: dict,
+                           reasons: list[str]) -> str | None:
+    """The model's paragraph for `reasons`, or None when there is none to
+    send (`BRIEF_STATE["last_error"]` says why)."""
     local = _local_now(now)
     style = await asyncio.to_thread(_clock_style)
     state["clock_style"] = style
@@ -2239,7 +2322,7 @@ async def _send_brief(now: float) -> str:
         if not result.get("ok"):
             BRIEF_STATE["last_error"] = str(result.get("error") or "no reply")
             log.warning("morning brief failed: %s", BRIEF_STATE["last_error"])
-            return ""
+            return None
         body, strays = brief.fill(
             brief.tidy(result.get("text") or result.get("raw") or ""),
             times, style)
@@ -2251,20 +2334,11 @@ async def _send_brief(now: float) -> str:
             "one, twice, so it was not sent")
         log.warning("morning brief: %s (%s)", BRIEF_STATE["last_error"],
                     ", ".join(strays[:4]))
-        return ""
+        return None
     if not body:
         BRIEF_STATE["last_error"] = "the reply was too short to send"
         log.warning("morning brief: %s", BRIEF_STATE["last_error"])
-        return ""
-
-    BRIEF_STATE["last_error"] = ""
-    BRIEF_STATE["last_text"] = body
-    schedule_store.set_text(BRIEF_TEXT_KEY, body)
-    # Its own title, not the findings composer's "brAIn found a problem"
-    # with "[info]" in front of the paragraph.
-    await _send_notification([{"text": body, "severity": "info"}],
-                             message=notify_router.compose_brief(body),
-                             kind="brief")
+        return None
     return body
 
 
@@ -2297,7 +2371,11 @@ async def _brief_loop():
                 # morning's — retrying it all morning is worse.
                 BRIEF_STATE["last_sent"] = now
                 schedule_store.set(BRIEF_SENT_KEY, now)
-                sent = await _send_brief(now)
+                BRIEF_STATE["running"] = True
+                try:
+                    sent = await _send_brief(now)
+                finally:
+                    BRIEF_STATE["running"] = False
                 log.info("morning brief %s", "sent" if sent else "skipped")
         except asyncio.CancelledError:
             raise
@@ -5955,7 +6033,13 @@ async def _notify_flush_loop():
             start, end = _quiet_hours()
             now = time.time()
             wait = float(NOTIFY_FLUSH_POLL_S)
-            if start is None or end is None:
+            if _brief_takes_held(now):
+                # This morning's brief is about to go (or going), and what
+                # was held leaves inside it as one message (#2045). Looked
+                # at again each pass: a brief that failed or found nothing
+                # hands it back to the flush.
+                wait = min(wait, float(BRIEF_POLL_S))
+            elif start is None or end is None:
                 # No quiet hours: anything left in the queue is from
                 # before somebody turned them off, and has waited enough.
                 if notify_router.load_queue():
@@ -12225,6 +12309,10 @@ def _insights_listing() -> list[dict]:
             ins.pop("next", None)
         if not ins.get("verdict"):
             ins.pop("verdict", None)
+        if ins.get("quiet"):
+            # Whether its first sentence may stand under its name on the
+            # quiet line, by where the words came from (#2047).
+            ins["quiet_why"] = card_verdict.quiet_why_is_state(ins)
         if ins.get("id") in superseded:
             ins["superseded_by"] = superseded[ins["id"]]
         # Its headline decides too: a side remark about another

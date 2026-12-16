@@ -1231,9 +1231,11 @@ def design_context(insights: list, findings: list) -> str:
             # Named as Reports names it (`quietName` in app.js): by what
             # it is about, never its headline, which for a folded card is
             # the blind spot or non-event that folded it (#1328).
+            # An asked card by its run's title, never the words that asked
+            # it: from a chat those are a turn of a conversation (#2047).
             label = str(ins.get("category_title") or "").strip()
             name = (label if label and label != "Custom"
-                    else str(ins.get("question") or "").strip() or title)
+                    and ins.get("category") != "custom" else title)
             if name:
                 quiet.append(_said(name, 140))
             continue
