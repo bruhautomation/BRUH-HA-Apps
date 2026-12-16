@@ -403,7 +403,7 @@
   function renderZones(zones) {
     $('#companion-zones').innerHTML = zones.map((z) => `
       <li><span><strong>${esc(z.name)}</strong> · x ${esc(Math.round(z.x))}, z ${esc(Math.round(z.z))} · within ${esc(z.radius)} blocks · ${esc(DIM_NAMES[z.dimension] || z.dimension)}
-        · <span class="muted">${z.protect ? 'nothing is built here' : 'a named place, not protected'}</span></span>
+        ${z.protect ? '' : '· <span class="muted">a named place, not protected</span>'}</span>
         <button type="button" class="btn btn-ghost" data-zone-del="${esc(z.name)}" aria-label="Remove ${esc(z.name)}">Remove</button></li>`).join('')
       || '<li class="muted">No protected places yet. Add your house, or anything you do not want built near.</li>';
     const here = ((cs.world && cs.world.players) || []).filter((p) => p.x != null && p.z != null);
@@ -444,7 +444,7 @@
       dimension: $('#companion-zone-dim').value, protect: true,
     });
     if (r.error) { cSay('#companion-zone-msg', r.error, false); return; }
-    cSay('#companion-zone-msg', `Added ${name}. Nothing will be built within ${r.zone ? r.zone.radius : ''} blocks of it.`, true);
+    cSay('#companion-zone-msg', `Added ${name}. ${companionName()} won’t build within ${r.zone ? r.zone.radius : ''} blocks of it.`, true);
     $('#companion-zone-name').value = '';
     refreshCompanion();
   });
@@ -500,20 +500,83 @@
   });
 
   // -- What it did, the answers, and what it said ---------------------------------
-  function renderLog(c) {
-    $('#companion-actions').innerHTML = (c.actions || []).slice(0, 15).map((a) => `
-      <li><span>${esc(fmtWhen(a.t))} · ${esc(a.text || a.kind)} <span class="muted">(${esc(a.status)})</span>
+  // Newest first, the newest few in view and the rest under "Earlier"
+  // (#2074). Entries that say the same thing again (every greeting, the same
+  // failed try) are one line with a count; anything that can still be
+  // undone keeps its own line and its Undo.
+  const LOG_SHOWN = 3;
+  const foldRuns = (items, keyOf) => {
+    const runs = [];
+    const at = new Map();
+    for (const it of items) {
+      const key = keyOf(it);
+      if (key !== null && at.has(key)) { at.get(key).push(it); continue; }
+      const run = [it];
+      if (key !== null) at.set(key, run);
+      runs.push(run);
+    }
+    return runs;
+  };
+  const times = (n) => (n > 1 ? ` · ${n} times` : '');
+  const namesIn = (items, field) => [...new Set(items.flatMap((x) => [].concat(x[field] || [])))].join(', ');
+  // The newest LOG_SHOWN lines, and the rest folded; the fold stays as it
+  // was left across the 15-second refresh.
+  const openFolds = new Set();
+  const withEarlier = (id, lines, empty) => {
+    if (!lines.length) return empty;
+    const shown = lines.slice(0, LOG_SHOWN).join('');
+    const rest = lines.slice(LOG_SHOWN);
+    if (!rest.length) return shown;
+    return `${shown}<li class="companion-earlier"><details data-fold="${id}"${openFolds.has(id) ? ' open' : ''}>
+      <summary>Earlier (${rest.length})</summary><ul class="companion-list">${rest.join('')}</ul></details></li>`;
+  };
+  $('#companion-card')?.addEventListener('toggle', (e) => {
+    const id = e.target.dataset && e.target.dataset.fold;
+    if (!id) return;
+    if (e.target.open) openFolds.add(id); else openFolds.delete(id);
+  }, true);
+  // A question whose pads could not be put down was never seen, so it is
+  // "Not asked" with why, never "no answer" (#2072): it ran out of tries
+  // without ever being put to them (no asked_at). The same refusal for the
+  // same person is one line.
+  const notAsked = (q) => q.status === 'expired' && !q.asked_at;
+  function questionLine(run) {
+    const q = run[0];
+    const who = q.person || q.player;
+    if (notAsked(q)) {
+      const texts = run.map((x) => esc(x.text)).join(' · ');
+      const why = q.note ? ` ${esc(q.note)}` : '';
+      return `<li><span>${esc(who)}: ${texts}</span>
+        <span class="muted"><strong>Not asked</strong>${times(run.length)} · ${esc(companionName())} could not put the pads down beside ${esc(who)}.${why}</span></li>`;
+    }
+    return `<li><span>${esc(who)}: ${esc(q.text)} <span class="muted">(${(q.options || []).map((o) => esc(o.label)).join(' or ')})</span></span>
+        <span class="muted">${q.answer ? `answered <strong>${esc(q.answer)}</strong>` : esc(Q_STATUS[q.status] || q.status)}${q.note ? ` · ${esc(q.note)}` : ''}</span></li>`;
+  }
+  function actionLine(run) {
+    const a = run[0];
+    if (run.length > 1 && a.kind === 'greet') {
+      const who = namesIn(run, 'player');
+      return `<li><span>${esc(fmtWhen(a.t))} · ${esc(a.name || companionName())} said hello${times(run.length)}${who ? ` <span class="muted">(to ${esc(who)})</span>` : ''}</span></li>`;
+    }
+    return `<li><span>${esc(fmtWhen(a.t))} · ${esc(a.text || a.kind)} <span class="muted">(${esc(a.status)})${times(run.length)}</span>
         ${a.undo_note ? `<span class="muted">${esc(a.undo_note)}</span>` : ''}</span>
-        ${a.undoable ? `<button type="button" class="btn btn-ghost" data-companion-undo="${esc(a.id)}">Undo</button>` : ''}</li>`).join('')
-      || `<li class="muted">Nothing yet — ${esc(companionName())} will say hello here the next time someone from the family joins the game.</li>`;
-    $('#companion-questions').innerHTML = (c.questions || []).slice(0, 10).map((q) => `
-      <li><span>${esc(q.person || q.player)}: ${esc(q.text)} <span class="muted">(${(q.options || []).map((o) => esc(o.label)).join(' or ')})</span></span>
-        <span class="muted">${q.answer ? `answered <strong>${esc(q.answer)}</strong>` : esc(Q_STATUS[q.status] || q.status)}${q.note ? ` · ${esc(q.note)}` : ''}</span></li>`).join('')
-      || '<li class="muted">No questions yet. Ask one above; the answer shows up here.</li>';
-    $('#companion-said').innerHTML = (c.said || []).slice(0, 12).map((t) => `
+        ${a.undoable ? `<button type="button" class="btn btn-ghost" data-companion-undo="${esc(a.id)}">Undo</button>` : ''}</li>`;
+  }
+  function renderLog(c) {
+    const acts = foldRuns(c.actions || [], (a) => (a.undoable ? null
+      : a.kind === 'greet' ? 'greet' : `${a.kind}|${a.status}|${a.text}`));
+    $('#companion-actions').innerHTML = withEarlier('actions', acts.map(actionLine),
+      `<li class="muted">Nothing yet — ${esc(companionName())} will say hello here the next time someone from the family joins the game.</li>`);
+    const qs = foldRuns(c.questions || [], (q) => (notAsked(q) ? `${q.person || q.player}|${q.note || ''}` : null));
+    $('#companion-questions').innerHTML = withEarlier('questions', qs.map(questionLine),
+      '<li class="muted">No questions yet. Ask one below; the answer shows up here.</li>');
+    const said = foldRuns(c.said || [], (t) => `${t.name || ''}|${(t.to || []).join(',')}|${t.text}|${t.by || ''}`);
+    $('#companion-said').innerHTML = withEarlier('said', said.map((run) => {
+      const t = run[0];
+      return `
       <li><span>${esc(fmtWhen(t.t))} · ${esc(t.name || companionName())} to ${esc((t.to || []).join(', '))}${t.by ? ` <span class="muted">(asked by ${esc(t.by)})</span>` : ''}</span>
-        <span class="muted">“${esc(t.text)}”</span></li>`).join('')
-      || `<li class="muted">Nothing said yet. A grown-up on brAIn's family list can start a chat message with “${esc(companionName())}” in the game.</li>`;
+        <span class="muted">“${esc(t.text)}”${times(run.length)}</span></li>`;
+    }), `<li class="muted">Nothing said yet. A grown-up on brAIn's family list can start a chat message with “${esc(companionName())}” in the game.</li>`);
   }
   $('#companion-actions')?.addEventListener('click', async (e) => {
     const b = e.target.closest('button[data-companion-undo]');
@@ -1094,8 +1157,9 @@
         s['white-list'] === 'true' ? 'Whitelist on' : '',
         s['online-mode'] === 'false' ? 'Offline mode' : '',
       ].filter(Boolean);
-      // When it was last played, from its save (#1815); a world that has
-      // never run says so.
+      // When someone was last on in it (#1815), from its players' data, the
+      // date the Players tab gives as "Last on", not the autosave's (#2071);
+      // a world nobody has joined says so.
       const played = w.last_played
         ? `Last played ${new Date(w.last_played * 1000).toLocaleDateString([], { month: 'short', day: 'numeric', year: 'numeric' })}`
         : 'Not played yet';
@@ -1978,9 +2042,11 @@
         <span class="muted">${meta.filter(Boolean).map(esc).join(' · ')}</span>
         ${updateLine}${clash}${kept}
       </div>
-      <span class="addon-status addon-status-${esc(item.status)}">${esc(item.status_text)}</span>
-      <div class="addon-row-actions">${actions.join('')}</div>
-      ${remove}
+      <div class="addon-row-line">
+        <span class="addon-status addon-status-${esc(item.status)}">${esc(item.status_text)}</span>
+        <div class="addon-row-actions">${actions.join('')}</div>
+        ${remove}
+      </div>
       <div class="addon-note" aria-live="polite"></div>`;
     return row;
   }
