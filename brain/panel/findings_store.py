@@ -335,7 +335,9 @@ def _load() -> list[dict]:
         return []
     # A row filed before `as_asked` existed is read the way it would be
     # filed now, so the next write stores it so: the migration is the read.
-    return [as_asked(f) for f in items if isinstance(f, dict)]
+    items = [as_asked(f) for f in items if isinstance(f, dict)]
+    _note_ends(items)
+    return items
 
 
 # ---------------------------------------------------------------------------
@@ -396,6 +398,7 @@ def as_asked(row: dict) -> dict:
 
 def _write(items: list[dict]) -> None:
     atomic_write.write_json(FINDINGS_FILE, {"findings": items})
+    _note_ends(items)
     # Every write republishes the shared-volume mirror, so the two can never
     # drift: there is no code path that changes the store without it.
     _publish_state(items)
@@ -2040,6 +2043,29 @@ def _visible_card(items: list[dict], ts: int, own: int) -> bool:
         for f in items)
 
 
+def _typed_case_fields(entry: dict) -> dict:
+    out: dict = {}
+    for key, second in (("clears_when", "state"), ("asks_for", "service")):
+        raw = entry.get(key)
+        if not isinstance(raw, dict):
+            continue
+        eid = _entity_shaped(str(raw.get("entity_id") or ""))
+        value = str(raw.get(second) or "").strip().lower()
+        if eid and value and len(value) <= 64 and re.fullmatch(
+                r"[a-z0-9_]+(?:\.[a-z0-9_]+)?", value):
+            out[key] = {"entity_id": eid, second: value}
+    taken = entry.get("asks_taken")
+    if "asks_for" in out and isinstance(taken, dict):
+        try:
+            at = float(taken.get("at") or 0)
+        except (TypeError, ValueError):
+            at = 0.0
+        if at > 0:
+            out["asks_taken"] = {"at": at,
+                                 "state": str(taken.get("state") or "")[:64]}
+    return out
+
+
 def _case_fields(entry: dict) -> dict:
     """The Resident's half of a row — only the keys it actually carries.
 
@@ -2070,6 +2096,10 @@ def _case_fields(entry: dict) -> dict:
     # sensor next reports (`clear_returned`). Only a literal True.
     if entry.get("stale") is True:
         out["stale"] = True
+    # The state that ends the claim (#2048) and the step it asks a person
+    # to take (#2042), as structure: `clear_returned` and
+    # `asked_steps_taken` read them, never the claim's words.
+    out.update(_typed_case_fields(entry))
     claim = textclip.shorten(str(entry.get("claim") or "").strip(), MAX_CLAIM)
     if claim:
         out["claim"] = claim
@@ -4229,8 +4259,14 @@ def refine(ts: int, case: dict, run_id: str = "",
             return None
         merged = {**entry, **{k: case[k] for k in (
             "claim", "kind", "confidence", "stakes", "actions",
-            "memory_hint", "technical", "answer_with")
+            "memory_hint", "technical", "answer_with", "clears_when",
+            "asks_for")
             if case.get(k) not in (None, "", [])}}
+        # A step the rewrite asks for that is not the one already taken
+        # starts its own watch (#2042); the same step, taken, stays taken.
+        if merged.get("asks_for") != entry.get("asks_for"):
+            merged.pop("asks_taken", None)
+            entry.pop("asks_taken", None)
         evidence = list(case.get("evidence") or []) + list(
             entry.get("evidence") or [])
         merged["evidence"] = evidence
@@ -6569,6 +6605,8 @@ def holds_now(entry: dict, states: dict | None = None) -> bool:
     when EVERY entity it names reports a real state that changed after the
     row was filed. An entity not heard from proves nothing."""
     states = LIVE_STATES if states is None else states
+    if reached_its_end(entry, states):
+        return False
     if not states or not isinstance(entry, dict) or not _sweepable(entry, None):
         return True
     if not (_reported_missing(entry) or is_drop_report(entry)):
@@ -6584,6 +6622,96 @@ def holds_now(entry: dict, states: dict | None = None) -> bool:
                 or _changed_at(live.get("last_changed")) <= filed):
             return True
     return False
+
+
+def reached_its_end(entry: dict, states: dict | None = None) -> bool:
+    """Whether a row's `clears_when` entity reads the state that ends it
+    (#2048). Only a row a look wrote it on (never a house check, which
+    re-runs its own rule, never somebody's own words), and only off a
+    state the panel actually heard: an entity not heard from proves
+    nothing."""
+    states = LIVE_STATES if states is None else states
+    if not isinstance(entry, dict) or not isinstance(states, dict):
+        return False
+    end = entry.get("clears_when")
+    if not isinstance(end, dict):
+        return False
+    source = str(entry.get("source") or "")
+    if source.startswith("check:") or source == "correction":
+        return False
+    live = states.get(str(end.get("entity_id") or ""))
+    return (isinstance(live, dict) and bool(end.get("state"))
+            and str(live.get("state") or "") == str(end["state"]))
+
+
+def ends_on(entity_id: str) -> bool:
+    """Whether an open row names ``entity_id`` as what ends it — the bus's
+    cheap question before it asks the store to sweep (`clear_returned`)."""
+    return str(entity_id or "") in _ENDS_ON
+
+
+# The entities open rows end on (`clears_when`), kept with every write so
+# the bus can ask without reading the file.
+_ENDS_ON: set[str] = set()
+
+
+def _note_ends(items: list[dict]) -> None:
+    _ENDS_ON.clear()
+    for entry in items:
+        end = entry.get("clears_when")
+        if isinstance(end, dict) and entry.get("status") in RETURN_CLEARS:
+            _ENDS_ON.add(str(end.get("entity_id") or ""))
+
+
+# The statuses a row asking the person to do something is still asking in.
+ASKING = ("open", "needs_you")
+
+
+def _asked_since(entry: dict) -> float:
+    taken = entry.get("asks_taken") if isinstance(
+        entry.get("asks_taken"), dict) else {}
+    return max(float(entry.get("ts") or 0), float(taken.get("at") or 0))
+
+
+def asked_steps_due(states) -> list[dict]:
+    """Open rows whose step (`asks_for`) names an entity that has changed
+    since the row was filed, or since the step was last seen taken (#2042).
+    Only a candidate: whether the change WAS the step is the history's
+    answer (`server._asked_steps`), read for these rows alone."""
+    if not isinstance(states, dict):
+        return []
+    out = []
+    for entry in _load():
+        asks = entry.get("asks_for")
+        if entry.get("status") not in ASKING or not isinstance(asks, dict):
+            continue
+        source = str(entry.get("source") or "")
+        if source.startswith("check:") or source == "correction":
+            continue
+        live = states.get(str(asks.get("entity_id") or ""))
+        if not isinstance(live, dict):
+            continue
+        if _changed_at(live.get("last_changed")) > _asked_since(entry):
+            out.append({**_shape(entry), "asked_since": _asked_since(entry)})
+    return out
+
+
+@_mutates
+def mark_asks_taken(ts: int, at: float, state: str = "") -> dict | None:
+    """The step a row asked for was seen taken at ``at`` (#2042): recorded,
+    so the same change is never read as the step twice. Returns the row,
+    or None when it is no longer asking."""
+    items = _load()
+    for entry in items:
+        if int(entry.get("ts") or 0) != int(ts):
+            continue
+        if entry.get("status") not in ASKING or not isinstance(
+                entry.get("asks_for"), dict):
+            return None
+        entry["asks_taken"] = {"at": float(at), "state": str(state)[:64]}
+        _write(items)
+        return _shape(entry)
+    return None
 
 
 @_mutates
@@ -6618,6 +6746,13 @@ def clear_returned(states, now: float | None = None,
     items = _load()
     kept, gone = [], []
     for entry in items:
+        # The case named the state that ends it (#2048): it is over when
+        # that entity reads it, whoever filed it and whatever was said on
+        # it since — the ending is the claim's own.
+        if (entry.get("status") in RETURN_CLEARS
+                and reached_its_end(entry, states)):
+            gone.append(_shape(entry))
+            continue
         if (entry.get("status") not in RETURN_CLEARS
                 or not _sweepable(entry, sources)
                 or _person_touched(entry, now)):

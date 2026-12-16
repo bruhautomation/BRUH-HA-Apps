@@ -200,7 +200,13 @@ FINDING_VOICE = (
     "could read the answer (which player, whether it is online, which "
     "door sensor): read it, name the device and its current state in the "
     "step, and write \"could not determine\" only after a tool call "
-    "that failed.")
+    "that failed. (13) A door, window or lock finding is the conclusion "
+    "and one thing to do, in household words (\"The back door has been "
+    "open since 21:40 and the lock cannot lock it; close it\"), never how "
+    "the device is doing (no \"node\", \"asleep\", \"awake\" or "
+    "\"interview\"). Name each sensor you cite by its friendly name, say "
+    "each time once, and never ask to be told when a sensor reads closed "
+    "or locked: brAIn reads it, and clears the card itself.")
 
 HONEST_EMPTY = (
     "Nothing, or \"unknown\", is a good answer when that is what the data "

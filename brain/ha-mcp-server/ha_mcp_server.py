@@ -1544,13 +1544,18 @@ def get_entity_state(entity_id):
     if "error" not in result:
         # Free text that came from outside the household — a media title, a
         # calendar invite, a notification body — rides wrapped as data.
-        return {
+        out = {
             "entity_id": result.get("entity_id"),
             "state": tag_state(result.get("state")),
             "attributes": tag_attributes(result.get("attributes", {})),
             "last_changed": result.get("last_changed"),
             "last_updated": result.get("last_updated"),
         }
+        # The reading's unit beside it, and a temperature in the house's
+        # unit too (#2046): the unit sat only among the attributes, and a
+        # °F probe's -4 was read as -4 °C.
+        unit = (result.get("attributes") or {}).get("unit_of_measurement")
+        return _with_unit(out, unit, {"state": result.get("state")})
     return result
 
 
@@ -1577,6 +1582,17 @@ def _state_row(e):
     unit = attrs.get("unit_of_measurement")
     if unit:
         row["unit"] = unit
+        # A temperature in another unit than the house's carries the
+        # house's figure too (#2046), read as `_with_unit` reads it.
+        house = _house_temperature_unit() if _temperature_unit(unit) else ""
+        if house and house != _temperature_unit(unit):
+            try:
+                x = float(e.get("state"))
+            except (TypeError, ValueError):
+                x = None
+            if x is not None and not (math.isnan(x) or math.isinf(x)):
+                x = x * 1.8 + 32.0 if house == "°F" else (x - 32.0) / 1.8
+                row["in_house_unit"] = f"{round(x, 1):g} {house}"
     klass = attrs.get("device_class")
     if klass:
         row["device_class"] = klass
