@@ -6,7 +6,7 @@ All notable changes to **brAIn**, newest first. This project adheres to [Semanti
 
 ### Fixed
 
-- A sensor that reports temperature in the other unit from the house's (a °F freezer probe in a °C house) is now read correctly: its readings, history and automation thresholds reach brAIn's looks and checks in the house's unit, and a finding that gives a temperature in the other unit is not filed (#2046).
+- A sensor that reports temperature in the other unit from the house's (a °F freezer probe in a °C house) is now read correctly: its readings, history and automation thresholds reach brAIn's looks and checks in the house's unit, and a finding that gives a temperature only in the other unit is not filed, unless it is about a safety sensor (#2046).
 
 ## 5.5.133
 
