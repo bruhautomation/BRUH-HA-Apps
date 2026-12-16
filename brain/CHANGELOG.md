@@ -2,6 +2,18 @@
 
 All notable changes to **brAIn**, newest first. This project adheres to [Semantic Versioning](https://semver.org).
 
+## 5.5.130
+
+### Changed
+
+- Problems held overnight are said in the morning brief, under "Held overnight for this morning", instead of going out as their own pushes beside it; a held message that does go out alone is titled with what is wrong instead of "One thing from earlier" (#2045).
+
+### Fixed
+
+- The morning brief is written from settled figures, and a reply that gives one thing two values (a figure and then its own correction) is asked for again instead of sent (#2041).
+- The brief and brAIn's looks no longer call a change "by hand" when an automation or script drives that thing or the change came from something Home Assistant ran; a missing cause is not taken as a person's doing (#2044).
+- The folded "All quiet" line only ever shows a summary brAIn wrote about the state of the house; a chat reply or a note about a sign-in can no longer stand under a card's name, and the fold says how many reports are quiet (#2047).
+
 ## 5.5.129
 
 ### Changed
