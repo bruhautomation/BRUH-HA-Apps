@@ -19,7 +19,7 @@
 // control is markup, not a new handler.
 
 import { STATUS } from './styles.js';
-import { esc, mix, clamp, lightColor, lightTone, fmt, durationWords, since, clock, ago, icon, friendly, shortName, UNAVAILABLE, domainOf, outdoorStale, minecraftStatus, lastSeen, isMoisture, probeOffline, pastWhen, offlineWords, safetyReading, own } from './util.js';
+import { esc, mix, clamp, lightColor, lightTone, fmt, since, clock, ago, icon, friendly, shortName, UNAVAILABLE, domainOf, outdoorStale, minecraftStatus, lastSeen, isMoisture, probeOffline, pastWhen, offlineWords, safetyReading } from './util.js';
 import * as history from './history.js';
 
 const STRIP = { span: 1, grow: 2, dir: 'side', want: 3, hk: 's' };
@@ -608,15 +608,7 @@ const mediaOn = (hass) => Object.keys(hass.states).filter((e) => domainOf(e) ===
 // How many things, not entities: a TV and the cast player and remote on
 // the same device are one screen (#1995), so a count of what is on agrees
 // with a card that lists each device once.
-// A device reached through another that is also on the list (the
-// registry's `via_device_id`: a cast or streaming stick through the TV it
-// is plugged into) is that screen too (#2089).
-export const deviceCount = (hass, ids) => {
-  const reg = hass.entities || {}; const devs = hass.devices || {};
-  const dev = (e) => (own(reg, e) || {}).device_id || e;
-  const listed = new Set(ids.map(dev));
-  return new Set([...listed].map((d) => { const via = (own(devs, d) || {}).via_device_id; return via && listed.has(via) ? via : d; })).size;
-};
+export const deviceCount = (hass, ids) => new Set(ids.map((e) => (((hass.entities || {})[e] || {}).device_id) || e)).size;
 
 // When something happened, as a person says it: util.js's pastWhen, the one
 // style every card uses ("9:14 PM", "yesterday 9:10 PM", "Nov 18, 8:03 PM").
@@ -955,13 +947,11 @@ const sensor = {
     if (offl && !safetyReading(st)) return goneBox(ctx, 'Offline', 'mid', ic, offl.replace(/^Offline ?/, '') || 'not answering', true);
     const probe = deadProbe(ctx);
     if (probe) return goneBox(ctx, 'Offline', 'mid', ic, probe.replace(/^Sensor offline · /, ''));
-    // A span of time reads in hours and minutes, with no unit after it (#2090).
-    const span = st && !mc ? durationWords(st.state, unit) : null;
-    const val = !st ? 'Missing' : mc || span || (isNaN(parseFloat(st.state)) ? stateWord(st) : fmt(st.state, ''));
+    const val = !st ? 'Missing' : mc || (isNaN(parseFloat(st.state)) ? stateWord(st) : fmt(st.state, ''));
     const old = outdoorStale(ctx.hass, ctx.card.entity);
     // How recently it reported (household rule), beside the unit.
     const fresh = st ? ago(st.last_reported || st.last_updated) : '';
-    const tail = [mc || span || isNaN(parseFloat(st && st.state)) ? '' : unit, off(st) && st ? stateWord(st) : offl || fresh].filter(Boolean).join(' · ');
+    const tail = [mc || isNaN(parseFloat(st && st.state)) ? '' : unit, off(st) && st ? stateWord(st) : offl || fresh].filter(Boolean).join(' · ');
     return `<div class="box" style="box-shadow:inset 0 0 0 1px var(--line)${old ? ';opacity:.6' : ''}"><div class="row">${ic}<b class="ttl" style="font-size:13px">${esc(ctx.name)}</b>${old ? `<span class="hint">${esc(old)}</span>` : ctx.hint ? `<span class="hint">${esc(ctx.hint)}</span>` : ''}</div><div class="rowb"><span class="mid"${mc ? ' style="font-size:18px;font-weight:500;letter-spacing:0"' : ''}>${esc(val)}</span><span class="sm">${esc(tail)}</span></div>${st ? sparkline(ctx.hass, ctx.card.entity, ctx.accent, unit) : ''}</div>`;
   },
   more: (ctx) => histBlock(ctx),

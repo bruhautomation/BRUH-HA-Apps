@@ -233,17 +233,6 @@ async def handle(kind: str, p: dict) -> dict:
         sha = await asyncio.to_thread(gitrepo.commit, "Edited dashboard.yaml", "person")
         await asyncio.to_thread(publish)
         return {"ok": True, "commit": sha, "problems": problems}
-    if kind == "entity_renamed":
-        # Home Assistant renamed an entity (the integration hears its
-        # registry): the cards that showed it follow it (#2085), in one
-        # commit with an Undo, rather than drawing "Unavailable" forever.
-        await asyncio.to_thread(gitrepo.commit_pending)
-        changed = await asyncio.to_thread(store.follow_rename, str(p.get("old") or ""), str(p.get("new") or ""))
-        if not changed:
-            return {"ok": True, "changed": []}
-        sha = await asyncio.to_thread(gitrepo.commit, "Followed an entity Home Assistant renamed", "morph")
-        await asyncio.to_thread(publish)
-        return {"ok": True, "changed": changed, "commit": sha}
     if kind == "convert":
         # Morph's own dashboard as a Home Assistant one (convert.py): the
         # config and what could not come along. The browser creates the
