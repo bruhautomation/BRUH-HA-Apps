@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.2.17
+
+### Fixed
+
+- An appliance that was already offline when BRUH Cooking started keeps its last contact, last cook and last error across a restart, taken from Home Assistant's own saved state when BRUH Cooking's record has none; with nothing saved at all, it says the appliance went offline before BRUH Cooking began watching instead of dating the outage from then (#2076).
+
 ## 0.2.16
 
 ### Fixed
