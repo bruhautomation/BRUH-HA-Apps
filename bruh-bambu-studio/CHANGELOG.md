@@ -1,5 +1,16 @@
 # Changelog
 
+## 0.5.14
+
+### Changed
+
+- While no printer is free, Files shows Print disabled with when a printer frees up, and an unsliced project offers Slice on its own; the buttons come back once a printer is free (#2065).
+
+### Fixed
+
+- When failure detection cannot see the plate, the card says "Camera can't see the plate" in the warning colour instead of "Last look saw nothing", and Printers' Watching pill, shield and camera badge warn while most looks are blind (#2064).
+- On a phone, Printers shows the running job's whole name, wrapping instead of cutting it off (#2066).
+
 ## 0.5.13
 
 ### Added

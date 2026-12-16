@@ -164,6 +164,9 @@ const css = (morph) => `
     --b-fill: ${morph ? 'var(--sky)' : 'color-mix(in srgb, var(--primary-color, #03a9f4) 72%, #000)'};
     --b-bad-text: ${morph ? 'var(--rose)' : 'color-mix(in srgb, var(--error-color, #c62828) 70%, var(--primary-text-color, #14202b))'};
     --b-warn: #c77700;
+    /* Amber as text, pulled toward the reading colour the same way (on a
+       light card 5.5:1; on a dark one it lightens). */
+    --b-warn-text: color-mix(in srgb, #c77700 70%, var(--b-text));
     font-family: ${morph ? "'Manrope', sans-serif" : 'inherit'}; color: var(--b-text); }
   .wrap { padding: ${morph ? '4px 2px' : '16px'}; display: grid; gap: 12px; }
   .printer { display: grid; gap: 6px; min-width: 0; }
@@ -230,6 +233,7 @@ const css = (morph) => `
   .watch.bad svg { color: var(--b-bad); }
   .watch.quiet.warn { background: none; }
   .watch.quiet.warn svg { color: var(--b-warn); }
+  .watch.quiet.warn .warnword { color: var(--b-warn-text); font-weight: 600; }
   .watch.quiet .line { min-width: 0; align-items: flex-start; }
   .watch.quiet .line svg { margin-top: 2px; }
   .watch.quiet .text { min-width: 0; overflow-wrap: break-word; }
@@ -322,13 +326,12 @@ class BruhBambuCard extends HTMLElement {
     }
     // Nothing to answer: one quiet line, and the next look where it is known.
     // The line wraps between words rather than cutting the reason off.
-    // The light being off is the one blind look a person can fix here, so it
-    // warns. Any other look that could not see, while the detection is
-    // otherwise watching, is calm: it says what the camera showed (the look's
-    // own summary) and what to do, in the panel's own words (`blind_advice`,
-    // watcher.blind_advice: nothing, or clear the view, or clean the lens),
-    // with the next look. A run of them turns the state itself to covered or
-    // dark, which warns.
+    // A look that could not see (the detector's own decision, `blind`) is a
+    // print nobody is watching at that moment, so it warns: "saw nothing"
+    // read as all clear. The light being off says so; any other cause says
+    // the camera could not see, and the rest (what the camera showed, the
+    // look's own summary, and what to do, in the panel's own words:
+    // `blind_advice`, watcher.blind_advice) opens under it on a press.
     // Only a print being watched has a last look that is news.
     const blind = a.last_look_decision === 'blind' && ['watching', 'looking', 'basic'].includes(d.state);
     const dark = blind || d.state === 'dark';
@@ -345,7 +348,7 @@ class BruhBambuCard extends HTMLElement {
       // to do (the panel's words) open under it on a press.
       const more = `${why ? `${why}. ` : ''}${a.blind_advice || `Nothing is needed; ${next}.`}`;
       const key = p.attrs.bruh_bambu_printer;
-      return `<details class="watch quiet why" data-why="${esc(key)}"${this._why.has(key) ? ' open' : ''}><summary class="line">${shield}<span class="text"><b>Failure detection</b> <span>Last look saw nothing</span></span><span class="chev" aria-hidden="true">›</span></summary><p>${esc(more)}</p></details>`;
+      return `<details class="watch quiet warn why" data-why="${esc(key)}"${this._why.has(key) ? ' open' : ''}><summary class="line">${shield}<span class="text"><b>Failure detection</b> <span class="warnword">Camera can't see the plate</span></span><span class="chev" aria-hidden="true">›</span></summary><p>${esc(more)}</p></details>`;
     }
     const words = lightOff ? "Couldn't see the print — light is off"
       : unsure ? `The look${a.last_look_layer ? ` at layer ${a.last_look_layer}` : ''} couldn't check the print; ${next}.`
