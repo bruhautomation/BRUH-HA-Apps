@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.15.11
+
+### Fixed
+
+- A numbered template opens with From one past the last number it printed, and says where the last run ended, even when that run was printed before the template kept its number or the template was saved again; a reprint of an old label does not move it on (#2067).
+
 ## 0.15.10
 
 ### Changed
