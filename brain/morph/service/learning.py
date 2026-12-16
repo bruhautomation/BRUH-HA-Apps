@@ -979,6 +979,119 @@ def house_card_loaded(name: str, now: float | None = None) -> bool:
     return True
 
 
+PHONE_CARD_TITLE = "Fix how the card {name} draws on a phone"
+# What the panel measures on a house card (util.cardFaults, missingIds):
+# (the household's words with {n}, one and many, the card rule's words).
+_PHONE_FAULTS = {
+    "cut": ("cuts off {n} with “…”", "a line", "lines",
+            "text cut off by an ellipsis, a line clamp or a hidden overflow",
+            "No line a card writes ends in an ellipsis"),
+    "small": ("has {n} too small for a finger", "a button", "buttons",
+              "something to press under 44px", "Everything you can press is a 40px target and 44px on a phone"),
+    "tiny": ("draws {n} in its diagram too small to read", "a label", "labels",
+             "diagram labels under 12px as drawn", "A diagram's labels are 12px or larger as drawn and clear of its lines"),
+    "over": ("draws {n} on its diagram's lines", "a label", "labels",
+             "diagram labels drawn on a line of the drawing", "A diagram's labels are 12px or larger as drawn and clear of its lines"),
+    "gone": ("points at {n} Home Assistant no longer has", "one thing", "things",
+             "entity ids Home Assistant has neither as a state nor in its registry (renamed or removed)",
+             "An entity Home Assistant does not have is missing, not unavailable"),
+}
+_CARD_NAME = re.compile(r"[A-Za-z0-9_.-]{1,80}\.js")
+
+
+def _phone_card_file(name: str, tag: str):
+    """The house's card file a measure is about: named, or the one that
+    defines the element ``tag`` (none: a card of Morph's own or of another
+    add-on, which is not the house's to fix)."""
+    if name:
+        return paths.CARDS_DIR / name if _CARD_NAME.fullmatch(name) and (paths.CARDS_DIR / name).is_file() else None
+    if not re.fullmatch(r"[a-z][a-z0-9]*(?:-[a-z0-9]+)+", tag or "") or not paths.CARDS_DIR.is_dir():
+        return None
+    quoted = r"""['"`]""" + re.escape(tag) + r"""['"`]"""
+    texts = []
+    for f in sorted(paths.CARDS_DIR.glob("*.js")):
+        try:
+            texts.append((f, f.read_text(encoding="utf-8", errors="replace")))
+        except OSError:
+            continue
+    for pat in (r"define\(\s*" + quoted, quoted):
+        hit = next((f for f, text in texts if re.search(pat, text)), None)
+        if hit and _CARD_NAME.fullmatch(hit.name):
+            return hit
+    return None
+
+
+def house_card_faults(name: str, tag: str, faults, now: float | None = None) -> bool:
+    """The panel measured a house card at phone width (#2085-#2090): a name
+    cut with "…", a Lock button 30px tall, a diagram's labels at 5px over
+    its ducts, an entity id Home Assistant renamed. A rule in AGENTS.md
+    only shapes the next card brAIn writes, so a card already written goes
+    on breaking it; this offers the fix for that one file as a suggestion
+    whose Do it is a Tell naming each measured fault and the rule it
+    breaks. What is measured is added to an open suggestion. After a fix,
+    only a fault not handed over before opens it again, so a fault brAIn's
+    change did not clear is never asked for in a loop; a No is kept.
+    Answers whether a suggestion was opened or changed."""
+    now = now or time.time()
+    f = _phone_card_file(str(name or ""), str(tag or ""))
+    rows = []
+    for r in faults if isinstance(faults, list) else []:
+        t = " ".join(str(r.get("t") or "").split())[:60] if isinstance(r, dict) else ""
+        if t and r.get("k") in _PHONE_FAULTS:
+            row = {"k": r["k"], "t": t}
+            if r["k"] == "small":
+                row.update(w=int(r.get("w") or 0), h=int(r.get("h") or 0))
+            elif r["k"] == "tiny":
+                row["px"] = round(float(r.get("px") or 0), 1)
+            rows.append(row)
+    if f is None or not rows:
+        return False
+    title = PHONE_CARD_TITLE.format(name=f.name)
+    key = _key(title)
+    data = _load()
+    item = next((it for it in data["items"] if it.get("key") == key), None)
+    if key in data["declined"] or (item and item.get("status") == "doing"):
+        return False
+    had = {(x.get("k"), x.get("t")) for x in (item or {}).get("faults") or [] if isinstance(x, dict)}
+    new = [r for r in rows if (r["k"], r["t"]) not in had]
+    if not new:
+        return False
+    if item and item.get("status") == "open":
+        rows = (item.get("faults") or []) + new
+    rows = rows[:16]
+    by: dict = collections.OrderedDict()
+    for r in rows:
+        by.setdefault(r["k"], []).append(r)
+    said = []
+    for k, rs in by.items():
+        words, one, many = _PHONE_FAULTS[k][:3]
+        said.append(words.format(n=one if len(rs) == 1 else f"{len(rs)} {many}"))
+    why = "On a phone this card " + (", ".join(said[:-1]) + " and " + said[-1] if len(said) > 1 else said[0]) + "."
+    lines = []
+    for k, rs in by.items():
+        shown = ", ".join(f"“{r['t']}”" + (f" ({r['w']}×{r['h']}px)" if k == "small" else f" ({r['px']}px)" if k == "tiny" else "")
+                          for r in rs)
+        lines.append(f"{_PHONE_FAULTS[k][3]}: {shown} (rule: “{_PHONE_FAULTS[k][4]}”)")
+    change = (f"Morph measured the custom card code /config/morph/cards/{f.name} as it is drawn at phone width "
+              "(390px), and it breaks the card rules in /config/morph/AGENTS.md (“Custom card code”): "
+              + "; ".join(lines) + ". Fix the file so each of these is whole, readable and big enough at 390px, "
+              "keeping what the card is for. For an entity id Home Assistant no longer has, find the entity "
+              "that replaced it (same device, area or name) and point the card at it, or have the card say "
+              "it needs pointing at the new one. It is this house's card code, not Morph's.")
+    if item:
+        if item.get("status") != "open":
+            item.update(status="open", created=now)
+            for gone in ("snoozed_until", "filed", "withdrawn", "tell", "decided", "commit"):
+                item.pop(gone, None)
+        item.update(why=why, change=change, faults=rows, phone_card=f.name)
+    else:
+        data["items"].append({"id": _mint_id(_taken(data), now), "key": key, "title": title, "why": why,
+                              "change": change, "kind": "dashboard", "status": "open", "created": now,
+                              "faults": rows, "phone_card": f.name})
+    _save(data)
+    return True
+
+
 CARD_RULES_HEADING = "## Custom card code"
 CARD_RULES_TITLE = "Check this house's own cards against Morph's card rules"
 # A bold sentence may wrap onto the bullet's next line: read on one line

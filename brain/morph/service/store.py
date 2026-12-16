@@ -349,7 +349,13 @@ def publish(head: str = "") -> dict:
     try:
         for f in sorted(paths.CARDS_DIR.glob("*.js")):
             if re.fullmatch(r"[A-Za-z0-9_.-]{1,80}\.js", f.name):
-                modules.append({"name": f.name, "v": int(f.stat().st_mtime)})
+                # The entity ids the file quotes, for the panel to check
+                # against Home Assistant (util.missingIds, #2085).
+                try:
+                    ids = sorted({m.group(2) for m in QUOTED_ID.finditer(f.read_text(encoding="utf-8", errors="replace"))})
+                except OSError:
+                    ids = []
+                modules.append({"name": f.name, "v": int(f.stat().st_mtime), "ids": ids[:60]})
     except OSError:
         pass  # no cards folder yet is no custom cards, not an error
     held = False
@@ -485,3 +491,33 @@ def locate(dash: dict, card_id: str) -> tuple[str, str] | None:
                     if c.get("id") == card_id:
                         return fl["title"], sec["title"]
     return None
+
+
+# An entity id as Home Assistant writes one, and one quoted in card code.
+ENTITY_ID = re.compile(r"[a-z_][a-z0-9_]*\.[a-z0-9_]+")
+QUOTED_ID = re.compile(r"""(['"`])([a-z_][a-z0-9_]*\.[a-z0-9_]+)\1""")
+
+
+def follow_rename(old: str, new: str) -> list[str]:
+    """Home Assistant gave an entity a new id (#2085): point dashboard.yaml
+    and this house's card files at it, so a card goes on showing the thing
+    instead of "Unavailable" under an id that no longer exists. Only the
+    exact id, as a whole id (``light.tree`` and never ``light.tree_2`` or
+    ``sensor.light.tree``), and never across domains. Answers the files
+    changed; the caller commits them, which is the Undo."""
+    if not (ENTITY_ID.fullmatch(old or "") and ENTITY_ID.fullmatch(new or "")) or old == new \
+            or old.split(".", 1)[0] != new.split(".", 1)[0]:
+        return []
+    pat = re.compile(r"(?<![\w.])" + re.escape(old) + r"(?![\w.])")
+    files = [paths.DASHBOARD] + (sorted(paths.CARDS_DIR.glob("*.js")) if paths.CARDS_DIR.is_dir() else [])
+    changed = []
+    for f in files:
+        try:
+            text = f.read_text(encoding="utf-8")
+        except (OSError, UnicodeDecodeError):
+            continue
+        out = pat.sub(new, text)
+        if out != text:
+            paths.write_text(f, out)
+            changed.append(f.name)
+    return changed

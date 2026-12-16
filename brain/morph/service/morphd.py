@@ -233,6 +233,12 @@ async def handle(kind: str, p: dict) -> dict:
         sha = await asyncio.to_thread(gitrepo.commit, "Edited dashboard.yaml", "person")
         await asyncio.to_thread(publish)
         return {"ok": True, "commit": sha, "problems": problems}
+    if kind == "entity_renamed":
+        # Home Assistant gave an entity a new id (the integration hears its
+        # registry, #2085). While a Tell is writing, the rename waits for
+        # the watcher, so the Tell's own change is never committed under it.
+        STATE.setdefault("renames", []).append((str(p.get("old") or ""), str(p.get("new") or "")))
+        return {"ok": True, "changed": [] if tell._RUNNING else await asyncio.to_thread(follow_renames)}
     if kind == "convert":
         # Morph's own dashboard as a Home Assistant one (convert.py): the
         # config and what could not come along. The browser creates the
@@ -514,6 +520,28 @@ async def _one(f: Path) -> None:
     paths.write_json(paths.RESPONSES / f"{rid}.json", out)
 
 
+def follow_renames() -> list[str]:
+    """Point the dashboard and the house's card files at the entities Home
+    Assistant renamed (store.follow_rename), in ONE commit, which is the
+    Undo. Runs under LOCK, with no Tell running. Answers the files changed."""
+    pending, STATE["renames"] = STATE.get("renames") or [], []
+    if not pending:
+        return []
+    gitrepo.commit_pending()
+    changed: set = set()
+    moved = []
+    for old, new in pending:
+        files = store.follow_rename(old, new)
+        if files:
+            changed.update(files)
+            moved.append(f"{old} → {new}")
+    if changed:
+        gitrepo.commit(f"Followed {'an entity' if len(moved) == 1 else 'entities'} Home Assistant renamed: "
+                       + ", ".join(moved[:5]), "morph")
+        publish()
+    return sorted(changed)
+
+
 # --------------------------------------------------------- watcher, ticks
 
 async def watch_loop() -> None:
@@ -528,6 +556,9 @@ async def watch_loop() -> None:
                     sha = await asyncio.to_thread(gitrepo.commit_pending)
                 if sha:
                     log.info("Committed a change made outside Morph (%s)", sha)
+                if STATE.get("renames"):
+                    async with LOCK:
+                        await asyncio.to_thread(follow_renames)
             await sync_dashboards()
             text = ""
             try:
