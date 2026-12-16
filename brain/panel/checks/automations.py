@@ -20,6 +20,7 @@ import re
 
 import finding_words
 import house_words
+import numfmt
 import step_edit
 
 from ._util import (_DOMAIN_NOUN, DAY, House, age_days, domain_of, entity_list,
@@ -2981,12 +2982,19 @@ def _trigger_said(house: House, trig: dict, place: int) -> str:
     if _is_press(house, trig):
         press = _press_words(trig) or "a press"
         return f"{press} on {where}" if where else press
-    watched = [house.label(e) for e in _watched(house, trig)]
+    ids = _watched(house, trig)
+    watched = [house.label(e) for e in ids]
     if watched:
         what = join_names(watched, limit=3)
+        # A threshold in its sensor's unit, a temperature in the house's
+        # (#2046): "going below 0" on a °F probe is not freezing.
+        units = {str(((house.states.get(e) or {}).get("attributes") or {})
+                     .get("unit_of_measurement") or "") for e in ids}
+        unit = (units.pop() if len(units) == 1 and not trig.get("attribute")
+                and not trig.get("value_template") else "")
         for key, words in (("above", "going above"), ("below", "going below")):
             if isinstance(trig.get(key), (int, float)):
-                return f"{what} {words} {trig[key]:g}"
+                return f"{what} {words} {numfmt.quantity(trig[key], unit)}"
         to = trig.get("to")
         if isinstance(to, (str, int, float)) and str(to) != "":
             return f"{what} turning {state_words(to)}"

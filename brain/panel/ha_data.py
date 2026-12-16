@@ -16,6 +16,8 @@ from typing import Any
 
 import aiohttp
 
+import numfmt
+
 SUPERVISOR_TOKEN = os.environ.get("SUPERVISOR_TOKEN", "")
 CORE_API = os.environ.get("BRAIN_CORE_API", "http://supervisor/core/api")
 CORE_WS = os.environ.get("BRAIN_CORE_WS", "ws://supervisor/core/websocket")
@@ -720,6 +722,14 @@ def slim_state(state: dict, area: str | None,
     unit = attrs.get("unit_of_measurement")
     if unit:
         out["u"] = unit
+        # A temperature in the house's unit, the one its history is given
+        # in (`get_history`), and the sensor's own reading beside it (#2046):
+        # a °F freezer probe's "-4" in a house that reads °C was judged as
+        # -4 °C, a warm freezer.
+        there, said = numfmt.in_house_unit(value, unit)
+        if said != unit:
+            out["o"] = numfmt.reading(value, unit, house=False)
+            out["s"], out["u"] = f"{round(float(there), 1):g}", said
     dc = attrs.get("device_class")
     if dc:
         out["dc"] = dc
@@ -916,6 +926,13 @@ async def get_history(
                 if sv not in ("unavailable", "unknown", None):
                     changes.append([ts, sv])
         if len(numeric) >= max(3, len(changes)):
+            # In the unit `slim_state` gives the entity's state in: a
+            # temperature in the house's (#2046).
+            unit = (((live or {}).get(eid) or {}).get("attributes")
+                    or {}).get("unit_of_measurement")
+            if numfmt.in_house_unit(0, unit)[1] != unit:
+                numeric = [(t, float(numfmt.in_house_unit(v, unit)[0]))
+                           for t, v in numeric]
             out[eid] = _bucket_hourly(numeric)
         elif changes:
             out[eid] = changes[-MAX_STATE_CHANGES:]
