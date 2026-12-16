@@ -1354,7 +1354,8 @@ ${asks.map((a) => this.answerHtml(a)).join('')}</div>`;
       const acts = no
         ? `<input class="fld" type="text" data-keep="sugno" placeholder="Why not? (optional, it teaches Morph)" aria-label="Why not"><button type="button" class="wd strong" data-act="sug" data-v="no" data-id="${esc(g.id)}">Don't suggest it again</button><button type="button" class="wd" data-act="sug-cancel">Cancel</button>`
         : `<button type="button" class="wd strong" data-act="sug" data-v="do" data-id="${esc(g.id)}">Do it</button><button type="button" class="wd" data-act="sug" data-v="not_now" data-id="${esc(g.id)}">Not now</button><button type="button" class="wd" data-act="sug-no" data-id="${esc(g.id)}">No</button>`;
-      return `<div class="note" style="margin-bottom:12px;background:${mix('var(--violet)', 7)};box-shadow:inset 0 0 0 1px ${mix('var(--violet)', 22)}"><span class="small" style="color:var(--violet);font-weight:700">Morph suggests a layout change</span><span class="sm"><b>${esc(g.title)}</b>${g.why ? ` ${esc(g.why)}` : ''}</span><div class="acts">${acts}</div></div>`;
+      // 16px throughout (the text floor): `.note`'s own sizes are smaller.
+      return `<div class="note" style="margin-bottom:12px;font-size:16px;line-height:1.45;background:${mix('var(--violet)', 7)};box-shadow:inset 0 0 0 1px ${mix('var(--violet)', 22)}"><span style="color:var(--violet);font-weight:700">Morph suggests a layout change</span><b>${esc(g.title)}</b>${g.why ? `<span style="color:var(--quiet)">${esc(g.why)}</span>` : ''}<div class="acts">${acts}</div></div>`;
     }).join('');
   }
 
