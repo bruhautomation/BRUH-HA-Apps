@@ -2,6 +2,22 @@
 
 All notable changes to **brAIn**, newest first. This project adheres to [Semantic Versioning](https://semver.org).
 
+## 5.5.138
+
+### Added
+
+- Morph measures each of the house's own cards at phone width and offers brAIn's fix for that card's file: a name or status cut off with "…", a press under 44px (such as Lock, Unlock or Tune), a diagram label too small to read or drawn on the diagram's lines, and an entity that no longer exists (#2087, #2088, #2090, #2085).
+- Morph follows an entity Home Assistant renames into the dashboard and the house's card files, in one commit with an Undo (#2085).
+
+### Changed
+
+- The card rules ask that a figure for a night still under way is compared only with the usual figure at the same point, or not at all; that media cards choose rows from the device registry; that a missing entity is said to be missing; and that diagram labels stay clear of the drawing (#2086, #2089, #2088, #2085).
+
+### Fixed
+
+- A span of an hour or more reads in hours and minutes ("1 h 25 min", not "85 min" or "5100 s") (#2090).
+- The all-media count leaves out a hub and an account that is only "On" (#2089).
+
 ## 5.5.137
 
 ### Removed

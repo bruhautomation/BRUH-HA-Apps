@@ -41,7 +41,7 @@ import * as upc from './upcoming.js';
 import * as sal from './salience.js';
 import { morph } from './morph-dom.js';
 import { caseFace, caseColor, placeCase } from './cases.js';
-import { icon as mIcon, speakHtml, esc, mix, hue, HUES, clock, ago, friendly, shortName, lightColor, SPARK, MARK, domainOf, UNAVAILABLE, fmt, climateDoing, importWithRetry, cardPage, guardDefine, loadCard, cardUrl, cardFailure, isDashChange, ASK_CONTEXT, own, checkDoorClaims, situationCurrent, unlockedLocks, fitWords } from './util.js';
+import { icon as mIcon, speakHtml, esc, mix, hue, HUES, clock, ago, friendly, shortName, lightColor, SPARK, MARK, domainOf, UNAVAILABLE, fmt, climateDoing, importWithRetry, cardPage, guardDefine, loadCard, cardUrl, cardFailure, cardFaults, missingIds, configStrings, isDashChange, ASK_CONTEXT, own, checkDoorClaims, situationCurrent, unlockedLocks, fitWords } from './util.js';
 import { Scrub, SCRUB_CSS, SCRUB_PAGE_CSS } from './scrub.js';
 import { haptic } from './haptics.js';
 import { attachPull, PULL_CSS } from './pull.js';
@@ -4684,6 +4684,46 @@ ${st.payload ? `<details class="payload"><summary>What ${esc(this.who())} receiv
     if (this.drag || this.s.view) return;
     const bad = this.engine.overlaps();
     if (bad.length) this.report('layout', `Sections overlap at rest (${bad.length} pair${bad.length > 1 ? 's' : ''})`, JSON.stringify({ pairs: bad.slice(0, 5), width: this.$('[data-board]').clientWidth }));
+    clearTimeout(this._cardsT);
+    this._cardsT = setTimeout(() => this.auditCards(), 2500);
+  }
+
+  // The house's own cards, measured as they are drawn on a phone
+  // (util.cardFaults, missingIds): what a card breaks goes to Morph's
+  // service, which offers brAIn's fix for that card's file (#2085-#2090;
+  // learning.house_card_faults). Only at phone width, where the card rules
+  // are hardest to meet, and never in Edit. What one page has seen of a
+  // card (closed, opened, each copy of it) is gathered and said again only
+  // when it grows, so a card is never reported as fixed for having been
+  // measured in a state that hides its fault.
+  auditCards() {
+    if (!this.live || this.s.edit || this.s.view || !this.hass || window.innerWidth >= 640) return;
+    // At most twice a minute: it reads every box a card draws.
+    if (Date.now() - (this._cardsAt || 0) < 30000) return;
+    this._cardsAt = Date.now();
+    const page = cardPage(); const seen = page.cardFaults || (page.cardFaults = new Map());
+    const say = (key, detail, faults) => {
+      const was = seen.get(key) || []; const had = new Set(was.map((f) => f.k + '|' + f.t));
+      const more = faults.filter((f) => !had.has(f.k + '|' + f.t));
+      if (!more.length) return;
+      const all = was.concat(more).slice(0, 12);
+      seen.set(key, all);
+      this.report('cards', `${key}|${all.map((f) => f.k + ':' + f.t).join('|')}`, JSON.stringify({ ...detail, width: window.innerWidth, faults: all }), 'custom');
+    };
+    this.llCards.forEach((el) => {
+      let cfg = null;
+      try { cfg = JSON.parse(el.__sig); } catch (e) { return; }
+      const type = cfg && typeof cfg.type === 'string' ? cfg.type : '';
+      if (!type.startsWith('custom:') || !el.isConnected || !el.getBoundingClientRect().height) return;
+      let faults = [];
+      try { faults = cardFaults(el); } catch (e) { return; }
+      faults = faults.concat(missingIds(this.hass, configStrings(cfg)).map((t) => ({ k: 'gone', t })));
+      say(type.slice(7), { tag: type.slice(7) }, faults);
+    });
+    // An id written into a card file itself (the service lists them).
+    ((this.data && this.data.mirror && this.data.mirror.card_modules) || []).forEach((m) => {
+      if (m && typeof m.name === 'string' && Array.isArray(m.ids)) say(m.name, { file: m.name }, missingIds(this.hass, m.ids).map((t) => ({ k: 'gone', t })));
+    });
   }
 }
 

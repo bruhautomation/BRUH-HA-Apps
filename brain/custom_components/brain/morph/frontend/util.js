@@ -95,9 +95,21 @@ export function num(v, digits) {
   return digits == null ? n : Number(n.toFixed(digits));
 }
 
+// A span of time in seconds, minutes or hours, said the way `dur` says
+// one once it reaches an hour ("1 h 25 min", never "85 min" or "5100 s",
+// #2090). Anything shorter, and every other unit (a rate such as "L/min"
+// included), answers null and is formatted as before.
+const SPAN_S = { s: 1, min: 60, h: 3600 };
+export function spanWords(v, unit) {
+  const n = Number(v); const per = own(SPAN_S, unit);
+  return per && isFinite(n) && n * per >= 3600 ? dur(n * per * 1000) : null;
+}
+
 export function fmt(v, unit) {
   const n = Number(v);
   if (!isFinite(n)) return String(v);
+  const span = spanWords(n, unit);
+  if (span) return span;
   const d = Math.abs(n) >= 100 ? 0 : Math.abs(n) >= 10 ? 1 : 1;
   return n.toFixed(d).replace(/\.0$/, '') + (unit ? (unit === '%' || unit.startsWith('°') ? unit : ' ' + unit) : '');
 }
@@ -318,6 +330,95 @@ export function cardFailure(e) {
   if (fetchFailed(e)) return 'Card code could not be fetched';
   const said = String((e && e.message) || e || '').replace(/\S*\/morph_cards\/\S*/g, '').replace(/\s+/g, ' ').trim();
   return `Card code failed to load: ${said || 'unknown error'}`;
+}
+
+// What a house's own card breaks as it is drawn on a phone (#2085-#2090).
+// The card rules in AGENTS.md shape the next card brAIn writes, and the
+// walkthroughs kept finding cards already written breaking them: names cut
+// with "…", a Lock button 30px tall, a "Tune" word 33×20px, a diagram's
+// labels drawn at 5px over its ducts. Read from the drawn page alone
+// (computed styles, boxes, an SVG's own scale and strokes), never from
+// words. Answers at most `max` of [{k, t, ...}]:
+//   cut    text cut with an ellipsis, a line clamp or a hidden overflow
+//   small  something to press under PHONE_TARGET px  {w, h}
+//   tiny   a diagram label under 12px as drawn       {px}
+//   over   a diagram label drawn on one of its lines
+export const PHONE_TARGET = 44;
+const PRESS = 'button, a[href], [role=button], [role=tab], select, summary, input:not([type=hidden])';
+export function cardFaults(el, max = 12) {
+  const out = []; const seen = new Set();
+  const add = (k, text, extra) => {
+    const t = String(text || '').replace(/\s+/g, ' ').trim().slice(0, 60); const key = k + '|' + t;
+    if (t && out.length < max && !seen.has(key)) { seen.add(key); out.push({ k, t, ...extra }); }
+  };
+  const nodes = [];
+  const walk = (root) => { for (const n of root.querySelectorAll('*')) { nodes.push(n); if (n.shadowRoot) walk(n.shadowRoot); } };
+  if (el.shadowRoot) walk(el.shadowRoot);
+  walk(el);
+  const up = (n) => n.parentElement || (n.parentNode && n.parentNode.host) || null;
+  // A label on a line: sample the middle of its box against every stroked
+  // shape in its drawing, in that shape's own coordinates.
+  const lines = nodes.filter((n) => typeof n.isPointInStroke === 'function' && !n.closest('text')
+    && getComputedStyle(n).stroke !== 'none' && parseFloat(getComputedStyle(n).strokeWidth) > 0);
+  const onLine = (n, r) => lines.some((g) => {
+    if (g.ownerSVGElement !== n.ownerSVGElement) return false;
+    const b = g.getBoundingClientRect(); const m = g.getScreenCTM();
+    if (!m || b.right < r.left || b.left > r.right || b.bottom < r.top || b.top > r.bottom) return false;
+    const inv = m.inverse();
+    for (const fx of [0.2, 0.35, 0.5, 0.65, 0.8]) for (const fy of [0.3, 0.5, 0.7]) {
+      const p = new DOMPoint(r.left + fx * r.width, r.top + fy * r.height).matrixTransform(inv);
+      if (g.isPointInStroke(p)) return true;
+    }
+    return false;
+  });
+  for (const n of nodes) {
+    const r = n.getBoundingClientRect();
+    if (r.width < 1 || r.height < 1) continue;
+    const cs = getComputedStyle(n);
+    if (cs.visibility === 'hidden' || +cs.opacity < 0.05) continue;
+    if (n instanceof SVGElement) {
+      if (n.localName !== 'text') continue;
+      const m = n.getScreenCTM(); const px = m ? parseFloat(cs.fontSize) * Math.hypot(m.a, m.b) : 0;
+      if (px && px < 12) add('tiny', n.textContent, { px: Math.round(px * 10) / 10 });
+      if (onLine(n, r)) add('over', n.textContent);
+      continue;
+    }
+    const text = [...n.childNodes].some((c) => c.nodeType === 3 && c.nodeValue.trim());
+    if (text && (((cs.textOverflow === 'ellipsis' || cs.overflowX === 'hidden' || cs.overflowX === 'clip') && n.scrollWidth > n.clientWidth + 1)
+      || (cs.webkitLineClamp && cs.webkitLineClamp !== 'none' && n.scrollHeight > n.clientHeight + 1))) add('cut', n.textContent);
+    // A press is a control, or where a pointer cursor starts (a span with
+    // a click handler draws one; its children only inherit it).
+    const parent = up(n);
+    const press = n.matches(PRESS) || (cs.cursor === 'pointer' && !(parent && getComputedStyle(parent).cursor === 'pointer'));
+    if (press && cs.pointerEvents !== 'none' && !n.matches('p a, li a')) {
+      const box = n.matches('input[type=checkbox], input[type=radio]') ? (n.closest('label') || n).getBoundingClientRect() : r;
+      if (Math.min(box.width, box.height) < PHONE_TARGET) {
+        add('small', n.innerText || n.getAttribute('aria-label') || n.getAttribute('title') || n.localName, { w: Math.round(box.width), h: Math.round(box.height) });
+      }
+    }
+  }
+  return out;
+}
+
+// The entity ids a card names (in its config, or quoted in its file: the
+// service lists those) that Home Assistant has neither as a state nor in
+// its registry: renamed or removed (#2085). Only an id in a domain the
+// house has that is not one of its services, so a file name or an action
+// ("light.turn_on") is never read as one.
+export function missingIds(hass, ids) {
+  const states = (hass && hass.states) || {}; const domains = new Set(Object.keys(states).map(domainOf));
+  return [...new Set(ids)].filter((id) => typeof id === 'string' && /^[a-z_][a-z0-9_]*\.[a-z0-9_]+$/.test(id)
+    && domains.has(domainOf(id)) && !own(states, id) && !own(hass.entities, id)
+    && !own(own(hass.services, domainOf(id)), id.slice(id.indexOf('.') + 1)));
+}
+
+// Every string in a card's config, for missingIds.
+export function configStrings(v, depth = 0, out = []) {
+  if (depth > 6 || v == null) return out;
+  if (typeof v === 'string') out.push(v);
+  else if (Array.isArray(v)) v.forEach((x) => configStrings(x, depth + 1, out));
+  else if (typeof v === 'object') Object.keys(v).forEach((k) => { if (k !== 'type') configStrings(v[k], depth + 1, out); });
+  return out;
 }
 
 // ------------------------------------------------------------- the Ask bar
