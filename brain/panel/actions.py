@@ -293,6 +293,74 @@ def classify(entry: dict, users: dict[str, str] | None = None,
 
 
 # ---------------------------------------------------------------------------
+# "By hand" — said only on evidence of a hand
+# ---------------------------------------------------------------------------
+#
+# `unattributed` is "nothing recorded a cause", never "a person did it"
+# (#2044): an automation whose step reaches a light through a device
+# action, a template or an integration's own write leaves a change whose
+# context the logbook cannot name, and indicator lights an automation
+# drives on purpose were reported as "switched on by hand, no automation
+# involved", with advice to switch them off. So every surface that says a
+# change was made by hand asks this first, with the two things that can
+# overrule a missing cause: the change's own context (a parent and no
+# user is something Home Assistant ran) and the automations that act on
+# the entity.
+
+RUN_CAUSES = frozenset({"automation", "script", "scene", "brain"})
+HAND_CAUSES = frozenset({"person", "voice"})
+
+
+def context_kind(context) -> str:
+    """What a state's or event's ``context`` says about who made it:
+    "person" when a signed-in user is on it, "run" when it has a parent
+    and no user (it was set by something another change started — an
+    automation, a script, an integration reacting), "" when it says
+    neither (a wall switch, a device's own report)."""
+    if not isinstance(context, dict):
+        return ""
+    if str(context.get("user_id") or ""):
+        return "person"
+    if str(context.get("parent_id") or ""):
+        return "run"
+    return ""
+
+
+def by_hand(cause: str = "", context=None, driven_by=()) -> bool:
+    """Whether a change may be said to have been made by hand.
+
+    ``cause`` is the miner's (`classify`), or "" when the window holds no
+    row for the change; ``context`` the state's or event's own; and
+    ``driven_by`` the automations whose actions act on the entity. A cause
+    the logbook named decides; without one, the context does; and with
+    neither, a thing an automation acts on is not called a person's doing.
+    """
+    cause = str(cause or "")
+    if cause in RUN_CAUSES:
+        return False
+    if cause in HAND_CAUSES:
+        return True
+    kind = context_kind(context)
+    if kind:
+        return kind == "person"
+    return not driven_by
+
+
+def with_drivers(rows: list[dict], driven: dict) -> list[dict]:
+    """``rows`` (mined actions) with the automations that act on each
+    unattributed row's entity named on it as ``driven_by``, so a reader of
+    `explain_change` or `get_activity` is not left to read a missing cause
+    as a person. ``driven`` is ``{entity_id: [automation name]}``."""
+    out = []
+    for row in rows or ():
+        if (isinstance(row, dict) and row.get("cause") == "unattributed"
+                and (driven or {}).get(row.get("entity_id"))):
+            row = {**row, "driven_by": list(driven[row["entity_id"]])[:4]}
+        out.append(row)
+    return out
+
+
+# ---------------------------------------------------------------------------
 # Mining
 # ---------------------------------------------------------------------------
 

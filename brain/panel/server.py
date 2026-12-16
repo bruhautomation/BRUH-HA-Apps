@@ -1910,6 +1910,39 @@ async def _send_notification(rows: list[dict], held: bool = False,
     return True
 
 
+def _brief_takes_held(now: float) -> bool:
+    """Whether a held message due now waits for the morning brief: the
+    brief is on with somewhere to send it, it is running, or its window
+    opens within `brief.FOLD_LEAD_MIN` and it has not gone yet. Only held
+    rows wait; an escalating row never reaches the queue."""
+    if BRIEF_STATE.get("running"):
+        return True
+    try:
+        on, fallback = _brief_enabled()
+        service, _sev = _findings_notify_target()
+        if not (on and service):
+            return False
+        local = _local_now(now)
+        return brief.folds_held(
+            now, local.hour * 60 + local.minute,
+            rhythm.wake_minute(rhythm.profile(), local), fallback,
+            BRIEF_STATE["last_sent"])
+    except Exception as exc:  # noqa: BLE001 — not knowing sends as before
+        log.debug("could not tell whether the brief takes the held: %s", exc)
+        return False
+
+
+def _with_detail(row: dict) -> dict:
+    """A queued row with its stored finding's detail and fix beside it."""
+    try:
+        stored = findings_store.get(int(row.get("ts") or 0)) or {}
+    except Exception:  # noqa: BLE001 — a row without them is still sent
+        return row
+    extra = {k: textclip.clip(str(stored.get(k) or "").strip(), 240)
+             for k in ("detail", "fix") if str(stored.get(k) or "").strip()}
+    return {**row, **extra}
+
+
 async def _flush_held_findings() -> int:
     """Send whatever the quiet hours held, as one message. Returns the count.
 
@@ -1927,6 +1960,10 @@ async def _flush_held_findings() -> int:
     rows = notify_router.take_queue(live)
     if not rows:
         return 0
+    if len(rows) == 1:
+        # Sent on its own, its sentence is the title (`held_title`), so the
+        # body carries what it found and what to do, from the stored row.
+        rows = [await asyncio.to_thread(_with_detail, rows[0])]
     await _send_notification(rows, held=True,
                              message=notify_router.compose_released(
                                  await asyncio.to_thread(
@@ -2171,7 +2208,7 @@ def _brief_morning(now: float, night: dict) -> dict:
             closures_store=store, bucket=bucket, clock=clock,
             labels={eid: row.get("labels") for eid, row in _NAMES.items()
                     if isinstance(row, dict) and row.get("labels")},
-            door_pairs=dict(_DOOR_PAIRS))
+            door_pairs=dict(_DOOR_PAIRS), driven=_driven_names())
     except Exception as exc:  # noqa: BLE001 — a reason lost, not the brief
         log.info("brief could not read this morning: %s", exc)
         return {}
@@ -2189,11 +2226,22 @@ async def _send_brief(now: float) -> str:
         log.info("brief could not read the health verdict: %s", exc)
 
     night = await _brief_overnight(now)
+    live = await asyncio.to_thread(findings_store.list_all, "live")
     state = brief.state_from(
-        await asyncio.to_thread(findings_store.list_all, "live"),
-        verdict, {}, BRIEF_STATE["last_sent"] or (now - 86400),
+        live, verdict, {}, BRIEF_STATE["last_sent"] or (now - 86400),
         await asyncio.to_thread(_healing_brief_lines),
         morning=_brief_morning(now, night), now=now, usage=usage)
+    # What the quiet hours held for the morning is said here, in this one
+    # message, rather than pushed beside it (#2045): read, not taken, so a
+    # brief that fails leaves it for the flush. Only rows still open.
+    by_ts = {int(f.get("ts") or 0): f for f in live}
+    try:
+        held = await asyncio.to_thread(
+            notify_router.due_rows, set(by_ts), now)
+    except Exception as exc:  # noqa: BLE001 — the flush still has them
+        log.info("brief could not read the held messages: %s", exc)
+        held = []
+    state["held"] = [by_ts[int(r.get("ts") or 0)] for r in held]
 
     reasons = brief.worth_saying(state)
     BRIEF_STATE["last_reasons"] = reasons
@@ -2228,29 +2276,37 @@ async def _send_brief(now: float) -> str:
     # asked for once more with what it typed, and never sent as written.
     prompt, times = brief.tokenise(brief.frame(reasons, state))
     system = await asyncio.to_thread(_voiced, brief.SYSTEM)
-    body, strays = "", []
+    # And every figure is settled in its own field before the message is
+    # written (#2041): a message giving a figure that was not settled — a
+    # value and then its correction — is asked for once more, never sent.
+    body, strays, loose = "", [], []
     for attempt in range(2):
+        notes = ([brief.retry_note(strays)] if strays else []) + (
+            [brief.figures_note(loose)] if loose else [])
         asked = prompt if not attempt else (
-            prompt + "\n\n" + brief.retry_note(strays))
+            prompt + "\n\n" + "\n\n".join(notes))
         result = await _claude(
             engine.run_analyst, asked, system,
             eff_model(), brief.TIMEOUT_S, brief.MAX_TURNS,
-            "brief", job="brief")
+            "brief", job="brief", schema=brief.SCHEMA)
         if not result.get("ok"):
             BRIEF_STATE["last_error"] = str(result.get("error") or "no reply")
             log.warning("morning brief failed: %s", BRIEF_STATE["last_error"])
             return ""
-        body, strays = brief.fill(
-            brief.tidy(result.get("text") or result.get("raw") or ""),
-            times, style)
-        if not strays:
+        message, figures = brief.reply_of(_answer(result))
+        loose = brief.unsettled(message, figures) if message else [
+            "no message"]
+        body, strays = brief.fill(brief.tidy(message), times, style)
+        if not strays and not loose:
             break
-    if strays:
+    if strays or loose:
         BRIEF_STATE["last_error"] = (
             "the reply wrote a time of day itself instead of the measured "
-            "one, twice, so it was not sent")
+            "one, twice, so it was not sent" if strays else
+            "the reply gave a figure it had not settled (a value and its "
+            "correction), twice, so it was not sent")
         log.warning("morning brief: %s (%s)", BRIEF_STATE["last_error"],
-                    ", ".join(strays[:4]))
+                    ", ".join((strays + loose)[:4]))
         return ""
     if not body:
         BRIEF_STATE["last_error"] = "the reply was too short to send"
@@ -2262,9 +2318,14 @@ async def _send_brief(now: float) -> str:
     schedule_store.set_text(BRIEF_TEXT_KEY, body)
     # Its own title, not the findings composer's "brAIn found a problem"
     # with "[info]" in front of the paragraph.
-    await _send_notification([{"text": body, "severity": "info"}],
-                             message=notify_router.compose_brief(body),
-                             kind="brief")
+    sent = await _send_notification([{"text": body, "severity": "info"}],
+                                    message=notify_router.compose_brief(body),
+                                    kind="brief")
+    if sent and held:
+        # Said in the brief: out of the queue, so the flush does not send
+        # them again on their own.
+        await asyncio.to_thread(
+            notify_router.drop, [int(r.get("ts") or 0) for r in held])
     return body
 
 
@@ -2297,7 +2358,11 @@ async def _brief_loop():
                 # morning's — retrying it all morning is worse.
                 BRIEF_STATE["last_sent"] = now
                 schedule_store.set(BRIEF_SENT_KEY, now)
-                sent = await _send_brief(now)
+                BRIEF_STATE["running"] = True
+                try:
+                    sent = await _send_brief(now)
+                finally:
+                    BRIEF_STATE["running"] = False
                 log.info("morning brief %s", "sent" if sent else "skipped")
         except asyncio.CancelledError:
             raise
@@ -5955,7 +6020,13 @@ async def _notify_flush_loop():
             start, end = _quiet_hours()
             now = time.time()
             wait = float(NOTIFY_FLUSH_POLL_S)
-            if start is None or end is None:
+            if _brief_takes_held(now):
+                # This morning's brief is about to go (or going), and what
+                # was held leaves inside it as one message (#2045). Looked
+                # at again each pass: a brief that failed or found nothing
+                # hands it back to the flush.
+                wait = min(wait, float(BRIEF_POLL_S))
+            elif start is None or end is None:
                 # No quiet hours: anything left in the queue is from
                 # before somebody turned them off, and has waited enough.
                 if notify_router.load_queue():
@@ -12225,6 +12296,10 @@ def _insights_listing() -> list[dict]:
             ins.pop("next", None)
         if not ins.get("verdict"):
             ins.pop("verdict", None)
+        if ins.get("quiet"):
+            # Whether its first sentence may stand under its name on the
+            # quiet line, by where the words came from (#2047).
+            ins["quiet_why"] = card_verdict.quiet_why_is_state(ins)
         if ins.get("id") in superseded:
             ins["superseded_by"] = superseded[ins["id"]]
         # Its headline decides too: a side remark about another
@@ -15707,6 +15782,8 @@ def _note_registry(snapshot: dict) -> None:
         _OPERATED.update(house_book.operated_by(snapshot.get("automations")))
         _SCRIPTED.clear()
         _SCRIPTED.update(house_book.scripted_by(snapshot.get("scripts")))
+        _DRIVEN_DEVICES.clear()
+        _DRIVEN_DEVICES.update(_driven_devices_map(snapshot))
     except Exception as exc:  # noqa: BLE001
         log.debug("driven-by note failed: %s", exc)
     _note_world(snapshot)
@@ -15904,6 +15981,52 @@ _LIVE_READINGS: dict[str, float | None] = {}
 _OPERATED: dict[str, list[dict]] = {}
 # ...and each script's sequence (`house_book.scripted_by`, #1310).
 _SCRIPTED: dict[str, list[dict]] = {}
+# The devices an automation's or script's step targets by device rather
+# than by entity (`{device_id: [name]}`): an indicator light an automation
+# sets through its device's action is driven as surely as one it names.
+_DRIVEN_DEVICES: dict[str, list[str]] = {}
+
+
+def _driven_devices_map(snapshot: dict) -> dict[str, list[str]]:
+    out: dict[str, list[str]] = {}
+    scripts = snapshot.get("scripts")
+    bodies = [(str(c.get("alias") or c.get("id") or "an automation"), c)
+              for c in snapshot.get("automations") or [] if isinstance(c, dict)]
+    bodies += [(str(b.get("alias") or sid), {"actions": b.get("sequence")})
+               for sid, b in (scripts.items() if isinstance(scripts, dict)
+                              else ()) if isinstance(b, dict)]
+    for name, cfg in bodies:
+        for call in shadow.would_do(cfg):
+            for dev in call.get("device_id") or ():
+                names = out.setdefault(str(dev), [])
+                if name[:80] not in names:
+                    names.append(name[:80])
+    return out
+
+
+def _driven_names() -> dict[str, list[str]]:
+    """`{entity_id: [name]}` — every automation and script whose steps act
+    on the entity, by its id or by its device's: what `actions.by_hand`
+    and `actions.with_drivers` read before anything is called a person's
+    doing (#2044). Off the last checks pass; empty before the first."""
+    out: dict[str, list[str]] = {}
+
+    def add(eid: str, name: str) -> None:
+        names = out.setdefault(eid, [])
+        if name and name not in names:
+            names.append(name)
+
+    for eid, rows in list(_DRIVEN_BY.items()):
+        for row in rows or ():
+            add(eid, str(row.get("alias") or ""))
+    for eid, rows in list(_SCRIPTED.items()):
+        for row in rows or ():
+            add(eid, str(row.get("alias") or ""))
+    if _DRIVEN_DEVICES:
+        for eid, dev in list(_DEVICE_OF.items()):
+            for name in _DRIVEN_DEVICES.get(str(dev)) or ():
+                add(eid, name)
+    return {eid: names for eid, names in out.items() if names}
 
 
 async def _recent_history(ids: list[str], hours: float,
@@ -22369,7 +22492,8 @@ def _activity_rows(mined: dict, query) -> dict:
     if cause in actions.CAUSES:
         rows = [r for r in rows if r.get("cause") == cause]
     rows.sort(key=lambda r: float(r.get("ts") or 0), reverse=True)
-    return {"total": len(rows), "actions": rows[:limit],
+    return {"total": len(rows),
+            "actions": actions.with_drivers(rows[:limit], _driven_names()),
             "overrides": list(mined.get("overrides") or [])}
 
 
@@ -22573,7 +22697,8 @@ async def h_activity_entity(request: web.Request) -> web.Response:
         "error": mined.get("error") or "",
         "entity_id": entity_id,
         "start": start, "end": end,
-        "changes": actions.explain(mined["actions"], entity_id),
+        "changes": actions.with_drivers(
+            actions.explain(mined["actions"], entity_id), _driven_names()),
     })
 
 

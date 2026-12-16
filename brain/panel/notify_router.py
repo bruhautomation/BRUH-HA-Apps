@@ -429,6 +429,30 @@ def take_queue(live_ids: set[int] | None = None,
     return [r for r in due if int(r.get("ts") or 0) in live_ids]
 
 
+def due_rows(live_ids: set[int] | None = None, now: float | None = None,
+             path: str | None = None) -> list[dict]:
+    """What `take_queue` would release now, without taking it: the morning
+    brief reads these to fold them into its one message (#2045), and
+    takes them out with `drop` only once that message has gone — a brief
+    that failed leaves them for the flush, never lost."""
+    now = time.time() if now is None else float(now)
+    rows = [r for r in load_queue(path) if held_until(r) <= now]
+    if live_ids is None:
+        return rows
+    return [r for r in rows if int(r.get("ts") or 0) in live_ids]
+
+
+def drop(ts_ids, path: str | None = None) -> None:
+    """Take these rows out of the queue: they were said another way."""
+    gone = {int(t) for t in ts_ids or ()}
+    if not gone:
+        return
+    rows = load_queue(path)
+    kept = [r for r in rows if int(r.get("ts") or 0) not in gone]
+    if len(kept) != len(rows):
+        save_queue(kept, path)
+
+
 # ---------------------------------------------------------------------------
 # The ladder
 # ---------------------------------------------------------------------------
@@ -961,30 +985,59 @@ def next_hold_at(path: str | None = None) -> float:
     return min(due) if due else 0.0
 
 
+def held_title(rows: list[dict]) -> str:
+    """A released hold's title: what is wrong, named (#2045). The first
+    row's own title where the dispatcher wrote one, else its sentence, cut
+    on a word to fit, and how many more ride with it. "One thing from
+    earlier" said nothing a lock screen could act on."""
+    rows = [r for r in rows or () if isinstance(r, dict)]
+    if not rows:
+        return ""
+    first = rows[0]
+    subject = " ".join(str(first.get("title") or first.get("text")
+                           or "").split()).rstrip(" .")
+    more = f" and {len(rows) - 1} more" if len(rows) > 1 else ""
+    if not subject:
+        return ("One thing from earlier" if len(rows) == 1
+                else f"{len(rows)} things from earlier")
+    return textclip.clip(subject, TITLE_MAX - len(more)) + more
+
+
 def compose_released(rows: list[dict]) -> tuple[str, str]:
     """The message for whatever the queue released.
 
-    Rows held only by the quiet hours compose exactly as they always did —
-    `compose(held=True)`, "held overnight". Once the dispatcher has held
-    something it is not necessarily overnight any more, and a row it wrote
-    words for is sent in those words when it leaves on its own.
+    Rows held only by the quiet hours keep `compose(held=True)`'s body.
+    Once the dispatcher has held something it is not necessarily
+    overnight any more, and a row it wrote words for is sent in those
+    words when it leaves on its own. Either way the title names what is
+    wrong (`held_title`), never only that something was held.
     """
     rows = list(rows or [])
-    if not any(r.get("until") for r in rows):
-        return compose(rows, held=True)
     if len(rows) == 1 and rows[0].get("title") and rows[0].get("body"):
         return str(rows[0]["title"]), str(rows[0]["body"])
+    if len(rows) == 1:
+        # The title is its sentence, so the body says the rest of it (what
+        # it found and what to do, where the caller handed them in) rather
+        # than the same sentence again.
+        row = rows[0]
+        rest = " ".join(str(row.get(k) or "").strip()
+                        for k in ("detail", "fix") if row.get(k)).strip()
+        said = str(row.get("text") or "").strip()
+        title = held_title(rows)
+        body = rest or (said if title != said.rstrip(" .") else "")
+        return title, textclip.shorten(
+            body or "Held until now, so it did not wake anybody.",
+            MESSAGE_MAX)
+    if not any(r.get("until") for r in rows):
+        _title, body = compose(rows, held=True)
+        return held_title(rows), body
     n = len(rows)
-    # Said as what it is: the thing kept back, now arriving. "kept one
-    # thing for now" read as a push about holding back a push (#639).
-    title = ("One thing from earlier" if n == 1
-             else f"{n} things from earlier")
     lines = [str(r.get("body") or "").strip()
              or f"[{r.get('severity', 'warning')}] {r.get('text', '')}"
              for r in rows[:LINES_MAX]]
     if n > LINES_MAX:
         lines.append(f"…and {n - LINES_MAX} more on the Findings tab.")
-    return title, textclip.shorten("\n".join(lines), MESSAGE_MAX)
+    return held_title(rows), textclip.shorten("\n".join(lines), MESSAGE_MAX)
 
 
 # ---------------------------------------------------------------------------
@@ -1024,5 +1077,5 @@ __all__ = [
     "HOLD_MAX_S", "SAID_ONCE_S", "said_before", "TITLE_MAX", "WORDS_MAX",
     "compose_brief",
     "compose_released", "compose_note", "held_until", "hold_timed",
-    "next_hold_at",
+    "next_hold_at", "due_rows", "drop", "held_title",
 ]

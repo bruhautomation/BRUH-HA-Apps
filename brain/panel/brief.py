@@ -77,8 +77,9 @@ LEFT_ON_HOURS = 6
 LEFT_ON_MAX_HOURS = 36
 # A light an automation, a script, a scene or brAIn turned on was turned
 # on on purpose: whatever put it there knows it is on. Only a light a
-# person (or a wall switch) left on is news.
-INTENTIONAL_CAUSES = frozenset({"automation", "script", "scene", "brain"})
+# person (or a wall switch) left on is news — and that is
+# `actions.by_hand`'s answer, which also reads the light's own context
+# and the automations that act on it (#2044), never a missing cause.
 MAX_NAMED = 4
 # Share of an hour a closure is normally open, under which "open now" is
 # odd. The same bar the bedtime check (`checks/evening.RARE_OPEN`) uses,
@@ -127,9 +128,54 @@ SYSTEM = prompt_kit.assemble(
   prompt does not give is not said at all.
 - Never tell them to sign in, log in or re-authenticate unless a reason
   says a sign-in has failed. Missing usage figures are not a sign-in
-  problem; the prompt says when they need nothing at all.""",
-    output="Answer with the paragraph and nothing else.",
+  problem; the prompt says when they need nothing at all.
+- Settle every figure before you write the message: look it up first and
+  put its final value in `figures`. The message gives each figure once,
+  exactly as settled. It is read as sent, so it never gives a value and
+  then corrects it ("— actually", "correction:"): if a lookup changes a
+  figure, change it in `figures` and write the message with the new one
+  only.""",
+    output=prompt_kit.ANSWER_SCHEMA,
 )
+
+# The reply's shape (#2041). A model writing a paragraph in one pass that
+# finds, half way through, that a figure it already wrote was wrong can
+# only correct it in the next breath, and that is what reached a phone:
+# "-12°C — actually, -15°C". So the figures are settled in their own field
+# BEFORE the message is written, where changing one costs nothing, and the
+# message is checked against them (`unsettled`): a figure in it that was
+# not settled, or a thing settled twice, is a draft that is asked for once
+# more and never sent as written.
+SCHEMA = {
+    "type": "object",
+    "properties": {
+        "figures": {
+            "type": "array",
+            "description": (
+                "Every reading, amount or count the message gives, settled "
+                "before the message is written, after any lookup: one entry "
+                "per thing, with the value(s) as the message will give them "
+                "(thing \"garage freezer\", value \"-12°C, usually "
+                "-18°C\"). Empty when the message gives no figure."),
+            "items": {
+                "type": "object",
+                "properties": {
+                    "thing": {"type": "string"},
+                    "value": {"type": "string"},
+                },
+                "required": ["thing", "value"],
+            },
+        },
+        "message": {
+            "type": "string",
+            "description": (
+                "The paragraph the household reads, as it will be sent: each "
+                "figure once, exactly as settled in figures, and no value "
+                "followed by a correction of it."),
+        },
+    },
+    "required": ["figures", "message"],
+}
 
 # The usage tracker's codes whose remedy is the account sign-in (the
 # panel's Sign in again button). Every other code either needs nothing
@@ -247,6 +293,18 @@ def worth_saying(state: dict) -> list[str]:
         for f in fresh[1:MAX_NEW]:
             reasons.append("Also new: " + _finding_line(f))
 
+    # What the quiet hours (or the dispatcher) held for the morning, folded
+    # into this one message rather than sent beside it (#2045). A row the
+    # lines above already name is not said twice.
+    named = {int(f.get("ts") or 0) for f in fresh[:MAX_NEW]}
+    held = [f for f in state.get("held") or []
+            if int(f.get("ts") or 0) not in named]
+    for f in held[:MAX_HELD]:
+        reasons.append("Held overnight for this morning: " + _finding_line(f))
+    if len(held) > MAX_HELD:
+        reasons.append(f"And {len(held) - MAX_HELD} more held overnight, "
+                       "on the Today tab.")
+
     for f in (state.get("still_open") or [])[:MAX_STILL_OPEN]:
         days = int(max(0.0, float(state.get("now") or time.time())
                        - float(f.get("ts") or 0)) // 86400)
@@ -278,8 +336,8 @@ def worth_saying(state: dict) -> list[str]:
                  for row in left[:MAX_NAMED]]
         more = len(left) - MAX_NAMED
         reasons.append(
-            "Left on overnight, switched on by hand rather than by an "
-            "automation: " + ", ".join(parts)
+            "Left on overnight, switched on outside any automation, script "
+            "or scene: " + ", ".join(parts)
             + (f", and {more} more" if more > 0 else ""))
 
     return reasons
@@ -328,7 +386,8 @@ def morning_facts(states: list[dict], night_actions: list[dict], now: float,
                   *, closures_store: dict | None = None,
                   bucket: int | None = None, clock=None,
                   labels: dict | None = None,
-                  door_pairs: dict | None = None) -> dict:
+                  door_pairs: dict | None = None,
+                  driven: dict | None = None) -> dict:
     """What is true of the house at wake-up that somebody would act on.
 
     Two things, both read off the states the brief fetches once: a
@@ -342,12 +401,17 @@ def morning_facts(states: list[dict], night_actions: list[dict], now: float,
     own "HH:MM" and defaults to UTC for a caller with no timezone.
     `labels` is `{entity_id: [label]}` off the last checks pass; a light
     labelled "always on" is meant to be on and is not left on.
+    `driven` is `{entity_id: [automation name]}`, the automations whose
+    actions act on each entity: a light one of them drives is not left on
+    by a person unless something says a person did it (`actions.by_hand`).
     `door_pairs` is `closures.door_pairs`: a lock's door sensor its door's
     contact sensor outvotes while the lock is locked is shut (#1130); one
     that disagrees with the contact while the lock is unlocked is not
     called open (`closures.disputed`): the lock is said as unlocked.
     """
     import datetime  # noqa: PLC0415
+
+    import actions  # noqa: PLC0415 — panel-local, pure over what it is handed
 
     def hhmm(ts: float) -> str:
         if clock is not None:
@@ -360,6 +424,7 @@ def morning_facts(states: list[dict], night_actions: list[dict], now: float,
         eid = str(a.get("entity_id") or "")
         if eid.startswith("light.") and str(a.get("state")) == "on":
             last_on[eid] = str(a.get("cause") or "unattributed")
+    driven = driven or {}
 
     left_on: list[dict] = []
     open_unusual: list[str] = []
@@ -390,7 +455,8 @@ def morning_facts(states: list[dict], night_actions: list[dict], now: float,
             hours = (now - since) / 3600.0
             if not LEFT_ON_HOURS <= hours <= LEFT_ON_MAX_HOURS:
                 continue
-            if last_on.get(eid) in INTENTIONAL_CAUSES:
+            if not actions.by_hand(last_on.get(eid, ""), st.get("context"),
+                                   driven.get(eid) or ()):
                 continue
             if always_on_label((labels or {}).get(eid)):
                 continue
@@ -485,7 +551,8 @@ def frame(reasons: list[str], state: dict) -> str:
         lines += ["", str(state["memory"]).strip()]
     lines += ["",
               "Use your read-only tools to make any of the above specific "
-              + "before you write. Then write the paragraph and nothing else."]
+              + "before you write. Then settle the figures, and write the "
+              + "paragraph."]
     return "\n".join(lines)
 
 
@@ -574,6 +641,90 @@ def retry_note(strays: list[str]) -> str:
             "(like [T1]) and no other time, and nothing else.")
 
 
+def reply_of(data) -> tuple[str, list[dict]]:
+    """``(message, figures)`` out of the run's object (`SCHEMA`), or
+    ``("", [])`` when it holds no message."""
+    if not isinstance(data, dict):
+        return "", []
+    message = data.get("message")
+    if not isinstance(message, str):
+        return "", []
+    figures = [f for f in data.get("figures") or []
+               if isinstance(f, dict)]
+    return message, figures
+
+
+# A number as a message writes one: "-12", "−12", "8", "3.5", "1,200".
+# The shape, never words.
+_NUMBER_RE = re.compile(r"(?<![\w.,])[-−]?\d+(?:[.,]\d+)*")
+# A word with a capital that a number follows as part of a name ("Bedroom
+# 2", "Zone 3"): the figure check does not hold a name's number to the
+# settled figures.
+_NAME_BEFORE_RE = re.compile(r"\b[A-Z][\w'’-]*\s$")
+
+
+def _numbers(text: str) -> list[tuple[str, float, int]]:
+    """``[(as written, value, start)]`` for every number in ``text``."""
+    out = []
+    for m in _NUMBER_RE.finditer(str(text or "")):
+        said = m.group(0)
+        sign = -1.0 if said[:1] in "-−" else 1.0
+        plain = said.replace("−", "-").lstrip("-")
+        # "1,200" is a thousand separator; "3,5" a decimal comma.
+        plain = (plain.replace(",", "") if re.fullmatch(r"\d{1,3}(,\d{3})+", plain)
+                 else plain.replace(",", "."))
+        try:
+            out.append((said, sign * float(plain), m.start()))
+        except ValueError:
+            continue
+    return out
+
+
+def unsettled(message: str, figures: list[dict]) -> list[str]:
+    """What in ``message`` was not settled before it was written.
+
+    A number the message gives that no settled figure holds (a value
+    written and then corrected leaves the first one here: only the final
+    value is in `figures`), and a thing settled twice. Times of day are
+    `fill`'s and their tokens are left out; a number straight after a
+    capitalised word is read as part of a name. Compared by signed value,
+    so "-12" and "−12", and "18.0" and "18", are one figure each, and
+    "18" is not "-18".
+    """
+    strays: list[str] = []
+    settled: set[float] = set()
+    things: dict[str, str] = {}
+    for f in figures or ():
+        thing = " ".join(str(f.get("thing") or "").lower().split())
+        value = " ".join(str(f.get("value") or "").split())
+        if thing:
+            if thing in things and things[thing] != value:
+                strays.append(f"{f.get('thing')}: {things[thing]} / {value}")
+            things.setdefault(thing, value)
+        settled.update(v for _s, v, _i in _numbers(f"{thing} {value}"))
+    text = _TOKEN_RE.sub(" ", str(message or ""))
+    text = _CLOCK_RE.sub(" ", text)
+    for said, value, start in _numbers(text):
+        if value in settled:
+            continue
+        if _NAME_BEFORE_RE.search(text[:start]) and "-" not in said \
+                and "−" not in said:
+            continue
+        strays.append(said)
+    return strays
+
+
+def figures_note(strays: list[str]) -> str:
+    """What the second ask is told when the message gave a figure it had
+    not settled, or settled one thing twice."""
+    said = ", ".join(f"\"{s}\"" for s in strays[:4])
+    return ("Your last message gave figures that were not settled in "
+            "`figures` (" + said + "): a value written and then corrected, "
+            "or one thing given two values. Settle each figure once, after "
+            "any lookup, then write the message giving each one once, as "
+            "settled, with no correction in it.")
+
+
 def tidy(text: str) -> str:
     """One paragraph, capped, or empty when there is nothing usable.
 
@@ -603,6 +754,30 @@ def due(now: float, minute_now: int, wake_minute: float | None,
         return False
     target = wake_minute if wake_minute is not None else fallback_hour * 60
     return 0 <= (minute_now - target) <= grace_min
+
+
+# How long before the brief's window opens a held message waits for it
+# rather than going out on its own (#2045): quiet hours ending at 07:00 and
+# a house that wakes at 07:20 were two pushes twenty minutes apart, the
+# first often titled only "One thing from earlier".
+FOLD_LEAD_MIN = 60
+MAX_HELD = 4
+
+
+def folds_held(now: float, minute_now: int, wake_minute: float | None,
+               fallback_hour: int, last_sent: float,
+               lead_min: int = FOLD_LEAD_MIN, grace_min: int = 45) -> bool:
+    """Whether a held message due now waits for this morning's brief.
+
+    From `lead_min` before the window `due` opens until it closes, while
+    the brief has not gone: the brief takes it (`worth_saying`'s held
+    lines) and it leaves as part of that one message. Outside it, or once
+    the brief has gone (or failed), the flush sends it as it always did.
+    """
+    if now - last_sent < 12 * 3600:
+        return False
+    target = wake_minute if wake_minute is not None else fallback_hour * 60
+    return -lead_min <= (minute_now - target) <= grace_min
 
 
 def state_from(findings: list[dict], health: dict, overnight: dict,
@@ -650,5 +825,5 @@ def state_from(findings: list[dict], health: dict, overnight: dict,
 __all__ = [
     "MAX_TURNS", "MAX_WORDS", "MIN_CHARS", "SYSTEM", "TIMEOUT_S",
     "clock_style", "due", "fill", "format_clock", "frame", "morning_facts",
-    "retry_note", "state_from", "tidy", "tokenise", "worth_saying",
+    "SCHEMA", "figures_note", "folds_held", "reply_of", "retry_note", "state_from", "unsettled", "tidy", "tokenise", "worth_saying",
 ]
