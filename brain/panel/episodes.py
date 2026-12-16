@@ -80,6 +80,8 @@ smart plug was never anybody.
 """
 from __future__ import annotations
 
+import re
+
 import prompt_kit
 
 # Domains whose changes are READINGS. A house publishes tens of thousands
@@ -285,6 +287,104 @@ def said_words(entity_id: str, device_class: str, name: str,
     if stem.casefold().endswith(" " + label) and stem[:-len(label)].strip():
         out["called"] = stem[:-len(label)].strip()
     return out
+
+
+# What KIND of thing a row is about, where the domain and class say it
+# outright: a door, a lock, a blind (#2079). The Timeline called a row by its
+# name with the class's label taken off ("Patio Door" → "Patio"), so the
+# door sensor, the window sensor and the shade on the patio were three rows
+# called "Patio" in one section, one saying opened and one closed. Keyed on
+# the domain and the device class, never on the name; a class that does not
+# say what the thing is (`opening`, an unclassed cover) adds nothing.
+KIND_BY_CLASS = {
+    "binary_sensor": {"door": "door", "garage_door": "garage door",
+                      "window": "window", "lock": "lock"},
+    "cover": {"door": "door", "garage": "garage door", "window": "window",
+              "gate": "gate", "awning": "awning", "shutter": "shutter",
+              "blind": "blind", "curtain": "curtain", "damper": "damper",
+              "shade": "shade"},
+}
+KIND_BY_DOMAIN = {"lock": "lock", "valve": "valve"}
+# The second word, only where two rows of one section would otherwise read
+# the same: the sensor on a door against the motor that opens it.
+ROLE_BY_DOMAIN = {"binary_sensor": "sensor"}
+
+
+def device_kind(entity_id: str, device_class: str = "") -> str:
+    """"door", "lock", "blind"… for the entity, or "" when its domain and
+    class do not say."""
+    domain = domain_of(entity_id)
+    if domain in KIND_BY_DOMAIN:
+        return KIND_BY_DOMAIN[domain]
+    klass = str(device_class or "").strip().lower()
+    return KIND_BY_CLASS.get(domain, {}).get(klass, "")
+
+
+def _says(name: str, word: str) -> bool:
+    """Whether a name already says the word (or its plural)."""
+    return bool(re.search(r"(?<![A-Za-z])" + re.escape(word) + r"s?(?![A-Za-z])",
+                          name, re.IGNORECASE))
+
+
+def with_kind(name: str, kind: str) -> str:
+    """The name, with the kind of thing added when the name does not say it
+    already ("Patio" + door → "Patio door"; "Front Door" stays)."""
+    name = str(name or "").strip()
+    if not kind or not name or _says(name, kind.split()[-1]):
+        return name
+    words = kind.split()
+    for i in range(len(words) - 1, 0, -1):
+        # "Garage" + garage door → "Garage door", not "Garage garage door".
+        if name.casefold().endswith(" ".join(words[:i]).casefold()):
+            return f"{name} {' '.join(words[i:])}"
+    return f"{name} {kind}"
+
+
+def _name_rows(episodes: list[dict], classes: dict[str, str]) -> None:
+    """Each row's `called`: the name a person reads, saying what kind of
+    thing it is, and never the same as a different entity's in the same
+    section (#2079). Tried in order until a section's names are apart: the
+    name with its kind; the entity's whole name with its kind; that with
+    the domain's role ("sensor"); then a number, so two entities never read
+    as one."""
+    for ep in episodes:
+        eid = ep.get("entity_id")
+        if not eid or ep.get("kind") in ("restart", "mass"):
+            continue
+        kind = device_kind(eid, classes.get(eid, ""))
+        ep["called"] = with_kind(ep.get("called") or ep.get("name") or eid, kind)
+    by_section: dict[tuple[str, str], set[str]] = {}
+    for ep in episodes:
+        if ep.get("called"):
+            by_section.setdefault((ep["subject"], ep["called"].casefold()),
+                                  set()).add(ep["entity_id"])
+    for (subject, _), ents in by_section.items():
+        if len(ents) < 2:
+            continue
+        rows = [ep for ep in episodes if ep.get("entity_id") in ents
+                and ep.get("subject") == subject and ep.get("called")]
+        tries = [
+            lambda ep: with_kind(ep.get("name") or ep["entity_id"],
+                                 device_kind(ep["entity_id"],
+                                             classes.get(ep["entity_id"], ""))),
+            lambda ep: with_kind(
+                with_kind(ep.get("name") or ep["entity_id"],
+                          device_kind(ep["entity_id"],
+                                      classes.get(ep["entity_id"], ""))),
+                ROLE_BY_DOMAIN.get(domain_of(ep["entity_id"]), "")),
+        ]
+        for attempt in tries:
+            names = {e: attempt(next(r for r in rows if r["entity_id"] == e))
+                     for e in ents}
+            if len({n.casefold() for n in names.values()}) == len(ents):
+                for ep in rows:
+                    ep["called"] = names[ep["entity_id"]]
+                break
+        else:
+            for i, e in enumerate(sorted(ents), 1):
+                for ep in rows:
+                    if ep["entity_id"] == e:
+                        ep["called"] = f"{ep['called']} ({i})"
 
 
 def domain_of(entity_id: str) -> str:
@@ -503,7 +603,7 @@ def group(actions: list[dict], classes: dict[str, str] | None = None,
             ep.pop("_routine", None)
     out = _fold_repeats(out)
     out = _fold_live(out, now)
-    _mark_restarts(out, restarts)
+    out = _mark_restarts(out, restarts, now)
     out.extend(restarts)
     # In each section, a safety problem reads first, then what happened
     # once, then what a device kept doing (`_fold_repeats`): a lock opening
@@ -525,6 +625,7 @@ def group(actions: list[dict], classes: dict[str, str] | None = None,
                                  ep.get("name", ""), ep.get("first", ""),
                                  ep.get("last", ""),
                                  (own_names or {}).get(ep["entity_id"], "")))
+    _name_rows(out, classes)
     return {"episodes": out, "dropped": dropped, "kinds": kinds}
 
 
@@ -943,26 +1044,79 @@ def _offline_first(ents: set[str], out: set[str]) -> list[str]:
     return (sorted(out) + sorted(ents - out))[:MASS_KEEP]
 
 
-def _mark_restarts(episodes: list[dict], restarts: list[dict]) -> int:
+def _mark_restarts(episodes: list[dict], restarts: list[dict],
+                   now: float | None = None) -> list[dict]:
     """Mark the rows nothing caused that began around a restart.
 
     Only `unattributed` rows: an automation that ran at startup has its own
     cause and the restart is not it. The mark is the restart's own time,
     so the panel can say which one when a window holds two.
+
+    The mark is about what happened around the restart and nothing later
+    (#2081): a blind whose state was restored at midday and that closed at
+    eight in the evening was one "open → closed" row from noon to eight,
+    "Around the Home Assistant restart" — the evening's closing blamed on a
+    restart hours before it. Such a row is split where its first change
+    after the restart's window is (`_split_after`): the restored state keeps
+    the mark, and what came later is a row of its own with its own cause.
+    Returns the rows, split ones in place of the row they came from.
     """
-    marked = 0
+    out: list[dict] = []
     for ep in episodes:
         if ep.get("kind") == "restart" or ep.get("cause") not in (
                 "", "unattributed"):
+            out.append(ep)
             continue
         for r in restarts:
             lo = r["started"] - RESTART_BEFORE_S
             hi = r["ended"] + RESTART_AFTER_S
             if lo <= ep["started"] <= hi:
-                ep["near_restart"] = r["ended"]
-                marked += 1
+                # A fold (a repeat, a burst) is already one thing; only an
+                # entity's own run is split.
+                head, tail = ((ep, None) if ep.get("kind")
+                              else _split_after(ep, hi, now))
+                head["near_restart"] = r["ended"]
+                out.append(head)
+                if tail is not None:
+                    out.append(tail)
                 break
-    return marked
+        else:
+            out.append(ep)
+    return out
+
+
+def _split_after(ep: dict, cut: float, now: float | None
+                 ) -> tuple[dict, dict | None]:
+    """The row up to `cut`, and the row of its changes after it (or None
+    when it has none). Both read off the row's own states, which are newest
+    first and capped: a row whose oldest kept state is already past the cut
+    lost its head to the cap and is left whole."""
+    states = list(reversed(ep.get("states") or []))
+    before = [x for x in states if float(x.get("ts") or 0) <= cut]
+    after = [x for x in states if float(x.get("ts") or 0) > cut]
+    if not before or not after:
+        return ep, None
+    split_at = float(after[0]["ts"])
+    head = {**ep, "last": str(before[-1]["state"]), "ended": split_at,
+            "count": len(before), "states": list(reversed(before)),
+            "open": False, "duration_s": max(0.0, split_at - ep["started"]),
+            "causes": {}, "cause": "unattributed", "by_name": ""}
+    for x in before:
+        head["causes"][x["cause"]] = head["causes"].get(x["cause"], 0) + 1
+    tail = {**ep, "first": str(after[0]["state"]), "started": split_at,
+            "count": len(after), "states": list(reversed(after)),
+            "causes": {}, "cause": "unattributed", "by_name": ""}
+    for x in after:
+        tail["causes"][x["cause"]] = tail["causes"].get(x["cause"], 0) + 1
+    tail["open"] = _active(tail["last"])
+    upto = float(now) if (tail["open"] and now) else tail["ended"]
+    tail["duration_s"] = max(0.0, upto - split_at)
+    named = {c: n for c, n in tail["causes"].items() if c != "unattributed"}
+    if named:
+        tail["cause"] = max(named.items(), key=lambda kv: kv[1])[0]
+        tail["by_name"] = next((x["by_name"] for x in after
+                                if x["cause"] == tail["cause"] and x["by_name"]), "")
+    return head, tail
 
 
 # A row folds into its device's other rows only when there are this many,
@@ -1389,7 +1543,7 @@ def summary_prompt(payload: dict, tz_name: str = "") -> str:
 
 __all__ = [
     "ACTIVE_STATES", "COVER_CLASSES", "DOOR_CLASSES", "EVENT_WORDS",
-    "INTEGRATION_NAMES", "said_words",
+    "INTEGRATION_NAMES", "said_words", "device_kind", "with_kind",
     "DROPOUT_JOIN_S", "DROPOUT_STATES", "MASS_JOIN_S", "MASS_MIN", "MAX_ROWS", "MAX_STATES", "MOTION_CLASSES",
     "READINGS", "RESTART_AFTER_S", "RESTART_BEFORE_S", "RESTART_PAIR_S",
     "SAFETY_CLASSES", "integration_name", "restart_episodes",

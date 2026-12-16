@@ -1455,7 +1455,8 @@ body.modal-open {
   border-radius: var(--control-radius);
   transition: width 400ms ease-out;
 }
-#usageFill.over { background: var(--warning); }
+#usageFill.over,
+#usageWeekFill.over { background: var(--warning); }
 #usageMark {
   position: absolute;
   top: -2px;

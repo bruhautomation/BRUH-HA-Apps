@@ -11419,15 +11419,32 @@ def _today_cards(now: float | None = None) -> dict:
     return out
 
 
+def _routine_update(update: dict) -> bool:
+    """An update brAIn has nothing to say about: its check could not tell
+    (`upgrades` stores every answer it could not verify as `unknown`).
+    Each of these is the same decision with nothing to weigh, so Today
+    draws them as ONE entry listing the names and counts it once (#2078);
+    a Wait or a checked Safe keeps its own card."""
+    return ((update.get("advice") or {}).get("verdict") or "unknown") == "unknown"
+
+
+def _updates_counted(updates: list[dict]) -> int:
+    """How many decisions the assessed updates are: one per update with
+    something to say, and one for all the routine ones together."""
+    routine = sum(1 for u in updates if _routine_update(u))
+    return len(updates) - routine + (1 if routine else 0)
+
+
 def _queue_count(now: float | None = None) -> int:
-    """THE count (`cases.queue_count`) plus Today's own two cards: the
-    pending tidy table and every assessed update. One number for the
-    badge, `/api/status`, the status mirror and `binary_sensor.brain_needs
-    _you`, because each of those cards is a decision in the same queue."""
+    """THE count (`cases.queue_count`) plus Today's own cards: the pending
+    tidy table, every update with something to say, and the routine updates
+    as one (`_updates_counted`). One number for the badge, `/api/status`,
+    the status mirror and `binary_sensor.brain_needs_you`, because each of
+    those cards is a decision in the same queue."""
     base = cases.queue_count(now)
     try:
         extra = _today_cards(now)
-        base += (1 if extra["tidy"] else 0) + len(extra["updates"])
+        base += (1 if extra["tidy"] else 0) + _updates_counted(extra["updates"])
     except Exception:  # noqa: BLE001 — the cases are the count's floor
         pass
     return base
@@ -25379,7 +25396,7 @@ def _today_payload() -> dict:
     # A checked "safe tonight" leads with Apply, which installs it on the
     # press (`h_upgrades_install`); anything else leads with Add to To Do,
     # because a Wait or a Can't tell is the person's to decide.
-    updates = [{**u, "who": _who_for(
+    updates = [{**u, "routine": _routine_update(u), "who": _who_for(
         "apply" if _installable(u) else "todo", name=name)}
                for u in cards["updates"]]
     out: dict = {"tidy": None, "updates": updates}

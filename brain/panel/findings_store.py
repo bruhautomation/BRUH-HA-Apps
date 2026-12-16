@@ -1778,14 +1778,32 @@ def _dangles(step: str) -> bool:
 
 def _parts(words: str, fallbacks: list[str], fix: str, name: str,
            line: str = "", label: str = "",
-           known: tuple[str, ...] = ()) -> tuple[str, str]:
+           known: tuple[str, ...] = (), lead_fix: bool = True) -> tuple[str, str]:
     """`(headline, line)` from an item's or a finding's own words: the
     headline is them (`_headline`), the line the producer's when it wrote
     one, else the fix's first step the headline does not say (`_line`).
     With no device, words that dangle ("Re-pair it.") give way to the first
     of ``fallbacks`` that does not; with none, the item's source ``label``
     goes in front ("Zigbee devices gone quiet: Re-pair it."), the subject
-    the item already holds. No subject is ever made up."""
+    the item already holds. No subject is ever made up.
+
+    **The headline is the job when the item has one** (#2080): a fix is the
+    step the report says to take, so its first step leads ("Hall sensor:
+    Re-pair it.") and the report's own words are the line under it ("Hall
+    sensor has not reported since 3 Sep."). A To Do of report titles read
+    as a list of what was wrong, not of things to do. Not where a producer
+    wrote the To Do words itself (``line``, its parts-made pair), and not a
+    step with no device that only says "it", which would have no subject;
+    those keep the rule above."""
+    act = next(iter(_steps(fix)), "")
+    if act and lead_fix and not line and (name or not _dangles(act)):
+        head = _headline(act, name, known)
+        for text in (words, *fallbacks):
+            said = _adds(next(iter(_steps(text)), ""), head, name)
+            if said:
+                said = said if said[-1] in ".!?…" else said + "."
+                return head, clean_todo_line(_clip_line(said[0].upper() + said[1:]))
+        return head, ""
     if not name and _dangles(next(iter(_steps(words)), "")):
         whole = next((f for f in (next(iter(_steps(t)), "") for t in fallbacks)
                       if f and not _PRONOUN_RE.search(f)), "")
@@ -1828,7 +1846,8 @@ def todo_parts(row: dict) -> tuple[str, str]:
         return _parts(own, [claim, detail], fix, name,
                       _no_ids(str(row.get("todo_line") or ""), names),
                       label=str(row.get("source_title") or ""),
-                      known=_also_names(row.get("entity_id"), names))
+                      known=_also_names(row.get("entity_id"), names),
+                      lead_fix=False)
     return _parts(claim, [detail], fix, name,
                   label=str(row.get("source_title") or ""),
                   known=_also_names(row.get("entity_id"), names))
