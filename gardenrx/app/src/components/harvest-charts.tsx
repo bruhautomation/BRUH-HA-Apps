@@ -66,7 +66,7 @@ function shadeVariant(hex: string, n: number): string {
   const dir = n % 2 === 1 ? 1 : -1;
   const step = Math.ceil(n / 2);
   const h2 = (((h + dir * 15 * step) % 360) + 360) % 360;
-  const l2 = Math.min(76, Math.max(24, l + dir * 11 * step));
+  const l2 = Math.min(76, Math.max(45, l + dir * 11 * step));
   return `hsl(${h2.toFixed(0)} ${s.toFixed(0)}% ${l2.toFixed(0)}%)`;
 }
 

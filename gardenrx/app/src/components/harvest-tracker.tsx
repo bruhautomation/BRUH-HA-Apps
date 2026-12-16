@@ -378,12 +378,25 @@ export function HarvestTracker({
               : 'sm:grid-cols-2';
         return (
           <div className="rounded-2xl bg-card ring-1 ring-black/[0.05] shadow-sm overflow-hidden">
-            <div className="flex items-center justify-between px-4 py-3 border-b border-border/40">
-              <SectionHeader title="Season total" />
-              <span className="text-xs text-muted-foreground tabular-nums">
-                {byCrop.length} {byCrop.length === 1 ? 'crop' : 'crops'} · {rows.length}{' '}
-                {rows.length === 1 ? 'pick' : 'picks'}
-              </span>
+            {/* Log Harvest sits in the season total's header, the first card
+                on the screen: below the charts and the by-crop list a phone
+                had to scroll past the season to reach it. */}
+            <div className="flex items-center justify-between gap-3 px-4 py-3 border-b border-border/40">
+              <div className="min-w-0">
+                <SectionHeader title="Season total" />
+                <p className="text-xs text-muted-foreground tabular-nums">
+                  {byCrop.length} {byCrop.length === 1 ? 'crop' : 'crops'} · {rows.length}{' '}
+                  {rows.length === 1 ? 'pick' : 'picks'}
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={openLogDialog}
+                className="flex min-h-11 shrink-0 items-center gap-2 rounded-full bg-emerald-600 px-5 text-sm font-semibold text-white shadow-sm transition-all hover:bg-emerald-700 active:scale-95"
+              >
+                <Plus className="w-4 h-4" />
+                Log Harvest
+              </button>
             </div>
             <div className={`grid grid-cols-2 ${colsClass} gap-px bg-border/30`}>
               {stats.map((s) => (
@@ -419,18 +432,8 @@ export function HarvestTracker({
 
       {/* ── Recent picks (editable table) ── */}
       <section>
-        {/* The log's own header holds Log Harvest: a floating button covered the
-            rows it sat over, whatever the padding below them. */}
-        <div className="flex items-center justify-between gap-3 mb-3">
+        <div className="mb-3">
           <SectionHeader title="Picks log" meta={rows.length} />
-          <button
-            type="button"
-            onClick={openLogDialog}
-            className="flex min-h-10 items-center gap-2 rounded-full bg-emerald-600 px-5 text-sm font-semibold text-white shadow-sm transition-all hover:bg-emerald-700 active:scale-95"
-          >
-            <Plus className="w-4 h-4" />
-            Log Harvest
-          </button>
         </div>
 
         {rows.length === 0 ? (

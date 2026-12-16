@@ -71,6 +71,8 @@ export default async function WeatherPage() {
   const forecastDates = new Set(hourly.map((h) => h.time.slice(0, 10)));
 
   const rainDaily = dailyRainfall(precipHistory, 30);
+  // Rain the forecast still expects today: its hours after the current one.
+  const todayAhead = rainAhead(hourly, [], new Date(), { days: 0 }).inches;
   const avgHigh7 = daily.length
     ? daily.slice(0, 7).reduce((s, d) => s + d.tempHigh, 0) / Math.min(7, daily.length)
     : null;
@@ -219,7 +221,19 @@ export default async function WeatherPage() {
                 </div>
                 <div className="fc-hi">{Math.round(d.tempHigh)}°</div>
                 <div className="fc-lo">{Math.round(d.tempLow)}°</div>
-                {d.precipSum > 0.01 && <div className="fc-rain">{d.precipSum.toFixed(2)}″</div>}
+                {/* Today's tile is the rain still to come (the Rainfall card has
+                    what has fallen); every other day is its whole forecast. */}
+                {i === 0
+                  ? todayAhead > 0.01 && (
+                      <div className="fc-rain" title="Rain still expected today">
+                        {todayAhead.toFixed(2)}″ more
+                      </div>
+                    )
+                  : d.precipSum > 0.01 && (
+                      <div className="fc-rain" title="Rain forecast for the day">
+                        {d.precipSum.toFixed(2)}″
+                      </div>
+                    )}
                 {chip && <div className={`fc-spray ${chip.cls}`}>{chip.txt}</div>}
               </div>
             );
