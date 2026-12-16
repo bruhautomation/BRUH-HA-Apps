@@ -41,7 +41,7 @@ import * as upc from './upcoming.js';
 import * as sal from './salience.js';
 import { morph } from './morph-dom.js';
 import { caseFace, caseColor, placeCase } from './cases.js';
-import { icon as mIcon, speakHtml, esc, mix, hue, HUES, clock, ago, friendly, shortName, lightColor, SPARK, MARK, domainOf, UNAVAILABLE, fmt, climateDoing, importWithRetry, cardPage, guardDefine, loadCard, cardUrl, cardFailure, isDashChange, ASK_CONTEXT, own, checkDoorClaims, situationCurrent, unlockedLocks, fitWords } from './util.js';
+import { icon as mIcon, speakHtml, esc, mix, hue, HUES, clock, ago, friendly, shortName, lightColor, SPARK, MARK, domainOf, UNAVAILABLE, fmt, climateDoing, importWithRetry, cardPage, guardDefine, loadCard, cardUrl, cardFailure, cardFaults, isDashChange, ASK_CONTEXT, own, checkDoorClaims, situationCurrent, unlockedLocks, fitWords } from './util.js';
 import { Scrub, SCRUB_CSS, SCRUB_PAGE_CSS } from './scrub.js';
 import { haptic } from './haptics.js';
 import { attachPull, PULL_CSS } from './pull.js';
@@ -4684,6 +4684,29 @@ ${st.payload ? `<details class="payload"><summary>What ${esc(this.who())} receiv
     if (this.drag || this.s.view) return;
     const bad = this.engine.overlaps();
     if (bad.length) this.report('layout', `Sections overlap at rest (${bad.length} pair${bad.length > 1 ? 's' : ''})`, JSON.stringify({ pairs: bad.slice(0, 5), width: this.$('[data-board]').clientWidth }));
+    clearTimeout(this._cardAuditT);
+    this._cardAuditT = setTimeout(() => this.auditCards(), 2500);
+  }
+
+  // The house's own cards, measured as they are drawn on a phone
+  // (util.cardFaults): what one breaks goes to Morph's service, which
+  // offers brAIn's fix as a suggestion on that card's file (#2085-#2090).
+  // Only at phone width, where the card rules are hardest to meet; once per
+  // card per page; and a clean card is said only when its suggestion is
+  // open, so it can close itself.
+  auditCards() {
+    if (!this.live || this.s.edit || this.s.view || !this.hass || window.innerWidth >= 640) return;
+    const open = new Set(((this.data && this.data.state && this.data.state.suggestions) || []).map((g) => g.card_tag).filter(Boolean));
+    this.llCards.forEach((el, id) => {
+      let cfg = null; let faults = [];
+      try { cfg = el && el.__sig ? JSON.parse(el.__sig) : null; } catch (e) { return; }
+      const type = cfg && typeof cfg.type === 'string' ? cfg.type : '';
+      if (!type.startsWith('custom:') || !el.isConnected || !el.getBoundingClientRect().height) return;
+      const tag = type.slice(7);
+      try { faults = cardFaults(el, cfg, this.hass); } catch (e) { return; }
+      if (!faults.length && !open.has(tag)) return;
+      this.report('cards', `${tag}|${faults.map((f) => f.k + ':' + f.t).join('|')}`.slice(0, 300), JSON.stringify({ tag, card: id, width: window.innerWidth, faults }), 'custom');
+    });
   }
 }
 

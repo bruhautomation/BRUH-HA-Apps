@@ -485,3 +485,34 @@ def locate(dash: dict, card_id: str) -> tuple[str, str] | None:
                     if c.get("id") == card_id:
                         return fl["title"], sec["title"]
     return None
+
+
+# An entity id as Home Assistant writes one: a domain, a dot, an object id.
+ENTITY_ID = re.compile(r"^[a-z0-9_]+\.[a-z0-9_]+$")
+
+
+def follow_rename(old: str, new: str) -> list[str]:
+    """Home Assistant renamed an entity (its registry's ``old_entity_id``):
+    point the dashboard and this house's card code at the new id, so a card
+    goes on showing the thing instead of "Unavailable" under an id that no
+    longer exists (#2085). Only the exact id is replaced, as a whole token
+    (``light.tree`` and never ``light.tree_2``), and a rename may not change
+    the domain. Answers the files changed; the caller commits them."""
+    if not (ENTITY_ID.match(old or "") and ENTITY_ID.match(new or "")) or old == new \
+            or old.split(".", 1)[0] != new.split(".", 1)[0]:
+        return []
+    pat = re.compile(r"(?<![\w.])" + re.escape(old) + r"(?![\w])")
+    files = [paths.DASHBOARD]
+    if paths.CARDS_DIR.is_dir():
+        files += sorted(paths.CARDS_DIR.glob("*.js"))
+    changed = []
+    for f in files:
+        try:
+            text = f.read_text(encoding="utf-8")
+        except OSError:
+            continue
+        out = pat.sub(new, text)
+        if out != text:
+            paths.write_text(f, out)
+            changed.append(f.name)
+    return changed

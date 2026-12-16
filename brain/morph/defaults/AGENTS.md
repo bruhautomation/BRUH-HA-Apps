@@ -315,11 +315,21 @@ Then use it in `dashboard.yaml` as `type: custom:morph-pets`. The contract:
   is on; a card never opens or moves it.
 - **Render with no data at all**: `hass` may arrive late, and an entity may be
   unavailable.
-- **An entity that is `unavailable` or `unknown` has no reading now.** Its
+- **An entity that is `unavailable` or `unknown` has no reading now, and
+  an entity Home Assistant no longer has is missing, not unavailable.** Its
   attributes may still hold its last temperature, target or timer: grey that
   figure, leave out the targets, controls and running timers, and say when it
   was last heard from ("last seen 4:02 PM", from its `last_changed`). A name
   is whole: it wraps, it is never cut off with an ellipsis.
+  An entity id in neither `this._hass.states` nor `this._hass.entities` was
+  renamed or removed: the card says so in words ("The tree light is gone
+  from Home Assistant: tell brAIn which light it is now"), never
+  "Unavailable", a dash and "Not on in the last day" for a thing that may
+  be on under its new id. Morph follows a rename Home Assistant makes while
+  it runs (the dashboard and these files get the new id), and measures the
+  card on a phone and offers the fix for an id that is gone. Choices a
+  card offers (a light's looks, a select's options) are read live from the
+  entity (`effect_list`, `options`), never kept in the card.
 - **History, as Home Assistant sends it.** `history/history_during_period`
   answers compressed rows, `{s, a, lu}` with `lu` in SECONDS (and `lc` only
   when it differs), never `state`/`last_changed`: a chart that reads those
@@ -386,11 +396,15 @@ Then use it in `dashboard.yaml` as `type: custom:morph-pets`. The contract:
   labelled "avg 62%", never "mixed" on one tile and "1%" on another), and a
   count of members that cannot be reached is labelled ("2 unavailable") or
   moved to the opened card.
-- **A media card lists each screen or speaker once, and "On" means
-  something is on it.** A TV often has several entities: its own media
+- **A media card lists each screen or speaker once, "On" means
+  something is on it, and a hub or a service is not a screen.** A TV often has several entities: its own media
   player, a cast player and a remote on the same device. Group them by the
   entity registry's `device_id` (`this._hass.entities[id].device_id`) into
-  one row named by the device, and say its state from the entity that is
+  one row named by the device; a device that is reached through the TV
+  (`this._hass.devices[id].via_device_id` naming the TV's device) joins the
+  TV's row, and a device whose `entry_type` is `service` (an integration's
+  account or hub, not a thing in a room) is never a row. Read the rows
+  from the registry, never from words in their names, and say its state from the entity that is
   doing something: playing, paused or buffering on any of them, else On
   when the TV's own player is `on`. A cast player that is `idle`, `off` or
   `standby` with no `media_title` has nothing on it: it is not On, and a
@@ -581,6 +595,14 @@ Then use it in `dashboard.yaml` as `type: custom:morph-pets`. The contract:
   them, so it wraps at the separator and never in the middle of a figure.
   Morph clips a built card at its edge as a last resort; that hides a
   reading, it does not fix it.
+- **A figure still counting is compared only with the same point.**
+  While a night, a cycle or a day is still going (the person is asleep now,
+  the machine is running, the day is not over), its running figure
+  ("settled 2h") is never set against a whole one ("usually 9h 10m", "3h
+  less than usual"): compare it with the average at the same point (the
+  usual figure two hours into the night), or show it with no comparison
+  and compare once it has ended. A tracker's own "last night" figure is a
+  whole one and may be compared as before.
 - **A figure that disagrees with its neighbour says why.** Two numbers about
   one thing that cannot both be the whole story (asleep 1h beside in bed 7h,
   a total beside a part that is far smaller) get a one-line note naming the
@@ -626,12 +648,15 @@ Then use it in `dashboard.yaml` as `type: custom:morph-pets`. The contract:
   reservoir) above 100% is shown as 100% and "over full", never a bare
   "107%".
 - **No line a card writes ends in an ellipsis: a tab, a chip, a subtitle, a
-  header's status line, a row's status, a small tile's status summary and an
-  opened card's own sentences fit whole or wrap, and the time or amount in
-  one is never the part cut.** A small tile (an appliance, a thermostat) at
+  header's status line, a row's name and status, a small tile's name and
+  status summary and an opened card's own sentences fit whole or wrap, the
+  time or amount in one is never the part cut, and a time left reads in
+  hours and minutes.** A small tile (an appliance, a thermostat) at
   390px says its summary in two lines or in fewer words ("2 alerts", not
   "2 alerts: filter due and the…").
-  "Done 9:05 PM", "Running · 31 min left", never a sentence cut off ("last
+  "Done 9:05 PM", "Running · 31 min left", "1h 25m left" (never "85 min
+  left" or "5100 s": a `duration` sensor's `s` or `min` is said in hours
+  and minutes from an hour up, as Morph's own tiles do), never a sentence cut off ("last
   load ended 6:15 …", "last notice Nov 2…"). Check it at 390px, closed and
   opened. An appliance's status keeps its figure ("Cleaned 2h ago",
   "Washer · 31 min left"): shorten the words before it, or let it wrap,
@@ -651,15 +676,19 @@ Then use it in `dashboard.yaml` as `type: custom:morph-pets`. The contract:
   saying Off. The helper is the household's record: the sentence says only
   what the helper says, so with the helper Off the card makes no claim that
   something is waiting.
-- **A diagram's labels are 12px or larger as drawn, a state it shows (off,
-  heating) is said at the card's text size, and the labels that act are
-  40px targets.** An SVG scaled down by its `viewBox` shrinks its text: work
+- **A diagram's labels are 12px or larger as drawn and clear of its lines,
+  a state it shows (off, heating) is said at the card's text size, and the
+  labels that act are 40px targets.** An SVG scaled down by its `viewBox` shrinks its text: work
   the font size out at the width it is drawn at 390px (an 8-unit label in a
   600-unit viewBox drawn 340px wide is 4.5px), or draw the labels as HTML
   beside the diagram. A word that says what the system is doing ("off",
   "heating", "fan only") is the card's own text (14px), in HTML beside or
   over the drawing, never a small label inside it. A label that opens or
-  sets something carries a 40px hit area.
+  sets something carries a 40px hit area. At 390px a label never sits on a
+  duct, a coil, a pipe or a leader line: a drawing too narrow for its
+  labels puts them in a row of readings under it (HTML, the card's text
+  size), each named by the part it reads, and keeps the drawing for the
+  shape alone.
 - **A judgement names what it was judged against.** "Low", "high",
   "unusual" or "check the filter" says the usual value beside it ("a 9°
   drop, low: usually about 15°"), taken from a baseline the house has (a
@@ -670,7 +699,11 @@ Then use it in `dashboard.yaml` as `type: custom:morph-pets`. The contract:
   tile's or row's Lock or Unlock button, a footer's buttons, Tune and
   refresh, a person's tile, header icons and every chip included, its word
   never clipped or traded for a bare icon, no two targets overlap, and a
-  chip that cannot be pressed does not look like one.** A
+  chip that cannot be pressed does not look like one, measured by the
+  element's own box.** Morph measures this on a phone: the box of the
+  `button`, `a` or `[role=button]` itself, so a 30px button with a
+  `::before` around it, or a 33×20px "Tune" link, is offered back as a
+  fix for its card file. A
   tile's or row's action
   button (Lock, Unlock, Open, Start) is the press that matters most on the
   card: give the one class they all share `min-height: 40px`, padding and

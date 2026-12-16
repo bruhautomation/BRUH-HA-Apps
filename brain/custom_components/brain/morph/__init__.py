@@ -23,10 +23,12 @@ from collections.abc import Callable
 from datetime import timedelta
 
 from homeassistant.components import frontend
-from homeassistant.core import HomeAssistant, callback
+from homeassistant.core import Event, HomeAssistant, callback
+from homeassistant.helpers import entity_registry as er
 from homeassistant.helpers.event import async_track_time_interval
 
 from . import cardtypes, eyes, lovelace, themes, websocket
+from .bridge import send_request
 from .switches import read_features
 from .const import (
     CARDS_DIR,
@@ -177,7 +179,25 @@ async def async_setup(hass: HomeAssistant) -> Callable[[], None]:
     unsub_poll = async_track_time_interval(hass, _poll, timedelta(seconds=FEATURE_POLL_S))
 
     @callback
+    def _renamed(event: Event) -> None:
+        # An entity given a new id in Home Assistant: the cards showing the
+        # old one follow it (#2085), or they draw "Unavailable" for a thing
+        # that is on. Only while the dashboard is on; Morph's service
+        # rewrites the exact id and commits it with an Undo.
+        d = event.data
+        old, new = d.get("old_entity_id"), d.get("entity_id")
+        if d.get("action") != "update" or not old or not new or old == new:
+            return
+        if not (data.get("features") or {}).get("morph"):
+            return
+        hass.async_create_background_task(
+            send_request("entity_renamed", {"old": old, "new": new}), "morph follow a renamed entity")
+
+    unsub_renamed = hass.bus.async_listen(er.EVENT_ENTITY_REGISTRY_UPDATED, _renamed)
+
+    @callback
     def _teardown() -> None:
+        unsub_renamed()
         unsub_watch()
         unsub_lovelace()
         unsub_themes()
