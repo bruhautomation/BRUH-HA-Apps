@@ -127,9 +127,47 @@ SYSTEM = prompt_kit.assemble(
   prompt does not give is not said at all.
 - Never tell them to sign in, log in or re-authenticate unless a reason
   says a sign-in has failed. Missing usage figures are not a sign-in
-  problem; the prompt says when they need nothing at all.""",
-    output="Answer with the paragraph and nothing else.",
+  problem; the prompt says when they need nothing at all.
+- Settle every reading before you write the message: look it up, then
+  put its final value in `figures`. The message gives each reading once,
+  as settled, and never gives a value and then corrects it.""",
+    output=prompt_kit.ANSWER_SCHEMA,
 )
+
+# The reply's shape (#2041). A paragraph written in one pass that finds,
+# half way through, that a reading it already wrote was wrong can only
+# correct itself in the next breath, and that reached a phone: "-12°C —
+# actually, -15°C". So each reading is settled in `figures` before the
+# message is written, and the message is held to them (`contradicted`).
+SCHEMA = {
+    "type": "object",
+    "properties": {
+        "figures": {
+            "type": "array",
+            "description": (
+                "Every reading the message gives, settled before the "
+                "message is written, after any lookup: one entry per thing, "
+                "named as the message names it, with each value the message "
+                "gives for it (thing \"garage freezer\", value \"-12°C, "
+                "usually -18\"). Empty when the message gives none."),
+            "items": {
+                "type": "object",
+                "properties": {
+                    "thing": {"type": "string"},
+                    "value": {"type": "string"},
+                },
+                "required": ["thing", "value"],
+            },
+        },
+        "message": {
+            "type": "string",
+            "description": (
+                "The paragraph the household reads, as it will be sent: "
+                "each reading as settled in figures, given once."),
+        },
+    },
+    "required": ["figures", "message"],
+}
 
 # The usage tracker's codes whose remedy is the account sign-in (the
 # panel's Sign in again button). Every other code either needs nothing
@@ -493,7 +531,8 @@ def frame(reasons: list[str], state: dict) -> str:
         lines += ["", str(state["memory"]).strip()]
     lines += ["",
               "Use your read-only tools to make any of the above specific "
-              + "before you write. Then write the paragraph and nothing else."]
+              + "before you write. Then settle the figures, and write the "
+              + "message."]
     return "\n".join(lines)
 
 
@@ -580,6 +619,145 @@ def retry_note(strays: list[str]) -> str:
     return ("Your last message wrote a time of day itself (" + said + "). "
             "Write it again with every time as its token from the prompt "
             "(like [T1]) and no other time, and nothing else.")
+
+
+def reply_of(result_text: str, data) -> tuple[str, list[dict] | None]:
+    """``(message, figures)`` out of a run's answer: the schema's object
+    when it carries a message, else the reply's text as prose with
+    ``None`` for figures (nothing to hold it to, sent as before)."""
+    if isinstance(data, dict) and isinstance(data.get("message"), str):
+        figures = [f for f in data.get("figures") or []
+                   if isinstance(f, dict)]
+        return data["message"], figures
+    return str(result_text or ""), None
+
+
+# A reading as a message writes one: a number, then the unit straight
+# after it ("-12°C", "8%", "2 hours", "450 W"). Never a time (`_CLOCK_RE`
+# and its tokens: a digit after ":" or a letter is not a reading).
+_READING_RE = re.compile(
+    r"(?<![\w.,:\[])([-−]?\d+(?:[.,]\d+)?)(?![\d:])"
+    r"(?:\s?(°\s?[CcFf]?|%|[^\W\d_]+))?")
+_SENTENCE_END_RE = re.compile(r"[.!?](?:\s|$)")
+
+
+def _readings(text: str) -> list[tuple[float, str, int, int]]:
+    """``[(value, unit, start, end)]`` for each reading in ``text``."""
+    out = []
+    for m in _READING_RE.finditer(str(text or "")):
+        try:
+            value = float(m.group(1).replace("−", "-").replace(",", "."))
+        except ValueError:
+            continue
+        unit = re.sub(r"\s", "", m.group(2) or "").lower()
+        out.append((value, unit, m.start(), m.end()))
+    return out
+
+
+def _settled(figures: list[dict]) -> list[tuple[str, set[float], set[str]]]:
+    """``[(thing, its values, their units)]``; a thing settled twice keeps
+    its last entry (what the model settled on)."""
+    by_thing: dict[str, tuple[set[float], set[str]]] = {}
+    for f in figures or ():
+        thing = " ".join(str(f.get("thing") or "").lower().split())
+        found = _readings(str(f.get("value") or ""))
+        if thing and found:
+            by_thing[thing] = ({v for v, _u, _s, _e in found},
+                               {u for _v, u, _s, _e in found})
+    return [(t, vals, units) for t, (vals, units) in by_thing.items()]
+
+
+def _sentences(text: str) -> list[tuple[int, int]]:
+    """``[(start, end)]`` of each sentence of ``text``."""
+    spans, start = [], 0
+    for m in _SENTENCE_END_RE.finditer(text):
+        spans.append((start, m.end()))
+        start = m.end()
+    if start < len(text):
+        spans.append((start, len(text)))
+    return spans
+
+
+def contradicted(message: str, figures: list[dict] | None) -> list[dict]:
+    """Each reading in ``message`` that contradicts what ``figures``
+    settled for the same thing: in a sentence naming the thing, a reading
+    in a unit the thing was settled in whose value it was not settled at.
+    ``[{"thing", "said", "start", "end", "unit"}]``. A value given and then
+    corrected leaves the first value here (#2041); a reading of another
+    unit (a count, a rate, "2 hours a day") or in a sentence that does not
+    name a settled thing is never one. Prose (no figures) has none."""
+    text = str(message or "")
+    out: list[dict] = []
+    settled = _settled(figures or [])
+    if not settled:
+        return out
+    low = text.lower()
+    for a, b in _sentences(text):
+        named = [(low.find(thing, a, b), thing, values, units)
+                 for thing, values, units in settled
+                 if low.find(thing, a, b) >= 0]
+        if not named:
+            continue
+        # Several things in one sentence ("the freezer is at -15°C and the
+        # fridge at 4°C"): a reading any of them was settled at is fine.
+        values = set().union(*(n[2] for n in named))
+        units = set().union(*(n[3] for n in named))
+        for value, unit, start, end in _readings(text[a:b]):
+            if unit not in units or value in values:
+                continue
+            before = [n for n in named if n[0] <= a + start] or named
+            thing = max(before, key=lambda n: n[0])[1]
+            out.append({"thing": thing, "said": text[a + start:a + end],
+                        "start": a + start, "end": a + end,
+                        "unit": unit, "values": values})
+    out.sort(key=lambda c: c["start"])
+    return out
+
+
+def contradiction_note(found: list[dict]) -> str:
+    """What the second ask is told when the message gave a reading its
+    figures had not settled (a guard that refuses changes the next
+    attempt)."""
+    said = "; ".join(f"{c['thing']} as \"{c['said']}\"" for c in found[:4])
+    return ("Your last message gave " + said + ", which is not the value "
+            "settled for it in figures. Settle each reading once, after any "
+            "lookup, then write the message giving it once, exactly as "
+            "settled, with no value followed by a correction of it.")
+
+
+def without_corrections(message: str, found: list[dict]) -> tuple[str, list[str]]:
+    """``(message less each self-correction, [what was cut])``.
+
+    The one shape cut: a reading that contradicts its thing's settled
+    value (`contradicted`), followed in the same or the next sentence by
+    that thing's settled value in the same unit with no other reading of
+    that unit between. Everything from the wrong value up to the settled
+    one goes ("is at -12°C — actually, -15°C" → "is at -15°C"), so no
+    "actually" or "Correction:" is left behind; a bracket the cut opened
+    is closed by dropping its ")". Every other sentence, and a contradiction
+    with no correction after it, stays exactly as written."""
+    text = str(message or "")
+    cut: list[str] = []
+    for c in sorted(found or (), key=lambda c: c["start"], reverse=True):
+        if c["end"] > len(text):
+            continue
+        after = [(v, s, e) for v, u, s, e in _readings(text[c["end"]:])
+                 if u == c["unit"]]
+        if not after or after[0][0] not in c["values"]:
+            continue
+        stop = c["end"] + after[0][1]
+        span = text[c["start"]:stop]
+        if len(_SENTENCE_END_RE.findall(span)) > 1:
+            continue
+        rest = text[stop:]
+        opened = span.count("(") - span.count(")")
+        if opened > 0:
+            close = rest.find(")")
+            if close >= 0:
+                rest = rest[:close] + rest[close + 1:]
+        cut.append(span.strip())
+        text = text[:c["start"]] + rest
+    return text, cut[::-1]
 
 
 def tidy(text: str) -> str:
@@ -696,6 +874,7 @@ def state_from(findings: list[dict], health: dict, overnight: dict,
 __all__ = [
     "MAX_TURNS", "MAX_WORDS", "MIN_CHARS", "SYSTEM", "TIMEOUT_S",
     "clock_style", "due", "fill", "format_clock", "frame", "morning_facts",
-    "folds_held", "held_line", "held_lines",
-    "retry_note", "state_from", "tidy", "tokenise", "worth_saying",
+    "SCHEMA", "contradicted", "contradiction_note", "folds_held",
+    "held_line", "held_lines", "reply_of", "retry_note",
+    "without_corrections", "state_from", "tidy", "tokenise", "worth_saying",
 ]
