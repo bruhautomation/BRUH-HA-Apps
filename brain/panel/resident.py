@@ -1132,7 +1132,10 @@ Rules that matter more than anything about style:
 - A reading is in the unit its tool or row gives (`unit`), never the one
   its name or a generic target suggests: a °F probe's -4 is -20 °C. Compare
   a temperature with a target in the same unit (`in_house_unit` when the
-  tool gives it), and quote every figure with its unit.
+  tool gives it), and quote every figure with its unit. A temperature a
+  person reads ("claim", "detail", "fix") is in the house's unit (the
+  tools' `house_unit`); the sensor's own figure goes in "evidence". A reply
+  that gives one in the other unit is not filed.
 - """ + CLAIM_RULE + """
 - """ + prompt_kit.PRIVACY + """ If the only account you can give is
   about a person rather than about the house, make no claim.
@@ -1592,6 +1595,95 @@ def service_result(service: str) -> str:
     return SERVICE_RESULT.get(str(service or "").partition(".")[2], "")
 
 
+# A temperature written as a figure and its unit: "-4 °F", "−20°C", "4 ℉".
+# The degree sign (or the one-glyph unit) is required, so "4 F" and a bare
+# "F" are never read as one.
+_TEMPERATURE_RE = re.compile(
+    r"(?<![\w.])(?P<n>[-−+]?\d+(?:\.\d+)?)\s?(?P<u>°\s?[CF]|℃|℉)(?![A-Za-z])")
+# How a figure is followed by the same figure in the other unit, the way a
+# row hands a reading over ("-4 °F (−20 °C)"): a bracket or a slash.
+_SAME_FIGURE_GAP_RE = re.compile(r"\s*[(/]\s*[~≈]?\s*")
+# The fields of a case a person reads.
+_SHOWN_FIELDS = ("claim", "text", "detail", "fix", "todo_text",
+                 "memory_hint")
+
+
+def _temperatures(text: str) -> list[tuple[re.Match, float, str]]:
+    import numfmt  # noqa: PLC0415 — a leaf
+    return [(m, float(m.group("n").replace("−", "-")),
+             numfmt.temperature_unit(m.group("u").replace(" ", "")))
+            for m in _TEMPERATURE_RE.finditer(text)]
+
+
+def _same_figure(a: tuple, b: tuple) -> bool:
+    """Whether two written temperatures are one figure in two units, as a
+    reading or as a difference."""
+    import numfmt  # noqa: PLC0415
+    (_, n, unit), (_, there, want) = a, b
+    return any(abs(float(numfmt.in_unit(n, unit, want, delta=delta)[0])
+                   - there) <= 0.6 for delta in (False, True))
+
+
+def foreign_temperature(case: dict, house: str) -> str:
+    """Why a case is refused for stating a temperature in a unit other than
+    the house's (#2046), or "".
+
+    Every reading a look is handed carries the house's figure (a row's
+    ``u``, a tool's ``in_house_unit``), so a figure a person would read in
+    the other unit is one the look compared in a unit the house does not
+    use: a °F freezer probe's -4 set beside a -15 °C target made a cold
+    freezer a warm one. Decided from the unit written on each figure and
+    Home Assistant's own unit system, never from what the words say. A
+    figure followed by the same figure in the house's unit ("-4 °F (−20
+    °C)"), or following one, is said in the house's unit and passes. With
+    no house unit known nothing is refused, as nothing is converted."""
+    import numfmt  # noqa: PLC0415
+    house = numfmt.temperature_unit(house)
+    if not house or not isinstance(case, dict):
+        return ""
+    texts = [str(case.get(k) or "") for k in _SHOWN_FIELDS]
+    texts += [str(a.get(k) or "") for a in case.get("actions") or []
+              if isinstance(a, dict) for k in ("label", "detail")]
+    for text in texts:
+        figures = _temperatures(text)
+        for i, fig in enumerate(figures):
+            if not fig[2] or fig[2] == house:
+                continue
+            paired = False
+            for j in (i - 1, i + 1):
+                if not 0 <= j < len(figures) or figures[j][2] != house:
+                    continue
+                left, right = sorted((fig[0], figures[j][0]),
+                                     key=lambda m: m.start())
+                if (_SAME_FIGURE_GAP_RE.fullmatch(
+                        text[left.end():right.start()])
+                        and _same_figure(fig, figures[j])):
+                    paired = True
+            if not paired:
+                return (f"It gave {fig[0].group(0).strip()} in a house that "
+                        f"reads temperatures in {house}, so the comparison "
+                        "it drew was not made in the house's unit.")
+    return ""
+
+
+def evidence_reading(value: str, unit: str) -> str:
+    """An evidence row's figure with its entity's unit, and a temperature
+    in the house's too (#2046, `numfmt.reading`): a bare figure, or one
+    written in the entity's own unit and nothing else ("-4", "-4 °F").
+    Anything else (a range, a rate, a sentence) is left as written."""
+    import numfmt  # noqa: PLC0415
+    text = str(value or "").strip()
+    bare = re.fullmatch(r"[-−+]?\d+(?:\.\d+)?", text)
+    if not bare:
+        figures = _temperatures(text)
+        if not (len(figures) == 1 and figures[0][0].group(0) == text
+                and figures[0][2] == numfmt.temperature_unit(unit)):
+            return str(value or "")
+    number = text.replace("−", "-")
+    m = re.match(r"[-+]?\d+(?:\.\d+)?", number)
+    return numfmt.reading(m.group(0), unit) if unit and m else str(value or "")
+
+
 def safe_first(safe, detail) -> str:
     """``detail`` opening with the run's ``safe_now`` sentence (#1661): a
     finding whose look found nothing at risk says so first, and the same
@@ -1688,7 +1780,8 @@ def device_aliases(drivers: dict, house) -> dict[str, str]:
     return out
 
 
-def not_due(case: dict, drivers: dict, value_of, aliases=None) -> str:
+def not_due(case: dict, drivers: dict, value_of, aliases=None,
+            unit_of=None) -> str:
     """Why a "not running" claim is about a machine that is not due, or "".
 
     The claim says a device is not running (idle, at standby, did not
@@ -1697,8 +1790,10 @@ def not_due(case: dict, drivers: dict, value_of, aliases=None) -> str:
     numeric trigger or condition whose sensor reads on the wrong side of
     its bound now. Then idle is the rule working, and nothing is filed.
     A reading nobody could read never holds, and neither does a rule a
-    time, a state or an event can start.
+    time, a state or an event can start. ``unit_of(entity)`` is the unit
+    its bound and its reading are in, said beside both (#2046).
     """
+    import numfmt  # noqa: PLC0415 — a leaf
     import shadow  # noqa: PLC0415 — panel-local, a leaf
 
     if not isinstance(case, dict) or not drivers:
@@ -1736,10 +1831,13 @@ def not_due(case: dict, drivers: dict, value_of, aliases=None) -> str:
             bits = []
             for b in bounds[:2]:
                 now = value_of(b["entity"])
-                side = (f"above {b['above']}" if b.get("above") not in (None, "")
-                        else f"below {b['below']}")
+                unit = str((unit_of or (lambda _e: ""))(b["entity"]) or "")
+                side = (f"above {numfmt.reading(b['above'], unit)}"
+                        if b.get("above") not in (None, "")
+                        else f"below {numfmt.reading(b['below'], unit)}")
                 bits.append(f"{b['entity']} {side}, and it reads "
-                            + (f"{now:g}" if isinstance(now, (int, float))
+                            + (numfmt.reading(float(now), unit)
+                               if isinstance(now, (int, float))
                                else "otherwise"))
             said.append(f"{actuator} is started by “{rule['alias']}” when "
                         + "; ".join(bits))

@@ -7844,10 +7844,19 @@ async def _generate(insight_id: str) -> None:
             # "It is idle" about a machine an automation starts on a
             # threshold its sensor is not past: the rule working (#558).
             waits = resident.not_due(f, _DRIVEN_BY, _live_reading,
-                                     _DRIVEN_ALIASES)
+                                     _DRIVEN_ALIASES, _unit_of)
             if waits:
                 log.info("%s: dropping a finding about a machine that is "
                          "not due to run: %s", insight_id, waits)
+                continue
+            # A temperature in a unit the house does not use (#2046), as
+            # the Resident's cases are held to it; never a leak, smoke,
+            # lock, alarm, critical or protected row.
+            foreign = ("" if findings_store.not_news_floor(f) else
+                       resident.foreign_temperature(f, numfmt.house_unit()))
+            if foreign:
+                log.info("%s: dropping a finding in a unit the house does "
+                         "not use: %s", insight_id, foreign)
                 continue
             kept_findings.append(f)
         model_findings = kept_findings
@@ -16075,8 +16084,16 @@ def _case_as_read(case: dict, signal: dict | None = None,
     a safety, check or correction row, never a safety device, never a
     safety-flagged or hot signal) and the entity reads something else now,
     and then said once at the end of the step a person reads (#2048); its
-    step (`asks_for`) kept only for an entity the house has (#2042)."""
+    step (`asks_for`) kept only for an entity the house has (#2042); each
+    evidence figure with its sensor's unit, and a temperature in the
+    house's too (#2046, `resident.evidence_reading`)."""
     case = dict(case)
+    if case.get("evidence"):
+        case["evidence"] = [
+            {**ev, "value": resident.evidence_reading(
+                ev.get("value"), _unit_of(str(ev.get("entity") or "")))}
+            if isinstance(ev, dict) else ev
+            for ev in case["evidence"]]
     end = case.get("clears_when")
     if isinstance(end, dict):
         signal = signal or {}
@@ -16402,13 +16419,27 @@ def _live_reading(entity: str) -> float | None:
     return _LIVE_READINGS.get(entity)
 
 
+def _unit_of(entity: str) -> str:
+    """The unit an entity reports in (`_NAMES`), or ""."""
+    return str((_NAMES.get(entity) or {}).get("unit") or "")
+
+
 # The keys of a trigger that say WHEN it fires, beside the entity it reads.
 _TRIGGER_TERMS = ("above", "below", "to", "from", "for", "at")
 
 
 def _trigger_words(house: House, trig: dict) -> str:
     kind = shadow.kind_of(trig) or "trigger"
-    names = sorted(house.label(e) for e in house.entity_refs(trig))
+    refs = sorted(house.entity_refs(trig))
+    names = sorted(house.label(e) for e in refs)
+    # The unit a threshold is in (#2046): its one sensor's, when the state
+    # rather than an attribute is read. "below 0" on a °F probe is not
+    # freezing, and a bare number is read in whatever unit the reader
+    # assumes.
+    units = {str(((house.states.get(e) or {}).get("attributes") or {})
+                 .get("unit_of_measurement") or "") for e in refs}
+    unit = (units.pop() if len(units) == 1 and not trig.get("attribute")
+            and not trig.get("value_template") else "")
     terms = []
     for key in _TRIGGER_TERMS:
         value = trig.get(key)
@@ -16416,6 +16447,8 @@ def _trigger_words(house: House, trig: dict) -> str:
             continue
         if isinstance(value, (dict, list)):
             value = json.dumps(value, separators=(",", ":"))[:40]
+        elif key in ("above", "below") and unit:
+            value = numfmt.reading(value, unit)
         terms.append(f"{key} {value}")
     said = " ".join(bit for bit in (", ".join(names), " ".join(terms)) if bit)
     return f"{kind} {said}".strip()
@@ -17973,6 +18006,25 @@ async def _resident_investigate(signal: dict, now: float, thinking: str,
         await _outcome(signal, "refused", run_id, now, why, refines,
                        said=ungrounded)
         return False
+    # A temperature a person would read in a unit the house does not use
+    # is a comparison made in that unit (#2046): a °F probe's -4 set beside
+    # a -15 °C target. Refused, with the figure on the trail; a signal the
+    # never-ignore floors hold is never dropped over its wording.
+    foreign = ("" if resident.never_ignore(signal)[0] else
+               resident.foreign_temperature(case, numfmt.house_unit()))
+    if foreign:
+        RESIDENT_STATE["refused"] = RESIDENT_STATE.get("refused", 0) + 1
+        log.info("an investigation of %s wrote a temperature in a unit the "
+                 "house does not use; refused: %s",
+                 signal.get("subject"), foreign)
+        await asyncio.to_thread(decision_trail.note_many, [{
+            "kind": "explained",
+            "subject": str(signal.get("subject") or ""),
+            "check": "resident", "reason": foreign,
+            "text": str(case.get("claim") or "")}], now)
+        await _outcome(signal, "refused", run_id, now, why, refines,
+                       said=foreign)
+        return False
     # A conclusion drawn from a sensor the owner called broken is a
     # conclusion about nothing (`corrections.known_faulty`), and a device the
     # owner has settled — finished with, broken, Stop watching — is not
@@ -18009,7 +18061,8 @@ async def _resident_investigate(signal: dict, now: float, thinking: str,
     # (#558); "where is it?" or "how is it disarmed?" put to the owner while
     # the registry or an automation already says is brAIn's own homework
     # (#561). Nothing is filed, and the trail says what answered it.
-    waits = (resident.not_due(case, _DRIVEN_BY, _live_reading, _DRIVEN_ALIASES)
+    waits = (resident.not_due(case, _DRIVEN_BY, _live_reading, _DRIVEN_ALIASES,
+                              _unit_of)
              or _registry_answers(case, str(signal.get("subject") or "")))
     # A reading said to be wrong is read against what that entity usually
     # reads (`resident.against_usual`): inside its own band a new problem is

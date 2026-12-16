@@ -1544,13 +1544,18 @@ def get_entity_state(entity_id):
     if "error" not in result:
         # Free text that came from outside the household — a media title, a
         # calendar invite, a notification body — rides wrapped as data.
-        return {
+        out = {
             "entity_id": result.get("entity_id"),
             "state": tag_state(result.get("state")),
             "attributes": tag_attributes(result.get("attributes", {})),
             "last_changed": result.get("last_changed"),
             "last_updated": result.get("last_updated"),
         }
+        # The unit beside the reading, and a temperature in the house's
+        # unit too (#2046): it sat only among the attributes, and a °F
+        # probe's -4 was read as -4 °C.
+        unit = (result.get("attributes") or {}).get("unit_of_measurement")
+        return _with_unit(out, unit, {"state": result.get("state")})
     return result
 
 
@@ -1577,6 +1582,11 @@ def _state_row(e):
     unit = attrs.get("unit_of_measurement")
     if unit:
         row["unit"] = unit
+        # A temperature in another unit than the house's carries the
+        # house's figure too (#2046), as `_with_unit` gives it.
+        there = _in_house_unit(e.get("state"), unit)
+        if there is not None:
+            row["in_house_unit"] = f"{there:g} {_house_temperature_unit()}"
     klass = attrs.get("device_class")
     if klass:
         row["device_class"] = klass
@@ -6783,6 +6793,24 @@ def _entity_unit(entity_id):
     return str((attrs or {}).get("unit_of_measurement") or "").strip()
 
 
+def _in_house_unit(value, unit):
+    """A temperature reading in the house's unit, rounded to a tenth, or
+    None: not a temperature, the house's own unit or not known, or not a
+    number (`numfmt.in_house_unit`)."""
+    have = _temperature_unit(unit)
+    want = _house_temperature_unit() if have else ""
+    if not want or have == want:
+        return None
+    try:
+        x = float(value)
+    except (TypeError, ValueError):
+        return None
+    if math.isnan(x) or math.isinf(x):
+        return None
+    x = x * 1.8 + 32.0 if want == "°F" else (x - 32.0) / 1.8
+    return round(x, 1)
+
+
 def _with_unit(out, unit, figures):
     """``out`` saying what its numbers are measured in (#1901).
 
@@ -6800,14 +6828,9 @@ def _with_unit(out, unit, figures):
         return out
     converted = {}
     for key, value in (figures or {}).items():
-        try:
-            x = float(value)
-        except (TypeError, ValueError):
-            continue
-        if math.isnan(x) or math.isinf(x):
-            continue
-        x = x * 1.8 + 32.0 if want == "°F" else (x - 32.0) / 1.8
-        converted[key] = round(x, 1)
+        there = _in_house_unit(value, unit)
+        if there is not None:
+            converted[key] = there
     out["house_unit"] = want
     if converted:
         out["in_house_unit"] = converted
