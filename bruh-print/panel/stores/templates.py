@@ -104,6 +104,44 @@ class Template:
         return label, [Field(key=NUMBER_FIELD, label="Number", default=value,
                              hint=f"Prints {value} unless you give another.")]
 
+    def number_in(self, label: dict) -> str:
+        """The number this template put into a label it filled, or "".
+
+        Read back through the template's own form: every box where the form
+        has a `{{number}}` hole is matched, box for box, against the same box
+        of the filled label, and the number is what stands in the hole. A
+        label of a different shape, or boxes that disagree, answer nothing.
+        It is how a print made before History kept the number still says
+        where a run ended (#2067).
+        """
+        form, _ = self.form()
+        mine = form.get("elements") or []
+        theirs = label.get("elements") or []
+        if not mine or len(mine) != len(theirs):
+            return ""
+        found: set[str] = set()
+        for ours, filled in zip(mine, theirs):
+            for key in SUBSTITUTED:
+                text = str((ours.get("props") or {}).get(key, "") or "")
+                parts = PLACEHOLDER.split(text)
+                if NUMBER_FIELD not in parts[1::2]:
+                    continue
+                pattern, seen = "", False
+                for i, part in enumerate(parts):
+                    if i % 2 == 0:
+                        pattern += re.escape(part)
+                    elif part != NUMBER_FIELD:
+                        pattern += ".*?"
+                    else:
+                        pattern += "(?P=n)" if seen else r"(?P<n>\d+)"
+                        seen = True
+                got = re.fullmatch(pattern, str(
+                    (filled.get("props") or {}).get(key, "") or ""), re.S)
+                if got is None:
+                    return ""
+                found.add(got.group("n"))
+        return found.pop() if len(found) == 1 else ""
+
     def unknown(self, values: dict) -> list[str]:
         """Fields a caller sent that this template has nowhere to put."""
         known = {f.key for f in self.form()[1]} | set(builtin_now())
