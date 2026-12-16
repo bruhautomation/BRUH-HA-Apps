@@ -138,6 +138,22 @@
     }
   }
 
+  // Names in the order a person counts them: "Light 2" before "Light 10",
+  // "LR1" to "LR4", case and accents aside. Every list of lights sorts
+  // with this, so the Light Map and an effect's ticks agree.
+  const naturalOrder = new Intl.Collator(undefined,
+    { numeric: true, sensitivity: "base" }).compare;
+  function byNaturalName(x, y) {
+    return naturalOrder(String(x || ""), String(y || ""));
+  }
+  // Lights grouped by zone (no zone last), then by name.
+  function byZoneThenName(x, y) {
+    const zx = String(x.zone || "").trim();
+    const zy = String(y.zone || "").trim();
+    return (zx === "") - (zy === "") || byNaturalName(zx, zy) ||
+      byNaturalName(x.label, y.label);
+  }
+
   function ago(epochSeconds) {
     if (!epochSeconds) return "";
     const s = Math.max(0, Date.now() / 1000 - epochSeconds);
@@ -182,7 +198,11 @@
   // A calibration outlives the speaker it measured: a profile the server
   // found missing from Home Assistant (`present: false`) is never offered
   // or preselected. Shows and Party then say the best calibrated speaker
-  // is gone and ask for another one or a new calibration.
+  // is gone. When the server found the speaker that most likely replaced
+  // it (`replacement`: the same registry entry, device or name) the line
+  // names it and the button under the picker moves the calibration onto
+  // it, on that tap only; otherwise the line asks for another speaker
+  // when there is one and for a new calibration when there is not.
   function fillPlayerSelect(select, profiles, previous, withOffset, bestDefault) {
     const all = profiles || [];
     const here = all.filter((p) => p.present !== false);
@@ -195,7 +215,7 @@
     const blank = document.createElement("option");
     blank.value = "";
     blank.textContent = !have
-      ? (all.length ? "No calibrated speaker in Home Assistant"
+      ? (all.length ? "No calibrated speaker"
         : "No speaker calibrated yet")
       : best ? speakerName(best)
         : bestDefault && !gone ? "Best calibrated speaker" : "Choose a speaker";
@@ -210,9 +230,12 @@
       select.appendChild(option);
     }
     select.disabled = !have;
+    const match = gone && gone.replacement ? gone.replacement : null;
     if (bestDefault) {
       select.dataset.best = best ? best.entity_id : "";
       select.dataset.gone = gone ? speakerName(gone) : "";
+      select.dataset.match = match ? speakerName(match) : "";
+      select.dataset.matchWhy = match ? match.why || "" : "";
       speakerWhy(select);
       if (!select.dataset.why) {
         select.dataset.why = "1";
@@ -229,18 +252,47 @@
       note.className = "btn small player-note";
       note.dataset.for = select.id;
       note.addEventListener("click", () => {
-        const tab = document.querySelector('.tab[data-tab="calibrate"]');
-        if (tab) tab.click();
+        if (note.dataset.to) moveCalibration(select, note);
+        else {
+          const tab = document.querySelector('.tab[data-tab="calibrate"]');
+          if (tab) tab.click();
+        }
       });
-      host.after(note);
+      // Under the line that says why, where the select's own line is.
+      const why = host === select ? select.parentNode.querySelector(
+        ':scope > .player-why[data-for="' + select.id + '"]') : null;
+      (why || host).after(note);
     } else if (!calibrate && note) {
       note.remove();
     }
     if (note && calibrate) {
-      note.textContent = have ? "Calibrate a speaker →"
-        : "Calibrate a speaker first →";
+      note.dataset.from = match ? gone.entity_id : "";
+      note.dataset.to = match ? match.entity_id : "";
+      note.disabled = false;
+      note.textContent = match
+        ? "Use its calibration on " + speakerName(match)
+        : have ? "Calibrate a speaker →" : "Calibrate a speaker first →";
     }
     return have;
+  }
+
+  // The one tap that gives a gone speaker's calibration to the speaker the
+  // server thinks replaced it; then Shows and Party read the speakers again.
+  async function moveCalibration(select, note) {
+    note.disabled = true;
+    try {
+      await post("api/calibrate/move",
+                 { from: note.dataset.from, to: note.dataset.to });
+      await Promise.all([loadShows(), loadPartyPlayers()]);
+    } catch (error) {
+      note.disabled = false;
+      const why = select.parentNode.querySelector(
+        ':scope > .player-why[data-for="' + select.id + '"]');
+      if (why) {
+        why.textContent = "Could not move the calibration: " + error.message;
+        why.hidden = false;
+      }
+    }
   }
 
   // Whether a Shows or Party picker names a speaker to play on: one chosen,
@@ -261,6 +313,17 @@
     speakerWhy(select);
   }
 
+  // Why the server thinks a speaker replaced the gone one, as the reason
+  // after "looks like the same speaker:".
+  const MATCH_WHY = {
+    same: "Home Assistant has it as the same speaker under a new name",
+    device: "it is on the same device",
+    name: "it has the same name",
+    renumbered: "Home Assistant added it under the old one's id with a " +
+      "number on the end",
+    platform: "it is the only other speaker from the same integration",
+  };
+
   // The small line under a Shows or Party speaker picker: why the empty
   // choice is that speaker. Nothing is said for a speaker somebody chose.
   function speakerWhy(select) {
@@ -274,10 +337,18 @@
       why.dataset.for = select.id;
       select.after(why);
     }
+    const gone = select.dataset.gone
+      ? "The best calibrated speaker, " + select.dataset.gone + ", is no " +
+        "longer in Home Assistant. " : "";
     why.textContent = select.value ? ""
-      : select.dataset.gone
-        ? "The best calibrated speaker, " + select.dataset.gone + ", is no " +
-          "longer in Home Assistant. Choose another speaker, or calibrate one."
+      : gone && select.dataset.match
+        ? gone + select.dataset.match + " looks like the same speaker: " +
+          (MATCH_WHY[select.dataset.matchWhy] || "it is the likeliest one") + "."
+        : gone && !select.disabled
+          ? gone + "Choose another speaker, or calibrate one."
+        : gone
+          ? gone + "No speaker there looks like it, so the one that " +
+            "replaced it has to be calibrated."
         : !select.disabled && select.dataset.best
           ? "Best calibrated: the speaker measured most recently." : "";
     why.hidden = !why.textContent;
@@ -1022,7 +1093,7 @@
       groups.get(key).push(fixture);
     }
     const order = Array.from(groups.keys()).sort((x, y) =>
-      (x === "") - (y === "") || x.localeCompare(y));
+      (x === "") - (y === "") || byNaturalName(x, y));
     list.innerHTML = "";
     if (!shown.length && fixtures.length) {
       const none = document.createElement("p");
@@ -1032,7 +1103,7 @@
     }
     for (const key of order) {
       const members = groups.get(key).slice().sort((x, y) =>
-        isPlaced(x) - isPlaced(y));
+        isPlaced(x) - isPlaced(y) || byNaturalName(x.label, y.label));
       const head = document.createElement("h4");
       head.className = "map-zone-head";
       head.textContent = (key || "No zone") + " · " + members.length;
@@ -2095,9 +2166,10 @@
     // analyzer, and a person looking at a show that ignores the melody
     // deserves to see the reason on the track rather than guess at it.
     return (s.duration ? clock(s.duration) + " · " : "") +
-      (s.bpm ? s.bpm + " BPM" : "?") +
-      " · " + (s.sections || 0) + " sections · " + (s.drops || 0) + " drops" +
-      (s.chords ? " · " + s.chords + " chord changes" : "") +
+      (s.bpm ? Math.round(s.bpm) + " BPM" : "?") +
+      " · " + plural(s.sections || 0, "section", "sections") +
+      " · " + plural(s.drops || 0, "drop", "drops") +
+      (s.chords ? " · " + plural(s.chords, "chord change", "chord changes") : "") +
       (s.lyrics ? " · lyrics ✓" : "") +
       (track.stale ? " · ⟳ analysed by an older version — press Analyze"
                    : "");
@@ -3999,7 +4071,9 @@
         "Light Map tab is where an effect gets something to drive.</p>";
       return;
     }
-    for (const fixture of fxState.fixtures) {
+    // Sorted for reading only: the selection keeps the order it was
+    // ticked in, which is what an effect that travels "as listed" follows.
+    for (const fixture of fxState.fixtures.slice().sort(byZoneThenName)) {
       const label = document.createElement("label");
       label.className = "fx-fixture" +
         (fixture.reachable === false ? " unreachable" : "");
@@ -4794,10 +4868,11 @@
       const bits = [];
       if (body.bpm) bits.push(Math.round(body.bpm) + " bpm");
       if (body.key) bits.push(body.key);
-      if (body.sections.length) bits.push(body.sections.length + " sections");
+      if (body.sections.length) {
+        bits.push(plural(body.sections.length, "section", "sections"));
+      }
       bits.push(body.drops.length
-        ? body.drops.length + (body.drops.length === 1 ? " drop" : " drops")
-        : "no drops found");
+        ? plural(body.drops.length, "drop", "drops") : "no drops found");
       $("edWaveNote").textContent = bits.join(" · ");
       edDrawWave();
       edDrawLanes();
@@ -5061,7 +5136,7 @@
     const bits = [];
     if (wave.key) bits.push(wave.key);
     if ((wave.chords || []).length) {
-      bits.push(wave.chords.length + " chord changes");
+      bits.push(plural(wave.chords.length, "chord change", "chord changes"));
     }
     if ((wave.notes || []).length) bits.push(wave.notes.length + " notes");
     if ((wave.hits || []).length) {
