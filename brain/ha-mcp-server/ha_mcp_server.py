@@ -11013,6 +11013,9 @@ TOOLS = [
             "Why an entity is the way it is: its recent changes and what caused "
             "each one — an automation (named), a script, a scene, a person, a "
             "voice command, or brAIn itself. A state says WHAT; this says WHO. "
+            "A change whose cause is unattributed has none recorded (a wall "
+            "switch, a device's own integration, or an automation whose "
+            "context was not kept): never call it a person's doing. "
             "Use it for 'why did the hall light come on', 'why is the heating "
             "running', and before blaming an automation for anything."
         ),

@@ -1781,9 +1781,11 @@ before Claude is asked anything, and every reason names a specific thing:
 - a critical or serious problem still waiting on you after a day;
 - something brAIn fixed overnight;
 - a door or window open right now that is normally shut at this hour;
-- a light left on all night by hand — one an automation, scene or script turned
-  on is on on purpose and is not mentioned, and one that has been on for days is
-  one you keep on;
+- a light left on all night — one Home Assistant recorded an automation, scene,
+  script or brAIn turning on is on on purpose and is not mentioned, and one that
+  has been on for days is one you keep on. It says a person switched it on only
+  when Home Assistant recorded one; otherwise it says nothing about who did, and
+  names any automation or script that can switch it on, so you can tell;
 - brAIn itself not working.
 
 It never reports how busy the night was: counts of changes and changes with no
