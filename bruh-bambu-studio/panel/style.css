@@ -533,10 +533,10 @@ fieldset.trays { border: 1px solid var(--line); border-radius: var(--control-rad
 .phead h2 { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .phead .hint { margin: 2px 0 0; }
 /* What it is printing and how far, under the name, wrapping between words. */
-/* The job's name beside the pill and the menu: two lines at most (the
-   whole name is its tooltip and the job block's). */
-.phead .pjob { margin: 2px 0 0; font-size: var(--fs-body); font-weight: 600; overflow-wrap: break-word;
-  display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; line-clamp: 2; overflow: hidden; }
+/* The job's name beside the pill and the menu, whole: it wraps as many
+   lines as it needs. A clamp cut "… print B08 …" off on a phone, and the
+   end of a name is often what tells one plate from the next. */
+.phead .pjob { margin: 2px 0 0; font-size: var(--fs-body); font-weight: 600; overflow-wrap: anywhere; }
 .phead > .pill { flex: none; }
 .job { display: flex; align-items: center; gap: var(--sp-3); padding: var(--sp-3); border-radius: var(--card-radius); background: var(--sunk); }
 .ring { --p: 0; flex: none; width: 56px; height: 56px; border-radius: 50%; display: grid; place-items: center;

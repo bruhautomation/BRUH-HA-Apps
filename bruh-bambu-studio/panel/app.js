@@ -809,11 +809,30 @@ function ago(ts) {
 
 function watchBadge(p) {
   const w = p.failure_detection;
-  if (!w || !w.enabled || !["warning", "failure", "covered", "dark", "looking"].includes(w.status)) return null;
-  const [word, tone] = WATCH_STATUS[w.status];
+  if (!w || !w.enabled) return null;
+  const blind = cannotSee(w);
+  if (!blind && !["warning", "failure", "covered", "dark", "looking"].includes(w.status)) return null;
+  const [word, tone] = blind ? CANNOT_SEE : WATCH_STATUS[w.status];
   return el("span", { class: `pill ${tone} wbadge`, title: w.sentence },
-    icon(w.status === "warning" || w.status === "failure" ? "shieldAlert" : "shield"), word);
+    icon(blind || w.status === "warning" || w.status === "failure" ? "shieldAlert" : "shield"), word);
 }
+
+// The planned looks that are done, and how many of them could not see
+// (each look's own decision, `blind`).
+function blindCounts(w) {
+  const done = ((w.plan && w.plan.checkpoints) || []).filter((c) => c.state === "done");
+  return { done: done.length, blind: done.filter((c) => c.decision === "blind").length };
+}
+
+const mostlyBlind = (w) => {
+  const counts = blindCounts(w);
+  return counts.done > 0 && counts.blind * 2 > counts.done;
+};
+
+// While most looks could not see, a print the detection says it is watching
+// is not being watched: the green Watching (or Looking) carries the warning.
+const CANNOT_SEE = ["Can't see the plate", "warn"];
+const cannotSee = (w) => ["watching", "looking", "basic"].includes(w.status) && mostlyBlind(w);
 
 async function watchAct(p, action, extra = {}) {
   const key = `${p.id}:watch:${action}`;
@@ -1035,9 +1054,10 @@ function watchBlock(p) {
   // "Ready" beside a finished part still on the plate read as a second,
   // contradicting state: until the plate is clear it is waiting for that.
   const onPlate = w.status === "idle" && (p.state === "finish" || p.state === "failed") && !plateClear(p);
-  const [word, tone] = onPlate ? ["Waiting", ""] : WATCH_STATUS[w.status] || [w.status, ""];
+  const blindRun = w.enabled && cannotSee(w);
+  const [word, tone] = onPlate ? ["Waiting", ""] : blindRun ? CANNOT_SEE : WATCH_STATUS[w.status] || [w.status, ""];
   const head = el("div", { class: "whead" },
-    el("span", { class: "wicon" }, icon(w.status === "warning" || w.status === "failure" ? "shieldAlert" : "shield")),
+    el("span", { class: "wicon" }, icon(blindRun || w.status === "warning" || w.status === "failure" ? "shieldAlert" : "shield")),
     el("div", { class: "grow" }, el("b", {}, "Failure detection"),
       w.enabled ? el("p", { class: "hint" }, w.sentence) : null),
     w.enabled ? el("span", { class: `pill ${tone}` }, el("i", { class: "dot" }), word) : null,
@@ -1074,11 +1094,6 @@ function watchBlock(p) {
     watchHistory(p, p.printing ? null : plan));
 }
 
-// The planned looks that are done, and how many of them could not see.
-function blindCounts(w) {
-  const done = ((w.plan && w.plan.checkpoints) || []).filter((c) => c.state === "done");
-  return { done: done.length, blind: done.filter((c) => c.decision === "blind").length };
-}
 
 // When the camera could not see: said once, up front, in one compact box —
 // what happened, why (brAIn's own words, and the light when it is off), and
@@ -1091,7 +1106,7 @@ function blindCounts(w) {
 // for the next print when the light was why, else Check now.
 function watchBlind(p, w, last, lastDecision, check) {
   const counts = blindCounts(w);
-  const mostly = counts.done > 0 && counts.blind * 2 > counts.done;
+  const mostly = mostlyBlind(w);
   const off = p.chamber_light === false;
   // The light is the usual reason, so it is offered here, through the same
   // printer command as the camera's light button.
@@ -1503,13 +1518,24 @@ function jobDone(j) {
   return j.note || j.phase || "done";
 }
 
-// While every printer that is online is busy, Files says so above the list:
-// Print and Slice & print look the same as ever, and a print started now
-// would be refused once it reached the printer ("… is already printing").
-function busyLine() {
+// While every printer that is online is busy, a print sent now would be
+// refused once it reached the printer ("… is already printing"): the busy
+// printers, and when the first is free if a printing one says (a paused
+// print has no end to tell), or null while one is free. Only what the rows
+// offer follows it; the server's own refusal is unchanged.
+function printBlock() {
   const online = ((state.data && state.data.printers) || []).filter((p) => p.online);
   const busy = online.filter((p) => p.printing || p.state === "pause");
-  if (!online.length || busy.length < online.length) return "";
+  if (!online.length || busy.length < online.length) return null;
+  const known = busy.filter((p) => p.state !== "pause" && p.remaining_min != null).map((p) => p.remaining_min);
+  return { busy, free: known.length ? clock(Math.min(...known)) : null };
+}
+
+// Files says so above the list.
+function busyLine() {
+  const block = printBlock();
+  if (!block) return "";
+  const { busy } = block;
   const says = busy.map((p) => p.state === "pause" ? `${p.name} has a paused print`
     : p.remaining_min ? `${p.name} is printing, free about ${clock(p.remaining_min)}` : `${p.name} is printing`);
   const list = says.length > 1 ? `${says.slice(0, -1).join(", ")} and ${says[says.length - 1]}` : says[0];
@@ -1625,6 +1651,8 @@ const sameKey = (title) => title.toLowerCase().replace(/[^\p{L}\p{N}]+/gu, "");
 
 function renderFiles() {
   const shown = visibleFiles();
+  const block = printBlock();
+  refresh.block = block ? `busy ${block.free || ""}` : "free";
   // Files that read the same once their extensions are gone (a part's STL
   // beside its 3MF and STEP, a download's " (1)") sit together, at the place
   // of the first of them in the order chosen.
@@ -1661,7 +1689,7 @@ function renderFiles() {
     const sibling = i > 0 && !designed && sameKey(fileTitle(all[i - 1])) === sameKey(title);
     const menu = el("details", { class: "pmenu" }, el("summary", { "aria-label": `More for ${f.name}` }, "⋯"),
       el("div", { class: "pmenupop" },
-        !f.sliced && f.path.toLowerCase().endsWith(".3mf") ? el("button", { type: "button", onclick: () => slice(f) }, "Slice") : null,
+        sliceable(f) && !sliceInstead(f, block) ? el("button", { type: "button", onclick: () => slice(f) }, "Slice") : null,
         el("button", { type: "button", onclick: () => studio("open", f.path) }, "Open in Bambu Studio"),
         designed ? el("button", { type: "button", onclick: () => { show("design"); if (window.openPart) window.openPart(f.design); } },
           "Open the design") : el("button", { type: "button", class: "danger", onclick: async () => {
@@ -1675,12 +1703,28 @@ function renderFiles() {
         el("div", { class: "badges" }, badges),
         el("p", { class: `fslice ${sliced.tone}` }, sliced.line),
         el("p", { class: "hint" }, facts), filamentChips(f)),
-      el("div", { class: "factions" },
-        el("button", { class: "primary", onclick: () => openPrint(f) }, sliced.button), menu));
+      el("div", { class: "factions" }, rowAction(f, sliced, block), menu));
   });
   $("#fileList").replaceChildren(...(rows.length ? rows : [el("p", { class: "hint" },
     state.files.length ? "No file matches that." : "No models yet. Upload one, or save a project from Bambu Studio into this folder.")]));
   renderJobs();
+}
+
+// A 3MF that is not sliced yet can be sliced on its own (a bare model needs
+// a printer's profiles, so it is sliced as it prints).
+const sliceable = (f) => !f.design && !f.sliced && f.path.toLowerCase().endsWith(".3mf");
+// Slice takes Print's place while no printer is free, on a file not sliced yet.
+const sliceInstead = (f, block) => Boolean(block) && sliceable(f) && !isSliced(f);
+
+// A row's one button. While no printer is free a print would be refused, so
+// Print is shown disabled with when a printer is free, and a file that can
+// be sliced on its own offers Slice instead (out of the ⋯ menu, said once).
+function rowAction(f, sliced, block) {
+  if (!block) return el("button", { class: "primary", onclick: () => openPrint(f) }, sliced.button);
+  if (sliceInstead(f, block)) return el("button", { class: "primary", onclick: () => slice(f) }, "Slice");
+  return el("button", { class: "primary", disabled: true,
+    title: block.free ? `No printer is free until about ${block.free}` : "No printer is free" },
+  block.free ? `Print · free ${block.free}` : "Print");
 }
 
 async function slice(f) {
@@ -1880,7 +1924,14 @@ async function refresh() {
     state.data = await api("api/state");
     renderStudio();
     renderPrinters();
-    if (state.view === "files") renderJobs();
+    if (state.view === "files") {
+      // The rows' buttons follow whether a printer is free (printBlock):
+      // redrawn when that changes, not on every poll (an open ⋯ would close).
+      const block = printBlock();
+      const key = block ? `busy ${block.free || ""}` : "free";
+      if (key !== refresh.block && state.files.length) renderFiles(); else renderJobs();
+      refresh.block = key;
+    }
     // A slice or an import that has just finished put a file in the library.
     const busy = new Set(state.data.jobs.filter((j) => j.state === "running" && j.kind !== "print").map((j) => j.id));
     const finished = [...(refresh.busy || [])].some((id) => !busy.has(id));
