@@ -6630,9 +6630,37 @@ def holds_now(entry: dict, states: dict | None = None) -> bool:
 NO_SELF_END = frozenset({"correction", "safety"})
 
 
-def _may_end_itself(entry: dict) -> bool:
+# The device classes a named state never ends a row about: a smoke, gas,
+# CO or leak detector going quiet is not the danger over
+# (`episodes.SAFETY_CLASSES`, which holds `signals.HOT_SAFETY_CLASSES`).
+SAFETY_END_CLASSES = frozenset({
+    "smoke", "gas", "carbon_monoxide", "moisture", "safety", "problem",
+    "tamper", "heat", "cold"})
+
+
+def may_end_itself(entry: dict) -> bool:
+    """Whether a row may end on the state its `clears_when` names: never a
+    house check (it re-runs its own rule), a correction, a safety-lane row,
+    a row flagged as safety, or a row whose entity or ending entity is a
+    safety device by its class (`_names_now`)."""
+    if not isinstance(entry, dict):
+        return False
     source = str(entry.get("source") or "")
-    return not (source.startswith("check:") or source in NO_SELF_END)
+    if source.startswith("check:") or source in NO_SELF_END:
+        return False
+    if entry.get("safety") is True:
+        return False
+    names = _names_now()
+    end = entry.get("clears_when") if isinstance(
+        entry.get("clears_when"), dict) else {}
+    for eid in (entry.get("entity_id"), end.get("entity_id")):
+        named = names.get(str(eid or ""))
+        if isinstance(named, dict) and str(
+                named.get("class") or "") in SAFETY_END_CLASSES:
+            return False
+    return True
+
+
 
 
 def reached_its_end(entry: dict, states: dict | None = None) -> bool:
@@ -6648,7 +6676,7 @@ def reached_its_end(entry: dict, states: dict | None = None) -> bool:
     end = entry.get("clears_when")
     if not isinstance(end, dict):
         return False
-    if not _may_end_itself(entry):
+    if not may_end_itself(entry):
         return False
     live = states.get(str(end.get("entity_id") or ""))
     return (isinstance(live, dict) and bool(end.get("state"))
@@ -6671,7 +6699,7 @@ def _note_ends(items: list[dict]) -> None:
     for entry in items:
         end = entry.get("clears_when")
         if (isinstance(end, dict) and entry.get("status") in RETURN_CLEARS
-                and _may_end_itself(entry)):
+                and may_end_itself(entry)):
             _ENDS_ON.add(str(end.get("entity_id") or ""))
 
 

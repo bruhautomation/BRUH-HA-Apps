@@ -16061,7 +16061,7 @@ async def _recent_history(ids: list[str], hours: float,
 def _case_readings(case: dict) -> dict[str, tuple]:
     """``{entity: (state now, unit)}`` for every entity a case names that
     has a unit (`_NAMES`, the live states the bus keeps): what its figures
-    are read against (`resident.mislabeled_unit`, `in_house_figures`)."""
+    are read against (`resident.mislabeled_unit`)."""
     ids = {str(ev.get("entity") or "") for ev in case.get("evidence") or []
            if isinstance(ev, dict)}
     ids.add(str(case.get("entity_id") or ""))
@@ -16085,15 +16085,16 @@ def _end_words(eid: str, state: str) -> str:
     return state_words(state)
 
 
-def _case_as_read(case: dict) -> dict:
+def _case_as_read(case: dict, signal: dict | None = None,
+                  refining: dict | None = None) -> dict:
     """A case as it is filed: each bare figure in its evidence with its
-    sensor's unit, each temperature that is a cited reading said in the
-    house's unit (#2046); its ending (`clears_when`) kept only when the
-    entity reads something else now, and then said once at the end of the
-    detail (#2048); its step (`asks_for`) kept only for an entity the
-    house has (#2042)."""
+    sensor's unit (#2046); its ending (`clears_when`) kept only when the
+    row it lands on can end itself (`findings_store.may_end_itself`: never
+    a safety, check or correction row, never a safety device, never a
+    safety-flagged or hot signal) and the entity reads something else now,
+    and then said once at the end of the step a person reads (#2048); its
+    step (`asks_for`) kept only for an entity the house has (#2042)."""
     case = dict(case)
-    readings = _case_readings(case)
     evidence = []
     for ev in case.get("evidence") or []:
         if isinstance(ev, dict):
@@ -16105,24 +16106,31 @@ def _case_as_read(case: dict) -> dict:
         evidence.append(ev)
     if evidence:
         case["evidence"] = evidence
-    for key in ("claim", "detail", "fix", "todo_text"):
-        if case.get(key):
-            case[key] = resident.in_house_figures(str(case[key]), case,
-                                                  readings)
-    if case.get("claim"):
-        case["text"] = case["claim"]
     end = case.get("clears_when")
     if isinstance(end, dict):
+        signal = signal or {}
+        host = {**case, **({"source": refining.get("source"),
+                            "entity_id": refining.get("entity_id")
+                            or case.get("entity_id")}
+                           if isinstance(refining, dict) else
+                           {"source": findings_store.RESIDENT_SOURCE})}
         live = findings_store.LIVE_STATES.get(end["entity_id"])
-        if not isinstance(live, dict) or live.get("state") == end["state"]:
+        if (signal.get("safety") or signal.get("hot")
+                or _is_safety_signal(signal)
+                or not findings_store.may_end_itself(host)
+                or not isinstance(live, dict)
+                or live.get("state") == end["state"]):
             case.pop("clears_when")
         else:
             name = ((_NAMES.get(end["entity_id"]) or {}).get("name")
                     or end["entity_id"])
             said = (f"brAIn will clear this when {name} reads "
                     f"{_end_words(end['entity_id'], end['state'])}.")
-            detail = str(case.get("detail") or "").strip()
-            case["detail"] = f"{detail} {said}".strip()
+            key = "fix" if str(case.get("fix") or "").strip() else "detail"
+            text = str(case.get(key) or "").strip()
+            if text and not text.endswith((".", "!", "?")):
+                text += "."
+            case[key] = f"{text} {said}".strip()
     asks = case.get("asks_for")
     if isinstance(asks, dict) and asks["entity_id"] not in (
             findings_store.LIVE_STATES or {asks["entity_id"]: None}):
@@ -18149,7 +18157,7 @@ async def _resident_investigate(signal: dict, now: float, thinking: str,
                                    _case_subjects(signal, case))
     # Every reading with its unit and in the house's, and the endings the
     # case named read against the house now (#2046, #2048, #2042).
-    case = _case_as_read(case)
+    case = _case_as_read(case, signal, refining)
 
     if refining is not None:
         # A row from a rule nobody here has ever agreed with is shown only on

@@ -696,17 +696,30 @@ def _same_definition(ran, now) -> bool:
     return ran == now
 
 
+def _steps_in(node):
+    """Every mapping anywhere in a definition: each step, at any depth (a
+    `choose` option's, a `sequence`'s, a `then`'s), and the rest."""
+    if isinstance(node, dict):
+        yield node
+        for value in node.values():
+            yield from _steps_in(value)
+    elif isinstance(node, list):
+        for value in node:
+            yield from _steps_in(value)
+
+
 def _step_changed_since(house: House, item: dict, last: dict) -> str:
     """Why the failed run is no verdict on the automation as it is now, or
     "" (#2040).
 
-    The run's own definition (`snapshot.run_configs`, Core's `trace/get`)
-    against the file's: the failed step itself when both still hold the
-    path it stopped at, else the whole automation. A run whose step has
-    been rewritten since failed on a step that no longer exists, and its
-    error beside the new step's action named a call nobody makes any more.
-    Unknown — no run config, no file entry (a package), a blueprint (Core
-    runs it expanded) — is "", and the run is judged as before.
+    The step the run stopped at is read out of the run's OWN definition
+    (`snapshot.run_configs`, Core's `trace/get`) by its path, and looked for
+    by its CONTENT in the file now: a step added or removed above it moves
+    its path and changes nothing about it, so a failure that still happens
+    is still reported. Changed means that step is nowhere in the definition
+    now — rewritten or removed. Unknown — no run config, no file entry (a
+    package), a blueprint (Core runs it expanded), a path the run's own
+    definition does not hold — is "", and the run is judged as before.
     """
     got = (house.snap.get("run_configs") or {}).get(str(item.get("key") or ""))
     if not isinstance(got, dict) or str(got.get("run_id") or "") != str(
@@ -721,16 +734,12 @@ def _step_changed_since(house: House, item: dict, last: dict) -> str:
     ran, cfg = _plain_data(ran), _plain_data(cfg)
     path = str(last.get("last_step") or "")
     old_step = _walk_step(ran, path) if path else None
-    new_step = _walk_step(cfg, path) if path else None
-    if old_step is not None and new_step is not None:
-        if _same_definition(old_step, new_step):
-            return ""
-        return ("The step this run stopped at has been changed since, and "
-                "it has not run again.")
-    if _same_definition(ran, cfg):
+    if not isinstance(old_step, dict):
         return ""
-    return ("The automation has been changed since this run, and it has not "
-            "run again.")
+    if any(_same_definition(old_step, step) for step in _steps_in(cfg)):
+        return ""
+    return ("The step this run stopped at has been changed since, and it "
+            "has not run again.")
 
 
 def _trace_start(trace: dict) -> str:

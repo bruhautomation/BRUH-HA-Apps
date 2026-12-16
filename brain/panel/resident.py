@@ -1135,7 +1135,7 @@ Rules that matter more than anything about style:
   tool gives it), and quote every figure with its unit. A temperature a
   person reads ("claim", "detail", "fix") is in the house's unit; the
   sensor's own figure goes in "evidence". A sensor's figure written with
-  the other unit is refused.
+  the other unit is refused, and nothing converts it for you.
 - """ + CLAIM_RULE + """
 - """ + prompt_kit.PRIVACY + """ If the only account you can give is
   about a person rather than about the house, make no claim.
@@ -1672,31 +1672,6 @@ def mislabeled_unit(case: dict, readings: dict) -> str:
                     f"is {numfmt.temperature(n, unit)}, so its comparison "
                     "was made in the wrong unit.")
     return ""
-
-
-def in_house_figures(text: str, case: dict, readings: dict) -> str:
-    """``text`` with each temperature that IS a cited sensor's reading in a
-    unit other than the house's said in the house's unit (#2046): "the
-    freezer reads -4 °F" -> "the freezer reads −20 °C". Only a figure that
-    equals one of those readings and carries that sensor's own unit is
-    rewritten — a difference ("10 °F warmer"), a target, or any figure that
-    is not one of the readings is left exactly as written."""
-    import numfmt  # noqa: PLC0415
-    house = numfmt.house_unit()
-    if not house or not text:
-        return text
-    cited = _cited_readings(case, readings)
-    figures = [f for unit, fs in cited.items() if unit != house for f in fs]
-    if not figures:
-        return text
-
-    def swap(m: re.Match) -> str:
-        n, said = _figure(m)
-        if said == house or not _is_reading(n, cited.get(said) or ()):
-            return m.group(0)
-        return numfmt.temperature(n, said)
-
-    return _TEMP_FIGURE_RE.sub(swap, text)
 
 
 def safe_first(safe, detail) -> str:
