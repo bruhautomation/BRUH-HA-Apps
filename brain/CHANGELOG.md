@@ -2,6 +2,22 @@
 
 All notable changes to **brAIn**, newest first. This project adheres to [Semantic Versioning](https://semver.org).
 
+## 5.5.135
+
+### Added
+
+- Morph measures the house's own cards on a phone and offers brAIn's fix for each card file: names and states cut off with "…", buttons and links too small for a finger (such as Lock, Unlock and Tune), and diagram labels too small to read (#2087, #2088, #2090).
+- Morph follows an entity Home Assistant renames, so a card keeps showing the thing; a house card pointing at an entity that no longer exists is offered back to brAIn to repoint (#2085).
+
+### Changed
+
+- brAIn's card rules say to compare a figure that is still counting (tonight's sleep so far) only with the same point in the night, or not at all, and to keep diagram labels clear of the drawing (#2086, #2088).
+
+### Fixed
+
+- Times left read in hours and minutes ("1h 25m", not "85 min" or "5100 s") (#2090).
+- Media cards count each screen once: a cast stick or hub reached through a TV counts as that TV, and the card rules say an idle cast device is not a TV that is on (#2089).
+
 ## 5.5.134
 
 ### Fixed
