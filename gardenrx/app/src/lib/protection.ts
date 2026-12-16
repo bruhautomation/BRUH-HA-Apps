@@ -176,8 +176,10 @@ export function computeCoverage(
  * When a spray went on. A spray has a date on the garden's calendar; when it
  * was logged that same day, the moment it was logged is when it went on (a
  * spray logged at 9 pm went on after the afternoon's shower, not before it).
- * Logged on another day, only the date is known, and noon on the garden's clock
- * stands for it.
+ * Logged on another day, only the date is known, and the start of that day on
+ * the garden's clock stands for it: the evening before is not counted, and
+ * none of the day's own rain is missed (a 9 am shower on a spray put on at 7 am
+ * still counts).
  */
 export function sprayMoment(event: Pick<SprayEvent, 'date' | 'created_at'>): Date {
   const day = event.date.slice(0, 10);
@@ -185,7 +187,7 @@ export function sprayMoment(event: Pick<SprayEvent, 'date' | 'created_at'>): Dat
   if (logged && !Number.isNaN(logged.getTime()) && gardenStamp(logged).slice(0, 10) === day) {
     return logged;
   }
-  return gardenMoment(`${day}T12:00`);
+  return gardenMoment(`${day}T00:00`);
 }
 
 /**
