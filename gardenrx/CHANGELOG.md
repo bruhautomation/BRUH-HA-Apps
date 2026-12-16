@@ -1,5 +1,18 @@
 # Changelog
 
+## 0.2.20
+
+### Changed
+
+- Product catalog cards for products you have in stock carry an "In stock" mark with how much is left (#2060).
+- On Harvest, Log Harvest sits beside the season total, so a phone shows it on the first screen (#2063).
+
+### Fixed
+
+- On Today, a resting row that holds a finished crop names it in its heading ("Rosemary · Dormant / Indoor · Basil finished for the year") instead of opening with another crop's sentence (#2059).
+- Weather's two rain figures say what they are: today's tile shows the rain still to come ("0.07″ more") and the Rainfall card the rain already fallen today; hours are read on the garden's clock, so rain still to come is no longer counted as fallen, in Rainfall or in spray coverage (#2061).
+- Blackberries, cherries, grapes and kale are drawn in lighter shades so their icons and harvest bars stand out on the card in every theme (#2062).
+
 ## 0.2.19
 
 ### Changed
