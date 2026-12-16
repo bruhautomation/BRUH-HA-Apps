@@ -214,6 +214,9 @@ for (const [width, touch] of [[1200, false], [390, true]]) {
     if (!status.startsWith('Juniper is on.')) fail(where, `the status says "${status}"`);
 
     // A protected place from where Kaz stands.
+    // The two forms are folded until opened (#2074).
+    await page.click('#companion-zone-fold > summary');
+    await page.click('#companion-ask-fold > summary');
     await page.click('#companion-here button[data-here=".Kaz8044"]');
     await page.fill('#companion-zone-name', 'Our house');
     await page.click('#f-companion-zone button[type="submit"]');
