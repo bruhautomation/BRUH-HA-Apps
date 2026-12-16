@@ -2311,33 +2311,52 @@ async def _brief_paragraph(now: float, state: dict,
     # asked for once more with what it typed, and never sent as written.
     prompt, times = brief.tokenise(brief.frame(reasons, state))
     system = await asyncio.to_thread(_voiced, brief.SYSTEM)
-    body, strays = "", []
+    # And every reading is settled in `figures` before the message is
+    # written (#2041): a reply that gave a reading and then corrected it
+    # is asked for once more. The brief is never cut or edited, and the
+    # retry never costs a reply the time check passed: an uncorrected
+    # reply that passes is sent, else the last one that passes, whole.
+    passed: list[tuple[str, list]] = []
+    strays: list[str] = []
+    found: list[dict] = []
+    why = ""
     for attempt in range(2):
+        notes = ([brief.retry_note(strays)] if strays else []) + (
+            [brief.contradiction_note(found)] if found else [])
         asked = prompt if not attempt else (
-            prompt + "\n\n" + brief.retry_note(strays))
+            prompt + "\n\n" + "\n\n".join(notes))
         result = await _claude(
             engine.run_analyst, asked, system,
             eff_model(), brief.TIMEOUT_S, brief.MAX_TURNS,
-            "brief", job="brief")
+            "brief", job="brief", schema=brief.SCHEMA)
         if not result.get("ok"):
-            BRIEF_STATE["last_error"] = str(result.get("error") or "no reply")
-            log.warning("morning brief failed: %s", BRIEF_STATE["last_error"])
-            return None
-        body, strays = brief.fill(
-            brief.tidy(result.get("text") or result.get("raw") or ""),
-            times, style)
-        if not strays:
+            why = str(result.get("error") or "no reply")
+            log.warning("morning brief failed: %s", why)
             break
-    if strays:
-        BRIEF_STATE["last_error"] = (
-            "the reply wrote a time of day itself instead of the measured "
-            "one, twice, so it was not sent")
-        log.warning("morning brief: %s (%s)", BRIEF_STATE["last_error"],
-                    ", ".join(strays[:4]))
+        message, figures = brief.reply_of(
+            result.get("text") or result.get("raw") or "", _answer(result))
+        body, strays = brief.fill(brief.tidy(message), times, style)
+        if strays:
+            why = ("the reply wrote a time of day itself instead of the "
+                   "measured one, twice, so it was not sent")
+            log.warning("morning brief: the reply typed a time (%s)",
+                        ", ".join(strays[:4]))
+            continue
+        if not body:
+            why = "the reply was too short to send"
+            break
+        found = brief.contradicted(message, figures)
+        passed.append((message, found))
+        if not found:
+            break
+    if not passed:
+        BRIEF_STATE["last_error"] = why or "no reply"
+        log.warning("morning brief: %s", BRIEF_STATE["last_error"])
         return None
+    message = next((m for m, f in passed if not f), passed[-1][0])
+    body, _strays = brief.fill(brief.tidy(message), times, style)
     if not body:
         BRIEF_STATE["last_error"] = "the reply was too short to send"
-        log.warning("morning brief: %s", BRIEF_STATE["last_error"])
         return None
     return body
 
