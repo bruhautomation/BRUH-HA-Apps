@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.1.7
+
+### Changed
+
+- My lights lets you keep a stored look from its own row, or keep every stored look with one button, and the kept count follows; the menu now offers only looks that are not stored on the lights (#2057).
+- On a phone, Create keeps the tree pinned under the top bar while you move Speed, Strength, How many bulbs, Look brightness or change the name (#2058).
+
 ## 0.1.6
 
 ### Fixed
