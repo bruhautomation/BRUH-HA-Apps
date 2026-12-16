@@ -399,7 +399,7 @@ class Panel:
             # that join is three chances to disagree about what is in the
             # printer.
             "stocks": [self._stock_row(s) for s in self.stocks.all()],
-            "templates": [t.as_dict() for t in self.templates.all()],
+            "templates": self.template_rows(),
             "settings": self.settings.all(),
             # The stock a text print with none named lands on — one answer,
             # read by the Quick tab's route and by brAIn's status alike.
@@ -408,6 +408,36 @@ class Panel:
             "catalog": label_doc.catalog_payload(),
             "history": [e.as_dict() for e in self.history.all(30)],
         }
+
+    def template_rows(self) -> list[dict]:
+        """The templates as the panel shows them, each with where its
+        numbered run last ended."""
+        rows = []
+        for template in self.templates.all():
+            row = template.as_dict()
+            row["last_number"] = self.last_number(template)
+            rows.append(row)
+        return rows
+
+    def last_number(self, template) -> str:
+        """The last number a numbered template printed, or "".
+
+        The template keeps it from every print since it learned to; a run
+        printed before that is still in History, so the newest print of this
+        template that carries a number answers instead (#2067: a run of
+        33-57 opened the form at the label's own 28). A reprint is left
+        out: printing lesson 12 again does not move the next lesson on.
+        """
+        if template.last_number:
+            return template.last_number
+        name = template.name.casefold()
+        for entry in self.history.all(history.MAX_ENTRIES):
+            if entry.source == "reprint" or entry.template.casefold() != name:
+                continue
+            number = entry.number or template.number_in(entry.label)
+            if re.fullmatch(r"[0-9]+", number or ""):
+                return number
+        return ""
 
     def mirror_state(self) -> None:
         """Publish the bits Home Assistant can act on into /config.
@@ -1694,7 +1724,7 @@ async def h_quick_stock(request: web.Request) -> web.Response:
 
 # -- templates --------------------------------------------------------------
 async def h_templates(request: web.Request) -> web.Response:
-    return ok(templates=[t.as_dict() for t in panel(request).templates.all()])
+    return ok(templates=panel(request).template_rows())
 
 
 async def h_template_put(request: web.Request) -> web.Response:
@@ -1742,7 +1772,7 @@ async def h_template_put(request: web.Request) -> web.Response:
     saved = state.templates.put(entry)
     state.mirror_state()
     return ok(template=saved.as_dict(),
-              templates=[t.as_dict() for t in state.templates.all()])
+              templates=state.template_rows())
 
 
 async def h_template_delete(request: web.Request) -> web.Response:
@@ -1750,7 +1780,7 @@ async def h_template_delete(request: web.Request) -> web.Response:
     if not state.templates.remove(request.match_info["template_id"]):
         return bad("That template is already gone.", 404)
     state.mirror_state()
-    return ok(templates=[t.as_dict() for t in state.templates.all()])
+    return ok(templates=state.template_rows())
 
 
 def _values(payload: dict) -> dict:
@@ -1815,9 +1845,14 @@ async def h_template_print(request: web.Request) -> web.Response:
                          copies=copies)
 
     state.consume(side, copies)
-    state.templates.used(template.id,
-                         str(_values(payload).get(template_store.NUMBER_FIELD, "") or ""))
+    # The number this label carries: the one sent, or the template's own
+    # when none was, because that is the one on the label.
+    number = (str(_values(payload).get(template_store.NUMBER_FIELD, "") or "").strip()
+              or next((f.default for f in template.form()[1]
+                       if f.key == template_store.NUMBER_FIELD), ""))
+    state.templates.used(template.id, number)
     record = state.history.add(
+        number=number,
         stock=entry.id, side=side, copies=copies,
         title=_title(document) or template.name, label=parsed.as_dict(),
         source=str(payload.get("source", "template")), template=template.name,
@@ -1854,6 +1889,7 @@ async def h_reprint(request: web.Request) -> web.Response:
     record = state.history.add(
         stock=stock_entry.id, side=side, copies=copies, title=entry.title,
         label=entry.label, source="reprint", template=entry.template,
+        number=entry.number,
         printer=(state.chosen().key if state.chosen() else ""))
     state.mirror_state()
     return ok(printed=copies, side=side, entry=record.as_dict(),

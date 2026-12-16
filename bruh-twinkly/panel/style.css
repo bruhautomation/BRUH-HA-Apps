@@ -271,6 +271,21 @@ body.trying .toast { bottom: calc(var(--sp-12) * 3 + var(--sp-4)); }
 #liveBtn[aria-pressed="true"] .dot { background: var(--gold); box-shadow: 0 0 8px var(--gold); animation: pulse 1.6s ease-in-out infinite; }
 @keyframes pulse { 50% { opacity: .35; } }
 
+/* One column: the tree is pinned under the top bar, smaller, so the look stays
+   in sight while its name and sliders below are changed. The column's other
+   rows join the editor's grid so the stage can stick to the whole editor. */
+@media (max-width: 899.98px) {
+  .editor { row-gap: var(--sp-3); }
+  .stage-col { display: contents; }
+  .controls { margin-top: var(--sp-3); }
+  .stage {
+    position: sticky; top: var(--topbar-h, 0px); z-index: 5;
+    aspect-ratio: auto; height: min(34vh, 320px); max-height: none;
+    box-shadow: 0 0 0 var(--sp-2) var(--bg);
+  }
+  .controls input, .controls select { scroll-margin-top: calc(var(--topbar-h, 0px) + min(34vh, 320px) + var(--sp-4)); }
+}
+
 .controls { display: flex; flex-direction: column; gap: var(--sp-5); min-width: 0; }
 .field { display: flex; flex-direction: column; gap: var(--sp-2); min-width: 0; }
 .field > label, .label, .label-row label { font-weight: 600; }
@@ -334,6 +349,8 @@ body.trying .toast { bottom: calc(var(--sp-12) * 3 + var(--sp-4)); }
 .movies li { display: flex; align-items: center; justify-content: space-between; gap: var(--sp-2); padding: var(--sp-2) var(--sp-3); border-top: 1px solid var(--line); min-height: var(--btn-h); }
 .movies li:first-child { border-top: 0; }
 .movies .now { color: var(--gold); font-weight: 600; }
+.row-btns { display: flex; gap: var(--sp-2); flex: none; }
+.row-btns .btn[aria-pressed="true"] { border-color: var(--ok); color: var(--ok); }
 .switchrow { display: flex; align-items: flex-start; justify-content: space-between; gap: var(--sp-4); }
 .switchrow .text { display: flex; flex-direction: column; gap: var(--sp-1); }
 .lineup { display: flex; flex-direction: column; gap: var(--sp-2); }
@@ -367,7 +384,6 @@ body.trying .toast { bottom: calc(var(--sp-12) * 3 + var(--sp-4)); }
   .bar-in { padding-top: var(--sp-1); padding-bottom: var(--sp-1); }
   .tab { padding: 0 var(--sp-3); }
   .grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
-  .stage { aspect-ratio: 1 / 1; }
 }
 @media (pointer: coarse) {
   .btn.small { min-height: var(--btn-h); }
