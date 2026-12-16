@@ -77,3 +77,51 @@ Sentences taken out of `docs/notes/checks.md` because they told what an old rele
 - **An undone automation whose offered condition was already answered on the Proposals tab files nothing** (#1409). The step used to say "it has already been answered on the Proposals tab, so the automation is as you left it": a card that asked for nothing, which the first look then called already answered beside it.
 - **A reading is frozen only past its own record of holding one value** (#1756). Before, a gap in the hourly rows ended a stretch, so a battery sensor that dropped off the mesh every couple of days measured no hold at all.
 - **Where a Wrong's reason places a room or a sensor is kept on what the finding names** (#1833). Before it, every placement on a Resident case or a frost row (neither carries an `entity_id`) was dropped and the same room was raised again under the next rule.
+
+## Moved out in the second December 2026 consolidation
+
+The issue and report numbers that led to each rule, and the sentences that told what an old release did, taken out of `docs/notes/checks.md`. Each bullet's bold lead is the rule in the note it came from (or, where a bolded phrase was itself history, that phrase); the rule stayed in the note in the present tense. Three things were also regrouped there: the holds half of *A reading that rests on one value by nature is not frozen…* went into *A reading is frozen only past its own record of holding one value*, the bullet *A room the household said nothing heats is no check's heat-loss or heat-gain finding* now sits beside *A room the household said nothing heats follows outside…* (its repeat of "`heat_loss` and `window` leave such a room out" dropped), and `base.heater_idle`'s `NEVER_CHECKS` sentence is said once, in the printer-heater bullet.
+
+- **A reading that rests on one value by nature is not frozen, and one Wrong closes the reading checks for a sensor**: #1658, #1667. Food, water, heat and security kept `WRONG_LIMIT` (two) "as before", i.e. as every check did before #1667.
+- **The rule-record hold reads the row's own evidence first**: #1680.
+- **`state_class: measurement` is not a claim that a number varies.** **and `duration` is the one the first cut missed**: the first cut of `FROZEN_SKIP_CLASSES` left `duration` out.
+- **A printer's heater is judged by the printer, and an answer about the band is not an answer about the idle case.** The stand-down while a machine's status says working came first, "a stand-down rather than a band per state, because the baseline store keys only on the hour of the week and the status is already read live"; bands per state (`by_state`, `judged_in`) came later and the stand-down became the fallback.
+- **The networks a device talks through are checks, and they ship live.** `net.wifi_hung` was ONE row per access point, and every UniFi tracker dropping together repeatedly was `net.unifi_dropped`'s single row, a row that carried `integration`; all five drop checks became detectors of `net.connectivity` (`network.REPLACED`), whose controller-only row now carries `integration: unifi`.
+- **A check's headline says what it found, over a `text` that stays its key**: #1326; **Where, and what replaced it**: 1662.
+- **A finding's list of entities is one label a device, numbered names merged, and whole while it fits**: #1334.
+- **A trace is keyed by the automation's CONFIG id, and the file the checks read is written only at shutdown.** **`condition_never_passes` gained a floor** (`CONDITION_PASSED_DAYS`): it had none at first.
+- **A failed run says what the step does, who stopped it, what it left undone, and what to do**: #1330, #1318.
+- **A phone feature switched off is not a fault, and one Wrong answers the whole device**: **A device that says it is out of contact is not answering** came from #1337.
+- **A new check runs where nobody can see it, and it is a separate STORE, not a status.** It shipped **empty**; `sys.update_pending` went on trial in 1.61.0 and is still the one entry.
+- **One Wrong answers every automation that waits on the same kind of thing; a condition says which and over how long; a machine that stops by design is not waiting; "known" holds; an instruction is a question**: #864, #865, #862, #827, #849, #828.
+- **What the household said about an entity is read by its status, once, for every check that needs it; and a reading check stands down by its own record**: point (2)'s two-Wrong floor on food, water, heat or security is #1667's.
+- **A check the household keeps answering Wrong files only what a measurement backs**: #1078.
+- **A check that lists devices by name asks what the household settled about each**: #1132; `dev.zwave_dead` asking `network.not_in_use` per node is #1204's.
+- **`auto.never_fired` leaves rules that wait on rare things**: **And failsafes** is #1859. The 28-day replay not run here was one the report also asked for.
+- **`climate.frost_ahead`: one row a near-freezing night, naming what holds water outside**: **Its `items` are keys, its names are `item_names`** is #1200's.
+- **A room the household said nothing heats is no check's heat-loss or heat-gain finding**: #1317, which left `climate.freeze` unchanged; the dehumidifier half is #1261's.
+- **The frost row says how far from freezing the low is, names only what still needs doing, and retires itself**: #1312, #1265.
+- **A dehumidifier is never judged on air the household said nothing conditions**: #1261.
+- **A thermometer is only evidence about a room's air when nothing says otherwise, and the owner can say so**: #1131, #1082.
+- **Where a Wrong's reason says a sensor sits is kept as a fact, read by the second look, not by words**: #1476; **A placement stands only on the household's own words, and never quiets a freeze or frost warning** came out of the review of #810.
+- **A room the household said nothing heats follows outside, and no room-cooling check judges it**: #1200; **Insulation is not heating, and a thermostat beats what was said** is #1336. When #1336 landed it covered `heat_loss` as well; #1755 moved `heat_loss` to `unconditioned_space`, where the owner's word holds over a heater.
+- **A lock's own door sensor is outvoted by its door's contact sensor only while the lock is locked**: #1130; **With the lock unlocked the two disagree, and nothing says "open" as a fact** is #1646.
+- **A trigger written for unavailability is not a dead trigger**: #1196.
+- **A trigger on a device the household finished with, or a leftover automation, is not a dead trigger**: #1331.
+- **An undone automation whose offered condition was already answered on the Proposals tab files nothing**: #1409.
+- **One batch of house reports, one rule each**: reports 1593, 1588, 1585, 1583, 1582, 1535, 1533.
+- **A reminder's interval is read across units and in words**: #1655.
+- **A space nothing conditions is known by the owner's word, its area's name or its measured loss**: #1657.
+- **One row per stopped add-on, saying who stopped it, answered Start now or Leave stopped**: #1688.
+- **The flicker wait is refused for a switch in a light's clothes and for a guard**: report 1702.
+- **A reading is frozen only past its own record of holding one value**: #1756. The completed-hold exemption (`HOLD_MIN_HOURS`) is #1658's rule, kept so nothing files that did not before.
+- **A run that failed at a device that was not answering is a question about the device**: #1754.
+- **A space that follows outside is known by the heat model's cold nights, and the owner's word holds over a heater for the comfort checks**: #1755 (the `said_unconditioned` rule it leaves to `freeze` and the rest is #1336's).
+- **A missing or mismatched action is named, with its step and one replacement or none**: #1757.
+- **A network finding needs what it broke, and a battery says how long it lasts from its own drain or that brAIn does not know**: #1865; the hedged and "k" figures are #1858.
+- **A step whose target its action cannot reach is named, with what could stand in for it, and a rule that fails every run is not held**: #1832.
+- **Where a Wrong's reason places a room or a sensor is kept on what the finding names**: #1833; the frost warning left alone on purpose follows the review of #810.
+- **`auto.dead_target` reads the ids the entity reader never did**: **An empty list is not "none"** because a best-effort websocket command's `None` used to land as `[]`.
+- **A run on a definition that has since changed is no verdict on the automation**: #1939. A journal line whose copy was pruned, unparseable or not the file's shape was once read as an empty file: it marked every automation changed, and a rarely-firing broken one had its finding cleared.
+- **A failed run is judged against the definition it ran, step by step**: #2040, which sees Home Assistant's own editor where #1939's journal cannot.
+- **brAIn's own pause is not the automation failing**: #1937.
