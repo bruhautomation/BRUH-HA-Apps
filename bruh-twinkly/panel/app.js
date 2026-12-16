@@ -885,13 +885,28 @@ function treeCard(t) {
   } else {
     const used = mem.total ? Math.max(0, mem.total - (mem.free || 0)) : null;
     const pct = used !== null && mem.total ? Math.round((100 * used) / mem.total) : null;
-    const rows = mem.movies.map((m) => el("li", {},
-      el("span", { class: t.playing && t.mode === "movie" && t.playing.name === m.name ? "now" : "" },
-        m.name, m.ours ? "" : el("span", { class: "muted small", text: "  · from the Twinkly app" })),
-      el("button", {
-        class: "btn small",
-        onclick: () => runJob(api(`api/trees/${t.id}/play`, { body: { movie: m.id } })),
-      }, "Play")));
+    // A stored look of ours is kept from its own row: the one place it is
+    // listed, so keeping it never means finding it again in a menu.
+    const keptIds = keptOn(t).map((l) => l.id);
+    const rows = mem.movies.map((m) => {
+      const look = m.look ? lookById(m.look) : null;
+      const isKept = !!look && keptIds.includes(look.id);
+      const keep = look && (isKept || keptIds.length < MAX_KEPT) ? el("button", {
+        class: "btn small ghost", type: "button", "aria-pressed": String(isKept),
+        "aria-label": isKept ? `Stop keeping ${look.name} on ${t.name}` : `Keep ${look.name} on ${t.name}`,
+        onclick: () => isKept
+          ? setKept(t, keptIds.filter((id) => id !== look.id), `${look.name} is no longer kept on ${t.name}. Nothing on the lights changed.`)
+          : setKept(t, [...keptIds, look.id], `${look.name} will be kept on ${t.name}.`),
+      }, isKept ? "Kept" : "Keep") : null;
+      return el("li", {},
+        el("span", { class: `keep-name${t.playing && t.mode === "movie" && t.playing.name === m.name ? " now" : ""}` },
+          m.name, m.ours ? "" : el("span", { class: "muted small", text: "  · from the Twinkly app" })),
+        el("span", { class: "row-btns" }, keep,
+          el("button", {
+            class: "btn small",
+            onclick: () => runJob(api(`api/trees/${t.id}/play`, { body: { movie: m.id } })),
+          }, "Play")));
+    });
     parts.push(el("div", { class: "mem" },
       el("div", { class: "label-row" }, el("strong", { text: "Stored on these lights" }),
         el("span", { class: "muted small", text: pct !== null ? `${mem.movies.length} look${mem.movies.length === 1 ? "" : "s"} · ${pct}% of memory used` : `${mem.movies.length} looks` })),
@@ -915,23 +930,28 @@ function treeCard(t) {
 
 /* The looks kept on a tree (its lineup). Adding or removing one only changes
  * the list: nothing is written to the lights until the memory is made room in
- * (Manage the memory for me) or the person presses Write these to my lights. */
+ * (Manage the memory for me) or the person presses Write these to my lights.
+ * A stored look is kept from its row under Stored on these lights; this
+ * section keeps all of them at once, lists the kept looks that are not stored
+ * now, and offers the looks that are not stored. No look has two controls. */
 const MAX_KEPT = 15;
+function keptOn(t) { return (t.settings.lineup || []).map(lookById).filter(Boolean); }
+async function setKept(t, ids, message) {
+  try {
+    await api(`api/trees/${t.id}/settings`, { body: { lineup: ids } });
+    toast(message);
+    await refresh();
+    renderLights(true);
+  } catch (err) { toast(err.message, { bad: true }); }
+}
 function keepSection(t, mem) {
-  const kept = (t.settings.lineup || []).map(lookById).filter(Boolean);
-  const keptIds = new Set(kept.map((l) => l.id));
+  const kept = keptOn(t);
+  const keptIds = kept.map((l) => l.id);
   const manage = !!t.settings.manage_memory;
-  const stored = new Set(mem.movies.filter((m) => m.look).map((m) => m.look));
+  const storedLooks = [...new Set(mem.movies.map((m) => m.look).filter(Boolean))].map(lookById).filter(Boolean);
+  const stored = new Set(storedLooks.map((l) => l.id));
+  const unkeptStored = storedLooks.filter((l) => !keptIds.includes(l.id));
   const others = mem.movies.filter((m) => !m.ours).length;
-
-  const setKept = async (ids, message) => {
-    try {
-      await api(`api/trees/${t.id}/settings`, { body: { lineup: ids } });
-      toast(message);
-      await refresh();
-      renderLights(true);
-    } catch (err) { toast(err.message, { bad: true }); }
-  };
 
   const parts = [el("div", { class: "label-row" },
     el("strong", { text: "Keep on these lights" }),
@@ -941,30 +961,46 @@ function keepSection(t, mem) {
     parts.push(el("p", { class: "muted small", text: manage
       ? "When a new look does not fit, BRUH Twinkly clears the memory, writes the new look, then writes these back."
       : "These are written back when BRUH Twinkly manages the memory (the switch above), or now with Write these to my lights." }));
-    parts.push(el("ul", { class: "movies keep-list" }, kept.map((l) => el("li", {},
-      el("span", { class: "keep-name" }, l.name,
-        el("span", { class: "muted small", text: stored.has(l.id) ? "  · stored now" : "  · not stored now" })),
-      el("button", {
-        class: "btn small ghost", "aria-label": `Stop keeping ${l.name}`,
-        onclick: () => setKept(kept.filter((k) => k.id !== l.id).map((k) => k.id),
-          `${l.name} is no longer kept on ${t.name}. Nothing on the lights changed.`),
-      }, "Remove")))));
   } else {
     const what = mem.movies.length
       ? `${mem.movies.length} look${mem.movies.length === 1 ? " is" : "s are"} stored on these lights now${others ? `, ${others} of them from the Twinkly app` : ""}`
       : "Nothing is stored on these lights yet";
+    const how = storedLooks.length ? "Press Keep on a stored look above to have it written back." : "Add a look below to have it written back.";
     parts.push(el("p", { class: "note", text: manage
-      ? `No looks are kept. ${what}: the next time a new look does not fit, all of it is cleared and only the new look is written. Add a look below to have it written back.`
-      : `No looks are kept. ${what}, and it stays until you clear it. If you turn on Manage the memory for me, a look that does not fit clears all of it and nothing is written back. Add a look below to have it written back.` }));
+      ? `No looks are kept. ${what}: the next time a new look does not fit, all of it is cleared and only the new look is written. ${how}`
+      : `No looks are kept. ${what}, and it stays until you clear it. If you turn on Manage the memory for me, a look that does not fit clears all of it and nothing is written back. ${how}` }));
   }
 
-  const choices = S.state.looks.filter((l) => !keptIds.has(l.id));
+  if (unkeptStored.length && kept.length < MAX_KEPT) {
+    const add = unkeptStored.slice(0, MAX_KEPT - kept.length);
+    parts.push(el("div", { class: "row" }, el("button", {
+      class: "btn small", type: "button",
+      onclick: () => setKept(t, [...keptIds, ...add.map((l) => l.id)],
+        `${add.length} stored look${add.length === 1 ? "" : "s"} will be kept on ${t.name}.`),
+    }, unkeptStored.length === storedLooks.length
+      ? `Keep all ${add.length} stored look${add.length === 1 ? "" : "s"}`
+      : `Keep the other ${add.length} stored look${add.length === 1 ? "" : "s"}`)));
+  }
+
+  const keptElsewhere = kept.filter((l) => !stored.has(l.id));
+  if (keptElsewhere.length) {
+    parts.push(el("span", { class: "muted small", text: "Kept, not stored now" }));
+    parts.push(el("ul", { class: "movies keep-list" }, keptElsewhere.map((l) => el("li", {},
+      el("span", { class: "keep-name" }, l.name),
+      el("button", {
+        class: "btn small ghost", "aria-label": `Stop keeping ${l.name}`,
+        onclick: () => setKept(t, keptIds.filter((id) => id !== l.id),
+          `${l.name} is no longer kept on ${t.name}. Nothing on the lights changed.`),
+      }, "Remove")))));
+  }
+
+  const choices = S.state.looks.filter((l) => !keptIds.includes(l.id) && !stored.has(l.id));
   if (kept.length < MAX_KEPT && choices.length) {
     const mine = choices.filter((l) => !l.preset);
     const builtIn = choices.filter((l) => l.preset);
     const option = (l) => el("option", { value: l.id }, l.name);
     const pick = el("select", { "aria-label": `Look to keep on ${t.name}` },
-      el("option", { value: "" }, "Choose a look to keep…"),
+      el("option", { value: "" }, storedLooks.length ? "Keep a look not stored now…" : "Choose a look to keep…"),
       mine.length ? el("optgroup", { label: "My looks" }, mine.map(option)) : null,
       builtIn.length ? el("optgroup", { label: "Built-in looks" }, builtIn.map(option)) : null);
     const add = el("button", {
@@ -972,12 +1008,12 @@ function keepSection(t, mem) {
       onclick: () => {
         const look = lookById(pick.value);
         if (!look) { toast("Choose a look first.", { bad: true }); pick.focus(); return; }
-        setKept([...kept.map((k) => k.id), look.id], `${look.name} will be kept on ${t.name}.`);
+        setKept(t, [...keptIds, look.id], `${look.name} will be kept on ${t.name}.`);
       },
     }, "Keep");
     parts.push(el("div", { class: "row keep-add" }, pick, add));
   } else if (kept.length >= MAX_KEPT) {
-    parts.push(el("p", { class: "muted small", text: `A tree keeps at most ${MAX_KEPT} looks. Remove one to keep another.` }));
+    parts.push(el("p", { class: "muted small", text: `A tree keeps at most ${MAX_KEPT} looks. Stop keeping one to keep another.` }));
   }
 
   parts.push(el("div", { class: "row" },
@@ -1109,6 +1145,15 @@ function frameLoop(now) {
     }
   }
 }
+
+// The top bar is sticky and wraps on a phone; the pinned tree in Create sits
+// right under it, so its height is kept as a CSS variable.
+(function trackTopbar() {
+  const bar = document.querySelector(".topbar");
+  const set = () => document.documentElement.style.setProperty("--topbar-h", `${bar.offsetHeight}px`);
+  set();
+  if (window.ResizeObserver) new ResizeObserver(set).observe(bar);
+})();
 
 (async function start() {
   await refresh();
