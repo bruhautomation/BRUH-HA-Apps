@@ -65,8 +65,11 @@ import { withBase } from '@/lib/base-path';
 function formatStage(s: string) {
   return s.replace(/_/g, ' ').replace(/\b\w/g, (c) => c.toUpperCase());
 }
+/** A pre-harvest date: noon UTC on its calendar day, so it is read in UTC. */
 function fmtDate(d: Date | null) {
-  return d ? d.toLocaleDateString('en-US', { month: 'short', day: 'numeric' }) : '';
+  return d
+    ? d.toLocaleDateString('en-US', { month: 'short', day: 'numeric', timeZone: 'UTC' })
+    : '';
 }
 
 const stageImageSlugs: Record<string, Record<string, string>> = {

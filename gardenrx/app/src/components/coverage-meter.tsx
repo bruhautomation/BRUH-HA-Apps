@@ -2,8 +2,10 @@ import { Beaker, Bug } from 'lucide-react';
 import type { CoverageInfo } from '@/lib/protection';
 import { covColor, covLabel } from '@/components/status';
 
+/** The day a spray was applied: `dateApplied` is that calendar day's UTC
+ *  midnight, so it is read in UTC, or a US browser shows the day before. */
 function fmtDate(d: Date): string {
-  return d.toLocaleDateString('en-US', { month: 'short', day: 'numeric' });
+  return d.toLocaleDateString('en-US', { month: 'short', day: 'numeric', timeZone: 'UTC' });
 }
 
 /** Protection coverage meter (design cov-meter): days-left bar + product/date +

@@ -10,6 +10,7 @@
 
 import { VARIETY_CATALOG } from '@/lib/variety-catalog';
 import type { Variety } from '@/lib/database.types';
+import { gardenStamp } from '@/lib/garden-clock';
 
 export interface HarvestRange {
   /** 0-indexed start month (0 = Jan) */
@@ -172,7 +173,10 @@ export function harvestSeason(
   varieties: Pick<Variety, 'name' | 'crop_id'>[],
   now: Date = new Date()
 ): { inSeason: boolean; hasWindow: boolean } {
-  const m = now.getMonth();
+  // The garden's month (0-11), not the server's: on the evening of a month's
+  // last day UTC is already in the next month, and a PHI warning for a crop
+  // whose window ends that month would be hidden while it still applies.
+  const m = Number(gardenStamp(now).slice(5, 7)) - 1;
   let hasWindow = false;
   for (const v of varieties) {
     if (v.crop_id !== cropId) continue;

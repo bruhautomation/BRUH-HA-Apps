@@ -190,7 +190,8 @@ export function buildSummary(rows: GardenRows, now: Date, timeZone: string) {
       rows.sprayEventCrops,
       phiByProductGroup,
       brandOf,
-      now
+      now,
+      today
     );
     return {
       id: c.id,

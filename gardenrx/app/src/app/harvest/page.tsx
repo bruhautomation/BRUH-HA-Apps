@@ -108,7 +108,7 @@ export default async function HarvestPage() {
     return !needsCoverageNow(stages.map((stage) => ({ stage })));
   };
   const fmtShort = (d: Date | null) =>
-    d ? d.toLocaleDateString('en-US', { month: 'short', day: 'numeric' }) : '';
+    d ? d.toLocaleDateString('en-US', { month: 'short', day: 'numeric', timeZone: 'UTC' }) : '';
   const inWindowNow = (m: number, r: { startMonth: number; endMonth: number }) =>
     r.startMonth <= r.endMonth
       ? m >= r.startMonth && m <= r.endMonth

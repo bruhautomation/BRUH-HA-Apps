@@ -14,7 +14,8 @@ import { SPRAYER } from '@/config/thresholds';
 import { AddSprayButton, SprayEventActions } from '@/components/spray-history-actions';
 import { HistoryFilter } from '@/components/history-filter';
 import { fetchWeather } from '@/lib/weather';
-import { cumulativeRainSince } from '@/lib/protection';
+import { cumulativeRainSince, rainHoursBetween, sprayMoment } from '@/lib/protection';
+import { formatDay } from '@/lib/garden-clock';
 import { productLabel } from '@/lib/product-label';
 import { cropPillStyle } from '@/lib/crop-colors';
 import { categoryForCrop, CATEGORY_ORDER, type CropCategory } from '@/lib/crop-category';
@@ -190,21 +191,23 @@ export default async function HistoryPage({
                     const eventProducts = productsFor(event.id);
                     const eventCrops = cropsFor(event.id);
                     const eventWeather = event.weather_snapshot as Record<string, unknown> | null;
-                    const eventDate = new Date(event.date + 'T12:00:00');
+                    const eventDate = sprayMoment(event);
 
                     // The rain window for this spray ends the next time the SAME CROP was
                     // sprayed (any product) — that's when you were back out renewing
                     // coverage. Use the *soonest* such spray; if none, it runs to now.
                     const eventCropIds = new Set(eventCrops.map((ec) => ec.crop_id));
                     let nextReplacementDate: Date | undefined;
+                    let nextReplacementDay = '';
                     for (const laterEvent of filteredEvents) {
                       if (laterEvent.id === event.id) continue;
-                      const laterDate = new Date(laterEvent.date + 'T12:00:00');
+                      const laterDate = sprayMoment(laterEvent);
                       if (laterDate <= eventDate) continue; // only look forward
                       const laterCropIds = cropsFor(laterEvent.id).map((ec) => ec.crop_id);
                       if (!laterCropIds.some((id) => eventCropIds.has(id))) continue; // must share a crop
                       if (!nextReplacementDate || laterDate < nextReplacementDate) {
                         nextReplacementDate = laterDate;
+                        nextReplacementDay = laterEvent.date;
                       }
                     }
 
@@ -226,10 +229,11 @@ export default async function HistoryPage({
                     const rainFastDeadline = new Date(
                       eventDate.getTime() + worstRainFast * 3600000
                     );
-                    const rainBeforeRainFast = precipHistory.some((h) => {
-                      const t = new Date(h.time);
-                      return t >= eventDate && t <= rainFastDeadline && h.precipitation > 0.01;
-                    });
+                    const rainBeforeRainFast = rainHoursBetween(
+                      eventDate,
+                      precipHistory,
+                      rainFastDeadline
+                    ).some((h) => h.precipitation > 0.01);
                     const worstRainTolerance = Math.min(
                       ...eventProducts.map((ep) => {
                         const p = productMap.get(ep.product_id);
@@ -266,7 +270,7 @@ export default async function HistoryPage({
                           <div className="flex items-center gap-2 mb-2">
                             <CalendarDays className="w-3.5 h-3.5 text-muted-foreground" />
                             <p className="font-heading font-semibold text-sm tracking-tight">
-                              {eventDate.toLocaleDateString('en-US', {
+                              {formatDay(event.date, {
                                 weekday: 'short',
                                 month: 'short',
                                 day: 'numeric',
@@ -366,7 +370,7 @@ export default async function HistoryPage({
                                 <span className="font-medium">
                                   {rainSinceSpray.toFixed(1)}&quot; rain
                                   {isReplaced
-                                    ? ` before next spray (${nextReplacementDate!.toLocaleDateString('en-US', { month: 'short', day: 'numeric' })})`
+                                    ? ` before next spray (${formatDay(nextReplacementDay, { month: 'short', day: 'numeric' })})`
                                     : ' since spray'}
                                 </span>
                                 {rainWashed && !isReplaced && (

@@ -6,6 +6,7 @@
  */
 
 import type { SprayEvent, SprayEventProduct, SprayEventCrop, CropUse } from '@/lib/database.types';
+import { gardenStamp } from '@/lib/garden-clock';
 
 export interface CropPhi {
   /** The crop has at least one PHI-bearing spray on record. */
@@ -51,10 +52,13 @@ export function computeCropPhi(
   sprayEventCrops: SprayEventCrop[],
   phiByProductGroup: Map<string, number>,
   productBrand: (id: number) => string,
-  now: Date
+  now: Date,
+  today: string = gardenStamp(now).slice(0, 10)
 ): CropPhi {
   if (cropGroupId == null) return NONE;
-  const todayMs = dayMs(now.toISOString());
+  // Today is the garden's date, not UTC's: on a US evening UTC is already
+  // tomorrow, and an interval read against it would end a day early.
+  const todayMs = dayMs(today);
   const eventIds = new Set(
     sprayEventCrops.filter((ec) => ec.crop_id === cropId).map((ec) => ec.spray_event_id)
   );
