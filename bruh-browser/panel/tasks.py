@@ -103,6 +103,8 @@ FAILURES = {
     "setup": "BRUH Browser's setup needs attention (step {step}).",
     "no_start": "Claude Code could not be started.",
     "no_answer": "Claude Code ended without an answer.",
+    "usage_limit": "brAIn's Claude usage ran out, so it stopped partway. It can be "
+                   "continued once the usage resets.",
     "run_error": "Claude Code reported an error and stopped.",
     "reported": "It reported that the errand could not be done; its report says why.",
     "crash": "BRUH Browser's runner failed.",
@@ -561,6 +563,16 @@ class Errands:
                            key=lambda t: t.get("created_at") or 0)
             return self.public(tests[-1]) if tests else None
 
+    def last_driven(self) -> dict | None:
+        """The latest errand driven like a person that took at least one step
+        on the screen: proof that direct control works, as the Test is."""
+        with self.lock:
+            rows = sorted((t for t in self.tasks.values() if t.get("kind") == "errand"
+                           and t.get("control") == "direct" and int(t.get("steps") or 0) > 0
+                           and t.get("finished_at")),
+                          key=lambda t: t.get("created_at") or 0)
+            return self.public(rows[-1]) if rows else None
+
     # ------------------------------------------------------------ changes
 
     def create(self, prompt: str, *, purchase: bool = False, source: str = "",
@@ -730,7 +742,8 @@ class Errands:
                         queued_at=self.now(), summary="",
                         continued=int(task.get("continued") or 0) + 1)
             for key in ("stop_reason", "stop_code", "found_cart", "not_buyable",
-                        "not_buyable_reason", "ended", "ended_reason", "failure"):
+                        "not_buyable_reason", "ended", "ended_reason", "failure",
+                        "limit_resets_at"):
                 task.pop(key, None)
             self._note(task, f"Follow-up: {words}", "event")
             self._save()
@@ -998,6 +1011,8 @@ class Errands:
                                       "setup_step", "cart", "order_placed",
                                       "order_number", "turns", "cost_usd",
                                       "steps", "question", "answer_cut")})
+                # When a usage limit reopens: this run's, never an earlier one's.
+                live["limit_resets_at"] = outcome.get("limit_resets_at") or None
                 # Only an errand created to read order history may save a
                 # profile; any other errand's `profile` (a cart errand on a
                 # hostile page) is ignored.

@@ -193,22 +193,37 @@ def steps(last_test: dict | None, last_blocked: dict | None = None) -> list[dict
     ]
 
 
-def direct(steps_now: list[dict], last_test: dict | None) -> dict:
+def direct(steps_now: list[dict], last_test: dict | None,
+           driven: dict | None = None) -> dict:
     """Direct control (the screen, mouse and keyboard) needs one thing of the
-    five: Claude Code signed in, with any plan sign-in. It has its own Test."""
+    five: Claude Code signed in, with any plan sign-in. Its Test is optional:
+    an errand driven like a person that took a step on the screen (`driven`,
+    `Errands.last_driven`) proves the same thing, so it counts as the Test
+    passing, with when. Ready is the sign-in alone."""
     code = next((s for s in steps_now if s.get("n") == 3), {})
     test = last_test or {}
     state = test.get("state")
-    if state == "done":
-        tested = {"status": "done", "detail": test.get("answer") or "The Test passed."}
-    elif state in ("queued", "running"):
+    proof = driven if driven and (driven.get("created_at") or 0) > (
+        test.get("created_at") or 0) else None
+    if state in ("queued", "running"):
         tested = {"status": "running", "detail": test.get("progress") or "Testing…"}
+    elif state == "done":
+        tested = {"status": "done", "detail": test.get("answer") or "The Test passed.",
+                  "at": test.get("finished_at") or test.get("created_at")}
+    elif proof:
+        steps = int(proof.get("steps") or 0)
+        tested = {"status": "done", "at": proof.get("finished_at") or proof.get("created_at"),
+                  "detail": f"An errand drove the screen like a person ({steps} step"
+                            f"{'' if steps == 1 else 's'}), which is what the Test checks."}
     elif state:
         tested = {"status": "not_yet", "detail": test.get("error") or test.get("needs_you")
                   or "The last Test did not finish."}
     else:
-        tested = {"status": "not_yet", "detail": "Not tested yet."}
+        tested = {"status": "optional",
+                  "detail": "The first errand driven like a person proves this "
+                            "too. Run it to check, before a real errand, that Claude Code "
+                            "can see and use this screen."}
     return {"signed_in": code.get("status") == "done",
             "sign_in_detail": code.get("detail") or "",
             "test": tested,
-            "ready": code.get("status") == "done" and tested["status"] == "done"}
+            "ready": code.get("status") == "done"}

@@ -53,7 +53,7 @@ import setup_state  # noqa: E402
 import tasks as errands  # noqa: E402
 import vault  # noqa: E402
 import vnc_bridge  # noqa: E402
-from browser import Chrome  # noqa: E402
+from browser import Chrome, _screen_size  # noqa: E402
 
 log = logging.getLogger("bruh_browser")
 
@@ -96,7 +96,9 @@ def options() -> dict:
                 "BROWSER_NOTIFY_STUCK", "true").strip().lower() not in ("false", "0", "no"),
             "max_turns": num("BROWSER_MAX_TURNS", "80"),
             "timeout_minutes": num("BROWSER_TIMEOUT_MINUTES", "30"),
-            "tolerance_percent": num("BROWSER_TOLERANCE_PERCENT", "0", float)}
+            "tolerance_percent": num("BROWSER_TOLERANCE_PERCENT", "0", float),
+            # The live screen's shape, so the page draws it at that shape.
+            "screen": list(_screen_size())}
 
 
 def run_config() -> runner.RunConfig:
@@ -221,7 +223,7 @@ async def h_state(request):
     chrome = _chrome(request)
     steps = await asyncio.to_thread(setup_state.steps, errs.last_test("extension"),
                                     errs.last_blocked())
-    direct = setup_state.direct(steps, errs.last_test("direct"))
+    direct = setup_state.direct(steps, errs.last_test("direct"), errs.last_driven())
     picks = errs.browsers.view() if errs.browsers is not None else None
     return web.json_response({
         "browsers": picks,

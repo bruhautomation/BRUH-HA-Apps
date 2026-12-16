@@ -13,7 +13,7 @@ const STATE_WORDS = {
   queued: "Waiting", running: "Working", needs_you: "Waiting for you",
   done: "Done", failed: "Failed", stopped: "Stopped",
 };
-const STEP_WORDS = { done: "Done", not_yet: "Not yet", unknown: "Not proved yet", running: "Testing…" };
+const STEP_WORDS = { done: "Done", not_yet: "Not yet", unknown: "Not proved yet", running: "Testing…", optional: "Optional" };
 const STEP_ACTIONS = {
   1: { how: "",
        buttons: [["Open the Web Store page", "open", "webstore"], ["Open Chrome's extensions page", "open", "extensions", true]] },
@@ -132,8 +132,9 @@ function renderSetup(data) {
   $("#directSteps").replaceChildren(
     row(direct.signed_in, "Claude Code is signed in", direct.signed_in ? "done" : "not_yet", direct.sign_in_detail,
       direct.signed_in ? [] : [el("button", { type: "button", class: "ghost", onclick: () => showStep(3) }, "Show step 3")]),
-    row(direct.test.status === "done", "Test", direct.test.status, direct.test.detail,
-      [el("button", { type: "button", class: direct.test.status === "done" ? "ghost" : "", onclick: () => stepAction("test-direct") }, "Run the Test")]));
+    row(direct.test.status === "done", "Test", direct.test.status,
+      `${direct.test.detail}${direct.test.at ? ` Last proved ${ago(direct.test.at)}.` : ""}`,
+      [el("button", { type: "button", class: direct.test.status === "not_yet" ? "" : "ghost", onclick: () => stepAction("test-direct") }, "Run the Test")]));
   box.hidden = !state.setupOpen;
   $("#setupToggle").setAttribute("aria-expanded", String(state.setupOpen));
   $("#setupToggle").textContent = state.setupOpen ? "Hide setup" : "Setup";
@@ -287,9 +288,19 @@ function cartChoice(task) {
         } }, "Don't buy")));
 }
 
-function cartTable(cart) {
+// Whether the items are in the store's cart is read from the cart itself:
+// only a cart read back from the store's cart page is called in the cart.
+function cartTable(cart, task) {
   if (!cart || !cart.items || !cart.items.length) return null;
   const cur = cart.currency || "";
+  const finished = task && task.state === "done";
+  const where = task && task.found_cart === cart ? null
+    : cart.on_review_page ? (finished ? "In the cart: read back from the store's cart page."
+      : "In the cart when it last checked the store's cart page; it stopped before checking again.")
+      : "Found, not confirmed in the cart: it did not read these back from the store's cart page.";
+  const total = cart.total === null || cart.total === undefined
+    ? el("td", { class: "n unconfirmed", colspan: "2", text: "Not confirmed at checkout" })
+    : el("td", { class: "n", colspan: "2", text: money(cart.total, cur) });
   const rows = cart.items.map((it) => el("tr", {},
     el("td", { text: it.name }), el("td", { class: "n", text: `× ${it.quantity}` }),
     el("td", { class: "n", text: money(it.price, cur) })));
@@ -297,13 +308,13 @@ function cartTable(cart) {
     el("td", { text: f.name }), el("td", {}), el("td", { class: "n", text: money(f.amount, cur) })));
   return el("div", {},
     cart.store ? el("p", { class: "muted", text: `At ${cart.store}` }) : null,
+    where ? el("p", { text: where }) : null,
     cart.delivery ? el("p", { text: `Delivery: ${cart.delivery}` }) : null,
     el("table", { class: "cart" },
       el("thead", {}, el("tr", {}, el("th", { text: "Item" }), el("th", { class: "n", text: "Qty" }),
         el("th", { class: "n", text: "Price" }))),
       el("tbody", {}, rows, fees),
-      el("tfoot", {}, el("tr", {}, el("td", { text: "Total" }), el("td", {}),
-        el("td", { class: "n", text: money(cart.total, cur) })))),
+      el("tfoot", {}, el("tr", {}, el("td", { text: "Total" }), total))),
     (cart.substitutions || []).length ? el("p", { text: `Substituted: ${cart.substitutions.join("; ")}` }) : null,
     (cart.left_out || []).length ? el("p", { text: `Left out: ${cart.left_out.join("; ")}` }) : null);
 }
@@ -345,7 +356,7 @@ function afterBox(task) {
   if (task.can_follow_up && !boughtFrom(id)) {
     const key = `fu-${id}`;
     const area = el("textarea", { id: key, rows: "1", maxlength: "2000",
-      placeholder: "Follow up, for example: also add bananas",
+      placeholder: "For example: also add bananas",
       oninput: (e) => { state.drafts[key] = e.target.value; } });
     area.value = state.drafts[key] || "";
     const send = () => {
@@ -361,6 +372,21 @@ function afterBox(task) {
     el("button", { type: "button", class: "ghost", onclick: () => startErrand(false, task.prompt, task.history === true) }, "Run it again"),
     el("button", { type: "button", class: "ghost", onclick: () => { $("#composeText").focus(); $("#compose").scrollIntoView({ behavior: "smooth", block: "start" }); } }, "New errand")));
   return el("div", { class: "after" }, kids);
+}
+
+// An errand the Claude usage limit stopped: said in the household's words,
+// with when it can go on, and once that has passed, a way to go on.
+function limitBox(task, now) {
+  const at = Number(task.limit_resets_at) || 0;
+  const reset = at && now >= at;
+  const when = at ? new Date(at * 1000).toLocaleTimeString([], { hour: "numeric", minute: "2-digit" }) : "";
+  const text = reset ? "brAIn's Claude usage ran out, so this errand stopped partway. The usage has reset: it can be continued now."
+    : at ? `brAIn's Claude usage ran out, so this errand stopped partway. It can be continued after ${when}, when the usage resets.`
+      : "brAIn's Claude usage ran out, so this errand stopped partway. It can be continued once the usage resets.";
+  const go = reset && task.can_follow_up && !boughtFrom(task.id) ? el("div", { class: "actions" },
+    el("button", { type: "button", onclick: () => errandAction("follow_up", task.id,
+      { words: "Carry on where you stopped." }, "Carrying on in the same tab.") }, "Carry on now")) : null;
+  return el("div", { class: reset ? "callout" : "callout warn" }, el("p", { text }), go);
 }
 
 function errandNodes(task) {
@@ -384,7 +410,8 @@ function errandNodes(task) {
   if (live) kids.push(el("p", { class: "progress" }, el("span", { class: "spinner", "aria-hidden": "true" }),
     el("span", { text: task.progress || "Working" })));
   if (task.state === "needs_you") kids.push(questionBox(task));
-  if (task.error && task.state !== "needs_you") {
+  if (task.failure === "usage_limit" && task.state === "failed") kids.push(limitBox(task, now));
+  else if (task.error && task.state !== "needs_you") {
     const step = task.setup_step;
     kids.push(el("div", { class: task.state === "stopped" ? "callout warn" : "callout bad" },
       el("p", { text: task.error }),
@@ -394,7 +421,7 @@ function errandNodes(task) {
   if (task.order_placed) kids.push(el("div", { class: "callout good" },
     el("strong", { text: `Order placed${task.order_number ? ` (${task.order_number})` : ""}` })));
   if (task.answer && !live) kids.push(el("p", { class: "report", text: task.answer }));
-  const cart = live ? null : cartTable(task.cart || task.found_cart);
+  const cart = live ? null : cartTable(task.cart || task.found_cart, task);
   if (cart) kids.push(cart);
   if (cart && task.cart && !task.purchase && task.state === "done") kids.push(cartChoice(task));
   // A cart BRUH Browser cannot buy is findings only: no Buy this, and the
@@ -723,6 +750,8 @@ function renderScreen(data) {
   if (!open && frame.getAttribute("src")) frame.removeAttribute("src");
   $("#screenCount").textContent = open ? "" : "Hidden: open to watch";
   $("#fullLink").href = screenUrl();
+  const shape = (data.options && data.options.screen) || [];
+  if (shape[0] > 0 && shape[1] > 0) frame.style.aspectRatio = `${shape[0]} / ${shape[1]}`;
   const c = data.chrome;
   const words = [];
   if (!c.running) words.push(`Chrome is starting${c.restarts ? ` (restarted ${c.restarts} times)` : ""}…`);
@@ -734,8 +763,10 @@ function renderScreen(data) {
 function renderPill(data) {
   const pill = $("#pill");
   const cur = data.current;
-  let text = data.ready ? "Ready" : "Setup needed";
-  let cls = data.ready ? "is-done" : "is-not_yet";
+  // Ready when either way of driving can run an errand.
+  const ready = data.ready || Boolean(data.direct && data.direct.ready);
+  let text = ready ? "Ready" : "Setup needed";
+  let cls = ready ? "is-done" : "is-not_yet";
   if (cur && (cur.state === "running" || cur.state === "queued")) { text = "Working"; cls = "is-running"; }
   if ((cur && cur.state === "needs_you") || others(data).length) { text = "Needs you"; cls = "is-needs_you"; }
   pill.textContent = text;

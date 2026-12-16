@@ -1,5 +1,19 @@
 # Changelog
 
+## 0.4.6
+
+### Changed
+
+- The live browser keeps the shape of its screen, so on a phone it is no taller than the screen it shows and How this works is a short scroll below it (#2053).
+- How this works says once, in one bullet, when an errand stops to ask you, where the question shows and how to answer (#2054).
+- Driving like a person no longer waits on its own Test: an errand that already drove the screen that way counts as the Test passing, with when, and otherwise the Test is marked optional and says why you would run it (#2055).
+- The follow-up box's example fits on one line on a phone (#2056).
+
+### Fixed
+
+- An errand stopped by the Claude usage limit says in plain words that brAIn's usage ran out and when it can carry on, offers Carry on now once the usage has reset, and says whether the items listed are in the cart or were only found (#2051).
+- A cart that never reached a total reads "Not confirmed at checkout" in its Total row instead of an empty amount (#2052).
+
 ## 0.4.5
 
 ### Fixed
