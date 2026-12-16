@@ -645,16 +645,6 @@ def cause_words(cause: dict | None) -> str:
     return f", set by the {domain} {name}"
 
 
-def _context_ran(new_state: dict, event: dict) -> bool:
-    """Whether the change's context (the new state's, else the event's)
-    says something Home Assistant ran made it (`actions.context_kind`)."""
-    import actions  # noqa: PLC0415 — panel-local, pure
-
-    context = new_state.get("context") if isinstance(
-        new_state.get("context"), dict) else event.get("context")
-    return actions.context_kind(context) == "run"
-
-
 def from_state_change(event: dict, ctx: RegistryContext, now: float,
                       rhythm_payload: dict | None = None,
                       tz: dt.tzinfo | None = None,
@@ -735,11 +725,6 @@ def from_state_change(event: dict, ctx: RegistryContext, now: float,
     text = f"{friendly} {was or 'unknown'} → {said}" if was \
         else f"{friendly} → {said}"
     text += cause_words(cause)
-    if cause is None and _context_ran(new_state, event):
-        # No run the bus saw, but the change's own context has a parent
-        # and no user: something Home Assistant ran set it, and a look
-        # reading a bare "off → on" called that a person's doing (#2044).
-        text += ", set by something Home Assistant ran, not by hand"
     kind = "presence" if person else "state"
     return make(
         kind, entity, now=now, source="eventbus", text=text,

@@ -11014,11 +11014,7 @@ TOOLS = [
             "each one — an automation (named), a script, a scene, a person, a "
             "voice command, or brAIn itself. A state says WHAT; this says WHO. "
             "Use it for 'why did the hall light come on', 'why is the heating "
-            "running', and before blaming an automation for anything. A "
-            "change whose cause is unattributed was NOT shown to be made by "
-            "hand: when it carries driven_by, those automations or scripts "
-            "act on it, so check whether one ran then before calling it a "
-            "person's doing."
+            "running', and before blaming an automation for anything."
         ),
         "inputSchema": {
             "type": "object",
@@ -11516,9 +11512,7 @@ TOOLS = [
             "What changed in the house recently, with a cause on every row, plus "
             "the times a person undid something an automation had just done. Use "
             "it for 'what happened last night', 'what has brAIn been doing', and "
-            "for finding the automations this house is fighting with. An "
-            "unattributed row is not a change made by hand; one with "
-            "driven_by is on something those automations or scripts act on."
+            "for finding the automations this house is fighting with."
         ),
         "inputSchema": {
             "type": "object",

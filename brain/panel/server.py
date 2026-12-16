@@ -2033,7 +2033,6 @@ BRIEF_TEXT_KEY = "brief_last_text"
 BRIEF_STATE: dict = {"last_sent": schedule_store.get(BRIEF_SENT_KEY),
                      "last_text": schedule_store.get_text(BRIEF_TEXT_KEY),
                      "last_reasons": [], "last_error": "",
-                     "last_note": "",
                      # When the morning window last became a signal. In
                      # memory only: a lost stamp costs one extra line in
                      # one batch, where persisting it would be a second
@@ -2183,29 +2182,6 @@ def _about_lines(entities) -> list[str]:
     return lines
 
 
-def _driver_runs(states: list[dict]) -> dict[str, list[float]]:
-    """`{entity_id: [epoch]}` — when each automation and script that acts
-    on the entity last ran, off this morning's states (`last_triggered`),
-    matched to `_driven_names` by name. What `actions.by_hand` holds a
-    change with no recorded cause against: a rule that ran when the light
-    came on made it; one that only names it did not (#2044)."""
-    ran: dict[str, float] = {}
-    for st in states or ():
-        if not isinstance(st, dict):
-            continue
-        eid = str(st.get("entity_id") or "")
-        if not eid.startswith(("automation.", "script.")):
-            continue
-        attrs = st.get("attributes") or {}
-        at = brief._parse_iso(attrs.get("last_triggered"))
-        name = str(attrs.get("friendly_name") or "")[:80]
-        if at is not None and name:
-            ran[name] = max(at, ran.get(name, 0.0))
-    return {eid: [ran[n] for n in names if n in ran]
-            for eid, names in _driven_names().items()
-            if any(n in ran for n in names)}
-
-
 def _brief_morning(now: float, night: dict) -> dict:
     """`brief.morning_facts` over what `_brief_overnight` fetched."""
     if not night.get("states"):
@@ -2232,8 +2208,7 @@ def _brief_morning(now: float, night: dict) -> dict:
             closures_store=store, bucket=bucket, clock=clock,
             labels={eid: row.get("labels") for eid, row in _NAMES.items()
                     if isinstance(row, dict) and row.get("labels")},
-            door_pairs=dict(_DOOR_PAIRS),
-            runs=_driver_runs(night.get("states") or []))
+            door_pairs=dict(_DOOR_PAIRS))
     except Exception as exc:  # noqa: BLE001 — a reason lost, not the brief
         log.info("brief could not read this morning: %s", exc)
         return {}
@@ -2275,7 +2250,6 @@ async def _send_brief(now: float) -> str:
     held_rows = await asyncio.to_thread(
         findings_store.outbound, [r for r in held if isinstance(r, dict)])
     tail = brief.held_lines(held_rows)
-    BRIEF_STATE["last_note"] = ""
     if not reasons and not tail:
         # The whole point. "All quiet" every morning is the message people
         # mute, and it would cost a Claude turn to produce.
@@ -2337,47 +2311,23 @@ async def _brief_paragraph(now: float, state: dict,
     # asked for once more with what it typed, and never sent as written.
     prompt, times = brief.tokenise(brief.frame(reasons, state))
     system = await asyncio.to_thread(_voiced, brief.SYSTEM)
-    # And every figure is settled in its own field before the message is
-    # written (#2041): a message giving a figure it did not settle — a value
-    # and then its correction — is asked for once more. A second reply
-    # still unsettled is sent without the sentences holding those numbers
-    # (`brief.without_unsettled`), else the first reply treated the same
-    # way; this check alone never withholds while anything is left.
-    replies: list[tuple[str, list | None]] = []
-    strays: list[str] = []
-    loose: list[str] = []
+    body, strays = "", []
     for attempt in range(2):
-        notes = ([brief.retry_note(strays)] if strays else []) + (
-            [brief.figures_note(loose)] if loose else [])
         asked = prompt if not attempt else (
-            prompt + "\n\n" + "\n\n".join(notes))
+            prompt + "\n\n" + brief.retry_note(strays))
         result = await _claude(
             engine.run_analyst, asked, system,
             eff_model(), brief.TIMEOUT_S, brief.MAX_TURNS,
-            "brief", job="brief", schema=brief.SCHEMA)
+            "brief", job="brief")
         if not result.get("ok"):
             BRIEF_STATE["last_error"] = str(result.get("error") or "no reply")
             log.warning("morning brief failed: %s", BRIEF_STATE["last_error"])
-            # A retry that failed as a run keeps the first reply.
+            return None
+        body, strays = brief.fill(
+            brief.tidy(result.get("text") or result.get("raw") or ""),
+            times, style)
+        if not strays:
             break
-        data = _answer(result)
-        message, figures = brief.reply_of(data)
-        if not message and not isinstance(data, dict):
-            # Prose with no object (an older CLI, a reply that ignored the
-            # schema): the text, through the same time check, with no
-            # figures to hold it to.
-            message = str(result.get("text") or result.get("raw") or "")
-            figures = None
-        replies.append((message, figures))
-        loose = (brief.unsettled(message, figures)
-                 if figures is not None else [])
-        _body, strays = brief.fill(brief.tidy(message), times, style)
-        if not strays and not loose:
-            break
-    if not replies:
-        return None
-    message, figures = replies[-1]
-    body, strays = brief.fill(brief.tidy(message), times, style)
     if strays:
         BRIEF_STATE["last_error"] = (
             "the reply wrote a time of day itself instead of the measured "
@@ -2385,24 +2335,6 @@ async def _brief_paragraph(now: float, state: dict,
         log.warning("morning brief: %s (%s)", BRIEF_STATE["last_error"],
                     ", ".join(strays[:4]))
         return None
-    if figures is not None and brief.unsettled(message, figures):
-        body, removed = "", []
-        for msg, figs in reversed(replies):
-            kept, cut = brief.without_unsettled(msg, figs or [])
-            filled, typed = brief.fill(brief.tidy(kept), times, style)
-            if filled and not typed:
-                body, removed = filled, cut
-                break
-        if not body:
-            BRIEF_STATE["last_error"] = (
-                "every sentence of the reply gave a figure it had not "
-                "settled, so nothing was left to send")
-            log.warning("morning brief: %s", BRIEF_STATE["last_error"])
-            return None
-        BRIEF_STATE["last_note"] = (
-            "sent without the sentences holding figures it had not "
-            "settled: " + " | ".join(removed)[:400])
-        log.info("morning brief: %s", BRIEF_STATE["last_note"])
     if not body:
         BRIEF_STATE["last_error"] = "the reply was too short to send"
         log.warning("morning brief: %s", BRIEF_STATE["last_error"])
@@ -2468,7 +2400,6 @@ def _rhythm_diagnostics() -> dict:
         "brief_last_sent": int(BRIEF_STATE["last_sent"]),
         "brief_last_reasons": len(BRIEF_STATE["last_reasons"]),
         "brief_last_error": BRIEF_STATE["last_error"],
-        "brief_last_note": BRIEF_STATE.get("last_note", ""),
     }
 
 
@@ -15864,8 +15795,6 @@ def _note_registry(snapshot: dict) -> None:
         _OPERATED.update(house_book.operated_by(snapshot.get("automations")))
         _SCRIPTED.clear()
         _SCRIPTED.update(house_book.scripted_by(snapshot.get("scripts")))
-        _DRIVEN_DEVICES.clear()
-        _DRIVEN_DEVICES.update(_driven_devices_map(snapshot))
     except Exception as exc:  # noqa: BLE001
         log.debug("driven-by note failed: %s", exc)
     _note_world(snapshot)
@@ -16063,54 +15992,6 @@ _LIVE_READINGS: dict[str, float | None] = {}
 _OPERATED: dict[str, list[dict]] = {}
 # ...and each script's sequence (`house_book.scripted_by`, #1310).
 _SCRIPTED: dict[str, list[dict]] = {}
-# The devices an automation's or script's step targets by device rather
-# than by entity (`{device_id: [name]}`): an indicator light an automation
-# sets through its device's action is driven as surely as one it names.
-_DRIVEN_DEVICES: dict[str, list[str]] = {}
-
-
-def _driven_devices_map(snapshot: dict) -> dict[str, list[str]]:
-    out: dict[str, list[str]] = {}
-    scripts = snapshot.get("scripts")
-    bodies = [(str(c.get("alias") or c.get("id") or "an automation"), c)
-              for c in snapshot.get("automations") or [] if isinstance(c, dict)]
-    bodies += [(str(b.get("alias") or sid), {"actions": b.get("sequence")})
-               for sid, b in (scripts.items() if isinstance(scripts, dict)
-                              else ()) if isinstance(b, dict)]
-    for name, cfg in bodies:
-        for call in shadow.would_do(cfg):
-            devs = call.get("device_id") or ()
-            # `shadow._call` gives one id as a string, several as a list.
-            for dev in ([devs] if isinstance(devs, str) else devs):
-                names = out.setdefault(str(dev), [])
-                if name[:80] not in names:
-                    names.append(name[:80])
-    return out
-
-
-def _driven_names() -> dict[str, list[str]]:
-    """`{entity_id: [name]}` — every automation and script whose steps act
-    on the entity, by its id or by its device's: what `actions.by_hand`
-    and `actions.with_drivers` read before anything is called a person's
-    doing (#2044). Off the last checks pass; empty before the first."""
-    out: dict[str, list[str]] = {}
-
-    def add(eid: str, name: str) -> None:
-        names = out.setdefault(eid, [])
-        if name and name not in names:
-            names.append(name)
-
-    for eid, rows in list(_DRIVEN_BY.items()):
-        for row in rows or ():
-            add(eid, str(row.get("alias") or ""))
-    for eid, rows in list(_SCRIPTED.items()):
-        for row in rows or ():
-            add(eid, str(row.get("alias") or ""))
-    if _DRIVEN_DEVICES:
-        for eid, dev in list(_DEVICE_OF.items()):
-            for name in _DRIVEN_DEVICES.get(str(dev)) or ():
-                add(eid, name)
-    return {eid: names for eid, names in out.items() if names}
 
 
 async def _recent_history(ids: list[str], hours: float,
@@ -22576,8 +22457,7 @@ def _activity_rows(mined: dict, query) -> dict:
     if cause in actions.CAUSES:
         rows = [r for r in rows if r.get("cause") == cause]
     rows.sort(key=lambda r: float(r.get("ts") or 0), reverse=True)
-    return {"total": len(rows),
-            "actions": actions.with_drivers(rows[:limit], _driven_names()),
+    return {"total": len(rows), "actions": rows[:limit],
             "overrides": list(mined.get("overrides") or [])}
 
 
@@ -22781,8 +22661,7 @@ async def h_activity_entity(request: web.Request) -> web.Response:
         "error": mined.get("error") or "",
         "entity_id": entity_id,
         "start": start, "end": end,
-        "changes": actions.with_drivers(
-            actions.explain(mined["actions"], entity_id), _driven_names()),
+        "changes": actions.explain(mined["actions"], entity_id),
     })
 
 
