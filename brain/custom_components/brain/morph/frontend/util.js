@@ -95,29 +95,9 @@ export function num(v, digits) {
   return digits == null ? n : Number(n.toFixed(digits));
 }
 
-// A span of time in Home Assistant's own units ('s', 'min', 'h'), as a
-// person says it (#2090): "25 min", "1h 25m", "3d 4h", never "85 min" or
-// "5100 s". Anything else is not a duration and answers null.
-const TIME_UNITS = { s: 1, min: 60, h: 3600 };
-export function durationWords(v, unit) {
-  const n = Number(v);
-  if (!isFinite(n) || n < 0 || !Object.prototype.hasOwnProperty.call(TIME_UNITS, unit)) return null;
-  const s = Math.round(n * TIME_UNITS[unit]);
-  if (!s) return `0 ${unit}`;
-  if (s < 60) return `${s} s`;
-  const m = Math.round(s / 60);
-  if (m < 60) return `${m} min`;
-  const h = Math.floor(m / 60);
-  if (h < 48) return m % 60 ? `${h}h ${m % 60}m` : `${h}h`;
-  const d = Math.floor(h / 24);
-  return h % 24 ? `${d}d ${h % 24}h` : `${d}d`;
-}
-
 export function fmt(v, unit) {
   const n = Number(v);
   if (!isFinite(n)) return String(v);
-  const span = durationWords(n, unit);
-  if (span) return span;
   const d = Math.abs(n) >= 100 ? 0 : Math.abs(n) >= 10 ? 1 : 1;
   return n.toFixed(d).replace(/\.0$/, '') + (unit ? (unit === '%' || unit.startsWith('°') ? unit : ' ' + unit) : '');
 }
@@ -338,62 +318,6 @@ export function cardFailure(e) {
   if (fetchFailed(e)) return 'Card code could not be fetched';
   const said = String((e && e.message) || e || '').replace(/\S*\/morph_cards\/\S*/g, '').replace(/\s+/g, ' ').trim();
   return `Card code failed to load: ${said || 'unknown error'}`;
-}
-
-// What a house's own card gets wrong as it is drawn on a phone, measured
-// (#2085-#2090): the walkthroughs kept finding built cards breaking the
-// card rules in AGENTS.md (a name ending "…", a 30px Lock button, a
-// diagram's labels drawn at 6px, a card pointing at an entity Home
-// Assistant renamed), and a rule only shapes the NEXT card brAIn writes.
-// Read from the drawn page alone: computed styles, boxes, the SVG's own
-// scale and the registry. Answers [{k, t, ...}] (at most `max`):
-//   cut   text cut with an ellipsis or a line clamp      {t}
-//   small a press target under 40px                       {t, w, h}
-//   tiny  a diagram label under 12px as drawn             {t, px}
-//   gone  an entity id Home Assistant no longer has       {t: the id}
-export function cardFaults(el, cfg, hass, max = 12) {
-  const out = [];
-  const seen = new Set();
-  const add = (f) => { const k = f.k + '|' + f.t; if (out.length < max && f.t && !seen.has(k)) { seen.add(k); out.push(f); } };
-  const words = (n) => String((n && (n.innerText || n.textContent)) || '').replace(/\s+/g, ' ').trim().slice(0, 60);
-  const nodes = [];
-  const walk = (root) => { for (const n of root.querySelectorAll('*')) { nodes.push(n); if (n.shadowRoot) walk(n.shadowRoot); } };
-  if (el && el.shadowRoot) walk(el.shadowRoot);
-  if (el) walk(el);
-  for (const n of nodes) {
-    const r = n.getBoundingClientRect();
-    if (r.width < 1 || r.height < 1) continue;
-    const cs = getComputedStyle(n);
-    if (cs.visibility === 'hidden') continue;
-    if (n instanceof SVGElement) {
-      if (n.localName === 'text' && typeof n.getScreenCTM === 'function') {
-        const m = n.getScreenCTM();
-        const px = m ? parseFloat(cs.fontSize) * Math.hypot(m.a, m.b) : 0;
-        if (px && px < 12) add({ k: 'tiny', t: words(n), px: Math.round(px * 10) / 10 });
-      }
-      continue;
-    }
-    const hasText = [...n.childNodes].some((c) => c.nodeType === 3 && c.nodeValue.trim());
-    if (hasText && ((cs.textOverflow === 'ellipsis' && n.scrollWidth > n.clientWidth + 1)
-      || (cs.webkitLineClamp && cs.webkitLineClamp !== 'none' && n.scrollHeight > n.clientHeight + 1))) add({ k: 'cut', t: words(n) });
-    if (n.matches('button, a[href], [role=button], select, summary, input:not([type=hidden])') && cs.pointerEvents !== 'none'
-      && !n.matches('p a, li a') && Math.min(r.width, r.height) < 40) {
-      add({ k: 'small', t: words(n) || n.getAttribute('aria-label') || n.localName, w: Math.round(r.width), h: Math.round(r.height) });
-    }
-  }
-  // An entity id in the card's own config that is neither a state nor in
-  // the registry: renamed or removed. Only ids in a domain the house has,
-  // so a file name or a dotted option is never read as one.
-  const states = (hass && hass.states) || {}; const reg = (hass && hass.entities) || {};
-  const domains = new Set(Object.keys(states).map((e) => e.split('.')[0]));
-  const ids = (v, depth = 0) => {
-    if (depth > 6 || v == null) return;
-    if (typeof v === 'string') { if (/^[a-z0-9_]+\.[a-z0-9_]+$/.test(v) && domains.has(v.split('.')[0]) && !own(states, v) && !own(reg, v)) add({ k: 'gone', t: v }); return; }
-    if (Array.isArray(v)) { v.forEach((x) => ids(x, depth + 1)); return; }
-    if (typeof v === 'object') Object.keys(v).forEach((key) => { if (key !== 'type') ids(v[key], depth + 1); });
-  };
-  ids(cfg);
-  return out;
 }
 
 // ------------------------------------------------------------- the Ask bar

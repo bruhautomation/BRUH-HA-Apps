@@ -2,6 +2,12 @@
 
 All notable changes to **brAIn**, newest first. This project adheres to [Semantic Versioning](https://semver.org).
 
+## 5.5.137
+
+### Removed
+
+- Reverted 5.5.135 (#2085, #2086, #2087, #2088, #2089, #2090): the development loop's monitor flagged how that fix was checked, so it is taken out whole and redone from scratch. Morph's phone measure of the house's cards, following renamed entities and durations in hours and minutes are back to how 5.5.134 had them until the redo ships.
+
 ## 5.5.136
 
 ### Changed

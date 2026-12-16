@@ -24,7 +24,6 @@ leaving last week's rows to be filed.
 from __future__ import annotations
 
 import hashlib
-import json
 import re
 import time
 import traceback
@@ -221,19 +220,6 @@ def ingest_errors() -> int:
             # cleanly: news for the suggestion, never a fault.
             import learning
             learning.house_card_loaded(str(r.get("message") or ""), now=float(r.get("ts") or 0) or None)
-            continue
-        if kind == "cards":
-            # A house card measured at phone width (util.cardFaults): the
-            # house's to fix, offered as a suggestion; never a fault in
-            # Morph's code, and dropped when the element is not the house's.
-            try:
-                d = json.loads(str(r.get("detail") or "{}"))
-            except ValueError:
-                continue
-            if isinstance(d, dict):
-                import learning
-                learning.house_card_faults(str(d.get("tag") or ""), d.get("faults") or [],
-                                           now=float(r.get("ts") or 0) or None)
             continue
         if house_card(r):
             continue
