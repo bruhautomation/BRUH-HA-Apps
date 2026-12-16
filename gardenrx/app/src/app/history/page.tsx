@@ -15,6 +15,7 @@ import { AddSprayButton, SprayEventActions } from '@/components/spray-history-ac
 import { HistoryFilter } from '@/components/history-filter';
 import { fetchWeather } from '@/lib/weather';
 import { cumulativeRainSince, rainHoursBetween, sprayMoment } from '@/lib/protection';
+import { formatDay } from '@/lib/garden-clock';
 import { productLabel } from '@/lib/product-label';
 import { cropPillStyle } from '@/lib/crop-colors';
 import { categoryForCrop, CATEGORY_ORDER, type CropCategory } from '@/lib/crop-category';
@@ -197,6 +198,7 @@ export default async function HistoryPage({
                     // coverage. Use the *soonest* such spray; if none, it runs to now.
                     const eventCropIds = new Set(eventCrops.map((ec) => ec.crop_id));
                     let nextReplacementDate: Date | undefined;
+                    let nextReplacementDay = '';
                     for (const laterEvent of filteredEvents) {
                       if (laterEvent.id === event.id) continue;
                       const laterDate = sprayMoment(laterEvent);
@@ -205,6 +207,7 @@ export default async function HistoryPage({
                       if (!laterCropIds.some((id) => eventCropIds.has(id))) continue; // must share a crop
                       if (!nextReplacementDate || laterDate < nextReplacementDate) {
                         nextReplacementDate = laterDate;
+                        nextReplacementDay = laterEvent.date;
                       }
                     }
 
@@ -267,15 +270,11 @@ export default async function HistoryPage({
                           <div className="flex items-center gap-2 mb-2">
                             <CalendarDays className="w-3.5 h-3.5 text-muted-foreground" />
                             <p className="font-heading font-semibold text-sm tracking-tight">
-                              {new Date(`${event.date.slice(0, 10)}T12:00:00Z`).toLocaleDateString(
-                                'en-US',
-                                {
-                                  weekday: 'short',
-                                  month: 'short',
-                                  day: 'numeric',
-                                  timeZone: 'UTC',
-                                }
-                              )}
+                              {formatDay(event.date, {
+                                weekday: 'short',
+                                month: 'short',
+                                day: 'numeric',
+                              })}
                             </p>
                             <div className="ml-auto flex items-center gap-2">
                               {event.volume_gallons != null && (
@@ -371,7 +370,7 @@ export default async function HistoryPage({
                                 <span className="font-medium">
                                   {rainSinceSpray.toFixed(1)}&quot; rain
                                   {isReplaced
-                                    ? ` before next spray (${nextReplacementDate!.toLocaleDateString('en-US', { month: 'short', day: 'numeric' })})`
+                                    ? ` before next spray (${formatDay(nextReplacementDay, { month: 'short', day: 'numeric' })})`
                                     : ' since spray'}
                                 </span>
                                 {rainWashed && !isReplaced && (

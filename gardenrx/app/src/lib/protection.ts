@@ -7,7 +7,7 @@ import type {
   IngredientType,
 } from './database.types';
 import { COVERAGE_DEFAULTS } from '@/config/thresholds';
-import { gardenMoment, gardenStamp } from '@/lib/garden-clock';
+import { formatDay, gardenMoment, gardenStamp } from '@/lib/garden-clock';
 
 // Coverage status for a crop + coverage type
 export type CoverageStatus = 'green' | 'yellow' | 'red';
@@ -144,14 +144,16 @@ export function computeCoverage(
   // Rain fell within the rain-fast window, so the spray was vulnerable before bonding.
   const wasRainedOnBeforeRainFast = rainDuringRainFast > 0;
 
-  // Build label
+  // Build label. The date is the spray's calendar day, the same day wherever
+  // this runs (formatting its UTC midnight showed the day before in the US).
+  const applied = formatDay(record.event.date, { month: 'short', day: 'numeric' });
   let label: string;
   if (status === 'red' && daysRemaining <= 0) {
-    label = `${product.brand} applied ${formatDate(dateApplied)} — coverage expired`;
+    label = `${product.brand} applied ${applied} — coverage expired`;
   } else if (status === 'red') {
-    label = `${product.brand} applied ${formatDate(dateApplied)} — rain-washed (${cumulativeRainInches.toFixed(1)}" since spray)`;
+    label = `${product.brand} applied ${applied} — rain-washed (${cumulativeRainInches.toFixed(1)}" since spray)`;
   } else {
-    label = `${product.brand} applied ${formatDate(dateApplied)} — ${daysRemaining} day${daysRemaining !== 1 ? 's' : ''} remaining`;
+    label = `${product.brand} applied ${applied} — ${daysRemaining} day${daysRemaining !== 1 ? 's' : ''} remaining`;
     if (cumulativeRainInches > 0) {
       label += ` (${cumulativeRainInches.toFixed(1)}" rain since spray)`;
     }
@@ -168,10 +170,6 @@ export function computeCoverage(
     wasRainedOnBeforeRainFast,
     label,
   };
-}
-
-function formatDate(d: Date): string {
-  return d.toLocaleDateString('en-US', { month: 'short', day: 'numeric' });
 }
 
 /**

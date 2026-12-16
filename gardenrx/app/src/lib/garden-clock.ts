@@ -35,3 +35,16 @@ export function gardenMoment(stamp: string): Date {
   for (let i = 0; i < 2; i++) at = wall - (Date.parse(`${gardenStamp(new Date(at))}:00Z`) - at);
   return new Date(at);
 }
+
+/**
+ * A calendar day ("YYYY-MM-DD", or a value starting with one) in words, the
+ * same day on the server and in any browser. A date-only value parsed with
+ * `new Date` is UTC midnight, and formatting that on a US clock shows the day
+ * before; this formats the day itself.
+ */
+export function formatDay(day: string, options: Intl.DateTimeFormatOptions): string {
+  return new Date(`${day.slice(0, 10)}T12:00:00Z`).toLocaleDateString('en-US', {
+    ...options,
+    timeZone: 'UTC',
+  });
+}

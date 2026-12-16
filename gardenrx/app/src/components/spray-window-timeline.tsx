@@ -3,7 +3,7 @@
 import { useState } from 'react';
 import type { HourlyForecast, SprayRating } from '@/lib/weather';
 import { sprayHours } from '@/lib/weather';
-import { gardenStamp } from '@/lib/garden-clock';
+import { formatDay, gardenStamp } from '@/lib/garden-clock';
 import { ratingColors, ratingColorsLight } from '@/lib/theme';
 
 export function SprayWindowTimeline({
@@ -48,12 +48,7 @@ export function SprayWindowTimeline({
     const hour = Number(h.time.slice(11, 13));
     if (hour < 5) continue;
 
-    const dayKey = new Date(`${h.time.slice(0, 10)}T12:00:00Z`).toLocaleDateString('en-US', {
-      weekday: 'short',
-      month: 'short',
-      day: 'numeric',
-      timeZone: 'UTC',
-    });
+    const dayKey = formatDay(h.time, { weekday: 'short', month: 'short', day: 'numeric' });
 
     const r = rated[i];
     const off = r.over ? 'Past' : r.dark ? 'Dark' : null;
