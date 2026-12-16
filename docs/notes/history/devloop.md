@@ -73,3 +73,181 @@ Four seams were open when the closed-loop work began:
 - **The silent Screens stream.** The Screens stream last filed a panel audit on brAIn 3.0.1 and nothing for 4.x or 5.x, and nobody could tell: a pass with no Chromium, unreadable states, a capture that raised or no redacted picture returned `skipped` or `error` to the press that asked and filed nothing, so a scheduled failure was a silence that read as a clean result.
 - **Releases never photographed.** A weekly schedule against several releases a day meant most releases were never photographed.
 - **The pass thrown away** (#890). On a house with about fifteen of brAIn's screens, a couple of dozen dashboard tabs, Morph and thirty add-on screens the pass hit its fixed fifteen minutes, `wait_for` threw the whole capture away, and it said "the screens could not be captured: " with nothing after the colon — a timeout's text is empty, and `f"{exc or type(exc).__name__}"` never falls back because an exception is always truthy.
+
+## Moved out in the December 2026 consolidation
+
+What an old release did, how a bug was found, issue numbers, and pointers to tests removed with the old suite, taken out of `docs/notes/devloop.md`; each fragment is the text that was cut, word for word, under the rule it came from. The rule itself stayed in the note, in the present tense. Five lead sentences of the closed-loop rule were written as what used to be wrong; they now say what holds, and their old wording is kept below. One bullet contradicted the code and was rewritten from it: the `devloop-guard` bullet (below) said the guard fails a `devloop/` PR that changes code with no change under `tests/`, and `.github/scripts/devloop_guard.py` no longer asks for a test with every code change; it refuses a change to `grader_paths` (which include `tests/*.py`) and to anything but the version line of a `version_only_files` file, and prints the risk tier.
+
+### Self-improvement and development are two switches, and only one sends anything
+
+> because the old label read as self-improvement, which is the opposite.
+
+### The development loop is a dormant developer feature, and every stream is its own switch
+
+> `tests/test_devloop.py` drives it against a real loopback HTTP server speaking GitHub's calls, and the guard over a real git repository.
+
+### A `ready` row that has not gone says why
+
+> `tests/test_devloop_held.py`
+
+### No issue cap unless the owner sets one
+
+> #797
+
+> `tests/test_devloop_no_daily_cap.py`
+
+> `MAX_SENDS_PER_PASS` is gone, the cap has no ceiling, and autopilot no longer raises it.
+
+### Every issue carries its facts as one parsed block, and every machine comment its own kind
+
+> `tests/test_devloop_blocks.py`
+
+### No report carries a control character, and a block is held to parsing back
+
+> `tests/test_devloop_block_escapes.py`
+
+### `devloop-guard` (the cloud half)
+
+> - `devloop-guard` is the part that does not depend on a model reading it: it holds the test rules and the manifests' version-only rule, reading `version_only_files` from the BASE branch so a PR cannot loosen it, and it fails a `devloop/` PR that changes code with no change under `tests/` (the skill's "failing test first", held by the half that does not read the skill).
+
+### A noise verdict silences for `stand_down_days`, not for ever
+
+> `tests/test_devloop_stand_down_days.py`
+
+### A follow-up says something only when something is new
+
+> `tests/test_devloop_restamp.py`
+
+> `tests/test_devloop_screen_paths.py`
+
+### The loop is closed by evidence at both ends, and the fix version is what makes a follow-up evidence
+
+> `tests/test_devloop_closed_loop.py`, `tests/test_panel_crash.py`
+
+> **The house read nothing off "Fixed in brAIn x.y.z"**: the version is now read off the closing comment once
+
+> **The owner's own request was never verified**, so once
+
+> **A fault issue carried one sentence and no evidence**: now the journal rows
+
+> **The Resident's judgement reached the cloud through nothing**: the `outcomes` stream is
+
+> And **the panel's own 500s were invisible to every surface**:
+
+> (`tests/test_devloop_verify_after_update.py`)
+
+### Every fix question is one line on ONE item, *Updates to check*
+
+> #1944
+
+> Per-release question rows were one interruption per update, each naming a version.
+
+> — it used to post "Not fixed" for each
+
+### "You check" under Updates to check is answered by a run with a typed verdict per line
+
+> #1948
+
+### A fix line waits for the fix to be RUNNING
+
+> #535
+
+### Seven days after a fix is installed, the house says once whether it held
+
+> `tests/test_devloop_held_seven_days.py`
+
+### A fixed screen is photographed again once its fix is here, and nothing waits on the owner
+
+> `tests/test_devloop_after.py`
+
+### The canary is the house telling the cloud a release broke something
+
+> `tests/test_devloop_canary.py`, `tests/test_devloop_canary_server.py`
+
+### A look with no run to write it up is filed as typed
+
+> `tests/test_devloop.py::TestALookIsNeverDropped`
+
+### The other BRUH add-ons reach the loop from outside, and a fix to one is waited for in ITS release
+
+> `tests/test_devloop_siblings.py`
+
+> (`TestTheCatalogIsTheRepository`)
+
+> BRUH Twinkly shipped missing from every hand-typed copy (report_bug refused it), while the catalog-fed places had it.
+
+> `tests/test_devloop_owner_words_whole.py`
+
+### The corpus stream files first looks the household disagreed with
+
+> `tests/test_devloop_corpus_stream.py`
+
+### Morph's code reports leave with the learning pass
+
+> `tests/test_morph_loops.py`
+
+### The assistant's walkthrough is the stream that USES Morph
+
+> **The assistant's walkthrough (the owner's name for it is Vesper; generated text never says it, `test_one_assistant_name`) is the stream that USES Morph, and it is read-only because the harness is, not because it promises**
+
+> `tests/test_devloop_walkthrough.py`
+
+### The house photographs its own panel, and the page is redacted before the picture, never after
+
+> `tests/test_devloop_screens.py` drives a real Chromium over a planted page and asserts the text left on it
+
+> `tests/test_devloop_screen_paths.py` runs every product through both
+
+### Every BRUH screen is photographed, and nothing photographed can act
+
+> `tests/test_devloop_screen_targets.py` drives a real Chromium with the guard on and the real harness routes drawing Morph's and BRUH Print's own code
+
+> held equal to each `index.html` by a test
+
+> `tests/test_devloop_screenshot_card.py`
+
+### The screenshot tool photographs Home Assistant's own dashboards, in Home Assistant, signed in as brAIn's system user
+
+> `test_screens_ha` and the real-HA check hold that
+
+### The screenshot tool photographs brAIn as a phone's sidebar shows it
+
+> #836
+
+### The harness draws Morph's own custom cards with their own code
+
+> `test_morphs_own_custom_cards_are_drawn_by_their_code`
+
+### The harness draws Morph as the Home tab runs it, and finds a card in a folded room
+
+> `tests/test_devloop_morph_home.py`
+
+### What the preview leaves out is said as the preview's, in the picture and in the charter
+
+> #1125, #1128
+
+### A picture waits for the questions a chart draws from, and a phone's press is a finger
+
+> `tests/test_devloop_history_and_press.py`
+
+### The harness's question to Home Assistant is bounded by the server, not only by the page
+
+> `tests/test_harness_ws_bounded.py`
+
+### An opened card is photographed from its top, under the page's own bar
+
+> #885
+
+### The Screens audit measures only what is drawn
+
+> #1181
+
+### The layout check reads a colour by painting it, never by its numbers
+
+> #820
+
+> A contrast fault on a mixed colour from before this is not evidence.
+
+### A Screens pass is as long as what it has to photograph, keeps what finished, and an error line is never blank
+
+> #890
