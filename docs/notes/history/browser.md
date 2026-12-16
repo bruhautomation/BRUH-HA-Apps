@@ -26,3 +26,23 @@ What each rule in `docs/notes/browser.md` cost to learn. None of it is needed to
 
 - **brAIn's `sensor.bruh_browser_status` says what the last errand was, never what it said** (#1270: it showed done, a time and 46 steps, and nothing of which errand or store).
 - **The page starts, stops and explains errands itself (0.3.0)** (owner: "I don't understand the errand behavior how Claude is using it (either through brAIn or through other Claude session). It's not clear how to stop a task and start a new one"). Until then the page had no way to start an errand, Stop was at the bottom of the errand card, a single `progress` line was all that said what a run did, and nothing said who asked.
+
+## Moved out in the December 2026 consolidation
+
+The issue numbers, the owner's words and the sentences about older releases, taken out of `docs/notes/browser.md`. Each bullet's bold lead is the rule in the note it came from (or, where a bolded phrase was itself history, that phrase); the rule stayed in the note in the present tense. Also regrouped there: **A report over `MAX_REPORT` is cut at a word and recorded** moved from the profiles bullet into *A report is stored whole and never cut mid-word*, where it belongs; and the runner's failure-sign bullet now says usage limits are their own typed failure (`runner.limit_outcome`), as the code does, instead of "a sentence".
+
+- **A signed-out cart is findings only, decided from the structured answer, never the report**: #1952. An errand in the fresh, wiped browser offered Buy this while its own report told the person to buy the item themselves.
+- **Every errand says what it was and how it ended, in typed fields**: #1953, #1954, #1956.
+- **Which Claude in Chrome an errand drives is explicit**. The owner: "it never asked which Claude for Chrome instance to use".
+- **From BRUH Browser 0.4.4 the sensor names the errand in the person's words and keeps how it ended** (#1953, #1956). Before 0.4.4 a stopped errand's state was `idle`; it is `stopped`. The rule is in the note as *The sensor names the errand in the person's words and keeps how it ended*.
+- **`tests/manual/bruh_browser_demo_panel.py` plays the panel without Claude or Chrome**: it is how the page was looked at on desktop and at 390px when it was built.
+- **Claude Code's sign-in is borrowed from brAIn, and a sign-in made here wins**. The owner: "I'm logged in to brAIn. Shouldn't they be sharing sessions? I only want to log in once."
+- **An errand runs one of two ways, `control` on the task**. The owner: "One is the Claude chrome extension. The other is direct control … capture screenshots, use the mouse and keyboard like a human … Amazon, LinkedIn, Reddit will pretty much always need the non-extension option".
+- **Direct control reaches Chrome only as a mouse and a keyboard, with a person's timing**. The owner: "only ever use standard mouse and keyboard inputs and ensure it only interacts with chrome exactly like a human would". An earlier `page_text` tool read the clipboard after a select-all and was removed. **Random, not scripted** came from "random behavior … I don't wanna coded hardcoded input … the point is to use this to test websites like a human would". It was checked by hand against a headed Chromium on Xvfb recording events: all trusted, no zero-millisecond gaps, the typed text exact with typos forced to 25%.
+- **A direct errand runs in a fresh, anonymous Chrome**. The owner: "all browser cookies, credentials, identifying tags … reset to a native default state … anonymized so the default state of sites can be tested".
+- **Saved sign-ins: a password goes in and never comes out as text**. The owner: "a credential manager … you have access to them, and can enter them into websites as necessary to log in".
+- **A human check is answered by a person's tap, never by the errand**. The owner: "if you see that, could you ask me, and then if I say yes click it"; a request to tick it automatically was declined.
+- **A usage limit is its own typed failure, never a setup fault or the CLI's raw line**: #2051. The old SIGNS row sent it to `failure="setup"` with no step ("setup needs attention (step ?)").
+- **A cart says whether it is in the cart**: #2051, #2052.
+- **Direct control's Test is optional**: #2055.
+- **The live screen is drawn at the screen's own shape**: #2053.
