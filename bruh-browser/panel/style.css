@@ -262,9 +262,12 @@ button.danger-ink { color: var(--bad); }
 .cart th:last-child, .cart td:last-child { padding-right: 0; }
 .cart td.n, .cart th.n { text-align: right; white-space: nowrap; }
 .cart tfoot td { font-weight: 700; border-bottom: 0; }
+.cart tfoot td.unconfirmed { font-weight: var(--fw-body); color: var(--muted); white-space: normal; }
 
+/* The live screen at its own shape (the page sets the ratio from the
+   screen_resolution option), never taller than most of the window. */
 .screen iframe {
-  width: 100%; height: min(78vh, 900px); min-height: 420px; border: 1px solid var(--line);
+  width: 100%; height: auto; aspect-ratio: 1366 / 900; max-height: min(78vh, 900px); border: 1px solid var(--line);
   border-radius: var(--control-radius); background: #000; display: block;
 }
 details.screen[open] { display: grid; gap: var(--sp-3); }
@@ -293,7 +296,6 @@ details.screen[open] > summary { margin-bottom: 0; }
 @media (max-width: 639.98px) {
   .bar-in { gap: var(--sp-2); }
   .bar button { padding: 0 var(--sp-3); }
-  .screen iframe { height: 56vh; min-height: 300px; }
   /* Every row of buttons shares its row, the same way. */
   .actions button, .actions .button { flex: 1 1 auto; }
   .options button.option { flex: 1 1 100%; }

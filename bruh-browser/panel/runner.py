@@ -61,6 +61,7 @@ from __future__ import annotations
 import json
 import os
 import queue
+import re
 import signal
 import subprocess
 import threading
@@ -285,14 +286,78 @@ SIGNS = (
       "requires a paid", "not available with api", "chrome integration is disabled"), 3,
      "Claude Code's Chrome integration is off for this sign-in. It needs a paid "
      "Claude plan signed in with /login, not an API key: redo step 3."),
-    (("usage limit", "rate limit", "rate_limit_error", "credit balance is too low",
-      "out of extra usage"), None,
-     "Your Claude plan's usage limit was reached, so the errand stopped. Try again "
-     "when it resets."),
 )
 DIALOG_SIGNS = ("javascript dialog", "dialog is open", "alert dialog", "beforeunload",
                 "dialog blocking", "blocked by a dialog")
 FATAL_STEPS = (1, 2, 3)
+
+
+# A usage limit is not a setup fault: the account ran out and comes back by
+# itself. It is read from the CLI's own typed field first (an assistant
+# event with `error: "rate_limit"`); the text is the fallback, and there it
+# is the CLI's own message shapes: the subscription's "You've hit your
+# <window> limit · resets 12am (<zone>)" (the window's name changes, so the
+# words between "hit your" and "limit" are not listed), and the older
+# phrases. Neither alternative crosses a sentence end.
+LIMIT_RE = re.compile(
+    r"\bhit your\b[^.\n|]{0,40}?\blimit\b|usage limit|rate_limit_error|"
+    r"credit balance is too low|out of extra usage", re.IGNORECASE)
+LIMIT_SENTENCE = ("brAIn's Claude usage ran out, so the errand stopped partway. "
+                  "It can be continued once the usage resets.")
+# "resets 12am (America/Chicago)", "resets 11:20pm", "resets Nov 18, 9am".
+RESETS_RE = re.compile(
+    r"\bresets\s+(?:at\s+|on\s+)?"
+    r"(?:(?P<mon>[A-Za-z]{3,9})\.?\s+(?P<day>\d{1,2}),?\s+(?:at\s+)?)?"
+    r"(?P<h>\d{1,2})(?::(?P<m>\d{2}))?\s*(?P<ap>[ap])\.?m\b\.?"
+    r"(?:\s*\((?P<tz>[A-Za-z][A-Za-z0-9_+\-]*(?:/[A-Za-z0-9_+\-]+)*)\))?",
+    re.IGNORECASE)
+# The longest window a plan has is a week; further out is a misread.
+RESET_HORIZON_S = 8 * 86400
+
+
+def limit_resets_at(text: str, now: float | None = None) -> float:
+    """When the usage limit in ``text`` reopens, as epoch seconds, or 0.0
+    when it does not say or cannot be read. A time with no date is its next
+    occurrence, in the zone the message names (else this machine's)."""
+    import datetime as dt
+    now = time.time() if now is None else float(now)
+    m = RESETS_RE.search(str(text or ""))
+    if not m:
+        return 0.0
+    try:
+        hour, minute = int(m.group("h")), int(m.group("m") or 0)
+        if not 1 <= hour <= 12 or minute > 59:
+            return 0.0
+        hour = hour % 12 + (12 if m.group("ap").lower() == "p" else 0)
+        zone = None
+        if m.group("tz"):
+            from zoneinfo import ZoneInfo
+            try:
+                zone = ZoneInfo(m.group("tz"))
+            except Exception:  # noqa: BLE001 — an unknown zone is this machine's
+                zone = None
+        here = dt.datetime.fromtimestamp(now, zone) if zone \
+            else dt.datetime.fromtimestamp(now).astimezone()
+        at = here.replace(hour=hour, minute=minute, second=0, microsecond=0)
+        if m.group("mon"):
+            month = dt.datetime.strptime(m.group("mon")[:3].title(), "%b").month
+            at = at.replace(month=month, day=int(m.group("day")))
+            if at.timestamp() < now - 86400:
+                at = at.replace(year=at.year + 1)
+        elif at.timestamp() <= now:
+            at += dt.timedelta(days=1)
+        stamp = at.timestamp()
+    except (ValueError, OverflowError):
+        return 0.0
+    return stamp if now < stamp <= now + RESET_HORIZON_S else 0.0
+
+
+def limit_outcome(out: dict, text: str) -> dict:
+    """A run the account's usage limit ended: a typed failure with when it
+    reopens, never the CLI's raw line."""
+    out.update(error=LIMIT_SENTENCE, failure="usage_limit", setup_step=None,
+               limit_resets_at=limit_resets_at(text) or None)
+    return out
 
 
 def diagnose(text: str) -> tuple[int | None, str] | None:
@@ -681,6 +746,7 @@ def _run(task: dict, cfg: RunConfig, on_progress, stop) -> dict:
     dialog = False
     blocked = ""      # the extension is waiting on its own prompt
     wrong = ""        # the run is on a browser nobody chose
+    limited = ""      # the CLI said the account's usage ran out (its typed error)
     ended_by = ""
     browser_calls: dict[str, str] = {}
     while True:
@@ -725,6 +791,8 @@ def _run(task: dict, cfg: RunConfig, on_progress, stop) -> dict:
                 break
             say("Starting")
         elif kind == "assistant":
+            if event.get("error") == "rate_limit":
+                limited = " ".join(_texts((event.get("message") or {}).get("content"))) or "limit"
             for block in (event.get("message") or {}).get("content") or []:
                 if not isinstance(block, dict):
                     continue
@@ -796,6 +864,8 @@ def _run(task: dict, cfg: RunConfig, on_progress, stop) -> dict:
         return out
     if result is None:
         tail = " ".join(err_tail[-6:])
+        if limited or LIMIT_RE.search(tail):
+            return limit_outcome(out, f"{limited} {tail}")
         found = diagnose(tail)
         if found:
             out.update(setup_step=found[0], error=found[1], failure="setup")
@@ -822,6 +892,8 @@ def _run(task: dict, cfg: RunConfig, on_progress, stop) -> dict:
                            "ran_out": True}
         return out
     if result.get("is_error") or subtype not in ("success", ""):
+        if limited or LIMIT_RE.search(text):
+            return limit_outcome(out, f"{limited} {text}")
         found = diagnose(text + " " + " ".join(err_tail[-6:]))
         if found:
             out.update(setup_step=found[0], error=found[1], failure="setup")
