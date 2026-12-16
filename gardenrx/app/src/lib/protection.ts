@@ -7,6 +7,7 @@ import type {
   IngredientType,
 } from './database.types';
 import { COVERAGE_DEFAULTS } from '@/config/thresholds';
+import { gardenMoment, gardenStamp } from '@/lib/garden-clock';
 
 // Coverage status for a crop + coverage type
 export type CoverageStatus = 'green' | 'yellow' | 'red';
@@ -115,11 +116,13 @@ export function computeCoverage(
   const expiryDate = new Date(dateApplied);
   expiryDate.setDate(expiryDate.getDate() + intervalDays);
 
-  const rainFastDeadline = new Date(dateApplied);
-  rainFastDeadline.setHours(rainFastDeadline.getHours() + rainFastnessHours);
+  // Rain is weighed from when the spray went on, not from the date's midnight
+  // in UTC (the garden's evening before, in the US).
+  const sprayedAt = sprayMoment(record.event);
+  const rainFastDeadline = new Date(sprayedAt.getTime() + rainFastnessHours * 3600000);
 
-  const cumulativeRainInches = cumulativeRainSince(dateApplied, precipHistory);
-  const rainDuringRainFast = cumulativeRainSince(dateApplied, precipHistory, rainFastDeadline);
+  const cumulativeRainInches = cumulativeRainSince(sprayedAt, precipHistory);
+  const rainDuringRainFast = cumulativeRainSince(sprayedAt, precipHistory, rainFastDeadline);
 
   const msRemaining = expiryDate.getTime() - now.getTime();
   const daysRemaining = Math.max(0, Math.ceil(msRemaining / (1000 * 60 * 60 * 24)));
@@ -172,18 +175,47 @@ function formatDate(d: Date): string {
 }
 
 /**
- * Compute cumulative rainfall since a given date using hourly precipitation history.
- * precipHistory is an array of { time: string (ISO), precipitation: number (inches) }.
+ * When a spray went on. A spray has a date on the garden's calendar; when it
+ * was logged that same day, the moment it was logged is when it went on (a
+ * spray logged at 9 pm went on after the afternoon's shower, not before it).
+ * Logged on another day, only the date is known, and noon on the garden's clock
+ * stands for it.
  */
+export function sprayMoment(event: Pick<SprayEvent, 'date' | 'created_at'>): Date {
+  const day = event.date.slice(0, 10);
+  const logged = event.created_at ? new Date(event.created_at) : null;
+  if (logged && !Number.isNaN(logged.getTime()) && gardenStamp(logged).slice(0, 10) === day) {
+    return logged;
+  }
+  return gardenMoment(`${day}T12:00`);
+}
+
+/**
+ * The hours of precipitation history that fell after `since` and, with
+ * `until`, by `until`. Each stamp is on the garden's clock with no offset and
+ * ends the hour its amount fell in, so the moments are written on the garden's
+ * clock and compared with the stamps as they are: an hour counts when it ended
+ * after `since` and by `until`. Parsing a stamp with `new Date` would read it
+ * on the clock of whatever runs this (UTC on the add-on's server).
+ */
+export function rainHoursBetween(
+  since: Date,
+  precipHistory: Array<{ time: string; precipitation: number }>,
+  until?: Date
+): Array<{ time: string; precipitation: number }> {
+  const from = gardenStamp(since);
+  const to = until ? gardenStamp(until) : null;
+  return precipHistory.filter((h) => {
+    const t = h.time.slice(0, 16);
+    return t > from && (to === null || t <= to);
+  });
+}
+
+/** Inches of rain after `since` (and by `until`), from the hourly precipitation history. */
 export function cumulativeRainSince(
   since: Date,
   precipHistory: Array<{ time: string; precipitation: number }>,
   until?: Date
 ): number {
-  return precipHistory
-    .filter((h) => {
-      const t = new Date(h.time);
-      return t >= since && (!until || t < until);
-    })
-    .reduce((sum, h) => sum + h.precipitation, 0);
+  return rainHoursBetween(since, precipHistory, until).reduce((sum, h) => sum + h.precipitation, 0);
 }

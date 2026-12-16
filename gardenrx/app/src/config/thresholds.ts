@@ -7,17 +7,30 @@
 
 // Inside Home Assistant the add-on's start script reads the house's own
 // location and time zone from Home Assistant and passes them in, so the
-// forecast is for this garden. These are read on the server only; the
+// forecast is for this garden. The environment is read on the server only; the
 // defaults are the orchard the app was first written for.
 const num = (v: string | undefined, fallback: number) => {
   const n = Number(v);
   return v !== undefined && v !== '' && Number.isFinite(n) ? n : fallback;
 };
 
+// The garden's time zone. The server reads it from the environment; a browser
+// cannot, so the root layout writes it on the page (`data-garden-tz`) and code
+// running there reads it back, and the garden's clock is the same on both.
+function gardenTimeZone(): string {
+  if (typeof document !== 'undefined') {
+    const tz = document.documentElement.dataset.gardenTz;
+    if (tz) return tz;
+  }
+  return process.env.GARDENRX_TIMEZONE || 'America/New_York';
+}
+
 export const LOCATION = {
   lat: num(process.env.GARDENRX_LATITUDE, 35.6513),
   lon: num(process.env.GARDENRX_LONGITUDE, -78.8336),
-  timezone: process.env.GARDENRX_TIMEZONE || 'America/New_York',
+  get timezone(): string {
+    return gardenTimeZone();
+  },
 };
 
 // ── Weather spray rating thresholds ──

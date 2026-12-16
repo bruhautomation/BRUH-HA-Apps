@@ -3,6 +3,7 @@
 import { useState } from 'react';
 import type { HourlyForecast, SprayRating } from '@/lib/weather';
 import { sprayHours } from '@/lib/weather';
+import { gardenStamp } from '@/lib/garden-clock';
 import { ratingColors, ratingColorsLight } from '@/lib/theme';
 
 export function SprayWindowTimeline({
@@ -23,13 +24,11 @@ export function SprayWindowTimeline({
 
   if (hourly.length === 0) return null;
 
+  // The forecast's stamps are on the garden's clock: each hour's day and hour
+  // are read from its stamp, and the current hour is now on that clock, so the
+  // grid is right wherever this runs.
   const now = new Date();
-  const currentHour = now.getHours();
-  const currentDayStr = now.toLocaleDateString('en-US', {
-    weekday: 'short',
-    month: 'short',
-    day: 'numeric',
-  });
+  const nowHour = gardenStamp(now).slice(0, 13);
 
   // Group hours by day. An hour already over, or dark, has no rating to act
   // on: it says Past or Dark rather than a rating that reads as a go-ahead.
@@ -46,19 +45,19 @@ export function SprayWindowTimeline({
 
   for (let i = 0; i < Math.min(72, hourly.length); i++) {
     const h = hourly[i];
-    const d = new Date(h.time);
-    const hour = d.getHours();
+    const hour = Number(h.time.slice(11, 13));
     if (hour < 5) continue;
 
-    const dayKey = d.toLocaleDateString('en-US', {
+    const dayKey = new Date(`${h.time.slice(0, 10)}T12:00:00Z`).toLocaleDateString('en-US', {
       weekday: 'short',
       month: 'short',
       day: 'numeric',
+      timeZone: 'UTC',
     });
 
     const r = rated[i];
     const off = r.over ? 'Past' : r.dark ? 'Dark' : null;
-    const isCurrent = dayKey === currentDayStr && hour === currentHour;
+    const isCurrent = h.time.slice(0, 13) === nowHour;
     const list = days.get(dayKey) ?? [];
     list.push({
       hour,

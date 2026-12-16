@@ -13,6 +13,7 @@ import { SearchWrapper } from '@/components/search-wrapper';
 import { ToastProvider } from '@/components/ui/toast';
 import { fetchAppSettings } from '@/lib/queries';
 import { resolveServerTheme } from '@/lib/settings';
+import { LOCATION } from '@/config/thresholds';
 import './globals.css';
 
 const hanken = Hanken_Grotesk({
@@ -62,6 +63,7 @@ export default async function RootLayout({
       data-theme={theme}
       data-theme-mode={settings.theme_mode}
       data-figs={settings.figures}
+      data-garden-tz={LOCATION.timezone}
       className={`${hanken.variable} ${spaceGrotesk.variable} ${jetbrainsMono.variable} antialiased`}
     >
       <body>

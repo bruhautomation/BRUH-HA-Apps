@@ -1,4 +1,5 @@
 import { LOCATION, SPRAY_RATING } from '@/config/thresholds';
+import { gardenStamp } from '@/lib/garden-clock';
 
 export type SprayRating = 'EXCELLENT' | 'GOOD' | 'FAIR' | 'POOR';
 
@@ -99,7 +100,7 @@ async function fetchWeatherNow(): Promise<WeatherData> {
   // garden's calendar: today's hours come from the forecast below, so a UTC
   // "yesterday" that is already the garden's today would count them twice.
   const now = new Date();
-  const today = localStamp(now).slice(0, 10);
+  const today = gardenStamp(now).slice(0, 10);
   const dayBefore = (date: string, n: number) =>
     new Date(Date.parse(`${date}T12:00:00Z`) - n * 86400000).toISOString().slice(0, 10);
   const histStart = dayBefore(today, 30);
@@ -154,7 +155,7 @@ async function fetchWeatherNow(): Promise<WeatherData> {
   // One daylight rule for everything: the garden's own sunrise and sunset on
   // its own clock, so Today, Weather and the spray grid cannot disagree. The
   // forecast's per-hour flag is only the fallback when a day has no sunset.
-  const nowStamp: string = forecast.current.time ?? localStamp(new Date());
+  const nowStamp: string = forecast.current.time ?? gardenStamp(new Date());
   current.isDay = daylightBetween(nowStamp, nowStamp, daily) ?? current.isDay;
   for (const h of hourly) {
     h.isDay =
@@ -176,7 +177,7 @@ async function fetchWeatherNow(): Promise<WeatherData> {
   // not parsed on the server's (each hour's amount fell in the hour before its
   // stamp, so the current hour's stamp is the last one over: `rainAhead`
   // counts the hours after it as still to come).
-  const nowHour = localStamp(now).slice(0, 13);
+  const nowHour = gardenStamp(now).slice(0, 13);
   for (let i = 0; i < Math.min(24, forecast.hourly.time.length); i++) {
     const stamp: string = forecast.hourly.time[i];
     if (stamp.slice(0, 10) === today && stamp.slice(0, 13) <= nowHour) {
@@ -329,35 +330,19 @@ export function findBestSprayWindows(
 
   // Filter to daytime hours (6 AM - 8 PM) and sort by rating
   const ratingOrder: Record<SprayRating, number> = { EXCELLENT: 0, GOOD: 1, FAIR: 2, POOR: 3 };
+  // The stamps are on the garden's clock, so the hour is read from the stamp
+  // and compared with now on that clock, never parsed on this machine's.
+  const nowHour = gardenStamp(now).slice(0, 13);
   return rated
     .filter((w) => {
-      const start = new Date(w.time);
       // The forecast starts at midnight: skip hours that are already over.
-      if (start.getTime() + 3600000 <= now.getTime()) return false;
+      if (w.time.slice(0, 13) < nowHour) return false;
       if (w.isDay === false) return false;
-      const hour = start.getHours();
+      const hour = Number(w.time.slice(11, 13));
       return hour >= 6 && hour <= 20;
     })
     .sort((a, b) => ratingOrder[a.rating] - ratingOrder[b.rating])
     .slice(0, maxResults);
-}
-
-/** "YYYY-MM-DDTHH:MM" for `now` on the garden's own clock (the forecast's clock). */
-function localStamp(now: Date): string {
-  const p = Object.fromEntries(
-    new Intl.DateTimeFormat('en-CA', {
-      timeZone: LOCATION.timezone,
-      year: 'numeric',
-      month: '2-digit',
-      day: '2-digit',
-      hour: '2-digit',
-      minute: '2-digit',
-      hourCycle: 'h23',
-    })
-      .formatToParts(now)
-      .map((x) => [x.type, x.value])
-  );
-  return `${p.year}-${p.month}-${p.day}T${p.hour}:${p.minute}`;
 }
 
 function clock12(h: number): { n: number; ap: 'am' | 'pm' } {
@@ -394,7 +379,7 @@ export interface SprayHour {
  * the next opening and the forecast's day windows all read this, so they agree.
  */
 export function sprayHours(hourly: HourlyForecast[], now: Date = new Date()): SprayHour[] {
-  const nowStamp = localStamp(now);
+  const nowStamp = gardenStamp(now);
   return hourly.map((h, i) => {
     let until: number | null = null;
     for (let j = i + 1; j < hourly.length; j++) {
@@ -422,7 +407,7 @@ export function sprayHours(hourly: HourlyForecast[], now: Date = new Date()): Sp
 
 /** "today", "tomorrow" or "Sat" for a forecast date, on the garden's clock. */
 function dayWord(date: string, now: Date): string {
-  const today = localStamp(now).slice(0, 10);
+  const today = gardenStamp(now).slice(0, 10);
   const tomorrow = new Date(today + 'T12:00:00Z');
   tomorrow.setUTCDate(tomorrow.getUTCDate() + 1);
   if (date === today) return 'today';
@@ -473,9 +458,9 @@ export function freezeNights(
   daily: DailyForecast[],
   now: Date = new Date()
 ): FreezeNight[] {
-  const nowStamp = localStamp(now);
+  const nowStamp = gardenStamp(now);
   const today = nowStamp.slice(0, 10);
-  const soon = localStamp(new Date(now.getTime() + 24 * 3600000));
+  const soon = gardenStamp(new Date(now.getTime() + 24 * 3600000));
   const hourNow = Number(nowStamp.slice(11, 13));
   const word = (night: string) =>
     night < today
@@ -529,7 +514,7 @@ export function rainAhead(
   now: Date = new Date(),
   { days = 3, atLeast = 0.25 }: { days?: number; atLeast?: number } = {}
 ): { inches: number; by: string | null } {
-  const nowStamp = localStamp(now);
+  const nowStamp = gardenStamp(now);
   const today = nowStamp.slice(0, 10);
   let total = 0;
   let by: string | null = null;
@@ -650,7 +635,7 @@ export function nextSprayOpening(
  * clock, read from the forecast's own stamp.
  */
 function nextWetHour(hourly: HourlyForecast[], now: Date): { hours: number; start: string } | null {
-  const nowStamp = localStamp(now);
+  const nowStamp = gardenStamp(now);
   const nowHour = nowStamp.slice(0, 13);
   const minutes = Number(nowStamp.slice(14, 16));
   const current = hourly.findIndex((h) => h.time.slice(0, 13) === nowHour);
