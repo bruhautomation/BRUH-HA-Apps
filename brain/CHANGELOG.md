@@ -2,6 +2,12 @@
 
 All notable changes to **brAIn**, newest first. This project adheres to [Semantic Versioning](https://semver.org).
 
+## 5.5.132
+
+### Fixed
+
+- The morning brief says a light was switched on by a person only when Home Assistant recorded a person doing it; a light Home Assistant itself switched on, or one an automation or script can switch on, is no longer called "switched on by hand", and a light with no record of what switched it on is said that way (#2044).
+
 ## 5.5.131
 
 ### Fixed
