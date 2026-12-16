@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.2.18
+
+### Security
+
+- The panel's build and test tooling takes the security updates for vite and ws. The panel itself is unchanged.
+
 ## 0.2.17
 
 ### Fixed
