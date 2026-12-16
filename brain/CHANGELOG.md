@@ -2,6 +2,21 @@
 
 All notable changes to **brAIn**, newest first. This project adheres to [Semantic Versioning](https://semver.org).
 
+## 5.5.129
+
+### Changed
+
+- Updates brAIn has nothing to say about appear in Needs you as one entry listing their names, with one Add to To Do, Snooze and Ignore for all of them, and count once in the badge; an update with a Wait or a checked Safe keeps its own card (#2078).
+- A To Do item leads with what to do ("Hall sensor: Re-pair it."), with what was found on the line under it (#2080).
+- Near the weekly Claude limit (90% used and over) the status dot and the week's bar turn to the warning colour, and the status and Settings say how much of the week is left and when it resets (#2082).
+
+### Fixed
+
+- Ask on a phone shows its greeting and starter questions straight away, even before or without the list of earlier chats (#2077).
+- Timeline rows say what kind of thing each one is (door, lock, blind and so on), and two different things never share one name in a section (#2079).
+- A frost-night chore lapses once its night has passed, and two chores about the same thing are merged even when it has no device (#2080).
+- A state restored at a Home Assistant restart and a change made hours later are separate Timeline rows, each with its own cause (#2081).
+
 ## 5.5.128
 
 ### Fixed
