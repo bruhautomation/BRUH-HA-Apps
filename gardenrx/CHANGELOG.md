@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.2.22
+
+### Security
+
+- The app takes semver's security update, and its build tooling takes the updates for minimatch and vite.
+
 ## 0.2.21
 
 ### Fixed

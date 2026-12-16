@@ -45,6 +45,12 @@
   "overrides": {
     "vite": "^8.3.5",
     "ip-address": "^10.7.4",
-    "eslint-plugin-react-hooks": "7.0.1"
+    "eslint-plugin-react-hooks": "7.0.1",
+    "@ts-morph/common": {
+      "minimatch": "^11.0.10"
+    },
+    "@typescript-eslint/typescript-estree": {
+      "minimatch": "^11.0.10"
+    }
   }
 }
