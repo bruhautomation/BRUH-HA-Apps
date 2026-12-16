@@ -544,7 +544,7 @@ class MorphPanel extends HTMLElement {
     this.region('scenes', (dash.scenes || []).length ? this.scenesHtml(dash) : '');
     // The scrub rail is how the page is moved through; no room line (house change, Oct 2026).
     this.region('rooms', '');
-    this.region('notes', this.admin() ? this.problemsHtml() : '');
+    this.region('notes', this.admin() ? this.problemsHtml() + this.suggestionsHtml() : '');
     this.renderBoard(dash);
     this.homeUpcoming();
     // The rail reads the rooms once the layout has settled.
@@ -1339,6 +1339,24 @@ ${asks.map((a) => this.answerHtml(a)).join('')}</div>`;
     // brAIn's cases are never drawn on the page: they live in brAIn's own
     // Needs you, with the To Do list.
     return [];
+  }
+
+  // Morph's layout-only suggestions (#2049): a move or a restyle is about
+  // how this page looks, not about the house, so it is answered here, on
+  // the page it would change, and never sits in brAIn's Findings or Needs
+  // you. The rest of Morph's suggestions are brAIn's cases, as before.
+  suggestionsHtml() {
+    const st = (this.data && this.data.state) || {};
+    const busy = this.s.sugBusy || {};
+    const list = (st.suggestions || []).filter((g) => g && g.layout && g.status === 'open' && !busy[g.id]).slice(0, 3);
+    return list.map((g) => {
+      const no = this.s.sugNo === g.id;
+      const acts = no
+        ? `<input class="fld" type="text" data-keep="sugno" placeholder="Why not? (optional, it teaches Morph)" aria-label="Why not"><button type="button" class="wd strong" data-act="sug" data-v="no" data-id="${esc(g.id)}">Don't suggest it again</button><button type="button" class="wd" data-act="sug-cancel">Cancel</button>`
+        : `<button type="button" class="wd strong" data-act="sug" data-v="do" data-id="${esc(g.id)}">Do it</button><button type="button" class="wd" data-act="sug" data-v="not_now" data-id="${esc(g.id)}">Not now</button><button type="button" class="wd" data-act="sug-no" data-id="${esc(g.id)}">No</button>`;
+      // 16px throughout (the text floor): `.note`'s own sizes are smaller.
+      return `<div class="note" style="margin-bottom:12px;font-size:16px;line-height:1.45;background:${mix('var(--violet)', 7)};box-shadow:inset 0 0 0 1px ${mix('var(--violet)', 22)}"><span style="color:var(--violet);font-weight:700">Morph suggests a layout change</span><b>${esc(g.title)}</b>${g.why ? `<span style="color:var(--quiet)">${esc(g.why)}</span>` : ''}<div class="acts">${acts}</div></div>`;
+    }).join('');
   }
 
   // What dashboard.yaml says that Morph could not use. A file that does not

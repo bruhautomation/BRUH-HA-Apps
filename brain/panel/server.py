@@ -15261,6 +15261,101 @@ def _measurement_signals(snapshot: dict, now: float) -> int:
                                 signals.from_baseline, now, ctx)
 
 
+def _settled_moves(live: list[dict], now: float
+                   ) -> tuple[list[dict], dict[str, int]]:
+    """``(kept, {trail kind: how many held})``: the live readings a look
+    still has to judge, and what was let go without one (#2043).
+
+    A state change or a measured signal on an entity with a band is held
+    back (`resident.settled_move`) while it is inside its usual range, while
+    a house rule stands `base.unusual` down for it (the same filter
+    `_measurement_signals` asks), or while it is no further out than moves
+    earlier looks let go twice. Never food storage, water or security
+    (`budget_lane.kind_of`), a tripped safety sensor, a reading past the
+    freezing limit, a band a drift has widened, or a subject the household
+    keeps saying a look passed over wrongly (`outcomes.overruled`). What
+    cannot be read holds nothing: the reading goes to the look as before.
+    Every kept reading carries `sigmas`, for the look's verdict row.
+    """
+    try:
+        store = baselines.load()
+        entities = store.get("entities") or {}
+        if not entities or baselines.is_stale(store, now):
+            return live, {}
+        tz, _name = baselines.house_timezone()
+        bucket = baselines.hour_of_week(now, tz)
+    except Exception as exc:  # noqa: BLE001 — unread holds nothing
+        log.debug("could not read the baselines for the look: %s", exc)
+        return live, {}
+    lazy: dict = {}
+
+    def once(key, read, empty):
+        if key not in lazy:
+            try:
+                lazy[key] = read()
+            except Exception as exc:  # noqa: BLE001
+                log.debug("could not read %s for the look: %s", key, exc)
+                lazy[key] = empty
+        return lazy[key]
+
+    kept: list[dict] = []
+    held: dict[str, list[dict]] = {}
+    for sig in live:
+        why = ""
+        eid = str(sig.get("subject") or "")
+        baseline = entities.get(eid)
+        try:
+            value = float((findings_store.LIVE_STATES.get(eid) or {})
+                          .get("state"))
+        except (TypeError, ValueError):
+            value = None
+        if (sig.get("kind") in ("state", "baseline") and value is not None
+                and math.isfinite(value) and isinstance(baseline, dict)):
+            why = _settled_why(sig, eid, value, baseline, bucket, now, once)
+        if why:
+            held.setdefault(why, []).append(sig)
+        else:
+            kept.append(sig)
+    for kind, rows in held.items():
+        decision_trail.note_many(_signal_decisions(
+            rows, kind, decision_trail.KINDS[kind]), now)
+    return kept, {kind: len(rows) for kind, rows in held.items()}
+
+
+def _settled_why(sig: dict, eid: str, value: float, baseline: dict,
+                 bucket: int, now: float, once) -> str:
+    """`_settled_moves` for one reading: the trail kind, or ""."""
+    if _is_safety_signal(sig) or budget_lane.kind_of(
+            eid, (_NAMES.get(eid) or {}).get("class") or "", baseline):
+        return ""
+    unit = str(baseline.get("unit") or "")
+    if numfmt.temperature_unit(unit) and checks.baseline.crosses_safety_limit(
+            {"state": value, "attributes": {
+                "device_class": "temperature",
+                "unit_of_measurement": unit}}, baseline):
+        return ""
+    found = baselines.deviation(value, baseline, bucket)
+    sigmas = found["sigmas"] if found else None
+    if sigmas is not None:
+        sig["sigmas"] = sigmas
+    drift = baseline.get("trend") or {}
+    if drift.get("consistent") and abs(float(
+            drift.get("spreads") or 0.0)) >= resident.USUAL_DRIFT_SPREADS:
+        return ""
+    if eid in once("overruled",
+                   lambda: outcomes.overruled(_graded_items(now)), {}):
+        return ""
+    house = once("rules", lambda: House(
+        {"corrections": corrections.scope_map(now)}), None)
+    noted = bool(house) and house.withheld_by(eid, "base.unusual") is not None
+    dismissed = ()
+    if sigmas is not None and abs(sigmas) >= resident.USUAL_SPREADS:
+        dismissed = outcomes.dismissed_moves(
+            once("verdicts", outcomes.load_rows, []), eid,
+            now - resident.WATCH_TTL_S)
+    return resident.settled_move(sig, sigmas, noted=noted, dismissed=dismissed)
+
+
 def _note_closure(entity: str, now: float | None = None) -> None:
     """Remember a closure the bus saw, for the camera grant. Capped, aged."""
     now = time.time() if now is None else now
@@ -17254,6 +17349,15 @@ async def _resident_look(now: float, settings: dict, thinking: str,
     # about a subject a look had deliberately decided to watch. What a
     # watch holds back is COUNTED onto the watch (`note_withheld`), which is
     # what lets three separate nights re-open it.
+    # A reading inside its usual range, one a house rule calls normal, or a
+    # move earlier looks already let go twice is no question for a model
+    # (#2043): it leaves the pending list here, on the trail, before the
+    # watch counts it as an occurrence. Every live reading kept carries how
+    # far out it was (`sigmas`), which the look's verdict row records.
+    if live:
+        live, settled_off = await asyncio.to_thread(_settled_moves, live, now)
+        for kind, count in settled_off.items():
+            _resident_drop(kind, count)
     ready, watched_off = list(filed), []
     # One read of the watch list for the whole pending list: nothing in
     # this loop writes it, and a busy house's list is hundreds long.

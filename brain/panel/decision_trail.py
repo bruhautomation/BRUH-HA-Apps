@@ -85,6 +85,11 @@ KINDS = {
     "gate_hold": "brAIn was not allowed to spend a run on it then",
     "look_ignore": "brAIn looked and let it go",
     "look_watch": "brAIn looked and decided to watch it",
+    # A live reading let go before any look (#2043): inside the entity's
+    # own usual range, or no further out than moves earlier looks let go.
+    "usual": "the reading was inside its usual range",
+    "dismissed": "brAIn's earlier looks let a move this far go, more "
+                 "than once",
     "held": "looked at, and held back from the list",
     # A row from a rule the household has mostly marked Wrong, held with
     # that record as its reason when no look kept it (`rule_record.holds`).
@@ -124,7 +129,7 @@ KINDS = {
 FOLD_KINDS = frozenset({"dedupe", "exception", "mute", "shadow", "cap",
                         "hold", "stand_down",
                         "drift", "claimed", "explained", "checked",
-                        "unchecked", "transient"})
+                        "unchecked", "transient", "usual", "dismissed"})
 
 _LOCK = threading.Lock()
 # `(kind, subject, check, reason)` -> when it was last written. In memory:

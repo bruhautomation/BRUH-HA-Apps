@@ -59,6 +59,7 @@ from __future__ import annotations
 
 import itertools
 import json
+import math
 import operator
 import os
 import re
@@ -324,11 +325,45 @@ def record_look(batch: list[dict], verdicts: dict, run_id: str = "",
                 "finding_ts": ts,
                 "key": findings_store.normalize(row["text"]) if row else "",
                 "flags": _flags(signal),
+                # How far from usual the reading was, in its own spreads,
+                # when the look judged it (`server._settled_moves`), so a
+                # later move no further out can be let go without a look.
+                "sigmas": _sigmas(signal.get("sigmas")),
             })
         _append(out)
         return len(out)
     except Exception:  # noqa: BLE001 — never fail the look being recorded
         return 0
+
+
+def _sigmas(value) -> float | None:
+    if isinstance(value, bool) or not isinstance(value, (int, float)):
+        return None
+    return round(float(value), 2) if math.isfinite(value) else None
+
+
+def dismissed_moves(rows: list[dict], subject: str, since: float) -> list[float]:
+    """The moves (in the entity's own spreads) first looks let go for this
+    subject since ``since``, counted only after the last look or
+    investigation that kept it (#2043): a look that watched or raised it,
+    or an investigation that filed about it, starts the count again. A
+    look that came back unreadable is no answer either way."""
+    out: list[float] = []
+    for row in rows or ():
+        if (not isinstance(row, dict) or row.get("subject") != subject
+                or float(row.get("at") or 0) < since):
+            continue
+        stage, verdict = row.get("stage"), row.get("verdict")
+        if stage == "look" and not row.get("fallback"):
+            if verdict != "ignore" or row.get("forced"):
+                out = []
+                continue
+            sigmas = _sigmas(row.get("sigmas"))
+            if sigmas is not None:
+                out.append(sigmas)
+        elif stage == "investigate" and verdict in SURFACED_RESULTS:
+            out = []
+    return out
 
 
 def record_investigation(signal: dict, result: str, *, run_id: str = "",

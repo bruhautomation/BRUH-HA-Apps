@@ -1270,25 +1270,52 @@ def case_body(item: dict) -> dict:
             "entity_id": item.get("entity_id") or "", "via": MORPH_SOURCE}
 
 
+def layout_only(item: dict, dash: dict) -> bool:
+    """A suggestion that only moves or restyles what is on the page (#2049),
+    read from its typed fields: a move, or a change in place that touches
+    no control and does not rest on what a card shows being gone. Adding or
+    removing something, a change to a control and a change to Morph's own
+    code are not. A suggestion stored without a typed `action` is not."""
+    if not isinstance(item, dict) or item.get("kind") == "code":
+        return False
+    act = item.get("action")
+    if act == "move":
+        return True
+    return (act == "change" and item.get("ground") not in ("gone", "unavailable")
+            and not changes_control(item, dash))
+
+
 def sync_brain(start_tell=None) -> dict:
     """File what is open and not yet filed; withdraw what ended here; read
     the endings brAIn published and act on them. ``start_tell(item)``
-    begins the Tell an accepted suggestion asks for and returns its id."""
+    begins the Tell an accepted suggestion asks for and returns its id.
+
+    A layout-only suggestion (`layout_only`) is never filed: it is about how
+    the page looks, not about the house, so it is answered on the dashboard
+    (`listing`, the panel's suggestion notes) and stays out of brAIn's
+    Findings and Needs you. One filed before is withdrawn."""
     data = _load()
     filed = withdrawn = applied = 0
     now = time.time()
+    dash = None
     for it in data["items"]:
         snoozed = float(it.get("snoozed_until") or 0) > now
-        if it.get("status") == "open" and not it.get("filed") and not snoozed:
+        local = False
+        if it.get("status") == "open" and it.get("kind") != "code":
+            if dash is None:
+                dash = store.read()[0]
+            local = layout_only(it, dash)
+            it["layout"] = local
+        if it.get("status") == "open" and not it.get("filed") and not snoozed and not local:
             if _drop_request(case_body(it)):
                 it["filed"] = now
                 filed += 1
         elif it.get("filed") and not it.get("withdrawn") and (
-                it.get("status") in ENDED or (it.get("status") == "open" and snoozed)):
+                it.get("status") in ENDED or (it.get("status") == "open" and (snoozed or local))):
             # Answered here — No, Send, Do it, a card that loads again — or
-            # snoozed: brAIn's case goes, or it goes on asking about a
-            # suggestion the page no longer shows. A snoozed one is filed
-            # again when its date comes round.
+            # snoozed, or only about the page's layout: brAIn's case goes,
+            # or it goes on asking about a suggestion the page no longer
+            # shows. A snoozed one is filed again when its date comes round.
             if _drop_request({"kind": "morph_case", "action": "withdraw", "key": it["id"], "via": MORPH_SOURCE}):
                 withdrawn += 1
                 if it.get("status") == "open":
