@@ -8,8 +8,8 @@ All notable changes to **brAIn**, newest first. This project adheres to [Semanti
 
 - An automation's trace error is no longer reported once the failing step has been changed in Home Assistant's own editor: brAIn compares the run's own definition with the automation now, and the old error stops being reported until the step fails again (#2040).
 - A finding that asked for a step is looked at again once history shows the step was taken, and is cleared or rewritten to say it did not help, with the next step (#2042).
-- Readings, history and automation thresholds reach brAIn's looks with their unit and in the house's unit; a finding that gives a sensor's reading in the wrong unit is refused, and a cited reading in another unit is shown in the house's (#2046).
-- Door, window and lock findings give the conclusion and one step in household words, name each sensor they cite, say each time once, and clear themselves when the sensor reads the state they name; safety findings never clear themselves this way (#2048).
+- Readings, history and automation thresholds reach brAIn's looks with their unit and the house's figure, the looks are asked to write temperatures in the house's unit, and a finding that gives a sensor's own reading in the other unit is refused (#2046).
+- Door, window and lock findings give the conclusion and one step in household words, name each sensor they cite, say each time once, and end their step by saying brAIn will clear them when the sensor reads the state they name, and then do; smoke, gas, leak and other safety findings never clear themselves this way (#2048).
 
 ## 5.5.132
 
