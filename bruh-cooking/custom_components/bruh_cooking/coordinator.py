@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import asyncio
 from collections import deque
-from collections.abc import Awaitable, Callable
+from collections.abc import Awaitable, Callable, Mapping
 import contextlib
 from dataclasses import dataclass, field
 from dataclasses import replace
@@ -194,6 +194,13 @@ def _iso(moment: datetime | None) -> str | None:
     return moment.isoformat(timespec="seconds") if moment else None
 
 
+def _parse_time(value: Any) -> datetime | None:
+    if not isinstance(value, str):
+        return None
+    moment = dt_util.parse_datetime(value)
+    return dt_util.as_utc(moment) if moment is not None and moment.tzinfo else None
+
+
 def _ago(seconds: float) -> str:
     """How long, in words a person reads: "under a minute", "12 min", "3 h 5 min", "2 days"."""
     minutes = int(seconds // 60)
@@ -317,6 +324,67 @@ class BrevilleCoordinator(DataUpdateCoordinator[dict[str, Appliance]]):
         }
         self._store.async_delay_save(lambda: dict(self._remembered), STORE_SAVE_DELAY)
 
+    @callback
+    def adopt_last_state(self, appliance: Appliance, attributes: Mapping[str, Any]) -> None:
+        """Fill in what the integration's own record lacks from the status sensor's
+        last state, which Home Assistant keeps across restarts (RestoreEntity).
+
+        The record is written only when something is seen, so an appliance
+        already offline when it started to be kept (or a record lost with its
+        config entry) had none, and a restart dated the outage from then. Only
+        what the record does not have is taken: it stays the authority.
+        """
+        changed = False
+        if appliance.last_contact is None and (
+            contact := _parse_time(attributes.get("last_contact"))
+        ) is not None:
+            appliance.last_contact = contact
+            changed = True
+        if appliance.last_contact is None and (
+            since := _parse_time(attributes.get("offline_since"))
+        ) is not None and (appliance.watched_since is None or since < appliance.watched_since):
+            # Never heard from: out of contact since at least when it was watched
+            # from in an earlier run.
+            appliance.watched_since = since
+            changed = True
+        if appliance.last_cook is None and isinstance(
+            summary := attributes.get("last_cook"), dict
+        ) and (cook := self._cook_from_summary(summary)):
+            appliance.last_cook = cook
+            changed = True
+        if changed:
+            self._remember(appliance)
+
+    @callback
+    def adopt_last_error(self, appliance: Appliance, error: str, attributes: Mapping[str, Any]) -> None:
+        """The Error sensor's last state, when the record has none and it was a
+        reading (live, or kept from a known contact), not a blank."""
+        if appliance.last_error is not None:
+            return
+        if attributes.get("stale") and not attributes.get("as_of"):
+            return
+        appliance.last_error = error
+        self._remember(appliance)
+
+    def _cook_from_summary(self, summary: Mapping[str, Any]) -> dict[str, Any]:
+        """The kept last cook back from cook_summary's form of it."""
+        cook: dict[str, Any] = {
+            key: summary[key]
+            for key in ("started_at", "ended_at", "finish_at", "settings_from")
+            if isinstance(summary.get(key), str)
+        }
+        if not cook.get("started_at"):
+            return {}
+        cook.setdefault("ended_at", None)
+        temperature, unit = summary.get("target_temperature"), summary.get("temperature_unit")
+        if isinstance(temperature, (int, float)) and isinstance(unit, str):
+            with contextlib.suppress(ValueError):
+                cook["target_temperature_c"] = round(
+                    TemperatureConverter.convert(temperature, unit, UnitOfTemperature.CELSIUS), 1
+                )
+        if isinstance(minutes := summary.get("duration_minutes"), (int, float)) and minutes > 0:
+            cook["duration_s"] = int(minutes * 60)
+        return cook
 
     @callback
     def _restore(self, appliance: Appliance) -> None:
@@ -571,12 +639,13 @@ class BrevilleCoordinator(DataUpdateCoordinator[dict[str, Appliance]]):
         reports itself offline. `since` is `out_of_contact_since` (the last
         contact, or for an appliance never heard from, since when BRUH Cooking
         has been watching for it; a restart keeps both), as a timestamp in the
-        house's zone. `live` text (an answer read now) also says how long and
-        which clock that is from (last seen at, or since BRUH Cooking began
-        watching for it, with the day when it is not today), worked out
-        as it is read; a state attribute is written once and read later, so
-        its text carries no duration and no time, which would be frozen in one
-        zone and one day.
+        house's zone. With no contact on record that is a bound, not the
+        start of the outage, and the text says it went offline before then.
+        `live` text (an answer read now) also says how long and which clock
+        that is from (last seen at, or when BRUH Cooking began watching for
+        it, with the day when it is not today), worked out as it is read; a
+        state attribute is written once and read later, so its text carries
+        no duration and no time, which would be frozen in one zone and one day.
         `to_try` is its own field, so an entity shows it on its own line.
         """
         since = self.out_of_contact_since(appliance)
@@ -606,9 +675,17 @@ class BrevilleCoordinator(DataUpdateCoordinator[dict[str, Appliance]]):
             if appliance.last_contact is not None:
                 lead += f" and has not been heard from for {_ago(seconds)}: it was last seen {_clock(since, now)}"
             else:
-                lead += f" and has not been heard from since BRUH Cooking began watching for it {_clock(since, now)}"
+                lead += f" and was already out of contact when BRUH Cooking began watching for it {_clock(since, now)}"
                 if seconds >= 60:
                     lead += f", {_ago(seconds)} ago"
+        if appliance.last_contact is None:
+            # With no contact on record, `since` is when watching began, not when
+            # it went offline: that was before then, and nothing says when.
+            lead += (
+                ", so it went offline before then"
+                if live
+                else " and was already out of contact when BRUH Cooking began watching for it, so it went offline before then"
+            )
         text = f"{lead}. {why}."
         cook = appliance.last_cook
         if cook is not None and not cook.get("ended_at"):
