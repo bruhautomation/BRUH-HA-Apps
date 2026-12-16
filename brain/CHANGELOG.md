@@ -2,6 +2,17 @@
 
 All notable changes to **brAIn**, newest first. This project adheres to [Semantic Versioning](https://semver.org).
 
+## 5.5.139
+
+### Fixed
+
+- Words in brAIn that no longer matched what it does, found by checking the website's documentation against the code:
+  - Memory's **Clean up** tip says that lines it can show are wrong, repeated or out of date go at once, and the rest wait for a tick. It said nothing was removed until ticked.
+  - Morph's Tell box says that a change which needs Home Assistant too (a sensor a card reads, a script a button runs) is made as well and listed for Undo. It said Home Assistant changed only if asked.
+  - The per-tab Morph menu reads **Morph on this tab (room rail)…**. Lift and fold were retired in 5.3.0.
+  - Option and action descriptions point to **Needs you**, not the Findings or Proposals tab, and to **⚙ → Permissions** for acting without asking. *Use memory in answers* says it applies to voice, which is the only place it does.
+  - The add-on's documentation counts 124 MCP tools.
+
 ## 5.5.138
 
 ### Added

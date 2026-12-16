@@ -2510,7 +2510,7 @@ ${near.length ? `<div class="flab">From ${esc(sec.title)}<div class="row" style=
     // A card's Tell is its versions box (Send asks for versions, drawn in
     // the card's place) until Just do it asks for the single change.
     if (kind === 'card' && !t.single) return this.versionsBox(t, head);
-    const scope = composing ? `<span class="small">${kind === 'code' ? 'Changes Morph’s own code for this house.' : 'Changes this dashboard only.'} Home Assistant is changed only if you ask (“make a sensor for…”), and nothing goes to GitHub unless you say yes.</span>` : '';
+    const scope = composing ? `<span class="small">${kind === 'code' ? 'Changes Morph’s own code for this house.' : 'Changes this dashboard only.'} If it needs Home Assistant to change too (a sensor the card reads, a script a button runs), that is done as well and listed for Undo. Nothing goes to GitHub unless you say yes.</span>` : '';
     if (composing) {
       return `<div data-ctl="1" data-tell="1" class="tell rise" style="margin-top:6px">${head}${turns}${this.shotHtml(t.shot, t.turns && t.turns.length ? `How it looks now — ${this.who()} sees this` : `What ${this.who()} will see`)}
 <textarea class="tellin" rows="3" data-keep="tell" data-tellkey="${esc(kind + ':' + (id || ''))}" aria-label="What should change" placeholder="${esc(kind === 'dashboard' ? 'Add a Pets section with the feeder and water bowl…' : t.turns && t.turns.length ? 'What should it do differently?' : 'Say what should change…')}"></textarea>${scope}
@@ -2665,7 +2665,7 @@ ${st.payload ? `<details class="payload"><summary>What ${esc(this.who())} receiv
     // The words box: variants of the shown one, or the single change. With
     // no words, Show variants asks for brAIn's own takes on the card.
     const first = !many && !t.tellId;
-    const scope = first ? `<span class="small">${esc(this.who())} makes a few variants, drawn in the card’s place so you can flip between them, keep talking to any one or edit it; nothing changes until you promote one. Just do it makes one change straight away. Home Assistant is changed only if you ask (“make a sensor for…”), and nothing goes to GitHub unless you say yes.</span>` : '';
+    const scope = first ? `<span class="small">${esc(this.who())} makes a few variants, drawn in the card’s place so you can flip between them, keep talking to any one or edit it; nothing changes until you promote one. Just do it makes one change straight away. If it needs Home Assistant to change too (a sensor the card reads, a script a button runs), that is done as well and listed for Undo. Nothing goes to GitHub unless you say yes.</span>` : '';
     const box = running || t.marking || t.editing ? '' : `<textarea class="tellin" rows="2" data-keep="tell" data-tellkey="${esc('card:' + t.id)}" aria-label="What should change" placeholder="${esc(v && !isNow ? `Tell ${v.letter} what to change, or leave it empty` : 'What to try, or leave it empty for a few ideas')}"></textarea>${scope}`;
     const row = `<div class="row" style="flex-wrap:wrap;gap:0 16px"><span class="flex1"></span><button type="button" class="wd" data-act="tell-cancel" style="font-size:14px">Close</button>${box ? `<button type="button" class="wd" data-act="tell-now" style="font-size:14px;font-weight:600">Just do it</button><button type="button" class="wd" data-act="tell-send" style="font-size:14px;font-weight:700;color:var(--violet)">Show variants</button>` : ''}</div>`;
     return `<div data-ctl="1" data-tell="1" class="tell" style="margin-top:6px">${head}${parts.join('')}${box}${row}</div>`;

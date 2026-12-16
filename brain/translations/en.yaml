@@ -66,8 +66,8 @@ configuration:
       tools can be undone with brain undo; shell changes cannot. Applies to
       the next terminal session and the chat's next message, with no
       restart. A terminal session already open keeps the setting it started
-      with until you end it with /exit. The same switch is in ⚙ → Terminal
-      & chat.
+      with until you end it with /exit. The same setting is the Act level in
+      ⚙ → Permissions.
   assist_fast_mode:
     name: Fast voice responses
     description: >-
@@ -85,8 +85,8 @@ configuration:
   memory_injection:
     name: Use memory in answers
     description: >-
-      Include what brAIn has learned in its prompts. Off keeps the memory
-      document but stops it informing answers.
+      Include what brAIn has learned in voice prompts. Off keeps the memory
+      document, and voice answers stop reading it.
   memory_max_kb:
     name: Memory size limit
     description: >-
@@ -107,7 +107,7 @@ configuration:
       service. "critical" (the default) keeps your phone for the things
       that cannot wait — a leak, a freeze, a hub that has stopped
       answering, which are also the only ones brAIn will remind you about
-      a second time. Everything else waits on the Findings tab, in your
+      a second time. Everything else waits in Insights › Needs you, in your
       to-do list and in Home Assistant's Repairs. Set it back to
       "serious" for the old behaviour, where a dying battery is pushed
       once as well.
@@ -172,8 +172,8 @@ configuration:
       helpers nothing uses, and the machine underneath (no backup in a week,
       an add-on stopped or erroring, a full disk, a large recorder
       database). They read Home Assistant and the Supervisor directly and
-      never call Claude, so they cost nothing; what they find lands on the
-      Findings tab. 0 turns the schedule off (`brain check` still runs them
+      never call Claude, so they cost nothing; what they find lands in
+      Needs you. 0 turns the schedule off (`brain check` still runs them
       by hand).
   ask_why:
     name: Ask why you did something
@@ -183,7 +183,7 @@ configuration:
       day, at most, it spends one Claude run working out WHY. It looks at
       the weather, the sun, the season and the history around the moment,
       and either records what it worked out or puts one short question on
-      the Findings tab. Manual actions are the only place a home says
+      Needs you. Manual actions are the only place a home says
       what it actually wants, and the timing alone never explains itself:
       an automation built from "most evenings at seven" is wrong the
       first week it rains. One a day and three a week is the whole cost;
@@ -235,7 +235,7 @@ configuration:
       marked dead, and reload an integration that failed to set up. Nothing
       else: no power-cycling, no restarts of Home Assistant, and never
       anything on your protected entities. Each is tried once per night,
-      only for a problem you have not already answered on the Findings tab,
+      only for a problem you have not already answered in Needs you,
       and the morning brief says what it did and whether it worked. With no
       quiet hours set it runs an hour after the time brAIn has measured your
       house going quiet; with neither, it does not run.
