@@ -17,6 +17,7 @@ from homeassistant.const import PERCENTAGE, EntityCategory, UnitOfTemperature, U
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers.device_registry import DeviceEntryType, DeviceInfo
 from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
+from homeassistant.helpers.restore_state import RestoreEntity
 from homeassistant.helpers.typing import StateType
 from homeassistant.helpers.update_coordinator import CoordinatorEntity
 from homeassistant.util import dt as dt_util
@@ -172,12 +173,32 @@ class BrevilleAccountSensor(CoordinatorEntity[BrevilleCoordinator], SensorEntity
         return summary
 
 
-class BrevilleSensor(BrevilleEntity, SensorEntity):
+class BrevilleSensor(BrevilleEntity, SensorEntity, RestoreEntity):
     entity_description: BrevilleSensorDescription
 
     def __init__(self, coordinator, appliance, description: BrevilleSensorDescription) -> None:
         super().__init__(coordinator, appliance, description.key)
         self.entity_description = description
+
+    async def async_added_to_hass(self) -> None:
+        await super().async_added_to_hass()
+        # What the integration's own record lacks (an appliance already offline
+        # when it began to be kept, or a record lost with its config entry) is
+        # taken from this entity's last state, which Home Assistant keeps
+        # across restarts, before the first state is written.
+        key = self.entity_description.key
+        if key not in ("status", "error"):
+            return
+        if (last := await self.async_get_last_state()) is None:
+            return
+        if key == "status":
+            self.coordinator.adopt_last_state(self.appliance, last.attributes)
+        elif last.state in ERROR_OPTIONS:
+            self.coordinator.adopt_last_error(self.appliance, last.state, last.attributes)
+        else:
+            return
+        # The appliance's other entities were written before this one.
+        self.coordinator.async_update_listeners()
 
     @property
     def available(self) -> bool:
