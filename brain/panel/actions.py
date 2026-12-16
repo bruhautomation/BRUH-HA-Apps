@@ -383,6 +383,92 @@ def count_causes(actions: list[dict]) -> dict[str, int]:
 
 
 # ---------------------------------------------------------------------------
+# What a change may be SAID to be (#2044)
+# ---------------------------------------------------------------------------
+
+# The services that can leave a thing on. An automation that only ever
+# turns a light off did not switch it on, and must not excuse a light a
+# wall switch left on all night.
+TURNS_ON = frozenset({"turn_on", "toggle"})
+
+
+def change_context(state: dict) -> dict:
+    """The context of a state's last *change*, or ``{}``.
+
+    A state carries the context of its last update, and an attribute
+    update (a brightness step, a colour) replaces it without changing the
+    state. So it describes the change at ``last_changed`` only when
+    nothing has updated the state since; otherwise it is about something
+    else and is not evidence of who switched it on."""
+    if not isinstance(state, dict):
+        return {}
+    ctx = state.get("context")
+    if not isinstance(ctx, dict):
+        return {}
+    changed, updated = state.get("last_changed"), state.get("last_updated")
+    if updated and changed and parse_when(updated) != parse_when(changed):
+        return {}
+    return ctx
+
+
+def said_cause(cause: str = "", context: dict | None = None) -> str:
+    """Who a change may be said to be made by: ``"person"``, ``"house"``
+    (an automation, a script, a scene or brAIn, or something Home
+    Assistant ran) or ``""`` — not known, and then nothing may be said.
+
+    The one rule every sentence about a change's cause follows: "by hand"
+    and "no automation was involved" are claims, and they are made only on
+    positive evidence of a person — a logbook cause that is one (the miner
+    already put an automation above its user), or a change whose own
+    context carries a user and no parent. A change with no recorded cause
+    is a wall switch, a device's own integration, or an automation whose
+    context Home Assistant did not keep, and nobody can tell which.
+    ``context`` is `change_context`'s, never a later update's."""
+    cause = str(cause or "")
+    if cause in PERSON_CAUSES:
+        return "person"
+    if cause in AUTOMATED:
+        return "house"
+    ctx = context if isinstance(context, dict) else {}
+    # A parent means something ran and this change came out of it, even
+    # when a user started that something: its cause is the thing that ran.
+    if ctx.get("parent_id"):
+        return "house"
+    if ctx.get("user_id"):
+        return "person"
+    return ""
+
+
+def switched_on_by(operated: dict, scripted: dict,
+                   entity_of: dict | None = None) -> dict[str, list[str]]:
+    """``{entity_id: [name]}`` — the automations and scripts with a step
+    that can switch the entity on (`TURNS_ON`), read off
+    `house_book.operated_by` / `scripted_by`. A step that only names the
+    entity (turns it off, sets a colour) does not count.
+
+    A device action names its entity by its registry id rather than its
+    entity id; ``entity_of`` (registry id → entity id) puts it back. A
+    target this cannot resolve is left out, never guessed."""
+    entity_of = entity_of or {}
+    out: dict[str, list[str]] = {}
+    for table in (operated or {}, scripted or {}):
+        for key, rows in table.items():
+            eid = str(key) if "." in str(key) else entity_of.get(str(key), "")
+            if not eid:
+                continue
+            for row in rows or ():
+                if not isinstance(row, dict):
+                    continue
+                verb = str(row.get("service") or "").rsplit(".", 1)[-1]
+                name = str(row.get("alias") or "")
+                if verb in TURNS_ON and name:
+                    names = out.setdefault(eid, [])
+                    if name not in names:
+                        names.append(name)
+    return out
+
+
+# ---------------------------------------------------------------------------
 # Overrides — a person undoing an automation
 # ---------------------------------------------------------------------------
 
