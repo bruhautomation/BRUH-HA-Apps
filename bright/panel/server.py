@@ -3272,6 +3272,68 @@ async def _speaker_registry() -> dict:
     return _SPEAKER_REGISTRY
 
 
+# What a speaker is in Home Assistant's registry, kept on its calibration
+# while it is there so the speaker can be recognised after it comes back
+# under another entity id. The registry entry's own `id` survives a rename;
+# `unique_id` with `platform` survives a re-add by the same integration;
+# `device_id` is the box on the shelf.
+_IDENTITY_KEYS = ("id", "unique_id", "platform", "device_id")
+
+
+def _speaker_identity(entity_id: str, name: str | None,
+                      entity_by_id: dict) -> dict:
+    entry = entity_by_id.get(entity_id) or {}
+    identity = {key: entry[key] for key in _IDENTITY_KEYS if entry.get(key)}
+    if name:
+        identity["name"] = name
+    return identity
+
+
+def _id_stem(entity_id: str) -> str:
+    """`media_player.lounge_2` -> `lounge`: Home Assistant numbers a second
+    entity that wants a taken id, so a re-added speaker is its old id plus
+    a number."""
+    return re.sub(r"_\d+$", "", str(entity_id).split(".", 1)[-1])
+
+
+def _likely_replacement(entity_id: str, identity: dict,
+                        candidates: list[dict]) -> tuple[dict, str] | None:
+    """The one speaker in Home Assistant that is most likely the gone one.
+
+    Decided from the registry, strongest evidence first: the same registry
+    entry or the same integration's own id (renamed), the same device, the
+    same name, the same entity id less the number Home Assistant adds on a
+    re-add, and last the only speaker from the same integration. Each test narrows the ones the stronger test left; two
+    equally likely speakers are no answer, because the person is then
+    asked to calibrate rather than shown a guess.
+    """
+    name = str(identity.get("name") or "").strip().casefold()
+    stem = _id_stem(entity_id)
+    tests = (
+        ("same", lambda c: (identity.get("id") and c.get("id") == identity["id"])
+            or (identity.get("unique_id") and identity.get("platform")
+                and c.get("unique_id") == identity["unique_id"]
+                and c.get("platform") == identity["platform"])),
+        ("device", lambda c: bool(identity.get("device_id"))
+            and c.get("device_id") == identity["device_id"]),
+        ("name", lambda c: bool(name) and str(c.get("name") or "")
+            .strip().casefold() == name),
+        ("renumbered", lambda c: _id_stem(c["entity_id"]) == stem),
+        ("platform", lambda c: bool(identity.get("platform"))
+            and c.get("platform") == identity["platform"]),
+    )
+    pool, why = candidates, None
+    for reason, test in tests:
+        hits = [c for c in pool if test(c)]
+        if not hits:
+            continue
+        why = why or reason
+        pool = hits
+        if len(pool) == 1:
+            return pool[0], why
+    return None
+
+
 async def h_cal_profiles(request: web.Request) -> web.Response:
     profiles = calibration_store.all_profiles()
     # The speaker's own name beside its id, so a picker reads as a room and
@@ -3286,24 +3348,101 @@ async def h_cal_profiles(request: web.Request) -> web.Response:
             {s.get("entity_id"): (s.get("attributes") or {}).get("friendly_name")
              for s in states
              if (s.get("attributes") or {}).get("friendly_name")})
-    registry = _SPEAKER_REGISTRY
-    if any(_is_technical(_SPEAKER_NAMES.get(p.get("entity_id"))
-                         or str(p.get("entity_id") or ""))
-           for p in profiles):
-        registry = await _speaker_registry()
-    labels = _speaker_labels(profiles, _SPEAKER_NAMES, registry["areas"],
-                             registry["devices"], registry["entities"])
     # Whether Home Assistant still has the speaker, said only when it was
     # asked and answered: a calibration outlives the speaker it measured,
     # and Shows and Party must not preselect one that is gone.
     here = None if error else {s.get("entity_id") for s in states}
+    gone = [p for p in profiles
+            if here is not None and p.get("entity_id") not in here]
+    # The registry is read when a name needs it, when a speaker is gone (to
+    # find the one that replaced it), and once per speaker to remember what
+    # it is while it is still here.
+    registry = _SPEAKER_REGISTRY
+    if gone or any(_is_technical(_SPEAKER_NAMES.get(p.get("entity_id"))
+                                 or str(p.get("entity_id") or ""))
+                   or (here is not None and not p.get("identity"))
+                   for p in profiles):
+        registry = await _speaker_registry()
+    entity_by_id = {e.get("entity_id"): e for e in registry["entities"]}
+    calibrated = {p.get("entity_id") for p in profiles}
+    others = sorted(here - calibrated) if gone else []
+    # A gone speaker is named by what it was called while it was here.
+    names = {p.get("entity_id"): (p.get("identity") or {}).get("name")
+             for p in gone if (p.get("identity") or {}).get("name")}
+    names.update(_SPEAKER_NAMES)
+    labels = _speaker_labels(
+        profiles + [{"entity_id": eid} for eid in others], names,
+        registry["areas"], registry["devices"], registry["entities"])
+    candidates = [dict(_speaker_identity(eid, labels.get(eid), entity_by_id),
+                       entity_id=eid) for eid in others]
     for profile in profiles:
-        label = labels.get(profile.get("entity_id"))
+        eid = profile.get("entity_id")
+        label = labels.get(eid)
         if label:
             profile["name"] = label
-        if here is not None:
-            profile["present"] = profile.get("entity_id") in here
+        if here is None:
+            continue
+        profile["present"] = eid in here
+        if profile["present"]:
+            if registry["at"]:
+                identity = _speaker_identity(eid, _SPEAKER_NAMES.get(eid),
+                                             entity_by_id)
+                if identity != profile.get("identity"):
+                    await asyncio.to_thread(calibration_store.set_identity,
+                                            eid, identity)
+            continue
+        identity = dict(profile.get("identity") or {})
+        # Still in the registry but not running (disabled, its integration
+        # failed to load): what the registry says it is beats nothing.
+        for key, value in _speaker_identity(eid, None, entity_by_id).items():
+            identity.setdefault(key, value)
+        match = _likely_replacement(eid, identity, candidates)
+        if match:
+            found, why = match
+            profile["replacement"] = {"entity_id": found["entity_id"],
+                                      "name": labels.get(found["entity_id"])
+                                      or found["entity_id"],
+                                      "why": why}
+    for profile in profiles:
+        profile.pop("identity", None)
     return web.json_response({"profiles": profiles})
+
+
+async def h_cal_move(request: web.Request) -> web.Response:
+    """Use a gone speaker's calibration on the one that replaced it.
+
+    Only on a person's tap on Shows or Party, which names both speakers;
+    nothing moves a calibration by itself. The new speaker must be in Home
+    Assistant now and must not have a calibration of its own.
+    """
+    body = await _json_body(request)
+    old = _entity(body, "from")
+    new = _entity(body, "to")
+    if old is None or new is None or old == new:
+        return web.json_response(
+            {"error": "two different media_player entities required"},
+            status=400)
+    states, error = await ha_client.async_states_or_error(
+        "media_player", timeout=5.0)
+    if error:
+        return web.json_response(
+            {"error": "Home Assistant did not answer, so the speaker could "
+                      "not be checked: " + error}, status=503)
+    if new not in {s.get("entity_id") for s in states}:
+        return web.json_response(
+            {"error": f"{new} is not in Home Assistant"}, status=400)
+    try:
+        profile = await asyncio.to_thread(calibration_store.move, old, new)
+    except FileNotFoundError:
+        return web.json_response(
+            {"error": f"{old} has no calibration to move"}, status=404)
+    except FileExistsError:
+        return web.json_response(
+            {"error": f"{new} already has its own calibration"}, status=409)
+    except ValueError as exc:
+        return web.json_response({"error": str(exc)}, status=400)
+    log.info("calibration of %s moved to %s", old, new)
+    return web.json_response({"profile": profile})
 
 
 def _static_file(name: str, content_type: str):
@@ -3430,6 +3569,7 @@ def build_app() -> web.Application:
     app.router.add_post("/api/calibrate/manual", h_cal_manual)
     app.router.add_post("/api/calibrate/adjust", h_cal_adjust)
     app.router.add_get("/api/calibrate/profiles", h_cal_profiles)
+    app.router.add_post("/api/calibrate/move", h_cal_move)
     app.router.add_post("/api/playback/check", h_playback_check)
     return app
 
