@@ -5,6 +5,18 @@ All notable changes to the **BRight** add-on are documented here.
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and this
 project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## 0.24.12
+
+### Added
+
+- When the calibrated speaker is gone from Home Assistant and another speaker looks like the same one (same entry, same device, same name or same integration), Party and Shows name it and offer one tap to use the old calibration on it; with no match they say plainly which speaker needs calibrating again (#2070).
+
+### Fixed
+
+- Library rows say "1 drop" and give the tempo as a whole number of BPM; the show editor counts sections and chord changes the same way (#2068).
+- The Light Map's Every light list and Effects' Which lights list sort by zone and then by name, with numbers in number order (#2069).
+- The speaker picker no longer says to choose another speaker when it has none to offer (#2070).
+
 ## 0.24.11
 
 ### Changed

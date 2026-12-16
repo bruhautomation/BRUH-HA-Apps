@@ -90,6 +90,53 @@ def set_adjust(entity_id: str, adjust_ms: float) -> dict:
     return profile
 
 
+def set_identity(entity_id: str, identity: dict) -> None:
+    """Remember what Home Assistant said the speaker is (its device, its
+    registry id, its integration, its name) while it is still there.
+
+    A calibration outlives the entity it measured: a speaker re-added to
+    Home Assistant comes back under another entity id, and this is what
+    lets the panel recognise it then. Written only when it changed, and
+    only for a profile that exists.
+    """
+    path = _path(entity_id)
+    try:
+        profile = json.loads(path.read_text())
+    except (OSError, ValueError):
+        return
+    if profile.get("identity") == identity:
+        return
+    profile["identity"] = identity
+    atomic_write.write_json(path, profile, indent=2)
+
+
+def move(old_entity: str, new_entity: str) -> dict:
+    """Give a gone speaker's calibration to the entity that replaced it.
+
+    Only ever on a person's tap. The runs, the fine-tune and the playback
+    attribute move as they are; the old file goes, so `best_entity` does
+    not go on offering a speaker Home Assistant no longer has. Raises
+    FileNotFoundError when the old one has no calibration, FileExistsError
+    when the new one already has its own (that one is never overwritten).
+    """
+    old_path, new_path = _path(old_entity), _path(new_entity)
+    if old_path == new_path:
+        raise ValueError("a calibration cannot move onto itself")
+    try:
+        profile = json.loads(old_path.read_text())
+    except (OSError, ValueError) as error:
+        raise FileNotFoundError(old_entity) from error
+    if new_path.exists():
+        raise FileExistsError(new_entity)
+    profile["entity_id"] = new_entity
+    profile.pop("identity", None)
+    profile["moved_from"] = old_entity
+    profile = _derive(profile)
+    atomic_write.write_json(new_path, profile, indent=2)
+    old_path.unlink(missing_ok=True)
+    return profile
+
+
 def remove(entity_id: str) -> bool:
     """Delete a player's calibration. True if there was one.
 
