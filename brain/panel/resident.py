@@ -939,6 +939,28 @@ CASE_SCHEMA = {
         # Typed, so the row ends itself when that sensor next reports
         # (`findings_store.clear_returned`) and never off the claim's words.
         "stale": {"type": "boolean"},
+        # The state of one entity that ends the claim (#2048): a door left
+        # open ends when its contact reads `off`. Typed, so the card clears
+        # itself when that entity reads that state
+        # (`findings_store.clear_returned`), never off the words.
+        "clears_when": {
+            "type": "object",
+            "properties": {"entity": {"type": "string"},
+                           "state": {"type": "string"}},
+            "required": ["entity", "state"],
+            "additionalProperties": False,
+        },
+        # The one thing the person is asked to do, as the entity and the
+        # action Home Assistant records when it is done (#2042): read
+        # against the history, so a step that was taken and did not help
+        # is looked at again (`findings_store.asked_steps_due`).
+        "asks_for": {
+            "type": "object",
+            "properties": {"entity": {"type": "string"},
+                           "service": {"type": "string"}},
+            "required": ["entity", "service"],
+            "additionalProperties": False,
+        },
         # What is safe now, from a reading (#1661): shown as the detail's
         # first sentence, so a harmless fault says so before anything else.
         "safe_now": {"type": "string"},
@@ -986,6 +1008,20 @@ Answer with ONE JSON object and nothing else. What it means:
   what it last reported and when, without retelling what made the house
   look unusual; and "fix" is the ONE step (the battery, the hub, the
   pairing). The card ends by itself when the sensor next reports.
+- "clears_when" — when the claim is that ONE entity is in a state it
+  should leave (a door open, a lock unlocked, a heater left on), that
+  entity and the state that ends the claim, as Home Assistant writes it:
+  a door or window contact reads "off" when closed, a lock "locked", a
+  cover "closed", a switch "off". brAIn clears the card itself when the
+  entity reads it and the card says so, so never ask the person to tell
+  brAIn when it changes. Leave it out when the entity already reads that
+  state, and for anything else.
+- "asks_for" — when "fix" asks the person to do ONE thing Home Assistant
+  records (switch the dehumidifier off, lock the back door, press the
+  reset button), the entity and the action that does it
+  ("switch.turn_off", "lock.lock", "button.press"). brAIn reads the
+  history, and looks again if it was done and did not help. Leave it out
+  for a step Home Assistant cannot see (a battery, a cable, an app).
 - "safe_now" — when what you found means nothing is at risk now (the
   door is locked, the food is cold), that ONE sentence, from a reading you
   made ("The back door reads locked since 22:10."); it is shown first.
@@ -1264,6 +1300,9 @@ def investigate_prompt(signal: dict, memory_excerpt: str = "",
         if refining.get("fix"):
             parts.append(f"- what it tells them to do: "
                          f"{str(refining['fix'])[:300]}")
+        taken = taken_line(refining)
+        if taken:
+            parts.append(taken)
         parts.append(DISMISS_RULE)
         parts.append("")
     if isinstance(prior_case, dict) and prior_case.get("claim"):
@@ -1441,7 +1480,116 @@ def parse_case(obj, *, read_entities=None) -> dict | None:
         **already,
         **answer_with,
         **({"stale": True} if obj.get("stale") is True else {}),
+        **typed_endings(obj, read_entities),
     }
+
+
+# ---------------------------------------------------------------------------
+# What ends a case, and what it asks a person to do, as structure
+# ---------------------------------------------------------------------------
+
+ENTITY_ID_RE = re.compile(r"^[a-z_]+\.[a-z0-9_]+$")
+STATE_TOKEN_RE = re.compile(r"^[a-z0-9_]{1,32}$")
+SERVICE_RE = re.compile(r"^[a-z_]+\.[a-z0-9_]+$")
+# The states each domain can be in that a case may name as its ending.
+# Any other domain takes any token; these are the ones whose words a run
+# translates ("closed" is `off` on a door contact).
+DOMAIN_STATES = {
+    "binary_sensor": ("on", "off"),
+    "lock": ("locked", "unlocked", "open", "jammed"),
+    "cover": ("open", "closed"),
+    "switch": ("on", "off"), "light": ("on", "off"), "fan": ("on", "off"),
+    "input_boolean": ("on", "off"),
+    "alarm_control_panel": ("disarmed", "armed_home", "armed_away",
+                            "armed_night", "armed_vacation",
+                            "armed_custom_bypass"),
+}
+# What an action leaves its entity reading, where it leaves one state.
+# Any other action (a toggle, a press, a restart) is seen as a change.
+SERVICE_RESULT = {
+    "turn_on": "on", "turn_off": "off", "lock": "locked",
+    "unlock": "unlocked", "open": "open", "open_cover": "open",
+    "close_cover": "closed",
+}
+
+
+def _typed_entity(raw, known) -> str:
+    eid = str(raw or "").strip().lower()
+    if not ENTITY_ID_RE.match(eid):
+        return ""
+    if known is not None and eid not in {str(e) for e in known}:
+        return ""
+    return eid
+
+
+def typed_endings(obj, read_entities=None) -> dict:
+    """``clears_when`` and ``asks_for`` off a reply, each only when it is
+    well formed and about an entity the run read (#2042, #2048). One that
+    is not is left off — the case still stands, it just does not end or get
+    looked at again by itself."""
+    out: dict = {}
+    if not isinstance(obj, dict):
+        return out
+    clears = obj.get("clears_when")
+    if isinstance(clears, dict):
+        eid = _typed_entity(clears.get("entity"), read_entities)
+        state = str(clears.get("state") or "").strip().lower()
+        allowed = DOMAIN_STATES.get(eid.split(".", 1)[0]) if eid else None
+        if (eid and STATE_TOKEN_RE.match(state)
+                and (allowed is None or state in allowed)):
+            out["clears_when"] = {"entity_id": eid, "state": state}
+    asks = obj.get("asks_for")
+    if isinstance(asks, dict):
+        eid = _typed_entity(asks.get("entity"), read_entities)
+        service = str(asks.get("service") or "").strip().lower()
+        if (eid and SERVICE_RE.match(service)
+                and service.split(".", 1)[0] in (eid.split(".", 1)[0],
+                                                 "homeassistant")):
+            out["asks_for"] = {"entity_id": eid, "service": service}
+    return out
+
+
+def step_taken(series, since: float, service: str
+               ) -> tuple[float, str] | None:
+    """``(when, state)``: the first change in ``series`` (raw history rows
+    ``[[stamp, state], ...]``) after ``since`` that is the step a row asked
+    for — the state ``service`` leaves its entity in, or any real change
+    for an action that leaves none (a toggle, a press). None when the
+    history shows no such change (#2042)."""
+    want = service_result(service)
+    for when, state in _points(series):
+        if when <= since or state in ("", "unavailable", "unknown"):
+            continue
+        if not want or state == want:
+            return when, state
+    return None
+
+
+def taken_line(row: dict) -> str:
+    """What a re-look is told when the step its row asked for was taken
+    (#2042): the step, when, and that it is now judged again — over, or
+    rewritten to say the step did not help, with the next step."""
+    asks = row.get("asks_for") if isinstance(row, dict) else None
+    taken = row.get("asks_taken") if isinstance(row, dict) else None
+    if not isinstance(asks, dict) or not isinstance(taken, dict):
+        return ""
+    import numfmt  # noqa: PLC0415 — a leaf
+    when = numfmt.moment(float(taken.get("at") or 0))
+    state = str(taken.get("state") or "")
+    return ("THE STEP IT ASKED FOR WAS TAKEN — Home Assistant's history shows "
+            f"{asks.get('entity_id')} {asks.get('service')}"
+            + (f" (it read {state})" if state else "")
+            + (f" at {when}" if when else "") + ". Read whether the problem "
+            "is still there now. If it is over, dismiss the row and say so. "
+            "If it is not, rewrite it: the detail says the step was taken and "
+            "did not help, and \"fix\" is the NEXT step — never the same one "
+            "again.")
+
+
+def service_result(service: str) -> str:
+    """The state ``service`` leaves its entity in, or "" for an action
+    that is seen only as a change (a toggle, a press)."""
+    return SERVICE_RESULT.get(str(service or "").partition(".")[2], "")
 
 
 def safe_first(safe, detail) -> str:

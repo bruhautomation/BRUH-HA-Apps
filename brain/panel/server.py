@@ -177,7 +177,8 @@ import card_verdict
 import cases
 import changes
 from checks._util import (ANSWERED_ONCE, STAND_DOWN_MEASURED,
-                          STAND_DOWN_SILENT, House, record_stand_down)
+                          STAND_DOWN_SILENT, House, record_stand_down,
+                          state_words)
 import chat_session
 import closures
 import checks
@@ -6530,6 +6531,16 @@ def _on_bus_event(event_type: str, data: dict) -> None:
                            data.get("new_state"))
         findings_store.note_state(str(data.get("entity_id") or ""),
                                   data.get("new_state"))
+        # A row that ends when this entity reads a state (#2048) is taken
+        # off as it does, not at the next checks pass.
+        eid = str(data.get("entity_id") or "")
+        if findings_store.ends_on(eid):
+            try:
+                asyncio.get_running_loop().create_task(asyncio.to_thread(
+                    findings_store.clear_returned,
+                    {eid: findings_store.LIVE_STATES.get(eid) or {}}))
+            except RuntimeError:
+                pass
     # A person coming home, or a button on one of the presence loop's
     # touches. Its own try: a greeting must never cost the bus a reading.
     if event_type in ("state_changed", "mobile_app_notification_action"):
@@ -16047,6 +16058,104 @@ async def _recent_history(ids: list[str], hours: float,
         return None
 
 
+def _end_words(eid: str, state: str) -> str:
+    """A state a case ends on, as the entity's own card says it: a door
+    contact's `off` is "closed" (`episodes.EVENT_WORDS`, by device class)."""
+    if eid.startswith("binary_sensor.") and state in ("on", "off"):
+        pair = episodes.EVENT_WORDS.get(_device_class(eid))
+        if pair:
+            return pair[0 if state == "on" else 1]
+    return state_words(state)
+
+
+def _case_as_read(case: dict, signal: dict | None = None,
+                  refining: dict | None = None) -> dict:
+    """A case as it is filed: its ending (`clears_when`) kept only when the
+    row it lands on can end itself (`findings_store.may_end_itself`: never
+    a safety, check or correction row, never a safety device, never a
+    safety-flagged or hot signal) and the entity reads something else now,
+    and then said once at the end of the step a person reads (#2048); its
+    step (`asks_for`) kept only for an entity the house has (#2042)."""
+    case = dict(case)
+    end = case.get("clears_when")
+    if isinstance(end, dict):
+        signal = signal or {}
+        host = {**case, **({"source": refining.get("source"),
+                            "entity_id": refining.get("entity_id")
+                            or case.get("entity_id")}
+                           if isinstance(refining, dict) else
+                           {"source": findings_store.RESIDENT_SOURCE})}
+        live = findings_store.LIVE_STATES.get(end["entity_id"])
+        if (signal.get("safety") or signal.get("hot")
+                or _is_safety_signal(signal)
+                or not findings_store.may_end_itself(host)
+                or not isinstance(live, dict)
+                or live.get("state") == end["state"]):
+            case.pop("clears_when")
+        else:
+            name = ((_NAMES.get(end["entity_id"]) or {}).get("name")
+                    or end["entity_id"])
+            said = (f"brAIn will clear this when {name} reads "
+                    f"{_end_words(end['entity_id'], end['state'])}.")
+            key = "fix" if str(case.get("fix") or "").strip() else "detail"
+            text = str(case.get(key) or "").strip()
+            if text and not text.endswith((".", "!", "?")):
+                text += "."
+            case[key] = f"{text} {said}".strip()
+    asks = case.get("asks_for")
+    if isinstance(asks, dict) and asks["entity_id"] not in (
+            findings_store.LIVE_STATES or {asks["entity_id"]: None}):
+        case.pop("asks_for")
+    return case
+
+
+# Why a re-look of a row whose step was taken was sent (#2042); what was
+# taken, and when, is the row's own (`resident.taken_line`).
+ASKED_STEP_TAKEN = ("The step this card asked for was taken and the card is "
+                    "still open: judge it again.")
+
+
+async def _asked_steps(states: dict, now: float) -> int:
+    """Open rows whose step was taken and whose problem may not be over
+    (#2042): each changed entity's history since the row (or since the
+    step was last seen) is read, and a change that IS the step — the state
+    its action leaves, or any change for a toggle or a press — marks the
+    row and sends it back to be judged again, as a re-look that clears it
+    or rewrites it to say the step did not help, with the next one."""
+    due = await asyncio.to_thread(findings_store.asked_steps_due, states)
+    sent = 0
+    pending = _pending_finding_ts() | {int(t[2]) for t in RESIDENT_PARKED
+                                       if len(t) > 2 and t[2]}
+    for row in due[:RESIDENT_PARKED_MAX]:
+        ts = int(row.get("ts") or 0)
+        if not ts or ts in pending:
+            continue
+        asks = row["asks_for"]
+        since = float(row.get("asked_since") or row.get("ts") or now)
+        history = await _recent_history(
+            [asks["entity_id"]], max(1.0, (now - since) / 3600 + 0.1), now)
+        if not history:
+            continue
+        found = resident.step_taken(history.get(asks["entity_id"]), since,
+                                    asks["service"])
+        if not found:
+            continue
+        marked = await asyncio.to_thread(findings_store.mark_asks_taken, ts,
+                                         found[0], found[1])
+        if marked is None:
+            continue
+        try:
+            signal = _signal_for_finding(marked, now, _signal_context())
+        except Exception as exc:  # noqa: BLE001 — `_offer_findings`' rule
+            log.debug("could not build a signal from finding %s: %s", ts, exc)
+            continue
+        if signal is None:
+            continue
+        RESIDENT_PARKED.append((signal, ASKED_STEP_TAKEN, ts))
+        sent += 1
+    return sent
+
+
 async def _resident_history_gates(case: dict, now: float) -> tuple[str, dict]:
     """``(why, case)``: why the history refuses a case, or "" with the case
     as it may be filed — its stated open duration corrected when the door
@@ -17989,6 +18098,9 @@ async def _resident_investigate(signal: dict, now: float, thinking: str,
     # not answered — the look was handed the same words.
     case = await asyncio.to_thread(_cite_corrections, case,
                                    _case_subjects(signal, case))
+    # The endings the case named, read against the house now (#2048,
+    # #2042).
+    case = _case_as_read(case, signal, refining)
 
     if refining is not None:
         # A row from a rule nobody here has ever agreed with is shown only on
@@ -19974,6 +20086,15 @@ async def run_checks(reason: str = "schedule") -> dict:
         # as both `offered` and `proposed` and the hand-off was never seen.
         try:
             handed = _offer_findings(created, started)
+            # A step a card asked for that the history shows was taken, and
+            # the card still open: judged again (#2042).
+            if (snapshot.get("available") or {}).get("states"):
+                try:
+                    handed += await _asked_steps(
+                        snapshot.get("states") or {}, started)
+                except Exception as exc:  # noqa: BLE001 — never the pass
+                    log.debug("could not read the steps cards asked for: %s",
+                              exc)
             handed += _resident_offer_many(
                 (snapshot.get("actions") or {}).get("overrides") or [],
                 signals.from_override, started, _signal_context())
