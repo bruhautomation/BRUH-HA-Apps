@@ -234,10 +234,10 @@ intent:
   name: Do this once
   description: >-
     Say one thing you want to happen next time, in a sentence. brAIn works out which
-    automation would do it, and offers it on the Proposals tab with a replay of how often
+    automation would do it, and offers it in Needs you with a replay of how often
     that trigger would have fired — nothing is enabled until you accept it. What gets
     written runs once and switches itself off, and stays in your automations, saying it
-    fired, until you press Remove.
+    fired, until you delete it.
   fields:
     sentence:
       name: Sentence
@@ -271,7 +271,7 @@ check:
   description: >-
     Ask brAIn to run its house checks now rather than waiting for the next scheduled
     pass. Returns immediately — a pass takes a minute or two, and what it finds arrives
-    on the Findings tab. Two calls a few seconds apart are one pass, and a call made
+    in Needs you. Two calls a few seconds apart are one pass, and a call made
     while a pass is already running is noted in the log rather than queued: a second
     pass over the same house would find the same things.
 
@@ -306,7 +306,7 @@ answer_question:
   name: Answer one of brAIn's guesses
   description: >-
     Answer one of the guesses brAIn is waiting on, yes or no — the same as pressing Yes or
-    No on the Findings tab. A yes files the guess as something brAIn knows; a no closes it,
+    No in Needs you. A yes files the guess as something brAIn knows; a no closes it,
     and a reason after the no is kept as a correction. The open guesses and their ids are
     on the "Questions waiting" sensor. Needs a Home Assistant administrator.
   fields:

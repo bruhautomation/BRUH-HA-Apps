@@ -619,7 +619,7 @@ ${sw('rail', 'Room rail', 'On a phone or tablet: pull the strip at the right edg
     const mode = this.s.mode;
     if (mode === 'menu') {
       if (row.mode !== 'storage') return `<h2>${esc(row.title)}</h2><p class="sm">This dashboard is kept in YAML files, which Home Assistant cannot save. brAIn can change dashboards made in Home Assistant's own editor.</p>`;
-      const tabsw = '<button type="button" class="menu" data-a="tabsw">Morph on this tab (rail, lift, fold)…</button>';
+      const tabsw = '<button type="button" class="menu" data-a="tabsw">Morph on this tab (room rail)…</button>';
       if (!row.morphed) {
         return `${this.convertOffer(true)}<h2>Let brAIn change ${esc(row.title)}?</h2><p class="sm">Then you can tell brAIn what to change on any card, tab or the whole dashboard, and it changes here, live. Every change is kept, so any one can be undone, including edits made in Home Assistant's own editor.</p><div class="row"><button type="button" class="b go" data-a="morph">Let brAIn change it</button><button type="button" class="b" data-a="close">Not now</button></div>${tabsw}`;
       }
@@ -627,7 +627,7 @@ ${sw('rail', 'Room rail', 'On a phone or tablet: pull the strip at the right edg
 <button type="button" class="menu" data-a="pick">Tell brAIn about a card…</button>
 <button type="button" class="menu" data-a="whole">Tell brAIn about this dashboard…</button>
 <button type="button" class="menu" data-a="history">History and undo</button>
-<button type="button" class="menu" data-a="tabsw">Morph on this tab (rail, lift, fold)…</button>
+<button type="button" class="menu" data-a="tabsw">Morph on this tab (room rail)…</button>
 ${this.mirrorHtml()}<button type="button" class="menu" data-a="unmorph">Stop letting brAIn change this dashboard</button>${this.convertOffer()}`;
     }
     if (mode === 'view') return this.viewSwitchesHtml();
