@@ -603,20 +603,24 @@ footer {
   main > footer { margin: var(--section-gap) calc(-1 * var(--gutter)) calc(-1 * var(--sp-4)); flex-direction: column; align-items: flex-start; gap: 0; }
   footer .sep { display: none; }
 
-  /* The name and what it is take the whole width; the status and the small
-     Remove share the line under them (1634). */
-  .addon-row { grid-template-columns: 32px minmax(0, 1fr) auto; }
+  /* The name and what it is take the whole width; under them one line
+     holds the status, then Turn off (or Turn on, or Use in this world),
+     then Remove at the line's end a hairline apart (1634, #2073): the
+     reversible action first and the permanent one set apart, never above
+     it. Beside the name an action left the name one letter wide (1558). */
+  .addon-row { grid-template-columns: 32px minmax(0, 1fr); }
   .addon-row .addon-icon { grid-row: span 2; align-self: start; }
-  .addon-row .addon-row-main { grid-column: 2 / -1; grid-row: 1; }
+  .addon-row .addon-row-main { grid-column: 2; grid-row: 1; }
+  .addon-row .addon-row-line {
+    grid-column: 2; grid-row: 2; display: flex; flex-wrap: wrap; align-items: center; gap: var(--sp-2);
+  }
   .addon-row .addon-status {
-    grid-column: 2; grid-row: 2; justify-self: start;
+    flex: 0 0 auto; max-width: 100%; white-space: normal;
     padding: 0; border: 0; background: none; font-size: var(--fs-body); line-height: var(--lh-body);
   }
-  /* Remove ends the status line; Use in this world takes a row of its own
-     under it: beside the name it left the name one letter wide (1558), and
-     beside Remove the two were one slip apart (1731). */
-  .addon-row .addon-row-end { grid-column: 3; grid-row: 2; padding-left: 0; border-left: 0; }
-  .addon-row .addon-row-actions { grid-column: 2 / -1; grid-row: 3; justify-content: flex-start; align-items: center; margin-top: var(--sp-2); }
+  .addon-row .addon-row-actions { justify-content: flex-start; align-items: center; }
+  .addon-row .addon-row-end { margin-left: auto; padding-left: var(--sp-2); }
+  .addon-row .addon-row-line .btn { padding: 0 var(--sp-3); }
   .software-row { grid-template-columns: minmax(0, 1fr); }
   .software-row .addon-status, .software-when { justify-self: start; }
   .setup-card { padding: var(--card-pad); }
@@ -1068,6 +1072,9 @@ footer {
   background: var(--bg-card); border: 1px solid var(--border); border-radius: var(--card-radius);
 }
 .addon-row .addon-icon { width: 32px; height: 32px; }
+/* At a desk the status, its action and Remove are cells of the row's grid;
+   on a phone they are one wrapping line under the name. */
+.addon-row-line { display: contents; }
 .addon-row-main { display: flex; flex-direction: column; min-width: 0; }
 .addon-row-main strong { overflow-wrap: anywhere; }
 .addon-row-main .muted { font-size: var(--fs-meta); line-height: var(--lh-meta); overflow-wrap: anywhere; }
@@ -1139,7 +1146,7 @@ footer {
    searching and selecting further down the list. */
 .addon-tray {
   position: sticky; bottom: var(--sp-3); z-index: 5;
-  display: flex; flex-wrap: wrap; align-items: center; gap: var(--sp-2) var(--sp-3);
+  display: flex; flex-wrap: wrap; align-items: center; gap: var(--sp-2);
   padding: var(--sp-3) var(--card-pad);
   background: var(--bg-raise); border: 1px solid var(--accent); border-radius: var(--card-radius);
   box-shadow: 0 4px 16px rgba(0, 0, 0, 0.35);
@@ -1199,11 +1206,18 @@ footer {
 .companion-status.bad { border-left-color: var(--danger); color: var(--fg); }
 .companion-step { border-top: 1px solid var(--border); padding-top: var(--sp-4); display: flex; flex-direction: column; gap: var(--sp-3); }
 .companion-step h3 { display: flex; align-items: center; gap: var(--sp-2); color: var(--fg); }
-.companion-num {
-  display: inline-flex; align-items: center; justify-content: center; flex: none;
-  width: 22px; height: 22px; border-radius: 50%; background: var(--accent); color: #0f1419;
-  font-size: var(--fs-meta); font-weight: 700;
+/* The two forms fold under a summary of control height (#2074): what it
+   did and said comes first on the card. */
+.companion-fold > summary {
+  cursor: pointer; display: list-item; padding: var(--sp-3) 0; line-height: var(--lh-body);
+  font-weight: 600; color: var(--fg);
 }
+.companion-fold > summary::marker, .companion-earlier summary::marker { color: var(--muted); }
+.companion-fold-body { display: flex; flex-direction: column; gap: var(--sp-3); padding-top: var(--sp-2); }
+/* Older history: one row that opens the rest. */
+.companion-list li.companion-earlier { display: block; padding: 0; }
+.companion-earlier summary { cursor: pointer; display: list-item; padding: var(--sp-3) 0; line-height: var(--lh-body); color: var(--muted); }
+.companion-earlier .companion-list { border-top: 1px solid var(--border); }
 .companion-step p.muted { overflow-wrap: anywhere; max-width: 72ch; }
 .companion-form, .companion-person { display: flex; flex-wrap: wrap; gap: var(--sp-3); align-items: flex-start; }
 .companion-person {

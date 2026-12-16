@@ -1780,15 +1780,24 @@ def _read_world_props(name: str) -> dict[str, str]:
 
 
 def _world_last_played(name: str, settings: dict) -> int | None:
-    """When the world was last saved by a running server: its level.dat is
-    written on every save and when the server stops. None when the world
-    has never run (no level.dat yet)."""
+    """When someone was last on in this world: the newest of its players'
+    saved data, which the server writes while they play and as they leave,
+    so it is the same date the Players tab gives as "Last on". Not level.dat,
+    which every autosave rewrites with nobody on (#2071). None when nobody
+    has played in it yet."""
     level = settings.get("level-name") or "world"
     try:
-        path = _under(MC_WORLDS_DIR, name, level, "level.dat")
-        return int(path.stat().st_mtime)
-    except (OSError, ValueError):
+        root = _under(MC_WORLDS_DIR, name, level)
+    except web.HTTPBadRequest:
         return None
+    newest = 0.0
+    for pattern in ("playerdata/*.dat", "players/data/*.dat"):
+        for path in root.glob(pattern):
+            try:
+                newest = max(newest, path.stat().st_mtime)
+            except OSError:
+                continue
+    return int(newest) if newest else None
 
 
 async def api_worlds_list(_: web.Request) -> web.Response:

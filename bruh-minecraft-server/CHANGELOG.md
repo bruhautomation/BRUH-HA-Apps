@@ -5,6 +5,19 @@ All notable changes to the **BRUH Minecraft Server** add-on are documented here.
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and this
 project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## 1.20.12
+
+### Changed
+
+- On a phone, an add-on's state, Turn off and Remove share one line under its name, with Turn off first and Remove set apart at the end (#2073).
+- The companion's card leads with what it did, the questions and what it said; the add-a-place and ask-a-question forms and older history are folded until opened, and repeated greetings are one line (#2074).
+- Protected places no longer end in "nothing is built here": the section says once that the companion never builds within them (#2075).
+
+### Fixed
+
+- A world's "Last played" is the last time a player was on it, from its player files, instead of the last autosave; a world nobody has joined says "Not played yet" (#2071).
+- A question whose answer pads could not be placed reads "Not asked" with the reason, repeated failures fold into one line, and "no answer" is kept for a question a child could see (#2072).
+
 ## 1.20.11
 
 ### Fixed

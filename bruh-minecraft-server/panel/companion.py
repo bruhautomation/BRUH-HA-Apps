@@ -1587,7 +1587,7 @@ class Companion:
             if reply is None or not re.search(r"changed the block", reply, re.I):
                 act["cells"] = placed
                 self._restore(act)
-                return f"The server would not place {c['block']}: {(reply or 'no answer')[:120]}"
+                return f"The server would not place {c['block']}: {(reply or 'it did not reply')[:120]}"
             placed.append({"x": c["x"], "y": c["y"], "z": c["z"], "dim": dim,
                            "before": "minecraft:air", "after": c["block"], "placed": True})
             act["cells"] = placed
