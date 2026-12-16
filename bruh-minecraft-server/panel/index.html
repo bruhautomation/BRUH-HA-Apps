@@ -583,12 +583,25 @@
             <span id="companion-who" class="muted"></span>
           </div>
           <p id="companion-status" class="companion-status" role="status" aria-live="polite">Loading…</p>
-          <p class="muted companion-intro">brAIn plays in this world as its companion, under the name you gave brAIn: it says hello when someone from the family joins, answers grown-ups who start a chat message with its name (“<span class="companion-name">Companion</span>, build Kaz a bridge”), asks children questions they answer by standing on a picture, and builds small things when asked. Who is family, bedtime, the daily limits and the model are set in brAIn, under ⚙ › Minecraft. Everything it did in the world is below and can be undone.</p>
+          <section class="companion-step" aria-labelledby="companion-did-h">
+            <h3 id="companion-did-h">What it did</h3>
+            <p id="companion-did-msg" class="companion-msg" role="status" aria-live="polite"></p>
+            <ul id="companion-actions" class="companion-list"></ul>
+            <h3>Questions &amp; answers</h3>
+            <ul id="companion-questions" class="companion-list"></ul>
+            <h3>What it said</h3>
+            <ul id="companion-said" class="companion-list"></ul>
+          </section>
+          <p class="muted companion-intro">brAIn plays in this world as its companion, under the name you gave brAIn: it says hello when someone from the family joins, answers grown-ups who start a chat message with its name (“<span class="companion-name">Companion</span>, build Kaz a bridge”), asks children questions they answer by standing on a picture, and builds small things when asked. Who is family, bedtime, the daily limits and the model are set in brAIn, under ⚙ › Minecraft. Everything it did in the world is listed above and can be undone.</p>
 
           <section class="companion-step" aria-labelledby="companion-zones-h">
-            <h3 id="companion-zones-h"><span class="companion-num" aria-hidden="true">1</span> Protected places</h3>
-            <p class="muted">Nothing is ever built within these, whoever asks. Stand there in game and press F3 (Java) or turn on Show Coordinates (Bedrock) to read x and z.</p>
+            <h3 id="companion-zones-h">Protected places</h3>
+            <p class="muted"><span class="companion-name">Companion</span> never builds within these, whoever asks.</p>
             <ul id="companion-zones" class="companion-list"></ul>
+            <details class="companion-fold" id="companion-zone-fold">
+              <summary>Add a protected place</summary>
+              <div class="companion-fold-body">
+              <p class="muted">Stand there in game and press F3 (Java) or turn on Show Coordinates (Bedrock) to read x and z.</p>
             <div id="companion-here" class="companion-chips" aria-label="Where players are now"></div>
             <form id="f-companion-zone" class="companion-form">
               <div class="companion-field companion-field-wide">
@@ -620,11 +633,16 @@
               </div>
               <p id="companion-zone-msg" class="companion-msg" role="status" aria-live="polite"></p>
             </form>
+              </div>
+            </details>
           </section>
 
+
           <section class="companion-step" aria-labelledby="companion-ask-h">
-            <h3 id="companion-ask-h"><span class="companion-num" aria-hidden="true">2</span> Ask a question</h3>
-            <p class="muted">Mainly for children who cannot read yet: the companion builds two pads beside them, a green one and a red one, each with a picture. They answer by standing on one, and the answer shows up below.</p>
+            <details class="companion-fold" id="companion-ask-fold">
+              <summary id="companion-ask-h">Ask a question</summary>
+              <div class="companion-fold-body">
+              <p class="muted">Mainly for children who cannot read yet: the companion builds two pads beside them, a green one and a red one, each with a picture. They answer by standing on one, and the answer shows up under Questions &amp; answers.</p>
             <form id="f-companion-ask" class="companion-form">
               <div class="companion-field">
                 <label for="companion-ask-who">Who to ask</label>
@@ -654,16 +672,8 @@
               <p id="companion-ask-why" class="companion-msg companion-why"></p>
               <p id="companion-ask-msg" class="companion-msg" role="status" aria-live="polite"></p>
             </form>
-          </section>
-
-          <section class="companion-step" aria-labelledby="companion-did-h">
-            <h3 id="companion-did-h">What it did</h3>
-            <p id="companion-did-msg" class="companion-msg" role="status" aria-live="polite"></p>
-            <ul id="companion-actions" class="companion-list"></ul>
-            <h3>Questions &amp; answers</h3>
-            <ul id="companion-questions" class="companion-list"></ul>
-            <h3>What it said</h3>
-            <ul id="companion-said" class="companion-list"></ul>
+              </div>
+            </details>
           </section>
         </div>
       </div>
