@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.2.21
+
+### Fixed
+
+- Spray coverage, History and the spray-window timeline read the forecast's hours on the garden's clock, and a spray counts rain from when it was logged that day, so a spray logged after an evening shower is no longer called washed off by that shower (#2084).
+- Pre-harvest intervals count days on the garden's calendar, so on a US evening an interval ending tomorrow is no longer shown as already over; a crop's harvest season changes month on the garden's calendar too (#2084).
+- Dates such as "applied Dec 15" show the same day in every browser instead of the day before in the Americas (#2084).
+
 ## 0.2.20
 
 ### Changed
