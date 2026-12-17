@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.2.24
+
+### Changed
+
+- The 0.2.23 changes (#2151–#2155) are taken back for now because the way they were made broke a rule of the development loop; they come back in the next release, redone.
+
 ## 0.2.23
 
 ### Fixed

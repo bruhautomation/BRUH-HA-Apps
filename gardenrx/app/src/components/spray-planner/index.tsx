@@ -415,7 +415,12 @@ export function SprayPlanner(props: SprayPlannerProps) {
         {!needCoverCount && (
           <p className="mb-3 rounded-xl bg-card px-3 py-2 text-sm text-muted-foreground ring-1 ring-border/50">
             Nothing needs cover right now
-            {restingCount === props.crops.length ? ': every crop is dormant or finished.' : '.'}
+            {restingCount === props.crops.length
+              ? ': every crop is dormant or finished.'
+              : '.'}{' '}
+            {props.nextOpening
+              ? `The next good spray window is ${props.nextOpening}.`
+              : 'No good spray window in the next 3 days.'}
           </p>
         )}
 

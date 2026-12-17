@@ -97,50 +97,33 @@ export default async function WeatherPage() {
 
   return (
     <PageShell stagger title="Weather" meta="Home orchard · Zone 7b">
-      {/* spray-window recommendation: a call to spray only when Today would
-          ask for one; otherwise a quiet note that nothing is due. */}
-      {sprayDue ? (
-        <div className="window-rec">
-          <div className="wr-ico">
-            <Sprout className="size-5" />
+      {/* spray-window recommendation */}
+      <div className="window-rec">
+        <div className="wr-ico">
+          <Sprout className="size-5" />
+        </div>
+        <div>
+          <div className="wr-title">
+            {goodNow
+              ? 'Good to spray now'
+              : opening
+                ? `Next opening: ${opening.label}`
+                : 'Hold off: no good window in the next 3 days'}
           </div>
-          <div>
-            <div className="wr-title">
-              {goodNow
-                ? 'Good to spray now'
-                : opening
-                  ? `Next opening: ${opening.label}`
-                  : 'Hold off: no good window in the next 3 days'}
-            </div>
-            <div className="wr-sub">
-              {goodNow
-                ? `Conditions are ${rating.toLowerCase()} — ${Math.round(current.temp)}°, wind ${Math.round(current.windSpeed)} mph.`
-                : nextRainHrs != null && nextRainHrs <= 6
-                  ? `Rain is expected ${nextRainHrs === 0 ? 'within the hour' : `in about ${nextRainHrs} hour${nextRainHrs === 1 ? '' : 's'}`}. Let coverage set first.`
-                  : dark
-                    ? 'It is dark now. The 3-day window below shows the hours ahead.'
-                    : `Current conditions are ${rating.toLowerCase()}. Check the 3-day window below.`}
-            </div>
-          </div>
-          <div className="ml-auto">
-            <RatingPill rating={rating} dark={dark} />
+          <div className="wr-sub">
+            {goodNow
+              ? `Conditions are ${rating.toLowerCase()} — ${Math.round(current.temp)}°, wind ${Math.round(current.windSpeed)} mph.`
+              : nextRainHrs != null && nextRainHrs <= 6
+                ? `Rain is expected ${nextRainHrs === 0 ? 'within the hour' : `in about ${nextRainHrs} hour${nextRainHrs === 1 ? '' : 's'}`}. Let coverage set first.`
+                : dark
+                  ? 'It is dark now. The 3-day window below shows the hours ahead.'
+                  : `Current conditions are ${rating.toLowerCase()}. Check the 3-day window below.`}
           </div>
         </div>
-      ) : (
-        <div className="window-rec quiet">
-          <div className="wr-ico">
-            <Sprout className="size-5" />
-          </div>
-          <div>
-            <div className="wr-title">No spraying due</div>
-            <div className="wr-sub">
-              {crops.length > 0 && !growing
-                ? 'Every crop is dormant or finished for the year.'
-                : 'Nothing needs cover right now.'}
-            </div>
-          </div>
+        <div className="ml-auto">
+          <RatingPill rating={rating} dark={dark} />
         </div>
-      )}
+      </div>
 
       <div className="wx-hero">
         {/* conditions now */}

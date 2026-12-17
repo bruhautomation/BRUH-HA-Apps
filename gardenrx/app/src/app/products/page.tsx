@@ -5,7 +5,7 @@ import { ProductAvatar } from '@/components/product-avatar';
 import { avatarTypeFor } from '@/lib/product-visual';
 import { ACTIVE_PRODUCT_IDS } from '@/config/active-products';
 import type { Product, ActiveIngredient, TreatmentInventory } from '@/lib/database.types';
-import { packSize, stockAmount } from '@/lib/stock-amount';
+import { stockAmount } from '@/lib/stock-amount';
 import { typeDot } from '@/lib/theme';
 import {
   fetchProducts,
@@ -283,7 +283,7 @@ function ProductCard({
             ${Number(product.price_dollars).toFixed(2)}
           </p>
           {product.price_size && (
-            <p className="text-xs text-muted-foreground mt-0.5">{packSize(product.price_size)}</p>
+            <p className="text-xs text-muted-foreground mt-0.5">{product.price_size}</p>
           )}
         </div>
       )}
