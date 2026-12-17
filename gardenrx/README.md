@@ -1,5 +1,7 @@
 # GardenRX
 
+**📖 Full documentation: [bruhautomation.com/gardenrx](https://www.bruhautomation.com/gardenrx/)**
+
 A spray decision engine for a home orchard and garden, as a Home Assistant
 add-on. It tracks crops and varieties and their phenological stage, the
 weather and what it means for spraying, spray coverage and pre-harvest

@@ -1,5 +1,7 @@
 # BRUH Task Manager
 
+**📖 Full documentation: [bruhautomation.com/bruh-task-manager](https://www.bruhautomation.com/bruh-task-manager/)**
+
 > ⚠️ **Experimental.**
 
 **What is using your Home Assistant machine, and a way to stop it.** Task
@@ -19,4 +21,4 @@ Manager for Home Assistant OS, in the sidebar.
 - **Runaway apps.** An app above a CPU threshold for long enough is marked,
   and a Home Assistant binary sensor turns on for your automations.
 
-📖 [Full documentation](DOCS.md)
+The reference also ships with the app as [DOCS.md](DOCS.md), on its Documentation tab.

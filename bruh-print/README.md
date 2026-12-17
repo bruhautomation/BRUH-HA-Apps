@@ -1,5 +1,7 @@
 # BRUH Print
 
+**📖 Full documentation: [bruhautomation.com/bruh-print](https://www.bruhautomation.com/bruh-print/)**
+
 Design and print labels on a USB DYMO LabelWriter, from Home Assistant.
 
 A full label designer in the sidebar, fill-in-the-blank templates, a

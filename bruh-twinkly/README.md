@@ -1,5 +1,7 @@
 # BRUH Twinkly
 
+**📖 Full documentation: [bruhautomation.com/bruh-twinkly](https://www.bruhautomation.com/bruh-twinkly/)**
+
 > ⚠️ **Experimental.**
 
 **Calm, beautiful looks for your Twinkly tree.** Twinkly's own effects are
@@ -23,4 +25,4 @@ memory, so they keep playing with Home Assistant off.
   services for automations
 - **brAIn**: with brAIn installed, ask *"make the tree a slow warm twinkle"*
 
-📖 [Full documentation](DOCS.md)
+The reference also ships with the app as [DOCS.md](DOCS.md), on its Documentation tab.

@@ -5,7 +5,7 @@
 Claude plus a suite of new tools hands it the keys. Stop programming your house — let it
 think.
 
-**📖 Full documentation: [bruhautomation.com/brain](https://bruhautomation.com/brain/)** —
+**📖 Full documentation: [bruhautomation.com/brain](https://www.bruhautomation.com/brain/)** —
 install guide, features with worked examples, the service and tool reference, and the
 changelog. This page is the short version.
 
@@ -138,7 +138,7 @@ whole-system, restorable, and already solved.
 
 ## Documentation
 
-**[bruhautomation.com/brain](https://bruhautomation.com/brain/)** is the full
+**[bruhautomation.com/brain](https://www.bruhautomation.com/brain/)** is the full
 documentation — a page per feature with worked examples, the configuration reference, and
 the changelog.
 

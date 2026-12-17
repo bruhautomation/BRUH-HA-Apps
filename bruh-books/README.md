@@ -1,5 +1,7 @@
 # BRUH Books
 
+**📖 Full documentation: [bruhautomation.com/bruh-books](https://www.bruhautomation.com/bruh-books/)**
+
 > ⚠️ **Experimental.**
 
 **The family's bookshelf, on every tablet in the house.** Put the books you
@@ -21,4 +23,4 @@ leaves your home network.
 - **Like an app**: add it to a tablet's Home Screen and it opens full screen
   with its own icon, and remembers where everyone stopped
 
-📖 [Full documentation](DOCS.md)
+The reference also ships with the app as [DOCS.md](DOCS.md), on its Documentation tab.
