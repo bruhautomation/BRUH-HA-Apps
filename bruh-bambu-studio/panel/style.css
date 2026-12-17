@@ -535,8 +535,15 @@ fieldset.trays { border: 1px solid var(--line); border-radius: var(--control-rad
 /* What it is printing and how far, under the name, wrapping between words. */
 /* The job's name beside the pill and the menu, whole: it wraps as many
    lines as it needs. A clamp cut "… print B08 …" off on a phone, and the
-   end of a name is often what tells one plate from the next. */
+   end of a name is often what tells one plate from the next. A job of many
+   plates is said as its first plate "+N more" (jobName in app.js), which a
+   press opens to every plate's name. */
 .phead .pjob { margin: 2px 0 0; font-size: var(--fs-body); font-weight: 600; overflow-wrap: anywhere; }
+.phead .pjob.long > summary { list-style: none; cursor: pointer; min-height: var(--btn-h); padding-block: 0; display: flex; align-items: center; }
+.phead .pjob.long summary::-webkit-details-marker { display: none; }
+.phead .pjob.long .full, .phead .pjob.long[open] .short { display: none; }
+.phead .pjob.long[open] .full { display: inline; }
+.phead .pjob.long .short { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; }
 .phead > .pill { flex: none; }
 .job { display: flex; align-items: center; gap: var(--sp-3); padding: var(--sp-3); border-radius: var(--card-radius); background: var(--sunk); }
 .ring { --p: 0; flex: none; width: 56px; height: 56px; border-radius: 50%; display: grid; place-items: center;

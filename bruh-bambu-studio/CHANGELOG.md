@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.5.16
+
+### Fixed
+
+- Files: a row not sliced yet gives its estimate, or says "estimate after slicing", and every 3MF badge says what the file holds the same way (with print settings, model only, or G-code) (#2156).
+- A multi-plate job's name is shown as its first plate and how many more ("Storage Box Lid +4 more") on Printers and on the card, with the whole name a press away, instead of a run-together name cut off mid-word (#2157).
+- Files rows that share a title say their format in the title ("Rotor · STL", "Rotor · 3MF"), so a model's two files no longer look like a duplicate (#2158).
+
 ## 0.5.15
 
 ### Fixed
