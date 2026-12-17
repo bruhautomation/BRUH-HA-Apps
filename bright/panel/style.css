@@ -300,7 +300,10 @@ select { max-width: 100%; min-width: 0; }
 /* Lights that share a spot are one dot with a count; tapping it opens the
    pick list in the bar under the floor. */
 .map-dot.cluster { background: #0b5f93; border-color: #f4f8fb; font-weight: 700; font-size: var(--fs-card); color: #fff; }
-.map-dot.cluster .dot-name:has(.pile-more) { display: flex; }
+/* :not([hidden]): a pile whose name fits nowhere is drawn without it, and
+   this rule outranks `.dot-name[hidden]`, which once left that name on
+   top of the next light's dot. */
+.map-dot.cluster .dot-name:has(.pile-more):not([hidden]) { display: flex; }
 .pile-first { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
 .pile-more { flex: none; }
 .map-dot.cluster.open { box-shadow: 0 0 0 4px rgba(90, 196, 242, 0.55); z-index: 2; }
@@ -1296,8 +1299,10 @@ body.mn-open .foot { display: none; }
 .map-add p { margin: 0; }
 /* Zoom to the lights / show the whole home, under the floor (a phone's
    floor starts zoomed to the lights). */
-.map-zoom { margin-top: var(--sp-2); }
-.map-zoom[hidden] { display: none; }
+.map-zoom-row { margin-top: var(--sp-2); gap: var(--sp-2); }
+.map-zoom-row[hidden], .map-zoom[hidden] { display: none; }
+/* Zoomed in, the empty floor is dragged to look around. */
+.map-floor.zoomed { cursor: move; }
 .dot-name[hidden] { display: none; }
 /* The bulb list's one-line verdict, before any row. */
 .lifx-summary { margin: 0; font-size: var(--fs-body); }
@@ -1436,3 +1441,21 @@ details[open] > summary .fold-label[data-hide]::after { content: attr(data-hide)
 .map-row .row-main { flex: 1 1 auto; min-width: 0; }
 .map-row-zone { flex: 0 1 11em; min-width: 0; max-width: 45%; }
 .map-row-go { flex: none; font-size: var(--fs-title); line-height: 1; }
+
+/* Why Play is off, beside the Play buttons on Shows and Party, with the
+   one thing to press (`playBlocked`). */
+.play-blocked {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: var(--sp-2);
+  margin: var(--sp-2) 0;
+  padding: var(--sp-3);
+  border: 1px solid var(--line);
+  border-left: 3px solid var(--warn);
+  border-radius: var(--control-radius);
+  font-size: var(--fs-body);
+}
+.play-blocked[hidden] { display: none; }
+.play-blocked-title { color: var(--warn); }
+.play-blocked .btn { max-width: 100%; white-space: normal; }

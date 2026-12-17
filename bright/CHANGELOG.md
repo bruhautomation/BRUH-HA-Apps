@@ -5,6 +5,15 @@ All notable changes to the **BRight** add-on are documented here.
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and this
 project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## 0.24.14
+
+### Fixed
+
+- When the saved speaker is gone, Party and Shows say beside Play that Play is off until a speaker is picked, with one action to fix it (use the old speaker's calibration on its likely replacement, or calibrate one), and Play comes back as soon as a speaker is picked (#2162).
+- Light Map › Add lights no longer fails on a device whose registry identifier has an unusual shape, and an error anywhere in the panel is said in words with a Try again, never as a bare status code (#2163).
+- Light Map › Every light says its state on one line ("14 lights on the map · none in a zone yet"), the zone prompt appears once, and the Lab explains bulbs that answered on the network but are not on the map (#2164).
+- Light names on the room grid no longer cover other lights on a phone, and the grid can be zoomed in and panned (#2165).
+
 ## 0.24.13
 
 ### Fixed
