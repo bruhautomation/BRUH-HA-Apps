@@ -473,7 +473,10 @@ dd { margin: 0; font-variant-numeric: tabular-nums; }
 #backups-panel { display: flex; flex-direction: column; gap: var(--section-gap); }
 
 /* Worlds: the list first, the explanation folded under it. */
-.world-active { color: var(--accent-ink); font-weight: 600; white-space: nowrap; }
+.world-active {
+  display: inline-flex; align-items: center; white-space: nowrap; font-size: var(--fs-meta); line-height: var(--lh-meta); font-weight: 600;
+  color: var(--accent-ink); padding: var(--sp-1) var(--sp-3); border-radius: 999px; border: 1px solid currentColor;
+}
 .explain { background: var(--bg-card); border: 1px solid var(--border); border-radius: var(--card-radius); padding: 0 var(--card-pad); color: var(--muted); }
 .explain summary { cursor: pointer; color: var(--fg); min-height: var(--btn-h); display: flex; align-items: center; font-weight: 600; }
 .explain[open] summary { border-bottom: 1px solid var(--border); margin-bottom: var(--sp-3); }
@@ -579,19 +582,20 @@ footer {
   #props-table td:nth-child(2) { overflow-wrap: anywhere; }
   #props-table input, #props-table select { max-width: none; }
 
-  /* Worlds stack too: name and whether it is running, then its settings
-     and size, then its buttons, all inside the window. */
+  /* Worlds stack too: the name and its Active badge, then its settings and
+     its size in one full-width column, then its buttons, all inside the
+     window. */
   #worlds-table { overflow-x: visible; }
   #worlds-table thead { display: none; }
   #worlds-table tbody { display: block; }
-  #worlds-table tr { display: grid; grid-template-columns: minmax(0, 1fr) auto; grid-template-areas: "name active" "settings size" "actions actions"; gap: var(--sp-2); align-items: center; padding: var(--sp-3) var(--card-pad); border-bottom: 1px solid var(--border); }
+  #worlds-table tr { display: grid; grid-template-columns: minmax(0, 1fr) auto; grid-template-areas: "name active" "settings settings" "size size" "actions actions"; gap: var(--sp-1) var(--sp-2); align-items: center; padding: var(--sp-3) var(--card-pad); border-bottom: 1px solid var(--border); }
   #worlds-table tr:last-child { border-bottom: none; }
   #worlds-table td { display: block; padding: 0; border: none; min-width: 0; }
   #worlds-table td:nth-child(1) { grid-area: name; }
   #worlds-table td:nth-child(2) { grid-area: size; color: var(--muted); }
   #worlds-table td:nth-child(3) { grid-area: settings; }
   #worlds-table td:nth-child(4) { grid-area: active; }
-  #worlds-table td:nth-child(5) { grid-area: actions; }
+  #worlds-table td:nth-child(5) { grid-area: actions; margin-top: var(--sp-2); }
 
   /* Grid collapses to a single column on narrow widths. */
   .grid { grid-template-columns: 1fr; }
@@ -603,24 +607,23 @@ footer {
   main > footer { margin: var(--section-gap) calc(-1 * var(--gutter)) calc(-1 * var(--sp-4)); flex-direction: column; align-items: flex-start; gap: 0; }
   footer .sep { display: none; }
 
-  /* The name and what it is take the whole width; under them one line
-     holds the status, then Turn off (or Turn on, or Use in this world),
-     then Remove at the line's end a hairline apart (1634, #2073): the
-     reversible action first and the permanent one set apart, never above
-     it. Beside the name an action left the name one letter wide (1558). */
-  .addon-row { grid-template-columns: 32px minmax(0, 1fr); }
-  .addon-row .addon-icon { grid-row: span 2; align-self: start; }
-  .addon-row .addon-row-main { grid-column: 2; grid-row: 1; }
-  .addon-row .addon-row-line {
-    grid-column: 2; grid-row: 2; display: flex; flex-wrap: wrap; align-items: center; gap: var(--sp-2);
-  }
+  /* Two lines at most: the name over what it is, with Turn off (or Turn on,
+     or Use in this world) and "…" beside it, and Remove under "…". A status
+     the button already says is left to the button; one it does not say
+     (restart, next start) goes under the name. */
+  /* The mark is left to the desk: beside two buttons it cost the name and
+     what it is a second line on every row. */
+  #addon-world .addon-row { grid-template-columns: minmax(0, 1fr) auto; gap: var(--sp-1) var(--sp-2); }
+  .addon-row .addon-icon { display: none; }
+  .addon-row .addon-row-main { grid-column: 1; grid-row: 1; }
+  .addon-row .addon-row-actions { grid-column: 2; grid-row: 1; flex-wrap: nowrap; }
+  .addon-row .addon-row-actions .btn { padding: 0 var(--sp-3); }
   .addon-row .addon-status {
-    flex: 0 0 auto; max-width: 100%; white-space: normal;
-    padding: 0; border: 0; background: none; font-size: var(--fs-body); line-height: var(--lh-body);
+    grid-column: 1 / -1; grid-row: 2; justify-self: start; white-space: normal;
+    padding: 0; border: 0; background: none;
   }
-  .addon-row .addon-row-actions { justify-content: flex-start; align-items: center; }
-  .addon-row .addon-row-end { margin-left: auto; padding-left: var(--sp-2); }
-  .addon-row .addon-row-line .btn { padding: 0 var(--sp-3); }
+  #addon-world .addon-row .addon-note { grid-column: 1 / -1; }
+  .addon-row .addon-status-implied { display: none; }
   .software-row { grid-template-columns: minmax(0, 1fr); }
   .software-row .addon-status, .software-when { justify-self: start; }
   .setup-card { padding: var(--card-pad); }
@@ -1018,11 +1021,6 @@ footer {
 .addon-icon { width: 40px; height: 40px; border-radius: var(--control-radius); flex: none; object-fit: cover; }
 .addon-icon-kind { background: var(--bg-raise); color: var(--muted); display: flex; align-items: center; justify-content: center; }
 .addon-remove { color: var(--danger-ink); }
-/* An ordinary row's Remove: an outlined button of full control height at the
-   row's end, a hairline away from the status and Use in this world (1731);
-   only the Remove a conflict recommends is red (1634). */
-.addon-row-end { grid-column: 5; grid-row: 1; display: flex; align-items: center; padding-left: var(--sp-3); border-left: 1px solid var(--border); }
-.addon-row-remove:hover { color: var(--danger-ink); }
 .addon-title { display: flex; flex-direction: column; min-width: 0; }
 .addon-title strong, .addon-title .muted { overflow-wrap: anywhere; }
 .addon-title .muted { font-size: var(--fs-meta); line-height: var(--lh-meta); }
@@ -1065,20 +1063,19 @@ footer {
 .addon-group-rows > .addon-row { border: 0; border-radius: 0; background: transparent; }
 .addon-group-rows > .addon-row + .addon-row { border-top: 1px solid var(--border); }
 /* One compact line per add-on (#1456): its mark, its name over what it is,
-   its status and its one action side by side. */
+   its status, then its one action and "…" (which holds Remove, as a world's
+   Delete is held) side by side. */
 .addon-row {
-  display: grid; grid-template-columns: 32px minmax(0, 1fr) auto auto auto; gap: var(--sp-1) var(--sp-3);
+  display: grid; grid-template-columns: 32px minmax(0, 1fr) auto auto; gap: var(--sp-1) var(--sp-3);
   align-items: center; padding: var(--sp-2) var(--card-pad);
   background: var(--bg-card); border: 1px solid var(--border); border-radius: var(--card-radius);
 }
 .addon-row .addon-icon { width: 32px; height: 32px; }
-/* At a desk the status, its action and Remove are cells of the row's grid;
-   on a phone they are one wrapping line under the name. */
-.addon-row-line { display: contents; }
 .addon-row-main { display: flex; flex-direction: column; min-width: 0; }
 .addon-row-main strong { overflow-wrap: anywhere; }
 .addon-row-main .muted { font-size: var(--fs-meta); line-height: var(--lh-meta); overflow-wrap: anywhere; }
-.addon-row-actions { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: var(--sp-2); }
+.addon-row-actions { display: flex; flex-wrap: wrap; justify-content: flex-end; align-items: center; gap: var(--sp-2); }
+.addon-row-more > summary { min-width: var(--btn-h); padding: 0; }
 .addon-row-actions:empty { display: none; }
 .addon-update { font-size: var(--fs-meta); line-height: var(--lh-meta); color: var(--muted); }
 .addon-update:empty { display: none; }
@@ -1277,6 +1274,12 @@ footer {
 .player-row { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: var(--sp-2) var(--sp-3); padding: var(--sp-2) var(--card-pad); border-bottom: 1px solid var(--border); }
 /* Two everyday actions as buttons, the rest under More (#1814). */
 .player-actions { display: flex; flex-wrap: wrap; gap: var(--sp-2); align-items: flex-start; }
+.player-actions .btn { white-space: nowrap; }
+/* More holds Kick and Ban: it stands apart from the everyday buttons, and
+   Ban is set off by a hairline inside it. */
+.player-actions .row-menu { margin-left: var(--sp-4); }
+.row-menu-list .row-menu-danger:not(:first-child) { margin-top: var(--sp-1); position: relative; }
+.row-menu-list .row-menu-danger:not(:first-child)::before { content: ""; position: absolute; left: 0; right: 0; top: calc(-1 * var(--sp-1)); border-top: 1px solid var(--border); }
 .player-said { flex-basis: 100%; margin: 0; font-size: var(--fs-meta); line-height: var(--lh-meta); color: var(--accent-ink); }
 .player-said:empty { display: none; }
 .player-said.bad { color: var(--danger-ink); }
@@ -1310,7 +1313,7 @@ footer {
    (after the base rule, which would otherwise centre it). */
 @media (max-width: 639.98px) {
   .player-row { flex-direction: column; align-items: stretch; }
-  .player-actions > .btn { flex: 1 1 0; }
+  .player-actions .row-menu { margin-left: auto; }
 }
 
 /* File pickers read as one button, at the control height. */
@@ -1339,18 +1342,22 @@ details[open] > summary .chev { transform: rotate(90deg); }
 .snap.snap-manual { box-shadow: inset 4px 0 0 var(--info-ink); }
 .snap.snap-change { box-shadow: inset 4px 0 0 var(--muted); }
 
-/* Worlds: the same row on every card (#1815): Switch to (greyed on the
-   running world), Rename and Download in even columns, then "…" holding
-   Delete. The table lets the menu hang below its last row. */
+/* Worlds: the same row on every card (#1815): Switch to, Rename and
+   Download in even columns, then "…" holding Delete; the running world has
+   no Switch to, and its Rename starts in the second column so the columns
+   line up at a desk. The table lets the menu hang below its last row. */
 #worlds-table { overflow: visible; }
 .world-actions { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)) auto; gap: var(--sp-2); min-width: 340px; }
 .world-actions .btn { min-width: 0; padding: 0 var(--sp-2); white-space: nowrap; }
 .world-actions .row-menu > summary { min-width: var(--btn-h); justify-content: center; }
+.world-actions.is-active > :first-child { grid-column: 2; }
 .world-actions .btn:disabled { opacity: .45; cursor: not-allowed; }
 .world-played { display: block; font-size: var(--fs-meta); line-height: var(--lh-meta); }
 .row-menu-why { margin: 0; padding: 0 var(--sp-2) var(--sp-1); font-size: var(--fs-meta); line-height: var(--lh-meta); white-space: normal; }
 @media (max-width: 639.98px) {
-  .world-actions { min-width: 0; }
+  .world-actions { min-width: 0; gap: var(--sp-3); }
+  .world-actions.is-active { grid-template-columns: repeat(2, minmax(0, 1fr)) auto; }
+  .world-actions.is-active > :first-child { grid-column: auto; }
 }
 /* A snapshot taken while somebody played, and the ones just before and
    after it, stand out in the Backups list (#1981). */
