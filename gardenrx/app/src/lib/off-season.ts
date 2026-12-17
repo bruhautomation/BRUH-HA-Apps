@@ -4,7 +4,6 @@ import { nextWake } from '@/lib/phenology';
 import { STAGES_BY_GROUP, DEFAULT_STAGES } from '@/lib/growth-stages';
 import type { LastPickDay } from '@/lib/last-pick';
 import { LOCATION } from '@/config/thresholds';
-import { stageLabel } from '@/lib/stage-color';
 
 /** One line of Today's off-season section: a headline, why, and where it leads.
  *  `job` is set when the line's dated job is open now (its weeks before
@@ -70,14 +69,13 @@ export function offSeasonLines(input: {
   const { now, crops, freezes, lastSpray, lastPick } = input;
   const out: SeasonLine[] = [];
 
-  // The coldest freezing night ahead, named by the day its low falls on
-  // ("early Sunday, Dec 20"), so its number is that day's low on the 7-day
-  // forecast rather than the warmer one of the evening before.
+  // The coldest freezing night ahead, worded by the one rule Today's
+  // headline uses ("tonight", "tomorrow night", "Thursday night").
   const cold = [...freezes].sort((a, b) => a.low - b.low)[0];
   if (cold) {
     out.push({
       key: 'freeze',
-      title: `Freeze ${cold.when}`,
+      title: `Freeze ${cold.word}`,
       detail: `A low of ${Math.round(cold.low)}° is forecast. ${FREEZE_ACTION}`,
       href: '/weather',
     });
@@ -126,23 +124,24 @@ export function offSeasonLines(input: {
     }
     const wakeText =
       wakeInfo && wakeOn && !jobOpen ? `${wakeInfo.label} is typically around ${wakeOn}.` : '';
-    // The title names the crops and nothing else; the state is the body's
-    // first words, in the Crops list's word for it, and a row that mixes
-    // states says whose each one is. An annual at rest is finished for the
-    // year, not dormant beside the perennials of its group; the stage's
-    // description and its spring are the perennials'.
-    const mixed = g.resting.length > 0 && g.finished.length > 0;
-    const state = (names: string[], word: string) =>
-      mixed ? `${list(names)}: ${word.toLowerCase()}.` : `${word}.`;
-    const finished = g.finished.length ? state(g.finished, 'Finished for the year') : '';
-    const detail = g.resting.length
-      ? [state(g.resting, stageLabel(g.stage)), info.description, jobText, wakeText, finished]
-      : [finished, jobText];
+    // An annual at rest is finished for the year, as the Crops list says it,
+    // not dormant beside the perennials of its group; the stage's description
+    // and its spring are the perennials'. A group with both names both in its
+    // heading, so the row never says one crop's news under another's name
+    // ("Rosemary · Dormant" opening with "Basil is finished for the year").
+    const detail = g.resting.length ? [info.description, jobText, wakeText] : [jobText];
     const names = list([...g.resting, ...g.finished]);
+    const title = !g.resting.length
+      ? `${list(g.finished)} · Finished for the year`
+      : g.finished.length
+        ? `${list(g.resting)} · ${info.label} · ${list(g.finished)} finished for the year`
+        : `${list(g.resting)} · ${info.label}`;
     out.push({
       key: `task-${key}`,
-      title: names,
-      detail: detail.filter(Boolean).join(' '),
+      title,
+      detail:
+        detail.filter(Boolean).join(' ') ||
+        `${list(g.finished)} ${g.finished.length === 1 ? 'is' : 'are'} finished for the year.`,
       href: '/crops',
       ...(jobOpen && info.job ? { job: { names, does: info.job.does } } : {}),
     });
