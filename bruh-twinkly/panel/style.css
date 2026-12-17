@@ -339,22 +339,50 @@ body.trying .toast { bottom: calc(var(--sp-12) * 3 + var(--sp-4)); }
 /* -- my lights ---------------------------------------------------------- */
 .tree-list { display: flex; flex-direction: column; gap: var(--card-gap); }
 .tree-card { gap: var(--sp-4); }
-.tree-top { display: flex; flex-wrap: wrap; align-items: flex-start; justify-content: space-between; gap: var(--sp-3); }
+.tree-top { display: flex; align-items: flex-start; justify-content: space-between; gap: var(--sp-3); }
 .tree-title { display: flex; flex-direction: column; gap: var(--sp-1); min-width: 0; }
+.tree-btns { flex: none; flex-wrap: nowrap; }
+/* More: Rename and Remove, away from Blink. Remove still asks first. */
+.tree-menu { position: relative; }
+.tree-menu > summary { list-style: none; }
+.tree-menu > summary::-webkit-details-marker { display: none; }
+.tree-menu > summary::after { content: "▾"; font-size: var(--fs-meta); }
+.menu-pop {
+  position: absolute; right: 0; top: calc(100% + var(--sp-1)); z-index: 5; min-width: 200px;
+  display: flex; flex-direction: column; gap: var(--sp-1); padding: var(--sp-1);
+  background: var(--panel); border: 1px solid var(--line); border-radius: var(--control-radius);
+  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.35);
+}
+.menu-pop .btn { justify-content: flex-start; border-color: transparent; }
 .facts { display: flex; flex-wrap: wrap; gap: var(--sp-1) var(--sp-2); }
+.about { display: flex; flex-direction: column; gap: var(--sp-2); border-top: 1px solid var(--line); padding-top: var(--sp-3); }
+.about > summary { cursor: pointer; display: list-item; color: var(--muted); font-weight: 600; min-height: var(--btn-h-sm); }
+.about > summary > * { margin-right: var(--sp-2); }
+.about[open] > summary { margin-bottom: var(--sp-2); }
+.about .note { margin-top: var(--sp-2); }
 .mem { display: flex; flex-direction: column; gap: var(--sp-2); }
-.membar { height: 8px; border-radius: 999px; background: var(--panel-2); overflow: hidden; }
-.membar i { display: block; height: 100%; background: linear-gradient(90deg, var(--azure), var(--gold)); }
+.membar { height: 8px; border-radius: 999px; background: var(--panel-2); border: 1px solid var(--line); overflow: hidden; }
+.membar i { display: block; height: 100%; background: var(--azure); }
+.legend { display: flex; flex-wrap: wrap; gap: var(--sp-1) var(--sp-4); }
+.legend span { display: inline-flex; align-items: center; gap: var(--sp-1); }
+.swatch { width: 10px; height: 10px; border-radius: 999px; display: inline-block; }
+.swatch.used { background: var(--azure); }
+.swatch.free { background: var(--panel-2); border: 1px solid var(--line); }
 .movies { list-style: none; margin: 0; padding: 0; border: 1px solid var(--line); border-radius: var(--control-radius); }
 .movies li { display: flex; align-items: center; justify-content: space-between; gap: var(--sp-2); padding: var(--sp-2) var(--sp-3); border-top: 1px solid var(--line); min-height: var(--btn-h); }
 .movies li:first-child { border-top: 0; }
 .movies .now { color: var(--gold); font-weight: 600; }
-.row-btns { display: flex; gap: var(--sp-2); flex: none; }
-.row-btns .btn[aria-pressed="true"] { border-color: var(--ok); color: var(--ok); }
+.row-btns { display: flex; align-items: center; gap: var(--sp-2); flex: none; }
+.keep-state { min-width: 88px; background: transparent; }
+.keep-state.kept { border-color: var(--ok); color: var(--ok); }
+.keep-state-text { min-width: 88px; text-align: center; }
 .switchrow { display: flex; align-items: flex-start; justify-content: space-between; gap: var(--sp-4); }
 .switchrow .text { display: flex; flex-direction: column; gap: var(--sp-1); }
-.lineup { display: flex; flex-direction: column; gap: var(--sp-2); }
-.keep-name { min-width: 0; overflow-wrap: anywhere; }
+.lineup { display: flex; flex-direction: column; gap: var(--sp-2); border-top: 1px solid var(--line); padding-top: var(--sp-3); }
+.keep-name { min-width: 0; overflow-wrap: anywhere; display: flex; flex-direction: column; }
+@media (pointer: coarse) {
+  .tree-card .btn.small, .about > summary { min-height: var(--btn-h); }
+}
 .keep-add select { flex: 1 1 200px; min-width: 0; max-width: 420px; }
 .note { border-radius: var(--control-radius); padding: var(--sp-2) var(--sp-3); background: var(--panel-2); color: var(--muted); font-size: var(--fs-meta); line-height: var(--lh-meta); }
 .note.warn { background: rgba(232, 178, 58, 0.12); color: var(--warn); }
