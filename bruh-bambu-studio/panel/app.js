@@ -241,6 +241,21 @@ function printName(name, fallback = "This print") {
   return drawableText(text) || fallback;
 }
 
+// A job of several plates comes back from the printer named by all of them
+// joined with "+" ("Box_Lid+Box_Base+Hinge+…"), which printName reads as a
+// link's escapes and runs together. Where a job is named (the header, the
+// card), a "+"-joined name too long for two lines is said as its first plate
+// and how many more, and `full` is every plate, " + " between them, for a
+// press. A short one ("M3+M4 spacer", "Lid+Base") stays as printName says it.
+const JOB_SHORT = 40;
+function jobName(file, fallback) {
+  const full = printName(file, fallback);
+  const raw = String(file || "").split(/[\\/]/).pop().replace(/\.(gcode\.3mf|gcode|3mf)$/i, "");
+  const plates = raw.split(/\s*\+\s*/).map((part) => printName(part, "")).filter(Boolean);
+  if (plates.length < 2 || full.length <= JOB_SHORT) return { short: full, full };
+  return { short: `${plates[0]} +${plates.length - 1}\u00a0more`, full: plates.join(" + ") };
+}
+
 // A name that came through a link keeps the link's escapes
 // ("19i+Reinforced+Blank", "Clip%20v2"): one with no space in it and a "+"
 // or a %-escape is read as a link's, for display only. A name with spaces
@@ -310,13 +325,33 @@ function stateWord(p) {
 // once it is over, the last print and when it ended. The state pill beside
 // it is the one status: "finished" here beside a "Ready" pill read as two.
 // A failed print is said here only once the pill has moved on to Ready.
+// `short` and `full` differ only in the name (jobName).
 function jobLine(p) {
-  if (!p.online || !p.file || !(p.printing || p.state === "finish" || p.state === "failed")) return "";
-  const name = printName(p.file, plateName(p));
-  if (p.printing) return p.progress != null ? `${name} · ${p.progress}%` : name;
-  const when = [p.state === "failed" && plateClear(p) ? "failed" : null, p.ended_at ? ago(p.ended_at) : null]
-    .filter(Boolean).join(" ").replace(/ /g, "\u00a0");
-  return `Last print: ${name}${when ? ` · ${when}` : ""}`;
+  if (!p.online || !p.file || !(p.printing || p.state === "finish" || p.state === "failed")) return null;
+  const name = jobName(p.file, plateName(p));
+  const say = (n) => {
+    if (p.printing) return p.progress != null ? `${n} · ${p.progress}%` : n;
+    const when = [p.state === "failed" && plateClear(p) ? "failed" : null, p.ended_at ? ago(p.ended_at) : null]
+      .filter(Boolean).join(" ").replace(/ /g, "\u00a0");
+    return `Last print: ${n}${when ? ` · ${when}` : ""}`;
+  };
+  return { short: say(name.short), full: say(name.full) };
+}
+
+// The header's job line: two lines at most, and when the name was said
+// short (jobName) a press shows it whole. Which printers show it whole
+// outlives the four-second redraw.
+const jobOpen = new Set();
+function jobNode(p) {
+  const line = jobLine(p);
+  if (!line) return null;
+  if (line.short === line.full) return el("p", { class: "pjob" }, line.short);
+  const key = `${p.id}\n${p.file}`;
+  const node = el("details", { class: "pjob long" },
+    el("summary", {}, el("span", { class: "short" }, line.short), el("span", { class: "full" }, line.full)));
+  node.open = jobOpen.has(key);
+  node.addEventListener("toggle", () => { if (node.open) jobOpen.add(key); else jobOpen.delete(key); });
+  return node;
 }
 
 function stateTone(p) {
@@ -1199,10 +1234,8 @@ function printerCard(p) {
   // The state, and what it is printing (or last printed) and how far, under
   // the name: the same state the Status sensor and the card show, said
   // without the camera, which may be off or still starting.
-  const now_ = jobLine(p);
   const head = el("header", { class: "phead" },
-    el("div", { class: "grow" }, el("h2", {}, p.name),
-      now_ ? el("p", { class: "pjob", title: p.file || "" }, now_) : null,
+    el("div", { class: "grow" }, el("h2", {}, p.name), jobNode(p),
       el("p", { class: "hint", title: p.wifi ? `Wi-Fi signal ${p.wifi}` : "" }, meta)),
     el("span", { class: `pill ${stateTone(p)}` }, el("i", { class: "dot" }), stateWord(p)),
     menu);
@@ -1628,15 +1661,21 @@ function sliceState(f) {
     const what = f.sliced ? "Sliced" : "Slice ready";
     return { line: figures ? `${what} · ${figures}` : `${what} · time and weight not known`, tone: "", button: "Print" };
   }
-  return { line: figures ? `Not sliced yet · estimate ${figures}` : "Not sliced yet", tone: "none", button: "Slice & print" };
+  return { line: `Not sliced yet · estimate ${figures || "after slicing"}`,
+    tone: "none", button: "Slice & print" };
 }
 
-// The file's type, as its badge: rows that share a title (a part's STL
-// beside its 3MF) differ here first.
-function typeBadge(f) {
+// The file's type, as its badge. Every 3MF says what it holds, in the same
+// shape: a project saved with its printer and settings ("3MF · with print
+// settings"), the model alone ("3MF · model only") or a plate's G-code with
+// no project. A "3MF" beside a "3MF project" read as two kinds with no reason
+// given. Where the title already says the format (rows that share a title)
+// the badge says only what the file holds, so every row keeps its badge line
+// and Print stays in one place.
+function typeBadge(f, kindInTitle) {
   const kind = fileKind(f);
-  if (f.sliced) return `G-code ${kind}`;
-  return f.project ? `${kind} project` : kind;
+  const holds = kind !== "3MF" ? "model only" : f.project ? "with print settings" : f.sliced ? "G-code" : "model only";
+  return kindInTitle ? holds : kind === "3MF" ? `${kind} · ${holds}` : kind;
 }
 
 // A row's title is the file's name as a person reads it (printName); its
@@ -1664,29 +1703,37 @@ function renderFiles() {
   }
   const rows = [...groups.values()].flat().map((f, i, all) => {
     const designed = Boolean(f.design);
-    const title = fileTitle(f);
-    const badges = designed ? [] : [el("span", { class: "pill" }, typeBadge(f))];
+    const name = fileTitle(f);
+    // Rows that share a title (a part's STL beside its 3MF) say their format
+    // in the title line, "Rotor · STL": a chip with the format beside the
+    // same bold title was too small to tell them apart, and two bold titles
+    // alike read as one file listed twice.
+    const group = groups.get(sameKey(name));
+    const shared = group.length > 1;
+    const kind = fileKind(f);
+    const title = shared && !designed ? `${name} · ${kind}` : name;
+    const badge = designed ? null : typeBadge(f, shared);
+    const badges = badge ? [el("span", { class: "pill" }, badge)] : [];
     // The file's own name under the title wherever the title alone does not
-    // name it: a row that shares its title with another (a part's STL beside
-    // its 3MF), a title that reads differently from the file's name (a slice's
-    // time stamp, a download's " (1)", a designed part's design name), said
-    // as the bare file name. A chip with the format beside the same title was
-    // too small to tell rows apart.
-    const shared = groups.get(sameKey(title)).length > 1;
+    // name it: rows alike even with their format (two STLs of one name), a
+    // title that reads differently from the file's name (a slice's time
+    // stamp, a download's " (1)", a designed part's design name), said as the
+    // bare file name.
+    const twin = shared && (designed || group.filter((g) => !g.design && fileKind(g) === kind).length > 1);
     // Only the characters this device can draw, as the title (printName).
     const base = drawableText(fileBase(f));
     // A name read from a link's escapes ("19i+Reinforced+Blank") is not the
     // file's own name either, so the file's name stays under it.
     const stem = base.replace(/\.(gcode\.3mf|gcode|3mf|stl|step|stp|obj|amf)$/i, "");
-    const named = sameKey(stem) === sameKey(title) && urlDecoded(stem) === stem;
-    const sub = !base ? null : shared || !named ? base : null;
+    const named = sameKey(stem) === sameKey(name) && urlDecoded(stem) === stem;
+    const sub = !base ? null : twin || !named ? base : null;
     if (f.plates && f.plates.length > 1) badges.push(el("span", { class: "pill" }, `${f.plates.length} plates`));
     if (designed) badges.push(el("span", { class: "pill ghost" }, `Designed with brAIn · v${f.version}`));
     const folder = !designed && f.path.includes("/") ? f.path.slice(0, f.path.lastIndexOf("/")) : null;
     const facts = [folder, megabytes(f.size), new Date(f.modified * 1000).toLocaleDateString()].filter(Boolean).join(" · ");
     // Not named `slice`: that is the function the menu's Slice calls.
     const sliced = sliceState(f);
-    const sibling = i > 0 && !designed && sameKey(fileTitle(all[i - 1])) === sameKey(title);
+    const sibling = i > 0 && !designed && sameKey(fileTitle(all[i - 1])) === sameKey(name);
     const menu = el("details", { class: "pmenu" }, el("summary", { "aria-label": `More for ${f.name}` }, "⋯"),
       el("div", { class: "pmenupop" },
         sliceable(f) && !sliceInstead(f, block) ? el("button", { type: "button", onclick: () => slice(f) }, "Slice") : null,

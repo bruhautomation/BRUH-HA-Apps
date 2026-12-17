@@ -116,6 +116,18 @@ function printName(name, fallback) {
   return shown || fallback;
 }
 
+// A job of several plates is named by all of them joined with "+": one too
+// long for two lines is said as its first plate and how many more, every
+// plate's name a press away (app.js has the same jobName).
+const JOB_SHORT = 40;
+function jobName(file, fallback) {
+  const full = printName(file, fallback);
+  const raw = String(file || '').split(/[\\/]/).pop().replace(/\.(gcode\.3mf|gcode|3mf)$/i, '');
+  const plates = raw.split(/\s*\+\s*/).map((part) => printName(part, '')).filter(Boolean);
+  if (plates.length < 2 || full.length <= JOB_SHORT) return { short: full, full };
+  return { short: `${plates[0]} +${plates.length - 1}\u00a0more`, full: plates.join(' + ') };
+}
+
 // A link's escapes ("19i+Reinforced+Blank") read as the name, for display
 // only: a name with no space and a "+" or a %-escape (app.js has the same).
 function urlDecoded(text) {
@@ -195,6 +207,12 @@ const css = (morph) => `
   .job .pct { grid-row: 2; grid-column: 1; }
   .job .muted { grid-row: 3; grid-column: 1; }
   .title { font-size: 14px; font-weight: 600; overflow-wrap: break-word; }
+  /* A name said short opens on a press, a finger's height to press. */
+  .title.long summary { list-style: none; cursor: pointer; min-height: 44px; display: flex; align-items: center; }
+  .title.long summary::-webkit-details-marker { display: none; }
+  .title.long .full, .title.long[open] .short { display: none; }
+  .title.long[open] .full { display: inline; }
+  .title.long .short { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; }
   .job > button { grid-row: 2 / span 2; grid-column: 2; }
   .muted { color: var(--b-muted); font-size: 12px; overflow-wrap: anywhere; }
   .bar { height: 4px; border-radius: 2px; background: var(--b-sunk); overflow: hidden; }
@@ -271,6 +289,7 @@ class BruhBambuCard extends HTMLElement {
     this._armed = null;
     this._open = this._open || new Set();
     this._why = this._why || new Set();
+    this._names = this._names || new Set();
     this._key = '';
     if (!this.shadowRoot) this.attachShadow({ mode: 'open' });
   }
@@ -436,6 +455,15 @@ class BruhBambuCard extends HTMLElement {
     this._disarm = setTimeout(() => { this._armed = null; this._key = ''; this.hass = this._hass; }, 4000);
   }
 
+  // The job's name: whole when it is short; a job of many plates as its
+  // first plate "+N more", which a press opens (kept open across redraws).
+  _titleHtml(a, live) {
+    const name = jobName(a.file, live ? 'This print' : 'Last print');
+    if (name.short === name.full) return `<span class="title">${esc(name.full)}</span>`;
+    const key = `${a.bruh_bambu_printer}\n${a.file}`;
+    return `<details class="title long" data-name="${esc(key)}"${this._names.has(key) ? ' open' : ''}><summary><span class="short">${esc(name.short)}</span><span class="full">${esc(name.full)}</span></summary></details>`;
+  }
+
   _render(printers) {
     const morph = this.constructor.morph;
     const cfg = this._config;
@@ -476,7 +504,7 @@ class BruhBambuCard extends HTMLElement {
       const done = a.remaining_min != null && live ? finishAt(a.remaining_min) : '';
       const job = live || pct != null ? `<div class="job">
           <span class="pct">${pct != null ? `${pct}%` : ''}${left ? `<small class="nw">${esc(left)}</small>` : ''}</span>
-          ${a.file ? `<span class="title" title="${esc(a.file)}">${esc(printName(a.file, live ? 'This print' : 'Last print'))}</span>` : ''}
+          ${a.file ? this._titleHtml(a, live) : ''}
           <span class="muted">${[a.layer != null && a.total_layers ? `layer ${a.layer}/${a.total_layers}` : '', done ? `done ${done}` : '', live ? a.stage : ''].filter(Boolean).map((t) => `<span class="nw">${esc(t)}</span>`).join(' · ')}</span>
           ${alertPause ? '' : pauseBtn}
         </div>
@@ -506,6 +534,9 @@ class BruhBambuCard extends HTMLElement {
       const ratio = this._cams[box.dataset.cam] && this._cams[box.dataset.cam].ratio;
       if (ratio) box.style.aspectRatio = ratio;
     });
+    this.shadowRoot.querySelectorAll('[data-name]').forEach((d) => d.addEventListener('toggle', () => {
+      if (d.open) this._names.add(d.dataset.name); else this._names.delete(d.dataset.name);
+    }));
     this.shadowRoot.querySelectorAll('[data-why]').forEach((d) => d.addEventListener('toggle', () => {
       // Kept across redraws, so a new reading does not shut it.
       if (d.open) this._why.add(d.dataset.why); else this._why.delete(d.dataset.why);
