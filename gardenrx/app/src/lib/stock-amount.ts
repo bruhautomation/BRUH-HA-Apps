@@ -29,7 +29,7 @@ const FL_OZ_PER: Record<string, number> = {
 /** Ounces (weight) per unit. */
 const OZ_PER: Record<string, number> = { oz: 1, lb: 16, g: 1 / 28.3495 };
 
-import { containerNoun, formForUnit, parseSize } from '@/lib/container';
+import { containerNoun, formForUnit } from '@/lib/container';
 
 /** At most `digits` decimals (one by default), no trailing zeros; a sliver above zero is "<0.1". */
 export function stockNumber(n: number, digits = 1): string {
@@ -92,6 +92,7 @@ export function stockAmount(
   const noun = containerNoun(formForUnit(unit), n);
   return `${amountAgreeing(q * d.factor, cap * d.factor)} ${d.unit} left of ${stockNumber(cap * d.factor)} ${d.unit} in ${n} ${noun}`;
 }
+<<<<<<< HEAD
 
 /**
  * A product's pack size as printed on the bottle: a US size keeps its own
@@ -112,3 +113,5 @@ export function packSize(priceSize: string | null | undefined): string | null {
   const rest = label.replace(/^.*?\d[\d.]*\s*(?:fl\s*oz|gallons?|gal|lbs?|oz|ml|g)\b/i, '').trim();
   return rest ? `${shown} ${rest}` : shown;
 }
+=======
+>>>>>>> origin/main

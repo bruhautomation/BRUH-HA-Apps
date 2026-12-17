@@ -30,7 +30,7 @@ export default async function SettingsPage() {
             icon={<Palette className="size-4 text-leaf" />}
             title="Appearance"
           />
-          <ThemeSwitcher settings={settings} labels="all" />
+          <ThemeSwitcher settings={settings} />
         </div>
       </div>
     </PageShell>

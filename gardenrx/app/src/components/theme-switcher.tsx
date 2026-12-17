@@ -5,11 +5,10 @@ import { Monitor, Sun, Cloud, Moon } from 'lucide-react';
 import { createClient } from '@/lib/db/client';
 import type { AppSettings, ThemeMode } from '@/lib/database.types';
 
-// 'medium' is the stored name of the grey theme; a person reads it as Dim.
 const MODES: { id: ThemeMode; label: string; Icon: typeof Sun }[] = [
   { id: 'auto', label: 'Auto', Icon: Monitor },
   { id: 'light', label: 'Light', Icon: Sun },
-  { id: 'medium', label: 'Dim', Icon: Cloud },
+  { id: 'medium', label: 'Medium', Icon: Cloud },
   { id: 'dark', label: 'Dark', Icon: Moon },
 ];
 
@@ -28,19 +27,7 @@ function applyTheme(s: Pick<AppSettings, 'theme_mode' | 'figures'>) {
   requestAnimationFrame(() => root.classList.remove('theme-switching'));
 }
 
-/**
- * The theme choice. The chosen theme always shows its name (in a phone's
- * header in place of its icon, to fit), so a person can see why the page
- * looks the way it does; `labels="all"`
- * (Settings, where there is room) names every choice.
- */
-export function ThemeSwitcher({
-  settings,
-  labels = 'selected',
-}: {
-  settings: AppSettings;
-  labels?: 'selected' | 'all';
-}) {
+export function ThemeSwitcher({ settings }: { settings: AppSettings }) {
   const [pref, setPref] = useState(settings);
 
   function update(patch: Partial<AppSettings>) {
@@ -61,29 +48,20 @@ export function ThemeSwitcher({
   }
 
   return (
-    <div
-      className={`mode-seg${labels === 'all' ? ' labeled' : ''}`}
-      role="group"
-      aria-label="Theme"
-    >
-      {MODES.map(({ id, label, Icon }) => {
-        const on = pref.theme_mode === id;
-        const named = on || labels === 'all';
-        return (
-          <button
-            key={id}
-            type="button"
-            className={on ? 'on' : ''}
-            title={`${label} theme`}
-            aria-label={`${label} theme`}
-            aria-pressed={on}
-            onClick={() => update({ theme_mode: id })}
-          >
-            <Icon className="size-4 shrink-0" aria-hidden="true" />
-            {named && <span>{label}</span>}
-          </button>
-        );
-      })}
+    <div className="mode-seg" role="group" aria-label="Theme mode">
+      {MODES.map(({ id, label, Icon }) => (
+        <button
+          key={id}
+          type="button"
+          className={pref.theme_mode === id ? 'on' : ''}
+          title={label}
+          aria-label={label}
+          aria-pressed={pref.theme_mode === id}
+          onClick={() => update({ theme_mode: id })}
+        >
+          <Icon className="size-4" />
+        </button>
+      ))}
     </div>
   );
 }

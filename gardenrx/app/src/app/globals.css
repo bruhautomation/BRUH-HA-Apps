@@ -1662,18 +1662,6 @@
     color: var(--ink-2);
     margin-top: 2px;
   }
-  /* Nothing is due: a note, not a call to spray. */
-  .window-rec.quiet {
-    background: var(--paper-2);
-    border-color: var(--line);
-  }
-  .window-rec.quiet .wr-ico {
-    background: var(--card);
-    color: var(--ink-3);
-  }
-  .window-rec.quiet .wr-title {
-    color: var(--ink);
-  }
 
   /* ---- Tables ---- */
   .tbl {
@@ -2278,20 +2266,6 @@
     background: var(--card);
     color: var(--leaf);
     box-shadow: var(--shadow-sm);
-  }
-  /* The chosen theme names itself; in Settings every choice does. */
-  .mode-seg button.on,
-  .mode-seg.labeled button {
-    display: inline-flex;
-    align-items: center;
-    gap: var(--sp-1);
-    width: auto;
-    min-width: var(--btn-h-sm);
-    padding: 0 var(--sp-3);
-    font-family: var(--font-body);
-    font-size: var(--fs-control);
-    font-weight: 600;
-    white-space: nowrap;
   }
 
   .chips {
@@ -3121,20 +3095,10 @@
   }
   /* Header controls are touch targets here: --btn-h at least. */
   .topbar .mode-seg button {
-    min-width: var(--btn-h);
-    width: auto;
+    width: var(--btn-h);
     height: var(--btn-h);
   }
-  /* On a phone the chosen theme is its name alone, so the header still fits
-     beside search and Settings; the others keep their icons. */
-  .topbar .mode-seg button.on {
-    padding: 0 var(--sp-2);
-  }
-  .topbar .mode-seg button.on svg {
-    display: none;
-  }
   .topbar .topbar-ctl {
-    flex: none;
     width: var(--btn-h);
     height: var(--btn-h);
   }
@@ -3451,7 +3415,7 @@
     align-content: center;
   }
   .mode-seg button {
-    min-width: var(--btn-h);
+    width: var(--btn-h);
     height: var(--btn-h);
   }
 }
