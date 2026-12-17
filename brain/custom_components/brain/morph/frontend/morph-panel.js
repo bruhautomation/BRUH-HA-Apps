@@ -41,7 +41,7 @@ import * as upc from './upcoming.js';
 import * as sal from './salience.js';
 import { morph } from './morph-dom.js';
 import { caseFace, caseColor, placeCase } from './cases.js';
-import { icon as mIcon, speakHtml, esc, mix, hue, HUES, clock, ago, friendly, shortName, lightColor, SPARK, MARK, domainOf, UNAVAILABLE, fmt, climateDoing, importWithRetry, cardPage, guardDefine, loadCard, cardUrl, cardFailure, cardFaults, missingIds, configStrings, isDashChange, ASK_CONTEXT, own, checkDoorClaims, situationCurrent, unlockedLocks, fitWords } from './util.js';
+import { icon as mIcon, speakHtml, esc, mix, hue, HUES, clock, ago, friendly, shortName, lightColor, SPARK, MARK, domainOf, UNAVAILABLE, fmt, climateDoing, importWithRetry, cardPage, guardDefine, loadCard, cardUrl, cardFailure, cardFaults, missingIds, configStrings, isDashChange, ASK_CONTEXT, own, checkDoorClaims, situationCurrent, unlockedLocks, fitWords, outsideTemp, isOutsideTemp } from './util.js';
 import { Scrub, SCRUB_CSS, SCRUB_PAGE_CSS } from './scrub.js';
 import { haptic } from './haptics.js';
 import { attachPull, PULL_CSS } from './pull.js';
@@ -936,8 +936,8 @@ class MorphPanel extends HTMLElement {
   // right (§10.3), read from across the room.
   clockHtml() {
     if (this.form_ !== 'night') return '';
-    const w = Object.values(this.hass.states).find((st) => domainOf(st.entity_id) === 'weather');
-    const t = w && w.attributes.temperature != null ? `${Math.round(w.attributes.temperature)}°` : '';
+    const out = outsideTemp(this.hass);
+    const t = out ? out.text : '';
     return `<div class="bigclock" aria-hidden="true"><b data-clock="1">${esc(clock(new Date()))}</b>${t ? `<span>${esc(t)}</span>` : ''}</div>`;
   }
 
@@ -2041,7 +2041,10 @@ ${asks.map((a) => this.answerHtml(a)).join('')}</div>`;
     const chipsSay = this.headItems(sec).some((h) => { const x = H.states[h.entity]; return x && ['motion', 'occupancy', 'presence'].includes(x.attributes.device_class); });
     const here = slept || chipsSay ? null : this.presence(sec);
     const usual = temp && this.feedState().usable ? (((this.brain().feed || {}).normal || {})[temp.entity_id] || {}).now : null;
-    const tword = temp ? fmt(temp.state, '°') + (state === 'occupied' && usual ? ` · usually ${fmt(usual[0], '')}` : '') : '';
+    // A reading named for the outside says the house's one outside figure
+    // (util.outsideTemp), as the weather tile and the night clock do.
+    const outside = temp && isOutsideTemp(H, temp.entity_id) ? outsideTemp(H) : null;
+    const tword = outside ? outside.text : temp ? fmt(temp.state, '°') + (state === 'occupied' && usual ? ` · usually ${fmt(usual[0], '')}` : '') : '';
     const res = this.salApplied;
     const needs = this.casesPlaced().filter((k) => k._sec === sec.id).length;
     const meta = [tword, here == null || slept ? '' : here ? 'someone here' : '', sec.hidden ? 'hidden' : ''].filter(Boolean).join(' · ');

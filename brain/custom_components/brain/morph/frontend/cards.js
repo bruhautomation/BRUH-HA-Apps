@@ -19,7 +19,7 @@
 // control is markup, not a new handler.
 
 import { STATUS } from './styles.js';
-import { esc, mix, clamp, lightColor, lightTone, fmt, spanWords, since, clock, ago, icon, friendly, shortName, UNAVAILABLE, domainOf, outdoorStale, minecraftStatus, lastSeen, isMoisture, probeOffline, pastWhen, offlineWords, safetyReading, own } from './util.js';
+import { esc, mix, clamp, lightColor, lightTone, fmt, spanWords, since, clock, ago, icon, friendly, shortName, UNAVAILABLE, domainOf, outdoorStale, outsideTemp, minecraftStatus, lastSeen, isMoisture, probeOffline, pastWhen, offlineWords, safetyReading, own } from './util.js';
 import * as history from './history.js';
 
 const STRIP = { span: 1, grow: 2, dir: 'side', want: 3, hk: 's' };
@@ -1257,7 +1257,12 @@ const weather = {
     const a = st.attributes; const unit = a.temperature_unit || '°';
     const days = forecast(ctx.hass, ctx.card.entity, 'daily') || [];
     const sunny = ['sunny', 'clear-night', 'partlycloudy'].includes(st.state);
-    return `<div class="box" style="box-shadow:inset 0 0 0 1px var(--line)"><div class="row">${icon(sunny ? 'sun' : 'cloud', { color: ctx.accent, active: true, size: 22, dur: '26s' })}<span class="big">${a.temperature != null ? esc(Math.round(a.temperature)) + '°' : '—'}</span><span class="nv" style="margin-left:6px"><b>${esc(WEATHER[st.state] || st.state)}</b><span class="small">${a.humidity != null ? esc(a.humidity) + '% humidity' : ''}${a.wind_speed != null ? ' · wind ' + esc(Math.round(a.wind_speed)) + ' ' + esc(a.wind_speed_unit || '') : ''}</span></span>${ctx.hint ? `<span class="hint">${esc(ctx.hint)}</span>` : ''}</div>
+    // Now is the house's one outside figure (util.outsideTemp: a live
+    // outdoor sensor, else the weather service), so this tile, the night
+    // clock and an outdoor room's line say the same number.
+    const out = outsideTemp(ctx.hass);
+    const nowT = out ? out.text : a.temperature != null ? `${Math.round(a.temperature)}°` : '—';
+    return `<div class="box" style="box-shadow:inset 0 0 0 1px var(--line)"><div class="row">${icon(sunny ? 'sun' : 'cloud', { color: ctx.accent, active: true, size: 22, dur: '26s' })}<span class="big">${esc(nowT)}</span><span class="nv" style="margin-left:6px"><b>${esc(WEATHER[st.state] || st.state)}</b><span class="small">${a.humidity != null ? esc(a.humidity) + '% humidity' : ''}${a.wind_speed != null ? ' · wind ' + esc(Math.round(a.wind_speed)) + ' ' + esc(a.wind_speed_unit || '') : ''}</span></span>${ctx.hint ? `<span class="hint">${esc(ctx.hint)}</span>` : ''}</div>
 ${wxDays(days)}<span class="sr">${esc(unit)}</span></div>`;
   },
   // Words switch what the next-24-hours chart shows (the 'member' act keeps
