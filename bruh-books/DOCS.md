@@ -195,7 +195,7 @@ A novel from chapter files (`.md` or `.html`):
 
 ## Good to know
 
-- The page-turn sound is made by the app. To use your own recording, put it
+- The page-turn sound is a recording that comes with the app. To use your own, put it
   in `media/bruh-books` named `page-turn.mp3` (or `.wav`, `.m4a`, up to
   5 MB). The speaker button in a picture book turns the sound off.
 - In Safari itself, the browser's own bars lie over the top and bottom of
