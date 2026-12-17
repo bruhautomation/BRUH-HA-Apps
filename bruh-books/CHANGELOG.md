@@ -1,5 +1,18 @@
 # Changelog
 
+## 0.1.1
+
+### Added
+
+- A Home button that stays on the screen in every book, whatever the bars are doing.
+- Pinch to enlarge a picture-book page, drag to move it, double-tap to put it back. It stays enlarged when you tap.
+- A video storybook can carry its music as a separate track that keeps playing while the page waits to be turned, and a page can keep moving while it waits (`music` and `hold` in a `.bruhbook`; see the documentation).
+
+### Fixed
+
+- The page turn no longer flashes in Safari.
+- The light around a held word sits on the word in Safari, at any zoom.
+
 ## 0.1.0
 
 ### Added
