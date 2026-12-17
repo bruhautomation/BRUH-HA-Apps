@@ -5,6 +5,14 @@ All notable changes to the **BRight** add-on are documented here.
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and this
 project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## 0.24.13
+
+### Fixed
+
+- A track analysed by an older version now says to press **Analyze new tracks**, the button that redoes it. It said **Analyze**, which is not a button.
+- The Documentation tab now describes the panel as it is: bulbs are added to the Light Map by ticking them under Add lights and pressing **Add to the map**, folders are added in the Library with **Scan this**, effects are saved with **Keep**, and a song's row has **Build show** or **▶ Play** with the rest under **⋯**. It also covers Test mode in the Lab, the `hit` and `accent` effects, the `-y` order and the `bar` lock, and the real error messages.
+- Install steps say **Settings → Apps** (Settings → Add-ons before Home Assistant 2026.2) and include the one restart of Home Assistant the integration needs.
+
 ## 0.24.12
 
 ### Added

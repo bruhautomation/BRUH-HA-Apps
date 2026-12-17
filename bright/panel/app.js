@@ -2171,7 +2171,7 @@
       " · " + plural(s.drops || 0, "drop", "drops") +
       (s.chords ? " · " + plural(s.chords, "chord change", "chord changes") : "") +
       (s.lyrics ? " · lyrics ✓" : "") +
-      (track.stale ? " · ⟳ analysed by an older version — press Analyze"
+      (track.stale ? " · ⟳ analysed by an older version — press Analyze new tracks"
                    : "");
   }
 
