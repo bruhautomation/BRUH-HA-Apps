@@ -2,6 +2,12 @@
 
 All notable changes to **brAIn**, newest first. This project adheres to [Semantic Versioning](https://semver.org).
 
+## 5.5.148
+
+### Fixed
+
+- A one-off rule's explanation names the button on its card: it stays in your automations until you select **Delete** (it said Remove).
+
 ## 5.5.147
 
 ### Changed

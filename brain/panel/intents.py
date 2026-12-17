@@ -497,7 +497,7 @@ def why_for(sentence: str, plain: str) -> str:
     said = plain or "brAIn did not say what it understood."
     return (f'You asked: "{str(sentence).strip()}". brAIn understood: '
             f"{said} It runs once and switches itself off; nothing removes "
-            "it from your automations until you press Remove.")
+            "it from your automations until you select Delete.")
 
 
 # ---------------------------------------------------------------------------
