@@ -285,7 +285,7 @@ To use the "cheat" commands (`/gamemode`, `/give`, `/tp`, `/summon`, `/fill`, �
 |--------|------|---------|-------------|
 | `rcon_password` | password | `""` (auto-generated) | Pre-set the RCON password instead of letting the add-on generate one. Leave blank and a random 32-character password is written to `/data/panel/rcon.secret` (mode `0600`) on first boot. |
 
-RCON is always enabled on port `25575` and bound to `127.0.0.1`. The password never leaves the HA host — only the ingress panel and HA bridge use it. You almost never need to set `rcon_password` yourself; the auto-generated one is what you want.
+RCON is always enabled on port `25575`. On **Paper, Purpur and Folia** it is bound to `127.0.0.1` (the add-on sets Paper's `rcon.ip` key), so only the HA host can reach it. **Vanilla, Fabric and Forge have no setting to bind RCON to one address**, and because the add-on runs with `host_network: true`, RCON on those server types listens on every interface of the HA host and is reachable from your LAN. There it is protected only by its password: the generated one is 32 random letters and digits (about 190 bits), which cannot be guessed, but RCON sends it unencrypted, so **never forward port 25575 on your router**, and if you set `rcon_password` yourself, make it as long and random. Only the ingress panel and the HA bridge use the password. You almost never need to set `rcon_password` yourself; the auto-generated one is what you want.
 
 ### Backups
 
@@ -311,9 +311,13 @@ You can trigger a one-shot backup at any time:
 | Option | Type | Default | Description |
 |--------|------|---------|-------------|
 | `auto_restart_on_crash` | bool | `true` | Re-launch the JVM automatically when it exits unexpectedly. |
-| `auto_restart_schedule` | cron-like string | `""` | Optional scheduled restart (for long-running servers with memory creep). Empty string disables. Example: `"03:00"` for a daily 3 AM restart. |
+| `auto_restart_schedule` | cron expression | `""` | Optional scheduled restart (for long-running servers with memory creep). Five fields, minute hour day-of-month month day-of-week, in Home Assistant's time zone: `"0 4 * * *"` restarts at 4 AM every day, `"30 5 * * 1"` at 5:30 AM on Mondays. A plain time such as `"04:00"` also means every day at that time. Blank disables. The first-run wizard's *Nightly restart at 4 AM* sets `"0 4 * * *"`. |
 
-Rate-limited: a maximum of 5 restarts per 5-minute rolling window before the add-on gives up and reports the crash. The **Stop** button in the panel (and the `bruh_minecraft.stop_server` service) writes a `no_restart` flag so the JVM stays down until you start it again.
+Crash restarts back off — 10 s, 30 s, 1 min, 2 min, then 5 min between attempts — and are capped at 10 in a rolling hour; the 11th crash within an hour makes the add-on give up, log why, and stop. Fix the cause, then start the add-on again.
+
+A scheduled restart is the panel's **Restart**: players see "Server restarting in 1 minute" and "…in 10 seconds" in chat, then the world is saved and the server stops and comes straight back. If the server is not running at that time the restart is skipped. Its log is `/data/panel/restart-scheduler.log`. The panel's **Restart**, the `bruh_minecraft.restart_server` service and a scheduled restart relaunch the server even with `auto_restart_on_crash` off: that option only decides what happens after a crash.
+
+The **Stop** button in the panel (and the `bruh_minecraft.stop_server` service) saves the world and stops the server, and **the add-on stops with it**: the panel closes and the HA sensors go unavailable. Start the add-on again (Settings › Add-ons › BRUH Minecraft › **Start**) to bring the server back.
 
 ### Connection handling
 
@@ -367,7 +371,7 @@ Two clean, separate sources of truth (since 1.8.0):
 | Option | Type | Default | Description |
 |--------|------|---------|-------------|
 | `enable_ha_integration` | bool | `true` | Deploy the `bruh_minecraft` custom integration and start the file-IPC bridge. |
-| `announce_ha_events` | bool | `true` | Announce HA-triggered events (restarts, backups) in chat with `/say`. |
+| `announce_ha_events` | bool | `true` | Let Home Assistant post in the game's chat through the `bruh_minecraft.say` service (e.g. "front door opened"). Off, the `say` service is refused with an error saying so; the sensors and every other service keep working. |
 
 ### Bedrock cross-play (iOS / Android / consoles)
 
@@ -936,8 +940,8 @@ action: bruh_minecraft.backup_now
 # unless you also call stop_server.
 action: bruh_minecraft.restart_server
 
-# Graceful save + stop. Sets no_restart so the add-on stays at "stopped"
-# until you start it again from the UI or call another lifecycle service.
+# Graceful save + stop. The add-on stops with the server; start the add-on
+# again (Settings › Add-ons) to bring it back.
 action: bruh_minecraft.stop_server
 
 # Player management (all take `player: "<name>"`):
@@ -1007,7 +1011,7 @@ script:
   - Two paths stay public because they must be: `/pack/<name>`, which Minecraft clients fetch the resource pack from, and `/api/health`, which reports liveness and nothing else.
   - Refusals are logged. If the panel seems dead when you open it by IP, that is why — open it from the Home Assistant sidebar instead.
 - **AppArmor is on** (it was disabled before 1.15.0). The profile denies the container what a host escape needs — mounting, kernel modules, raw sockets, kernel tunables, the Docker socket — while leaving the JVM free to do JVM things. It does not restrain what a plugin can do to your *world*; see the plugin note below.
-- **RCON is loopback-only** (bound to `127.0.0.1:25575`) with a 32-character random password stored at `/data/panel/rcon.secret` (mode 0600). It's never exposed to the LAN, and it is excluded from Home Assistant backups.
+- **RCON is loopback-only on Paper, Purpur and Folia, and on the LAN on Vanilla, Fabric and Forge.** Paper and its forks bind it to `127.0.0.1:25575` through `rcon.ip`; the other server types have no such setting, so with `host_network: true` port 25575 answers on every interface of the HA host. Either way it needs the password: 32 random letters and digits (about 190 bits) generated on first boot and stored at `/data/panel/rcon.secret` (mode 0600), excluded from Home Assistant backups. RCON is unencrypted, so **never forward 25575 on your router**; if you set `rcon_password` yourself, make it long and random.
 - **Ingress auth** — the panel inherits whatever authentication your Home Assistant instance uses; there's no separate login.
 - **Offline mode on the internet is dangerous.** If you forward port 25565 publicly with `online-mode: false`, anyone who guesses a username can join as that player — including OPs. Keep offline mode LAN-only, or put the server behind a Velocity/Waterfall proxy that handles auth.
 - **Plugin URLs run with full server permissions.** Only add URLs you trust from the `plugins:` option. 1.2.5+ verifies downloads start with the ZIP magic bytes so a rate-limit HTML page can't be saved as a jar, but a malicious signed jar can still compromise the server.
@@ -1037,7 +1041,7 @@ If your world is huge, switch to tar-archive mode (`backup_use_git: false`) whic
 
 ### Restore did not restart the server
 
-After a restore, the panel sends `stop` via RCON. If `auto_restart_on_crash` is `false`, the add-on won't restart the JVM — toggle the option back on (the default) or hit the add-on's **Start** button.
+A restore stops the server, writes the world, then starts it again, whatever `auto_restart_on_crash` is set to. If it stays down, open the add-on's **Log** tab: the restore's output and any error are there. Start the add-on again to bring it back.
 
 ### Add-on exits immediately after "Installing configured plugins"
 

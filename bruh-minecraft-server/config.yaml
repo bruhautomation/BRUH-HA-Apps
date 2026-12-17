@@ -1,7 +1,7 @@
 ---
 name: "BRUH Minecraft"
 description: "Rock-solid Minecraft Java Edition server with ingress panel, RCON, git world backups, auto-updates, plugin management, and deep Home Assistant integration"
-version: "1.20.12"
+version: "1.21.0"
 slug: "bruh_minecraft_server"
 init: false
 
@@ -168,8 +168,10 @@ options:
   # rcon_password: password for the RCON admin channel the ingress panel,
   # stats collector, and HA integration use. Leave BLANK and the add-on
   # generates a strong random password and stores it privately — the
-  # recommended setup, since RCON only listens on localhost inside the
-  # container. Set an explicit value only if an external tool must connect.
+  # recommended setup. Paper, Purpur and Folia bind RCON to 127.0.0.1;
+  # vanilla, Fabric and Forge cannot, so with host_network it is on the
+  # LAN there, guarded by this password: never forward port 25575. Set an
+  # explicit value only if an external tool must connect, and make it long.
   rcon_password: ""
 
   # ──────────────────────────────────────────────────────────────────────
@@ -194,12 +196,15 @@ options:
   # true — git only stores what changed between snapshots.
   backup_use_git: true
   # auto_restart_on_crash: automatically relaunch the JVM if it exits
-  # unexpectedly. Default true. A crash loop is rate-limited (5 crashes in
-  # 5 minutes => give up) so a hard-broken server doesn't thrash forever.
+  # unexpectedly. Default true. A crash loop backs off (10 s up to 5 min)
+  # and is capped (more than 10 crashes in an hour => give up) so a
+  # hard-broken server doesn't thrash forever.
   auto_restart_on_crash: true
   # auto_restart_schedule: cron expression for a scheduled restart (e.g.
-  # "0 4 * * *" for 4 AM daily). Blank = none. A nightly restart can clear
-  # memory fragmentation on long-running servers.
+  # "0 4 * * *" for 4 AM daily; "HH:MM" also means daily), in HA's time
+  # zone. Players are warned in chat first (scripts/restart-scheduler.py).
+  # Blank = none. A nightly restart can clear memory fragmentation on
+  # long-running servers.
   auto_restart_schedule: ""
 
   # ──────────────────────────────────────────────────────────────────────
@@ -211,8 +216,9 @@ options:
   # Home Assistant. Default true — it's the point of running this inside HA.
   enable_ha_integration: true
   # announce_ha_events: let HA automations broadcast in-game messages (e.g.
-  # "front door opened") via the integration. Default true. Set false if you
-  # want the sensors/services but not chat announcements.
+  # "front door opened") via the integration's say service. Default true.
+  # Set false if you want the sensors/services but not chat announcements:
+  # the say service is then refused (integrations/ha-bridge.py).
   announce_ha_events: true
 
   # ──────────────────────────────────────────────────────────────────────

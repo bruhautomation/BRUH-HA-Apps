@@ -467,6 +467,11 @@ async def handle(request: dict[str, Any], received: float | None = None) -> dict
             return await companion(kind, payload)
 
         if kind == "say":
+            # announce_ha_events off keeps the sensors and services but not chat.
+            if os.environ.get("ANNOUNCE_HA_EVENTS", "true") != "true":
+                return {"ok": False, "error": "In-game messages from Home Assistant are off: "
+                        "switch on 'Let automations chat in-game' (announce_ha_events) "
+                        "in the BRUH Minecraft add-on's configuration."}
             msg = str(payload.get("message", "")).strip().replace("\n", " ")[:256]
             reply = await _rcon(f"say {msg}")
             return {"ok": True, "reply": reply}
@@ -489,10 +494,14 @@ async def handle(request: dict[str, Any], received: float | None = None) -> dict
                                 (lines[-1] if lines else f"backup.sh exited {proc.returncode}"))}
 
         if kind == "restart":
+            # restart_requested makes run.sh relaunch even with crash restarts off.
+            flag = PANEL_STATE / "restart_requested"
             try:
+                flag.write_text("home-assistant")
                 await _rcon("save-all flush")
                 await _rcon("stop")
             except Exception as exc:  # noqa: BLE001
+                flag.unlink(missing_ok=True)
                 return {"ok": False, "error": str(exc)}
             return {"ok": True}
 

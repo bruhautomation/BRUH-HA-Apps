@@ -32,6 +32,11 @@ declare -A INFRA=(
     [query.port]="25565"
     [enable-rcon]="true"
     [rcon.port]="25575"
+    # Paper, Purpur and Folia bind RCON to rcon.ip (Paper's "Configurable
+    # rcon ip"); without it RCON follows server-ip and listens on every
+    # interface, which with host_network is the whole LAN. Vanilla, Fabric
+    # and Forge have no such key and still listen on all interfaces.
+    [rcon.ip]="127.0.0.1"
     [rcon.password]="${RCON_PASSWORD:-}"
     [broadcast-rcon-to-ops]="true"
     [enable-query]="true"

@@ -5,6 +5,28 @@ All notable changes to the **BRUH Minecraft Server** add-on are documented here.
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and this
 project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## 1.21.0
+
+### Added
+
+- **`auto_restart_schedule` now restarts the server.** The option (and the first-run wizard's *Nightly restart at 4 AM*) was saved but nothing acted on it. A cron expression such as `0 4 * * *`, in Home Assistant's time zone, now warns players in chat a minute and ten seconds ahead, saves the world and restarts the server the way the panel's Restart does; a plain `04:00` also means daily. An expression it cannot read is logged and ignored.
+
+### Changed
+
+- **Turning off `announce_ha_events` now stops Home Assistant posting in chat.** The option did nothing; off, the `bruh_minecraft.say` service is refused with an error that says why, and the sensors and other services keep working.
+- **The panel's Restart and the `restart_server` service bring the server back even with `auto_restart_on_crash` off.** That option governed every exit, so a Restart with it off stopped the add-on.
+- **The Stop button and the `stop_server` service say what they do: the add-on stops too.** They said the add-on stays running; start the add-on again to bring the server back.
+
+### Fixed
+
+- **A restore no longer races the relaunch, and brings the server back.** The server could start again while the world was still being copied in, and with `auto_restart_on_crash` off a restore left the add-on stopped. The relaunch now waits for the restore to finish.
+- **The first-run wizard has its nine steps again.** It counted the new-world wizard's five steps as its own, showed "Step 1 of 14" and walked through five extra pages.
+- **The crash-restart limit is described as it works:** backoff from 10 seconds to 5 minutes and more than ten crashes in an hour gives up, not five in five minutes.
+
+### Security
+
+- **RCON listens only on `127.0.0.1` on Paper, Purpur and Folia.** With `host_network` it listened on every interface of the HA host while the docs said loopback; the add-on now sets Paper's `rcon.ip`. Vanilla, Fabric and Forge have no way to bind RCON to one address, so there it stays on the LAN behind its 32-character random password, and the docs now say so: never forward port 25575.
+
 ## 1.20.12
 
 ### Changed

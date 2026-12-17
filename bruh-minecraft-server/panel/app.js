@@ -719,7 +719,7 @@
   });
 
   $('#btn-stop').addEventListener('click', async () => {
-    if (!confirmAction('Stop the Minecraft server? The add-on will stay running.')) return;
+    if (!confirmAction('Stop the Minecraft server? The add-on stops with it and this panel closes. To play again, start the add-on in Home Assistant (Settings › Add-ons › BRUH Minecraft › Start).')) return;
     await api('api/stop', { method: 'POST' });
   });
 
@@ -1602,7 +1602,8 @@
   // that gets POSTed to /api/setup.
   const wizardRoot = $('#setup-wizard');
   if (wizardRoot) {
-    const steps = Array.from(document.querySelectorAll('.setup-step'));
+    // Scoped to this wizard: the new-world wizard's steps are .setup-step too.
+    const steps = Array.from(wizardRoot.querySelectorAll('.setup-step[data-step]'));
     const totalSteps = steps.length;
     $('#setup-step-total').textContent = String(totalSteps);
     let current = 1;
