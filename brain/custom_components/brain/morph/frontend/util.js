@@ -702,19 +702,64 @@ export function unlockedLocks(hass) {
 // dimmed; it does not claim the sensor is dead.
 export const STALE_MIN = 30;
 const OUTDOOR = /\b(?:outside|outdoors?|exterior|external|garden|yard|porch|patio|deck|balcony|driveway|weather)\b/i;
+// A figure worked out from the air (dew point, feels like, a forecast, a
+// day's high) is a temperature too, but not how warm it is outside now.
+const DERIVED = /\b(?:dew|feels?|apparent|chill|heat index|wet bulb|forecast|high|low|min|max|minimum|maximum|average|mean|tomorrow|today)\b/i;
+const tempWords = (st) => { const a = st.attributes || {}; return `${a.friendly_name || ''} ${st.entity_id.split('.')[1].replace(/_/g, ' ')}`; };
+const isTemp = (st) => { const a = st.attributes || {}; return a.device_class === 'temperature' || /°/.test(a.unit_of_measurement || ''); };
+
+// Whether a sensor is a reading of the outdoor air now (by its name): a
+// candidate for the house's one outside figure (`outsideTemp`).
+function isOutdoorTemp(hass, eid) {
+  const st = ((hass && hass.states) || {})[eid];
+  return !!st && domainOf(eid) === 'sensor' && isTemp(st) && OUTDOOR.test(tempWords(st)) && !DERIVED.test(tempWords(st));
+}
+
+// The weather entity Morph reads "now" from: the first with a temperature.
+export function weatherNow(hass) {
+  return Object.values((hass && hass.states) || {}).find((x) => x && domainOf(x.entity_id) === 'weather' && !UNAVAILABLE.includes(x.state) && x.attributes && isFinite(parseFloat(x.attributes.temperature))) || null;
+}
+
 export function outdoorStale(hass, eid, now) {
   const S = (hass && hass.states) || {}; const st = S[eid];
   if (!st || domainOf(eid) !== 'sensor') return '';
-  const a = st.attributes || {};
-  if (a.device_class !== 'temperature' && !/°/.test(a.unit_of_measurement || '')) return '';
-  if (!OUTDOOR.test(`${a.friendly_name || ''} ${eid.split('.')[1].replace(/_/g, ' ')}`)) return '';
+  if (!isTemp(st)) return '';
+  if (!OUTDOOR.test(tempWords(st))) return '';
   const v = parseFloat(st.state);
-  const w = Object.values(S).find((x) => x && domainOf(x.entity_id) === 'weather' && x.attributes && isFinite(parseFloat(x.attributes.temperature)));
+  const w = weatherNow(hass);
   if (!isFinite(v) || !w) return '';
   if (Math.abs(v - parseFloat(w.attributes.temperature)) <= 1) return '';
   const t = Date.parse(st.last_changed || st.last_updated || '');
   if (!t || ((now || Date.now()) - t) / 60000 < STALE_MIN) return '';
   return `unchanged since ${clock(t)}`;
+}
+
+// ---------------------------------------------------------------- outside now
+// One answer to "how warm is it outside" for every figure Morph says about
+// the outside (the night clock, the weather tile, an outdoor room's line).
+// A walk found four on one page — the clock and the weather tile from the
+// weather service, the yard's line from the outdoor sensor to a tenth, a
+// chip from the sensor — each true of its own source. The rule: a live
+// outdoor sensor, measured at the house, else the weather service's current
+// temperature; whole degrees. "Live" is `outdoorStale`'s rule, so a sensor
+// the page already dims as unchanged is not the figure. A sensor named
+// outside/outdoor/exterior is preferred over one named for a place (a porch,
+// a yard), then by entity id, so every surface lands on the same one. A
+// tile for a named sensor still shows that sensor's own reading.
+const OUTSIDE = /\b(?:outside|outdoors?|exterior|external)\b/i;
+// A sensor named for the outside itself (not for a place, a porch or a
+// yard, whose line keeps its own reading): its room's line says the one
+// outside figure.
+export const isOutsideTemp = (hass, eid) => isOutdoorTemp(hass, eid) && OUTSIDE.test(tempWords(hass.states[eid]));
+export function outsideTemp(hass, now) {
+  const S = (hass && hass.states) || {};
+  const live = Object.values(S).filter((st) => st && isOutdoorTemp(hass, st.entity_id) && !UNAVAILABLE.includes(st.state) && isFinite(parseFloat(st.state)) && !outdoorStale(hass, st.entity_id, now))
+    .sort((a, b) => (OUTSIDE.test(tempWords(b)) - OUTSIDE.test(tempWords(a))) || (a.entity_id < b.entity_id ? -1 : a.entity_id > b.entity_id ? 1 : 0));
+  if (live.length) { const v = parseFloat(live[0].state); return { value: v, text: `${Math.round(v)}°`, eid: live[0].entity_id, from: 'sensor' }; }
+  const w = weatherNow(hass);
+  if (!w) return null;
+  const v = parseFloat(w.attributes.temperature);
+  return { value: v, text: `${Math.round(v)}°`, eid: w.entity_id, from: 'weather' };
 }
 
 // ---------------------------------------------------------------- Minecraft
