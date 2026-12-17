@@ -12349,10 +12349,6 @@ def _insights_listing() -> list[dict]:
             ins.pop("next", None)
         if not ins.get("verdict"):
             ins.pop("verdict", None)
-        if ins.get("quiet"):
-            # Whether its first sentence may stand under its name on the
-            # quiet line, by where the words came from (#2047).
-            ins["quiet_why"] = card_verdict.quiet_why_is_state(ins)
         if ins.get("id") in superseded:
             ins["superseded_by"] = superseded[ins["id"]]
         # Its headline decides too: a side remark about another

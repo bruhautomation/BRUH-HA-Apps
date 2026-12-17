@@ -665,9 +665,8 @@ a.btn {
   cursor: pointer;
 }
 .quietname:hover, .quietname:focus-visible { text-decoration: underline; }
-/* Why it is quiet: the card's own first sentence, under its name. */
+/* One name per row; the head says how many and how the house stands. */
 .quietlist li { display: grid; padding: var(--sp-1) 0; }
-.quietwhy { color: var(--ink-3); line-height: var(--lh-body); }
 /* Where a cross-link landed, for a moment. */
 .xflash { outline: 2px solid var(--accent); outline-offset: 2px; transition: outline-color 1.2s; }
 .card .viz iframe {
@@ -2980,6 +2979,7 @@ body.kb-lift:not(.term-classic) #viewTerminal.active {
   font-size: var(--fs-body);
 }
 .crempty p { margin: 0; }
+@media (pointer: coarse) { .crfailed .btn { min-height: 44px; } }
 /* "Show older chats" under the last row: the list's own width, so a thumb
    finds it where the rows were. */
 .crolder { display: block; width: 100%; margin-top: var(--sp-2); }
@@ -6694,6 +6694,13 @@ p.qplanline { margin: 0; font-size: var(--fs-body); line-height: var(--lh-body);
 .segnav[hidden] { display: none; }
 .segnav .segbtns {
   display: inline-flex;
+  /* Never wider than the pane: a strip that does not fit scrolls inside its
+     pill, each name whole, with a fade on the side that has more
+     (`syncSegFade`), rather than running past the screen's edge. */
+  max-width: 100%;
+  overflow-x: auto;
+  scrollbar-width: none;
+  overscroll-behavior-x: contain;
   gap: 2px;
   padding: var(--sp-1);
   border: var(--card-border);
@@ -6719,6 +6726,15 @@ p.qplanline { margin: 0; font-size: var(--fs-body); line-height: var(--lh-body);
   gap: var(--sp-2);
   transition: background-color .15s ease, color .15s ease, box-shadow .15s ease;
 }
+.segnav .segbtns::-webkit-scrollbar { display: none; }
+.segnav .segbtns.more-r { -webkit-mask-image: linear-gradient(to right, #000 calc(100% - 40px), transparent);
+  mask-image: linear-gradient(to right, #000 calc(100% - 40px), transparent); }
+.segnav .segbtns.more-l { -webkit-mask-image: linear-gradient(to left, #000 calc(100% - 40px), transparent);
+  mask-image: linear-gradient(to left, #000 calc(100% - 40px), transparent); }
+.segnav .segbtns.more-l.more-r {
+  -webkit-mask-image: linear-gradient(to right, transparent, #000 40px, #000 calc(100% - 40px), transparent);
+  mask-image: linear-gradient(to right, transparent, #000 40px, #000 calc(100% - 40px), transparent); }
+.segnav .segbtn { flex: none; }
 .segnav .segbtn:hover { color: var(--ink); }
 .segnav .segbtn:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
 .segnav .segbtn.active {
@@ -7044,6 +7060,9 @@ button.kfactsubj:hover { color: var(--accent-2);
    control. */
 .kfactsubs { display: flex; flex-wrap: wrap; align-items: center; gap: 2px var(--sp-2); }
 .kfactgone, .kfactmore { font-size: var(--fs-meta); color: var(--ink-3); }
+/* What the person typed with a Wrong, under the fact it made: its source. */
+.kfactsource { margin: 2px 0 0; font-size: var(--fs-meta); line-height: var(--lh-meta);
+  color: var(--ink-2); overflow-wrap: anywhere; }
 .factdel { flex: none; color: var(--ink-3); align-self: center; }
 .factdel:hover { color: var(--critical-ink); }
 @media (max-width: 899.98px) {
@@ -7841,8 +7860,14 @@ html.in-shell.bar-hidden .topbar > .shelledit { opacity: 0; visibility: hidden; 
      Insights (Notes, #1902) do not fit as equal quarters once Needs you
      carries its count. */
   html.in-shell .segnav .segbtn {
-    flex: 1 1 auto; min-width: 0; min-height: 44px; justify-content: center;
+    flex: 1 0 auto; min-height: 44px; justify-content: center;
     padding: 0 var(--sp-2); font-size: 16px; white-space: nowrap;
+  }
+  /* A phone: Needs you's and Notes' counts both showing need the room
+     the segments' own padding gave, so four names fit a 390px screen
+     whole; narrower than that the strip scrolls with its fade. */
+  @media (max-width: 639.98px) {
+    html.in-shell .segnav .segbtn { padding: 0 var(--sp-1); gap: var(--sp-1); }
   }
   html.in-shell .segnav .segsel { display: none; }
   html.in-shell .seg-view .panehead .panetitle { display: none; }

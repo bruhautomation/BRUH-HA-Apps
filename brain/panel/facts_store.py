@@ -654,7 +654,7 @@ _FIXED_RE = re.compile(
 
 def shown_text(text) -> str:
     """A stored fact as Knowledge says it (see the shapes above): one of
-    the endings' templates as the claim and the reason, a fix's record as
+    the endings' templates as the claim (the reason is `shown_source`), a fix's record as
     its date and what was fixed, a sentence holding
     a backticked brAIn command dropped when another remains, and Home
     Assistant's own configuration files by what they hold. Anything else
@@ -664,12 +664,12 @@ def shown_text(text) -> str:
     found = _TEMPLATE_RE.match(body)
     if found:
         claim = found.group("claim").strip().rstrip(".")
-        why = found.group("why").strip()
         lead = ("Not a problem in this home" if found.group("how") == "reported"
                 else "Not true here")
-        why = why[:1].upper() + why[1:]
-        return f"{lead}: {claim}. You said: {why}" + (
-            "" if why.endswith((".", "!", "?")) else ".")
+        # The statement alone: the household's reason is its source, said
+        # under it in small type (`shown_source`), never run on as one
+        # log line.
+        return f"{lead}: {claim}."
     fixed = _FIXED_RE.match(body)
     if fixed:
         import numfmt  # noqa: PLC0415 — leaf, lazy
@@ -696,6 +696,21 @@ def shown_text(text) -> str:
         if opens:
             out = out[:1].upper() + out[1:]
     return out if out != body else raw
+
+
+def shown_source(text) -> str:
+    """The household's own words behind a fact `shown_text` states, for
+    Knowledge to show in small type under it: the reason typed with a
+    Wrong (the endings' templates, shape 1 above). "" for every other
+    fact, which has no such words to show."""
+    found = _TEMPLATE_RE.match(str(text or "").strip())
+    if not found:
+        return ""
+    why = found.group("why").strip()
+    if not why:
+        return ""
+    why = why[:1].upper() + why[1:]
+    return why if why.endswith((".", "!", "?")) else why + "."
 
 
 def acknowledged_correction(text) -> bool:
@@ -1712,6 +1727,9 @@ def browse(*, query: str = "", kind: str = "", source: str = "",
         said = shown_text(row.get("text"))
         if said != row.get("text"):
             out["shown"] = said
+        source = shown_source(row.get("text"))
+        if source:
+            out["shown_source"] = source
         if group_of.get(id(row)) == "records":
             out["record"] = True
         subj = str(row.get("subject") or "house")
