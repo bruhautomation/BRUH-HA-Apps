@@ -214,6 +214,24 @@ into the lights' own memory, so they keep playing with Home Assistant off.
 
 📖 [add-on README](bruh-twinkly/) · [full documentation](bruh-twinkly/DOCS.md)
 
+### [BRUH Books](bruh-books/)
+
+> ⚠️ **Experimental.**
+
+**The family's bookshelf, on every tablet in the house.** Put the books you
+make in it and read them at `http://<your Home Assistant>:8109`. Nothing
+leaves your home network.
+
+- **Video storybooks that wait for you**: a read-aloud video plays one page,
+  stops, and waits for **Turn the page**; the app finds the page turns itself
+- **Picture books with paper pages** from a PDF, and **a novel reader** for
+  EPUB and Markdown with paper, sepia and night themes
+- **Hold a word to hear it**, swipes, and a kids' shelf that hides the
+  grown-ups' books
+- **Like an app**: add it to a tablet's Home Screen and it opens full screen
+
+📖 [add-on README](bruh-books/) · [full documentation](bruh-books/DOCS.md)
+
 ## Installation
 
 Click the badge above, or add this repository URL to your Home Assistant add-on store (**Settings → Add-ons → Add-on Store → ⋮ → Repositories**):

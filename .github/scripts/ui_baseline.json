@@ -23,6 +23,17 @@
   "radius": [],
   "space": []
  },
+ "bruh-books/panel/style.css": {
+  "font": [
+   "0.85em",
+   "1.1em",
+   "1.15em",
+   "1.5em"
+  ],
+  "media": [],
+  "radius": [],
+  "space": []
+ },
  "bruh-browser/panel/style.css": {
   "font": [],
   "media": [],

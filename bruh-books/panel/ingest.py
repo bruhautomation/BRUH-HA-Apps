@@ -1,0 +1,570 @@
+"""Make a book out of a file somebody dropped in.
+
+    .mp4 .m4v .mov .webm .mkv   a read-aloud video: one page at a time
+    .pdf                        a picture book: its pages, turned by hand
+    .cbz, or a .zip of images   the same, from pictures
+    .epub .md .markdown .txt    a novel: chapters of text
+    .bruhbook, or a .zip with   a book made for this app (DOCS.md): pages
+      a book.json inside        with their words and narration, or any of
+                                the kinds above with its details filled in
+
+Every book is built in `.work/` and renamed onto the shelf when it is whole,
+so a half-made book is never listed. Nothing in an archive is extracted by
+its own path: members are read by name and written under names made here.
+"""
+from __future__ import annotations
+
+import asyncio
+import html
+import io
+import json
+import logging
+import os
+import re
+import shutil
+import zipfile
+from xml.etree import ElementTree
+
+from PIL import Image
+
+import pagebreaks
+import texts
+from library import Library, clean_text, guess_from_name
+
+_LOG = logging.getLogger("books.ingest")
+
+VIDEO_TYPES = (".mp4", ".m4v", ".mov", ".webm", ".mkv")
+IMAGE_TYPES = (".jpg", ".jpeg", ".png", ".webp", ".gif")
+AUDIO_TYPES = (".mp3", ".m4a", ".aac", ".ogg", ".wav")
+TEXT_TYPES = (".md", ".markdown", ".txt")
+ARCHIVE_TYPES = (".cbz", ".zip", ".bruhbook")
+ACCEPTED = VIDEO_TYPES + (".pdf", ".epub") + TEXT_TYPES + ARCHIVE_TYPES
+MAX_PAGES = 800
+PAGE_LONG_SIDE = 2200
+COVER_LONG_SIDE = 900
+MAX_IMAGE_BYTES = 80 * 1024 * 1024
+MAX_AUDIO_BYTES = 200 * 1024 * 1024
+MAX_PACKAGE_VIDEO_BYTES = 8 * 1024 * 1024 * 1024
+# Streams a browser (Safari on an iPad above all) plays from an mp4 as they
+# are; anything else is re-encoded once, here, instead of failing there.
+COPY_VIDEO = {"h264", "hevc"}
+COPY_AUDIO = {"aac", "mp3"}
+Image.MAX_IMAGE_PIXELS = 120_000_000
+
+
+class IngestError(Exception):
+    """Something a person can be told: the message is shown as written."""
+
+
+async def _run(*argv: str, timeout: float = 3600) -> tuple[int, bytes, bytes]:
+    proc = await asyncio.create_subprocess_exec(
+        *argv, stdin=asyncio.subprocess.DEVNULL,
+        stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.PIPE)
+    try:
+        out, err = await asyncio.wait_for(proc.communicate(), timeout)
+    except asyncio.TimeoutError:
+        proc.kill()
+        await proc.wait()
+        raise IngestError("This took too long and was stopped.") from None
+    return proc.returncode, out, err
+
+
+def _natural(name: str):
+    return [int(part) if part.isdigit() else part.lower() for part in re.split(r"(\d+)", name)]
+
+
+def _save_picture(source, target: str, long_side: int) -> tuple[int, int]:
+    """Any image in, a JPEG of at most `long_side` out. Answers its size."""
+    with Image.open(source) as picture:
+        picture.load()
+        if picture.mode not in ("RGB", "L"):
+            flat = Image.new("RGB", picture.size, "white")
+            rgba = picture.convert("RGBA")
+            flat.paste(rgba, mask=rgba.split()[-1])
+            picture = flat
+        if max(picture.size) > long_side:
+            picture.thumbnail((long_side, long_side), Image.LANCZOS)
+        picture.convert("RGB").save(target, "JPEG", quality=88, optimize=True, progressive=True)
+        return picture.size
+
+
+def _cover_from(source, work: str) -> dict:
+    width, height = _save_picture(source, os.path.join(work, "cover.jpg"), COVER_LONG_SIDE)
+    return {"cover": "cover.jpg", "cover_w": width, "cover_h": height}
+
+
+def _layout(pages: list[dict]) -> str:
+    """Wide pages are shown one at a time; tall ones as a two-page spread."""
+    ratios = sorted(p["w"] / p["h"] for p in pages if p.get("h"))
+    return "single" if ratios and ratios[len(ratios) // 2] > 1.05 else "spread"
+
+
+# -- video ---------------------------------------------------------------------
+
+async def _probe(path: str) -> dict:
+    code, out, _ = await _run(
+        "ffprobe", "-v", "error", "-protocol_whitelist", "file", "-print_format", "json",
+        "-show_format", "-show_streams", "-show_chapters", path, timeout=120)
+    if code != 0:
+        raise IngestError("This video could not be read.")
+    try:
+        return json.loads(out)
+    except ValueError:
+        raise IngestError("This video could not be read.") from None
+
+
+async def detect_pages(video_path: str, duration: float, sensitivity: str = "normal") -> list[dict]:
+    frames = await pagebreaks.sample_frames(video_path, duration)
+    loop = asyncio.get_running_loop()
+    breaks = await loop.run_in_executor(None, pagebreaks.find_breaks, frames,
+                                        pagebreaks.FPS, sensitivity)
+    return pagebreaks.pages_from_breaks(breaks, duration)
+
+
+async def _video_cover(video_path: str, duration: float, work: str) -> dict:
+    """The most colourful of a few early frames: a book's cover, not a fade-in."""
+    best, best_score = None, -1.0
+    for moment in (1.5, 3.5, min(duration * 0.08, 20.0)):
+        if moment >= duration:
+            continue
+        code, out, _ = await _run(
+            "ffmpeg", "-nostdin", "-v", "error", "-protocol_whitelist", "file",
+            "-ss", f"{moment:.2f}", "-i", video_path, "-frames:v", "1",
+            "-f", "image2pipe", "-vcodec", "png", "-", timeout=120)
+        if code != 0 or not out:
+            continue
+        with Image.open(io.BytesIO(out)) as frame:
+            small = frame.convert("RGB").resize((48, 27))
+            pixels = list(small.getdata())
+        mean = [sum(p[c] for p in pixels) / len(pixels) for c in range(3)]
+        score = sum(sum((p[c] - mean[c]) ** 2 for p in pixels) for c in range(3))
+        if score > best_score:
+            best_score, best = score, out
+    if not best:
+        return {}
+    return _cover_from(io.BytesIO(best), work)
+
+
+async def build_video(source: str, work: str, meta: dict, say, given_pages=None) -> dict:
+    info = await _probe(source)
+    streams = info.get("streams") or []
+    video = next((s for s in streams if s.get("codec_type") == "video"
+                  and (s.get("disposition") or {}).get("attached_pic") != 1), None)
+    audio = next((s for s in streams if s.get("codec_type") == "audio"), None)
+    if not video:
+        raise IngestError("This file has no picture in it, so it is not a video book.")
+    target = os.path.join(work, "video.mp4")
+    copy = (video.get("codec_name") in COPY_VIDEO
+            and (not audio or audio.get("codec_name") in COPY_AUDIO))
+    common = ["ffmpeg", "-nostdin", "-v", "error", "-protocol_whitelist", "file", "-y",
+              "-i", source, "-map", "0:v:0", "-map", "0:a:0?", "-sn", "-dn",
+              "-map_chapters", "-1", "-movflags", "+faststart"]
+    if copy:
+        say("Getting the video ready")
+        tag = ["-tag:v", "hvc1"] if video.get("codec_name") == "hevc" else []
+        code, _, err = await _run(*common, "-c", "copy", *tag, target)
+    else:
+        say("Converting the video so every tablet can play it (this can take a while)")
+        code, _, err = await _run(
+            *common, "-c:v", "libx264", "-preset", "veryfast", "-crf", "20",
+            "-pix_fmt", "yuv420p", "-c:a", "aac", "-b:a", "160k", target, timeout=6 * 3600)
+    if code != 0 or not os.path.exists(target):
+        _LOG.warning("ffmpeg failed: %s", err.decode("utf-8", "replace")[-400:])
+        raise IngestError("This video could not be prepared for playing.")
+    try:
+        duration = float((await _probe(target))["format"]["duration"])
+    except (KeyError, TypeError, ValueError):
+        raise IngestError("This video's length could not be read.") from None
+
+    how = "auto"
+    pages = None
+    if given_pages:
+        pages, how = pagebreaks.clean_pages(given_pages, duration), "given"
+    else:
+        chapters = sorted(float(c.get("start_time", 0)) for c in info.get("chapters") or [])
+        if len(chapters) >= 2:
+            pages, how = pagebreaks.clean_pages(chapters, duration), "chapters"
+    if pages is None:
+        say("Finding where the pages turn")
+        pages = await detect_pages(target, duration)
+    tags = {k.lower(): v for k, v in ((info.get("format") or {}).get("tags") or {}).items()}
+    book = {"kind": "video", "shelf": "kids",
+            "title": meta.get("title") or clean_text(tags.get("title")) or "Untitled",
+            "author": meta.get("author") or clean_text(tags.get("artist")),
+            "series": meta.get("series", ""), "number": meta.get("number"),
+            "video": {"file": "video.mp4", "duration": round(duration, 2), "pages": pages,
+                      "pages_from": how,
+                      "width": video.get("width"), "height": video.get("height")}}
+    say("Making the cover")
+    book.update(await _video_cover(target, duration, work))
+    return book
+
+
+# -- pictures ------------------------------------------------------------------
+
+async def build_pdf(source: str, work: str, meta: dict, say) -> dict:
+    code, out, _ = await _run("pdfinfo", source, timeout=60)
+    if code != 0:
+        raise IngestError("This PDF could not be opened.")
+    facts = dict(line.split(":", 1) for line in out.decode("utf-8", "replace").splitlines()
+                 if ":" in line)
+    try:
+        count = int(facts.get("Pages", "0").strip())
+    except ValueError:
+        count = 0
+    if not count:
+        raise IngestError("This PDF has no pages.")
+    if count > MAX_PAGES:
+        raise IngestError(f"This PDF has {count} pages; the most a picture book can have is {MAX_PAGES}.")
+    pages_dir = os.path.join(work, "pages")
+    os.makedirs(pages_dir)
+    say(f"Drawing {count} pages")
+    code, _, err = await _run(
+        "pdftoppm", "-jpeg", "-jpegopt", "quality=88,progressive=y", "-scale-to",
+        str(PAGE_LONG_SIDE), source, os.path.join(pages_dir, "p"), timeout=3600)
+    if code != 0:
+        _LOG.warning("pdftoppm failed: %s", err.decode("utf-8", "replace")[-400:])
+        raise IngestError("This PDF's pages could not be drawn.")
+    pages = []
+    for index, name in enumerate(sorted(os.listdir(pages_dir), key=_natural), 1):
+        final = f"{index:03d}.jpg"
+        os.replace(os.path.join(pages_dir, name), os.path.join(pages_dir, final))
+        with Image.open(os.path.join(pages_dir, final)) as picture:
+            width, height = picture.size
+        pages.append({"image": f"pages/{final}", "w": width, "h": height})
+    if not pages:
+        raise IngestError("This PDF's pages could not be drawn.")
+    await _pdf_words(source, work, pages)
+    title = clean_text(facts.get("Title", ""))
+    book = {"kind": "pages", "shelf": "kids", "pages": pages, "layout": _layout(pages),
+            "title": title if len(title) > 2 else meta.get("title") or "Untitled",
+            "author": meta.get("author") or clean_text(facts.get("Author", "")),
+            "series": meta.get("series", ""), "number": meta.get("number")}
+    book.update(_cover_from(os.path.join(work, pages[0]["image"]), work))
+    return book
+
+
+async def _pdf_words(source: str, work: str, pages: list[dict]) -> None:
+    """Where every word sits on every page, so a finger held on a word can
+    have it read out. A PDF whose words are pictures simply has none."""
+    code, out, _ = await _run("pdftotext", "-bbox", "-q", source, "-", timeout=600)
+    if code != 0 or len(out) > 64 * 1024 * 1024:
+        return
+    os.makedirs(os.path.join(work, "words"), exist_ok=True)
+    text = out.decode("utf-8", "replace")
+    for index, block in enumerate(re.findall(r"<page\b(.*?)</page>", text, re.S)):
+        if index >= len(pages):
+            break
+        size = re.match(r'[^>]*width="([\d.]+)"[^>]*height="([\d.]+)"', block)
+        if not size or not float(size.group(1)) or not float(size.group(2)):
+            continue
+        width, height = float(size.group(1)), float(size.group(2))
+        words = []
+        for x0, y0, x1, y1, word in re.findall(
+                r'<word xMin="([\d.-]+)" yMin="([\d.-]+)" xMax="([\d.-]+)" yMax="([\d.-]+)">'
+                r"(.*?)</word>", block, re.S):
+            said = clean_text(html.unescape(word), 60)
+            if said and any(ch.isalnum() for ch in said):
+                words.append([round(float(x0) / width, 4), round(float(y0) / height, 4),
+                              round(float(x1) / width, 4), round(float(y1) / height, 4), said])
+        if words:
+            name = f"words/{index + 1:03d}.json"
+            with open(os.path.join(work, name), "w", encoding="utf-8") as fh:
+                json.dump(words[:5000], fh, ensure_ascii=False, separators=(",", ":"))
+            pages[index]["words"] = name
+
+
+def _comic_info(archive: zipfile.ZipFile) -> dict:
+    name = next((n for n in archive.namelist() if n.lower().endswith("comicinfo.xml")), None)
+    if not name or archive.getinfo(name).file_size > 1024 * 1024:
+        return {}
+    try:
+        root = ElementTree.fromstring(archive.read(name))
+    except ElementTree.ParseError:
+        return {}
+    found = {el.tag.lower(): (el.text or "").strip() for el in root}
+    out = {"title": clean_text(found.get("title")), "series": clean_text(found.get("series")),
+           "author": clean_text(found.get("writer"))}
+    if found.get("number", "").replace(".", "", 1).isdigit():
+        out["number"] = float(found["number"])
+    rating = found.get("agerating", "").lower()
+    if any(word in rating for word in ("mature", "adult", "17", "18", "teen", "ma15", "x18")):
+        out["shelf"] = "grownups"
+    return {k: v for k, v in out.items() if v not in ("", None)}
+
+
+def _build_images_sync(source: str, work: str, meta: dict) -> dict:
+    with zipfile.ZipFile(source) as archive:
+        names = sorted((n for n in archive.namelist()
+                        if n.lower().endswith(IMAGE_TYPES) and not os.path.basename(n).startswith(".")
+                        and "__macosx" not in n.lower()), key=_natural)
+        if not names:
+            raise IngestError("There are no pictures in this file.")
+        if len(names) > MAX_PAGES:
+            raise IngestError(f"This has {len(names)} pictures; the most a book can have is {MAX_PAGES}.")
+        pages_dir = os.path.join(work, "pages")
+        os.makedirs(pages_dir)
+        pages = []
+        for index, name in enumerate(names, 1):
+            if archive.getinfo(name).file_size > MAX_IMAGE_BYTES:
+                raise IngestError("One of the pictures is too large.")
+            final = f"{index:03d}.jpg"
+            try:
+                width, height = _save_picture(io.BytesIO(archive.read(name)),
+                                              os.path.join(pages_dir, final), PAGE_LONG_SIDE)
+            except Exception:  # noqa: BLE001 - any unreadable picture is the same answer
+                raise IngestError(f"Picture {index} could not be read.") from None
+            pages.append({"image": f"pages/{final}", "w": width, "h": height})
+        info = _comic_info(archive)
+    book = {"kind": "pages", "shelf": info.get("shelf", "kids"), "pages": pages,
+            "layout": _layout(pages),
+            "title": info.get("title") or meta.get("title") or "Untitled",
+            "author": info.get("author") or meta.get("author", ""),
+            "series": info.get("series") or meta.get("series", ""),
+            "number": info.get("number", meta.get("number"))}
+    book.update(_cover_from(os.path.join(work, pages[0]["image"]), work))
+    return book
+
+
+# -- words ---------------------------------------------------------------------
+
+def _store_chapters(parsed: dict, work: str) -> list[dict]:
+    os.makedirs(os.path.join(work, "chapters"), exist_ok=True)
+    chapters = []
+    for index, chapter in enumerate(parsed["chapters"], 1):
+        name = f"chapters/{index:03d}.html"
+        with open(os.path.join(work, name), "w", encoding="utf-8") as fh:
+            fh.write(chapter["html"])
+        chapters.append({"title": clean_text(chapter["title"], 120) or f"Part {index}",
+                         "file": name, "words": chapter["words"]})
+    if not chapters:
+        raise IngestError("There are no words in this book.")
+    return chapters
+
+
+def _build_text_sync(source: str, work: str, meta: dict, extension: str) -> dict:
+    counter = [0]
+
+    def save_image(hint: str, data: bytes):
+        if len(data) > MAX_IMAGE_BYTES or counter[0] >= 400:
+            return None
+        counter[0] += 1
+        os.makedirs(os.path.join(work, "images"), exist_ok=True)
+        name = f"images/{counter[0]:03d}.jpg"
+        try:
+            _save_picture(io.BytesIO(data), os.path.join(work, name), 1600)
+        except Exception:  # noqa: BLE001
+            return None
+        return name
+
+    if extension == ".epub":
+        try:
+            parsed = texts.read_epub(source, save_image)
+        except (KeyError, StopIteration, zipfile.BadZipFile, ElementTree.ParseError, ValueError):
+            raise IngestError("This EPUB could not be opened.") from None
+    else:
+        with open(source, encoding="utf-8", errors="replace") as fh:
+            parsed = texts.read_markdown(fh.read(32 * 1024 * 1024))
+    book = {"kind": "novel", "shelf": "grownups",
+            "title": clean_text(parsed["title"]) or meta.get("title") or "Untitled",
+            "author": clean_text(parsed["author"]) or meta.get("author", ""),
+            "series": meta.get("series", ""), "number": meta.get("number"),
+            "chapters": _store_chapters(parsed, work)}
+    if parsed.get("cover"):
+        try:
+            book.update(_cover_from(io.BytesIO(parsed["cover"]), work))
+        except Exception:  # noqa: BLE001 - a book without a cover is still a book
+            pass
+    return book
+
+
+# -- a book made for this app --------------------------------------------------
+
+def _member(archive: zipfile.ZipFile, base: str, relative) -> zipfile.ZipInfo | None:
+    """The archive member a book.json names, or None. Never a path on disk."""
+    if not isinstance(relative, str) or not relative or relative.startswith(("/", "\\")):
+        return None
+    parts = [p for p in relative.replace("\\", "/").split("/") if p not in ("", ".")]
+    if ".." in parts:
+        return None
+    try:
+        return archive.getinfo("/".join(([base] if base else []) + parts))
+    except KeyError:
+        return None
+
+
+def _copy_member(archive, info, target: str, limit: int) -> None:
+    if info.file_size > limit:
+        raise IngestError("A file inside this book is too large.")
+    with archive.open(info) as src, open(target, "wb") as dst:
+        shutil.copyfileobj(src, dst, 1024 * 1024)
+
+
+async def build_package(source: str, work: str, meta: dict, say) -> dict:
+    loop = asyncio.get_running_loop()
+    with zipfile.ZipFile(source) as archive:
+        manifest = next((n for n in sorted(archive.namelist(), key=len)
+                         if os.path.basename(n) == "book.json" and n.count("/") <= 1), None)
+        if manifest is None:
+            raise IngestError("There is no book.json in this file.")
+        base = os.path.dirname(manifest)
+        if archive.getinfo(manifest).file_size > 8 * 1024 * 1024:
+            raise IngestError("This book's book.json is too large.")
+        try:
+            wanted = json.loads(archive.read(manifest))
+        except ValueError:
+            raise IngestError("This book's book.json is not valid JSON.") from None
+        if not isinstance(wanted, dict):
+            raise IngestError("This book's book.json is not a book.")
+        named = {"title": clean_text(wanted.get("title")) or meta.get("title", ""),
+                 "author": clean_text(wanted.get("author")),
+                 "series": clean_text(wanted.get("series")) or meta.get("series", ""),
+                 "number": wanted.get("number") if isinstance(wanted.get("number"), (int, float))
+                 else meta.get("number")}
+        kind = wanted.get("kind")
+        if kind == "video":
+            info = _member(archive, base, wanted.get("video"))
+            if info is None or not info.filename.lower().endswith(VIDEO_TYPES):
+                raise IngestError("This book names a video that is not in the file.")
+            scratch = os.path.join(work, "source" + os.path.splitext(info.filename)[1].lower())
+            say("Unpacking the video")
+            await loop.run_in_executor(None, _copy_member, archive, info, scratch,
+                                       MAX_PACKAGE_VIDEO_BYTES)
+            try:
+                book = await build_video(scratch, work, named, say, wanted.get("pages"))
+            finally:
+                if os.path.exists(scratch):
+                    os.unlink(scratch)
+        elif kind == "pages":
+            say("Putting the pages in")
+            book = await loop.run_in_executor(None, _package_pages, archive, base, wanted,
+                                              work, named)
+        elif kind == "novel":
+            book = await loop.run_in_executor(None, _package_novel, archive, base, wanted,
+                                              work, named)
+        else:
+            raise IngestError('This book\'s book.json needs "kind": "video", "pages" or "novel".')
+        cover = _member(archive, base, wanted.get("cover"))
+        if cover is not None and cover.filename.lower().endswith(IMAGE_TYPES) \
+                and cover.file_size <= MAX_IMAGE_BYTES:
+            try:
+                book.update(_cover_from(io.BytesIO(archive.read(cover)), work))
+            except Exception:  # noqa: BLE001
+                pass
+    if wanted.get("shelf") in ("kids", "grownups"):
+        book["shelf"] = wanted["shelf"]
+    return book
+
+
+def _package_pages(archive, base: str, wanted: dict, work: str, named: dict) -> dict:
+    listed = wanted.get("pages")
+    if not isinstance(listed, list) or not listed:
+        raise IngestError("This book's book.json lists no pages.")
+    if len(listed) > MAX_PAGES:
+        raise IngestError(f"The most pages a book can have is {MAX_PAGES}.")
+    os.makedirs(os.path.join(work, "pages"))
+    os.makedirs(os.path.join(work, "audio"))
+    pages = []
+    for index, entry in enumerate(listed, 1):
+        entry = {"image": entry} if isinstance(entry, str) else entry
+        if not isinstance(entry, dict):
+            raise IngestError(f"Page {index} is not written as a page.")
+        info = _member(archive, base, entry.get("image"))
+        if info is None or not info.filename.lower().endswith(IMAGE_TYPES) \
+                or info.file_size > MAX_IMAGE_BYTES:
+            raise IngestError(f"Page {index} names a picture that is not in the file.")
+        final = f"pages/{index:03d}.jpg"
+        try:
+            width, height = _save_picture(io.BytesIO(archive.read(info)),
+                                          os.path.join(work, final), PAGE_LONG_SIDE)
+        except Exception:  # noqa: BLE001
+            raise IngestError(f"Page {index}'s picture could not be read.") from None
+        page = {"image": final, "w": width, "h": height}
+        words = entry.get("text")
+        if isinstance(words, str) and words.strip():
+            page["text"] = "\n".join(clean_text(line, 400) for line in words.splitlines())[:4000]
+        sound = _member(archive, base, entry.get("audio"))
+        if sound is not None and sound.filename.lower().endswith(AUDIO_TYPES):
+            name = f"audio/{index:03d}{os.path.splitext(sound.filename)[1].lower()}"
+            _copy_member(archive, sound, os.path.join(work, name), MAX_AUDIO_BYTES)
+            page["audio"] = name
+        pages.append(page)
+    layout = wanted.get("layout") if wanted.get("layout") in ("single", "spread") else _layout(pages)
+    book = dict(named, kind="pages", shelf="kids", pages=pages, layout=layout)
+    book["title"] = book["title"] or "Untitled"
+    book.update(_cover_from(os.path.join(work, pages[0]["image"]), work))
+    return book
+
+
+def _package_novel(archive, base: str, wanted: dict, work: str, named: dict) -> dict:
+    listed = wanted.get("chapters")
+    if not isinstance(listed, list) or not listed:
+        raise IngestError("This book's book.json lists no chapters.")
+    chapters = []
+    for index, entry in enumerate(listed[:2000], 1):
+        entry = {"file": entry} if isinstance(entry, str) else entry
+        info = _member(archive, base, entry.get("file")) if isinstance(entry, dict) else None
+        if info is None or info.file_size > texts.MAX_CHAPTER_BYTES:
+            raise IngestError(f"Chapter {index} names a file that is not in the book.")
+        source = archive.read(info).decode("utf-8", "replace")
+        if info.filename.lower().endswith(TEXT_TYPES):
+            parsed = texts.read_markdown(source)
+            body = "".join(c["html"] for c in parsed["chapters"])
+            words = sum(c["words"] for c in parsed["chapters"])
+            title = parsed["title"]
+        else:
+            body, words = texts.clean_html(source)
+            title = ""
+        chapters.append({"title": clean_text(entry.get("title"), 120) or title,
+                         "html": body, "words": words})
+    book = dict(named, kind="novel", shelf="grownups",
+                chapters=_store_chapters({"chapters": chapters}, work))
+    book["title"] = book["title"] or "Untitled"
+    return book
+
+
+# -- the one way in --------------------------------------------------------------
+
+def _is_package(path: str) -> bool:
+    try:
+        with zipfile.ZipFile(path) as archive:
+            return any(os.path.basename(n) == "book.json" and n.count("/") <= 1
+                       for n in archive.namelist())
+    except zipfile.BadZipFile:
+        raise IngestError("This file could not be opened.") from None
+
+
+async def ingest(library: Library, source: str, name: str, say) -> dict:
+    """Build a book from `source` (called `name` by its owner) and shelve it."""
+    extension = os.path.splitext(name)[1].lower()
+    if extension not in ACCEPTED:
+        raise IngestError("BRUH Books can read videos, PDFs, EPUBs, comic archives and "
+                          "Markdown, and this is none of those.")
+    meta = guess_from_name(name)
+    work = library.work_dir()
+    loop = asyncio.get_running_loop()
+    try:
+        if extension in VIDEO_TYPES:
+            book = await build_video(source, work, meta, say)
+        elif extension == ".pdf":
+            book = await build_pdf(source, work, meta, say)
+        elif extension in ARCHIVE_TYPES:
+            if await loop.run_in_executor(None, _is_package, source):
+                book = await build_package(source, work, meta, say)
+            else:
+                say("Putting the pages in")
+                book = await loop.run_in_executor(None, _build_images_sync, source, work, meta)
+        else:
+            say("Reading the chapters")
+            book = await loop.run_in_executor(None, _build_text_sync, source, work, meta,
+                                              extension)
+        if book["kind"] != "video":
+            # The file a book was made from stays with it: a PDF's pages are
+            # pictures now, and the PDF itself is not ours to throw away.
+            say("Finishing")
+            await loop.run_in_executor(None, shutil.copyfile, source,
+                                       os.path.join(work, "original" + extension))
+        return library.add(work, book)
+    except BaseException:
+        shutil.rmtree(work, ignore_errors=True)
+        raise

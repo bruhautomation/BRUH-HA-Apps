@@ -1,0 +1,154 @@
+# BRUH Books
+
+BRUH Books is a bookshelf for the books your family makes. It opens in the
+sidebar as **Books**, and on any tablet or phone at home at
+`http://<your Home Assistant>:8109` (for most houses,
+`http://homeassistant.local:8109`).
+
+## Putting it on a tablet
+
+1. Open `http://homeassistant.local:8109` in Safari (iPad, iPhone) or Chrome
+   (Android).
+2. Safari: **Share › Add to Home Screen**. Chrome: **⋮ › Add to Home screen**.
+3. Open it from the new icon. It runs full screen, like an app.
+
+The port is for reading. Anyone on your home network can open the shelf,
+read, and have their place remembered. Nobody can change the library from
+it unless you turn on **Add and remove books from any browser at home** in
+the add-on's Configuration tab. The port is not meant to be opened to the
+internet.
+
+## Adding books
+
+Open **Books** in Home Assistant's sidebar and choose **Add books**. Drop
+files on the box or tap it to choose them. Each file becomes one book:
+
+| File | Becomes |
+|---|---|
+| `.mp4` `.m4v` `.mov` `.webm` `.mkv` | A video storybook, read one page at a time |
+| `.pdf` | A picture book with pages that turn |
+| `.cbz`, or a `.zip` of pictures | A picture book or comic |
+| `.epub` `.md` `.txt` | A novel |
+| `.bruhbook` | A book made for this app (see below) |
+
+You can also copy files into Home Assistant's **media/bruh-books** folder
+(with the Samba add-on, for example). They become books within a minute. A
+file that cannot be read is moved to `media/bruh-books/could-not-read`.
+
+The name of a file fills in what it can. `Blocktown Christmas 3 - The
+Sssilent Night Choir.mp4` becomes book 3 of the series *Blocktown
+Christmas*, called *The Sssilent Night Choir*. Books in the same series
+share a shelf, in order. **Details** changes a book's title, author, series,
+number and shelf.
+
+A large video is sent in pieces, so it can take a minute or two on Wi-Fi.
+A video that tablets cannot play as it is (anything other than H.264 or
+HEVC with AAC or MP3 sound) is converted once, which is slow on a small
+computer.
+
+## The kids' shelf
+
+Every book is on the kids' shelf or the grown-ups' shelf. New books go on
+the kids' shelf, except novels. A tablet starts on the kids' shelf and shows
+only those books. **Kids' shelf** at the top switches to **Everything** after
+a sum only a grown-up can do. It is a speed bump for a small child, not a
+lock: do not put anything here that must stay private from an older one.
+
+## Reading
+
+**Video storybooks.** The book reads a page aloud, then stops and shows
+**Turn the page**. Tap it, tap anywhere, or swipe. The buttons at the bottom
+go back a page, read the page again, and pause. The ∞ button keeps reading
+without stopping, like an ordinary video.
+
+**Picture books.** Tap the right side or swipe to turn the page, the left
+side to go back, the middle for the controls. On a wide screen a book with
+tall pages opens as two pages; the page button at the top switches to one
+big page. Held upright, it is always one page.
+
+**Novels.** The same taps and swipes. **Aa** changes the theme, the letter
+size and the lettering. The list button shows the chapters.
+
+**Hold a word to hear it.** In a novel, and in a picture book made from a
+PDF whose words are real text, press and hold a word. It lights up, is shown
+large, and the tablet says it with its own voice. Words that are part of a
+picture, and words in a video, cannot be read out.
+
+## When a video stops in the wrong place
+
+BRUH Books finds the page turns by watching the video: a page turn ends on a
+different picture, and nothing else in a storybook does. It can be wrong,
+most often by missing a turn between two pages that look alike. On the
+**Add books** screen, **Page turns** shows the video and every turn it
+found:
+
+- **Add a page turn here**: pause the video just as a page begins to turn,
+  then press it.
+- **−0.2s / +0.2s**: move a turn earlier or later. The book stops just
+  before the time shown.
+- **Find them again**: Fewer, Normal or More looks again with a different
+  strictness. Nothing changes until you press **Save**.
+
+A video with chapter marks uses those instead of looking.
+
+## Making a book for BRUH Books
+
+Any of the files above works as it is. For more control, make a `.bruhbook`:
+a zip file with a `book.json` in it, beside the files it names.
+
+A picture book whose pages have their words and a recording:
+
+```json
+{
+  "kind": "pages",
+  "title": "The Night Santa Got Stuck",
+  "author": "Dad",
+  "series": "Kaz and Lev",
+  "number": 1,
+  "shelf": "kids",
+  "cover": "cover.jpg",
+  "pages": [
+    {"image": "pages/01.jpg", "text": "'Twas the night before Christmas…", "audio": "audio/01.mp3"},
+    {"image": "pages/02.jpg"}
+  ]
+}
+```
+
+A page's `audio` is played when the page is opened (the speaker button turns
+it off). A video with its page turns given, in seconds:
+
+```json
+{"kind": "video", "title": "Gus Brings the Snow", "video": "gus.mp4",
+ "pages": [0, 31.4, 55.0, 79.2]}
+```
+
+A novel from chapter files (`.md` or `.html`):
+
+```json
+{"kind": "novel", "title": "AILUSION", "author": "Ben Brusche",
+ "chapters": [{"title": "Prologue", "file": "01.md"}, {"title": "Chapter 1", "file": "02.md"}]}
+```
+
+`shelf` is `kids` or `grownups`. `layout` on a picture book is `spread` or
+`single` if you want to choose.
+
+## Where things are kept
+
+- **The library** is `media/bruh-books`: one folder per book. It is part of
+  Home Assistant's media, so it is in a full backup, and not in a backup of
+  this add-on alone. Copy a book's folder out to keep it; copy one in to add
+  it.
+- **A removed book** is moved to `media/bruh-books/.trash` and deleted after
+  30 days.
+- **A PDF, EPUB or comic you add** is kept in its book's folder as
+  `original.*`. A video is kept as the book's own video.
+- **How far everyone has read** is in the add-on's own data, shared by the
+  whole house: a book started on one tablet carries on from another.
+
+## Good to know
+
+- A tap you can feel works on Android, and on iPhone and iPad from iOS 18.
+- A tablet's volume buttons set the sound. On an iPad the music stops with
+  the page rather than fading.
+- Full screen from the browser's own button is not offered on an iPhone;
+  the Home Screen icon is full screen everywhere.
