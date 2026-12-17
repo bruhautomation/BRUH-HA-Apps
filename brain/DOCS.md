@@ -4044,7 +4044,7 @@ while the Morph dashboard is on).
 | Part | What is there |
 |---|---|
 | **Changes** | The model a Tell uses, and how long a hold takes. |
-| **Appearance** | Which dark the dashboard uses (Dark or Medium) and reduced motion. Light, dark or auto is the switch in the header. |
+| **Appearance** | Which dark the dashboard uses (Dark or Medium) and reduced motion. Light, dark or auto is the switch in the header; a theme chosen here before the switch existed stays until you press it. |
 | **Learning loop** | How often, which model, **Learn now**, the scorecard and the lessons. Whether it runs at all is the switch in ⚙ › Features. |
 | **Changes to the dashboard's own code** | Every change this house made to Morph's code, in use or paused, with **Remove my change**. A paused one is updated from its note on the Home tab. |
 | **History** | Every change with who made it, and **Undo** or **Restore** for each. |

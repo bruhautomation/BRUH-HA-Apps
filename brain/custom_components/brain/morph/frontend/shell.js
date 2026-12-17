@@ -257,16 +257,17 @@ class BrainShell extends HTMLElement {
   // dark or auto is Home Assistant's own setting for this browser
   // (`hass.selectedTheme.dark`: true, false or unset), the one the
   // Profile page's Dark mode sets, and Morph follows it — unless the
-  // dashboard still holds a `dark` or `light` saved before the switch
-  // existed (`chrome.pin`), which the page clears on the first press.
+  // dashboard still holds a `dark`, `medium` or `light` saved before the
+  // switch existed (`chrome.pin`), which the page clears on the first
+  // press. A medium pin shows as Dark.
   pin() {
     const p = this.morph && this.chrome && this.chrome.pin;
-    return p === 'dark' || p === 'light' ? p : '';
+    return p === 'dark' || p === 'light' || p === 'medium' ? p : '';
   }
 
   mode() {
     const pin = this.pin();
-    if (pin) return pin;
+    if (pin) return pin === 'light' ? 'light' : 'dark';
     const sel = (this._v.hass || {}).selectedTheme;
     const dark = sel ? sel.dark : undefined;
     return dark === true ? 'dark' : dark === false ? 'light' : 'auto';

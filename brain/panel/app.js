@@ -14742,7 +14742,7 @@ function themeFade() {
 // before Home Assistant had taken it.
 function takeShellThemeMode(mode, pin) {
   if (!THEME_MODES.includes(mode)) return;
-  themeSw.pin = pin === "dark" || pin === "light" ? pin : "";
+  themeSw.pin = pin === "dark" || pin === "light" || pin === "medium" ? pin : "";
   if (mode !== themeSw.mode && Date.now() - themeSw.pressedAt < 1500) return;
   themeSw.mode = mode;
   paintThemeSwitch();
@@ -21674,8 +21674,8 @@ const DASH_PICKS = {
   tell_model: [["", "brAIn's default"], ["sonnet", "Sonnet"], ["opus", "Opus"], ["haiku", "Haiku"]],
   hold_ms: [[400, "Quick"], [540, "Normal"], [800, "Slow"]],
   // Light or dark is the header's switch (#2120); this is only the shade
-  // Morph uses when it is dark.
-  theme: [["auto", "Dark"], ["medium", "Medium"]],
+  // Morph uses when it is dark, under its own key (`dark_shade`).
+  dark_shade: [["dark", "Dark"], ["medium", "Medium"]],
   learning_hours: [[12, "Twice a day"], [24, "Daily"], [72, "Every 3 days"], [168, "Weekly"]],
   learn_model: [["", "brAIn's default"], ["haiku", "Haiku"], ["sonnet", "Sonnet"], ["opus", "Opus"]],
 };
@@ -21744,8 +21744,8 @@ function renderDashboard() {
     + dashPick("tell_model", "Model for changes", s.tell_model)
     + dashPick("hold_ms", "How long a hold takes", s.hold_ms)
     + `<p class="hint tight">In Edit, hold anything and tell brAIn what to change. Every change is one entry in History below, with an Undo.</p>`);
-  const pinned = s.theme === "dark" || s.theme === "light";
-  parts.push(`<h4 class="sethead">Appearance</h4>` + dashPick("theme", "When it is dark", pinned ? "auto" : s.theme)
+  const pinned = s.theme === "dark" || s.theme === "light" || s.theme === "medium";
+  parts.push(`<h4 class="sethead">Appearance</h4>` + dashPick("dark_shade", "When it is dark", s.dark_shade || "dark")
     + `<p class="hint tight">${pinned
       ? `The dashboard is held ${s.theme} on every device, as it was set before the header had a switch. Choosing Auto, Light or Dark there lets it go.`
       : "Light, dark or the device's own is the switch in the header, for this browser and Home Assistant."}</p>`
