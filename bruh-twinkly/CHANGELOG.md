@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.1.8
+
+### Fixed
+
+- The Documentation tab says what tapping a look does: it tries the look, and nothing is stored until **Send to my tree**. It also lists the `preview_look`, `stop_preview` and `refresh` services, says Sparkle color applies to Snowfall too, and says who may delete a look through brAIn.
+- The automation example on the Documentation tab is a valid automation, and the services' example look name is a real look, *Twinkling Warm White*.
+
 ## 0.1.7
 
 ### Changed
