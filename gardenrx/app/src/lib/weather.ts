@@ -432,6 +432,13 @@ export interface FreezeNight {
   word: string;
   /** The night's lowest forecast temperature, °F. */
   low: number;
+  /** The calendar day (YYYY-MM-DD, garden's clock) that low falls on: the
+   *  7-day forecast shows it as that day's low, usually the morning after
+   *  the evening the night starts. */
+  lowDate: string;
+  /** When the low falls, named by that day: "early Sunday, Dec 20" (or
+   *  "late Saturday, Dec 19" for an evening low, "early tomorrow"). */
+  when: string;
   /** Whether the first freezing hour is within the next 24 hours. */
   within24h: boolean;
 }
@@ -475,31 +482,77 @@ export function freezeNights(
               weekday: 'long',
               timeZone: 'UTC',
             })} night`;
-  const nights = new Map<string, FreezeNight>();
+  // The day the low falls on, as the 7-day forecast names that day: a night
+  // labelled by its evening put the low of 3 am Sunday under Saturday, whose
+  // own forecast low is a warmer number.
+  const when = (date: string, early: boolean) => {
+    if (date === today) return early ? 'this morning' : 'tonight';
+    if (date === addDay(today, 1)) return early ? 'early tomorrow' : 'tomorrow night';
+    const day = new Date(`${date}T12:00:00Z`).toLocaleDateString('en-US', {
+      weekday: 'long',
+      month: 'short',
+      day: 'numeric',
+      timeZone: 'UTC',
+    });
+    return `${early ? 'early' : 'late'} ${day}`;
+  };
+  type Acc = FreezeNight & { lowHour: number };
+  const nights = new Map<string, Acc>();
+  const lowAt = (n: Acc, temp: number, date: string, hour: number) => {
+    n.low = temp;
+    n.lowDate = date;
+    n.lowHour = hour;
+  };
   let lastHourly = '';
   for (const h of hourly) {
     const stamp = h.time.slice(0, 16);
     if (stamp.slice(0, 10) > lastHourly) lastHourly = stamp.slice(0, 10);
     if (stamp.slice(0, 13) < nowStamp.slice(0, 13)) continue;
     if (typeof h.temp !== 'number' || h.temp > FREEZE_F) continue;
+    const date = stamp.slice(0, 10);
     const hour = Number(stamp.slice(11, 13));
-    const night = hour < 12 ? addDay(stamp.slice(0, 10), -1) : stamp.slice(0, 10);
+    const night = hour < 12 ? addDay(date, -1) : date;
     const n = nights.get(night);
-    if (n) n.low = Math.min(n.low, h.temp);
-    else nights.set(night, { night, word: word(night), low: h.temp, within24h: stamp <= soon });
+    if (n) {
+      if (h.temp < n.low) lowAt(n, h.temp, date, hour);
+    } else {
+      nights.set(night, {
+        night,
+        word: word(night),
+        low: h.temp,
+        lowDate: date,
+        lowHour: hour,
+        when: '',
+        within24h: stamp <= soon,
+      });
+    }
   }
-  // Past the hourly forecast's last full day, a day's low is the night before it.
+  // Past the hourly forecast's last full day, a day's low is the night before
+  // it (Open-Meteo's daily low falls near dawn).
   for (const d of daily) {
     if (d.date <= lastHourly || typeof d.tempLow !== 'number' || d.tempLow > FREEZE_F) continue;
     // Today's own low is this morning's, over by noon.
     if (d.date < today || (d.date === today && hourNow >= 12)) continue;
     const night = addDay(d.date, -1);
     const n = nights.get(night);
-    if (n) n.low = Math.min(n.low, d.tempLow);
-    // Tonight's low falls before tomorrow's dawn, inside a day from now.
-    else nights.set(night, { night, word: word(night), low: d.tempLow, within24h: night <= today });
+    if (n) {
+      if (d.tempLow < n.low) lowAt(n, d.tempLow, d.date, 6);
+    } else {
+      nights.set(night, {
+        night,
+        word: word(night),
+        low: d.tempLow,
+        lowDate: d.date,
+        lowHour: 6,
+        when: '',
+        // Tonight's low falls before tomorrow's dawn, inside a day from now.
+        within24h: night <= today,
+      });
+    }
   }
-  return [...nights.values()].sort((a, b) => a.night.localeCompare(b.night));
+  return [...nights.values()]
+    .sort((a, b) => a.night.localeCompare(b.night))
+    .map(({ lowHour, ...n }) => ({ ...n, when: when(n.lowDate, lowHour < 12) }));
 }
 
 /**
