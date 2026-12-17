@@ -26,6 +26,7 @@ STYLESHEETS = (
     "bruh-task-manager/panel/style.css",
     "bruh-browser/panel/style.css",
     "bruh-twinkly/panel/style.css",
+    "bruh-books/panel/style.css",
     "gardenrx/app/src/app/globals.css",
 )
 START = "/* ui-tokens:start (synced from branding/ui/tokens.css; do not edit here) */"

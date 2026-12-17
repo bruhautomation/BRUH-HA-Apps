@@ -216,6 +216,13 @@ const APPS = [
 		],
 	},
 	{
+		name: 'BRUH Books',
+		tile: 'books/bruh-books-tile-dark.svg',
+		logo: 'books/bruh-books-logo-ondark.svg',
+		squares: [['bruh-books/icon.png', 256]],
+		lockups: [['bruh-books/logo.png', 512, 384]],
+	},
+	{
 		name: 'BRUH Cooking',
 		tile: 'cooking/bruh-cooking-tile-dark.svg',
 		logo: 'cooking/bruh-cooking-logo-ondark.svg',

@@ -1,0 +1,63 @@
+---
+name: "BRUH Books"
+description: "The family's bookshelf on every tablet in the house: read-aloud video storybooks that wait for you to turn the page, picture books with paper page turns, and a novel reader"
+version: "0.1.0"
+slug: "bruh-books"
+init: false
+
+# Pull the prebuilt image, like every other add-on here. The image name
+# follows the FOLDER (build.yml names it after the matrix entry).
+image: "ghcr.io/bruhautomation/{arch}-bruh-books"
+
+arch:
+  - aarch64
+  - amd64
+
+url: "https://github.com/bruhautomation/BRUH-HA-Apps/tree/main/bruh-books"
+
+apparmor: true
+
+boot: auto
+startup: services
+stage: experimental
+
+watchdog: "http://[HOST]:[PORT:8109]/api/health"
+
+homeassistant: "2023.6.0"
+
+ingress: true
+ingress_port: 8109
+# A video is sent to a tablet, and a book to the library, as a stream: the
+# Supervisor must not hold either whole in memory first.
+ingress_stream: true
+panel_icon: mdi:bookshelf
+panel_title: "Books"
+panel_admin: true
+
+# The same server on the house's network, so a tablet opens the shelf without
+# signing in to Home Assistant: http://<home assistant>:8109. Reading only;
+# the library is changed from the sidebar (see manage_from_network).
+ports:
+  8109/tcp: 8109
+ports_description:
+  8109/tcp: "The bookshelf, for tablets and phones on your home network"
+
+hassio_api: false
+homeassistant_api: false
+auth_api: false
+
+options:
+  # manage_from_network: let anyone on the home network add, rename and
+  # remove books from the port above, not only an admin in the sidebar.
+  manage_from_network: false
+  log_level: info
+schema:
+  manage_from_network: bool
+  log_level: "list(trace|debug|info|notice|warning|error|fatal)"
+
+# The library is Home Assistant's media folder, in media/bruh-books: the one
+# place a person can also reach with the Samba or File editor add-ons, to
+# drop a book in by hand. Nothing else is mapped.
+map:
+  - type: media
+    read_only: false

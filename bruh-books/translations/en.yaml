@@ -1,0 +1,15 @@
+---
+# Option labels and help text for BRUH Books' configuration UI.
+configuration:
+  manage_from_network:
+    name: Add and remove books from any browser at home
+    description: >-
+      Off: the shelf on port 8109 is for reading only, and books are added,
+      renamed and removed from BRUH Books in Home Assistant's sidebar. On:
+      anyone on your home network can do those things from the port too.
+  log_level:
+    name: Log level
+    description: >-
+      Verbosity of the add-on's own logging. "info" is normal.
+network:
+  8109/tcp: The bookshelf, for tablets and phones on your home network

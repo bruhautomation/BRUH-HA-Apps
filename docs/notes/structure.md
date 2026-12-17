@@ -244,6 +244,12 @@ BRUH-HA-Apps/
 │   │                            #   HTTP + UDP real time), trees (registry, play/upload, managed
 │   │                            #   memory, live preview), discovery (gestalt sweep), store, server
 │   └── custom_components/bruh_twinkly/  # a light + a look select per set of lights; services
+├── bruh-books/                  # The family's bookshelf: video storybooks, picture books, novels
+│   ├── config.yaml              # ingress AND a published port (8109); media mapped; no Supervisor API
+│   └── panel/                   # server (routes, who may manage, upload in pieces, the inbox),
+│                                #   library (one folder per book, progress), ingest (file -> book),
+│                                #   pagebreaks (a video's page turns, numpy), texts (EPUB/Markdown,
+│                                #   cleaned), app.js (shelf), readers.js (video/pages/novel), manage.js
 ├── tests/
 │   ├── corpus/                  # Houses and what was true of them — the frozen entries,
 │   │                            #   the schema, the one scorer's corpus shape, and replay.py

@@ -1,4 +1,5 @@
 aiohttp
+numpy
 pillow
 pyyaml
 pytest

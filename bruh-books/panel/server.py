@@ -1,0 +1,533 @@
+#!/usr/bin/env python3
+"""BRUH Books' page and API.
+
+One server answers two doors:
+
+* the house's network, on the published port (http://<home assistant>:8109):
+  anyone at home may look at the shelf, read, and say how far they got.
+  Nothing on this door changes the library.
+* Home Assistant's sidebar (ingress, which arrives from 172.30.32.2 once
+  Home Assistant has checked who is asking): the same, plus `/api/manage/`:
+  add a book, rename one, move it between shelves, fix a video's pages,
+  remove one.
+
+`manage_from_network` (off unless the owner turns it on) opens `/api/manage/`
+to the first door too, for a house that would rather add books from any
+browser than sign in to Home Assistant.
+
+A book's own files are served from its folder and from nowhere else, by the
+types the readers use; a chapter's text was cleaned when the book was made
+(texts.py) and the page's Content-Security-Policy allows no script but ours.
+"""
+from __future__ import annotations
+
+import asyncio
+import datetime
+import ipaddress
+import json
+import logging
+import os
+import re
+import secrets
+import shutil
+import sys
+import time
+
+from aiohttp import web
+from aiohttp.abc import AbstractAccessLogger
+
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+
+import ingest as ingest_mod  # noqa: E402
+import pagebreaks  # noqa: E402
+from library import FAILED_DIR, ID_RE, Library  # noqa: E402
+
+PANEL_DIR = os.path.dirname(os.path.abspath(__file__))
+PORT = int(os.environ.get("PANEL_PORT", "8109"))
+VERSION = os.environ.get("ADDON_VERSION", "dev")
+INGRESS_PEERS = {ipaddress.ip_address("172.30.32.2"), ipaddress.ip_address("127.0.0.1"),
+                 ipaddress.ip_address("::1")}
+STATIC = {
+    "/": ("index.html", "text/html"),
+    "/app.js": ("app.js", "application/javascript"),
+    "/readers.js": ("readers.js", "application/javascript"),
+    "/manage.js": ("manage.js", "application/javascript"),
+    "/style.css": ("style.css", "text/css"),
+    "/favicon.svg": ("favicon.svg", "image/svg+xml"),
+    "/icon-180.png": ("icon-180.png", "image/png"),
+    "/icon-192.png": ("icon-192.png", "image/png"),
+    "/icon-512.png": ("icon-512.png", "image/png"),
+    "/manifest.webmanifest": ("manifest.webmanifest", "application/manifest+json"),
+}
+# What a reader fetches from a book's folder. Chapters go through the API.
+BOOK_FILE_TYPES = {
+    ".jpg": "image/jpeg", ".jpeg": "image/jpeg", ".png": "image/png", ".webp": "image/webp",
+    ".gif": "image/gif", ".mp4": "video/mp4", ".mp3": "audio/mpeg", ".m4a": "audio/mp4",
+    ".aac": "audio/aac", ".ogg": "audio/ogg", ".wav": "audio/wav",
+}
+CHUNK_LIMIT = 16 * 1024 * 1024
+UPLOAD_LIMIT = 8 * 1024 * 1024 * 1024
+MAX_JOBS = 40
+INBOX_EVERY_S = 15
+# A file still being copied in grows; it is picked up once it has sat still.
+INBOX_SETTLE_S = 12
+SECURITY_HEADERS = {
+    "Content-Security-Policy": (
+        "default-src 'self'; img-src 'self' data: blob:; media-src 'self' blob:; "
+        "style-src 'self' 'unsafe-inline'; script-src 'self'; object-src 'none'; "
+        "base-uri 'none'; form-action 'none'"),
+    "X-Content-Type-Options": "nosniff",
+    "Referrer-Policy": "no-referrer",
+}
+
+_LOG = logging.getLogger("books")
+
+
+def _for_log(value, limit: int = 120) -> str:
+    text = "".join(ch if ch.isprintable() else "?" for ch in str(value))
+    return text if len(text) <= limit else text[:limit] + "…"
+
+
+class QuietAccessLogger(AbstractAccessLogger):
+    QUIET = ("/api/library", "/api/health", "/api/manage/jobs", "/api/progress", "/books/",
+             "/api/manage/upload")
+
+    def log(self, request, response, time_taken):  # noqa: D401
+        if (response.status < 400 and request.path.startswith(self.QUIET)
+                and not self.logger.isEnabledFor(logging.DEBUG)):
+            return
+        level = logging.WARNING if response.status >= 400 else logging.INFO
+        self.logger.log(level, "%s %s -> %s (%.0f ms)", request.method,
+                        _for_log(request.path), response.status, time_taken * 1000)
+
+
+def _error(message: str, status: int = 400) -> web.Response:
+    return web.json_response({"error": message}, status=status)
+
+
+def may_manage(request: web.Request) -> bool:
+    if request.app["settings"]["manage_from_network"]:
+        return True
+    try:
+        peer = ipaddress.ip_address((request.remote or "").split("%")[0])
+    except ValueError:
+        return False
+    return peer in INGRESS_PEERS
+
+
+@web.middleware
+async def guard(request: web.Request, handler):
+    if request.path.startswith("/api/manage/") and not may_manage(request):
+        return _error("Open BRUH Books from Home Assistant's sidebar to change the library.", 403)
+    try:
+        response = await handler(request)
+    except web.HTTPException as exc:
+        for name, value in SECURITY_HEADERS.items():
+            exc.headers.setdefault(name, value)
+        raise
+    for name, value in SECURITY_HEADERS.items():
+        response.headers.setdefault(name, value)
+    return response
+
+
+class Jobs:
+    """Books being made. One at a time: a Home Assistant box is a small machine."""
+
+    def __init__(self, library: Library):
+        self.library = library
+        self.jobs: dict[str, dict] = {}
+        self.one_at_a_time = asyncio.Semaphore(1)
+        self.tasks: set[asyncio.Task] = set()
+
+    def listing(self) -> list[dict]:
+        return sorted(self.jobs.values(), key=lambda j: j["at"], reverse=True)
+
+    def _new(self, name: str) -> dict:
+        job = {"id": secrets.token_hex(6), "name": name, "state": "waiting",
+               "message": "Waiting its turn", "at": time.time(), "book": None}
+        self.jobs[job["id"]] = job
+        for old in self.listing()[MAX_JOBS:]:
+            if old["state"] in ("done", "failed"):
+                self.jobs.pop(old["id"], None)
+        return job
+
+    def start(self, source: str, name: str, on_fail=None) -> dict:
+        job = self._new(name)
+
+        def say(message: str) -> None:
+            job["message"] = message
+
+        async def run():
+            async with self.one_at_a_time:
+                job["state"] = "working"
+                say("Opening")
+                try:
+                    book = await ingest_mod.ingest(self.library, source, name, say)
+                except ingest_mod.IngestError as exc:
+                    job.update(state="failed", message=str(exc))
+                    _LOG.warning("Could not make a book from %s: %s", _for_log(name), exc)
+                    if on_fail:
+                        on_fail()
+                except Exception:  # noqa: BLE001 - one bad file must not stop the rest
+                    job.update(state="failed", message="Something went wrong reading this file.")
+                    _LOG.exception("Making a book from %s failed", _for_log(name))
+                    if on_fail:
+                        on_fail()
+                else:
+                    job.update(state="done", message="On the shelf", book=book["id"])
+                    _LOG.info("Added %s (%s)", _for_log(book["title"]), book["kind"])
+                finally:
+                    if os.path.exists(source):
+                        try:
+                            os.unlink(source)
+                        except OSError:
+                            pass
+
+        task = asyncio.get_running_loop().create_task(run())
+        self.tasks.add(task)
+        task.add_done_callback(self.tasks.discard)
+        return job
+
+
+# -- the page ----------------------------------------------------------------
+
+async def static(request: web.Request) -> web.Response:
+    name, ctype = STATIC[request.path]
+    with open(os.path.join(PANEL_DIR, name), "rb") as fh:
+        body = fh.read()
+    if name == "index.html":
+        body = body.replace(b"{{VERSION}}", VERSION.encode())
+    return web.Response(body=body, content_type=ctype, headers={"Cache-Control": "no-cache"})
+
+
+async def health(request: web.Request) -> web.Response:
+    return web.json_response({"ok": True, "version": VERSION})
+
+
+async def library_view(request: web.Request) -> web.Response:
+    library: Library = request.app["library"]
+    return web.json_response({
+        "rev": library.rev, "version": VERSION, "books": library.listing(),
+        "progress": library.progress, "can_manage": may_manage(request),
+        "month": datetime.date.today().month,
+        "working": sum(1 for j in request.app["jobs"].jobs.values()
+                       if j["state"] in ("waiting", "working")),
+    })
+
+
+def _book(request: web.Request) -> dict:
+    library: Library = request.app["library"]
+    book = library.books.get(request.match_info["book"])
+    if not book:
+        raise web.HTTPNotFound(text=json.dumps({"error": "That book is not on the shelf."}),
+                               content_type="application/json")
+    return book
+
+
+async def book_view(request: web.Request) -> web.Response:
+    book = _book(request)
+    return web.json_response(dict(book, progress=request.app["library"].progress.get(book["id"])))
+
+
+async def chapter_view(request: web.Request) -> web.Response:
+    book = _book(request)
+    chapters = book.get("chapters") or []
+    try:
+        chapter = chapters[int(request.match_info["number"])]
+    except (ValueError, IndexError):
+        return _error("That chapter is not in this book.", 404)
+    path = request.app["library"].file_in(book["id"], chapter["file"])
+    if not path:
+        return _error("That chapter is missing from the library folder.", 404)
+    with open(path, encoding="utf-8") as fh:
+        body = fh.read()
+    return web.json_response({"title": chapter["title"], "html": body})
+
+
+async def words_view(request: web.Request) -> web.Response:
+    """Where the words are on one page of a picture book (ingest._pdf_words)."""
+    book = _book(request)
+    pages = book.get("pages") or []
+    try:
+        page = pages[int(request.match_info["number"])]
+    except (ValueError, IndexError):
+        return _error("That page is not in this book.", 404)
+    path = request.app["library"].file_in(book["id"], page.get("words") or "")
+    if not path or not path.endswith(".json"):
+        return web.json_response({"words": []})
+    with open(path, encoding="utf-8") as fh:
+        try:
+            words = json.load(fh)
+        except ValueError:
+            words = []
+    return web.json_response({"words": words},
+                             headers={"Cache-Control": "private, max-age=3600"})
+
+
+async def book_file(request: web.Request) -> web.StreamResponse:
+    book = _book(request)
+    relative = request.match_info["path"]
+    ctype = BOOK_FILE_TYPES.get(os.path.splitext(relative)[1].lower())
+    path = request.app["library"].file_in(book["id"], relative) if ctype else None
+    if not path:
+        raise web.HTTPNotFound()
+    # FileResponse answers Range requests, which is how a tablet plays and
+    # seeks a video without fetching all of it.
+    return web.FileResponse(path, headers={"Content-Type": ctype,
+                                           "Cache-Control": "private, max-age=3600"})
+
+
+async def progress_set(request: web.Request) -> web.Response:
+    book = _book(request)
+    try:
+        data = await request.json()
+    except ValueError:
+        return _error("That was not JSON.")
+    if not isinstance(data, dict):
+        return _error("That was not a reading position.")
+    library: Library = request.app["library"]
+    if data.get("clear"):
+        library.clear_progress(book["id"])
+        return web.json_response({"ok": True})
+    return web.json_response({"ok": True, "progress": library.set_progress(book["id"], data)})
+
+
+# -- changing the library (ingress, or the owner's switch) ---------------------
+
+async def jobs_view(request: web.Request) -> web.Response:
+    return web.json_response({"jobs": request.app["jobs"].listing(),
+                              "rev": request.app["library"].rev})
+
+
+async def upload(request: web.Request) -> web.Response:
+    """One piece of a file. The page sends a big file in pieces of 8 MB, in
+    order, because a proxy in the way (Home Assistant's) may refuse one large
+    body; the last piece starts the book being made."""
+    library: Library = request.app["library"]
+    name = os.path.basename(request.query.get("name", "")).strip()
+    name = "".join(ch for ch in name if ch.isprintable())[:200]
+    upload_id = request.query.get("id", "")
+    if not re.fullmatch(r"[a-f0-9]{16}", upload_id):
+        return _error("That upload has no id.")
+    extension = os.path.splitext(name)[1].lower()
+    if extension not in ingest_mod.ACCEPTED:
+        return _error("BRUH Books can read videos, PDFs, EPUBs, comic archives and Markdown.")
+    try:
+        offset = int(request.query.get("offset", "0"))
+        total = int(request.query.get("total", "0"))
+    except ValueError:
+        return _error("That upload's size is not a number.")
+    if not 0 < total <= UPLOAD_LIMIT:
+        return _error("That file is too large (the most is 8 GB).")
+    part = os.path.join(library.root, ".incoming", f"up-{upload_id}{extension}")
+    have = os.path.getsize(part) if os.path.exists(part) else 0
+    if offset != have:
+        # The page asks where to carry on from after a dropped connection.
+        return web.json_response({"error": "Out of step.", "have": have}, status=409)
+    body = await request.read()
+    if not body or have + len(body) > total:
+        return _error("That piece does not fit the file it belongs to.")
+    free = shutil.disk_usage(library.root).free
+    if free < len(body) + 256 * 1024 * 1024:
+        return _error("The library's disk is nearly full.", 507)
+    with open(part, "ab") as fh:
+        fh.write(body)
+    have += len(body)
+    if have < total:
+        return web.json_response({"have": have})
+    job = request.app["jobs"].start(part, name)
+    return web.json_response({"have": have, "job": job})
+
+
+async def book_edit(request: web.Request) -> web.Response:
+    book = _book(request)
+    try:
+        changes = await request.json()
+    except ValueError:
+        return _error("That was not JSON.")
+    if not isinstance(changes, dict):
+        return _error("Those were not details.")
+    return web.json_response({"book": request.app["library"].edit(book["id"], changes)})
+
+
+async def book_remove(request: web.Request) -> web.Response:
+    book = _book(request)
+    request.app["library"].remove(book["id"])
+    _LOG.info("Removed %s (kept in .trash for 30 days)", _for_log(book["title"]))
+    return web.json_response({"ok": True})
+
+
+def _video_of(request: web.Request) -> tuple[dict, dict, str]:
+    book = _book(request)
+    video = book.get("video")
+    path = request.app["library"].file_in(book["id"], (video or {}).get("file", ""))
+    if book["kind"] != "video" or not video or not path:
+        raise web.HTTPBadRequest(text=json.dumps({"error": "That book is not a video book."}),
+                                 content_type="application/json")
+    return book, video, path
+
+
+async def pages_set(request: web.Request) -> web.Response:
+    book, video, _ = _video_of(request)
+    try:
+        data = await request.json()
+        starts = [float(value) for value in data["starts"]]
+    except (ValueError, KeyError, TypeError):
+        return _error("Send the times the pages start at, in seconds.")
+    if len(starts) > 1000:
+        return _error("That is too many pages.")
+    changed = dict(book)
+    changed["video"] = dict(video, pages=pagebreaks.clean_pages(starts, video["duration"]),
+                            pages_from="hand")
+    request.app["library"].save(changed)
+    return web.json_response({"book": request.app["library"].books[book["id"]]})
+
+
+async def pages_redetect(request: web.Request) -> web.Response:
+    book, video, path = _video_of(request)
+    try:
+        data = await request.json()
+    except ValueError:
+        data = {}
+    sensitivity = data.get("sensitivity") if isinstance(data, dict) else None
+    if sensitivity not in pagebreaks.SENSITIVITY:
+        sensitivity = "normal"
+    pages = await ingest_mod.detect_pages(path, video["duration"], sensitivity)
+    # Answered, not saved: the page shows what was found and a person keeps it.
+    return web.json_response({"pages": pages})
+
+
+# -- the inbox: loose files in the library folder --------------------------------
+
+async def watch_inbox(app: web.Application) -> None:
+    library: Library = app["library"]
+    jobs: Jobs = app["jobs"]
+    seen: dict[str, tuple[int, float]] = {}
+    taken: set[str] = set()
+    while True:
+        try:
+            library.scan()
+            library.flush_progress()
+            names = os.listdir(library.root)
+        except OSError:
+            names = []
+        for name in names:
+            path = os.path.join(library.root, name)
+            extension = os.path.splitext(name)[1].lower()
+            if name.startswith(".") or extension not in ingest_mod.ACCEPTED \
+                    or not os.path.isfile(path) or path in taken:
+                continue
+            try:
+                stat = os.stat(path)
+            except OSError:
+                continue
+            mark = (stat.st_size, stat.st_mtime)
+            if seen.get(path) != mark or time.time() - stat.st_mtime < INBOX_SETTLE_S:
+                seen[path] = mark
+                continue
+            seen.pop(path, None)
+            # Out of the inbox before it is read, so a second look cannot
+            # start it twice; back out to could-not-read/ if it fails.
+            holding = os.path.join(library.root, ".incoming",
+                                   f"in-{secrets.token_hex(4)}-{name}")
+            try:
+                os.replace(path, holding)
+            except OSError:
+                continue
+
+            def set_aside(holding=holding, name=name):
+                failed = os.path.join(library.root, FAILED_DIR)
+                os.makedirs(failed, exist_ok=True)
+                target = os.path.join(failed, name)
+                if os.path.exists(target):
+                    target = os.path.join(failed, f"{secrets.token_hex(2)}-{name}")
+                try:
+                    os.replace(holding, target)
+                except OSError:
+                    pass
+
+            _LOG.info("Found %s in the library folder", _for_log(name))
+            jobs.start(holding, name, on_fail=set_aside)
+        await asyncio.sleep(INBOX_EVERY_S)
+
+
+async def rescan(request: web.Request) -> web.Response:
+    request.app["library"].scan()
+    return web.json_response({"rev": request.app["library"].rev})
+
+
+async def _startup(app: web.Application) -> None:
+    library: Library = app["library"]
+    library.scan()
+    library.empty_old_trash()
+    # A half-made book or a half-sent upload from before a restart cannot be
+    # finished. A file that was dropped in the folder can: it goes back to the
+    # inbox under its own name and is read again.
+    shutil.rmtree(os.path.join(library.root, ".work"), ignore_errors=True)
+    os.makedirs(os.path.join(library.root, ".work"), exist_ok=True)
+    incoming = os.path.join(library.root, ".incoming")
+    for entry in os.listdir(incoming):
+        path = os.path.join(incoming, entry)
+        dropped = re.fullmatch(r"in-[a-f0-9]{8}-(.+)", entry)
+        try:
+            if dropped and not os.path.exists(os.path.join(library.root, dropped.group(1))):
+                os.replace(path, os.path.join(library.root, dropped.group(1)))
+            elif entry.startswith("up-"):
+                os.unlink(path)
+        except OSError:
+            pass
+    app["jobs"] = Jobs(library)
+    app["inbox"] = asyncio.get_running_loop().create_task(watch_inbox(app))
+    _LOG.info("BRUH Books %s: %d book(s) in %s", VERSION, len(library.books), library.root)
+
+
+async def _cleanup(app: web.Application) -> None:
+    app["inbox"].cancel()
+    app["library"].flush_progress()
+
+
+def make_app(library_dir: str | None = None, data_dir: str | None = None,
+             manage_from_network: bool | None = None) -> web.Application:
+    library_dir = library_dir or os.environ.get("BOOKS_LIBRARY", "/media/bruh-books")
+    data_dir = data_dir or os.environ.get("BOOKS_DATA", "/data")
+    if manage_from_network is None:
+        manage_from_network = os.environ.get("BOOKS_MANAGE_FROM_NETWORK", "") == "true"
+    os.makedirs(library_dir, exist_ok=True)
+    app = web.Application(middlewares=[guard], client_max_size=CHUNK_LIMIT)
+    app["library"] = Library(library_dir, data_dir)
+    app["settings"] = {"manage_from_network": bool(manage_from_network)}
+    for path in STATIC:
+        app.router.add_get(path, static)
+    r = app.router
+    book = r"{book:[a-z0-9][a-z0-9-]{0,79}}"
+    assert ID_RE.pattern == "^[a-z0-9][a-z0-9-]{0,79}$"
+    r.add_get("/api/health", health)
+    r.add_get("/api/library", library_view)
+    r.add_get(f"/api/books/{book}", book_view)
+    r.add_get(f"/api/books/{book}/chapters/{{number}}", chapter_view)
+    r.add_get(f"/api/books/{book}/words/{{number}}", words_view)
+    r.add_get(f"/books/{book}/{{path:.+}}", book_file)
+    r.add_post(f"/api/progress/{book}", progress_set)
+    r.add_get("/api/manage/jobs", jobs_view)
+    r.add_post("/api/manage/upload", upload)
+    r.add_post("/api/manage/scan", rescan)
+    r.add_post(f"/api/manage/books/{book}", book_edit)
+    r.add_delete(f"/api/manage/books/{book}", book_remove)
+    r.add_post(f"/api/manage/books/{book}/pages", pages_set)
+    r.add_post(f"/api/manage/books/{book}/redetect", pages_redetect)
+    app.on_startup.append(_startup)
+    app.on_cleanup.append(_cleanup)
+    return app
+
+
+def main() -> None:
+    level = os.environ.get("BOOKS_LOG_LEVEL", "info").upper()
+    logging.basicConfig(level=getattr(logging, level, logging.INFO),
+                        format="%(asctime)s %(levelname)s %(name)s: %(message)s")
+    logging.getLogger("aiohttp.access").setLevel(logging.INFO)
+    web.run_app(make_app(), host="0.0.0.0", port=PORT, access_log_class=QuietAccessLogger,
+                print=None)
+
+
+if __name__ == "__main__":
+    main()
