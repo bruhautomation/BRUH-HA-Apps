@@ -165,15 +165,23 @@ body.reading #sky { display: none; }
 }
 .book-meta { max-width: 100%; font-size: var(--fs-meta); line-height: var(--lh-meta); color: var(--dim); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 
+/* A bound book, seen from the front: square at the spine and rounded at the
+   fore-edge, a hinge pressed into the cover beside the spine, the block of
+   pages showing along the right and the bottom, and a shadow under it. */
 .cover {
-  position: relative; flex: none; overflow: hidden; border-radius: var(--control-radius);
+  position: relative; flex: none; border-radius: 0 var(--sp-2) var(--sp-2) 0;
   background: #2a2f63;
-  box-shadow: 0 12px 24px rgba(0, 0, 0, 0.5), 0 2px 4px rgba(0, 0, 0, 0.4);
+  box-shadow:
+    1px 1px 0 #fbf8f0, 2px 2px 0 #d9d3c4, 3px 3px 0 #fbf8f0, 4px 4px 0 #cfc8b8, 5px 5px 0 #8b8577,
+    0 16px 24px rgba(0, 0, 0, 0.5), 0 2px 4px rgba(0, 0, 0, 0.4);
 }
-.cover img { width: 100%; height: 100%; object-fit: cover; display: block; }
+.cover img { width: 100%; height: 100%; object-fit: cover; display: block; border-radius: inherit; }
 .cover::before {
-  content: ""; position: absolute; inset: 0; z-index: 1; pointer-events: none;
-  background: linear-gradient(90deg, rgba(0, 0, 0, 0.22) 0, rgba(255, 255, 255, 0.16) 2%, rgba(0, 0, 0, 0.08) 4%, transparent 7%, transparent 98%, rgba(0, 0, 0, 0.14));
+  content: ""; position: absolute; inset: 0; z-index: 1; pointer-events: none; border-radius: inherit;
+  background:
+    linear-gradient(90deg, rgba(0, 0, 0, 0.28) 0, rgba(255, 255, 255, 0.2) 1.5%, rgba(0, 0, 0, 0.05) 4%, rgba(0, 0, 0, 0.3) 5.5%, rgba(255, 255, 255, 0.16) 6.6%, transparent 9%),
+    linear-gradient(105deg, rgba(255, 255, 255, 0.16), transparent 30%, transparent 75%, rgba(0, 0, 0, 0.16));
+  box-shadow: inset 0 0 0 1px rgba(0, 0, 0, 0.18);
 }
 .cover.cloth { display: flex; flex-direction: column; justify-content: center; gap: var(--sp-2); padding: var(--sp-4); text-align: center; font-family: var(--serif); }
 .cloth-title { font-size: var(--fs-card); line-height: 1.2; font-weight: 700; color: #f7dc9a; text-wrap: balance; overflow: hidden; }

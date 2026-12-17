@@ -249,7 +249,7 @@ BB.cover = function (book, size) {
   ratio = Math.min(1.5, Math.max(0.62, ratio));
   const face = BB.el('div', { class: 'cover', style: { height: height + 'px', width: Math.round(height * ratio) + 'px' } });
   if (book.cover) {
-    face.append(BB.el('img', { src: BB.fileUrl(book, book.cover) + `?a=${book.added}`, alt: '', loading: 'lazy', draggable: 'false' }));
+    face.append(BB.el('img', { src: BB.fileUrl(book, book.cover) + `?a=${book.added}-${book.cover_w}x${book.cover_h}`, alt: '', loading: 'lazy', draggable: 'false' }));
   } else {
     // No picture: a cloth-bound cover with the title pressed in gold.
     face.classList.add('cloth');

@@ -112,6 +112,11 @@
       field('Series', 'series', book.series, { placeholder: 'Books with the same series share a shelf' }),
       field('Number in the series', 'number', book.number, { inputmode: 'decimal' }),
       el('label', { class: 'form-row' }, el('span', {}, 'Shelf'), shelf),
+      book.kind === 'pages' ? el('label', { class: 'form-row' }, el('span', {}, 'The cover is'),
+        el('select', { class: 'field', name: 'cover_from' },
+          el('option', { value: 'whole', selected: (book.cover_from || 'whole') === 'whole' }, 'The whole first page'),
+          el('option', { value: 'right', selected: book.cover_from === 'right' }, 'The right half of the first page (back and front covers side by side)'),
+          el('option', { value: 'left', selected: book.cover_from === 'left' }, 'The left half of the first page'))) : null,
       el('div', { class: 'row end' },
         el('button', { type: 'button', class: 'btn ghost', onclick: () => close(false) }, 'Cancel'),
         el('button', { type: 'submit', class: 'btn primary' }, 'Save')));

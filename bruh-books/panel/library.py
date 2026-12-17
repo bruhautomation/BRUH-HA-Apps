@@ -166,7 +166,7 @@ class Library:
     def summary(self, book: dict) -> dict:
         out = {key: book.get(key) for key in
                ("id", "title", "author", "series", "number", "kind", "shelf", "added", "cover",
-                "cover_w", "cover_h")}
+                "cover_w", "cover_h", "cover_from")}
         if book["kind"] == "video":
             video = book.get("video") or {}
             out["count"] = len(video.get("pages") or [])

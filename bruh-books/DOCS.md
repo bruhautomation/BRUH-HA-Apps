@@ -41,6 +41,10 @@ Christmas*, called *The Sssilent Night Choir*. Books in the same series
 share a shelf, in order. **Details** changes a book's title, author, series,
 number and shelf.
 
+A picture book's cover is its first page. When that page is the back and
+front covers side by side, the shelf shows the front (the right half);
+**Details › The cover is** changes that to the whole page or the left half.
+
 A large video is sent in pieces, so it can take a minute or two on Wi-Fi.
 A video that tablets cannot play as it is (anything other than H.264 or
 HEVC with AAC or MP3 sound) is converted once, which is slow on a small

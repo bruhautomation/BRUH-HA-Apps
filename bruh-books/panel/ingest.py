@@ -93,6 +93,53 @@ def _cover_from(source, work: str) -> dict:
     return {"cover": "cover.jpg", "cover_w": width, "cover_h": height}
 
 
+COVER_FROM = ("whole", "left", "right")
+
+
+def spread_seam(picture: Image.Image) -> bool:
+    """Is this wide page two pages side by side?
+
+    A booklet's first sheet is often the back cover and the front cover
+    together. Two pages laid side by side meet in a straight line down the
+    middle: the columns either side of the centre differ far more than
+    neighbouring columns do anywhere else, and do so over most of the height.
+    One wide painting has no such line.
+    """
+    import numpy as np
+
+    width, height = picture.size
+    if width < height * 1.15:
+        return False
+    grey = np.asarray(picture.convert("L").resize((400, 200)), dtype=np.int16)
+    steps = np.abs(grey[:, 1:] - grey[:, :-1])            # each column against the one before
+    centre = steps[:, 197:202].max(axis=1)                 # the strongest step at the middle, per row
+    usual = float(np.median(steps.mean(axis=0))) + 1.0
+    rows_with_a_line = float((centre > 24).mean())
+    return rows_with_a_line > 0.55 and float(centre.mean()) > 8 * usual
+
+
+def make_cover(first_page: str, folder: str, choice: str | None = None) -> dict:
+    """The shelf's picture of a book, from its first page.
+
+    `choice` is "whole", "left" or "right"; left to itself, a first page that
+    is the back and front covers side by side gives its right half, the
+    front, and any other page is used whole.
+    """
+    with Image.open(first_page) as picture:
+        picture.load()
+        if choice not in COVER_FROM:
+            choice = "right" if spread_seam(picture) else "whole"
+        width, height = picture.size
+        if choice == "left":
+            picture = picture.crop((0, 0, width // 2, height))
+        elif choice == "right":
+            picture = picture.crop((width - width // 2, 0, width, height))
+        out = io.BytesIO()
+        picture.convert("RGB").save(out, "PNG")
+    out.seek(0)
+    return dict(_cover_from(out, folder), cover_from=choice)
+
+
 def _layout(pages: list[dict]) -> str:
     """Wide pages are shown one at a time; tall ones as a two-page spread."""
     ratios = sorted(p["w"] / p["h"] for p in pages if p.get("h"))
@@ -240,7 +287,7 @@ async def build_pdf(source: str, work: str, meta: dict, say) -> dict:
             "title": title if len(title) > 2 else meta.get("title") or "Untitled",
             "author": meta.get("author") or clean_text(facts.get("Author", "")),
             "series": meta.get("series", ""), "number": meta.get("number")}
-    book.update(_cover_from(os.path.join(work, pages[0]["image"]), work))
+    book.update(make_cover(os.path.join(work, pages[0]["image"]), work))
     return book
 
 
@@ -322,7 +369,7 @@ def _build_images_sync(source: str, work: str, meta: dict) -> dict:
             "author": info.get("author") or meta.get("author", ""),
             "series": info.get("series") or meta.get("series", ""),
             "number": info.get("number", meta.get("number"))}
-    book.update(_cover_from(os.path.join(work, pages[0]["image"]), work))
+    book.update(make_cover(os.path.join(work, pages[0]["image"]), work))
     return book
 
 
@@ -531,7 +578,7 @@ def _package_pages(archive, base: str, wanted: dict, work: str, named: dict) -> 
     layout = wanted.get("layout") if wanted.get("layout") in ("single", "spread") else _layout(pages)
     book = dict(named, kind="pages", shelf="kids", pages=pages, layout=layout)
     book["title"] = book["title"] or "Untitled"
-    book.update(_cover_from(os.path.join(work, pages[0]["image"]), work))
+    book.update(make_cover(os.path.join(work, pages[0]["image"]), work))
     return book
 
 

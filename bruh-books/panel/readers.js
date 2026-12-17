@@ -58,7 +58,7 @@
   function showStart(book, root, progress, begin) {
     const verb = book.kind === 'video' ? 'Watch and read' : 'Read';
     const backdrop = el('div', { class: 'start-back' });
-    if (book.cover) backdrop.style.backgroundImage = `url("${BB.fileUrl(book, book.cover)}?a=${book.added}")`;
+    if (book.cover) backdrop.style.backgroundImage = `url("${BB.fileUrl(book, book.cover)}?a=${book.added}-${book.cover_w}x${book.cover_h}")`;
     const where = progress && progress.pos ? whereWords(book, progress.pos) : '';
     root.append(el('div', { class: 'start' }, backdrop,
       el('button', { class: 'round close-corner', 'aria-label': 'Back to the shelf', onclick: leave }, icon('close')),

@@ -1,5 +1,15 @@
 # Changelog
 
+## 0.1.4
+
+### Changed
+
+- Books on the shelf look like bound books: a spine hinge, rounded fore-edge corners, and the pages showing along the edge.
+
+### Fixed
+
+- A picture book whose first page is the back and front covers side by side now shows only the front cover on the shelf. Books already on the shelf are corrected when the app updates, and **Details › The cover is** chooses the whole page or either half by hand.
+
 ## 0.1.3
 
 ### Changed
