@@ -89,7 +89,7 @@ def _for_log(value, limit: int = 120) -> str:
 
 
 class QuietAccessLogger(AbstractAccessLogger):
-    QUIET = ("/api/library", "/api/health", "/api/manage/jobs", "/api/progress", "/books/",
+    QUIET = ("/sounds/", "/api/library", "/api/health", "/api/manage/jobs", "/api/progress", "/books/",
              "/api/manage/upload")
 
     def log(self, request, response, time_taken):  # noqa: D401
@@ -275,6 +275,18 @@ async def book_file(request: web.Request) -> web.StreamResponse:
     # seeks a video without fetching all of it.
     return web.FileResponse(path, headers={"Content-Type": ctype,
                                            "Cache-Control": "private, max-age=3600"})
+
+
+async def page_turn_sound(request: web.Request) -> web.StreamResponse:
+    """A house's own page-turn recording, if it put one in the library folder."""
+    root = request.app["library"].root
+    for extension, ctype in ((".mp3", "audio/mpeg"), (".wav", "audio/wav"), (".m4a", "audio/mp4")):
+        path = os.path.join(root, "page-turn" + extension)
+        if os.path.isfile(path) and os.path.getsize(path) <= 5 * 1024 * 1024:
+            return web.FileResponse(path, headers={"Content-Type": ctype,
+                                                   "Cache-Control": "private, max-age=300"})
+    # Not an error: most houses have none, and the page makes its own sound.
+    return web.Response(status=204)
 
 
 async def progress_set(request: web.Request) -> web.Response:
@@ -507,6 +519,7 @@ def make_app(library_dir: str | None = None, data_dir: str | None = None,
     r.add_get(f"/api/books/{book}/chapters/{{number}}", chapter_view)
     r.add_get(f"/api/books/{book}/words/{{number}}", words_view)
     r.add_get(f"/books/{book}/{{path:.+}}", book_file)
+    r.add_get("/sounds/page-turn", page_turn_sound)
     r.add_post(f"/api/progress/{book}", progress_set)
     r.add_get("/api/manage/jobs", jobs_view)
     r.add_post("/api/manage/upload", upload)

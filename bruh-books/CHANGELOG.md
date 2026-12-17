@@ -1,5 +1,21 @@
 # Changelog
 
+## 0.1.2
+
+### Added
+
+- Press and hold a book on the shelf to forget where you were in it and start it from the beginning.
+
+### Changed
+
+- A picture book fills the screen: the margins around it are gone and it runs to the bottom edge.
+- The Home button steps away with the rest of the controls while you read; a tap on the page brings them back.
+- The page-turn sound is a softer, duller rustle with the page landing at the end. To use a recording of your own, put it in `media/bruh-books` as `page-turn.mp3` (or `.wav`, `.m4a`).
+
+### Fixed
+
+- On an iPhone or iPad the top of the page no longer looks frosted: the hidden controls were still blurring what was behind them.
+
 ## 0.1.1
 
 ### Added
