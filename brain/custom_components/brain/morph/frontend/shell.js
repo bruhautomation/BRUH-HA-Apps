@@ -241,12 +241,50 @@ class BrainShell extends HTMLElement {
   // The theme the one header is drawn in: Morph's, as it renders; the one
   // it last rendered in; Home Assistant's dark mode.
   theme() {
-    const t = this.chrome && this.chrome.theme;
+    const t = this.morph && this.chrome && this.chrome.theme;
     if (GROUND[t]) return t;
-    try { const saved = localStorage.getItem('morph.theme'); if (GROUND[saved]) return saved; } catch (e) { /* storage refused */ }
+    // Morph's last theme only while Morph may be drawn: with the dashboard
+    // off it is stale, and Home Assistant's dark mode is the answer.
+    if (!this.info || this.morphOn()) {
+      try { const saved = localStorage.getItem('morph.theme'); if (GROUND[saved]) return saved; } catch (e) { /* storage refused */ }
+    }
     const h = this._v.hass;
     if (h && h.themes && typeof h.themes.darkMode === 'boolean') return h.themes.darkMode ? 'dark' : 'light';
     return window.matchMedia && matchMedia('(prefers-color-scheme: light)').matches ? 'light' : 'dark';
+  }
+
+  // The header's theme switch (#2120): what it shows, and a press. Light,
+  // dark or auto is Home Assistant's own setting for this browser
+  // (`hass.selectedTheme.dark`: true, false or unset), the one the
+  // Profile page's Dark mode sets, and Morph follows it — unless the
+  // dashboard still holds a `dark` or `light` saved before the switch
+  // existed (`chrome.pin`), which the page clears on the first press.
+  pin() {
+    const p = this.morph && this.chrome && this.chrome.pin;
+    return p === 'dark' || p === 'light' ? p : '';
+  }
+
+  mode() {
+    const pin = this.pin();
+    if (pin) return pin;
+    const sel = (this._v.hass || {}).selectedTheme;
+    const dark = sel ? sel.dark : undefined;
+    return dark === true ? 'dark' : dark === false ? 'light' : 'auto';
+  }
+
+  themeKey() {
+    const h = this._v.hass || {};
+    return `${this.mode()}|${h.themes ? h.themes.darkMode : ''}`;
+  }
+
+  // Home Assistant's frontend applies and keeps the choice itself: its
+  // root element listens for `settheme` ({dark}: true, false, or undefined
+  // for auto), merges it into `selectedTheme`, repaints every screen and
+  // stores it in this browser — the event its own Profile page fires.
+  setMode(mode) {
+    const dark = mode === 'dark' ? true : mode === 'light' ? false : mode === 'auto' ? undefined : null;
+    if (dark === null) return;
+    this.dispatchEvent(new CustomEvent('settheme', { bubbles: true, composed: true, detail: { dark } }));
   }
 
   connectedCallback() {
@@ -501,6 +539,7 @@ iframe[hidden]{display:none}
     if (!this.morph) return;
     this.morph.remove();
     this.morph = null;
+    this.chrome = null;
   }
 
   // Home's slide and the section rail's eased height start when the
@@ -582,7 +621,8 @@ iframe[hidden]{display:none}
     // Morph's Edit belongs in the header while Morph is mounted and the
     // person may edit it (or is editing it).
     const edit = !!(morph && this.morph && (c.admin || c.edit));
-    this.post({ state: { narrow: !!this._v.narrow, morph, view: home ? 'home' : 'panel', theme, inset: this.inset(), insetBottom: this.insetBottom(),
+    this._themeKey = this.themeKey();
+    this.post({ state: { narrow: !!this._v.narrow, morph, view: home ? 'home' : 'panel', theme, mode: this.mode(), pin: this.pin(), inset: this.inset(), insetBottom: this.insetBottom(),
                          clock: this.clock(), home: { edit, editing: !!c.edit, yaml: !!c.yaml } } });
   }
 
@@ -610,6 +650,7 @@ iframe[hidden]{display:none}
     const d = ev.data;
     if (!d || d.type !== TYPE) return;
     if (d.ready) { this.sync(); return; }
+    if (typeof d.theme === 'string') { this.setMode(d.theme); return; }
     if (d.bars) {
       const top = Math.max(0, Math.round(Number(d.bars.top) || 0));
       const bottom = Math.max(0, Math.round(Number(d.bars.bottom) || 0));
@@ -671,7 +712,12 @@ for (const k of PROPS) {
       if (this.morph) this.morph[k] = v;
       if (first && this.isConnected && !this.info) this.start();
       if (k === 'narrow' && this.info) this.sync();
-      else if (k === 'hass' && this.info) this.remeasure();
+      else if (k === 'hass' && this.info) {
+        this.remeasure();
+        // Light or dark changed (the switch, or Home Assistant's Profile):
+        // the header and brAIn's page follow at once, Morph or no Morph.
+        if (this.themeKey() !== this._themeKey) this.sync();
+      }
     },
   });
 }

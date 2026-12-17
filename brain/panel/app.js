@@ -26,6 +26,30 @@ if (SHELL) {
   try { saved = localStorage.getItem("morph.theme") || ""; } catch (e) { /* storage refused */ }
   applyShellTheme(SHELL_THEMES.includes(saved) ? saved : "dark");
 }
+// The header's theme switch (#2120): auto, light or dark, for this page and
+// Home Assistant in this browser. One state, Home Assistant's own: its
+// frontend keeps the browser's choice in localStorage `selectedTheme`
+// (`{theme, dark}`, dark unset for auto), and through ingress this page
+// shares Home Assistant's origin, so it reads what Home Assistant reads.
+// Inside the shell the page's theme comes from the shell (Morph's
+// palette); outside it `data-scheme` holds a light or dark choice over
+// the device's own (`applyScheme`), set here before anything is drawn.
+const THEME_MODES = ["auto", "light", "dark"];
+function storedThemeMode() {
+  try {
+    const sel = JSON.parse(localStorage.getItem("selectedTheme") || "null");
+    if (sel && sel.dark === true) return "dark";
+    if (sel && sel.dark === false) return "light";
+  } catch (e) { /* storage refused or unreadable: auto */ }
+  return "auto";
+}
+function applyScheme(mode) {
+  if (SHELL) return;
+  const root = document.documentElement;
+  if (mode === "light" || mode === "dark") root.dataset.scheme = mode;
+  else delete root.dataset.scheme;
+}
+applyScheme(storedThemeMode());
 // What the page calls brAIn (Personality: `applyName`).
 let pageName = "brAIn";
 // Whether the page is still deciding where it lands (`settleLanding`): true
@@ -477,15 +501,19 @@ const jsonInScript = (v) => JSON.stringify(v).replace(/</g, "\\u003c");
 // A card in the dashboard's look: inside brAIn's shell the card's own
 // <html> carries the shell's theme as `data-theme` before anything in it
 // is drawn, and the card stylesheet (categories.CARD_STYLES) restates its
-// colours and font for that theme. Outside the shell nothing is written
-// and the card follows prefers-color-scheme, as it always did. Written
+// colours and font for that theme. Outside the shell the header switch's
+// light or dark is written as `data-scheme`, and with Auto nothing is
+// written and the card follows prefers-color-scheme, as it always did. Written
 // just inside <head> (or <html>, or after the doctype), never before a
 // doctype, which would put the card in quirks mode.
 function cardDoc(html) {
   const text = String(html || "");
   const theme = document.documentElement.dataset.theme;
-  if (!SHELL || !SHELL_THEMES.includes(theme)) return text;
-  const tag = `<script>document.documentElement.setAttribute("data-theme",${jsonInScript(theme)});<\/script>`;
+  const scheme = document.documentElement.dataset.scheme;
+  // Outside the shell, the header switch's light or dark (`data-scheme`).
+  const [attr, value] = SHELL ? ["data-theme", theme] : ["data-scheme", scheme];
+  if (SHELL ? !SHELL_THEMES.includes(theme) : !THEME_MODES.includes(scheme)) return text;
+  const tag = `<script>document.documentElement.setAttribute(${jsonInScript(attr)},${jsonInScript(value)});<\/script>`;
   for (const re of [/<head[^>]*>/i, /<html[^>]*>/i, /<!doctype[^>]*>/i]) {
     const m = text.match(re);
     if (m) return text.slice(0, m.index + m[0].length) + tag + text.slice(m.index + m[0].length);
@@ -14679,6 +14707,131 @@ async function loadHeaderTabs() {
 }
 setTimeout(loadHeaderTabs, 0);
 
+// ---- the theme switch (#2120) ---------------------------------------------
+// The owner: "a theme selection slider in the header like websites have
+// (auto, dark, light) that sets the theme for the page I'm on and HA".
+// The one theme control: ⚙ › Dashboard keeps only Morph's shade for dark.
+// A press sets Home Assistant's dark mode for this browser — through the
+// shell inside it (`setMode` in shell.js fires the frontend's own
+// `settheme`), else on Home Assistant's root element when this page is
+// framed by it, else in the stored setting itself — and the page follows.
+const themeSw = { mode: storedThemeMode(), pin: "", pressedAt: 0 };
+
+function paintThemeSwitch() {
+  const box = $("#themeSwitch");
+  if (!box) return;
+  box.style.setProperty("--ts-i", String(Math.max(0, THEME_MODES.indexOf(themeSw.mode))));
+  box.querySelectorAll(".tsopt").forEach((b) => {
+    const on = b.dataset.mode === themeSw.mode;
+    b.setAttribute("aria-checked", on ? "true" : "false");
+    b.tabIndex = on ? 0 : -1;
+  });
+}
+
+// The page's colours cross-fade while the theme changes (`html.theming`).
+let themeFadeT = 0;
+function themeFade() {
+  if (window.matchMedia && matchMedia("(prefers-reduced-motion: reduce)").matches) return;
+  document.documentElement.classList.add("theming");
+  clearTimeout(themeFadeT);
+  themeFadeT = setTimeout(() => document.documentElement.classList.remove("theming"), 700);
+}
+
+// What the shell says the choice is: Home Assistant's, or a Morph theme
+// saved before the switch existed. A press wins over a report that left
+// before Home Assistant had taken it.
+function takeShellThemeMode(mode, pin) {
+  if (!THEME_MODES.includes(mode)) return;
+  themeSw.pin = pin === "dark" || pin === "light" ? pin : "";
+  if (mode !== themeSw.mode && Date.now() - themeSw.pressedAt < 1500) return;
+  themeSw.mode = mode;
+  paintThemeSwitch();
+}
+
+function tellHomeAssistantTheme(mode) {
+  const dark = mode === "dark" ? true : mode === "light" ? false : undefined;
+  let root = null;
+  try { root = window.top !== window ? window.top.document.querySelector("home-assistant") : null; } catch (e) { /* another origin */ }
+  if (root) {
+    root.dispatchEvent(new CustomEvent("settheme", { bubbles: true, composed: true, detail: { dark } }));
+    return;
+  }
+  try {
+    const sel = JSON.parse(localStorage.getItem("selectedTheme") || "null") || {};
+    if (dark === undefined) delete sel.dark; else sel.dark = dark;
+    localStorage.setItem("selectedTheme", JSON.stringify(sel));
+  } catch (e) { /* storage refused: this page still changed */ }
+}
+
+function setThemeMode(mode) {
+  if (!THEME_MODES.includes(mode)) return;
+  themeFade();
+  themeSw.mode = mode;
+  themeSw.pressedAt = Date.now();
+  paintThemeSwitch();
+  if (SHELL) {
+    shellPost({ theme: mode });
+    // A Morph theme saved before the switch held every device whatever
+    // this said; the switch is the one control now, so it lets go.
+    if (themeSw.pin) {
+      themeSw.pin = "";
+      dashRequest("settings", { patch: { theme: "auto" } });
+    }
+  } else {
+    const was = document.documentElement.dataset.scheme;
+    applyScheme(mode);
+    tellHomeAssistantTheme(mode);
+    // The cards carry the page's light or dark (`cardDoc`): a new one
+    // redraws them.
+    if (was !== document.documentElement.dataset.scheme) render();
+  }
+}
+
+const themeCompact = () => window.matchMedia && matchMedia("(max-width: 1199.98px)").matches;
+function openThemeSwitch(on) {
+  const box = $("#themeSwitch");
+  if (!box) return;
+  box.classList.toggle("open", on);
+}
+
+(() => {
+  const box = $("#themeSwitch");
+  if (!box) return;
+  paintThemeSwitch();
+  box.addEventListener("click", (ev) => {
+    const b = ev.target.closest(".tsopt");
+    if (!b) return;
+    // Below 1200px the folded pill opens first; a keyboard's press (no
+    // pointer, `detail` 0) chooses at once.
+    if (themeCompact() && !box.classList.contains("open") && ev.detail !== 0) {
+      openThemeSwitch(true);
+      return;
+    }
+    setThemeMode(b.dataset.mode);
+    if (themeCompact()) setTimeout(() => openThemeSwitch(false), 450);
+  });
+  box.addEventListener("keydown", (ev) => {
+    const step = { ArrowRight: 1, ArrowDown: 1, ArrowLeft: -1, ArrowUp: -1 }[ev.key];
+    if (ev.key === "Escape") { openThemeSwitch(false); return; }
+    if (!step) return;
+    ev.preventDefault();
+    const next = THEME_MODES[(THEME_MODES.indexOf(themeSw.mode) + step + THEME_MODES.length) % THEME_MODES.length];
+    setThemeMode(next);
+    const b = box.querySelector(`.tsopt[data-mode="${next}"]`);
+    if (b) b.focus();
+  });
+  document.addEventListener("pointerdown", (ev) => {
+    if (box.classList.contains("open") && !box.contains(ev.target)) openThemeSwitch(false);
+  }, true);
+  // Another tab, or Home Assistant's Profile, changed it.
+  window.addEventListener("storage", (ev) => {
+    if (ev.key !== "selectedTheme" || SHELL) return;
+    themeSw.mode = storedThemeMode();
+    applyScheme(themeSw.mode);
+    paintThemeSwitch();
+  });
+})();
+
 // ---- the clock beside ⚙ ---------------------------------------------------
 // The owner: "I think a clock should be visible all the time." The time, in the
 // 12- or 24-hour preference Home Assistant holds for this person when it
@@ -14901,6 +15054,7 @@ if (SHELL) {
       shellState.clock = d.state.clock === 12 || d.state.clock === 24 ? d.state.clock : 0;
       const themeWas = document.documentElement.dataset.theme;
       applyShellTheme(d.state.theme);
+      takeShellThemeMode(d.state.mode, d.state.pin);
       // The cards are drawn in the shell's theme: a new one redraws them.
       if (themeWas && themeWas !== document.documentElement.dataset.theme) render();
       syncShellClock();
@@ -21519,7 +21673,9 @@ let dashRegenSure = false;
 const DASH_PICKS = {
   tell_model: [["", "brAIn's default"], ["sonnet", "Sonnet"], ["opus", "Opus"], ["haiku", "Haiku"]],
   hold_ms: [[400, "Quick"], [540, "Normal"], [800, "Slow"]],
-  theme: [["auto", "Follow Home Assistant"], ["dark", "Dark"], ["medium", "Medium"], ["light", "Light"]],
+  // Light or dark is the header's switch (#2120); this is only the shade
+  // Morph uses when it is dark.
+  theme: [["auto", "Dark"], ["medium", "Medium"]],
   learning_hours: [[12, "Twice a day"], [24, "Daily"], [72, "Every 3 days"], [168, "Weekly"]],
   learn_model: [["", "brAIn's default"], ["haiku", "Haiku"], ["sonnet", "Sonnet"], ["opus", "Opus"]],
 };
@@ -21588,7 +21744,11 @@ function renderDashboard() {
     + dashPick("tell_model", "Model for changes", s.tell_model)
     + dashPick("hold_ms", "How long a hold takes", s.hold_ms)
     + `<p class="hint tight">In Edit, hold anything and tell brAIn what to change. Every change is one entry in History below, with an Undo.</p>`);
-  parts.push(`<h4 class="sethead">Appearance</h4>` + dashPick("theme", "Theme", s.theme)
+  const pinned = s.theme === "dark" || s.theme === "light";
+  parts.push(`<h4 class="sethead">Appearance</h4>` + dashPick("theme", "When it is dark", pinned ? "auto" : s.theme)
+    + `<p class="hint tight">${pinned
+      ? `The dashboard is held ${s.theme} on every device, as it was set before the header had a switch. Choosing Auto, Light or Dark there lets it go.`
+      : "Light, dark or the device's own is the switch in the header, for this browser and Home Assistant."}</p>`
     + dashSwitch("reduce_motion", "Reduce motion", "Things move straight to where they belong instead of springing there.", s.reduce_motion));
   parts.push(`<h4 class="sethead">Header tabs</h4>` + dashTabsHtml(s.header_tabs || {})
     + `<p class="hint tight">The name and icon of each tab in the header, on every device of the house. A blank name is the tab's own.</p>`

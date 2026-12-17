@@ -3215,6 +3215,12 @@ it is not (Home Assistant restarted without the integration, say), so there
 is always exactly one way in. On a phone the tabs are a bar along the bottom
 and ☰ in the header opens Home Assistant's sidebar.
 
+The switch in the header (**Auto**, **Light**, **Dark**) sets the theme for
+brAIn's page, the Morph dashboard and Home Assistant together, in this browser —
+it is the same setting as *Dark mode* in your Home Assistant profile. Auto follows
+the device. On a phone or a narrower window it shows the one you chose; press it to see
+all three.
+
 | Tab | What's there |
 | --- | --- |
 | **Home** | The [Morph dashboard](#the-morph-dashboard), while it is switched on in ⚙ › Features. Experimental. |
@@ -4038,7 +4044,7 @@ while the Morph dashboard is on).
 | Part | What is there |
 |---|---|
 | **Changes** | The model a Tell uses, and how long a hold takes. |
-| **Appearance** | Theme (auto, dark, medium, light) and reduced motion. |
+| **Appearance** | Which dark the dashboard uses (Dark or Medium) and reduced motion. Light, dark or auto is the switch in the header. |
 | **Learning loop** | How often, which model, **Learn now**, the scorecard and the lessons. Whether it runs at all is the switch in ⚙ › Features. |
 | **Changes to the dashboard's own code** | Every change this house made to Morph's code, in use or paused, with **Remove my change**. A paused one is updated from its note on the Home tab. |
 | **History** | Every change with who made it, and **Undo** or **Restore** for each. |

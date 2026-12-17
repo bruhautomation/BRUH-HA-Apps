@@ -377,7 +377,9 @@ def memory_excerpt(text: str | None, limit: int = MEMORY_EXCERPT_CHARS) -> str:
 # medium, light), and the three blocks below restate the variables with
 # Morph's surfaces, inks, hues and status colours (styles.js) and its font.
 # Outside the shell no `data-theme` is set and prefers-color-scheme decides,
-# as it did. Every palette runs in the same order of hues — blue, teal,
+# as it did, unless the header's switch chose light or dark: then the card
+# gets the page's `data-scheme` and the two blocks after the media query
+# hold the same light or dark palette whatever the device prefers (#2120). Every palette runs in the same order of hues — blue, teal,
 # amber, violet, red, green, then two spares — so the contract can say
 # which series means what (amber for heat or "on", blue for cooling) and be
 # right in every theme; a house's layer used to overwrite this sheet in
@@ -391,6 +393,10 @@ CARD_STYLES = """:root{--bg:#ffffff;--ink:#0b0b0b;--ink2:#52514e;--muted:#706e69
 --font:system-ui,sans-serif;--font-num:system-ui,sans-serif;color-scheme:light dark}
 @media (prefers-color-scheme: dark){:root{--bg:#0e1e30;--ink:#ffffff;--ink2:#c3c2b7;--muted:#898781;--grid:#2c2c2a;--axis:#383835;
 --c1:#3987e5;--c2:#199e70;--c3:#c98500;--c4:#9085e9;--c5:#e66767;--c6:#008300;--c7:#d95926;--c8:#d55181;--div-mid:#383835}}
+:root[data-scheme="light"]{--bg:#ffffff;--ink:#0b0b0b;--ink2:#52514e;--muted:#706e69;--grid:#e1e0d9;--axis:#c3c2b7;
+--c1:#2a78d6;--c2:#1baf7a;--c3:#eda100;--c4:#4a3aa7;--c5:#e34948;--c6:#008300;--c7:#eb6834;--c8:#e87ba4;--div-mid:#f0efec;color-scheme:light}
+:root[data-scheme="dark"]{--bg:#0e1e30;--ink:#ffffff;--ink2:#c3c2b7;--muted:#898781;--grid:#2c2c2a;--axis:#383835;
+--c1:#3987e5;--c2:#199e70;--c3:#c98500;--c4:#9085e9;--c5:#e66767;--c6:#008300;--c7:#d95926;--c8:#d55181;--div-mid:#383835;color-scheme:dark}
 :root[data-theme]{--font:'Manrope',system-ui,sans-serif;--font-num:'Bricolage Grotesque','Manrope',system-ui,sans-serif}
 :root[data-theme="dark"]{--bg:#15181b;--ink:#edeff1;--ink2:#a0a9b3;--muted:#808994;--grid:rgba(255,255,255,.07);--axis:rgba(255,255,255,.18);
 --c1:#9cc2f5;--c2:#63ccc2;--c3:#f4b969;--c4:#bba6f2;--c5:#f2907f;--c6:#bcd873;--c7:#f2b590;--c8:#9daaf5;--other:#5d646c;
