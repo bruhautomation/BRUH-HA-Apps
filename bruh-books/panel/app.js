@@ -477,6 +477,26 @@ async function route() {
   const hash = location.hash || '#/';
   const reader = document.getElementById('reader');
   const read = hash.match(/^#\/read\/([a-z0-9-]+)$/);
+  // Pages for looking at the app without knowing a house's books: brAIn
+  // photographs these to review the screens (#/look/shelf, #/look/manage,
+  // #/look/video|pages|novel, and the same with /cover for the opening
+  // screen). They show; they save nothing and can change nothing.
+  const look = hash.match(/^#\/look\/(shelf|manage|video|pages|novel)(\/cover)?$/);
+  if (look && ['video', 'pages', 'novel'].includes(look[1])) {
+    const book = [...BB.state.books].sort((a, b) => a.title.localeCompare(b.title)).find((item) => item.kind === look[1]);
+    if (!book) {
+      if (BB.closeReader) BB.closeReader();
+      reader.hidden = true;
+      document.body.classList.remove('reading');
+      document.getElementById('app').replaceChildren(BB.el('section', { class: 'empty' },
+        BB.el('h1', {}, 'Nothing to show'), BB.el('p', { class: 'dim' }, `There is no ${look[1] === 'pages' ? 'picture book' : look[1] === 'video' ? 'video book' : 'novel'} on the shelf yet.`)));
+      return;
+    }
+    reader.hidden = false;
+    document.body.classList.add('reading');
+    BB.openReader(book, { look: true, begin: !look[2] });
+    return;
+  }
   if (read) {
     const book = BB.bookById(read[1]);
     if (!book) { location.hash = '#/'; return; }
@@ -490,7 +510,9 @@ async function route() {
   // the reader first showed a black screen, then a shelf with no covers.
   if (BB.stopReader) BB.stopReader();
   if (hash === '#/manage' && BB.state.canManage) BB.renderManage();
+  else if (look && look[1] === 'manage') BB.renderManage({ look: true });
   else {
+    if (look && look[1] === 'shelf') BB.mode = 'all';       // every shelf, for this look only
     BB.renderShelf();
     if (!reader.hidden) {
       const covers = [...document.querySelectorAll('#app img')].slice(0, 12);
@@ -499,7 +521,7 @@ async function route() {
         new Promise((resolve) => setTimeout(resolve, 600))]);
     }
   }
-  if (!/^#\/read\//.test(location.hash)) {
+  if (!/^#\/(read\/|look\/(video|pages|novel))/.test(location.hash)) {
     reader.hidden = true;
     document.body.classList.remove('reading');
     if (BB.closeReader) BB.closeReader();

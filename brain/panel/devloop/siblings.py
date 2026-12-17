@@ -68,6 +68,8 @@ CATALOG: tuple[dict, ...] = (
     # No integration: its faults are its Supervisor state and its own log.
     {"key": "bruh-browser", "name": "BRUH Browser", "dir": "bruh-browser/",
      "domain": ""},
+    {"key": "bruh-books", "name": "BRUH Books", "dir": "bruh-books/",
+     "domain": ""},
 )
 PRODUCTS = tuple(s["name"] for s in CATALOG)
 

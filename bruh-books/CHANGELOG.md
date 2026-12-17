@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.1.7
+
+### Added
+
+- brAIn can look at BRUH Books: its development loop watches the app's log for faults and can photograph the shelf, the Add books screen and a book of each kind to review how they look. The pages it opens (`#/look/…`) show a screen and save nothing.
+
 ## 0.1.6
 
 ### Added
