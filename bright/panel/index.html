@@ -149,7 +149,11 @@
       </details>
       <div id="mapSelection" class="map-selection"></div>
       <div id="mapFloor" class="map-floor"></div>
-      <button id="btnMapZoom" class="btn map-zoom" type="button" hidden></button>
+      <div id="mapZoomRow" class="demo-controls map-zoom-row" hidden>
+        <button id="btnMapZoomOut" class="btn map-zoom-step" type="button">− Zoom out</button>
+        <button id="btnMapZoomIn" class="btn map-zoom-step" type="button">+ Zoom in</button>
+        <button id="btnMapZoom" class="btn map-zoom" type="button" hidden></button>
+      </div>
       <div id="mapStatus" class="cal-status"></div>
       <div class="map-add">
         <h4>Add lights</h4>
@@ -390,6 +394,7 @@
         </span>
       </div>
       <div id="showSummary" class="row-note muted" aria-live="polite"></div>
+      <div id="showBlocked" class="play-blocked" role="status" hidden></div>
       <div id="showList" class="list"><p class="muted">Not loaded yet.</p></div>
       <button id="showMore" class="btn small" type="button" hidden></button>
 
@@ -735,6 +740,7 @@
         <button id="btnPartyStop" class="btn" hidden>■ Stop &amp; restore
           lights</button>
       </div>
+      <div id="partyBlocked" class="play-blocked" role="status" hidden></div>
       <div id="partyStatus" class="cal-status"></div>
 
       <!-- What the party is doing, while it does it: the song with the
