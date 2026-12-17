@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.15.12
+
+### Fixed
+
+- The card's two roll tiles say the same thing in the same words: the chosen roll "Your text prints here", the other "Tap to print here instead" (#2159).
+- Printer › What is loaded shows both rolls the same way: one plain size line each and the same buttons in the same order, Full roll included; for a stock that does not say how many labels a roll holds, Full roll asks once and remembers it (#2160).
+- History says what differs between prints of the same words (the text size, alignment, font or the like) instead of repeating "Same words, a different layout" on every row (#2161).
+
 ## 0.15.11
 
 ### Fixed
