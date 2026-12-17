@@ -341,7 +341,8 @@ class BrevilleCoordinator(DataUpdateCoordinator[dict[str, Appliance]]):
             appliance.last_contact = contact
             changed = True
         if appliance.last_contact is None and (
-            since := _parse_time(attributes.get("offline_since"))
+            # Before not_seen_since, offline_since carried that time.
+            since := _parse_time(attributes.get("not_seen_since") or attributes.get("offline_since"))
         ) is not None and (appliance.watched_since is None or since < appliance.watched_since):
             # Never heard from: out of contact since at least when it was watched
             # from in an earlier run.
@@ -636,16 +637,17 @@ class BrevilleCoordinator(DataUpdateCoordinator[dict[str, Appliance]]):
         Decided from what is observed: Breville turning the sign-in down (an
         authentication error), the cloud connection being down (the websocket
         will not connect), or the connection being fine while the appliance
-        reports itself offline. `since` is `out_of_contact_since` (the last
-        contact, or for an appliance never heard from, since when BRUH Cooking
-        has been watching for it; a restart keeps both), as a timestamp in the
-        house's zone. With no contact on record that is a bound, not the
-        start of the outage, and the text says it went offline before then.
-        `live` text (an answer read now) also says how long and which clock
-        that is from (last seen at, or when BRUH Cooking began watching for
-        it, with the day when it is not today), worked out as it is read; a
-        state attribute is written once and read later, so its text carries
-        no duration and no time, which would be frozen in one zone and one day.
+        reports itself offline. `since` is the last contact, as a timestamp
+        in the house's zone. An appliance never seen online has none: `since`
+        is None and `not_seen_since` is when BRUH Cooking started watching for
+        it (`out_of_contact_since`; a restart keeps it), which is a bound and
+        not the start of the outage, so the text says it has not been seen
+        since then and gives no outage length. `live` text (an answer read
+        now) says how long since the last contact and when that was (with the
+        day when it is not today), worked out as it is read; a state
+        attribute is written once and read later, so its text carries no
+        duration and no clock time, which would be frozen in one zone and one
+        day (only the date watching started, with its year).
         `to_try` is its own field, so an entity shows it on its own line.
         """
         since = self.out_of_contact_since(appliance)
@@ -666,25 +668,27 @@ class BrevilleCoordinator(DataUpdateCoordinator[dict[str, Appliance]]):
             lead = "The appliance is not answering"
             why = "Breville's cloud is reachable and the sign-in works, so it is the appliance that is not connected"
             fix = f"Check that the appliance is plugged in and on Wi-Fi, and that the {self.brand} app shows it online."
-        if live:
-            # Read now, so a clock time in the house's zone is right as it is
-            # read. Which clock it is, said plainly: the last time it was seen,
-            # or, with no contact on record, when BRUH Cooking started watching.
-            now = dt_util.utcnow()
-            seconds = max(0.0, (now - since).total_seconds())
-            if appliance.last_contact is not None:
+        if appliance.last_contact is not None:
+            if live:
+                # Read now, so the length and the clock time in the house's
+                # zone are right as it is read.
+                now = dt_util.utcnow()
+                seconds = max(0.0, (now - since).total_seconds())
                 lead += f" and has not been heard from for {_ago(seconds)}: it was last seen {_clock(since, now)}"
+        else:
+            # Never seen online: `since` is when BRUH Cooking started watching
+            # for it, not when it went offline, which was before then and is
+            # not known, so no outage length is worked out from it. Live text
+            # names the time; a state attribute only the date, with its year,
+            # because "today" in a value written once would turn false.
+            if live:
+                started = _clock(since, dt_util.utcnow())
             else:
-                lead += f" and was already out of contact when BRUH Cooking began watching for it {_clock(since, now)}"
-                if seconds >= 60:
-                    lead += f", {_ago(seconds)} ago"
-        if appliance.last_contact is None:
-            # With no contact on record, `since` is when watching began, not when
-            # it went offline: that was before then, and nothing says when.
+                local = dt_util.as_local(since)
+                started = f"on {local.day} {local:%b %Y}"
             lead += (
-                ", so it went offline before then"
-                if live
-                else " and was already out of contact when BRUH Cooking began watching for it, so it went offline before then"
+                f" and has not been seen since BRUH Cooking started watching for it {started},"
+                " so when it went offline is not known"
             )
         text = f"{lead}. {why}."
         cook = appliance.last_cook
@@ -692,7 +696,12 @@ class BrevilleCoordinator(DataUpdateCoordinator[dict[str, Appliance]]):
             text += " It was cooking when contact was lost, so whether it still is will be known when it answers."
         return {
             "cause": cause,
-            "since": house_time(since),
+            # When it went offline: its last contact; None when it has never
+            # been seen, because that is not known.
+            "since": house_time(appliance.last_contact),
+            # Never seen: when BRUH Cooking started watching for it, the only
+            # time known, and not the start of the outage.
+            "not_seen_since": None if appliance.last_contact is not None else house_time(since),
             "text": text,
             "to_try": fix,
         }
@@ -701,7 +710,8 @@ class BrevilleCoordinator(DataUpdateCoordinator[dict[str, Appliance]]):
         """The offline report as state attributes (none while in contact).
 
         Written once and read later, so the text carries no duration and the
-        time is `offline_since`, a timestamp.
+        time is `offline_since` (the last contact) or, never seen online,
+        `not_seen_since`, each a timestamp.
         """
         report = self.offline_report(appliance, live=False)
         if report is None:
@@ -709,6 +719,7 @@ class BrevilleCoordinator(DataUpdateCoordinator[dict[str, Appliance]]):
         return {
             "offline_cause": report["cause"],
             "offline_since": report["since"],
+            **({"not_seen_since": report["not_seen_since"]} if report["not_seen_since"] else {}),
             "offline_reason": report["text"],
             "offline_to_try": report["to_try"],
         }

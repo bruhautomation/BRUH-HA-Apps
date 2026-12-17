@@ -439,6 +439,8 @@ def describe(
     if (report := coordinator.offline_report(appliance)) is not None:
         out["offline_cause"] = report["cause"]
         out["offline_since"] = report["since"]
+        if report["not_seen_since"]:
+            out["not_seen_since"] = report["not_seen_since"]
         out["offline_reason"] = report["text"]
         out["offline_to_try"] = report["to_try"]
     # Which controls are unavailable while it cannot be reached, and that they

@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.2.19
+
+### Fixed
+
+- An appliance that has not been seen online since BRUH Cooking started no longer gets an outage length worked out from when watching began: it says it has not been seen since BRUH Cooking started, `offline_since` is left empty because when it went offline is not known, and the new `not_seen_since` gives when watching began. Once an appliance has been seen and then drops, `offline_since` is its real last-seen time, as before (#2169).
+
 ## 0.2.18
 
 ### Security

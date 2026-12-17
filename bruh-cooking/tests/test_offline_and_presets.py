@@ -68,3 +68,34 @@ async def test_a_preset_sets_the_next_cook_and_starts_nothing(
     # A setting changed by hand is no longer the preset.
     await call(hass, "number", "set_value", "number.countertop_cook_time", value=60)
     assert hass.states.get("select.countertop_preset").state == "unknown"
+
+
+async def test_never_seen_online_gives_no_outage_length(
+    hass: HomeAssistant, entry: MockConfigEntry, socket: FakeSocket, freezer
+) -> None:
+    # Offline from the first report: when it went offline is not known, so the
+    # start of watching is not presented as the start of the outage.
+    await push(hass, socket, csj("OFFLINE", 0))
+    await _offline_for(hass, freezer, 37 * 60 + 6)
+    answer = (await ask(hass, "get_status", appliance="countertop"))["appliances"][0]
+    assert answer["offline_since"] is None and answer["last_contact"] is None
+    assert answer["not_seen_since"]
+    assert "has not been seen since BRUH Cooking started watching for it" in answer["offline_reason"]
+    assert "37 h" not in answer["offline_reason"] and " ago" not in answer["offline_reason"]
+    for entity in ("sensor.countertop_status", "binary_sensor.countertop_problem"):
+        attrs = hass.states.get(entity).attributes
+        assert attrs["offline_since"] is None
+        assert attrs["not_seen_since"] == answer["not_seen_since"]
+        assert "has not been seen since BRUH Cooking started watching for it on " in attrs["offline_reason"]
+
+    # Seen online, then gone: the real last-seen time, and how long.
+    await push(hass, socket, csj("STOPPED", 0))
+    seen = dt_util.now().isoformat(timespec="seconds")
+    await push(hass, socket, csj("OFFLINE", 0))
+    await _offline_for(hass, freezer, 90)
+    answer = (await ask(hass, "get_status", appliance="countertop"))["appliances"][0]
+    assert answer["offline_since"] == answer["last_contact"] == seen
+    assert "not_seen_since" not in answer
+    assert "has not been heard from for 1 h 30 min" in answer["offline_reason"]
+    attrs = hass.states.get("sensor.countertop_status").attributes
+    assert attrs["offline_since"] == seen and "not_seen_since" not in attrs
