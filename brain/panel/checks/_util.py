@@ -620,7 +620,7 @@ class House:
 
     def device_said(self, device: dict | None) -> str:
         """What the device registry says a device is: its model and its
-        maker ("GW2000A by Ecowitt"), or "" when it records neither.
+        maker ("G-200 by Acme"), or "" when it records neither.
 
         Read off the registry's own fields and nothing else: what a device
         is called by what it serves is a guess (a gateway for soil sensors
