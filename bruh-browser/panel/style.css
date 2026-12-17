@@ -284,6 +284,14 @@ details.screen[open] > summary { margin-bottom: 0; }
 .rowbtn[aria-expanded="true"]::after { transform: rotate(90deg); }
 .rowbtn .badge { justify-self: start; }
 .detail { background: var(--sunk); border-radius: var(--control-radius); padding: var(--sp-3); }
+/* An old last errand is one row, its ending and age in the badge. */
+#errand.is-stale .rowbtn { grid-template-columns: auto minmax(0, 1fr) auto; }
+#errand.is-stale #errandBody > .detail { display: grid; gap: var(--sp-3); }
+/* The words as asked, under the errand's short name. */
+.asked-as > summary { cursor: pointer; color: var(--muted); min-height: var(--btn-h); display: flex; align-items: center; }
+.asked-as > p { margin-top: var(--sp-1); color: var(--muted); overflow-wrap: anywhere; }
+/* Setup open: the steps at the top, the errand cards put away until it is hidden. */
+main.setting-up > #compose, main.setting-up > #errand, main.setting-up > #waiting { display: none; }
 
 .toast {
   position: fixed; left: 50%; bottom: calc(var(--sp-6) + env(safe-area-inset-bottom)); transform: translateX(-50%); z-index: 10;
@@ -294,8 +302,12 @@ details.screen[open] > summary { margin-bottom: 0; }
 }
 
 @media (max-width: 639.98px) {
-  .bar-in { gap: var(--sp-2); }
-  .bar button { padding: 0 var(--sp-3); }
+  /* One row at 390px with Setup needed and Hide setup: tight gaps and padding. */
+  .bar-in { gap: var(--sp-2) var(--sp-1); }
+  .bar button, .bar button.small { padding: 0 var(--sp-2); }
+  .bar button.danger { min-width: 0; }
+  /* With Stop in the bar as well, the brand is BRUH alone so the row still fits. */
+  .bar-in:has(#stopNow:not([hidden])) .brand-word { display: none; }
   /* Every row of buttons shares its row, the same way. */
   .actions button, .actions .button { flex: 1 1 auto; }
   .options button.option { flex: 1 1 100%; }

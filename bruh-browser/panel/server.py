@@ -276,7 +276,8 @@ async def h_task_create(request):
         approval=body.get("approval"), browser=target,
         history=body.get("history") is True, profile=str(body.get("profile") or "")[:12],
         replace=body.get("replace") is True,
-        control=str(body.get("control") or "")[:20])
+        control=str(body.get("control") or "")[:20],
+        title=str(body.get("title") or "")[:200])
     if not task:
         return _err(why, 409)
     return web.json_response({"task": task}, status=201)

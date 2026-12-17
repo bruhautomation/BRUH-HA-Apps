@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.4.7
+
+### Fixed
+
+- An errand that stopped because the Claude plan was at its usage limit says so in plain words and when it can run again, including one stored before 0.4.6; an errand more than half a day old is one row with its age ("Failed 3 days ago"), not the page's main card (#2146).
+- An errand is named by a short task line instead of the chat's opening words ("Great, can you …"); the words it was asked in are kept under "As it was asked", and brAIn can send its own title (#2147).
+- Setup is shown on its own at the top of the page, with the errand cards hidden while it is open, and the header stays on one row on a phone (#2148).
+
 ## 0.4.6
 
 ### Changed
