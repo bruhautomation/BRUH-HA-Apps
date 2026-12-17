@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.2.20
+
+### Changed
+
+- The 0.2.19 change (#2169) is taken back for now because the way it was made broke a rule of the development loop; it comes back in the next release, redone.
+
 ## 0.2.19
 
 ### Fixed
