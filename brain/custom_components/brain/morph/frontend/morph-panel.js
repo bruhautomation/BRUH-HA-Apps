@@ -109,8 +109,10 @@ function pausedWhy(r) {
   // An older change that read the household's personality from a file of its
   // own (morphcode.RETIRED): the personality is brAIn's now.
   if (r && r.why === 'personality') return r.kind === 'new' ? 'Morph no longer reads this old personality file; the personality is brAIn’s now.' : 'It reads the old personality file, which Morph no longer uses, so Morph’s own is running.';
-  if (r && r.why === 'others' && (r.moved || []).length) return `Morph was updated and its ${r.moved.slice(0, 3).join(', ')}${r.moved.length > 3 ? ' and more' : ''} changed, which this change builds on. Morph’s own ${r.name} is running until brAIn checks the change still fits.`;
-  return 'Morph’s own version is running until you update your change.';
+  // Plain words, no file names: a household does not know what
+  // morph-panel.js is (#2178).
+  if (r && r.why === 'others' && (r.moved || []).length) return 'A part of Morph it builds on changed, so Morph’s own version runs until brAIn checks it still fits.';
+  return 'Morph’s own version runs until you update it.';
 }
 
 // Home Assistant defines window.loadCardHelpers only once its Lovelace chunk
@@ -739,7 +741,8 @@ class MorphPanel extends HTMLElement {
     const owed = typeof d.restart === 'boolean' ? d.restart
       : !!(addon && integ && addon !== integ && addon !== 'dev');
     if (this.admin() && owed) {
-      return bar(`${addon && addon !== 'dev' ? `brAIn ${addon} is installed. ` : ''}Restart Home Assistant to load its update.`, '');
+      // One short line above the greeting, not a box (#2178).
+      return bar(`Restart Home Assistant to finish ${this.who()}’s update${addon && addon !== 'dev' ? ` to ${addon}` : ''}.`, '');
     }
     return '';
   }
@@ -1379,7 +1382,7 @@ ${asks.map((a) => this.answerHtml(a)).join('')}</div>`;
   // that an update paused. Both say what is running and offer the fix.
   codeProblemsHtml() {
     const out = [];
-    const note = (head, body, acts) => `<div class="note" style="margin-bottom:12px;background:${mix('var(--amber)', 9)};box-shadow:inset 0 0 0 1px ${mix('var(--amber)', 25)}"><span class="small" style="color:var(--amber);font-weight:700">${esc(head)}</span>${body ? `<span class="sm">${esc(body)}</span>` : ''}${acts ? `<div class="acts">${acts}</div>` : ''}</div>`;
+    const note = (head, body, acts, cls) => `<div class="note${cls ? ' ' + cls : ''}" style="margin-bottom:12px;background:${mix('var(--amber)', 9)};box-shadow:inset 0 0 0 1px ${mix('var(--amber)', 25)}"><span class="small" style="color:var(--amber);font-weight:700">${esc(head)}</span>${body ? `<span class="sm">${esc(body)}</span>` : ''}${acts ? `<div class="acts">${acts}</div>` : ''}</div>`;
     if (window.__morphFallback) out.push(note('A change to Morph itself did not load, so Morph is running its own copy.', window.__morphFallback, '<button type="button" class="wd strong" data-act="brain-open" data-v="dashboard">See the changes</button>'));
     const st = (this.data && this.data.state) || {};
     const paused = (st.code || []).filter((r) => r.status === 'paused').map((r) => r.name);
@@ -1389,7 +1392,9 @@ ${asks.map((a) => this.answerHtml(a)).join('')}</div>`;
     // in one press), Not now keeps Morph's own running and the copies
     // paused for later. Owner: the old wording about telling Morph to keep
     // things did not say what either press did.
-    const choice = (act, v, key) => `<button type="button" class="wd go" data-act="${act}" data-v="${esc(v)}">Update</button><button type="button" class="wd" data-act="code-not-now" data-v="${esc(key)}">Not now</button><span class="small">Update merges your changes into the new version. Not now keeps Morph’s own version running; your changes stay paused and you can update them later from this note.</span>`;
+    // Two buttons that look like buttons, and no third line explaining
+    // them: the sentence above says what each leaves running (#2178).
+    const choice = (act, v, key) => `<button type="button" class="wd pill go" data-act="${act}" data-v="${esc(v)}">Update</button><button type="button" class="wd pill" data-act="code-not-now" data-v="${esc(key)}">Not now</button>`;
     // brAIn's box opens HERE, and the note stays until the box is closed:
     // once brAIn has written the copy it is no longer paused, and a note
     // that vanished with the box in it took the result with it.
@@ -1432,15 +1437,15 @@ ${asks.map((a) => this.answerHtml(a)).join('')}</div>`;
     // edited in place was back to Update before anyone saw it.
     const key = rest.join(',');
     const r = this.s.redo && this.s.redo.name === (rest.length > 1 ? 'all' : rest[0]) ? this.s.redo : null;
-    const head = rest.length > 1 ? `Morph was updated, so ${rest.length} of your changes to it are paused: ${rest.join(', ')}.` : `Morph was updated, so your change to its ${rest[0]} is paused.`;
-    const body = rest.length > 1 ? 'Morph’s own versions are running until they are updated.' : why(rest[0]);
+    const head = rest.length > 1 ? `Morph was updated, so ${rest.length} of your changes to it are paused.` : 'Morph was updated, so one of your changes to it is paused.';
+    const body = rest.length > 1 ? 'Morph’s own versions run until you update them.' : why(rest[0]);
     if (r && !r.error) {
       out.push(note(head, body, `<div class="working"><span class="pulse"></span><span>Handing it to brAIn…</span><span class="small" data-since="${r.at}"></span></div>`));
       return out.join('');
     }
     if (!r && this.notNow === key) return out.join('');
     const failed = r && r.error ? `<p class="sm" style="color:var(--rose);margin:0">brAIn did not start: ${esc(r.error)}</p>` : '';
-    out.push(note(head, body, failed + choice(rest.length > 1 ? 'code-merge-all' : 'code-redo', rest.length > 1 ? 'all' : rest[0], key)));
+    out.push(note(head, body, failed + choice(rest.length > 1 ? 'code-merge-all' : 'code-redo', rest.length > 1 ? 'all' : rest[0], key), 'slim'));
     return out.join('');
   }
 
