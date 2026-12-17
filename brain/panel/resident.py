@@ -1238,7 +1238,11 @@ DEVICE_RULE = (
     "lock is that lock's own sensor, not a separate one, and its remedy is "
     "the lock's (recalibrate the lock's door sensor in its app or "
     "settings). Read the device's own battery before you name a battery, "
-    "and never tell anybody to replace one that reads healthy:")
+    "and never tell anybody to replace one that reads healthy. Call a "
+    "device by its name and, where it helps, the model and maker the "
+    "device registry gives below, and say what reports through it; never "
+    "call it a kind of thing these lines do not say it is (a hub that "
+    "serves outdoor sensors is a hub, not the thing they measure):")
 
 
 def investigate_prompt(signal: dict, memory_excerpt: str = "",

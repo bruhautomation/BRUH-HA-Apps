@@ -87,7 +87,7 @@ import re
 
 import numfmt
 
-from ._util import UNHEATED_RULE, House, domain_of, join_names, num
+from ._util import UNHEATED_RULE, House, domain_of, in_unit_of, join_names, num
 
 # How far under its setpoint a room has to have stayed, all month, before
 # this is a fault rather than a thermostat that is slightly optimistic.
@@ -206,8 +206,14 @@ def _room_air(house: House, rooms: dict, check_id: str) -> dict:
     return out
 
 
-def _target_for(house: House, area: str) -> tuple[float, str] | None:
+def _target_for(house: House, area: str,
+                unit: str = "") -> tuple[float, str] | None:
     """The setpoint asked for in this area, and the entity that asks it.
+
+    In ``unit``, the unit of the thermometers it is compared with (the heat
+    model's): Home Assistant gives a thermostat's setpoint in the house's
+    unit system, and a room measured in °C beside a thermostat asking for
+    68 °F was a room that "never reaches" 68.
 
     A climate entity that is off is not asking for anything, and one
     running a range (heat_cool, with a high and a low) is answering a
@@ -229,6 +235,8 @@ def _target_for(house: House, area: str) -> tuple[float, str] | None:
             target = num(attrs.get("target_temp_low"))
         if target is None:
             continue
+        if unit:
+            target = in_unit_of(target, numfmt.house_unit(), unit)
         # The coolest setpoint in the room is the one it has to clear:
         # two thermostats in one area asking for different things is a
         # room that is warm enough when it meets the lower of them.
@@ -267,7 +275,7 @@ def underheated_rooms(snap: dict) -> list[dict]:
         if warmest is None:
             continue
         area = house.area_of(eid) or entry.get("area") or ""
-        asked = _target_for(house, area)
+        asked = _target_for(house, area, unit)
         if asked is None:
             continue
         target, thermostat = asked
@@ -569,6 +577,13 @@ _UNCONDITIONED_AREA_RE = re.compile(
                               reverse=True)) + r")(?:\s+\d+)?\s*$", re.I)
 
 
+def unconditioned_area_name(name: str) -> bool:
+    """Whether an area's own name says it is a space nothing conditions:
+    its last word is one of `UNCONDITIONED_AREA_WORDS` ("Garage", "Back
+    porch", "Garage 2"; never "Garage office")."""
+    return bool(name) and bool(_UNCONDITIONED_AREA_RE.search(str(name)))
+
+
 # A space whose thermometer sat no more than this above outside on cold
 # nights (`thermal.outside_gap`) follows outside, whatever heater is in
 # it or the sun did to it by day (#1755). Celsius; scaled for a Fahrenheit
@@ -599,7 +614,7 @@ def unconditioned_space(house: House, eid: str,
                          | _said_areas(house, "placed")):
         return "you said nothing heats this space"
     name = house.areas.get(area, "") if area else ""
-    if name and _UNCONDITIONED_AREA_RE.search(name):
+    if unconditioned_area_name(name):
         return f"the {name} is a space nothing heats or cools"
     if isinstance(entry, dict) and entry.get("k") and not entry.get("gain"):
         return ("in four weeks of readings nothing was measured warming it, "
@@ -790,7 +805,7 @@ def preheat(snap: dict, now: float) -> list[dict]:
         if at_wake is None or later is None:
             continue
         area = house.area_of(eid) or entry.get("area") or ""
-        asked = _target_for(house, area)
+        asked = _target_for(house, area, unit)
         if asked is None:
             continue
         target = asked[0]

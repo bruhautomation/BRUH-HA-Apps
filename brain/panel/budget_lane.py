@@ -214,21 +214,27 @@ def _measured_trip(entity_id: str, kind: str, value: float, baseline: dict,
 
 
 def check(pending: list[dict], baselines: dict, names: dict, live: dict,
-          bucket: int, unusual_held: bool = False) -> dict:
+          bucket: int, unusual_held: bool = False,
+          after_rain: dict | None = None) -> dict:
     """Every held signal about food storage, water or security, checked.
 
     ``pending`` is the Resident's held batch; ``baselines`` the baseline
     store's entities; ``names`` `server._NAMES` (``name``, ``class``);
     ``live`` `findings_store.LIVE_STATES`. Returns ``{"seen": {kind:
     [entity ids]}, "trips": [{entity, kind, name, state | measured}],
-    "inside": [{entity, kind, name} read and not tripped]}``.
+    "inside": [{entity, kind, name} read and not tripped], "explained":
+    [{entity, name, why}]}``.
     ``unusual_held`` is whether the household's answers hold `base.unusual`
-    back (`rule_record.holds` over its scorecard row). Pure: no store, no
-    clock, no run.
+    back (`rule_record.holds` over its scorecard row). ``after_rain`` is
+    ``{entity: why}`` for the outdoor soil-moisture sensors it has rained
+    on lately (`checks.baseline.after_rain`): a wet reading there is the
+    rain, so it is no trip and goes under ``explained`` with its why.
+    Pure: no store, no clock, no run.
     """
     seen: dict[str, list[str]] = {}
     trips: list[dict] = []
     inside: list[str] = []
+    explained: list[dict] = []
     for sig in pending or ():
         if not isinstance(sig, dict) or sig.get("finding_ts"):
             # A filed row is on the list already, and is shown whether or
@@ -259,14 +265,27 @@ def check(pending: list[dict], baselines: dict, names: dict, live: dict,
             continue
         if not isinstance(baseline, dict):
             continue
+        # The reading in the unit its band and limit were measured in: a
+        # probe that reports °F now against a band learnt in °C was a cold
+        # freezer called warm.
+        from checks._util import in_unit_of  # noqa: PLC0415
+        own = str(row.get("unit") or "")
+        value = in_unit_of(value, own, str(baseline.get("unit") or ""))
         found = _measured_trip(eid, kind, value, baseline, bucket,
                                unusual_held)
+        if found and own and own != found["unit"]:
+            found["read"], found["read_unit"] = float(state), own
+        rained = (after_rain or {}).get(eid) if kind == WATER else ""
+        if found and rained:
+            explained.append({"entity": eid, "name": name, "why": rained})
+            found = None
         if found:
             trips.append({"entity": eid, "kind": kind, "name": name,
                           "measured": found})
         else:
             inside.append({"entity": eid, "kind": kind, "name": name})
-    return {"seen": seen, "trips": trips, "inside": inside}
+    return {"seen": seen, "trips": trips, "inside": inside,
+            "explained": explained}
 
 
 # A trip's step, by kind.
@@ -323,7 +342,13 @@ def trip_row(trip: dict, why: str) -> dict:
             return (numfmt.temperature(v, unit) if trip["kind"] == COLD
                     else numfmt.quantity(v, unit))
         low, high = m["usual"] - 3 * m["spread"], m["usual"] + 3 * m["spread"]
-        said = (f"{name} reads {q(m['value'])}; it usually reads "
+        # The reading in the unit the sensor reports it in, and the
+        # house's beside it where they differ.
+        now_said = (numfmt.as_read(m["read"], m["read_unit"])
+                    if "read" in m else
+                    numfmt.as_read(m["value"], unit)
+                    if trip["kind"] == COLD else q(m["value"]))
+        said = (f"{name} reads {now_said}; it usually reads "
                 f"{q(m['usual'])} (from {q(low)} to {q(high)})")
         if m.get("drifted"):
             said += ", and has been climbing for days"

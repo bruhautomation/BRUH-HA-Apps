@@ -131,6 +131,11 @@ and so cannot clear anything):
                     says the current stretch of being unavailable began
                     (a restart re-stamps `last_changed`). `{}` and available
                     when nothing needed asking
+    rain           {"at", "source"} — when it last rained in the last two
+                    days, off the weather entities' condition history and
+                    any precipitation sensor (`baseline.last_rain`); `{}`
+                    for no rain, None when the house has nothing to read
+                    rain from. Not a key a check needs
     job_status     {entity_id: [history rows]} for the status entities
                     that say a job just finished (`chores.job_candidates`)
                     — `{}` and available when nothing has; unavailable
@@ -1023,6 +1028,17 @@ async def collect(now: float | None = None) -> dict:
             snap["unavailable_since"] = {}
             _mark("unavailable_since", False, str(exc), core=True)
 
+        # When it last rained, off the house's own weather entities and
+        # precipitation sensors (`baseline.last_rain`): a soil reading high
+        # after rain is the rain. None when the house has none, which
+        # leaves every reading judged as before.
+        try:
+            snap["rain"] = await _rain_history(
+                session, snap.get("states") or {}, now)
+        except Exception as exc:  # noqa: BLE001 — no rain read is no rain said
+            snap["rain"] = None
+            log.debug("could not read recent rain: %s", exc)
+
         # A device whose integration says in words that its job ended (a
         # 3D printer's print status, a washer's operation state) and has
         # no power sensor to profile. Asked only about the status entities
@@ -1576,6 +1592,28 @@ async def _unavailable_history(session, states: dict,
         if since:
             out[eid] = since
     return out
+
+
+async def _rain_history(session, states: dict, now: float) -> dict | None:
+    """`baseline.last_rain` over the rain sources' last `AFTER_RAIN_H`
+    hours. None when the house has no weather entity or precipitation
+    sensor (nothing asked); the live states alone when the recorder does
+    not answer."""
+    import ha_data
+
+    from . import baseline
+
+    ids = baseline.rain_sources(states)
+    if not ids:
+        return None
+    end = dt.datetime.fromtimestamp(now, tz=dt.timezone.utc)
+    start = end - dt.timedelta(hours=baseline.AFTER_RAIN_H)
+    raw = await ha_data._rest_get(
+        session, ha_data.history_path(start), timeout=60,
+        params=ha_data.history_params(ids, end, minimal=True,
+                                      no_attributes=True))
+    got = ha_data.series_by_entity(raw) if isinstance(raw, list) else {}
+    return baseline.last_rain(got, states, now)
 
 
 def _stamp_entries(entries: list, now: float,
