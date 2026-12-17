@@ -93,10 +93,18 @@ the Twinkly app. The **My lights** tab shows what is stored and how full the
 memory is:
 
 - **Play** puts any stored effect on, including ones from the Twinkly app.
-- **Keep on these lights** chooses the looks to keep stored. **Write these to
-  my lights** clears the memory and writes them, sharing the space between
-  them.
+- Each stored look says whether it is **Kept** or **Not kept**; tap it to
+  change. A kept look is written back after the memory is cleared to make
+  room; a look that is not kept is gone once the memory is cleared. Each row
+  also says whether it is your look, a built-in look or one from the Twinkly
+  app (those cannot be kept).
+- Under **Memory**, you can keep a look that is not stored now. **Write the
+  kept looks to my lights** clears the memory and writes them, sharing the
+  space between them.
 - **Clear memory** empties it.
+
+Rename and Remove are under **More** on each set of lights; Remove asks
+first.
 
 A Twinkly cannot delete one effect at a time, only all of them. So when a
 look does not fit, BRUH Twinkly asks before it clears anything. Switch on
