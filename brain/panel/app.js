@@ -2445,10 +2445,10 @@ function render() {
   attentionFirst(shown, needs).forEach((e) => grid.appendChild(e.make()));
   // Open: a card on screen that is not all fine, a finding a card is about,
   // or anything counted on Needs you.
-  const open = (state.needsCount || 0) > 0 || twinned.length > 0
+  const cardsOpen = twinned.length > 0
     || shown.some((e) => e.ins && (needs(e)
       || ["worth a look", "needs action"].includes(String(e.ins.verdict || ""))));
-  if (quiet.length) grid.appendChild(quietLine(quiet, !open));
+  if (quiet.length) grid.appendChild(quietLine(quiet, cardsOpen));
   if (twinned.length) grid.appendChild(twinLine(twinned));
   if (!grid.children.length) paintCardsEmpty(grid, q);
   renderSchedule();
@@ -2485,15 +2485,32 @@ function paintCardsEmpty(grid, query, why) {
     });
     box.appendChild(go);
   }
-  const n = state.needsCount || 0;
+  const n = houseOpenCount(false);
   if (!why && !query && n > 0) {
+    // The one open thing by its own words, where the lists have it.
+    const claim = n === 1 ? openClaim() : "";
+    if (claim) box.appendChild(el("p", "cardsopen", `Open on Needs you: ${prettyText(claim)}`));
     const go = el("button", "btn small",
-      n === 1 ? "See the one thing on Needs you" : `See the ${n} things on Needs you`);
+      claim ? "See it on Needs you"
+        : n === 1 ? "See the one thing on Needs you" : `See the ${n} things on Needs you`);
     go.type = "button";
     go.addEventListener("click", () => switchView("findings"));
     box.appendChild(go);
   }
   grid.appendChild(box);
+}
+
+// The words of the one counted thing on Needs you, when it is a case or a
+// finding with a claim of its own; "" otherwise.
+function openClaim() {
+  if (!todayListsLoaded()) return "";
+  const counted = todayCards().filter((c) => c.counted !== false && c.group !== "waiting");
+  if (counted.length !== 1) return "";
+  const id = counted[0].id;
+  const kase = (state.cases || []).find((c) => c.id === id);
+  if (kase && kase.claim) return String(kase.claim).replace(/\.$/, "") + ".";
+  const f = (state.findings || []).find((x) => `f:${x.ts}` === id);
+  return f && f.text ? String(f.text).replace(/\.$/, "") + "." : "";
 }
 
 // The Cards empty state's sentence while automatic insights are paused for
@@ -2557,19 +2574,7 @@ function quietName(c) {
   return String(c.title || "").trim() || String(c.eyebrow || "").trim() || "Report";
 }
 
-// Only a summary a scheduled run wrote about what it watches stands under a
-// name (`quiet_why`, decided by the server from where the words came from):
-// an asked card's answer, a chat answer kept before it was marked as one,
-// or a blind card's note about what could not be read is a remark about a
-// conversation or a sign-in, not the house being quiet (#2047).
-function quietWhy(c) {
-  if (c.quiet_why === false) return "";
-  const text = withoutVerdictLead(String(c.summary || "").trim());
-  const [lead, rest] = splitLead(text);
-  return lead || rest;
-}
-
-function insightLinkList(head, cards, name, open, why) {
+function insightLinkList(head, cards, name, open) {
   const box = el("div", "quietline");
   box.appendChild(el("strong", null, head));
   const list = el("ul", "quietlist");
@@ -2580,21 +2585,48 @@ function insightLinkList(head, cards, name, open, why) {
     a.dataset.id = c.id;
     a.addEventListener("click", () => open(c));
     li.appendChild(a);
-    const line = why ? why(c) : "";
-    if (line) li.appendChild(el("span", "quietwhy", prettyText(line)));
     list.appendChild(li);
   });
   box.appendChild(list);
   return box;
 }
 
-// The head carries a plain count of what it folds, which is the line's own
-// summary: a card with no line of its own under its name is still counted.
-function quietLine(cards, nothingOpen) {
-  const n = cards.length;
+// The head is the fold's whole summary, and it is made of the house's own
+// state and nothing a run wrote: how many reports it folds, when brAIn
+// last looked, and how many things are open on Needs you. A card's summary
+// sentence once stood under each name, and a card saved from a chat could
+// carry a note about how the reply was put together there, under "All
+// quiet" while a fault was open; the names alone open the cards.
+// "All quiet" only while nothing is open by either count: the lists' own
+// (`needsCount`) or the server's (`serverNeeds`), so the line drawn before
+// the lists land never says it over an open finding.
+function houseOpenCount(cardsOpen) {
+  return Math.max(state.needsCount || 0, state.serverNeeds || 0, cardsOpen ? 1 : 0);
+}
+
+function quietHead(n, cardsOpen) {
   const count = `${n} report${n === 1 ? "" : "s"}`;
-  return insightLinkList(`${nothingOpen ? "All quiet" : "Also checked, nothing new"}: ${count}`,
-    cards, quietName, (c) => openModal(c, true), quietWhy);
+  const open = houseOpenCount(cardsOpen);
+  const look = ((state.status || {}).status || {}).last_look_at;
+  if (!open) return `All quiet: ${count}` + (look ? `, last look ${agoWords(look)}` : "");
+  const waiting = (state.needsCount || state.serverNeeds)
+    ? `; ${open === 1 ? "1 thing is" : `${open} things are`} open on Needs you` : "";
+  return `Also checked, nothing new: ${count}${waiting}`;
+}
+
+function quietLine(cards, cardsOpen) {
+  const box = insightLinkList(quietHead(cards.length, cardsOpen),
+    cards, quietName, (c) => openModal(c, true));
+  box.dataset.quiet = String(cards.length);
+  box.dataset.cardsOpen = cardsOpen ? "1" : "";
+  return box;
+}
+
+// The count can land after the line was drawn: its head follows it.
+function syncQuietHead() {
+  const box = document.querySelector("#grid > .quietline[data-quiet]");
+  const head = box && box.querySelector(":scope > strong");
+  if (head) head.textContent = quietHead(Number(box.dataset.quiet) || 0, box.dataset.cardsOpen === "1");
 }
 
 // Every card that is one open finding's story, as one list: each name
@@ -6753,11 +6785,12 @@ function syncNeedsCount() {
     badge.classList.toggle("hidden", !n);
   }
   const seg = $("#segNeedsCount");
-  if (seg) { seg.textContent = n ? String(n) : ""; seg.hidden = !n; }
+  if (seg) { seg.textContent = n ? String(n) : ""; seg.hidden = !n; syncSegFade(false); }
   // The line over the insight cards: the cards are what the tab opens on,
   // and a decision that only lived one press away would be one nobody saw.
   state.needsCount = n;
   renderNeedsStrip();
+  syncQuietHead();
   const grid = $("#grid");
   const note = grid && grid.children.length === 1 ? grid.firstElementChild : null;
   if (note && note.dataset.plain === "1") paintCardsEmpty(grid, "");
@@ -8870,6 +8903,40 @@ function makeUpdateCard(u) {
   return card;
 }
 
+// A restart Home Assistant owes brAIn's integration (the update put new
+// code in /config that Home Assistant loads only when it starts): a card
+// of its own, counted like every other thing that needs the person, with
+// the press to where Home Assistant restarts and the steps in words. It
+// was a small line over the queue that neither the badge nor the heading
+// counted. Read off the server's own `integration.restart_pending`, so it
+// goes by itself once Home Assistant has loaded the new code.
+function restartPending() {
+  const integ = ((state.status || {}).integration) || {};
+  return integ.restart_pending === true;
+}
+
+function makeRestartCard() {
+  const integ = ((state.status || {}).integration) || {};
+  const body = integ.loaded && integ.required && integ.loaded !== integ.required
+    ? `Home Assistant runs brAIn's integration ${integ.loaded} until it restarts; `
+      + `the update brought ${integ.required}.`
+    : "Home Assistant runs brAIn's integration from before the update until it restarts.";
+  const card = qCard({ id: "restart:integration", chip: "tidy",
+    meta: ["Update"],
+    title: "Restart Home Assistant to finish updating brAIn",
+    body, who: { who: "you", line: "This needs you." } });
+  // The steps whole, never behind a clamp: they are what the press opens.
+  card.appendChild(qFix("In Settings › System, press Restart in the top corner. "
+    + "Lights and automations come back by themselves within a minute or two."));
+  const actions = el("div", "card-actions");
+  const go = qButton("Open System settings", true);
+  go.type = "button";
+  go.addEventListener("click", () => window.open("/config/system", "_top"));
+  actions.appendChild(go);
+  card.appendChild(actions);
+  return card;
+}
+
 // The updates brAIn has nothing to say about (`server._routine_update`: its
 // check could not tell), as ONE entry naming them (#2078). Four full cards
 // each saying "This needs you" and that brAIn could not tell were most of
@@ -9061,6 +9128,8 @@ function todayCards() {
     make: () => makeSuggestion(r) }));
   intents.forEach((r) => out.push({ id: `i:${r.ts}`, group: "waiting", counted: false,
     make: () => makeIntent(r) }));
+  if (restartPending()) out.push({ id: "restart:integration", group: "tidy",
+    severity: "info", make: () => makeRestartCard() });
   if (extras.tidy) out.push({ id: extras.tidy.key, group: "tidy",
     make: () => makeTidyCard(extras.tidy) });
   const routine = (extras.updates || []).filter((u) => u.routine);
@@ -9098,9 +9167,9 @@ function waitingNote(n) {
 
 // The first thing the queue says: how many of the cards are for the owner
 // now (problems and questions) and that the chores come after them. It
-// counts the cards below it and nothing else: a pending restart is said once,
-// by the status line above (`renderTodayStatus`), whose ⋯ goes to where Home
-// Assistant restarts (#1819: it was said there, here and on every ⚙ screen).
+// counts the cards below it and nothing else: a pending restart is one of
+// those cards (`makeRestartCard`), said once (#1819: it was said on the
+// status line, here and on every ⚙ screen).
 function todayLead(groups, chores = 0) {
   const box = el("div", "qlead");
   const counted = GROUP_ORDER.filter((g) => g !== "waiting")
@@ -9159,6 +9228,7 @@ function todayGroup(g, items) {
 }
 
 function renderFindings() {
+  todayState.restartShown = restartPending();
   renderTodayChrome();
   const list = $("#findList");
   if (!list) return;
@@ -9194,6 +9264,11 @@ function renderTodayChrome() {
   renderTodayBanner();
   renderTodayStatus();
   renderTodaySetup();
+  // The restart card comes and goes with the status poll, not the lists'.
+  if (restartPending() !== !!todayState.restartShown) {
+    todayState.restartShown = restartPending();
+    renderFindings();
+  }
 }
 
 function renderTodayBanner() {
@@ -9234,9 +9309,11 @@ function renderTodayStatus() {
   const line = $("#todayStatus");
   if (!line) return;
   const kind = st.state || "watching";
-  line.dataset.state = kind;
+  line.dataset.state = kind === "needs_restart" ? "watching" : kind;
   let text = st.sentence || st.label || "Watching";
-  if (kind === "watching") {
+  // A pending restart is a card in the queue below (`makeRestartCard`),
+  // counted there; the line says what brAIn is doing, not the same thing.
+  if (kind === "watching" || kind === "needs_restart") {
     text = st.last_look_at ? `Watching · last look ${agoWords(st.last_look_at)}` : "Watching";
   }
   $("#todayStatusText").textContent = text.replace(/\.$/, "");
@@ -9251,11 +9328,6 @@ function todayStatusItems() {
   const s = state.status || {};
   const items = [["", "Recheck", "Run the house checks now. Nothing changes in the "
     + "house; new problems land in the queue.", () => todayRecheck()]];
-  // The restart the line is saying, one press from where it is said.
-  if ((s.status || {}).state === "needs_restart") {
-    items.unshift(["", "Open System settings", "Where Home Assistant restarts.",
-      () => window.open("/config/system", "_top")]);
-  }
   if (s.brief && s.brief.text) {
     items.push(["", "Read this morning's brief", "What brAIn sent at "
       + fmtClock(s.brief.sent_at), () => {
@@ -10325,6 +10397,11 @@ function makeFactRow(f) {
   open.setAttribute("aria-expanded", "false");
   open.appendChild(el("span", "kfacttext", factShownText(f)));
   txt.appendChild(open);
+  // A fact made from a Wrong is stated on its own; what the person typed
+  // with it is its source, in small type under it (`shown_source`).
+  if (f && f.shown_source) {
+    txt.appendChild(el("p", "kfactsource", `You said: ${f.shown_source}`));
+  }
   // What it is about, as plain links that narrow the list to it — the
   // quickest way from one fact to everything else brAIn knows about that
   // thing. At most two are shown, "+N" says there are more (and names them),
@@ -14104,6 +14181,28 @@ function syncTabs(name) {
   document.body.classList.toggle("has-subtabs", show);
 }
 
+// A strip of sections wider than the pane scrolls inside its pill: the
+// side that has more fades, and the section you are on is scrolled into
+// view (`reveal`). Nothing is cut in the middle of a name.
+function syncSegFade(reveal) {
+  const box = document.querySelector("#segNav .segbtns");
+  if (!box) return;
+  if (reveal) {
+    const on = box.querySelector(".segbtn.active");
+    if (on && box.scrollWidth > box.clientWidth + 1) {
+      const b = box.getBoundingClientRect();
+      const r = on.getBoundingClientRect();
+      if (r.left < b.left || r.right > b.right) box.scrollLeft += r.left - b.left - 24;
+    }
+  }
+  const over = box.scrollWidth - box.clientWidth;
+  box.classList.toggle("more-l", over > 1 && box.scrollLeft > 1);
+  box.classList.toggle("more-r", over > 1 && box.scrollLeft < over - 1);
+}
+document.querySelector("#segNav .segbtns")?.addEventListener("scroll", () => syncSegFade(false),
+  { passive: true });
+window.addEventListener("resize", () => syncSegFade(false));
+
 // The segmented control over the tab you are on. Shown on a group's panes
 // and nowhere else — and not over the sign-in or first-run screens, which
 // are not a place to navigate from.
@@ -14136,6 +14235,7 @@ function syncSegNav(name = currentView) {
     }
   });
   if (sel) sel.value = name;
+  syncSegFade(true);
 }
 // ---------------------------------------------------------------- notes
 // What brAIn has to say at length (#1902; `notes_store.py`): the weekly
@@ -14176,7 +14276,7 @@ async function refreshNotes() {
 function syncNotesCount() {
   const seg = $("#segNotesCount");
   const n = notesState.unread;
-  if (seg) { seg.textContent = n ? String(n) : ""; seg.hidden = !n; }
+  if (seg) { seg.textContent = n ? String(n) : ""; seg.hidden = !n; syncSegFade(false); }
 }
 
 function renderNotes() {
@@ -15258,6 +15358,9 @@ const chatState = {
   defaultModelLabel: "",  // …written out, for the picker's Default row
   convs: [],       // past conversations, for the wide-screen sidebar
   convLoad: "",    // "" until the list first lands, "ok", or "failed"
+  convWhy: "",     // why the list could not be read, in plain words
+  convRetries: 0,  // the automatic asks since it last landed
+  convRetryTimer: 0,
   liveSessions: {},  // session id -> {live, busy, needs_ok} for the rail's marks
   maxSessions: 0,    // how many may hold a process at once (chat_max_sessions)
   composer: null,    // {state, label, hint}: what sending into this chat will do
@@ -17207,13 +17310,17 @@ async function refreshChatRail() {
     chatState.convSources = data.sources || [];
   } catch (e) {
     // Transient: the rail keeps whatever it last showed. A list that has
-    // never landed says so under the welcome rather than nothing at all.
+    // never landed says so under the welcome rather than nothing at all,
+    // with why and a Try again, and asks again by itself a few times.
     if (chatState.convLoad !== "ok") {
       chatState.convLoad = "failed";
+      chatState.convWhy = convFailWords(e);
       renderChatRail();
+      convRetryLater();
     }
     return;
   }
+  chatState.convRetries = 0;
   // A kind remembered from a visit when it had runs, and none now (the
   // store prunes): back to your chats rather than an empty list with no
   // pill lit to explain it.
@@ -17303,6 +17410,57 @@ function renderConvKinds() {
   }
 }
 
+// The chats are files on the house (Claude Code's own conversation store);
+// only the listing of them failed. Said that way, with the reason in plain
+// words and a Try again, and asked again by itself on a growing wait: a
+// line with neither a reason nor a way forward read as chats lost.
+const CONV_RETRY_MS = [4000, 15000, 60000];
+function convFailWords(e) {
+  if (e && (e.name === "TypeError" || e.name === "AbortError")) {
+    return "the add-on did not answer";
+  }
+  let text = String((e && e.message) || "").trim();
+  if (text.startsWith("{")) {
+    try { text = String(JSON.parse(text).error || ""); } catch (x) { text = ""; }
+  }
+  if (/^HTTP 5\d\d$/.test(text) || /<[a-z!]/i.test(text) || !text) {
+    return "the add-on could not read the list";
+  }
+  return text.length > 140 ? "the add-on could not read the list" : text.replace(/\.$/, "");
+}
+
+function convRetryLater() {
+  const n = chatState.convRetries || 0;
+  if (n >= CONV_RETRY_MS.length) return;
+  chatState.convRetries = n + 1;
+  clearTimeout(chatState.convRetryTimer);
+  chatState.convRetryTimer = setTimeout(() => {
+    if (chatState.convLoad === "failed") refreshChatRail();
+  }, CONV_RETRY_MS[n]);
+}
+
+function convLoadFailed() {
+  const box = el("div", "crempty crfailed");
+  box.appendChild(el("p", null, "Your earlier chats are safe on the house; only the list "
+    + `could not be read just now (${chatState.convWhy || "the add-on did not answer"}).`));
+  const again = el("button", "btn small", "Try again");
+  again.type = "button";
+  again.addEventListener("click", async () => {
+    again.disabled = true;
+    again.textContent = "Trying…";
+    chatState.convRetries = 0;
+    await refreshChatRail();
+    // An answer either way draws the list or this line afresh; a press
+    // that reached nothing gives the button back.
+    if (again.isConnected) {
+      again.disabled = false;
+      again.textContent = "Try again";
+    }
+  });
+  box.appendChild(again);
+  return box;
+}
+
 // The list's groups, in order: "Live now" (it is answering, waiting on an
 // OK, or a terminal window has it; an idle process is not news), then
 // Today, Yesterday, This week, and each older month by its name. The server
@@ -17379,9 +17537,7 @@ function renderChatRail() {
   // never a heading over an empty screen, and never "No chats yet" before
   // anybody knows that.
   if (!chatState.convs.length && chatState.convLoad !== "ok") {
-    if (chatState.convLoad === "failed") {
-      list.appendChild(el("p", "crempty", "Your earlier chats could not be listed just now."));
-    }
+    if (chatState.convLoad === "failed") list.appendChild(convLoadFailed());
     return;
   }
   if (!chatState.convs.length && chatState.convSource !== "you") {

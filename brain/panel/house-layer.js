@@ -18,9 +18,10 @@
 //     the server keeps it as the last good copy; failed, the server puts the
 //     last good copy back (or takes the file away) and the page reloads
 //     once, so nobody has to notice, find the file or press anything;
-//   * hides a control house.js added that brAIn's page now ships itself, and
-//     says so once: an update that brings what the house had already
-//     added (a clock, a button) showed both until somebody complained.
+//   * hides a control house.js added that brAIn's page now ships itself (a
+//     clock, a button, a whole group such as the theme switch), and says so
+//     in the Instructions row: an update that brings what the house had
+//     already added showed both until somebody complained.
 // It does nothing at all on a page with no meta (the page opened as a file).
 (function () {
   'use strict';
@@ -295,6 +296,44 @@
     const word = (own, n) => (n === 'clock' ? 'the clock'
       : (own.getAttribute('aria-label') || own.dataset.tip || own.textContent || n).replace(/\s+/g, ' ').trim().slice(0, 40));
     const hid = []; const named = [];
+    // A group of options in the header that is a second copy of one of
+    // brAIn's own groups (the theme switch: a radiogroup of Auto, Light and
+    // Dark) is hidden whole, by what it is rather than by any word: a copy
+    // of the group's markup (the same role and a class of brAIn's own), or
+    // a box of no more presses than brAIn's group whose presses are mostly
+    // brAIn's group's by exact name. Hiding only the presses that matched
+    // left the rest of the house's group showing beside brAIn's, one
+    // unlabelled option in a pill of its own.
+    const GROUP = '[role="radiogroup"], [role="group"], [role="tablist"], [role="toolbar"]';
+    const ownGroups = (bar ? [...bar.querySelectorAll(GROUP)] : [])
+      .filter((g) => shipped.has(g) && visible(g))
+      .map((g) => ({ el: g, role: g.getAttribute('role'), classes: [...g.classList],
+        presses: [...g.querySelectorAll(PRESS)].length,
+        names: new Set([...g.querySelectorAll(PRESS)].map(nameOf).filter((n) => n.length >= 2)) }));
+    const groupOf = (el) => {
+      const presses = [...el.querySelectorAll(PRESS)].filter((b) => !shipped.has(b));
+      if (presses.length < 2 && !el.matches(GROUP)) return null;
+      return ownGroups.find((o) => {
+        if (o.el.contains(el) || el.contains(o.el)) return false;
+        const clone = el.getAttribute('role') === o.role
+          && o.classes.some((c) => el.classList.contains(c));
+        if (clone) return true;
+        if (presses.length < 2 || presses.length > o.presses) return false;
+        const same = presses.filter((b) => o.names.has(nameOf(b))).length;
+        return same >= 2 && same * 2 > presses.length;
+      }) || null;
+    };
+    [...(bar ? bar.querySelectorAll('*') : [])].forEach((el) => {
+      if (shipped.has(el) || el.dataset.houseDouble || !el.isConnected) return;
+      if (el.closest('[data-house-double]')) return;
+      if (!visible(el)) return;
+      const own = groupOf(el);
+      if (!own || !sameRow(el, own.el)) return;
+      el.dataset.houseDouble = '1';
+      el.style.setProperty('display', 'none', 'important');
+      const label = (own.el.getAttribute('aria-label') || 'options').replace(/\s+/g, ' ').trim();
+      hid.push(`the ${label.toLowerCase()} control`);
+    });
     // In the header: hidden when it is the same thing beside brAIn's own.
     [...(bar ? bar.querySelectorAll('*') : [])].filter(fresh).forEach((el) => {
       const k = kindOf(el); if (!k) return;
@@ -322,18 +361,28 @@
     noted = [...new Set([...noted, ...newNamed])];
     if (hid.length) console.warn('brAIn: house.js adds what brAIn now ships, so the house copy is hidden:', hid.join(', '));
     if (newNamed.length) console.info('brAIn: house.js adds something named like brAIn\'s own, left as it is:', newNamed.join(', '));
+    // Said in the Instructions row only. A toast said it on every load of
+    // a browser that keeps nothing (a phone's private tab, a screenshot
+    // run), over the bottom of every screen, and it asked nothing of the
+    // person reading it: the row is where the house's changes are managed.
     paint();
-    if (!hid.length) return;
-    const key = `brain.house.doubled.${js && js.v}`;
-    let said = false;
-    try { said = localStorage.getItem(key) === doubled.join('|'); localStorage.setItem(key, doubled.join('|')); } catch (e) { /* say it this time */ }
-    if (!said && typeof window.toast === 'function') {
-      try { window.toast(`brAIn now has ${both(doubled)} itself, so the copy from this house's own changes is hidden.`); } catch (e) { /* the row says it */ }
-    }
   }
   if (js && js.state === 'ok' && !safe && !deviceOff) {
     const look = () => { try { findDoubles(); } catch (e) { /* never the page's problem */ } };
-    const later = () => { setTimeout(look, SETTLE_MS); setTimeout(look, SETTLE_MS * 4); };
+    // As soon as house.js has run, then whenever it adds to the header, so
+    // the second copy is gone before anybody reads the bar twice; the two
+    // late looks catch what it draws on a timer of its own.
+    let soon = 0;
+    const lookSoon = () => { clearTimeout(soon); soon = setTimeout(look, 50); };
+    const bar = document.querySelector('header.topbar');
+    if (bar && typeof MutationObserver === 'function') {
+      const watch = new MutationObserver(lookSoon);
+      watch.observe(bar, { childList: true, subtree: true });
+      setTimeout(() => watch.disconnect(), WAIT_VISIBLE_MS);
+    }
+    const tag = document.querySelector('script[data-house="1"]');
+    if (tag) tag.addEventListener('load', lookSoon);
+    const later = () => { lookSoon(); setTimeout(look, SETTLE_MS); setTimeout(look, SETTLE_MS * 4); };
     if (document.readyState === 'complete') later();
     else window.addEventListener('load', later, { once: true });
   }
