@@ -35,6 +35,7 @@ import type {
 import { signalWordColors, typeColors } from '@/lib/theme';
 import { PageShell } from '@/components/ui/page-shell';
 import { SectionHeader } from '@/components/ui/section-header';
+import { packSize } from '@/lib/stock-amount';
 
 export const dynamic = 'force-dynamic';
 
@@ -209,7 +210,9 @@ export default async function ProductDetailPage(props: PageProps<'/products/[id]
                 ${Number(product.price_dollars).toFixed(2)}
               </span>
               {product.price_size && (
-                <span className="text-xs text-muted-foreground">/ {product.price_size}</span>
+                <span className="text-xs text-muted-foreground">
+                  / {packSize(product.price_size)}
+                </span>
               )}
             </div>
             <span className="text-xs text-muted-foreground ml-auto">≈ Amazon</span>
