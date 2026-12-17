@@ -41,6 +41,14 @@ Christmas*, called *The Sssilent Night Choir*. Books in the same series
 share a shelf, in order. **Details** changes a book's title, author, series,
 number and shelf.
 
+A PDF made for printing as a folded booklet (two pages on each sheet, in
+folding order) is recognised by its page numbers, or by PRINT in its name,
+and is put back in reading order. Either copy of a book works.
+
+A picture book's cover is its first page. When that page is the back and
+front covers side by side, the shelf shows the front (the right half);
+**Details › The cover is** changes that to the whole page or the left half.
+
 A large video is sent in pieces, so it can take a minute or two on Wi-Fi.
 A video that tablets cannot play as it is (anything other than H.264 or
 HEVC with AAC or MP3 sound) is converted once, which is slow on a small
@@ -199,7 +207,9 @@ A novel from chapter files (`.md` or `.html`):
   in `media/bruh-books` named `page-turn.mp3` (or `.wav`, `.m4a`, up to
   5 MB). The speaker button in a picture book turns the sound off.
 - In Safari itself, the browser's own bars lie over the top and bottom of
-  the page. Opened from the Home Screen icon there are none.
+  the page. Opened from the Home Screen icon there are none. Opening a book
+  also asks for the whole screen, which hides the status bar on an iPad;
+  swipe down from the top to leave it.
 
 - A tap you can feel works on Android, and on iPhone and iPad from iOS 18.
 - A tablet's volume buttons set the sound. On an iPad the music stops with

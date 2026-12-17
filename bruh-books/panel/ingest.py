@@ -93,6 +93,53 @@ def _cover_from(source, work: str) -> dict:
     return {"cover": "cover.jpg", "cover_w": width, "cover_h": height}
 
 
+COVER_FROM = ("whole", "left", "right")
+
+
+def spread_seam(picture: Image.Image) -> bool:
+    """Is this wide page two pages side by side?
+
+    A booklet's first sheet is often the back cover and the front cover
+    together. Two pages laid side by side meet in a straight line down the
+    middle: the columns either side of the centre differ far more than
+    neighbouring columns do anywhere else, and do so over most of the height.
+    One wide painting has no such line.
+    """
+    import numpy as np
+
+    width, height = picture.size
+    if width < height * 1.15:
+        return False
+    grey = np.asarray(picture.convert("L").resize((400, 200)), dtype=np.int16)
+    steps = np.abs(grey[:, 1:] - grey[:, :-1])            # each column against the one before
+    centre = steps[:, 197:202].max(axis=1)                 # the strongest step at the middle, per row
+    usual = float(np.median(steps.mean(axis=0))) + 1.0
+    rows_with_a_line = float((centre > 24).mean())
+    return rows_with_a_line > 0.55 and float(centre.mean()) > 8 * usual
+
+
+def make_cover(first_page: str, folder: str, choice: str | None = None) -> dict:
+    """The shelf's picture of a book, from its first page.
+
+    `choice` is "whole", "left" or "right"; left to itself, a first page that
+    is the back and front covers side by side gives its right half, the
+    front, and any other page is used whole.
+    """
+    with Image.open(first_page) as picture:
+        picture.load()
+        if choice not in COVER_FROM:
+            choice = "right" if spread_seam(picture) else "whole"
+        width, height = picture.size
+        if choice == "left":
+            picture = picture.crop((0, 0, width // 2, height))
+        elif choice == "right":
+            picture = picture.crop((width - width // 2, 0, width, height))
+        out = io.BytesIO()
+        picture.convert("RGB").save(out, "PNG")
+    out.seek(0)
+    return dict(_cover_from(out, folder), cover_from=choice)
+
+
 def _layout(pages: list[dict]) -> str:
     """Wide pages are shown one at a time; tall ones as a two-page spread."""
     ratios = sorted(p["w"] / p["h"] for p in pages if p.get("h"))
@@ -202,7 +249,121 @@ async def build_video(source: str, work: str, meta: dict, say, given_pages=None)
 
 # -- pictures ------------------------------------------------------------------
 
-async def build_pdf(source: str, work: str, meta: dict, say) -> dict:
+_WORD = re.compile(r'<word xMin="([\d.-]+)" yMin="([\d.-]+)" xMax="([\d.-]+)" yMax="([\d.-]+)">'
+                   r"(.*?)</word>", re.S)
+
+
+async def _pdf_sides(source: str, first: int | None = None, last: int | None = None) -> list[list]:
+    """Every word on each page of the PDF with its box, as fractions of the
+    page: [x0, y0, x1, y1, word]. A PDF whose words are pictures has none."""
+    span = (["-f", str(first)] if first else []) + (["-l", str(last)] if last else [])
+    code, out, _ = await _run("pdftotext", "-bbox", "-q", *span, source, "-", timeout=600)
+    if code != 0 or len(out) > 64 * 1024 * 1024:
+        return []
+    sides = []
+    for block in re.findall(r"<page\b(.*?)</page>", out.decode("utf-8", "replace"), re.S):
+        size = re.match(r'[^>]*width="([\d.]+)"[^>]*height="([\d.]+)"', block)
+        words = []
+        if size and float(size.group(1)) and float(size.group(2)):
+            width, height = float(size.group(1)), float(size.group(2))
+            for x0, y0, x1, y1, word in _WORD.findall(block):
+                said = clean_text(html.unescape(word), 60)
+                if said and any(ch.isalnum() for ch in said):
+                    words.append([round(float(x0) / width, 4), round(float(y0) / height, 4),
+                                  round(float(x1) / width, 4), round(float(y1) / height, 4), said])
+        sides.append(words)
+    return sides
+
+
+def booklet_order(sides: int) -> list[tuple[int, int]]:
+    """Which book pages are on each side of a saddle-stitched booklet.
+
+    A booklet is printed on sheets folded in half and nested, so each side
+    of a sheet carries two pages that are nowhere near each other in the
+    book: the first side has the back cover on the left and the front cover
+    on the right, the next has page 2 and the second-to-last page, and so
+    on inward. Answers (left page, right page) for each side, pages counted
+    from 1, for a booklet of `sides` sides and twice as many pages.
+    """
+    total = sides * 2
+    order = []
+    for side in range(sides):
+        sheet = side // 2
+        if side % 2 == 0:
+            order.append((total - 2 * sheet, 2 * sheet + 1))
+        else:
+            order.append((2 * sheet + 2, total - 2 * sheet - 1))
+    return order
+
+
+def _folio(words: list, left: bool) -> int | None:
+    """The page number printed at the foot of one half of a side, if any."""
+    found = [w for w in words if w[4].isdigit() and w[1] > 0.8
+             and (w[2] <= 0.5 if left else w[0] >= 0.5)]
+    return int(max(found, key=lambda w: w[1])[4]) if found else None
+
+
+async def is_booklet(source: str, sides: int, name: str, wide: bool) -> bool:
+    """Is this PDF laid out for printing and folding, not for reading?
+
+    Told by its own page numbers: on the second side of a booklet the left
+    half is page 2 and the right half is the second-to-last page, which no
+    book in reading order has. Without page numbers to read, a file that
+    calls itself a PRINT copy is taken at its word.
+    """
+    if not wide or sides < 2:
+        return False
+    order = booklet_order(sides)
+    read = await _pdf_sides(source, 2, min(3, sides))
+    seen = 0
+    for words, (left, right) in zip(read, order[1:3]):
+        got_left, got_right = _folio(words, True), _folio(words, False)
+        if got_left is None and got_right is None:
+            continue
+        if (got_left, got_right) != (left, right) and not (
+                got_left == left and got_right is None) and not (
+                got_left is None and got_right == right):
+            return False
+        seen += 1
+    if seen:
+        return True
+    return bool(re.search(r"(?<![a-z])print(?![a-z])", name, re.I))
+
+
+def _split_sides(pages_dir: str, names: list[str]) -> list[dict]:
+    """Cut each side of a booklet down the fold and put the pages in the
+    order they are read."""
+    order = booklet_order(len(names))
+    pages: dict[int, dict] = {}
+    for name, (left, right) in zip(names, order):
+        path = os.path.join(pages_dir, name)
+        with Image.open(path) as side:
+            side.load()
+            width, height = side.size
+            for number, box in ((left, (0, 0, width // 2, height)),
+                                (right, (width - width // 2, 0, width, height))):
+                final = f"{number:03d}.jpg"
+                half = side.crop(box)
+                half.convert("RGB").save(os.path.join(pages_dir, final), "JPEG", quality=90,
+                                         optimize=True, progressive=True)
+                pages[number] = {"image": f"pages/{final}", "w": half.width, "h": half.height}
+        os.unlink(path)
+    return [pages[number] for number in sorted(pages)]
+
+
+def _split_words(sides: list[list]) -> list[list]:
+    """The words of each side of a booklet, given to the page they are on."""
+    order = booklet_order(len(sides))
+    pages: dict[int, list] = {}
+    for words, (left, right) in zip(sides, order):
+        pages[left] = [[round(w[0] * 2, 4), w[1], round(min(1.0, w[2] * 2), 4), w[3], w[4]]
+                       for w in words if (w[0] + w[2]) / 2 < 0.5]
+        pages[right] = [[round(max(0.0, w[0] * 2 - 1), 4), w[1], round(w[2] * 2 - 1, 4), w[3], w[4]]
+                        for w in words if (w[0] + w[2]) / 2 >= 0.5]
+    return [pages[number] for number in sorted(pages)]
+
+
+async def build_pdf(source: str, work: str, meta: dict, say, name: str = "") -> dict:
     code, out, _ = await _run("pdfinfo", source, timeout=60)
     if code != 0:
         raise IngestError("This PDF could not be opened.")
@@ -216,62 +377,55 @@ async def build_pdf(source: str, work: str, meta: dict, say) -> dict:
         raise IngestError("This PDF has no pages.")
     if count > MAX_PAGES:
         raise IngestError(f"This PDF has {count} pages; the most a picture book can have is {MAX_PAGES}.")
+    size = re.search(r"([\d.]+)\s*x\s*([\d.]+)", facts.get("Page size", ""))
+    wide = bool(size) and float(size.group(1)) > float(size.group(2)) * 1.15
+    booklet = await is_booklet(source, count, name, wide)
     pages_dir = os.path.join(work, "pages")
     os.makedirs(pages_dir)
-    say(f"Drawing {count} pages")
+    say(f"Drawing {count * 2 if booklet else count} pages")
+    # A booklet's side is two pages: drawn so that each page, once the side
+    # is cut in half, is as tall as a page drawn alone.
+    scale = ["-scale-to-y", str(PAGE_LONG_SIDE), "-scale-to-x", "-1"] if booklet \
+        else ["-scale-to", str(PAGE_LONG_SIDE)]
     code, _, err = await _run(
-        "pdftoppm", "-jpeg", "-jpegopt", "quality=88,progressive=y", "-scale-to",
-        str(PAGE_LONG_SIDE), source, os.path.join(pages_dir, "p"), timeout=3600)
+        "pdftoppm", "-jpeg", "-jpegopt", "quality=90,progressive=y", *scale,
+        source, os.path.join(pages_dir, "side"), timeout=3600)
     if code != 0:
         _LOG.warning("pdftoppm failed: %s", err.decode("utf-8", "replace")[-400:])
         raise IngestError("This PDF's pages could not be drawn.")
-    pages = []
-    for index, name in enumerate(sorted(os.listdir(pages_dir), key=_natural), 1):
-        final = f"{index:03d}.jpg"
-        os.replace(os.path.join(pages_dir, name), os.path.join(pages_dir, final))
-        with Image.open(os.path.join(pages_dir, final)) as picture:
-            width, height = picture.size
-        pages.append({"image": f"pages/{final}", "w": width, "h": height})
-    if not pages:
+    drawn = sorted(os.listdir(pages_dir), key=_natural)
+    if not drawn:
         raise IngestError("This PDF's pages could not be drawn.")
-    await _pdf_words(source, work, pages)
+    loop = asyncio.get_running_loop()
+    if booklet:
+        say("Putting the booklet's pages back in reading order")
+        pages = await loop.run_in_executor(None, _split_sides, pages_dir, drawn)
+    else:
+        pages = []
+        for index, drawn_name in enumerate(drawn, 1):
+            final = f"{index:03d}.jpg"
+            os.replace(os.path.join(pages_dir, drawn_name), os.path.join(pages_dir, final))
+            with Image.open(os.path.join(pages_dir, final)) as picture:
+                width, height = picture.size
+            pages.append({"image": f"pages/{final}", "w": width, "h": height})
+    # Where each word sits, so a finger held on a word can have it read out.
+    sides = await _pdf_sides(source)
+    per_page = _split_words(sides) if booklet and len(sides) == count else sides
+    os.makedirs(os.path.join(work, "words"), exist_ok=True)
+    for index, words in enumerate(per_page[:len(pages)]):
+        if words:
+            words_name = f"words/{index + 1:03d}.json"
+            with open(os.path.join(work, words_name), "w", encoding="utf-8") as fh:
+                json.dump(words[:5000], fh, ensure_ascii=False, separators=(",", ":"))
+            pages[index]["words"] = words_name
     title = clean_text(facts.get("Title", ""))
     book = {"kind": "pages", "shelf": "kids", "pages": pages, "layout": _layout(pages),
+            "booklet": booklet,
             "title": title if len(title) > 2 else meta.get("title") or "Untitled",
             "author": meta.get("author") or clean_text(facts.get("Author", "")),
             "series": meta.get("series", ""), "number": meta.get("number")}
-    book.update(_cover_from(os.path.join(work, pages[0]["image"]), work))
+    book.update(make_cover(os.path.join(work, pages[0]["image"]), work))
     return book
-
-
-async def _pdf_words(source: str, work: str, pages: list[dict]) -> None:
-    """Where every word sits on every page, so a finger held on a word can
-    have it read out. A PDF whose words are pictures simply has none."""
-    code, out, _ = await _run("pdftotext", "-bbox", "-q", source, "-", timeout=600)
-    if code != 0 or len(out) > 64 * 1024 * 1024:
-        return
-    os.makedirs(os.path.join(work, "words"), exist_ok=True)
-    text = out.decode("utf-8", "replace")
-    for index, block in enumerate(re.findall(r"<page\b(.*?)</page>", text, re.S)):
-        if index >= len(pages):
-            break
-        size = re.match(r'[^>]*width="([\d.]+)"[^>]*height="([\d.]+)"', block)
-        if not size or not float(size.group(1)) or not float(size.group(2)):
-            continue
-        width, height = float(size.group(1)), float(size.group(2))
-        words = []
-        for x0, y0, x1, y1, word in re.findall(
-                r'<word xMin="([\d.-]+)" yMin="([\d.-]+)" xMax="([\d.-]+)" yMax="([\d.-]+)">'
-                r"(.*?)</word>", block, re.S):
-            said = clean_text(html.unescape(word), 60)
-            if said and any(ch.isalnum() for ch in said):
-                words.append([round(float(x0) / width, 4), round(float(y0) / height, 4),
-                              round(float(x1) / width, 4), round(float(y1) / height, 4), said])
-        if words:
-            name = f"words/{index + 1:03d}.json"
-            with open(os.path.join(work, name), "w", encoding="utf-8") as fh:
-                json.dump(words[:5000], fh, ensure_ascii=False, separators=(",", ":"))
-            pages[index]["words"] = name
 
 
 def _comic_info(archive: zipfile.ZipFile) -> dict:
@@ -322,7 +476,7 @@ def _build_images_sync(source: str, work: str, meta: dict) -> dict:
             "author": info.get("author") or meta.get("author", ""),
             "series": info.get("series") or meta.get("series", ""),
             "number": info.get("number", meta.get("number"))}
-    book.update(_cover_from(os.path.join(work, pages[0]["image"]), work))
+    book.update(make_cover(os.path.join(work, pages[0]["image"]), work))
     return book
 
 
@@ -531,7 +685,7 @@ def _package_pages(archive, base: str, wanted: dict, work: str, named: dict) -> 
     layout = wanted.get("layout") if wanted.get("layout") in ("single", "spread") else _layout(pages)
     book = dict(named, kind="pages", shelf="kids", pages=pages, layout=layout)
     book["title"] = book["title"] or "Untitled"
-    book.update(_cover_from(os.path.join(work, pages[0]["image"]), work))
+    book.update(make_cover(os.path.join(work, pages[0]["image"]), work))
     return book
 
 
@@ -586,7 +740,7 @@ async def ingest(library: Library, source: str, name: str, say) -> dict:
         if extension in VIDEO_TYPES:
             book = await build_video(source, work, meta, say)
         elif extension == ".pdf":
-            book = await build_pdf(source, work, meta, say)
+            book = await build_pdf(source, work, meta, say, name)
         elif extension in ARCHIVE_TYPES:
             if await loop.run_in_executor(None, _is_package, source):
                 book = await build_package(source, work, meta, say)

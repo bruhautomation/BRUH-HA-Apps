@@ -15,13 +15,39 @@
   const { el, icon } = BB;
   let current = null;
 
-  BB.closeReader = function () {
+  /* Full screen, where a browser has it (an iPad does, an iPhone does not).
+     Safari kept its own names for these for years. */
+  const fullScreen = {
+    can: () => Boolean(document.fullscreenEnabled || document.webkitFullscreenEnabled),
+    on: () => Boolean(document.fullscreenElement || document.webkitFullscreenElement),
+    enter(node) {
+      try {
+        const ask = node.requestFullscreen || node.webkitRequestFullscreen;
+        const asked = ask && ask.call(node);
+        if (asked && asked.catch) asked.catch(() => {});
+      } catch (_) { /* the browser said no: the book is read in its window */ }
+    },
+    leave() {
+      try {
+        const ask = document.exitFullscreen || document.webkitExitFullscreen;
+        const asked = this.on() && ask && ask.call(document);
+        if (asked && asked.catch) asked.catch(() => {});
+      } catch (_) { /* already out */ }
+    },
+  };
+
+  /* Stop the book (its sound, its listeners) but leave its last picture up. */
+  BB.stopReader = function () {
     if (current) { try { current.close(); } catch (_) { /* already gone */ } }
     current = null;
+    fullScreen.leave();
+  };
+
+  BB.closeReader = function () {
+    BB.stopReader();
     const root = document.getElementById('reader');
     root.replaceChildren();
     root.className = '';
-    if (document.fullscreenElement) document.exitFullscreen().catch(() => {});
   };
 
   BB.openReader = async function (summary) {
@@ -40,6 +66,9 @@
     const begin = (startAt) => {
       BB.voice.wake();
       BB.haptic();
+      // A book takes the whole screen, browser bars and all, where the
+      // browser allows it. This tap is what lets it ask.
+      if (!fullScreen.on()) fullScreen.enter(root);
       root.replaceChildren();
       const context = {
         book, root, startAt,
@@ -58,7 +87,7 @@
   function showStart(book, root, progress, begin) {
     const verb = book.kind === 'video' ? 'Watch and read' : 'Read';
     const backdrop = el('div', { class: 'start-back' });
-    if (book.cover) backdrop.style.backgroundImage = `url("${BB.fileUrl(book, book.cover)}?a=${book.added}")`;
+    if (book.cover) backdrop.style.backgroundImage = `url("${BB.fileUrl(book, book.cover)}?a=${book.added}-${book.cover_w}x${book.cover_h}")`;
     const where = progress && progress.pos ? whereWords(book, progress.pos) : '';
     root.append(el('div', { class: 'start' }, backdrop,
       el('button', { class: 'round close-corner', 'aria-label': 'Back to the shelf', onclick: leave }, icon('close')),
@@ -131,10 +160,9 @@
   }
 
   function fullscreenButton(root) {
-    if (!document.fullscreenEnabled) return null;
+    if (!fullScreen.can()) return null;
     return el('button', { class: 'round', 'aria-label': 'Full screen', onclick: () => {
-      if (document.fullscreenElement) document.exitFullscreen().catch(() => {});
-      else root.requestFullscreen().catch(() => {});
+      if (fullScreen.on()) fullScreen.leave(); else fullScreen.enter(root);
     } }, icon('full'));
   }
 

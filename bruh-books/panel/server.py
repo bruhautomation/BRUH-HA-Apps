@@ -151,7 +151,7 @@ class Jobs:
                 self.jobs.pop(old["id"], None)
         return job
 
-    def start(self, source: str, name: str, on_fail=None) -> dict:
+    def start(self, source: str, name: str, on_fail=None, on_done=None) -> dict:
         job = self._new(name)
 
         def say(message: str) -> None:
@@ -176,6 +176,8 @@ class Jobs:
                 else:
                     job.update(state="done", message="On the shelf", book=book["id"])
                     _LOG.info("Added %s (%s)", _for_log(book["title"]), book["kind"])
+                    if on_done:
+                        on_done(book)
                 finally:
                     if os.path.exists(source):
                         try:
@@ -361,7 +363,21 @@ async def book_edit(request: web.Request) -> web.Response:
         return _error("That was not JSON.")
     if not isinstance(changes, dict):
         return _error("Those were not details.")
-    return web.json_response({"book": request.app["library"].edit(book["id"], changes)})
+    library: Library = request.app["library"]
+    edited = library.edit(book["id"], changes)
+    wanted = changes.get("cover_from")
+    first = (edited.get("pages") or [{}])[0].get("image") if edited["kind"] == "pages" else None
+    if wanted in ingest_mod.COVER_FROM and first and wanted != edited.get("cover_from"):
+        # Which part of the first page is the cover: all of it, or one half
+        # when that page is the back and front covers side by side.
+        path = library.file_in(book["id"], first)
+        if path:
+            loop = asyncio.get_running_loop()
+            cover = await loop.run_in_executor(None, ingest_mod.make_cover, path,
+                                               library.dir_of(book["id"]), wanted)
+            library.save(dict(edited, **cover))
+            edited = library.books[book["id"]]
+    return web.json_response({"book": edited})
 
 
 async def book_remove(request: web.Request) -> web.Response:
@@ -491,8 +507,59 @@ async def _startup(app: web.Application) -> None:
         except OSError:
             pass
     app["jobs"] = Jobs(library)
+    # Picture books shelved before covers were cut from a spread get theirs
+    # looked at once: a first page that is back and front together becomes
+    # the front alone. A book that has been looked at says so (cover_from).
+    loop = asyncio.get_running_loop()
+    for book in list(library.books.values()):
+        first = (book.get("pages") or [{}])[0].get("image") if book["kind"] == "pages" else None
+        path = library.file_in(book["id"], first) if first and "cover_from" not in book else None
+        if not path:
+            continue
+        try:
+            cover = await loop.run_in_executor(None, ingest_mod.make_cover, path,
+                                               library.dir_of(book["id"]), None)
+            library.save(dict(book, **cover))
+        except Exception:  # noqa: BLE001 - a cover is not worth failing to start over
+            _LOG.warning("Could not look again at the cover of %s", _for_log(book["title"]))
+    await _remake_booklets(app)
     app["inbox"] = asyncio.get_running_loop().create_task(watch_inbox(app))
     _LOG.info("BRUH Books %s: %d book(s) in %s", VERSION, len(library.books), library.root)
+
+
+async def _remake_booklets(app: web.Application) -> None:
+    """Picture books shelved before booklets were understood: a PDF laid out
+    for printing and folding was shelved sheet by sheet, its pages out of
+    order. Each such book is made again from the PDF kept with it, keeps its
+    name and shelf, and the old one goes to the trash. Looked at once: every
+    book says afterwards whether it is a booklet."""
+    library: Library = app["library"]
+    for book in list(library.books.values()):
+        if book["kind"] != "pages" or "booklet" in book:
+            continue
+        original = library.file_in(book["id"], "original.pdf")
+        pages = book.get("pages") or []
+        wide = bool(pages) and pages[0].get("w", 0) > pages[0].get("h", 1) * 1.15
+        try:
+            booklet = bool(original) and await ingest_mod.is_booklet(original, len(pages), "", wide)
+        except Exception:  # noqa: BLE001 - leave the book as it is
+            booklet = False
+        if not booklet:
+            library.save(dict(book, booklet=False))
+            continue
+        copy = os.path.join(library.root, ".incoming", f"up-{secrets.token_hex(8)}.pdf")
+        try:
+            shutil.copyfile(original, copy)
+        except OSError:
+            continue
+
+        def keep_details(new: dict, old: dict = book) -> None:
+            library.edit(new["id"], {key: old.get(key) for key in
+                                     ("title", "author", "series", "number", "shelf")})
+            library.remove(old["id"])
+
+        _LOG.info("%s is a booklet: putting its pages in reading order", _for_log(book["title"]))
+        app["jobs"].start(copy, f"{book['title']}.pdf", on_done=keep_details)
 
 
 async def _cleanup(app: web.Application) -> None:

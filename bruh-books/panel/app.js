@@ -249,7 +249,7 @@ BB.cover = function (book, size) {
   ratio = Math.min(1.5, Math.max(0.62, ratio));
   const face = BB.el('div', { class: 'cover', style: { height: height + 'px', width: Math.round(height * ratio) + 'px' } });
   if (book.cover) {
-    face.append(BB.el('img', { src: BB.fileUrl(book, book.cover) + `?a=${book.added}`, alt: '', loading: 'lazy', draggable: 'false' }));
+    face.append(BB.el('img', { src: BB.fileUrl(book, book.cover) + `?a=${book.added}-${book.cover_w}x${book.cover_h}`, alt: '', decoding: 'async', draggable: 'false' }));
   } else {
     // No picture: a cloth-bound cover with the title pressed in gold.
     face.classList.add('cloth');
@@ -477,7 +477,6 @@ async function route() {
   const hash = location.hash || '#/';
   const reader = document.getElementById('reader');
   const read = hash.match(/^#\/read\/([a-z0-9-]+)$/);
-  if (!read && BB.closeReader) BB.closeReader();
   if (read) {
     const book = BB.bookById(read[1]);
     if (!book) { location.hash = '#/'; return; }
@@ -486,10 +485,25 @@ async function route() {
     BB.openReader(book);
     return;
   }
-  reader.hidden = true;
-  document.body.classList.remove('reading');
-  if (hash === '#/manage' && BB.state.canManage) { BB.renderManage(); return; }
-  BB.renderShelf();
+  // Back from a book: its sound stops at once, but its last picture stays up
+  // until the shelf behind it is drawn and its covers are painted. Emptying
+  // the reader first showed a black screen, then a shelf with no covers.
+  if (BB.stopReader) BB.stopReader();
+  if (hash === '#/manage' && BB.state.canManage) BB.renderManage();
+  else {
+    BB.renderShelf();
+    if (!reader.hidden) {
+      const covers = [...document.querySelectorAll('#app img')].slice(0, 12);
+      await Promise.race([
+        Promise.all(covers.map((cover) => (cover.decode ? cover.decode().catch(() => {}) : null))),
+        new Promise((resolve) => setTimeout(resolve, 600))]);
+    }
+  }
+  if (!/^#\/read\//.test(location.hash)) {
+    reader.hidden = true;
+    document.body.classList.remove('reading');
+    if (BB.closeReader) BB.closeReader();
+  }
 }
 
 async function start() {
@@ -512,6 +526,11 @@ async function start() {
       if (await BB.refresh() && (location.hash || '#/') === '#/') BB.renderShelf();
     } catch (_) { /* the next look will do */ }
   }, 15000);
+}
+
+/* Opened from the Home Screen icon: the app has the whole screen. */
+if (window.navigator.standalone || window.matchMedia('(display-mode: standalone)').matches) {
+  document.documentElement.classList.add('standalone');
 }
 
 document.addEventListener('DOMContentLoaded', start);
