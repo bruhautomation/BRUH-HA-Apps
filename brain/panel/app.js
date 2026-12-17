@@ -14773,9 +14773,12 @@ function setThemeMode(mode) {
     shellPost({ theme: mode });
     // A Morph theme saved before the switch held every device whatever
     // this said; the switch is the one control now, so it lets go.
+    // A medium pin keeps its Medium as the dark shade (#2121).
     if (themeSw.pin) {
+      const patch = { theme: "auto" };
+      if (themeSw.pin === "medium") patch.dark_shade = "medium";
       themeSw.pin = "";
-      dashRequest("settings", { patch: { theme: "auto" } });
+      dashRequest("settings", { patch });
     }
   } else {
     const was = document.documentElement.dataset.scheme;
