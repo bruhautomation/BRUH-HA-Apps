@@ -2,6 +2,12 @@
 
 All notable changes to **brAIn**, newest first. This project adheres to [Semantic Versioning](https://semver.org).
 
+## 5.5.145
+
+### Fixed
+
+- Morph says one outside temperature: the clock, the Climate weather tile and a room line named for the outside all take it from the same place (a live outdoor sensor if the house has one, else the weather's current temperature) in whole degrees, instead of three different figures on one page (#2182).
+
 ## 5.5.144
 
 ### Fixed
