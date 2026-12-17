@@ -118,7 +118,9 @@ function staticPanel(dir, api, extra) {
       if (path.startsWith('novnc/')) return route.fulfill({ body: NOVNC, contentType: 'text/html' });
       if (path.startsWith('api/')) return api(route, path, url);
       const file = path || 'index.html';
-      try { return await route.fulfill({ body: readFileSync(join(dir, file)), contentType: MIME[file.split('.').pop()] || 'application/octet-stream' }); } catch (_) { return route.fulfill({ status: 404, body: '' }); }
+      // index.html carries __VERSION__ for run.sh to fill in; the demo has no run.sh.
+      const read = (f) => (f.endsWith('.html') ? readFileSync(join(dir, f), 'utf8').replaceAll('__VERSION__', 'demo') : readFileSync(join(dir, f)));
+      try { return await route.fulfill({ body: read(file), contentType: MIME[file.split('.').pop()] || 'application/octet-stream' }); } catch (_) { return route.fulfill({ status: 404, body: '' }); }
     });
   };
 }

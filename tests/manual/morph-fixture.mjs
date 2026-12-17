@@ -432,7 +432,7 @@ const hass = {
         tells[id] = { id, mode: 'versions', how: (p.base && p.base.how) || 'new', base, from: key, mark: p.mark || null, card: p.target.id, phase: 'waiting', steps: [{ t: 'Reading the card', tone: '' }, { t: 'Asked brAIn for versions — nothing changes until you pick one', tone: '' }], text: p.text, at: Date.now(), started: Date.now() / 1000, payload: 'MORPH · versions of one card…\\nAsked: “' + p.text + '”' + (p.mark ? '\\nTHE MARKED PART: ' + p.mark.role + ' ' + (p.mark.entity || '') : '') };
         return { ok: true, ...tells[id] };
       }
-      if (msg.kind === 'versions_history') return keptOut(p.card);
+      if (msg.kind === 'versions_history' || msg.kind === 'versions_bench') return keptOut(p.card);
       if (msg.kind === 'versions_remove') {
         const k = keptRow(p.card);
         if (p.back) { const i = k.row.removed.findIndex((v) => v.key === p.key); if (i < 0) return { ok: false, error: 'That version is not there to put back any more.' }; k.row.versions.push(k.row.removed.splice(i, 1)[0]); k.row.versions.sort((x, y) => Number(x.key.slice(1)) - Number(y.key.slice(1))); trim(k.row, [k.cur, p.key]); return keptOut(p.card); }
