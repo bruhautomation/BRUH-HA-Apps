@@ -103,8 +103,8 @@ FAILURES = {
     "setup": "BRUH Browser's setup needs attention (step {step}).",
     "no_start": "Claude Code could not be started.",
     "no_answer": "Claude Code ended without an answer.",
-    "usage_limit": "brAIn's Claude usage ran out, so it stopped partway. It can be "
-                   "continued once the usage resets.",
+    "usage_limit": "The Claude plan was at its usage limit when it ran, so it stopped "
+                   "partway. It can be run again once the limit resets.",
     "run_error": "Claude Code reported an error and stopped.",
     "reported": "It reported that the errand could not be done; its report says why.",
     "crash": "BRUH Browser's runner failed.",
@@ -156,6 +156,36 @@ def tidy(text, limit: int) -> str:
         cut = text.rfind(" ", 0, limit - 1)
         text = text[:cut if cut > limit // 2 else limit - 1].rstrip(" ,;.-") + "…"
     return text
+
+
+# A request copied from a chat reply often opens with the chat's own courtesy:
+# "Great, can you find the cheapest roll of PLA? About 1 kg is fine." As a
+# name for the errand that reads like a copied message. This one shape, and
+# no other, is trimmed for the title (`task_line`): an optional acknowledgement
+# from this short list, then "can/could/would/will you (please)" or "please",
+# at the very start; the title is then the first sentence of what follows.
+# Every other request keeps its words as written. The prompt itself is never
+# changed: the errand runs on, and the page shows, the original words.
+_COURTESY = re.compile(
+    r"^(?:(?:great|ok|okay|sure|thanks|thank you|perfect|cool|alright|all right|"
+    r"awesome|yes|yeah|hi|hey)\s*[,.!]+\s*)?"
+    r"(?:(?:can|could|would|will) you\s+(?:please\s+)?|please\s+)(?=\w)",
+    re.IGNORECASE)
+_SENTENCE_END = re.compile(r"[?!.](?=\s+[A-Z]|\s*$)")
+
+
+def task_line(words: str) -> str:
+    """What was asked, as a task line: `words` unchanged unless it opens with
+    the chat courtesy `_COURTESY` describes, in which case that opening is
+    dropped and the first sentence kept, capitalised, without its "?"."""
+    text = " ".join(str(words or "").split())
+    m = _COURTESY.match(text)
+    if not m:
+        return text
+    rest = text[m.end():]
+    end = _SENTENCE_END.search(rest)
+    rest = (rest[:end.start()] if end else rest).strip(" ,;:")
+    return rest[:1].upper() + rest[1:] if rest else text
 
 
 def not_buyable(task: dict, cart: dict | None) -> str:
@@ -392,7 +422,29 @@ class Errands:
                 self._ended(row, "restarted")
                 log.error("Errand %s failed: %s", row["id"], row["ended_reason"])
             row["human_check"] = False
+            self._tidy_old(row)
             self.tasks[str(row["id"])] = row
+
+    def _tidy_old(self, row: dict) -> None:
+        """Bring an errand stored by an older add-on up to what this one
+        records: a title still made from the raw words becomes a task line,
+        and a failure the usage limit caused (before 0.4.6 it was a raw
+        `run_error`, `no_answer` or `setup` line) becomes the typed
+        `usage_limit` failure, decided by the runner's own rule on the CLI's
+        text, with its reset read as of when the errand ended. A `reported`
+        failure is the model's prose and is left alone."""
+        words = str(row.get("prompt") or "")
+        if row.get("kind") == "errand" and not row.get("purchase") \
+                and row.get("title") == tidy(words, TITLE_CHARS):
+            row["title"] = tidy(task_line(words), TITLE_CHARS) or row["title"]
+        error = str(row.get("error") or "")
+        if row.get("state") == "failed" \
+                and row.get("failure") in ("run_error", "no_answer", "setup") \
+                and runner.LIMIT_RE.search(error):
+            ended = float(row.get("finished_at") or row.get("created_at") or 0) or None
+            row.update(error=runner.LIMIT_SENTENCE, failure="usage_limit", setup_step=None,
+                       limit_resets_at=runner.limit_resets_at(error, ended) or None)
+            self._ended(row, "usage_limit")
 
     def _save(self) -> None:
         rows = sorted(self.tasks.values(), key=self._recent)[-KEEP:]
@@ -579,7 +631,7 @@ class Errands:
                approval=None, kind: str = "errand",
                browser: str | None = None, history: bool = False,
                profile: str = "", replace: bool = False,
-               control: str = "") -> tuple[dict | None, str]:
+               control: str = "", title: str = "") -> tuple[dict | None, str]:
         """(the new errand, "") or (None, the sentence that refuses it).
 
         `history` marks an errand created to read the household's order
@@ -591,7 +643,8 @@ class Errands:
         first, so this one is next. `control` is how the errand drives the
         browser: "extension" (Claude in Chrome) or "direct" (the screen,
         mouse and keyboard, `hands_mcp.py`); unsaid, the add-on's default. A
-        purchase runs the way its cart was built."""
+        purchase runs the way its cart was built. `title` is the caller's
+        short name for the errand; without one it is `task_line` of the words."""
         words = str(prompt or "").strip()
         control = str(control or "").strip().lower()
         if control and control not in runner.CONTROLS:
@@ -643,7 +696,8 @@ class Errands:
                     "browser": browser or None, "browser_own": None,
                     "history": bool(history) and kind == "errand" and not purchase,
                     "browser_label": "", "activity": [], "follow_ups": [],
-                    "title": tidy(words, TITLE_CHARS), "summary": ""}
+                    "title": tidy(title, TITLE_CHARS)
+                    or tidy(task_line(words), TITLE_CHARS), "summary": ""}
             task["queued_at"] = task["created_at"]
             if kind == "test":
                 task["prompt"] = ("Setup test: open example.com and read its heading"

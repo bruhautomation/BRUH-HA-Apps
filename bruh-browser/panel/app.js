@@ -6,7 +6,7 @@
 
 const $ = (sel) => document.querySelector(sel);
 const state = { data: null, setupOpen: null, busy: false, drafts: {}, confirmBuy: null, sending: false,
-  logOpen: {}, logFree: {}, openHistory: null, openTask: null };
+  logOpen: {}, logFree: {}, openHistory: null, openTask: null, oldOpen: null };
 const ACTIVE = ["queued", "running", "needs_you"];
 
 const STATE_WORDS = {
@@ -66,7 +66,9 @@ function ago(ts) {
   if (s < 60) return "just now";
   if (s < 3600) return `${Math.round(s / 60)} min ago`;
   if (s < 86400) return `${Math.round(s / 3600)} h ago`;
-  return new Date(ts * 1000).toLocaleString();
+  const days = Math.floor(s / 86400);
+  if (days < 14) return `${days} day${days === 1 ? "" : "s"} ago`;
+  return new Date(ts * 1000).toLocaleDateString();
 }
 
 function clock(ts) {
@@ -109,8 +111,9 @@ async function stepAction(kind, page) {
     if (kind === "terminal") { await api("api/setup/terminal", {}); toast("The sign-in window is open on the browser's screen below."); }
     if (kind === "test") { await api("api/setup/test", {}); toast("Testing…"); }
     if (kind === "test-direct") { await api("api/setup/test", { control: "direct" }); toast("Testing…"); }
-    if (kind === "test" || kind === "test-direct") $("#errand").scrollIntoView({ behavior: "smooth", block: "start" });
-    else showScreen();
+    // With setup open the errand cards are put away; the Test's row says how it went.
+    if ((kind === "test" || kind === "test-direct") && !state.setupOpen) $("#errand").scrollIntoView({ behavior: "smooth", block: "start" });
+    else if (kind !== "test" && kind !== "test-direct") showScreen();
   } catch (err) {
     toast(err.message);
   } finally {
@@ -136,6 +139,8 @@ function renderSetup(data) {
       `${direct.test.detail}${direct.test.at ? ` Last proved ${ago(direct.test.at)}.` : ""}`,
       [el("button", { type: "button", class: direct.test.status === "not_yet" ? "" : "ghost", onclick: () => stepAction("test-direct") }, "Run the Test")]));
   box.hidden = !state.setupOpen;
+  // Setup open is a mode of its own: the steps at the top, the errand cards put away.
+  document.querySelector("main").classList.toggle("setting-up", state.setupOpen);
   $("#setupToggle").setAttribute("aria-expanded", String(state.setupOpen));
   $("#setupToggle").textContent = state.setupOpen ? "Hide setup" : "Setup";
   const list = $("#steps");
@@ -370,7 +375,10 @@ function afterBox(task) {
   }
   kids.push(el("div", { class: "actions" },
     el("button", { type: "button", class: "ghost", onclick: () => startErrand(false, task.prompt, task.history === true) }, "Run it again"),
-    el("button", { type: "button", class: "ghost", onclick: () => { $("#composeText").focus(); $("#compose").scrollIntoView({ behavior: "smooth", block: "start" }); } }, "New errand")));
+    el("button", { type: "button", class: "ghost", onclick: () => {
+      if (state.setupOpen) { state.setupOpen = false; renderSetup(state.data); }
+      $("#composeText").focus(); $("#compose").scrollIntoView({ behavior: "smooth", block: "start" });
+    } }, "New errand")));
   return el("div", { class: "after" }, kids);
 }
 
@@ -380,16 +388,17 @@ function limitBox(task, now) {
   const at = Number(task.limit_resets_at) || 0;
   const reset = at && now >= at;
   const when = at ? new Date(at * 1000).toLocaleTimeString([], { hour: "numeric", minute: "2-digit" }) : "";
-  const text = reset ? "brAIn's Claude usage ran out, so this errand stopped partway. The usage has reset: it can be continued now."
-    : at ? `brAIn's Claude usage ran out, so this errand stopped partway. It can be continued after ${when}, when the usage resets.`
-      : "brAIn's Claude usage ran out, so this errand stopped partway. It can be continued once the usage resets.";
+  const head = "The Claude plan was at its usage limit when this errand ran, so it stopped partway.";
+  const text = reset ? `${head} The limit has reset since: it can be run again now.`
+    : at ? `${head} It can be run again after ${when}, when the limit resets.`
+      : `${head} It can be run again once the limit resets.`;
   const go = reset && task.can_follow_up && !boughtFrom(task.id) ? el("div", { class: "actions" },
     el("button", { type: "button", onclick: () => errandAction("follow_up", task.id,
       { words: "Carry on where you stopped." }, "Carrying on in the same tab.") }, "Carry on now")) : null;
   return el("div", { class: reset ? "callout" : "callout warn" }, el("p", { text }), go);
 }
 
-function errandNodes(task) {
+function errandNodes(task, named) {
   const live = task.state === "running" || task.state === "queued";
   const now = state.data?.now || Date.now() / 1000;
   const facts = [
@@ -401,8 +410,12 @@ function errandNodes(task) {
     task.state === "queued" && task.queue_position ? `${task.queue_position} ahead of it` : null,
     task.steps ? `${task.steps} steps` : null,
   ];
+  const name = task.title || task.prompt;
   const kids = [
-    el("p", { class: "errand-prompt", text: task.prompt }),
+    named ? null : el("p", { class: "errand-prompt", text: name }),
+    // The words as asked, when the name above is shorter than them.
+    task.prompt && task.prompt !== name ? el("details", { class: "asked-as" },
+      el("summary", { text: "As it was asked" }), el("p", { text: task.prompt })) : null,
     (task.follow_ups || []).length ? el("ul", { class: "followups" }, task.follow_ups.map((f) =>
       el("li", { text: `Then: ${f.words}` }))) : null,
     el("div", { class: "meta" }, facts.filter(Boolean).map((text) => el("span", { text }))),
@@ -451,6 +464,9 @@ function fill(body, kids, ids) {
 }
 
 const ERRAND_TITLES = { running: "Working on it now", queued: "Waiting to start", needs_you: "Waiting for you" };
+// A finished errand older than this is not the page's main card: it is one
+// line with its ending and age, and opens on a tap.
+const STALE_S = 12 * 3600;
 
 function renderErrand(task) {
   const body = $("#errandBody");
@@ -460,6 +476,21 @@ function renderErrand(task) {
     badge.hidden = true;
     body.replaceChildren(el("p", { class: "muted",
       text: "No errands yet. Type one above or ask brAIn, for example: “add my usual Walmart order plus oat milk to the cart”." }));
+    return;
+  }
+  const now = state.data?.now || Date.now() / 1000;
+  const ended = task.finished_at || task.created_at || 0;
+  const stale = !ACTIVE.includes(task.state) && ended && now - ended > STALE_S;
+  $("#errand").classList.toggle("is-stale", Boolean(stale));
+  if (stale) {
+    const open = state.oldOpen === task.id;
+    const row = el("button", { type: "button", class: "rowbtn", "aria-expanded": String(open),
+      onclick: () => { state.oldOpen = open ? null : task.id; renderErrand(state.data?.current); } },
+    el("span", { class: `badge is-${task.state}`, text: `${STATE_WORDS[task.state] || task.state} ${ago(ended)}` }),
+    el("span", { class: "what" }, el("span", { text: task.title || task.prompt })));
+    badge.hidden = true;
+    if (!open) { body.replaceChildren(row); return; }
+    fill(body, [row, el("div", { class: "detail" }, errandNodes(task, true))], [task.id]);
     return;
   }
   badge.hidden = false;
@@ -553,9 +584,9 @@ function renderWaiting(data) {
   $("#waiting").hidden = !rows.length;
   $("#waitingCount").textContent = `${rows.length} waiting`;
   $("#waitingList").replaceChildren(...rows.map((t, i) => el("li", {},
-    el("div", { class: "what" }, el("span", { text: t.prompt }),
+    el("div", { class: "what" }, el("span", { text: t.title || t.prompt }),
       el("span", { class: "sub", text: `${i === 0 ? "Next" : `Then, number ${i + 1}`} · asked by ${who(t.source)}${t.started_at ? " · carries on" : ""}` })),
-    el("button", { type: "button", class: "ghost danger-ink", "aria-label": `Cancel: ${t.prompt}`,
+    el("button", { type: "button", class: "ghost danger-ink", "aria-label": `Cancel: ${t.title || t.prompt}`,
       onclick: () => errandAction("stop", t.id, {}, "Taken out of the line.") }, "Cancel"))));
 }
 
@@ -708,7 +739,7 @@ function renderHistory(rows) {
     return el("li", { class: open ? "is-open" : "" },
       el("button", { type: "button", class: "rowbtn", "aria-expanded": String(open), onclick: () => openHistory(t.id) },
         el("span", { class: `badge is-${t.state}`, text: STATE_WORDS[t.state] || t.state }),
-        el("span", { class: "what" }, el("span", { text: t.prompt }),
+        el("span", { class: "what" }, el("span", { text: t.title || t.prompt }),
           el("span", { class: "sub", text: [above.has(t.id) ? "shown above" : "", ago(t.created_at), `asked by ${who(t.source)}`,
             t.cart && t.cart.total != null ? money(t.cart.total, t.cart.currency) : "", t.order_placed ? "ordered" : ""].filter(Boolean).join(" · ") }))),
       detail);
@@ -948,7 +979,7 @@ try { if (localStorage.getItem("bruh-browser-screen") === "shut") $("#screenCard
 $("#setupToggle").addEventListener("click", () => {
   state.setupOpen = !state.setupOpen;
   if (state.data) renderSetup(state.data);
-  if (state.setupOpen) $("#setup").scrollIntoView({ behavior: "smooth", block: "start" });
+  window.scrollTo({ top: 0, behavior: "smooth" });
 });
 refresh();
 loadSignIns();
