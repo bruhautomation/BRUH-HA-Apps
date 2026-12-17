@@ -6481,6 +6481,15 @@ p.qplanline { margin: 0; font-size: var(--fs-body); line-height: var(--lh-body);
 .qtidyedit { display: grid; gap: var(--sp-2); padding: var(--sp-2) 0 var(--sp-2) var(--sp-6); }
 .qtidyedit input, .qtidyedit select { width: 100%; max-width: 360px; }
 .qtidyerr { margin: 0; font-size: var(--fs-meta); color: var(--serious-ink); }
+/* The routine updates' rows: each update with its own Update now (#2119). */
+.qupdrows { list-style: none; margin: 0; padding: 0; display: grid; }
+.qupdrow { display: flex; align-items: center; justify-content: space-between;
+  gap: var(--sp-3); padding: var(--sp-2) 0; border-top: 1px solid var(--hairline); min-width: 0; }
+.qupdrow:last-child { border-bottom: 1px solid var(--hairline); }
+.qupdname { display: flex; flex-wrap: wrap; column-gap: var(--sp-2); min-width: 0;
+  font-size: var(--fs-body); line-height: var(--lh-body); color: var(--ink); overflow-wrap: anywhere; }
+.qupdver { color: var(--ink-2); }
+.qupdrow > .btn-secondary { flex: none; white-space: nowrap; }
 .qcard .card-actions .btn.icon { min-width: var(--btn-h); min-height: var(--btn-h); }
 /* The row is the card's one primary first, then the quiet presses
    (Respond, Snooze, Ignore, ⋯) at every width. On a phone the rest fold

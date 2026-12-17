@@ -2808,8 +2808,10 @@ Four jobs keep Home Assistant itself tidy. Two of them end in a card on
 - **Updates**: each pending update brAIn has read the release notes for is a card
   saying *safe tonight*, *wait* (with what to change) or *not sure*, with the line
   from the notes and the line from your configuration it relied on under
-  **Details**. **Add to To Do** puts the update on To Do. brAIn never installs
-  an update, and never reads `secrets.yaml`.
+  **Details**. **Update now** installs that update when you press it (with a
+  backup first where the update offers one); on a *wait* card, read the reason
+  before you press. **Add to To Do** puts the update on To Do instead. brAIn
+  never installs an update by itself, and never reads `secrets.yaml`.
 - **Overnight check**: once a night between 03:00 and 06:00, brAIn reads the
   error log, the Zigbee mesh and Z-Wave statistics, and files up to five root
   causes on Needs you, each citing the records it rests on. Like every

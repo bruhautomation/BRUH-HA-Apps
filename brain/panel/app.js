@@ -8726,24 +8726,59 @@ function makeTidyCard(t) {
 
 const UPDATE_WORDS = { safe_tonight: "Safe tonight", wait: "Wait", unknown: "Can't tell" };
 
+// Update now: install one update on a person's press (#2119). Every update
+// card carries it — the owner wants no update on Needs you without one —
+// and the press is the approval: the server installs only the version the
+// card showed (`latest`), through its typed-op path with the protected
+// list, the tripwire and a ledger row, with a backup where the update
+// offers one (`/api/upgrades/install`). Nothing unattended ever installs.
+function updateNowButton(u, primary, busy) {
+  const name = updateName(u);
+  const b = qButton("Update now", primary);
+  b.setAttribute("aria-label", `Update ${name} to ${u.latest || "the new version"} now`);
+  b.addEventListener("click", async () => {
+    busy(true);
+    try {
+      await api("api/upgrades/install", { method: "POST", body: JSON.stringify({
+        entity_id: u.entity_id, latest: u.latest || "" }) });
+      toast(`Installing ${name} — Home Assistant is updating it`);
+      await refreshToday();
+      renderFindings();
+    } catch (e) {
+      toast(e.message || "that didn't work");
+      busy(false);
+    }
+  });
+  return b;
+}
+
+// What pressing Update now risks, said on the face beside the press, in
+// brAIn's own verdict: a Wait sends the person to the reason first.
+function updateRiskLine(advice) {
+  const after = "Home Assistant backs up first where the update offers it; "
+    + "an update cannot be undone from here.";
+  if (advice.verdict === "safe_tonight" && advice.checked) {
+    return `What could go wrong: a change the notes do not mention. ${after}`;
+  }
+  if (advice.verdict === "wait") {
+    return `brAIn says wait: read why above before you press Update now. ${after}`;
+  }
+  return `brAIn could not check this one against your house. ${after}`;
+}
+
 // An update card. The reason is stored whole (#660) and clamped to three
 // lines on the face like every body; Details opens it in full. A verdict
-// brAIn CHECKED as safe leads with Apply, which installs it on the press
-// (`/api/upgrades/install`, the server's typed-op path with its floors and
-// ledger row) — nothing unattended ever installs one. Anything else leads
-// with Add to To Do, and Check again asks once more on the chat's model.
+// brAIn CHECKED as safe leads with Update now. Anything else leads with Add
+// to To Do and carries Update now beside it, under the verdict's own risk
+// line, and Check again asks once more on the chat's model.
 function makeUpdateCard(u) {
   const advice = u.advice || {};
   const installable = advice.verdict === "safe_tonight" && !!advice.checked;
-  const name = u.title || u.entity_id;
+  const name = updateName(u);
   const card = qCard({ id: u.key, chip: advice.verdict === "wait" ? "problem" : "tidy",
     meta: [UPDATE_WORDS[advice.verdict] || "Assessed", `${u.installed || "?"} → ${u.latest || "?"}`],
     title: `Update ${name}`, body: advice.reason || "", who: u.who });
-  if (installable) {
-    card.appendChild(el("p", "findrisk", "What could go wrong: a change the "
-      + "notes do not mention. Home Assistant backs up first where the update "
-      + "offers it; an update cannot be undone from here."));
-  }
+  card.appendChild(el("p", "findrisk", updateRiskLine(advice)));
   const more = qDetails();
   qDetailLine(more, "From the release notes", advice.note_quote || "");
   qDetailLine(more, advice.quote_from === "device" ? "From the device"
@@ -8752,12 +8787,8 @@ function makeUpdateCard(u) {
     qDetailLine(more, "The change brAIn would make first", " ");
     more.appendChild(el("pre", "qdpre", advice.edit));
   }
-  // True on every card — nothing unattended installs one — and said only
-  // where no Apply sits under it, so the line never reads against a press.
-  if (!installable) {
-    qDetailLine(more, "Note", "brAIn never installs an update itself; Apply "
-      + "is offered only on an update it checked as safe.");
-  }
+  qDetailLine(more, "Note", "brAIn never installs an update by itself; "
+    + "Update now installs it when you press it.");
   card.appendChild(more);
   const actions = el("div", "card-actions");
   const btns = [];
@@ -8780,29 +8811,18 @@ function makeUpdateCard(u) {
   };
   let menu;
   if (installable) {
-    const apply = qButton("Apply", true);
-    apply.addEventListener("click", async () => {
-      busy(true);
-      try {
-        await api("api/upgrades/install", { method: "POST", body: JSON.stringify({
-          entity_id: u.entity_id, latest: u.latest || "" }) });
-        toast(`Installing ${name} — Home Assistant is updating it`);
-        await refreshToday();
-        renderFindings();
-      } catch (e) {
-        toast(e.message || "that didn't work");
-        busy(false);
-      }
-    });
-    btns.push(apply);
-    actions.appendChild(apply);
+    const now = updateNowButton(u, true, busy);
+    btns.push(now);
+    actions.appendChild(now);
     menu = [["", "Add to To Do", "Install it yourself later; it moves to your list.",
       addToList]];
   } else {
     const list = qButton("Add to To Do", true);
     list.addEventListener("click", addToList);
-    btns.push(list);
+    const now = updateNowButton(u, false, busy);
+    btns.push(list, now);
     actions.appendChild(list);
+    actions.appendChild(now);
     menu = [["", "Check again", "brAIn reads the notes and the device once more.",
       async () => {
         try {
@@ -8826,8 +8846,9 @@ function makeUpdateCard(u) {
 // check could not tell), as ONE entry naming them (#2078). Four full cards
 // each saying "This needs you" and that brAIn could not tell were most of
 // the badge and said one thing four times; this is one decision, counted
-// once, with one press for all of them. Each one's own reason is under
-// Details, and a Wait or a checked Safe keeps its own card.
+// once. Each update is a row with its own Update now (#2119) — never one
+// press installing them all — and each one's reason is under Details. A
+// Wait or a checked Safe keeps its own card.
 function updateName(u) {
   return u.title || u.entity_id;
 }
@@ -8835,26 +8856,40 @@ function updateName(u) {
 function makeUpdatesFold(list) {
   const n = list.length;
   const names = list.map((u) => `${updateName(u)} (${u.installed || "?"} → ${u.latest || "?"})`);
-  const said = names.length < 2 ? names[0]
-    : `${names.slice(0, -1).join(", ")} and ${names[names.length - 1]}`;
   const card = qCard({ id: "updates:routine", chip: "tidy",
     meta: [n === 1 ? "1 update" : `${n} updates`],
     title: n === 1 ? `Install the update for ${updateName(list[0])}`
       : `Install ${n} updates when it suits you`,
-    body: `${said}. brAIn could not judge ${n === 1 ? "it" : "them"} for this house; `
+    body: `brAIn could not judge ${n === 1 ? "it" : "them"} for this house; `
       + "the reason for each is under Details." });
+  const btns = [];
+  const busy = (on) => btns.forEach((b) => { b.disabled = on; });
+  const rows = el("ul", "qupdrows");
+  list.forEach((u) => {
+    const row = el("li", "qupdrow");
+    const what = el("span", "qupdname");
+    what.appendChild(el("b", null, updateName(u)));
+    what.appendChild(el("span", "qupdver", `${u.installed || "?"} → ${u.latest || "?"}`));
+    row.appendChild(what);
+    const now = updateNowButton(u, false, busy);
+    btns.push(now);
+    row.appendChild(now);
+    rows.appendChild(row);
+  });
+  card.appendChild(rows);
+  card.appendChild(el("p", "findrisk", "Home Assistant backs up first where an "
+    + "update offers it; an update cannot be undone from here."));
   const more = qDetails();
   list.forEach((u) => qDetailLine(more, updateName(u), (u.advice || {}).reason || ""));
-  qDetailLine(more, "Note", "brAIn never installs an update itself; Apply "
-    + "is offered only on an update it checked as safe.");
+  qDetailLine(more, "Note", "brAIn never installs an update by itself; "
+    + "Update now installs that one when you press it.");
   card.appendChild(more);
   const actions = el("div", "card-actions");
-  const btns = [];
   const keys = list.map((u) => u.key);
   const title = card.querySelector(".card-title").textContent;
   const add = qButton("Add to To Do", true);
   add.addEventListener("click", async () => {
-    btns.forEach((b) => { b.disabled = true; });
+    busy(true);
     try {
       takeTodo(await api("api/todo", { method: "POST", body: JSON.stringify({
         text: n === 1 ? `Install the update for ${updateName(list[0])}`
@@ -8869,7 +8904,7 @@ function makeUpdatesFold(list) {
       toast("Added to To Do");
     } catch (e) {
       toast(e.message || "that didn't work");
-      btns.forEach((b) => { b.disabled = false; });
+      busy(false);
     }
   });
   btns.push(add);
