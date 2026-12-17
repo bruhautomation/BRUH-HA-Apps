@@ -2,6 +2,15 @@
 
 All notable changes to **brAIn**, newest first. This project adheres to [Semantic Versioning](https://semver.org).
 
+## 5.5.143
+
+### Fixed
+
+- Morph's all-media button says what it counts ("2 playing", "Nothing playing") instead of a bare "1 on" that a list of screens switched on contradicted (#2176).
+- A timestamp sensor's tile in Morph says its time in words ("Yesterday 7:15 AM") at a size that fits, never its raw date string cut short (#2177).
+- The restart line and Morph's paused-changes note above the dashboard are one plain sentence each with no file names, Update and Not now are clear buttons, and on a phone the note no longer pushes the greeting off the first screen (#2178).
+- Morph's phone check now sees words drawn over other words, a picture that did not load, and text pushed past a box that hides it, and sends each house card that does this back to brAIn as a fix for that file; the card rules say a summary never sits on its title, a broken picture is not drawn, and a machine's card agrees with Coming up and labels last-run figures (#2179, #2180).
+
 ## 5.5.142
 
 ### Fixed
