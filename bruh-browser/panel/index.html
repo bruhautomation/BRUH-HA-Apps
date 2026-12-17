@@ -10,7 +10,7 @@
 <body>
 <header class="bar">
   <div class="bar-in">
-    <div class="brand"><strong>BRUH</strong> Browser</div>
+    <div class="brand"><strong>BRUH</strong><span class="brand-word"> Browser</span></div>
     <button type="button" id="versionBtn" class="ghost small" aria-haspopup="dialog" title="What's new">What's new</button>
     <span id="pill" class="pill">Loading…</span>
     <span class="bar-gap"></span>
@@ -20,6 +20,19 @@
 </header>
 
 <main>
+  <section id="setup" class="card" hidden aria-labelledby="setupTitle">
+    <h2 id="setupTitle">Set up, once</h2>
+    <h3>Like a person (screen, mouse and keyboard)</h3>
+    <p class="muted">Needs one thing: Claude Code signed in, which is step 3 below and happens by itself when brAIn is signed in with your Claude account. No extension.</p>
+    <ol id="directSteps" class="steps"></ol>
+    <h3>Claude extension</h3>
+    <p class="note"><strong>Both sign-ins must be the same Claude account</strong>: the
+      extension in step 2 and Claude Code in step 3. A paid Claude plan (Pro, Max,
+      Team or Enterprise) is needed; an API key does not work here.</p>
+    <ol id="steps" class="steps"></ol>
+    <p id="sandboxNote" class="muted" hidden></p>
+  </section>
+
   <section id="compose" class="card" aria-labelledby="composeTitle">
     <div class="cardhead">
       <h2 id="composeTitle">New errand</h2>
@@ -71,18 +84,6 @@
     <ul id="waitingList" class="rows"></ul>
   </section>
 
-  <section id="setup" class="card" hidden aria-labelledby="setupTitle">
-    <h2 id="setupTitle">Set up, once</h2>
-    <h3>Like a person (screen, mouse and keyboard)</h3>
-    <p class="muted">Needs one thing: Claude Code signed in, which is step 3 below and happens by itself when brAIn is signed in with your Claude account. No extension.</p>
-    <ol id="directSteps" class="steps"></ol>
-    <h3>Claude extension</h3>
-    <p class="note"><strong>Both sign-ins must be the same Claude account</strong>: the
-      extension in step 2 and Claude Code in step 3. A paid Claude plan (Pro, Max,
-      Team or Enterprise) is needed; an API key does not work here.</p>
-    <ol id="steps" class="steps"></ol>
-    <p id="sandboxNote" class="muted" hidden></p>
-  </section>
 
   <details id="screenCard" class="card fold screen" open aria-labelledby="screenTitle">
     <summary><h2 id="screenTitle">Live browser</h2><span id="screenCount" class="count"></span></summary>

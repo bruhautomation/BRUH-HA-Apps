@@ -302,8 +302,8 @@ FATAL_STEPS = (1, 2, 3)
 LIMIT_RE = re.compile(
     r"\bhit your\b[^.\n|]{0,40}?\blimit\b|usage limit|rate_limit_error|"
     r"credit balance is too low|out of extra usage", re.IGNORECASE)
-LIMIT_SENTENCE = ("brAIn's Claude usage ran out, so the errand stopped partway. "
-                  "It can be continued once the usage resets.")
+LIMIT_SENTENCE = ("The Claude plan was at its usage limit when this errand ran, so it "
+                  "stopped partway. It can be run again once the limit resets.")
 # "resets 12am (America/Chicago)", "resets 11:20pm", "resets Nov 18, 9am".
 RESETS_RE = re.compile(
     r"\bresets\s+(?:at\s+|on\s+)?"
@@ -902,6 +902,10 @@ def _run(task: dict, cfg: RunConfig, on_progress, stop) -> dict:
             out["failure"] = "run_error"
         return out
     data = result.get("structured_output")
+    if limited and not isinstance(data, dict):
+        # The CLI said, in its typed field, that the limit ended the run, and
+        # it never got to the structured answer: its "result" is that line.
+        return limit_outcome(out, f"{limited} {text}")
     if isinstance(data, dict):
         outcome = data.get("outcome") if data.get("outcome") in (
             "done", "needs_you", "failed") else "done"
