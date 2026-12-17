@@ -1953,14 +1953,30 @@ function countBlock(roll, stock) {
     + 'roll — nothing on a LabelWriter reports the real level. Press to '
     + 'correct it.');
   gauge.onclick = ask;
-  if (!stock.per_roll) return [gauge];
+  /* Full roll is on every counted bay, so the two bays carry the same
+   * controls in the same order. A stock that does not say how many a roll
+   * holds asks once, and keeps the answer on the stock for next time. */
   const reset = el('button', 'btn tiny', 'Full roll');
-  reset.setAttribute('data-tip',
-    `Put the count back to a full roll of ${stock.per_roll} — `
-    + 'what you press when you drop a new one in.');
+  reset.setAttribute('data-tip', stock.per_roll
+    ? `Put the count back to a full roll of ${stock.per_roll} — `
+      + 'what you press when you drop a new one in.'
+    : 'Asks how many labels a full roll of this stock holds, remembers it, '
+      + 'and counts the roll as full — what you press when you drop a new one in.');
   reset.onclick = async () => {
-    try { await post(`/api/roll/${roll.side}`, { stock: stock.id, remaining: stock.per_roll }); await loadState(); renderPrinter(); renderBar(); toast('Counted as a full roll.', 'good'); }
-    catch (error) { fail(error); }
+    try {
+      let full = stock.per_roll;
+      if (!full) {
+        const typed = prompt(`How many labels come on a full roll of ${stock.name}?`, '');
+        if (typed === null || typed.trim() === '') return;
+        full = Math.round(Number(typed));
+        if (!Number.isFinite(full) || full < 1)
+          return toast('That is not a number of labels.', 'bad');
+        await post('/api/stock', { id: stock.id, name: stock.name,
+          across_in: stock.across_in, feed_in: stock.feed_in, per_roll: full });
+      }
+      await post(`/api/roll/${roll.side}`, { stock: stock.id, remaining: full });
+      await loadState(); renderPrinter(); renderBar(); toast('Counted as a full roll.', 'good');
+    } catch (error) { fail(error); }
   };
   const foot = el('div', 'foot'); foot.append(reset);
   return [gauge, foot];
@@ -1974,18 +1990,6 @@ const statusAsked = new Map();
  * button just pressed would hide the answer. */
 const openFolds = new Set();
 const foldMemo = (key, open) => { if (open) openFolds.add(key); else openFolds.delete(key); };
-/* A roll's labels in plain words ("0.75\" × 2\" labels"), and, when the
- * roll is set wider than its labels, why: behind Details, because the
- * backing and the print size are for the person checking the figures. */
-function sizeNote(stock) {
-  if (!stock.label_detail) return el('p', 'est sizenote', stock.label);
-  const more = el('details', 'caldetail sizenote');
-  const summary = el('summary', null, stock.label);
-  summary.append(el('span', 'more', 'Details'));
-  more.append(summary, el('p', 'est', stock.label_detail));
-  return more;
-}
-
 function renderPrinter() {
   const cards = $('printerCards');
   cards.innerHTML = '';
@@ -2148,10 +2152,11 @@ function renderPrinter() {
     bay.append(select);
 
     const stock = stockById(roll.stock);
-    /* The size, on the line under the name, the same in both bays; a name
-     * that gives another size than the roll is set to has why behind
-     * Details. */
-    if (stock) bay.append(sizeNote(stock));
+    /* The size, one line under the name, the same in both bays. When the
+     * roll is set wider than its labels, why is said whole in the stock
+     * table below: behind a Details fold here it gave one bay a toggle and
+     * the other none, so two rolls read as two layouts. */
+    if (stock) bay.append(el('p', 'est sizenote', stock.label));
     if (stock) bay.append(...countBlock(roll, stock));
     bay.append(...lineUpBlock(roll, stock));
     bays.append(bay);
@@ -3700,12 +3705,34 @@ function renderHistory() {
 }
 
 /* What tells one label from others with the same words, in the order a
- * person would check: what a code holds, then the roll's stock, then that
- * only the drawing differs (its picture shows how). */
+ * person would check: what a code holds, then the roll's stock, then the
+ * first thing about the drawing that differs, named ("Text 8 mm tall",
+ * "Left-aligned"). A line that only said the layout differed gave every
+ * such row the same subtitle, which told nobody which one to print again;
+ * when nothing below names the difference the line is left out, and the
+ * picture and the date tell the rows apart. */
 const labelCodes = (label) => ((label && label.elements) || [])
   .filter((e) => e.type === 'barcode' || e.type === 'qr')
   .map((e) => `${e.type === 'qr' ? 'QR code' : 'Barcode'}: ${String((e.props || {}).data || '').trim()}`)
   .join(' \u00b7 ');
+const textBoxes = (label) => ((label && label.elements) || []).filter((e) => e.type === 'text');
+/* Each text box's value of one setting, with the defaults the renderer
+ * applies to a document that left it out, joined for a label with more
+ * than one box. */
+const perBox = (label, said) => textBoxes(label).map((e) => said(e.props || {}, e)).join(', ');
+const tenth = (value) => Math.round((Number(value) || 0) * 10) / 10;
+const ALIGNED = { left: 'Left-aligned', center: 'Centred', right: 'Right-aligned' };
+const PLACED = { top: 'at the top', middle: 'in the middle', bottom: 'at the bottom' };
+const LAYOUT_CUES = [
+  (l) => (Number(l.rotate) ? `Turned ${Number(l.rotate)}\u00b0` : 'Not turned'),
+  (l) => (l.invert ? 'White on black' : 'Black on white'),
+  (l) => { const n = textBoxes(l).length; return n === 1 ? 'One text box' : `${n} text boxes`; },
+  (l) => `Text ${perBox(l, (p) => (Number(p.size_mm) ? `${tenth(p.size_mm)} mm tall` : 'sized to fit'))}`,
+  (l) => perBox(l, (p) => fontName(p.font || 'sans-bold')),
+  (l) => perBox(l, (p) => ALIGNED[p.align || 'center'] || p.align),
+  (l) => `Text ${perBox(l, (p) => PLACED[p.valign || 'middle'] || p.valign)}`,
+  (l) => `Text box ${perBox(l, (p, e) => `${tenth(e.w_mm)} \u00d7 ${tenth(e.h_mm)} mm`)}`,
+];
 function historyDifference(entry, alike) {
   const parts = [];
   let left = alike;
@@ -3719,7 +3746,13 @@ function historyDifference(entry, alike) {
     parts.push(stock ? `On ${stock.name}, ${stock.label}` : 'On a stock since removed');
     left = left.filter((e) => e.stock === entry.stock);
   }
-  if (left.length > 1) parts.push(parts.length ? 'a different layout' : 'Same words, a different layout');
+  for (const cue of LAYOUT_CUES) {
+    if (left.length < 2) break;
+    const says = (e) => cue(e.label || {});
+    if (new Set(left.map(says)).size < 2) continue;
+    parts.push(says(entry));
+    left = left.filter((e) => says(e) === says(entry));
+  }
   return parts.join(' \u00b7 ');
 }
 

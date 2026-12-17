@@ -5,6 +5,14 @@ All notable changes to the **BRUH Minecraft Server** add-on are documented here.
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and this
 project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## 1.21.1
+
+### Fixed
+
+- On a phone, the active world's card keeps its name, settings and sizes in one full-width column, shows an Active badge instead of a faded Switch to, and spaces its buttons (#2166).
+- Add-on rows (plugins, mods, data packs and resource packs) are at most two lines on a phone: Turn off or Turn on sits beside the name, and Remove is in the row's "…" menu (#2167).
+- Player rows say Make op or Deop on one line, keep Kick and Ban apart in More with Ban in red, and while the whitelist is off the per-player Whitelist press waits in More (#2168).
+
 ## 1.21.0
 
 ### Added

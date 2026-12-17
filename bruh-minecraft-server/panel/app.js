@@ -838,14 +838,18 @@
   // ------------------------------------------------------------------
   // Players tab
   // ------------------------------------------------------------------
-  // Each row shows its two everyday actions, whitelist and operator, as
-  // buttons; the rest (Kick, Ban or Pardon) are in its More menu (#1814).
-  // Each offers only what makes sense for that person's roles.
-  const PLAYER_MAIN = (p) => [
-    p.whitelisted ? ['whitelist_remove', 'Unwhitelist'] : ['whitelist_add', 'Whitelist'],
-    p.op ? ['deop', 'Remove op'] : ['op', 'Make op'],
+  // Each row shows its everyday actions as buttons: operator, and the
+  // whitelist while it is enforced. The rest (Kick, Ban or Pardon) are in its
+  // More menu at the row's end (#1814), Ban last and set apart; while the
+  // whitelist is off, listing someone changes nothing yet, so it waits
+  // there too. Each offers only what makes sense for that person's roles.
+  const PLAYER_LIST = (p) => (p.whitelisted ? ['whitelist_remove', 'Unwhitelist'] : ['whitelist_add', 'Whitelist']);
+  const PLAYER_MAIN = (p, wl) => [
+    ...(wl ? [PLAYER_LIST(p)] : []),
+    p.op ? ['deop', 'Deop'] : ['op', 'Make op'],
   ];
-  const PLAYER_MORE = (p) => [
+  const PLAYER_MORE = (p, wl) => [
+    ...(wl ? [] : [PLAYER_LIST(p)]),
     ...(p.online ? [['kick', 'Kick']] : []),
     p.banned ? ['pardon', 'Pardon (unban)'] : ['ban', 'Ban…'],
   ];
@@ -904,9 +908,9 @@
       const said = playerSaid.get(p.name);
       const note = said && now - said.at < 20000 ? said : null;
       return `<li class="player-row"><div class="player-who"><span class="pdot${p.online ? ' on' : ''}" role="img" aria-label="${state}" title="${state}"></span><strong>${nm}</strong><span class="pstate${p.online ? ' on' : ''}">${esc(seen)}</span>${tags}</div>
-        <div class="player-actions">${PLAYER_MAIN(p).map((a) => btn(a, 'btn-ghost')).join('')}
+        <div class="player-actions">${PLAYER_MAIN(p, data.whitelist_on).map((a) => btn(a, 'btn-ghost')).join('')}
           <details class="row-menu"><summary class="btn btn-ghost" aria-label="More for ${nm}">More</summary>
-            <div class="row-menu-list" role="menu">${PLAYER_MORE(p).map((a) => btn(a, `btn-ghost${a[0] === 'ban' ? ' row-menu-danger' : ''}`)).join('')}</div></details></div>
+            <div class="row-menu-list" role="menu">${PLAYER_MORE(p, data.whitelist_on).map((a) => btn(a, `btn-ghost${a[0] === 'ban' ? ' row-menu-danger' : ''}`)).join('')}</div></details></div>
         <p class="player-said${note && note.bad ? ' bad' : ''}" aria-live="polite">${note ? esc(note.text) : ''}</p></li>`;
     }).join('');
     list.querySelectorAll('button[data-act]').forEach((b) => {
@@ -1140,7 +1144,7 @@
     (data.worlds || []).forEach((w) => {
       const tr = document.createElement('tr');
       const activeBadge = w.active
-        ? '<span class="world-active">● active</span>'
+        ? '<span class="world-active">Active</span>'
         : '';
       // Surface each world's per-world gameplay settings so the user can see
       // at a glance that switching loads THAT world's mode — not whatever
@@ -1166,13 +1170,13 @@
       const settingsCell = `${meta.length
         ? `<span class="world-settings">${esc(meta.join(' · '))}</span>`
         : '<span class="muted">(no settings yet)</span>'}<span class="muted world-played">${esc(played)}</span>`;
-      // Every card has the same button row (#1815): Switch to (greyed on the
-      // running world), Rename and Download, and Delete only inside "…",
-      // which asks before anything is deleted. The running world cannot be
-      // deleted, and its menu says why.
+      // Every card has the same button row (#1815): Switch to, Rename and
+      // Download, and Delete only inside "…", which asks before anything is
+      // deleted. The running world has its Active badge instead of a Switch
+      // to it cannot use, cannot be deleted, and its menu says why.
       const nm = esc(w.name);
       const switchBtn = w.active
-        ? '<button class="btn btn-primary" type="button" disabled title="This world is running now">Switch to</button>'
+        ? ''
         : `<button class="btn btn-primary" type="button" data-switch="${nm}">Switch to</button>`;
       const exportBtn = `<a class="btn btn-ghost" href="api/worlds/${encodeURIComponent(w.name)}/export" download title="Download this world's save as a .zip for sharing or off-host backup">Download</a>`;
       const renameBtn = `<button class="btn btn-ghost" type="button" data-rename="${nm}" data-active="${w.active ? '1' : ''}" title="Give this world a new name">Rename</button>`;
@@ -1180,7 +1184,7 @@
         <div class="row-menu-list" role="menu">${w.active
           ? '<button class="btn btn-ghost" type="button" disabled>Delete…</button><p class="muted row-menu-why">Switch to another world to delete this one.</p>'
           : `<button class="btn btn-ghost row-menu-danger" type="button" data-delete="${nm}">Delete…</button>`}</div></details>`;
-      const actions = `<div class="world-actions">${switchBtn}${renameBtn}${exportBtn}${menu}</div>`;
+      const actions = `<div class="world-actions${w.active ? ' is-active' : ''}">${switchBtn}${renameBtn}${exportBtn}${menu}</div>`;
       const curatedBadge = w.curated
         ? ` <span class="curated-badge" title="Installed from the Featured Worlds catalog">${esc(w.curated.name || w.curated.id)}${w.curated.version ? ' v' + esc(w.curated.version) : ''}</span>`
         : '';
@@ -2024,18 +2028,23 @@
         updateLine = '<span class="addon-update">Checking for updates…</span>';
       }
     }
-    // Every row's Remove is a plain outlined button of full control height,
-    // at the row's end and apart from the status and Use in this world: a
-    // small text link beside them was a 20px-tall target for deleting the
-    // file (1731). A conflicting pair is said once, at the top of the list
-    // (conflictBanner); each of its rows only names the other.
+    // Remove is the quieter control: it lives under the row's "…", the way a
+    // world's Delete does, so the reversible Turn off is the one button beside
+    // the name and a row stays two lines on a phone. A conflicting pair is
+    // said once, at the top of the list (conflictBanner); each of its rows
+    // only names the other.
     const clash = item.conflict && !keptPairs().has(pairKey(item.conflict))
       ? `<span class="addon-update is-bad">Clashes with ${esc(item.conflict.with)}</span>` : '';
     const remove = item.removable
-      ? `<div class="addon-row-end"><button type="button" class="btn btn-ghost addon-row-remove" data-world-remove="${esc(item.file)}" data-kind="${esc(item.kind)}" data-title="${esc(item.title)}" data-stops="${esc(item.stops || '')}" aria-label="Remove ${esc(item.title)}">Remove</button></div>`
+      ? `<details class="row-menu addon-row-more"><summary class="btn btn-ghost" aria-label="More for ${esc(item.title)}" title="More">…</summary>
+          <div class="row-menu-list" role="menu"><button type="button" class="btn btn-ghost row-menu-danger" data-world-remove="${esc(item.file)}" data-kind="${esc(item.kind)}" data-title="${esc(item.title)}" data-stops="${esc(item.stops || '')}" aria-label="Remove ${esc(item.title)}">Remove…</button></div></details>`
       : '';
     // What the add-on keeps in the world says why it has no Turn off or Remove.
     const kept = item.keep_why ? `<span class="addon-update">${esc(item.keep_why)}</span>` : '';
+    // "Enabled", "Turned off" and "Not in use" are what the row's button
+    // already says (Turn off, Turn on, Use in this world); on a phone they
+    // are left to the button, and only a status no button implies shows.
+    const implied = actions.length && ['active', 'off', 'unused'].includes(item.status) ? ' addon-status-implied' : '';
     row.innerHTML = `
       ${iconHtml(item)}
       <div class="addon-row-main">
@@ -2043,11 +2052,8 @@
         <span class="muted">${meta.filter(Boolean).map(esc).join(' · ')}</span>
         ${updateLine}${clash}${kept}
       </div>
-      <div class="addon-row-line">
-        <span class="addon-status addon-status-${esc(item.status)}">${esc(item.status_text)}</span>
-        <div class="addon-row-actions">${actions.join('')}</div>
-        ${remove}
-      </div>
+      <span class="addon-status addon-status-${esc(item.status)}${implied}">${esc(item.status_text)}</span>
+      <div class="addon-row-actions">${actions.join('')}${remove}</div>
       <div class="addon-note" aria-live="polite"></div>`;
     return row;
   }
@@ -2188,6 +2194,7 @@
     root.querySelectorAll('button[data-world-remove]').forEach((b) => {
       b.addEventListener('click', async () => {
         const title = b.dataset.title;
+        b.closest('details.row-menu')?.removeAttribute('open');
         // What stops working, when its record says (#1979), before the file.
         const ok = await askConfirm({
           title: `Remove ${title}?`,
@@ -2474,11 +2481,14 @@
     $('#addon-reach').textContent = k ? k.reach : '';
   }
 
+  const addonMenuOpen = () => !!document.querySelector('#addon-world details.row-menu[open]') || !!$('#confirm-dialog')?.open;
+
   async function loadAddonsInstalled() {
     const info = await api('api/addons');
     if (info.error) return;
     addonState.info = info;
-    if (info.world) renderWorld(info.world);
+    // Don't rebuild under a finger that has a row's "…" open or a confirm up.
+    if (info.world && !addonMenuOpen()) renderWorld(info.world);
   }
 
   async function searchAddons(append) {
@@ -2511,7 +2521,7 @@
     try { data = await api('api/addons/updates'); } catch { data = { error: 'offline' }; }
     if (data && data.updates) addonState.updates = data.updates;
     else addonState.updatesError = (data && data.error) || 'unknown';
-    if (addonState.world) renderWorld(addonState.world);
+    if (addonState.world && !addonMenuOpen()) renderWorld(addonState.world);
   }
 
   async function loadAddons() {
