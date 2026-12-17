@@ -26,8 +26,8 @@ import re
 import numfmt
 
 from . import chores, devices
-from ._util import (House, domain_of, explained_range, join_names, num,
-                    parse_ts, state_words, when)
+from ._util import (House, domain_of, explained_range, in_unit_of,
+                    join_names, num, parse_ts, state_words, when)
 
 # Six spreads. On ordinary data a MAD is about 0.67 of a standard
 # deviation, so this is roughly four sigma — rare enough that a house
@@ -200,6 +200,134 @@ def outside_cause(house: House, eid: str, st: dict, unit: str) -> str:
     if thermal._area_is_outdoors(house.area_of(eid)):  # noqa: SLF001
         return "in an area called outdoors"
     return ""
+
+
+# --- soil moisture after rain -------------------------------------------
+# An outdoor soil-moisture reading climbs when it rains: that is the soil
+# getting wet, not water where it should not be, and the rule that stands
+# in for a look while looks are paused (`budget_lane`, held to this
+# check's bar) raised soil sensors "higher than their usual range" the
+# morning after every shower. A soil reading is decided from structure: a
+# `sensor` of class `moisture` reading a percentage (a leak detector is a
+# `binary_sensor`), in an area named as outdoors (`thermal.
+# OUTDOOR_AREA_WORDS`) or labelled weather or outdoors. Rain is read off the
+# house's own weather: a weather entity's condition (Home Assistant's fixed
+# vocabulary, never free text) or a precipitation sensor rising. With no
+# weather to read, nothing changes.
+RAIN_CONDITIONS = frozenset({"rainy", "pouring", "lightning-rainy"})
+# How long after rain a wet soil reading is the rain.
+AFTER_RAIN_H = 48.0
+RAIN_CLASSES = frozenset({"precipitation", "precipitation_intensity"})
+
+
+def soil_moisture(house: House, eid: str) -> bool:
+    """Whether ``eid`` is an outdoor soil-moisture level (see above)."""
+    if domain_of(eid) != "sensor":
+        return False
+    attrs = (house.states.get(eid) or {}).get("attributes") or {}
+    reg = house.registry.get(eid) or {}
+    klass = str(attrs.get("device_class") or reg.get("device_class")
+                or reg.get("original_device_class") or "")
+    if klass != "moisture" or str(
+            attrs.get("unit_of_measurement") or "").strip() != "%":
+        return False
+    for label in reg.get("labels") or ():
+        if set(re.split(r"[^a-z0-9]+", str(label).lower())) & OUTSIDE_LABEL_WORDS:
+            return True
+    import thermal  # noqa: PLC0415 — panel-local, like checks/thermal.py
+    return thermal._area_is_outdoors(house.area_of(eid))  # noqa: SLF001
+
+
+def rain_sources(states: dict) -> list[str]:
+    """The entities rain is read from: weather entities and precipitation
+    sensors, sorted."""
+    out = []
+    for eid, st in (states or {}).items():
+        attrs = (st or {}).get("attributes") or {}
+        if eid.startswith("weather.") or (
+                eid.startswith("sensor.")
+                and str(attrs.get("device_class") or "") in RAIN_CLASSES):
+            out.append(eid)
+    return sorted(out)
+
+
+def _row_time(row: dict) -> float | None:
+    return parse_ts(row.get("last_changed") or row.get("last_updated"))
+
+
+def last_rain(history: dict, states: dict, now: float) -> dict | None:
+    """When it last rained here, off the rain sources' history
+    (``{entity_id: rows}``, `/history/period` rows) and their states now:
+    ``{"at", "source"}``, ``{}`` when they were read and say no rain, or
+    None when the house has nothing to read rain from.
+
+    A weather entity is raining while its condition is one of
+    `RAIN_CONDITIONS` (until the next row, or now); a precipitation-rate
+    sensor while it reads above zero; an accumulated precipitation sensor
+    when it rises (a reset to zero is not rain)."""
+    ids = rain_sources(states)
+    if not ids:
+        return None
+    best: dict = {}
+    for eid in ids:
+        attrs = (states.get(eid) or {}).get("attributes") or {}
+        klass = str(attrs.get("device_class") or "")
+        rows = [r for r in (history or {}).get(eid) or ()
+                if isinstance(r, dict) and _row_time(r) is not None]
+        rows.sort(key=_row_time)
+        live = dict(states.get(eid) or {})
+        if live.get("state") is not None:
+            rows.append({**live, "_now": True})
+        prev = None
+        for i, row in enumerate(rows):
+            state = str(row.get("state") or "")
+            when = now if row.get("_now") else _row_time(row)
+            end = now if i == len(rows) - 1 else (
+                now if rows[i + 1].get("_now") else _row_time(rows[i + 1]))
+            rained_at = None
+            if eid.startswith("weather."):
+                if state in RAIN_CONDITIONS:
+                    rained_at = end
+            else:
+                value = num(state)
+                if klass == "precipitation_intensity":
+                    if value is not None and value > 0:
+                        rained_at = end
+                elif value is not None and prev is not None and value > prev:
+                    rained_at = when
+                prev = value if value is not None else prev
+            if rained_at is not None and rained_at > best.get("at", 0.0):
+                best = {"at": float(min(rained_at, now)), "source": eid}
+    return best
+
+
+def after_rain(house: House, eid: str, now: float,
+               rain: dict | None) -> str:
+    """Why a high reading on this soil-moisture sensor is the rain, or "".
+
+    ``rain`` is `last_rain`'s answer; None (no weather to read) or a
+    sensor that is not an outdoor soil reading is "", so the reading is
+    judged as before."""
+    if not soil_moisture(house, eid):
+        return ""
+    return rain_said(rain, now, house.label)
+
+
+def rain_said(rain: dict | None, now: float, name_of=None) -> str:
+    """"it rained 5 hours ago (Home), so wet soil is the rain, …" while
+    `last_rain`'s answer is within `AFTER_RAIN_H` of ``now``, else ""."""
+    if not isinstance(rain, dict) or not rain.get("at"):
+        return ""
+    hours = (now - float(rain["at"])) / 3600.0
+    if hours > AFTER_RAIN_H:
+        return ""
+    said = ("it is raining" if hours < 1
+            else f"it rained {numfmt.count(round(hours), 'hour')} ago")
+    source = str(rain.get("source") or "")
+    name = str(rain.get("name") or (name_of(source) if name_of and source
+                                     else ""))
+    return (f"{said}{f' ({name})' if name else ''}, so wet soil is the "
+            "rain, not water where it should not be")
 
 
 def not_a_house_reading(house: House, eid: str, st: dict) -> str:
@@ -693,8 +821,20 @@ def crosses_safety_limit(st: dict, baseline: dict) -> bool:
     usual = ((baseline or {}).get("overall") or {}).get("median")
     if not isinstance(usual, (int, float)) or isinstance(usual, bool):
         return False
+    # The usual in the unit the sensor reports now (`in_unit_of`).
+    usual = in_unit_of(float(usual), str((baseline or {}).get("unit") or ""),
+                       unit)
     return (value <= FREEZE_AT[unit]
             and float(usual) >= FREEZE_AT[unit] + FREEZE_USUAL_MARGIN[unit])
+
+
+def _read_now(found: dict, unit: str) -> str:
+    """The reading a row names, in the unit the sensor reports it in and,
+    for a temperature, the house's beside it where they differ."""
+    value, own = found.get("read_as") or (found["value"], unit)
+    if numfmt.temperature_unit(own):
+        return numfmt.as_read(value, own)
+    return numfmt.quantity(found["value"], unit)
 
 
 def unusual(snap: dict, now: float) -> list[dict]:
@@ -788,6 +928,11 @@ def unusual(snap: dict, now: float) -> list[dict]:
             value = float(st.get("state"))
         except (TypeError, ValueError):
             continue
+        # Compared in the unit its band was measured in: a probe that
+        # reports °F now against a band learnt in °C is not 17 degrees off.
+        own_unit = str(attrs.get("unit_of_measurement") or "")
+        read_as = (value, own_unit)
+        value = in_unit_of(value, own_unit, str(baseline.get("unit") or ""))
         # A machine's reading is judged against the band of the state the
         # machine is in NOW, where the nightly pass could learn one
         # (`baselines.by_state`): an idle printer's bed against the idle
@@ -855,6 +1000,7 @@ def unusual(snap: dict, now: float) -> list[dict]:
             continue
         if judged_in:
             found = {**found, "phase": judged_in, "status": status}
+        found = {**found, "read_as": read_as}
         hits.append((abs(found["sigmas"]), eid, found, baseline))
 
     # When the seasons change, or the weather dries the house, a lot of
@@ -913,7 +1059,7 @@ def unusual(snap: dict, now: float) -> list[dict]:
         out.append({
             "text": f"{house.name(eid)} is reading far outside its usual range",
             "detail": (
-                f"{numfmt.quantity(found['value'], unit)} now. It usually "
+                f"{_read_now(found, unit)} now. It usually "
                 f"reads {usual_range(found, unit)} {against}."
                 + house.placed(eid)),
             "fix": unusual_fix(house, eid, house.states.get(eid) or {}),
@@ -972,7 +1118,7 @@ def heater_idle(snap: dict, now: float) -> list[dict]:
         word = state_words((house.states.get(status) or {}).get("state") or "")
         out.append({
             "text": f"{house.name(eid)} is hot while the printer is idle",
-            "detail": (f"{numfmt.quantity(value, unit)} now, and "
+            "detail": (f"{numfmt.as_read(value, unit)} now, and "
                        f"{house.name(status)} has said “{word}” since "
                        f"{when(since)}. A heater this hot with nothing "
                        "printing is not cooling down."

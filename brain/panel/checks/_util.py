@@ -136,6 +136,19 @@ def num(value: Any) -> float | None:
     return None if math.isnan(f) else f  # NaN reads as no number
 
 
+def in_unit_of(value: float, own: str, stored: str) -> float:
+    """A live reading in ``own`` units, said in the unit a stored figure it
+    is compared with is in (``stored``: a baseline's, a heat model's, a
+    thermostat's). A temperature is converted between °C and °F; anything
+    else, an unknown unit or the same one comes back as it was. A sensor
+    whose unit changed since it was measured (a probe switched to °F) was
+    compared number to number with a band and a limit in °C, and a cold
+    freezer read as a warm one."""
+    if not numfmt.temperature_unit(own) or not numfmt.temperature_unit(stored):
+        return value
+    return float(numfmt.in_unit(value, own, stored)[0])
+
+
 # How many probed entities have to be cut short before the recorder is
 # called incomplete. One could be a single integration writing late; two
 # is the store itself.
@@ -604,6 +617,63 @@ class House:
     def device_name(self, device: dict) -> str:
         return str(device.get("name_by_user") or device.get("name")
                    or device.get("id") or "a device")
+
+    def device_said(self, device: dict | None) -> str:
+        """What the device registry says a device is: its model and its
+        maker ("GW2000A by Ecowitt"), or "" when it records neither.
+
+        Read off the registry's own fields and nothing else: what a device
+        is called by what it serves is a guess (a gateway for soil sensors
+        was called a weather station), and its model and maker are facts."""
+        if not isinstance(device, dict):
+            return ""
+        model = " ".join(str(device.get("model") or "").split())
+        maker = " ".join(str(device.get("manufacturer") or "").split())
+        if model and maker and maker.casefold() not in model.casefold():
+            return f"{model} by {maker}"
+        if model:
+            return model
+        return f"made by {maker}" if maker else ""
+
+    def served_by(self, device_id: str) -> list[str]:
+        """The entities on the devices that report through this one (their
+        registry `via_device_id`), sorted by name: what stops when it does.
+        Disabled and settings-page entities are not what anybody relies on."""
+        if not device_id:
+            return []
+        children = {d for d, dev in self.devices.items()
+                    if str(dev.get("via_device_id") or "") == device_id
+                    and d != device_id}
+        out = [str(row["entity_id"]) for row in self.entities
+               if row.get("entity_id") and row.get("device_id") in children
+               and not row.get("disabled_by")
+               and not row.get("entity_category")]
+        return sorted(out, key=lambda e: (self.label(e).casefold(), e))
+
+    def dependents_said(self, entity_ids: list[str]) -> str:
+        """``entity_ids`` as a phrase that names the first and counts the
+        rest by what they measure, read off the device class: "Soil 1 and 3
+        other moisture sensors", "Soil 1 and 2 others", "Soil 1"."""
+        ids = list(dict.fromkeys(e for e in entity_ids or () if e))
+        if not ids:
+            return ""
+        first = self.label(ids[0])
+        rest = len(ids) - 1
+        if not rest:
+            return first
+        classes = {str(((self.states.get(e) or {}).get("attributes") or {})
+                       .get("device_class")
+                       or (self.registry.get(e) or {}).get("device_class")
+                       or (self.registry.get(e) or {}).get(
+                           "original_device_class") or "")
+                   for e in ids}
+        domains = {domain_of(e) for e in ids}
+        klass = next(iter(classes)) if len(classes) == 1 else ""
+        if klass and domains <= {"sensor", "binary_sensor"}:
+            noun = klass.replace("_", " ") + (" sensor" if rest == 1
+                                              else " sensors")
+            return f"{first} and {rest} other {noun}"
+        return f"{first} and {rest} other{'' if rest == 1 else 's'}"
 
     def area_of(self, entity_id: str) -> str:
         reg = self.registry.get(entity_id) or {}

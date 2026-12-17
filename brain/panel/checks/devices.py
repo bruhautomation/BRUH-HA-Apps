@@ -762,9 +762,25 @@ def unavailable(snap: dict, now: float) -> list[dict]:
         else:
             loose.append((eid, age))
     out = []
-    for dev_id, rows in by_device.items():
+    # A device that reports through another (its registry `via_device_id`)
+    # is down because that one is when both are: one row, about the one the
+    # rest hang off, naming what stops with it. Hubs are read first, and a
+    # device is folded only into a hub row that was filed.
+    hubs = {str(house.devices[d].get("via_device_id") or "")
+            for d in by_device}
+    filed_hubs: dict[str, str] = {}
+    for dev_id, rows in sorted(by_device.items(),
+                               key=lambda kv: (kv[0] not in hubs, kv[0])):
         dev = house.devices[dev_id]
         answers = _device_answers(house, dev_id)
+        via = str(dev.get("via_device_id") or "")
+        if not answers and via in filed_hubs and via != dev_id:
+            house._note({"kind": "dedupe", "subject": rows[0][0],
+                         "check": "dev.unavailable",
+                         "reason": f"it reports through {filed_hubs[via]}, "
+                                   "which is unavailable too and reported "
+                                   "with it", "text": ""})
+            continue
         if answers:
             # The device is there. What is left is a primary entity that
             # stopped reporting on a device that did not; a settings-page
@@ -796,6 +812,7 @@ def unavailable(snap: dict, now: float) -> list[dict]:
                              if len(rows) > 1 else "")
                           + f". {name} itself is still answering, so this is "
                             "that entity rather than the device."
+                          + _what_it_is(house, dev, [])
                           + house.placed(first, house.name(first), name)
                           + _restart_note(snap, {"last_changed": _since(house, history, first)}),
                 "fix": "The device is reachable, so this is one of its "
@@ -808,21 +825,31 @@ def unavailable(snap: dict, now: float) -> list[dict]:
                 "entity_id": first,
             })
             continue
+        # What it is, from the registry, and what reports through it —
+        # never a kind of thing guessed from what it serves.
+        behind = [e for e in house.served_by(dev_id)
+                  if _down(house.states.get(e))
+                  and _device_says_down(house, e)]
         out.append({
             "text": f"{name} has been unavailable for more than a day",
             "detail": f"Since {when(_since(house, history, first))}"
                       + (f"; {len(rows)} of its entities are affected"
                          if len(rows) > 1 else "")
                       + "."
+                      + _what_it_is(house, dev, behind)
                       + house.placed(first, name)
                       + _restart_note(snap, {"last_changed": _since(house, history, first)}),
             "fix": "Check its power and its connection (batteries, Wi-Fi, "
                    "the hub it pairs through), then reload what it reports "
-                   "through in Settings > Devices & services.",
+                   "through in Settings > Devices & services."
+                   + (" What reports through it comes back with it."
+                      if behind else ""),
             "severity": "serious",
             "fixable": False,
             "entity_id": first,
         })
+        if behind:
+            filed_hubs[dev_id] = name
     for eid, age in loose:
         if not house.should_report(eid, "dev.unavailable"):
             continue
@@ -839,6 +866,37 @@ def unavailable(snap: dict, now: float) -> list[dict]:
             "entity_id": eid,
         })
     out.extend(_derived_rows(snap, house, derived, now))
+    return out
+
+
+def _device_says_down(house: House, eid: str) -> bool:
+    """Whether the device ``eid`` is on is not answering (an entity with no
+    device: its own state says it)."""
+    dev = house.device_of(eid)
+    return not dev or not _device_answers(house, dev["id"])
+
+
+def _what_it_is(house: House, dev: dict, behind: list[str]) -> str:
+    """The sentences an offline row says about the device itself: its model
+    and maker off the device registry, the device it reports through, and
+    the entities that report through it (``behind``) — never a guessed
+    kind of thing (a gateway for soil sensors was called a weather
+    station). "" when the registry says none of it."""
+    said = house.device_said(dev)
+    out = ""
+    if said:
+        out += (f" It is {said}." if said.startswith("made by")
+                else f" It is a {said}.")
+    parent = house.devices.get(str(dev.get("via_device_id") or ""))
+    if parent and parent.get("id") != dev.get("id"):
+        how = house.device_said(parent)
+        out += (f" It reports through {house.device_name(parent)}"
+                + (f" ({how})" if how else "") + ".")
+    if behind:
+        verb = "reports" if len(behind) == 1 else "report"
+        out += (f" {house.dependents_said(behind)} {verb} through it, so "
+                f"{'it is' if len(behind) == 1 else 'they are'} unavailable "
+                "with it.")
     return out
 
 
@@ -1464,7 +1522,7 @@ def implausible(snap: dict, now: float) -> list[dict]:
         shown = value
         anchor = bounds[1] if value > bounds[1] else bounds[0]
         if out_of_range(st, eid, house.world, house):
-            detail = (f"{numfmt.quantity(value, key[1])} as of "
+            detail = (f"{numfmt.as_read(value, key[1])} as of "
                       f"{when(st.get('last_updated'))}; "
                       f"{_range_said(key, bounds)}.")
         else:
@@ -1479,7 +1537,7 @@ def implausible(snap: dict, now: float) -> list[dict]:
             shown, anchor = lowest, value
             detail = (f"It read {numfmt.quantity(lowest, key[1])} as "
                       f"recently as {when(seen.get('last'))} and reads "
-                      f"{numfmt.quantity(value, key[1])} now; "
+                      f"{numfmt.as_read(value, key[1])} now; "
                       f"{_range_said(key, bounds)}.")
         if not house.should_report(eid, "dev.implausible"):
             continue
