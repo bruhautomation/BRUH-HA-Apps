@@ -2,6 +2,12 @@
 
 All notable changes to **brAIn**, newest first. This project adheres to [Semantic Versioning](https://semver.org).
 
+## 5.5.141
+
+### Fixed
+
+- A Morph theme saved as Medium is kept as Medium (whenever it is dark) after the first press of the header's theme switch. That press used to leave it plain Dark (#2121).
+
 ## 5.5.140
 
 ### Added
