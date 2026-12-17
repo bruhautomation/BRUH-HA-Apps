@@ -136,6 +136,23 @@ PANELS: dict[str, dict] = {
             ("lights", "My lights", ("click", '.tab[data-tab="lights"]')),
         ],
     },
+    # The shelf answers any reader, and its `#/look/…` routes open a book of
+    # each kind without knowing which books a house has (bruh-books/panel/
+    # app.js `route`): the first by title, opened to a page inside it, or
+    # its opening screen with `/cover`. A look saves no reading position.
+    "bruh-books": {
+        "min_version": "0.1.7",
+        "refused": "BRUH Books 0.1.7 or later has the pages brAIn photographs",
+        "screens": [
+            ("kids", "The kids' shelf", ("path", "/#/")),
+            ("shelf", "Every shelf", ("path", "/#/look/shelf")),
+            ("add", "Add books", ("path", "/#/look/manage")),
+            ("cover", "A book's opening screen", ("path", "/#/look/pages/cover")),
+            ("pages", "A picture book", ("path", "/#/look/pages")),
+            ("video", "A video book", ("path", "/#/look/video")),
+            ("novel", "A novel", ("path", "/#/look/novel")),
+        ],
+    },
     # One page with no tabs (bruh-browser/panel/index.html): the errands,
     # and what Setup and How this works open. The live screen draws
     # nothing here, because its socket is held back like every other.

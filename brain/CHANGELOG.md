@@ -2,6 +2,12 @@
 
 All notable changes to **brAIn**, newest first. This project adheres to [Semantic Versioning](https://semver.org).
 
+## 5.5.146
+
+### Added
+
+- brAIn looks after BRUH Books like the other BRUH apps: the development loop reads its log for faults, `report_bug` and `bruh_addon_status` know it, and the screenshot tool and the Walkthrough can photograph its shelf, its Add books screen and a book of each kind (BRUH Books 0.1.7 or later). Switch it on under ⚙ › Developer › *Apps brAIn looks at*.
+
 ## 5.5.145
 
 ### Fixed

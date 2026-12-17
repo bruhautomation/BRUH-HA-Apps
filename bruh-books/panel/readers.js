@@ -50,7 +50,8 @@
     root.className = '';
   };
 
-  BB.openReader = async function (summary) {
+  BB.openReader = async function (summary, options) {
+    const look = Boolean(options && options.look);
     BB.closeReader();
     const root = document.getElementById('reader');
     root.className = 'kind-' + summary.kind;
@@ -72,12 +73,19 @@
       root.replaceChildren();
       const context = {
         book, root, startAt,
-        save: (data) => BB.saveProgress(book, data),
+        // A look is not a reading: nobody's place is moved by it.
+        save: look ? () => {} : (data) => BB.saveProgress(book, data),
         finish: () => finish(book, root),
       };
       current = READERS[book.kind](context);
     };
-    showStart(book, root, progress, begin);
+    if (look && options.begin) {
+      // Straight to a page inside the book, which is what there is to see.
+      begin(book.kind === 'novel' ? { chapter: Math.min(1, book.chapters.length - 1), frac: 0 }
+        : { page: Math.min(2, (book.kind === 'video' ? book.video.pages : book.pages).length - 1) });
+      return;
+    }
+    showStart(book, root, look ? null : progress, begin);
   };
 
   function leave() { location.hash = '#/'; }

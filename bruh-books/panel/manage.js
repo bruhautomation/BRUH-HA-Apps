@@ -215,7 +215,7 @@
   }
 
   function paint() {
-    if (location.hash !== '#/manage') return;
+    if (location.hash !== '#/manage' && location.hash !== '#/look/manage') return;
     const app = document.getElementById('app');
     const picker = el('input', { type: 'file', multiple: true, accept: ACCEPT, hidden: true,
       onchange: () => { addFiles([...picker.files]); picker.value = ''; } });
@@ -251,9 +251,11 @@
           books.length ? books.map(bookRow) : el('p', { class: 'dim' }, 'Nothing yet.'))));
   }
 
-  BB.renderManage = function () {
+  BB.renderManage = function (options) {
     document.body.dataset.mode = 'all';
     paint();
-    watch();
+    // A look (#/look/manage) draws the screen from what any reader may
+    // know and asks the server nothing only a manager may ask.
+    if (!(options && options.look)) watch();
   };
 }());

@@ -6,7 +6,13 @@ Part of the project notes (see `CLAUDE.md` › *Where the notes are*). Read this
 
 ## What it is for
 
-A house's own books, made with Claude: read-aloud "living picture book" videos, picture-book PDFs, a novel. The reader is a child on an iPad opening `http://<ha>:8109` from a Home Screen icon. There is no integration and brAIn does not drive it.
+A house's own books, made with Claude: read-aloud "living picture book" videos, picture-book PDFs, a novel. The reader is a child on an iPad opening `http://<ha>:8109` from a Home Screen icon. There is no integration. brAIn does not drive it; brAIn's development loop watches it and photographs it (below).
+
+## brAIn looks at it
+
+- `bruh-books` is in brAIn's `siblings.CATALOG` (no integration, so its faults are its Supervisor state and its log) and in `screen_targets.PANELS`.
+- **The screens brAIn opens are `#/look/…` routes** (`app.js` `route`): `shelf` (every shelf), `manage` (Add books, drawn without the manager-only calls), `video`, `pages`, `novel` (the first book of that kind by title, opened inside the book) and each with `/cover` for the opening screen. A house's books have ids nobody can list in a catalog, and the reader needs a tap to start, so a route that picks and starts is what makes a book photographable. A look saves no reading position.
+- brAIn reaches the panel at the add-on's address on the hassio network, on 8109, as a reader: everything it needs is a GET, and `/api/manage/` stays refused.
 
 ## Two doors, one server
 
