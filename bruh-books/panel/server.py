@@ -365,6 +365,21 @@ async def book_edit(request: web.Request) -> web.Response:
         return _error("Those were not details.")
     library: Library = request.app["library"]
     edited = library.edit(book["id"], changes)
+    video = edited.get("video") if edited["kind"] == "video" else None
+    if video and video.get("music"):
+        # How loud a book's own music track plays: under the reading voice,
+        # and while a page waits. Fractions of the track as it was made.
+        levels = {}
+        for key in ("music_under", "music_waiting"):
+            try:
+                value = float(changes[key])
+            except (KeyError, TypeError, ValueError):
+                continue
+            if 0.0 <= value <= 1.0:
+                levels[key] = round(max(0.02, value), 2)
+        if levels:
+            library.save(dict(edited, video=dict(video, **levels)))
+            edited = library.books[book["id"]]
     wanted = changes.get("cover_from")
     first = (edited.get("pages") or [{}])[0].get("image") if edited["kind"] == "pages" else None
     if wanted in ingest_mod.COVER_FROM and first and wanted != edited.get("cover_from"):

@@ -171,6 +171,9 @@ class Library:
             video = book.get("video") or {}
             out["count"] = len(video.get("pages") or [])
             out["minutes"] = round((video.get("duration") or 0) / 60)
+            if video.get("music"):
+                out["music"] = {"under": video.get("music_under"),
+                                "waiting": video.get("music_waiting")}
         elif book["kind"] == "pages":
             out["count"] = len(book.get("pages") or [])
         else:

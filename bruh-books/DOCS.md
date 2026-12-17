@@ -165,8 +165,10 @@ book made like this keeps the music going and the picture alive:
   or AAC file has a sliver of silence at each end that is heard as a gap).
   The app loops it for as long as the book is
   open, quieter under the voice and fuller while a page waits.
-- `music_under` (0.05 to 1, 0.42 if left out) is how much of the music is
-  left under the reading voice. While a page waits it plays in full.
+- `music_under` (0.05 to 1, 0.5 if left out) is how much of the music is
+  left under the reading voice, and `music_waiting` (0.85 if left out) how
+  much plays while a page waits. Both can be changed afterwards with the
+  sliders in **Add books › Details**.
 - `music_stops_at` is the second the video's own ending takes over (the last
   page can carry its own final chord in `video`); the looping music fades
   out there. Leave it out and the music loops to the end.

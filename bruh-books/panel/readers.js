@@ -313,8 +313,13 @@
      music baked into the video cannot: that stops with the picture. Played
      through Web Audio so it loops without a gap and can be turned down under
      the reading voice, which an iPad will not do for an <audio> element. */
-  function musicBed(url, stopsAt, under) {
-    const UNDER = under || 0.42;                  // while the page is being read
+  function musicBed(url, stopsAt, under, waiting) {
+    // How much of the music plays under the reading voice, and how much
+    // while a page waits. A book may say (Details has a slider for each);
+    // left to itself the music sits at half under the voice and a little
+    // short of full while waiting. Full was too loud beside the voice.
+    const UNDER = under || 0.5;
+    const WAITING = waiting || 0.85;
     let level = UNDER;
     let silenced = false;
     let closed = false;
@@ -358,7 +363,7 @@
     } catch (_) { gain = null; fallBack(); }
     return {
       /* Up when the page waits, down under the voice. */
-      lift(on) { level = on ? 1 : UNDER; if (!silenced) ramp(level, 0.9); },
+      lift(on) { level = on ? WAITING : UNDER; if (!silenced) ramp(level, 0.9); },
       /* The book's own ending is in the video: the bed bows out for it. */
       follow(time) {
         if (stopsAt === null || stopsAt === undefined) return;
@@ -387,7 +392,7 @@
     let frame = 0;
     let auto = BB.store.get('video.auto', false);
     const life = new AbortController();
-    const music = book.video.music ? musicBed(BB.fileUrl(book, book.video.music), book.video.music_stops_at, book.video.music_under) : null;
+    const music = book.video.music ? musicBed(BB.fileUrl(book, book.video.music), book.video.music_stops_at, book.video.music_under, book.video.music_waiting) : null;
 
     const video = el('video', { src: BB.fileUrl(book, book.video.file), playsinline: true, 'webkit-playsinline': true, preload: 'auto' });
     const counter = el('span', { class: 'counter' });

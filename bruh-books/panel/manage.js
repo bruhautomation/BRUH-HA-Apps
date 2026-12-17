@@ -112,6 +112,13 @@
       field('Series', 'series', book.series, { placeholder: 'Books with the same series share a shelf' }),
       field('Number in the series', 'number', book.number, { inputmode: 'decimal' }),
       el('label', { class: 'form-row' }, el('span', {}, 'Shelf'), shelf),
+      book.music ? [['music_under', 'Music while the story is read', book.music.under || 0.5],
+        ['music_waiting', 'Music while the page waits', book.music.waiting || 0.85]].map(([name, label, value]) => {
+        const shown = el('span', { class: 'dim' }, Math.round(value * 100) + '%');
+        return el('label', { class: 'form-row' }, el('span', { class: 'row' }, el('span', { class: 'grow-word' }, label), shown),
+          el('input', { type: 'range', class: 'scrub wide', name, min: 0, max: 1, step: 0.05, value,
+            oninput: (event) => { shown.textContent = Math.round(event.target.value * 100) + '%'; } }));
+      }) : null,
       book.kind === 'pages' ? el('label', { class: 'form-row' }, el('span', {}, 'The cover is'),
         el('select', { class: 'field', name: 'cover_from' },
           el('option', { value: 'whole', selected: (book.cover_from || 'whole') === 'whole' }, 'The whole first page'),
