@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.1.5
+
+### Changed
+
+- A picture book runs to the very top of the screen. An iPhone or iPad does not let a Home Screen app hide the status bar (the clock and battery), so the page now goes under it instead of leaving a dark strip above the book.
+
 ## 0.1.4
 
 ### Changed

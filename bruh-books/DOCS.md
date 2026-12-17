@@ -207,9 +207,12 @@ A novel from chapter files (`.md` or `.html`):
   in `media/bruh-books` named `page-turn.mp3` (or `.wav`, `.m4a`, up to
   5 MB). The speaker button in a picture book turns the sound off.
 - In Safari itself, the browser's own bars lie over the top and bottom of
-  the page. Opened from the Home Screen icon there are none. Opening a book
-  also asks for the whole screen, which hides the status bar on an iPad;
-  swipe down from the top to leave it.
+  the page. Opened from the Home Screen icon there are none.
+- The status bar (the clock and the battery) cannot be hidden by an app on
+  the Home Screen of an iPhone or iPad. A picture book runs underneath it,
+  so it shows only as small white figures over the top edge of the page.
+  In a browser that offers full screen (a computer, Android, Safari on an
+  iPad), opening a book takes the whole screen.
 
 - A tap you can feel works on Android, and on iPhone and iPad from iOS 18.
 - A tablet's volume buttons set the sound. On an iPad the music stops with
