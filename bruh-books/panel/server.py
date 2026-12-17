@@ -151,7 +151,7 @@ class Jobs:
                 self.jobs.pop(old["id"], None)
         return job
 
-    def start(self, source: str, name: str, on_fail=None) -> dict:
+    def start(self, source: str, name: str, on_fail=None, on_done=None) -> dict:
         job = self._new(name)
 
         def say(message: str) -> None:
@@ -176,6 +176,8 @@ class Jobs:
                 else:
                     job.update(state="done", message="On the shelf", book=book["id"])
                     _LOG.info("Added %s (%s)", _for_log(book["title"]), book["kind"])
+                    if on_done:
+                        on_done(book)
                 finally:
                     if os.path.exists(source):
                         try:
@@ -520,8 +522,44 @@ async def _startup(app: web.Application) -> None:
             library.save(dict(book, **cover))
         except Exception:  # noqa: BLE001 - a cover is not worth failing to start over
             _LOG.warning("Could not look again at the cover of %s", _for_log(book["title"]))
+    await _remake_booklets(app)
     app["inbox"] = asyncio.get_running_loop().create_task(watch_inbox(app))
     _LOG.info("BRUH Books %s: %d book(s) in %s", VERSION, len(library.books), library.root)
+
+
+async def _remake_booklets(app: web.Application) -> None:
+    """Picture books shelved before booklets were understood: a PDF laid out
+    for printing and folding was shelved sheet by sheet, its pages out of
+    order. Each such book is made again from the PDF kept with it, keeps its
+    name and shelf, and the old one goes to the trash. Looked at once: every
+    book says afterwards whether it is a booklet."""
+    library: Library = app["library"]
+    for book in list(library.books.values()):
+        if book["kind"] != "pages" or "booklet" in book:
+            continue
+        original = library.file_in(book["id"], "original.pdf")
+        pages = book.get("pages") or []
+        wide = bool(pages) and pages[0].get("w", 0) > pages[0].get("h", 1) * 1.15
+        try:
+            booklet = bool(original) and await ingest_mod.is_booklet(original, len(pages), "", wide)
+        except Exception:  # noqa: BLE001 - leave the book as it is
+            booklet = False
+        if not booklet:
+            library.save(dict(book, booklet=False))
+            continue
+        copy = os.path.join(library.root, ".incoming", f"up-{secrets.token_hex(8)}.pdf")
+        try:
+            shutil.copyfile(original, copy)
+        except OSError:
+            continue
+
+        def keep_details(new: dict, old: dict = book) -> None:
+            library.edit(new["id"], {key: old.get(key) for key in
+                                     ("title", "author", "series", "number", "shelf")})
+            library.remove(old["id"])
+
+        _LOG.info("%s is a booklet: putting its pages in reading order", _for_log(book["title"]))
+        app["jobs"].start(copy, f"{book['title']}.pdf", on_done=keep_details)
 
 
 async def _cleanup(app: web.Application) -> None:

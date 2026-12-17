@@ -66,6 +66,15 @@
 
 * { box-sizing: border-box; }
 html, body { height: 100%; }
+html { background: var(--night-1); }
+/* From the Home Screen icon on an iPhone or iPad the page is laid out one
+   status bar short of the screen, which left a bar of nothing along the
+   bottom. The page is made that much taller, and the layers that cover the
+   screen are measured by the screen and not by the page. */
+html.standalone { min-height: calc(100% + env(safe-area-inset-top, 0px)); }
+html.standalone #sky, html.standalone #reader, html.standalone #layer { bottom: auto; height: 100vh; }
+#reader:fullscreen { width: 100%; height: 100%; }
+#reader:-webkit-full-screen { width: 100%; height: 100%; }
 body {
   margin: 0;
   font-family: var(--round);

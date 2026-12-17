@@ -5,8 +5,13 @@
 ### Changed
 
 - Books on the shelf look like bound books: a spine hinge, rounded fore-edge corners, and the pages showing along the edge.
+- Opening a book takes the whole screen where the browser allows it (an iPad does; an iPhone does not).
 
 ### Fixed
+
+- A PDF laid out for printing as a folded booklet (a "PRINT" copy, with two pages on each sheet in folding order) is put back in reading order: the cover first, then pages 2 and 3 side by side, and so on. Booklets already on the shelf are remade when the app updates and keep their name, series and shelf.
+- Going back to the shelf from a book no longer flashes black.
+- From the Home Screen icon on an iPhone or iPad, the empty bar along the bottom of the screen is gone.
 
 - A picture book whose first page is the back and front covers side by side now shows only the front cover on the shelf. Books already on the shelf are corrected when the app updates, and **Details › The cover is** chooses the whole page or either half by hand.
 
