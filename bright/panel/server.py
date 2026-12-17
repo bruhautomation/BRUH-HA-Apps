@@ -841,9 +841,15 @@ def _area_index(areas: list, devices: list,
         if not area:
             continue
         device_area[device.get("id")] = area
-        for kind, value in (list(device.get("connections") or [])
-                            + list(device.get("identifiers") or [])):
-            serial = re.sub(r"[^0-9a-f]", "", str(value).lower())
+        # A connection is a pair, but an identifier is whatever its
+        # integration registered: some still carry three parts, and
+        # unpacking one into two raised and turned the whole bulb list
+        # into a 500. The last part is the value either way.
+        for entry in (list(device.get("connections") or [])
+                      + list(device.get("identifiers") or [])):
+            if not isinstance(entry, (list, tuple)) or not entry:
+                continue
+            serial = re.sub(r"[^0-9a-f]", "", str(entry[-1]).lower())
             if len(serial) == 12:
                 by_serial[serial] = area
     by_entity = {}
@@ -891,22 +897,31 @@ async def h_map_candidates(request: web.Request) -> web.Response:
     """
     known = {f.get("serial") for f in light_map.load()["fixtures"]
              if f.get("kind") == "lifx"}
-    missing = sorted(s for s in ENGINE.devices if s not in known)
+    # A copy: discovery may replace the registry while the area lookup
+    # below is waiting on Home Assistant.
+    devices = dict(ENGINE.devices)
+    missing = sorted(s for s in devices if s not in known)
     by_serial: dict[str, str] = {}
     if missing:
         registries = await _area_registries(timeout=3.0)
         if registries is not None:
-            by_serial, _ = _area_index(*registries)
+            # The room is best effort: a registry shape this cannot read
+            # costs the rooms, never the list.
+            try:
+                by_serial, _ = _area_index(*registries)
+            except (TypeError, ValueError, AttributeError):
+                log.warning("could not read Home Assistant's rooms for the "
+                            "found bulbs", exc_info=True)
     candidates = [
         {"serial": serial,
-         "label": ENGINE.devices[serial].get("label") or serial,
-         "ip": ENGINE.devices[serial].get("ip"),
-         "rtt": ENGINE.devices[serial].get("rtt"),
+         "label": devices[serial].get("label") or serial,
+         "ip": devices[serial].get("ip"),
+         "rtt": devices[serial].get("rtt"),
          "area": by_serial.get(serial, "")}
         for serial in missing
     ]
     return web.json_response({"candidates": candidates,
-                             "discovered": len(ENGINE.devices),
+                             "discovered": len(devices),
                              "roles": list(light_map.ROLES)})
 
 

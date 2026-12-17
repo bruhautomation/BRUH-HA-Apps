@@ -51,13 +51,42 @@
 
   const $ = (id) => document.getElementById(id);
 
+  // Every request the panel makes goes through here, and what it throws is
+  // shown to a person as written ("failed: …", "Could not …: …"). The
+  // server's own sentence wins; without one (a crash answers a bare 500,
+  // a proxy a bare 502) the status is said in words, never as a code.
   async function api(path, options) {
-    const response = await fetch(path, options);
+    let response;
+    try {
+      response = await fetch(path, options);
+    } catch (error) {
+      throw new Error("BRight's panel could not be reached. Check that the " +
+        "app is running, then try again.");
+    }
     const body = await response.json().catch(() => ({}));
     if (!response.ok && !body.job) {
-      throw new Error(body.error || ("HTTP " + response.status));
+      const error = new Error(body.error || statusWords(response.status));
+      error.status = response.status;
+      throw error;
     }
     return body;
+  }
+
+  function statusWords(status) {
+    if (status === 404) {
+      return "BRight did not find it; reload the page and try again.";
+    }
+    if (status === 401 || status === 403) {
+      return "BRight refused it; reload the page and try again.";
+    }
+    if (status === 408 || status === 502 || status === 503 || status === 504) {
+      return "BRight did not answer in time; try again in a moment.";
+    }
+    if (status >= 500) {
+      return "something went wrong inside BRight (the app's Log tab says " +
+        "what).";
+    }
+    return "BRight could not do that; try again.";
   }
 
   function post(path, payload) {
@@ -198,11 +227,12 @@
   // A calibration outlives the speaker it measured: a profile the server
   // found missing from Home Assistant (`present: false`) is never offered
   // or preselected. Shows and Party then say the best calibrated speaker
-  // is gone. When the server found the speaker that most likely replaced
-  // it (`replacement`: the same registry entry, device or name) the line
-  // names it and the button under the picker moves the calibration onto
-  // it, on that tap only; otherwise the line asks for another speaker
-  // when there is one and for a new calibration when there is not.
+  // is gone, in the banner by their Play buttons. When the server found
+  // the speaker that most likely replaced it (`replacement`: the same
+  // registry entry, device or name) the banner names it and its button
+  // moves the calibration onto it, on that tap only; otherwise it asks
+  // for another speaker when there is one and for a new calibration when
+  // there is not.
   function fillPlayerSelect(select, profiles, previous, withOffset, bestDefault) {
     const all = profiles || [];
     const here = all.filter((p) => p.present !== false);
@@ -242,56 +272,115 @@
         select.addEventListener("change", () => speakerWhy(select));
       }
     }
+    // Shows and Party say why Play is off in a banner beside their Play
+    // buttons, which carries the one action (`playBlocked`); the Lab's
+    // pickers keep a Calibrate button under the select.
+    if (bestDefault) {
+      playBlocked(select, { have, gone, match, calibrated: all.length > 0 });
+      return have;
+    }
     const host = select.closest("label") || select;
     let note = host.parentNode.querySelector(
       ':scope > .player-note[data-for="' + select.id + '"]');
-    const calibrate = !have || gone;
-    if (calibrate && !note) {
+    if (!have && !note) {
       note = document.createElement("button");
       note.type = "button";
       note.className = "btn small player-note";
       note.dataset.for = select.id;
-      note.addEventListener("click", () => {
-        if (note.dataset.to) moveCalibration(select, note);
-        else {
-          const tab = document.querySelector('.tab[data-tab="calibrate"]');
-          if (tab) tab.click();
-        }
-      });
-      // Under the line that says why, where the select's own line is.
-      const why = host === select ? select.parentNode.querySelector(
-        ':scope > .player-why[data-for="' + select.id + '"]') : null;
-      (why || host).after(note);
-    } else if (!calibrate && note) {
+      note.addEventListener("click", openCalibrate);
+      host.after(note);
+    } else if (have && note) {
       note.remove();
     }
-    if (note && calibrate) {
-      note.dataset.from = match ? gone.entity_id : "";
-      note.dataset.to = match ? match.entity_id : "";
-      note.disabled = false;
-      note.textContent = match
-        ? "Use its calibration on " + speakerName(match)
-        : have ? "Calibrate a speaker →" : "Calibrate a speaker first →";
-    }
+    if (note && !have) note.textContent = "Calibrate a speaker first →";
     return have;
   }
 
   // The one tap that gives a gone speaker's calibration to the speaker the
   // server thinks replaced it; then Shows and Party read the speakers again.
-  async function moveCalibration(select, note) {
-    note.disabled = true;
+  async function moveCalibration(banner, button) {
+    button.disabled = true;
     try {
       await post("api/calibrate/move",
-                 { from: note.dataset.from, to: note.dataset.to });
+                 { from: button.dataset.from, to: button.dataset.to });
       await Promise.all([loadShows(), loadPartyPlayers()]);
     } catch (error) {
-      note.disabled = false;
-      const why = select.parentNode.querySelector(
-        ':scope > .player-why[data-for="' + select.id + '"]');
-      if (why) {
-        why.textContent = "Could not move the calibration: " + error.message;
-        why.hidden = false;
-      }
+      button.disabled = false;
+      banner.querySelector(".play-blocked-why").textContent =
+        "Could not move the calibration: " + error.message;
+    }
+  }
+
+  function openCalibrate() {
+    const tab = document.querySelector('.tab[data-tab="calibrate"]');
+    if (tab) tab.click();
+  }
+
+  // Where Shows and Party say why Play is off: beside their Play buttons.
+  const PLAY_BANNER = { showPlayer: "showBlocked", partyPlayer: "partyBlocked" };
+
+  // A banner by the Play buttons while no speaker can be played on: what
+  // is wrong in one line, the reason, and the one thing to press. The
+  // Play buttons are off for exactly as long as it shows, and its first
+  // line says so, so a faded Play never stands there unexplained.
+  function playBlocked(select, why) {
+    const banner = $(PLAY_BANNER[select.id]);
+    if (!banner) return;
+    if (why) banner._why = why;
+    const state = banner._why || {};
+    const blocked = !speakerChosen(select);
+    banner.hidden = !blocked;
+    playGate(select);
+    if (!blocked) return;
+    const gone = select.dataset.gone;
+    const match = select.dataset.match;
+    const title = state.have
+      ? "Play is off until you pick a speaker."
+      : "Play is off: there is no speaker to play on yet.";
+    const reason = gone && match
+      ? gone + ", the speaker calibrated last, is no longer in Home " +
+        "Assistant. " + match + " looks like the same speaker: " +
+        (MATCH_WHY[select.dataset.matchWhy] || "it is the likeliest one") + "."
+      : gone && state.have
+        ? gone + ", the speaker calibrated last, is no longer in Home " +
+          "Assistant. Pick another speaker above, or calibrate one."
+      : gone
+        ? gone + ", the speaker calibrated last, is no longer in Home " +
+          "Assistant, and no speaker there looks like it, so the one that " +
+          "replaced it has to be calibrated."
+      : state.calibrated
+        ? "None of the calibrated speakers is in Home Assistant now."
+        : "BRight plays on a speaker once it has been calibrated, which " +
+          "takes a minute.";
+    banner.innerHTML = '<strong class="play-blocked-title"></strong>' +
+      '<span class="play-blocked-why"></span>';
+    banner.querySelector(".play-blocked-title").textContent = title;
+    banner.querySelector(".play-blocked-why").textContent = reason;
+    // One action: the move when there is a likely replacement, otherwise
+    // calibrating. Picking another speaker is the picker itself.
+    if (gone && state.have && !match) return;
+    const act = document.createElement("button");
+    act.type = "button";
+    act.className = "btn primary";
+    if (match && state.match) {
+      act.textContent = "Use its calibration on " + match;
+      act.dataset.from = state.gone.entity_id;
+      act.dataset.to = state.match.entity_id;
+      act.addEventListener("click", () => moveCalibration(banner, act));
+    } else {
+      act.textContent = "Calibrate a speaker →";
+      act.addEventListener("click", openCalibrate);
+    }
+    banner.appendChild(act);
+  }
+
+  // The Play buttons a speaker picker controls, on while it names a speaker.
+  function playGate(select) {
+    const off = !speakerChosen(select);
+    if (select.id === "partyPlayer") $("btnPartyStart").disabled = off;
+    if (select.id === "showPlayer") {
+      for (const play of $("showList").querySelectorAll(
+        '[data-act="play"], [data-act="sync"]')) play.disabled = off;
     }
   }
 
@@ -337,21 +426,11 @@
       why.dataset.for = select.id;
       select.after(why);
     }
-    const gone = select.dataset.gone
-      ? "The best calibrated speaker, " + select.dataset.gone + ", is no " +
-        "longer in Home Assistant. " : "";
-    why.textContent = select.value ? ""
-      : gone && select.dataset.match
-        ? gone + select.dataset.match + " looks like the same speaker: " +
-          (MATCH_WHY[select.dataset.matchWhy] || "it is the likeliest one") + "."
-        : gone && !select.disabled
-          ? gone + "Choose another speaker, or calibrate one."
-        : gone
-          ? gone + "No speaker there looks like it, so the one that " +
-            "replaced it has to be calibrated."
-        : !select.disabled && select.dataset.best
-          ? "Best calibrated: the speaker measured most recently." : "";
+    // A missing speaker is said once, in the banner by the Play buttons.
+    why.textContent = !select.value && !select.disabled && select.dataset.best
+      ? "Best calibrated: the speaker measured most recently." : "";
     why.hidden = !why.textContent;
+    playBlocked(select);
   }
 
   // The speaker the server falls back to on Shows and Party
@@ -410,8 +489,28 @@
         ? "all " + Object.keys(speeds)[0].toLowerCase()
         : ["Fast", "Fair", "Slow"].filter((k) => speeds[k])
           .map((k) => speeds[k] + " " + k.toLowerCase()).join(", ");
+      // With the line about the map in front, the total is already said.
+      const total = list.dataset.onMap ? "" : " of " + rows.length;
       words = (checked.length === rows.length ? "All " + rows.length
-        : checked.length + " of " + rows.length) + " checked, " + verdict + ".";
+        : checked.length + total) + " checked, " + verdict + ".";
+    }
+    // Every bulb that answered is listed here, not only the ones on the
+    // Light Map, so the line says how the two counts differ: a house with
+    // 14 lights on the map read "2 of 63 checked" and could not tell where
+    // the other 49 came from.
+    const onMap = list.dataset.onMap;
+    if (onMap !== undefined && onMap !== "") {
+      const mapped = Number(onMap);
+      const rest = rows.length - mapped;
+      words = (rest <= 0
+        ? "All " + rows.length + " bulbs found on the network are on the " +
+          "Light Map. "
+        : rows.length + " bulbs answered on the network; " +
+          (mapped ? mapped + " of them " + (mapped === 1 ? "is" : "are") +
+            " on the Light Map, and the other " + rest
+            : "none is on the Light Map yet, so all " + rest) +
+          " play in no show until added there (Light Map › Add lights). ") +
+        words;
     }
     summary.textContent = words;
     const fold = list.querySelector(".lifx-unchecked");
@@ -461,6 +560,13 @@
       list.insertBefore(row, fold);
     }
     tidyDevices();
+    // How many of them are on the Light Map, for the line above the list.
+    api("api/map").then((map) => {
+      const found = new Set(devices.map((d) => d.serial));
+      list.dataset.onMap = String((map.fixtures || []).filter((f) =>
+        f.kind === "lifx" && found.has(f.serial)).length);
+      tidyDevices();
+    }).catch(() => {});
   }
 
   $("btnDiscover").addEventListener("click", async () => {
@@ -686,7 +792,33 @@
   let mapView = WHOLE_VIEW;
   let mapZoomable = false;
   let mapZoomWanted = true;   // false once "Show the whole home" is pressed
+  // On top of that view, + and − under the floor zoom in and out (a 350px
+  // floor cannot hold a room's lights apart however they are fitted), and
+  // a drag on the empty floor moves the zoomed view around. `mapPan` is
+  // the zoomed view's centre in map units, kept across redraws.
+  const MAP_ZOOM_STEPS = 3;   // each step is 1.5×, so up to about 3.4×
+  let mapZoomStep = 0;
+  let mapZoom = 1;
+  let mapPan = null;
   function chooseMapView() {
+    fitMapView();
+    if (mapZoom <= 1) {
+      mapPan = null;
+      return;
+    }
+    const base = mapView;
+    const span = base.span / mapZoom;
+    const centre = mapPan || { x: base.x0 + base.span / 2, y: base.y0 + base.span / 2 };
+    const fit = (c) => Math.min(1 - span, Math.max(0, c - span / 2));
+    mapView = { x0: fit(centre.x), y0: fit(centre.y), span };
+    mapPan = { x: mapView.x0 + span / 2, y: mapView.y0 + span / 2 };
+  }
+  // Whether a light is inside the floor as the view shows it.
+  function inMapView(fixture) {
+    const at = toView(fixture.x, fixture.y);
+    return at.x >= -0.01 && at.x <= 1.01 && at.y >= -0.01 && at.y <= 1.01;
+  }
+  function fitMapView() {
     const fixtures = mapData.fixtures;
     mapZoomable = false;
     mapView = WHOLE_VIEW;
@@ -713,11 +845,28 @@
   function renderMapZoom() {
     const button = $("btnMapZoom");
     button.hidden = !mapZoomable;
-    button.textContent = mapView === WHOLE_VIEW ? "Zoom to the lights"
-      : "Show the whole home";
+    button.textContent = mapZoomWanted ? "Show the whole home"
+      : "Zoom to the lights";
+    $("mapZoomRow").hidden = !mapData.fixtures.length;
+    $("mapFloor").classList.toggle("zoomed", mapZoom > 1);
+    $("btnMapZoomIn").disabled = mapZoomStep >= MAP_ZOOM_STEPS;
+    $("btnMapZoomOut").disabled = mapZoomStep <= 0;
   }
   $("btnMapZoom").addEventListener("click", () => {
-    mapZoomWanted = mapView === WHOLE_VIEW;
+    mapZoomWanted = !mapZoomWanted;
+    mapZoomStep = 0;
+    mapZoom = 1;
+    mapPan = null;
+    renderMap();
+  });
+  $("btnMapZoomIn").addEventListener("click", () => {
+    mapZoomStep = Math.min(MAP_ZOOM_STEPS, mapZoomStep + 1);
+    mapZoom = 1.5 ** mapZoomStep;
+    renderMap();
+  });
+  $("btnMapZoomOut").addEventListener("click", () => {
+    mapZoomStep = Math.max(0, mapZoomStep - 1);
+    mapZoom = 1.5 ** mapZoomStep;
     renderMap();
   });
 
@@ -781,6 +930,11 @@
           ? " A light with no name beside it is named here when you tap it."
           : "")
         : "No lights yet — add discovered bulbs or a switch light.";
+      if (mapOffView) {
+        hint.textContent += " " + mapOffView + (mapOffView === 1
+          ? " light is" : " lights are") + " outside this view: drag the " +
+          "empty floor to look around, or zoom out.";
+      }
       bar.appendChild(hint);
       return;
     }
@@ -852,6 +1006,7 @@
   const CLUSTER_PX = 44;
   let openCluster = null;   // ids listed in the pick bar, or null
   let mapNamesHidden = 0;   // lights drawn without their name (no room)
+  let mapOffView = 0;       // lights outside the zoomed view
 
   // How far apart two lights are drawn, in pixels on the floor as shown.
   function pxApart(a, b, floor) {
@@ -975,8 +1130,12 @@
     const floor = $("mapFloor");
     floor.innerHTML = "";
     if (selectedFixture && !fixtureById(selectedFixture)) selectedFixture = null;
+    // Zoomed in, a light outside the view is not drawn: drawn, it would be
+    // pinned to the floor's edge, somewhere it is not.
+    const shown = mapData.fixtures.filter(inMapView);
+    mapOffView = mapData.fixtures.length - shown.length;
     // A selected light that shares a spot is lifted out of its pile.
-    const groups = clusterFixtures(mapData.fixtures, radius);
+    const groups = clusterFixtures(shown, radius);
     for (const group of groups) {
       if (group.length > 1) {
         const first = group[0];
@@ -1030,9 +1189,25 @@
       dot.appendChild(name);
       floor.appendChild(dot);
     }
-    mapNamesHidden = placeLabels(floor);
+    // The list first: it is what makes the page long enough to change the
+    // floor's width (a scrollbar), and names placed before that were
+    // measured against dots that then moved, so a name sat on another dot.
     renderMapList();
+    mapNamesHidden = placeLabels(floor);
+    mapDrawnWidth = floor.clientWidth;
     renderSelection();
+  }
+  let mapDrawnWidth = 0;
+  // Anything else that changes the floor's width redraws it, for the
+  // same reason: piles and names are measured in pixels as drawn.
+  if (window.ResizeObserver) {
+    new ResizeObserver(() => {
+      const floor = $("mapFloor");
+      if (floor.clientWidth && mapDrawnWidth &&
+          floor.clientWidth !== mapDrawnWidth && mapData.fixtures.length) {
+        renderMap();
+      }
+    }).observe($("mapFloor"));
   }
 
   window.addEventListener("resize", () => {
@@ -1069,13 +1244,20 @@
     const fixtures = mapData.fixtures;
     const unplaced = fixtures.filter((f) => !isPlaced(f)).length;
     const zoned = fixtures.filter((f) => f.zone).length;
+    // One line, and the only place the map's state is said: how many
+    // lights are on it, how many are in a zone, and what is left to place.
+    // Nothing is said about placing when nothing is left to place ("all
+    // placed" beside "14 with no zone" read as a contradiction).
     const verdict = [];
     if (fixtures.length) {
-      verdict.push(fixtures.length + (fixtures.length === 1 ? " light" : " lights"));
-      verdict.push(unplaced ? unplaced + " not placed yet (in the pile in the " +
-        "middle of the map)" : "all placed");
-      if (zoned < fixtures.length) {
-        verdict.push((fixtures.length - zoned) + " with no zone");
+      const n = fixtures.length;
+      verdict.push(n + (n === 1 ? " light" : " lights") + " on the map");
+      verdict.push(!zoned ? (n === 1 ? "not in a zone yet" : "none in a zone yet")
+        : zoned === n ? (n === 1 ? "in a zone" : "all in zones")
+          : (n - zoned) + " not in a zone");
+      if (unplaced) {
+        verdict.push(unplaced + " still to place (the pile in the middle of " +
+          "the map)");
       }
     }
     $("mapListSummary").textContent = verdict.join(" · ");
@@ -1104,10 +1286,13 @@
     for (const key of order) {
       const members = groups.get(key).slice().sort((x, y) =>
         isPlaced(x) - isPlaced(y) || byNaturalName(x.label, y.label));
-      const head = document.createElement("h4");
-      head.className = "map-zone-head";
-      head.textContent = (key || "No zone") + " · " + members.length;
-      list.appendChild(head);
+      // One group is the whole list, and the line above already counts it.
+      if (order.length > 1) {
+        const head = document.createElement("h4");
+        head.className = "map-zone-head";
+        head.textContent = (key || "No zone") + " · " + members.length;
+        list.appendChild(head);
+      }
       // A row is the light's name, its role (with the mark it has on the
       // map), and its zone as a picker on the row itself, so "these four
       // are the kitchen" is four picks down the list. A tap anywhere else
@@ -1256,27 +1441,23 @@
   function renderZoneSuggestion() {
     const box = $("mapSuggest");
     const offer = suggestZones(mapData.fixtures, mapData.zones, mapAreas);
-    const fixtures = mapData.fixtures;
-    const unzoned = fixtures.filter((f) => !f.zone).length;
-    // Most lights with no zone is a map no effect can pick a room out of:
-    // say so, with the quickest way out of it.
-    const most = fixtures.length > 1 && unzoned * 2 > fixtures.length;
+    // How many lights have a zone is said once, on Every light's line.
+    // This box is only the way out: shown when the rooms or names say
+    // where some lights are, never a second telling of the count.
     box.innerHTML = "";
-    box.hidden = !offer.length && !most;
-    if (!offer.length) zonePreview = false;
-    if (most && !zonePreview) {
+    box.hidden = !offer.length;
+    if (!offer.length) {
+      zonePreview = false;
+      return;
+    }
+    if (!zonePreview) {
       const nudge = document.createElement("p");
       nudge.className = "small";
-      nudge.textContent = (unzoned === fixtures.length ? "No light has a"
-        : "Most lights have no") + " zone yet, so no effect can pick out " +
-        "one room. " + (offer.length
-          ? "Their rooms or names already say where most of them are."
-          : "Neither Home Assistant nor their names say which room they " +
-            "are in: tap a light on the map to give it one.");
+      nudge.textContent = "A zone lets an effect light one room. " +
+        (offer.some((g) => g.area) ? "Home Assistant's rooms and the " +
+          "lights' names" : "The lights' names") + " say where some of " +
+        "them are.";
       box.appendChild(nudge);
-    }
-    if (!offer.length) return;
-    if (!zonePreview) {
       const ask = document.createElement("button");
       ask.className = "btn";
       ask.type = "button";
@@ -1366,12 +1547,8 @@
 
   async function removeFixture(id) {
     try {
-      const response = await fetch("api/map/fixture/" + encodeURIComponent(id),
-                                   { method: "DELETE" });
-      if (!response.ok) {
-        const body = await response.json().catch(() => ({}));
-        throw new Error(body.error || ("HTTP " + response.status));
-      }
+      await api("api/map/fixture/" + encodeURIComponent(id),
+                { method: "DELETE" });
       if (selectedFixture === id) selectedFixture = null;
       loadMap();
     } catch (error) {
@@ -1437,8 +1614,17 @@
       renderMap();
       $("mapSelection").scrollIntoView({ block: "nearest" });
     });
+    // Zoomed in, a drag on the empty floor moves the view, redrawn at most
+    // once a frame.
+    let panning = null;
+    let panFrame = 0;
     floor.addEventListener("pointerdown", (event) => {
       const dot = event.target.closest(".map-dot");
+      if (!dot && mapZoom > 1 && mapPan) {
+        panning = { x: event.clientX, y: event.clientY, from: { ...mapPan } };
+        floor.setPointerCapture(event.pointerId);
+        return;
+      }
       if (!dot || dot.dataset.cluster) return;
       openCluster = null;
       dragging = dot;
@@ -1448,6 +1634,17 @@
       dot.setPointerCapture(event.pointerId);
     });
     floor.addEventListener("pointermove", (event) => {
+      if (panning) {
+        const rect = floor.getBoundingClientRect();
+        mapPan = {
+          x: panning.from.x - (event.clientX - panning.x) / rect.width * mapView.span,
+          y: panning.from.y - (event.clientY - panning.y) / rect.height * mapView.span,
+        };
+        if (!panFrame) {
+          panFrame = requestAnimationFrame(() => { panFrame = 0; renderMap(); });
+        }
+        return;
+      }
       if (!dragging) return;
       if (Math.abs(event.clientX - startedAt.x) > MOVED_PX ||
           Math.abs(event.clientY - startedAt.y) > MOVED_PX) {
@@ -1458,7 +1655,10 @@
       dragging.style.transform = "";
       placeMapDot(dragging, at.x, at.y);
     });
+    const endPan = () => { panning = null; };
+    floor.addEventListener("pointercancel", endPan);
     floor.addEventListener("pointerup", (event) => {
+      if (panning) { endPan(); return; }
       if (!dragging) return;
       const fixture = fixtureById(dragging.dataset.id);
       const moved = travelled;
@@ -1483,6 +1683,8 @@
       // one that was in a pile, and it has to come out of it.
       openCluster = null;
       selectedFixture = row.dataset.id;
+      const picked = fixtureById(selectedFixture);
+      if (picked && mapZoom > 1) mapPan = { x: picked.x, y: picked.y };
       renderMap();
       // The light's controls (zone, Remove) are on the bar above the map,
       // which on a long list is far off screen from the row just tapped.
@@ -1544,7 +1746,7 @@
       // the server picks when none is named), or the speaker this browser
       // last played a show on.
       const playerSelect = $("showPlayer");
-      const haveSpeaker = fillPlayerSelect(
+      fillPlayerSelect(
         playerSelect, profiles.profiles,
         playerSelect.value || showPlayerLastUsed(), false, true);
       const tracks = (lib.tracks || []).filter((t) => t.analyzed);
@@ -1598,11 +1800,11 @@
           facts.textContent = describeBuild(show);
           row.querySelector(".more-menu").prepend(facts);
         }
-        // Nothing to play on until a speaker is calibrated: the button
-        // says so by being off, and the note beside the picker says why.
+        // Nothing to play on until a speaker is picked: the button is
+        // off, and the banner above the list says why (`playBlocked`).
         for (const play of row.querySelectorAll(
           '[data-act="play"], [data-act="sync"]')) {
-          play.disabled = !haveSpeaker;
+          play.disabled = !speakerChosen(playerSelect);
         }
         list.appendChild(row);
       }
@@ -1862,9 +2064,7 @@
       // Keep the chosen speaker across a reload — this runs on every
       // visit to the tab, and losing the pick meant the party quietly
       // fell back to whichever player calibrated best, in another room.
-      const have = fillPlayerSelect(select, profiles.profiles,
-                                    select.value, false, true);
-      $("btnPartyStart").disabled = !have;
+      fillPlayerSelect(select, profiles.profiles, select.value, false, true);
     } catch (error) {
       $("partyStatus").textContent = "failed: " + error.message;
     }
@@ -3263,10 +3463,8 @@
         // One press, no confirm dialog: a calibration is a measurement,
         // and re-taking it is a minute in the wizard — cheaper than the
         // dialog everyone clicks through would ever be worth.
-        const response = await fetch("api/calibrate/profile/" +
+        await api("api/calibrate/profile/" +
           encodeURIComponent(row.dataset.entity), { method: "DELETE" });
-        const body = await response.json().catch(() => ({}));
-        if (!response.ok) throw new Error(body.error || response.status);
       }
       loadProfiles();
     } catch (error) {
@@ -3718,11 +3916,27 @@
     const rooms = $("bulbRooms");
     const roles = $("bulbRole");
     let body;
+    const lead = $("bulbAddLead");
     try {
       body = await api("api/map/candidates");
     } catch (error) {
-      $("bulbAddLead").textContent = "Could not list the found bulbs: " +
-        error.message;
+      // Said in words, with the way out: nothing can be ticked or added
+      // until the list loads, and the next try is one tap away.
+      rooms.innerHTML = "";
+      $("bulbAddRow").hidden = true;
+      lead.textContent = "The found bulbs could not be loaded, so none can " +
+        "be added right now. " + error.message.charAt(0).toUpperCase() +
+        error.message.slice(1);
+      const again = document.createElement("button");
+      again.type = "button";
+      again.className = "btn small bulb-retry";
+      again.textContent = "Try again";
+      again.addEventListener("click", () => {
+        again.disabled = true;
+        again.textContent = "Trying…";
+        loadBulbCandidates();
+      });
+      lead.append(" ", again);
       return;
     }
     const was = new Set(Array.from(
@@ -4495,10 +4709,8 @@
     const name = button.closest(".row").dataset.name;
     if (button.dataset.act === "drop") {
       try {
-        const response = await fetch("api/effects/presets/" +
+        const body = await api("api/effects/presets/" +
           encodeURIComponent(name), { method: "DELETE" });
-        const body = await response.json().catch(() => ({}));
-        if (!response.ok) throw new Error(body.error || response.status);
         fxState.presets = body.presets || [];
         renderPresets();
       } catch (error) {
@@ -6544,12 +6756,8 @@
       }
     } else if (button.dataset.act === "drop") {
       try {
-        const response = await fetch("api/parties/" + encodeURIComponent(name),
-                                     { method: "DELETE" });
-        if (!response.ok) {
-          const body = await response.json().catch(() => ({}));
-          throw new Error(body.error || response.status);
-        }
+        await api("api/parties/" + encodeURIComponent(name),
+                  { method: "DELETE" });
         loadParties();
       } catch (error) {
         status.textContent = error.message;
