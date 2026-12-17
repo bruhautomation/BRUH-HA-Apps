@@ -181,6 +181,20 @@ def reading(value, unit, *, house: bool = True) -> str:
     return out
 
 
+def as_read(value, unit) -> str:
+    """A reading as a person reads it on a card: in the unit the sensor
+    reports it in, and — for a temperature in a unit other than the
+    house's — the house's figure beside it in brackets ("−4 °F (−20 °C)").
+    Anything else is `quantity`."""
+    if not temperature_unit(unit):
+        return quantity(value, unit)
+    there, said = in_house_unit(value, unit)
+    own = number(value) + unit_text(unit)
+    if said == unit:
+        return own
+    return f"{own} ({number(there) + unit_text(said)})"
+
+
 def temperature(value, unit, *, delta: bool = False, whole: bool = False,
                 signed: bool = False) -> str:
     """A temperature in the house's unit: '41 °F', '5 °C', '−3 °C'.

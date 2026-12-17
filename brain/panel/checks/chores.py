@@ -41,8 +41,8 @@ import re
 import numfmt
 
 from . import _util
-from ._util import (CHORE_CHECKS, CouldNotLook, House, clock, domain_of, parse_ts,
-                    state_words)
+from ._util import (CHORE_CHECKS, CouldNotLook, House, clock, domain_of, num,
+                    parse_ts, state_words)
 
 # The three machines that finish and then wait for somebody. Matched
 # against the entity's own name, lower-cased; see the module docstring
@@ -895,6 +895,42 @@ def _rule_waits(house: House, snap: dict, eid: str, check_id: str) -> bool:
     return True
 
 
+def rule_humidity(house: House, snap: dict, eid: str) -> tuple[str, float | None]:
+    """The humidity sensor the automations that start this machine (or a
+    plug on its device) read, and the level they start it above:
+    ``(sensor, level)``, the level None when it is not a plain number, or
+    ``("", None)`` when no automation reads one, or they read more than
+    one. Read off the automations' own triggers and conditions
+    (`shadow.bounds_of`), a numeric trigger counted beside a time or a
+    state one: what the household wrote decides which air the machine
+    serves, where the room's sensor is only a guess at it."""
+    import shadow  # noqa: PLC0415 — panel-local, a leaf
+
+    found: dict[str, float | None] = {}
+    for cfg in snap.get("automations") or ():
+        if not isinstance(cfg, dict) or not any(
+                shadow.starts(cfg, a) for a in [eid] + house.siblings(eid)):
+            continue
+        bounds = []
+        for block in shadow.triggers_of(cfg):
+            if shadow.kind_of(block) == "numeric_state":
+                bounds += shadow._bounds(block) or []  # noqa: SLF001
+        bounds += shadow.bounds_of(cfg)[1]
+        for bound in bounds:
+            sensor = str(bound.get("entity") or "")
+            attrs = (house.states.get(sensor) or {}).get("attributes") or {}
+            if str(attrs.get("device_class") or "") != "humidity":
+                continue
+            above = num(bound.get("above")) if not isinstance(
+                bound.get("above"), bool) else None
+            if sensor in found and found[sensor] != above:
+                above = None
+            found[sensor] = above
+    if len(found) != 1:
+        return "", None
+    return next(iter(found.items()))
+
+
 # --- the week, and a plug left off while the room stays damp --------------
 #
 # The nightly store keeps each dehumidifier's last week hour by hour (how
@@ -951,6 +987,12 @@ def humidity_week(house: House, eid: str, shape: dict) -> dict | None:
     if not sensor:
         sensor = str(shape.get("humidity_entity") or "")
         level = shape.get("runs_from_rh")
+        # The sensor its own automation reads, where the week holds it
+        # (`rule_humidity`), at the level the automation starts it above.
+        ruled, above = rule_humidity(house, house.snap, eid)
+        if ruled and ruled in ((week.get("humidity") or {})):
+            sensor = ruled
+            level = above if above is not None else level
         target = float(level) if isinstance(level, (int, float)) else None
     if not sensor or target is None:
         return None
@@ -1085,6 +1127,14 @@ def dehumidifier(snap: dict, now: float) -> list[dict]:
             continue
         level = shape.get("runs_from_rh")
         rh_eid = str(shape.get("humidity_entity") or "")
+        # The sensor its own automation reads, at the level it starts the
+        # machine above, before the room's sensor at the measured level:
+        # the air the household runs it on is the air it is judged on.
+        ruled, above = rule_humidity(house, snap, eid)
+        rule_level = bool(ruled) and above is not None
+        if ruled:
+            rh_eid = ruled
+            level = above if above is not None else level
         if not isinstance(level, (int, float)) or not rh_eid:
             continue
         if not house.enabled(eid) or not house.should_report(
@@ -1124,14 +1174,14 @@ def dehumidifier(snap: dict, now: float) -> list[dict]:
         if not since or now - since < DRY_STOPPED_H * 3600:
             continue
         hits.append((since, eid, humidity, float(level), rh_eid, plug,
-                     float(watts)))
+                     float(watts), rule_level))
     if len(hits) > MAX_ROWS:
         house.gave_up("chore.dehumidifier", [{"entity_id": h[1]} for h in hits],
                       f"{len(hits)} dehumidifiers stopped at once — past "
                       f"{MAX_ROWS} that is a measurement gone wrong")
         hits = []
     out = []
-    for since, eid, humidity, level, rh_eid, plug, watts in sorted(hits):
+    for since, eid, humidity, level, rh_eid, plug, watts, ruled in sorted(hits):
         hours = int((now - since) // 3600)
         device = house.device_of(eid)
         name = house.device_name(device) if device else house.name(eid)
@@ -1139,8 +1189,10 @@ def dehumidifier(snap: dict, now: float) -> list[dict]:
             "text": f"{name} has stopped while the air is still damp",
             "detail": (f"It has drawn only standby power for {hours} hours, "
                        f"while {house.name(rh_eid)} reads {humidity:.0f}% — "
-                       f"it usually starts running at about {level:.0f}%. "
-                       "A full tank stops it like this."
+                       + (f"its automation starts it above {level:.0f}%. "
+                          if ruled else
+                          f"it usually starts running at about {level:.0f}%. ")
+                       + "A full tank stops it like this."
                        + house.placed(eid, name)),
             # What brAIn read, never "check it is switched on": the plug's
             # state and its draw say the power reaches it.
@@ -1263,7 +1315,7 @@ def print_stopped(snap: dict, now: float) -> list[dict]:
             warm = BED_WARM.get(unit)
             hot = warm is not None and bed_value >= warm
             bits.append(f"The bed is {'still hot at' if hot else 'at'} "
-                        f"{numfmt.quantity(bed_value, unit)}"
+                        f"{numfmt.as_read(bed_value, unit)}"
                         + ("." if hot else ", cooled down."))
         out.append({
             # Stable while the print stays stopped; how long lives in detail.

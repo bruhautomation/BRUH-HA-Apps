@@ -15898,6 +15898,24 @@ def _note_registry(snapshot: dict) -> None:
     except Exception as exc:  # noqa: BLE001
         log.debug("used-by note failed: %s", exc)
     try:
+        # The outdoor soil-moisture sensors and when it last rained
+        # (`checks.baseline.soil_moisture` / `last_rain`), for the rule that
+        # stands in for a look while looks are paused (`_budget_lane_file`).
+        house_now = House(snapshot)
+        _SOIL_SENSORS.clear()
+        _SOIL_SENSORS.update(
+            e for e in house_now.states
+            if checks.baseline.soil_moisture(house_now, e))
+        rain = snapshot.get("rain")
+        _RAIN.clear()
+        if isinstance(rain, dict):
+            _RAIN.update(rain)
+            if rain.get("source"):
+                _RAIN["name"] = house_now.label(str(rain["source"]))
+            _RAIN["read"] = True
+    except Exception as exc:  # noqa: BLE001 — unread rain explains nothing
+        log.debug("rain note failed: %s", exc)
+    try:
         device_of, devices = _device_map(snapshot)
         _DEVICE_OF.clear()
         _DEVICE_OF.update(device_of)
@@ -16048,8 +16066,20 @@ def _device_map(snapshot: dict) -> tuple[dict[str, str], dict[str, dict]]:
             continue
         device_of[eid] = device
         dev = house.devices.get(device) or {"id": device}
-        entry = devices.setdefault(device, {"name": house.device_name(dev),
-                                            "members": []})
+        entry = devices.get(device)
+        if entry is None:
+            # What the registry says the device is and what reports
+            # through it, so a look names it by its model and maker and
+            # never by a kind of thing guessed from what it serves.
+            parent = house.devices.get(str(dev.get("via_device_id") or ""))
+            served = house.served_by(device)
+            entry = devices[device] = {
+                "name": house.device_name(dev), "members": [],
+                "said": house.device_said(dev),
+                "via": (house.device_name(parent) if parent
+                        and parent.get("id") != device else ""),
+                "serves": (house.dependents_said(served)
+                           if served else "")}
         st = house.states.get(eid) or {}
         attrs = st.get("attributes") or {}
         klass = str(attrs.get("device_class") or row.get("device_class")
@@ -16076,7 +16106,12 @@ def _device_rows(entities) -> tuple[list[str], set[str]]:
         if not dev or device in seen:
             continue
         others = [m for m in dev["members"] if m[0] != eid]
-        if not others:
+        about = "".join(
+            f"; {k} {dev[key]}" for k, key in (
+                ("the device registry says it is", "said"),
+                ("it reports through", "via"),
+                ("reporting through it:", "serves")) if dev.get(key))
+        if not others and not about:
             continue
         seen.add(device)
         name = (_NAMES.get(str(eid)) or {}).get("name") or ""
@@ -16087,9 +16122,11 @@ def _device_rows(entities) -> tuple[list[str], set[str]]:
             if state:
                 cited.add(other)
         more = len(others) - DEVICE_MEMBERS_SHOWN
-        rows.append(f"{label} is on the device “{dev['name']}”, which also "
-                    "carries " + ", ".join(bits)
-                    + (f" and {more} more" if more > 0 else ""))
+        rows.append(f"{label} is on the device “{dev['name']}”"
+                    + (", which also carries " + ", ".join(bits)
+                       + (f" and {more} more" if more > 0 else "")
+                       if bits else "")
+                    + about)
     return rows, cited
 
 
@@ -17003,6 +17040,31 @@ def _unusual_held() -> bool:
         return False
 
 
+# The outdoor soil-moisture sensors (`checks.baseline.soil_moisture`) and
+# when it last rained (`checks.baseline.last_rain`, plus ``name``), as the
+# last checks pass read them; empty until one has, which explains nothing.
+_SOIL_SENSORS: set[str] = set()
+_RAIN: dict = {}
+
+
+def _soil_after_rain(now: float) -> dict[str, str]:
+    """``{soil sensor: why}`` while it has rained lately: the last checks
+    pass's reading, or a weather entity reading a rain condition now
+    (`findings_store.LIVE_STATES`, kept current by the bus)."""
+    if not _SOIL_SENSORS:
+        return {}
+    rain = dict(_RAIN)
+    for eid, row in (findings_store.LIVE_STATES or {}).items():
+        if (str(eid).startswith("weather.") and isinstance(row, dict)
+                and str(row.get("state") or "")
+                in checks.baseline.RAIN_CONDITIONS):
+            rain = {"at": now, "source": eid,
+                    "name": (_NAMES.get(eid) or {}).get("name") or ""}
+            break
+    why = checks.baseline.rain_said(rain, now)
+    return {e: why for e in _SOIL_SENSORS} if why else {}
+
+
 def _budget_lane_file(pending: list[dict], why: str, now: float) -> list[dict]:
     """`_budget_lane`'s store half, in a thread."""
     store = baselines.load()
@@ -17010,7 +17072,13 @@ def _budget_lane_file(pending: list[dict], why: str, now: float) -> list[dict]:
     found = budget_lane.check(
         pending, store.get("entities") or {}, _NAMES,
         findings_store.LIVE_STATES, baselines.hour_of_week(now, tz),
-        unusual_held=_unusual_held())
+        unusual_held=_unusual_held(), after_rain=_soil_after_rain(now))
+    if found.get("explained"):
+        decision_trail.note_many([{
+            "kind": "explained", "subject": row["entity"],
+            "check": "budget.tripped", "reason": row["why"],
+            "text": budget_lane.trip_text({**row, "kind": budget_lane.WATER})}
+            for row in found["explained"]], now)
     trips = [budget_lane.trip_row(t, why) for t in found["trips"]]
     rows = list(trips)
     local = _local_now(now)
@@ -21925,10 +21993,13 @@ def _broken_thermometers(rooms: dict) -> set[str]:
     return out
 
 
-def _said_unconditioned_areas(entity_areas: dict) -> set[str]:
+def _said_unconditioned_areas(entity_areas: dict,
+                              part: str = "heating") -> set[str]:
     """The area ids the household said nothing heats, off the facts store
     as the checks pass reads it (`checks.thermal.unconditioned_from`), with
-    a named sensor read as its room. Empty when the store cannot be read."""
+    a named sensor read as its room. Empty when the store cannot be read.
+    ``part`` "placed" is the rooms the correction's second look read as
+    unheated from a Wrong's own words (`UNHEATED_RULE`)."""
     from checks import thermal as thermal_check  # noqa: PLC0415
 
     try:
@@ -21939,7 +22010,7 @@ def _said_unconditioned_areas(entity_areas: dict) -> set[str]:
     except Exception:  # noqa: BLE001 — unread says nothing about a room
         return set()
     # What was said of the heating, never of the insulation alone (#1336).
-    said = said.get("heating") or {}
+    said = said.get(part) or {}
     areas = {str(a) for a in said.get("areas") or () if a}
     areas |= {str(entity_areas.get(e) or "") for e in said.get("entities") or ()}
     # A room with a thermostat of its own is heated whatever was said about
@@ -21976,6 +22047,10 @@ def _thermal_payload(store: dict) -> dict:
     # the outside reaching it, so the row says so, and nothing reading this
     # takes its loss rate as a fault of a heated room.
     unheated = _said_unconditioned_areas(entity_areas)
+    # And what the second look read in a Wrong's own words (#1476), which
+    # the heat-loss check reads as well (`unconditioned_space`).
+    unheated |= _said_unconditioned_areas(entity_areas, "placed")
+    from checks import thermal as thermal_check  # noqa: PLC0415
 
     def _where(eid: str) -> dict:
         area_id = str(entity_areas.get(eid) or "")
@@ -22009,6 +22084,16 @@ def _thermal_payload(store: dict) -> dict:
                 "you said nothing heats this room, so it follows the outside "
                 "temperature: how fast it loses heat is not a fault, and it "
                 "is not compared with the heated rooms")
+        elif thermal_check.unconditioned_area_name(rooms[-1]["area"]):
+            # A garage, a shed, a porch by the area's own name: the
+            # heat-loss check leaves it out on the same words
+            # (`UNCONDITIONED_AREA_WORDS`), so the tool says so too.
+            rooms[-1]["conditioned"] = False
+            rooms[-1]["why_unconditioned"] = (
+                f"the {rooms[-1]['area']} is a space nothing heats or cools, "
+                "so it follows the outside temperature: how fast it loses "
+                "heat is not a fault, and it is not compared with the "
+                "heated rooms")
     # The rooms the nightly pass considered and could not measure, each with
     # its reason, as rows of their own: the `room_physics` tool answers from
     # this list, and "no measured room by that name" about a room with a

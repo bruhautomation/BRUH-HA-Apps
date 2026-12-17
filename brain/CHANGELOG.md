@@ -2,6 +2,15 @@
 
 All notable changes to **brAIn**, newest first. This project adheres to [Semantic Versioning](https://semver.org).
 
+## 5.5.144
+
+### Fixed
+
+- A device that goes offline is named by its model and maker from the device registry, and the finding says which sensors report through it and went down with it, folded into one row instead of one per sensor; the look is told never to guess what kind of thing a device is (#2131).
+- An outdoor soil-moisture sensor reading above its usual range within two days of rain (from the weather entity's history or a rain sensor) is put down to the rain instead of being filed; with no weather data nothing changes (#2132).
+- A garage-like space nothing heats or cools is marked unconditioned in the room physics, and the "stopped while still damp" humidity chore reads the humidity sensor and level the automation that starts the machine actually uses (#2133).
+- A temperature probe that reports in °F is converted before it is compared with a limit, usual range or setpoint kept in °C (and the other way round), and its reading is shown in its own unit with the house's beside it, so a healthy freezer is no longer called warm (#2134).
+
 ## 5.5.143
 
 ### Fixed
