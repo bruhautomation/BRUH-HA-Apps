@@ -11,6 +11,8 @@ BRUH-HA-Apps/
 ├── repository.yaml              # HA add-on repository metadata
 ├── SECURITY.md                  # Disclosure policy + what each add-on can reach
 ├── ruff.toml                    # Python lint rules (E+F; style exceptions explained)
+├── pytest.ini                   # The suite's settings: tests/ only, a 20-second hang is a failure
+├── README.md                    # The repository's front page: the add-ons and the install badge
 ├── brain/                       # Main add-on
 │   ├── config.yaml              # HA add-on configuration manifest
 │   ├── apparmor.txt             # AppArmor profile (profile name must equal the slug)
@@ -22,7 +24,7 @@ BRUH-HA-Apps/
 │   │   ├── service/             # morphd.py (requests, watcher, ticks), store, gitrepo,
 │   │   │                        #   generator, tell, converse, learning, devloop, brain, settings, ha,
 │   │   │                        #   lovelace (HA dashboards kept in git), convert (dashboard.yaml → Lovelace)
-│   │   └── defaults/            # AGENTS.md, CLAUDE.md, cards/README.md, themes/morph.yaml for /config/morph
+│   │   └── defaults/            # AGENTS.md, CLAUDE.md, cards-README.md, themes/ for /config/morph
 │   ├── panel/                   # The ingress panel: aiohttp server + the UI
 │   │   ├── server.py            # Routes, scheduler, the chat terminal's API
 │   │   ├── actions.py           # The action miner: who or what changed something
@@ -51,7 +53,7 @@ BRUH-HA-Apps/
 │   │   ├── learning_report.py   # What each learner wrote in the last 7 days (under the Learning loop switch)
 │   │   ├── context_map.py       # What each kind of run is handed and may look up, measured (Knowledge › What brAIn brings)
 │   │   ├── ideas.py             # Cards brAIn thinks this house is missing, before you agree
-│   ├── episodes.py          # What HAPPENED, rather than every value that changed
+│   │   ├── episodes.py          # What HAPPENED, rather than every value that changed
 │   │   ├── esphome.py           # ESPHome: the device files here, the builds on the dashboard
 │   │   ├── music_assistant.py   # Music Assistant: players, providers, queues, settings, over its API
 │   │   ├── signals.py           # Everything worth a look, as one shape with a salience that orders
@@ -112,16 +114,16 @@ BRUH-HA-Apps/
 │   │   ├── devloop/             # Opt-in: streams of evidence as issues in a private repo (DEVLOOP.md)
 │   │   ├── checks/              # House checks: findings that cost nothing (snapshot → rules)
 │   │   │                        #   automations, devices, registry, system, dashboards,
-│   │                        #   forecasts, baseline, thermal
+│   │   │                        #   forecasts, baseline, thermal
 │   │   ├── journal.py           # One line per Claude run / checks pass, with a fixed outcome vocabulary
-│   │   ├── chat_session.py      # Live `claude` stream-json sessions, as events; the registry
+│   │   ├── chat_session.py      # Live `claude` stream-json sessions, as events; the registry;
+│   │   │                        #   the endings a discussion can offer as buttons
 │   │   ├── engine.py            # How Claude is invoked (argv, env, credential, job → model/effort/schema)
 │   │   ├── model_plan.py        # Which model does which job: Haiku looks, Sonnet thinks, Opus acts, Fable is a press
 │   │   ├── app.js / style.css / index.html / docs.js  # The whole UI
 │   │   ├── house_ui.py / house-layer.js  # The house's own layer over the page (/config/.brain/ui); a version that breaks the page is undone automatically
 │   │   ├── run_sources.py       # Which face started a conversation (session-id ledger)
 │   │   ├── conversation_digest.py # Digests and search of a person's past chat/terminal conversations (code-built)
-│   │   ├── chat_session.py      # …and the endings a discussion can offer as buttons
 │   │   ├── todo_store.py        # Work you accepted — a list that outlives the card
 │   │   ├── undo_store.py        # Short-lived, in-memory: what the toast's Undo reverses
 │   │   ├── notes_store.py       # brAIn's notes (the weekly report and others), read in Insights › Notes
@@ -155,8 +157,8 @@ BRUH-HA-Apps/
 │   │   ├── brain-report.sh      # `brain report`: redacted diagnostics bundle for a bug report
 │   │   ├── usage-limits-tracker.py   # Background Anthropic usage-limits daemon
 │   │   ├── build-mobile-index.py     # Splices mobile UI into ttyd's HTML at startup
-│   │   ├── claude-session-picker.sh  # Enhanced session picker
-│   │   ├── claude-auth-helper.sh     # Auth workaround helper
+│   │   ├── brain-menu.sh        # Enhanced session picker (background tasks, tmux windows)
+│   │   ├── brain-auth-helper.sh # Auth workaround helper
 │   │   ├── health-check.sh      # Startup diagnostics
 │   │   ├── persist-install.sh   # Persistent package manager
 │   │   ├── ha-api-examples.sh   # API usage examples
@@ -168,14 +170,14 @@ BRUH-HA-Apps/
 │   │   ├── assist-listener.sh   # Classic conversation listener (assist_fast_mode: false)
 │   │   └── automation-listener.sh # Task request file watcher; liveness mark in /config/.brain/cache/automation_listener.json
 │   └── custom_components/       # HA custom integration (deployed at runtime)
-│       └── brain/morph/         # Morph's panel half: the shell panel (frontend/shell.js), the
-│                                #   websocket API (morph/*, brain/shell), static views, frontend/;
-│                                #   lovelace.py (HA dashboards: mirror, apply, Morph this dashboard),
-│                                #   cardtypes.py (types/ for the browser), themes.py (themes/ into HA),
-│                                #   eyes.py (morph/eyes: brAIn's screenshots sign in to HA's frontend),
-│                                #   frontend/morph-ha.js (on every HA page: morph-cards, morph-types,
-│                                #   brain-layer, morph-features, morph-view-layer)
 │       └── brain/
+│           ├── morph/           # Morph's panel half: the shell panel (frontend/shell.js), the
+│           │                    #   websocket API (morph/*, brain/shell), static views, frontend/;
+│           │                    #   lovelace.py (HA dashboards: mirror, apply, Morph this dashboard),
+│           │                    #   cardtypes.py (types/ for the browser), themes.py (themes/ into HA),
+│           │                    #   eyes.py (morph/eyes: brAIn's screenshots sign in to HA's frontend),
+│           │                    #   frontend/morph-ha.js (on every HA page: morph-cards, morph-types,
+│           │                    #   brain-layer, morph-features, morph-view-layer)
 │           ├── __init__.py      # Integration setup + service registration
 │           ├── manifest.json    # HA integration metadata
 │           ├── config_flow.py   # UI config flow
@@ -196,6 +198,14 @@ BRUH-HA-Apps/
 │           ├── strings.json     # UI strings
 │           ├── icons.json       # Entity/service icons
 │           └── translations/en.json
+├── bruh-minecraft-server/       # Minecraft Java server: panel (addons, companion, maps, snapshots,
+│                                #   sight), sight/ (the BRUH Sight plugin), custom_components/bruh_minecraft/
+├── bright/                      # Music-driven light shows: panel (analyzer, director, lifx,
+│                                #   playback, stores), custom_components/bright/
+├── bruh-bambu-studio/           # Bambu Studio over noVNC + LAN printers: panel (bambu/, design,
+│                                #   slicer, vnc_bridge), cad/, custom_components/bruh_bambu/, lovelace/
+├── gardenrx/                    # Spray decisions: app/ (the Next.js app on SQLite), gateway/
+│                                #   (prepare-base, the ingress proxy), custom_components/gardenrx/
 ├── bruh-print/                  # DYMO LabelWriter add-on
 │   ├── config.yaml              # `usb: true` is the permission this add-on exists for
 │   ├── apparmor.txt             # Names /dev/bus/usb explicitly, not just via `file,`
@@ -245,18 +255,26 @@ BRUH-HA-Apps/
 │   │                            #   memory, live preview), discovery (gestalt sweep), store, server
 │   └── custom_components/bruh_twinkly/  # a light + a look select per set of lights; services
 ├── tests/
+│   ├── test_*.py                # Only what must never break: the action gate, protected entities,
+│   │                            #   tripwire, house rules, camera policy, service gates, voice,
+│   │                            #   redaction, Minecraft download hashes, the devloop's gates
+│   ├── conftest.py / *_case.py / brain_ha_env.py / task_manager_fake.py  # the suite's fixtures
 │   ├── corpus/                  # Houses and what was true of them — the frozen entries,
 │   │                            #   the schema, the one scorer's corpus shape, and replay.py
-│   ├── evals/                   # Eval harness for the house's LLM jobs: cases, deterministic
-│   │                            #   graders, run.py (pinned models, pass^3); the Evals workflow
-│   ├── devloop_guard_cases/     # Frozen known-bad diffs a new devloop-guard must still flag
+│   ├── manual/                  # Hand tools: demo panels, measure-*.mjs, screenshot scripts
 │   └── realha/                  # Morph in a REAL Home Assistant: ha_rig.py (start, onboard),
-│                                #   check-morph.mjs (Playwright checks); CI's morph-real-ha
+│                                #   check-morph.mjs (Playwright checks); a hand tool, not a gate
+├── .github/scripts/check.py     # Everything CI's Checks job runs, in one command
+├── .github/scripts/ui_ratchet.py / ui_tokens.py  # The UI standard's ratchet and token-block sync
 ├── .github/scripts/devloop_guard.py  # What a devloop PR may not do; always run from base
+├── .github/workflows/           # ci, build, codeql, devloop-guard, label-by-addon, replay
 ├── .claude/skills/fix-from-house/    # The cloud half of the devloop: SKILL.md, lessons.json,
 │                                #   scripts/ (verdicts computed in code), evals/
 ├── docs/design/                 # The roadmap pages the checks and capabilities are built against
+├── docs/notes/                  # The project notes, one per area; history/ holds what each cost to learn
+├── branding/                    # The brand sources per add-on and render.mjs (see branding.md)
+├── brands/                      # Integration brand images for custom_integrations
 ├── .gitignore
 ├── LICENSE
-└── CLAUDE.md                    # This file
+└── CLAUDE.md                    # Project overview, the rules every change needs, the notes map
 ```
