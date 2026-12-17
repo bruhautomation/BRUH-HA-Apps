@@ -2,6 +2,18 @@
 
 All notable changes to **brAIn**, newest first. This project adheres to [Semantic Versioning](https://semver.org).
 
+## 5.5.142
+
+### Fixed
+
+- Knowledge shows a fact made from a Wrong answer as one plain statement, with the household's own words in small type under it, instead of one log-like line (#2170).
+- A pending restart to finish brAIn's update is a counted card on Needs you with the steps and a button to Home Assistant's System settings, so the badge and the heading count what is shown (#2171).
+- The notice about Light and Dark that covered the bottom of every phone screen is gone; Settings › Instructions still says it (#2172).
+- A theme switch the house's own changes add to the header is hidden as a whole when it copies brAIn's own, so the header shows one theme switch (#2173).
+- The Insights sections never run past the edge on a phone: they fit, or scroll inside their pill with a fade (#2174).
+- Ask says the earlier chats are safe when their list could not be read, says why in plain words, retries by itself and has a Try again button (#2175).
+- The folded "nothing new" insight line is built from the house's own state (reports, last look, what is open on Needs you) and never says "All quiet" while something is open or shows a note from how a chat was answered (#2135).
+
 ## 5.5.141
 
 ### Fixed

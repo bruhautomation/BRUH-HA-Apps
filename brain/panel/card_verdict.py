@@ -1032,25 +1032,6 @@ def folds_quiet(card: dict, open_rows=()) -> bool:
     return bool(card.get("quiet")) or quiet(card) or no_change(card, None)
 
 
-def quiet_why_is_state(card: dict) -> bool:
-    """Whether a folded card's first summary sentence may stand under its
-    name on the quiet line (#2047): only a summary a scheduled run wrote
-    about the category it watches. Decided by where the words came from,
-    never by what they say. Not an answer to a question (`question`: an
-    asked card, and every card saved from a chat answer before
-    `from_chat` existed, which is how a turn of a conversation — a remark
-    about a sign-in or a token — sat on the line as a card's state), not a
-    chat answer, not a blind card (its summary is what the run could not
-    read), and not a check that did not finish. Anything else is named
-    with no line under it, and the line says how many it folds."""
-    card = card or {}
-    if card.get("from_chat") or str(card.get("question") or "").strip():
-        return False
-    if card.get("blind") or card.get("unchecked"):
-        return False
-    return card.get("verdict") in (FINE, None, "")
-
-
 def _review(obj: dict, previous: dict | None = None,
             open_rows=(), verdict: str = "") -> dict:
     """What to do with one parsed card.
@@ -1129,7 +1110,7 @@ __all__ = ["ACTION", "FINE", "HOLD_WHY", "LOOK", "NEXT_MAX", "NO_COMPARISON",
            "clean_verdict", "compares", "disagreeing_row", "says_gap", "unchecked",
            "departs", "drop_title_echo", "folds_quiet", "initial_verdict",
            "is_reassurance", "lead_verdict", "legacy", "no_change",
-           "nothing_to_act", "quiet_now", "quiet_why_is_state", "verdict_of_sentence",
+           "nothing_to_act", "quiet_now", "verdict_of_sentence",
            "lead_clause", "next_step", "nothing_new", "open_row_named", "quiet",
            "restates", "strip_reassurance", "title_echo",
            "review", "rises", "says_fine", "strip_verdict", "when_said"]
