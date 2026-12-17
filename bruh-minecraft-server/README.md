@@ -82,7 +82,7 @@ An auto-discovered `bruh_minecraft` integration ships sensors and services:
 - Crash auto-restart with rate limiting (5 restarts per 5 minutes before bailing).
 - Graceful shutdown — `save-all flush` + RCON `stop` + 60s grace before SIGTERM.
 - JVM runs as a dedicated unprivileged user (UID 1000).
-- RCON is bound to `127.0.0.1` only; password auto-generated, mode 0600.
+- RCON is bound to `127.0.0.1` on Paper, Purpur and Folia; Vanilla, Fabric and Forge cannot bind it to one address, so there it is on your LAN behind its auto-generated 32-character password (mode 0600). Never forward port 25575.
 - Works offline: once a jar is cached, restarts don't need internet.
 - The duplicate-plugin quarantine catches stale jars on boot before Paper complains.
 
@@ -96,7 +96,7 @@ An auto-discovered `bruh_minecraft` integration ships sensors and services:
 | `19132/udp` | inbound | Minecraft Bedrock / Geyser |
 | `24454/udp` | inbound | Simple Voice Chat (optional plugin) |
 | `8099/tcp` | inbound (LAN) | Ingress panel + hosted resource packs |
-| `25575/tcp` | loopback | RCON (panel + HA integration only) |
+| `25575/tcp` | loopback (Paper, Purpur, Folia); LAN otherwise | RCON (panel + HA integration only; never forward it) |
 
 The add-on uses `host_network: true` so Bedrock LAN discovery works.
 

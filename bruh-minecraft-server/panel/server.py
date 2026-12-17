@@ -1437,11 +1437,15 @@ async def api_player_action(request: web.Request) -> web.Response:
 # Routes: API — lifecycle / backups
 # ---------------------------------------------------------------------------
 async def api_restart(_: web.Request) -> web.Response:
+    # restart_requested makes run.sh relaunch even with auto_restart_on_crash off.
+    flag = MC_PANEL_STATE / "restart_requested"
     try:
+        flag.write_text("panel")
         await _rcon_command("save-all flush")
         await _rcon_command("stop")
         return web.json_response({"ok": True, "note": "server stopping; run.sh will restart"})
     except Exception as exc:  # noqa: BLE001
+        flag.unlink(missing_ok=True)
         return web.json_response({"error": str(exc)}, status=500)
 
 
@@ -1571,7 +1575,23 @@ async def api_restore(request: web.Request) -> web.Response:
     return await _restore_from_archive(ref)
 
 
+def _hold_for_restore() -> None:
+    """Hold run.sh's relaunch while a restore writes the world, then relaunch.
+
+    hold_restart keeps the stopped server down until the files are in place
+    (run.sh waits on it, as it does for a world rename); restart_requested
+    brings it back afterwards even with auto_restart_on_crash off.
+    """
+    (MC_PANEL_STATE / "hold_restart").write_text("restore")
+    (MC_PANEL_STATE / "restart_requested").write_text("restore")
+
+
+def _release_restore_hold() -> None:
+    (MC_PANEL_STATE / "hold_restart").unlink(missing_ok=True)
+
+
 async def _restore_from_git(sha: str) -> web.Response:
+    _hold_for_restore()
     try:
         await _rcon_command("save-off")
         await _rcon_command("stop")
@@ -1599,6 +1619,7 @@ async def _restore_from_git(sha: str) -> web.Response:
     await asyncio.create_subprocess_exec(
         "git", "-C", str(repo), "reset", "--hard", "HEAD",
     )
+    _release_restore_hold()
     return web.json_response({"ok": True, "restored": sha})
 
 
@@ -1606,6 +1627,7 @@ async def _restore_from_archive(name: str) -> web.Response:
     src = _under(MC_BACKUP_DIR, "archives", name)
     if not src.is_file():
         return web.json_response({"error": "archive not found"}, status=404)
+    _hold_for_restore()
     try:
         await _rcon_command("save-off")
         await _rcon_command("stop")
@@ -1616,6 +1638,7 @@ async def _restore_from_archive(name: str) -> web.Response:
         stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.STDOUT,
     )
     out_b, _ = await proc.communicate()
+    _release_restore_hold()
     return web.json_response({
         "ok": proc.returncode == 0,
         "output": out_b.decode("utf-8", "replace")[-2048:],

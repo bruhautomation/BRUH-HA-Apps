@@ -2,7 +2,7 @@ play_look:
   fields:
     look:
       required: true
-      example: "Warm White Twinkle"
+      example: "Twinkling Warm White"
       selector:
         text:
     tree:
@@ -47,7 +47,7 @@ save_look:
       selector:
         text:
     based_on:
-      example: "Warm White Twinkle"
+      example: "Twinkling Warm White"
       selector:
         text:
     style:

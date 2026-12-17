@@ -21,7 +21,7 @@ AirPlay buffer.
 
 | | |
 |---|---|
-| **Home Assistant** | 2023.6 or newer, with the add-on store (HA OS or Supervised) |
+| **Home Assistant** | 2023.6 or newer, with the app store (HA OS or Supervised) |
 | **Music** | Audio files under Home Assistant's `/media` folder — mp3, m4a, aac, flac, ogg, opus or wav |
 | **A speaker** | Any `media_player` entity Home Assistant can send media to: Chromecast/Google, AirPlay, Sonos, DLNA, a wired output |
 | **Lights** | LIFX bulbs on the same LAN (driven directly), and/or party lights and lasers on any HA `switch`/`light` entity |
@@ -38,13 +38,19 @@ a Google/Nest speaker, read that section *before* concluding BRight is broken.
 
 ## Install
 
-1. Add this repository to **Settings → Add-ons → Add-on store → ⋮ →
+Home Assistant 2026.2 renamed add-ons to apps. On an older Home Assistant,
+read **Settings → Add-ons** wherever this says **Settings → Apps**.
+
+1. Add this repository under **Settings → Apps → Install app → ⋮ →
    Repositories**.
 2. Install **BRight** and start it.
-3. Accept the discovered **BRight** integration under **Settings → Devices &
-   Services**. The add-on deploys the integration itself and announces it;
-   accepting the discovery is what adds the services and the show sensor.
-4. Open the panel from the sidebar.
+3. Restart Home Assistant once. The add-on deploys its integration on first
+   start, and the log says *restart Home Assistant to load it*. An update
+   needs a restart only when that line asks for one.
+4. Accept the discovered **BRight** integration under **Settings → Devices &
+   services**. That adds the services and the show sensor.
+5. Open the panel from the sidebar. It opens on **Party**; on a phone the
+   first three tabs show and **5 more ▾** opens the rest.
 
 ---
 
@@ -80,12 +86,14 @@ Nothing here changes your lights permanently; it measures.
   plugs ride HA service calls, which are slower. The probe toggles the device
   a few times, measures the real call-to-state round trip, and puts it back.
   Compiled shows send those cues early by exactly that much.
-- **Sync proof — the metronome show.** Plays an analyzed track on a
-  calibrated speaker while every discovered bulb pulses on the beat. No
-  choreography, just the whole chain end to end. If this hits the beat,
-  shows will. Tick which bulbs join in — the proof needs one light you can
-  see, not every light in the house blinking at once.
-- **Latency report.** Everything measured so far, in one read.
+- **🧪 Test mode — beats & drops.** Pick an analyzed track and a calibrated
+  speaker, tick the bulbs that join in (grouped by zone, with a tick for the
+  whole zone), and press **Start**. The ticked bulbs pulse on the beat and
+  flash on every drop. No choreography, just the whole chain end to end. If
+  this hits the beat, shows will. One bulb you can see is enough.
+  **Stop & restore** ends it.
+- **Latency report.** Everything measured so far, in one read. It fills in
+  as the tab opens and after every check.
 
 ### Light Map — where the lights are
 
@@ -102,18 +110,20 @@ The director's cast list. Drag each light to roughly where it is in the room
 | `laser` | Same, rarer. |
 
 Tap a light to select it: the dot, its row in the list, and the bar above the
-floor all highlight together, and the selected light can be re-roled or
-removed right there. Every dot carries its name on the map — you never drag
-an anonymous circle.
+floor all highlight together, and the bar lets you change its role or zone or
+**Remove this light**. Lights too close to tell apart show as one dot with a
+count; tap it to list them. The map opens zoomed to your lights; **Show the
+whole home** and **Zoom to the lights** switch between the two. On a big map,
+**Find a light or zone** filters the list.
 
-Two ways to get bulbs onto the map, and they are for different moments.
-The **picker** below the floor lists every discovered bulb that is not on the
-map yet: choose one, give it a role and a room, add it. That is the one to
-use after the first run — six bulbs dropped on the middle of the floor
-plan named after their serials is not a map. **Add discovered bulbs** adds
-every unmapped bulb at once, which is the right button exactly once. Neither
-ever overwrites a light you have already placed. Party lights and lasers on
-switches are added by entity with **Add a switch light…**.
+A light on the map plays in every show; a found bulb that is not on the map
+plays in none. To add bulbs, go to **Add lights** under the floor. The found
+bulbs that are not on the map yet are listed by their Home Assistant room.
+Tick a room or single bulbs, choose a role under **Add them as**, and press
+**Add to the map**. Each bulb joins the map in its room (its zone), in the
+middle of the floor, ready to drag. Adding never overwrites a light you have
+already placed. Party lights and lasers on switches are added with **Add a
+switch light…**: pick the entity and `party` or `laser`, then **Add**.
 
 The map is not decoration: it is what an effect travels *through*. A chase
 ordered by `x` runs left to right across the room you drew, `center_out`
@@ -145,9 +155,12 @@ What zones buy you is being able to talk about *part* of the house:
 - A party's allowed-fixture list and the Claude director both read them, so
   "keep it to the lounge after 11" is one word rather than five bulb ids.
 
-Set a zone when you add a bulb, or select any light on the map and type one
-into the field beside its role. The box offers the zones you already have
-and accepts a new name.
+A bulb added from **Add lights** takes its Home Assistant room as its zone.
+To change it, select the light on the map and type into the zone box beside
+its role, or set it on the light's row under **Every light**. The box offers
+the zones you already have and accepts a new name. When lights have no zone,
+the map offers **Suggest zones from rooms and names**; nothing is saved
+until you press **Use these zones**.
 
 ### Effects — what the lights actually do
 
@@ -166,10 +179,10 @@ Every effect has four parts:
    the whole reason for building effects rather than scenes: most of the room
    is usually meant to stay still.
 3. **How it travels** — the order it moves through those lights, taken from
-   the Light Map: `x` (left to right), `-x`, `y`, `center_out`, `edges_in`,
-   `snake` (reading order through the room), `zone`, `random` (seeded, so it
-   is the same every night), or `listed`.
-4. **What it locks to** — `beat`, `downbeat`, or plain `time`. Everything
+   the Light Map: `x` (left to right), `-x`, `y` (front to back), `-y`,
+   `center_out`, `edges_in`, `snake` (reading order through the room),
+   `zone`, `random` (seeded, so it is the same every night), or `listed`.
+4. **What it locks to** — `beat`, `downbeat`, `bar`, or plain `time`. Everything
    that steps, steps on the beat grid, which is why a chase stays with the
    music when the tempo is not a round number.
 
@@ -194,10 +207,13 @@ Every effect has four parts:
 | `saturate` | Saturation breathes: the room washes out toward white and back, with the level untouched. |
 | `level` | Brightness follows how loud the song actually **is**, moment to moment — the audio itself, not the beat grid. Pick a band and the lights breathe with the kick, the vocal or the shimmer. |
 | `harmony` | The palette follows the chords: the selection crossfades on every harmony change, so the room turns over with the song rather than with its sections. |
+| `hit` | A drum hit: full brightness the instant the beat lands, then a decay. |
+| `accent` | A hit on every drum the analyzer heard, at the strength it heard it. Put the kick on one set of lights and the snare on another. |
 | `aux` | Party lights and lasers: on, off, or flashed on the beat. |
 
 **One rule about layering, and it is physics rather than taste.** `pulse`,
-`strobe`, `breathe`, `sweep`, `stab`, `colour_drift` and `saturate` are run
+`strobe`, `breathe`, `sweep`, `stab`, `hit`, `accent`, `colour_drift` and
+`saturate` are run
 *by the bulb* — that is the sync trick, and it is why they cost one packet
 however long they run. A LIFX bulb runs exactly **one** of them at a time,
 so two overlapping on the same light is not a layered effect: the later one
@@ -234,10 +250,13 @@ that — no music, the real bulbs, restored afterwards.
 holds each light under its role's brightness ceiling. Turn it off when an
 effect means to own a fixture outright.
 
-Saved effects keep their **lights** as well as their settings, because
-"kitchen chase" is the chase *and* the three lights it runs across — which is
-the part that took the time. **Put it in a show** drops the effect into one
-scene of one track's show and recompiles.
+To save an effect, type a name beside **Keep** in the Preview card and press
+**Keep**. Saved effects keep their **lights** as well as their settings,
+because "kitchen chase" is the chase *and* the three lights it runs across —
+which is the part that took the time. **Load** and **Delete** are on each
+saved effect. **Put it in a show** asks for the **Song**, then the **Scene**,
+then **Add to this scene**; the effect goes into that scene and the show
+recompiles.
 
 ### What BRight hears in a song
 
@@ -327,8 +346,8 @@ think about this; it is in the compiler.
 
 **If a track was analysed by an older version of BRight it has none of
 this**, and its row in the Library says so (`⟳ analysed by an older
-version`). Press **Analyze** — out-of-date tracks are re-heard without
-being asked twice, and the status line says how many were refreshed. A
+version`). Press **Analyze new tracks** — out-of-date tracks are re-heard
+along with the new ones, and the status line says how many were refreshed. A
 stale track still plays and its shows still run; it is just answering
 with less than BRight can now hear.
 
@@ -341,14 +360,18 @@ by path — renaming a file doesn't re-analyze it, and the same track in two
 folders is one track.
 
 - **Browse media** lists the folders under Home Assistant's media folder.
-  Open one to go into it; tick the ones to scan. Each is scanned all the way
-  down, so ticking a parent covers everything under it. Nothing here needs
-  the add-on restarted.
+  **Open** goes into one; **Scan this** adds it (and **Stop scanning** takes
+  it off). Each is scanned all the way down, so a parent covers everything
+  under it. Your `music_folder` and `additional_music_folders` are scanned
+  without this. Nothing here needs the add-on restarted.
 - The folders being scanned are listed at the top of the card, and one that
   has gone missing says so rather than silently contributing nothing.
 - **Analyze new tracks** works through everything unanalyzed, one at a time
   (analysis is CPU-bound; two at once just thrash), reporting progress per
   track. One bad file is reported and skipped, never the end of the folder.
+- Full songs are listed first, then short clips under their own heading: a
+  track under 90 seconds in a folder of mostly such tracks, or a cut of a
+  longer song in the library. A party with nothing ticked leaves clips out.
 
 ### Shows — compiled choreography, and the file it comes from
 
@@ -357,11 +380,15 @@ and a cue list. Compile after changing the Light Map — the show is built for
 the lights that existed when it was compiled. Playing needs a calibrated
 speaker.
 
-Each track row has two ways to hear it: **▶ Show** runs the compiled
-choreography, **♪ Beat sync** runs the metronome — every mapped light
-pulsing on the analyzed beat, which is the honest test of whether the sync
-is right before you spend an evening on it. While either runs, the same
-**±25ms** nudge buttons the party has appear under the list.
+Pick a speaker at the top of **Songs** (it starts on the best calibrated
+one). Each song's row has one button: **Build show** for a song with no
+show, **▶ Play** for one that has one. **⋯** holds the rest: **Rebuild
+show**, **✨ Ask Claude to write it**, and **🧪 Test beats and drops** —
+every mapped light pulsing on the analyzed beat and flashing on drops, with
+no choreography, which is the honest test of whether the sync is right
+before you spend an evening on it. While something plays, **■ Stop & restore
+lights** and the same **±25ms** nudge buttons the party has appear under the
+list. Tap a song's name to open its show below.
 
 **Notes for the director.** Under the show's editor there is a box for
 what you noticed watching it — "the chorus needs more movement", "less
@@ -403,7 +430,8 @@ can never cost you the show you spent an evening on.
 **Editing is the picture, not the file.** Press **Edit** on any effect row
 and you get the same form the Effects tab builds — type, travel order, which
 lights it owns (individually, by role, or by room) and every parameter with
-its range. **+ Effect** adds one to that scene; **✕** takes one away. The
+its range. **+ Effect** adds one to that scene; **✕** takes one away;
+**＋ Library** keeps an effect as a saved effect. The
 preview follows every change immediately, because the panel previews the
 show *as currently edited* rather than as last saved. If a change would
 flood a bulb, you find out there and then, next to the effect you changed,
@@ -610,8 +638,9 @@ Stop — ends the session, stops every clip, and restores the room.
 
 ### Party — the sentence the add-on was built for
 
-One screen: tick the shows you want, pick the speaker, press **Play**.
-Nothing ticked plays everything in your music folders. The songs run in the
+One screen: tick the shows you want, pick the speaker, press **🎉 Play**.
+Nothing ticked plays every song in your music folders, leaving out the short
+clips listed last. The songs run in the
 order you ticked them (each shows its place, `#1`, `#2`), and **Shuffle**
 is off unless you ask for it — an order you just chose is a request, not a
 default to override.
@@ -651,7 +680,7 @@ tab it only ever reached a track that had no show yet. On a library you had
 already built shows for it did nothing at all; on a fresh one it silently
 decided what got written to disk, permanently, without saying so; and two
 sets naming different vibes over one song gave whichever ran first. It lives
-on the **Shows** tab now, in the box above the track list, where it applies
+on the **Shows** tab now, in the mood box under the song list, where it applies
 to the next Claude compile and you can see the show it produced.
 
 The **end scene** is the part that is not obvious. Stopping normally restores
@@ -665,8 +694,8 @@ colours.
 A party that names lights uses only those; everything else on the map is left
 alone for the night.
 
-Every analyzed track in the scanned folders, shuffled, each played with its
-own show and its own clock anchor — playlist sync never depends on predicting
+Each song plays with its own show and its own clock anchor — playlist sync
+never depends on predicting
 a track boundary through an AirPlay buffer. While one track plays, the next
 one's choreography compiles in the background, so a designed show is ready
 the moment it is needed; a track whose compile fails simply plays its floor
@@ -725,9 +754,10 @@ choreographer reads the same accents and places up to six of its own.
 
 **Writing a single effect.** The Effects tab has a **Describe it** box:
 say what you want in a sentence ("bounce a warm pulse between the two
-window lamps") and Claude writes the effect into the form, for this room.
-It lands unsaved — preview it, change anything, then save it as a preset or
-drop it into a show. This needs brAIn too; everything else in the tab works
+window lamps"), press **Write it**, and Claude writes the effect into the
+form, for this room. It lands unsaved — preview it, change anything, then
+**Keep** it or put it in a show. **Or suggest some** asks Claude for effects
+that suit your light map. Both need brAIn; everything else in the tab works
 without it.
 
 ### `director_model`
@@ -975,12 +1005,18 @@ on the same subnet as Home Assistant, and some managed switches and mesh
 systems drop broadcast traffic between bands or VLANs. BRight sets
 `host_network: true` precisely so the broadcast leaves the machine properly.
 
-**"No LIFX bulbs known — run Lab discovery first."** A compiled show needs to
-know which bulbs exist. Discover in the Lab, place them on the Light Map, and
-re-compile.
+**"no reachable fixtures — run Lab discovery, then place your lights on the
+Light Map"**. A compiled show needs to know which lights exist. Press
+**Discover bulbs** in the Lab, add the bulbs on the Light Map, and build the
+show again.
 
-**"Track not analyzed."** Run the Library tab's analysis first; shows compile
-from the analysis, not from the audio.
+**"track not analyzed — run the Library tab first".** Press **Analyze new
+tracks** in the Library; shows compile from the analysis, not from the
+audio.
+
+**Claude never writes the show.** Press **Check Claude** on the Shows tab.
+brAIn must be installed and running. With `director_mode: auto`, BRight uses
+the built-in director instead, without an error.
 
 **A track fails to analyze.** The reason is reported per file and the folder
 carries on. Corrupt files, zero-length files and formats ffmpeg cannot decode
@@ -1062,7 +1098,7 @@ Starting BRight panel on 0.0.0.0:8124
 | `/config/custom_components/bright/` | The companion integration, deployed at startup |
 | `/data/shows/<hash>/` | Per-track analysis, script and compiled show |
 | `/data/calibration/` | One profile per speaker |
-| `/data/light-map.json` | The lights, their roles and positions |
+| `/data/light-map.json` | The lights, their roles, zones and positions |
 | `/data/music-folders.json` | Folders ticked in the Library tab |
 | `/data/effect-presets.json` | Effects saved in the Effects tab |
 | `/data/parties.json` | Saved parties |

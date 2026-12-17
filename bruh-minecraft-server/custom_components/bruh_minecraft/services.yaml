@@ -74,7 +74,7 @@ restart_server:
 
 stop_server:
   name: Stop server
-  description: Save and stop the Minecraft server; the add-on remains running.
+  description: Save and stop the Minecraft server. The add-on stops with it; start the add-on again to bring the server back.
 
 op_player:
   name: Op player

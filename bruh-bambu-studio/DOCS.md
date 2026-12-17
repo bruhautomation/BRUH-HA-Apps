@@ -275,6 +275,7 @@ moment was chosen. Its run is read-only.
 **What happens.**
 
 - *Looks fine* — nothing.
+- *Could not check* — nobody is told; brAIn looks again three layers on.
 - *Unsure* — nobody is told; brAIn looks again a few minutes later.
 - *Warning* (something looks wrong but the print may still be fine) — you are
   told, with **Ignore** (no more warnings about that problem for the rest of
@@ -345,7 +346,8 @@ The add-on installs one card in two places:
 
 - **Lovelace:** add *BRUH Bambu printers* from the card picker
   (`type: custom:bruh-bambu-card`). With no options it shows every printer;
-  `entity: sensor.workshop_x1c_status` shows one. `show_ams: false` and
+  `entity: sensor.workshop_x1c_status` shows one, and `entities:` takes a
+  list. `show_ams: false` and
   `show_controls: false` trim it.
 - **Morph:** with Morph installed, the same card is in `/config/morph/cards`
   and is used as `type: custom:morph-bambu-printer`, in Morph's own look.
@@ -417,12 +419,15 @@ everything else as attributes, and *offline* when it is not reporting),
 filament…), **Progress**, **Time left**, **Nozzle temperature** and **Bed
 temperature**.
 
-With print failure detection on, the device also has **Failure detection**
-(off, idle, watching, looking, basic, warning, failure, covered, dark, frozen,
-no_camera — with the last look, the next one and any open alert as
-attributes), **Print problem** (on while an alert is open; `level` says
-warning or failure), **Plate clear**, **Camera covered**, and a **Last print
-check** camera showing the frame brAIn last judged.
+Every printer's device also has **Failure detection** (off, idle, watching,
+looking, unsure, basic, warning, failure, covered, dark, frozen, no_camera —
+with the last look, the next one, any open alert and, after a blind look,
+`blind_advice` as attributes), **Print problem** (on while an alert is open;
+`level` says warning or failure), **Plate clear**, **Camera covered**, and a
+**Last print check** camera showing the frame brAIn last judged. Print
+problem and Camera covered are unavailable while detection is off. Plate
+clear works with detection off, and is unavailable only while *Notice when
+the plate is cleared* is off.
 
 ```yaml
 # Flash the office light when a print has a problem.
@@ -439,17 +444,32 @@ actions:
 ## brAIn
 
 With brAIn installed, its tools `bambu_status`, `bambu_print`,
-`bambu_control` and `bambu_slice` drive the printers through the services
-above, so "how long is left on the print?", "pause the printer" and "print the
-benchy on the X1C" work from the chat, the terminal and voice. A voice agent
-may check on a print, pause, resume, change the speed and the light; starting
-or stopping a print, slicing and raw G-code are refused by voice, because a
-misheard sentence there is filament and hours.
+`bambu_control`, `bambu_slice` and `bambu_design` drive the printers through
+the services above. "How long is left on the print?", "pause the printer",
+"print the benchy on the X1C" and "design a 4 cm wall hook and print it"
+work from the chat, the terminal and voice.
 
-The design services are how brAIn designs and prints a part from anywhere
-it is asked — "design a 4 cm wall hook and print it" — through the same
-Design tab conversation and the same Slice and print, so the part, its
-versions and its print are on the Design tab afterwards.
+`bambu_design` uses the design services. A part designed from the chat or by
+voice goes through the same Design tab conversation and the same Slice and
+print, so the part, its versions and its print are on the Design tab
+afterwards.
+
+**Voice.** An agent set to **Voice assistant** gets a narrower set, because a
+misheard sentence at a printer costs filament and hours. It may:
+
+- check on a print, the AMS and the files;
+- pause and resume;
+- change the speed and the chamber light;
+- set a nozzle or bed temperature (refused while printing, as everywhere);
+- start a print of a file in `/share/bambu`;
+- design a part, change it, ask how it is doing, and print it, up to 4
+  copies.
+
+It may not stop a print, send G-code, home the axes, slice, import a link
+(or print from one), or open a file in Bambu Studio. Those are refused with
+a sentence saying so, including through `call_service`. They still work from
+the chat, the terminal, the panel and automations. An agent set to **Whole
+house** or **Full admin** is not held to these limits.
 
 ## Options
 

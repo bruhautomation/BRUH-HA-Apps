@@ -603,6 +603,17 @@ start_ghost_watcher() {
     echo $! > "${MC_PANEL_STATE}/ghost-watcher.pid"
 }
 
+start_restart_scheduler() {
+    if [ -z "${AUTO_RESTART_SCHEDULE// /}" ]; then
+        return 0
+    fi
+    bashio::log.info "Starting scheduled restarts (${AUTO_RESTART_SCHEDULE})"
+    (
+        exec su-exec minecraft python3 -u "${SCRIPTS_DIR}/restart-scheduler.py"
+    ) >> "${MC_PANEL_STATE}/restart-scheduler.log" 2>&1 &
+    echo $! > "${MC_PANEL_STATE}/restart-scheduler.pid"
+}
+
 start_ha_bridge() {
     if [ "${ENABLE_HA_INTEGRATION}" != "true" ]; then
         bashio::log.info "HA integration disabled; bridge not started"
@@ -795,7 +806,7 @@ graceful_shutdown() {
         fi
     fi
 
-    for helper in panel backup stats ha-bridge ghost-watcher; do
+    for helper in panel backup stats ha-bridge ghost-watcher restart-scheduler; do
         [ -f "${MC_PANEL_STATE}/${helper}.pid" ] \
             && kill "$(cat "${MC_PANEL_STATE}/${helper}.pid")" 2>/dev/null || true
     done
@@ -862,6 +873,8 @@ run_server_loop() {
         fi
         first_iteration=0
 
+        # A restart request is only ever written while the server runs.
+        rm -f "${MC_PANEL_STATE}/restart_requested"
         write_state "starting"
         bashio::log.info "Launching Minecraft server"
 
@@ -890,6 +903,17 @@ run_server_loop() {
             rm -f "${MC_PANEL_STATE}/no_restart"
             bashio::log.info "Stop requested; not restarting"
             return 0
+        fi
+
+        # A restart someone asked for (the panel's Restart, the
+        # bruh_minecraft.restart_server service, auto_restart_schedule) writes
+        # restart_requested before it stops the server, so it relaunches even
+        # with auto_restart_on_crash off, which only governs crashes.
+        if [ -f "${MC_PANEL_STATE}/restart_requested" ]; then
+            rm -f "${MC_PANEL_STATE}/restart_requested"
+            bashio::log.info "Restart requested — restarting in 3s"
+            sleep 3
+            continue
         fi
 
         if [ "${AUTO_RESTART_ON_CRASH}" != "true" ]; then
@@ -1026,6 +1050,7 @@ main() {
     start_stats_collector
     start_ha_bridge
     start_ghost_watcher
+    start_restart_scheduler
     announce_ha_discovery
 
     run_server_loop

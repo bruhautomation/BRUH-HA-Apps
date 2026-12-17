@@ -50,9 +50,11 @@ configuration:
     name: RCON password
     description: >-
       Leave blank and the add-on generates a strong one and keeps it
-      private, which is the right answer for almost everyone: RCON only
-      listens inside the container. Set one only if an external tool
-      must connect.
+      private, which is the right answer for almost everyone. On Paper,
+      Purpur and Folia RCON only listens on this machine; on Vanilla,
+      Fabric and Forge it is on your network, guarded by this password,
+      so never forward port 25575. Set one only if an external tool must
+      connect, and make it long and random.
   auto_update_server:
     name: Update the server on restart
     description: >-
@@ -83,14 +85,16 @@ configuration:
   auto_restart_on_crash:
     name: Restart after a crash
     description: >-
-      Relaunch the server if it exits unexpectedly. Five crashes in five
-      minutes gives up, so a hard-broken server doesn't thrash.
+      Relaunch the server if it exits unexpectedly, waiting longer after
+      each crash. More than ten crashes in an hour gives up, so a
+      hard-broken server doesn't thrash.
   auto_restart_schedule:
     name: Scheduled restart
     description: >-
-      Cron expression for a routine restart, e.g. "0 4 * * *" for 4 AM
-      daily. Blank for none. A nightly restart clears memory
-      fragmentation on long-running servers.
+      Cron expression for a routine restart in Home Assistant's time
+      zone, e.g. "0 4 * * *" for 4 AM daily ("04:00" works too). Players
+      are warned in chat a minute before. Blank for none. A nightly
+      restart clears memory fragmentation on long-running servers.
   enable_ha_integration:
     name: Home Assistant integration
     description: >-
@@ -99,8 +103,9 @@ configuration:
   announce_ha_events:
     name: Let automations chat in-game
     description: >-
-      Allow Home Assistant automations to broadcast messages in-game,
-      e.g. "front door opened".
+      Allow Home Assistant automations to post in the game's chat with
+      the say service, e.g. "front door opened". Off, that service is
+      refused; the sensors and other services keep working.
   enable_bedrock_support:
     name: Bedrock cross-play
     description: >-

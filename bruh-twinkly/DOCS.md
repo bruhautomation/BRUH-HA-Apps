@@ -28,7 +28,9 @@ chooses which one the page is about.
 ## Looks
 
 The **Looks** tab is every look, with a small animated tree for each. Tap one
-to put it on your lights. **Edit** opens it in the editor, where your changes
+to try it on your lights. Nothing is stored until you press **Send to my
+tree**: close the page, or wait 15 minutes, and the lights go back to what
+they were playing. **Edit** opens it in the editor, where your changes
 are saved as your own copy.
 
 Forty looks come with it:
@@ -66,7 +68,7 @@ The **Create** tab has a preview on the left and the controls on the right.
 - **Strength**: how far the effect moves from the base color. Subtle is
   barely there.
 - **How many bulbs**: for Twinkle, Sparkle and Snowfall, how many take part.
-- **Sparkle color**: for Sparkle, the color of the flash.
+- **Sparkle color**: for Sparkle and Snowfall, the color of the flash.
 - **Look brightness**: how bright the look is drawn, separate from the
   lights' brightness at the top.
 
@@ -114,8 +116,8 @@ flashes the lights three times, so you know which set is which.
 ## Home Assistant
 
 With **Home Assistant integration** on (the default), BRUH Twinkly adds the
-`bruh_twinkly` integration. Home Assistant offers it under **Settings →
-Devices & services → Discovered**. Each set of lights becomes a device with:
+`bruh_twinkly` integration. Home Assistant offers it under **Settings ›
+Devices & services › Discovered**. Each set of lights becomes a device with:
 
 - a **light**: on, off and brightness. Turning it on plays what played last.
 - a **Look** select: every look, and choosing one plays it.
@@ -129,23 +131,30 @@ reason when it cannot do what was asked:
 | `bruh_twinkly.turn_on`, `turn_off` | Turn the lights on or off |
 | `bruh_twinkly.set_brightness` | Set brightness, 0 to 100 |
 | `bruh_twinkly.save_look` | Make or change a look: `name`, `style`, `colors` or `kelvin`, `speed`, `strength`, `density` and more; `play: true` puts it on |
+| `bruh_twinkly.preview_look` | Show a look straight away without storing it: a saved look by name, or one described with `style` and `colors` or `layers`. The lights go back after `hold` seconds (10 to 900) |
+| `bruh_twinkly.stop_preview` | End a preview and put back what was playing |
 | `bruh_twinkly.delete_look` | Delete one of your own looks |
 | `bruh_twinkly.get_status` | Every set of lights and what it is playing, and every look |
+| `bruh_twinkly.refresh` | Read the lights from the add-on now instead of waiting for the next poll |
 
 `tree` can be left out when you have one set of lights. A look's name can be
 part of the name when only one look matches.
 
 ```yaml
-# Candlelight at dusk, warm white at bedtime, off at midnight.
-- trigger: sun
-  event: sunset
-  action:
+# Candlelight at dusk, off just before midnight.
+- alias: Tree on at sunset
+  triggers:
+    - trigger: sun
+      event: sunset
+  actions:
     - action: bruh_twinkly.play_look
       data:
         look: Candlelight
-- trigger: time
-  at: "23:59:00"
-  action:
+- alias: Tree off at night
+  triggers:
+    - trigger: time
+      at: "23:59:00"
+  actions:
     - action: light.turn_off
       target:
         entity_id: light.living_room_tree
@@ -156,7 +165,8 @@ part of the name when only one look matches.
 With brAIn installed, everything here can be asked for: *"put the tree on
 classic multicolor"*, *"make a look like warm white but with a few slow gold
 sparkles"*, *"dim the tree to 30%"*. brAIn uses the same services, so what it
-does shows in the panel. Deleting a look is for admins only.
+does shows in the panel. A voice assistant agent set to **Voice assistant**
+can do everything here except delete a look.
 
 ## Options
 

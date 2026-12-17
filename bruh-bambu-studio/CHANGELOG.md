@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.5.15
+
+### Fixed
+
+- The Documentation tab now says what voice may do with the printers: a voice assistant can start a print of a file and design and print a part (up to 4 copies), and still cannot stop a print, slice, send G-code or import a link. It used to say voice could not start a print, and it left out the `bambu_design` tool. It also says these limits apply only to an agent set to Voice assistant.
+- The Documentation tab lists the failure detection sensor's `unsure` state and *Could not check*, says the detection entities exist on every printer (unavailable while detection is off), and gives the printer card's `entities:` option.
+
 ## 0.5.14
 
 ### Changed
