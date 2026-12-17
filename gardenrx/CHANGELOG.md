@@ -1,5 +1,15 @@
 # Changelog
 
+## 0.2.23
+
+### Fixed
+
+- The theme buttons have names: each says what it is (Auto, Light, Dim, Dark) to a screen reader and on hover, the selected one shows its name, and Settings › Appearance names all four; the theme once called Medium is shown as Dim, with the same stored setting (#2151).
+- A product's pack size is shown the same way on Catalog, the product page and Your stock, in the unit the stock uses and rounded to one decimal, so a bottle saved as 472.88 mL reads 16 fl oz everywhere (#2152).
+- When nothing needs cover, Weather shows a quiet "No spraying due" note instead of a green call to spray, and Tank no longer adds the next good spray window (#2153).
+- A freeze row names the day its low falls on ("Freeze early Sunday, Dec 20"), so its low matches that day's forecast card (#2154).
+- While the garden rests, each row's title names only its crops; their states and advice are in the body (#2155).
+
 ## 0.2.22
 
 ### Security

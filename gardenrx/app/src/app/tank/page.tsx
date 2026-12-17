@@ -14,12 +14,7 @@ import {
   buildIngredientRecord,
   buildIngredientMap,
 } from '@/lib/queries';
-import {
-  fetchWeather,
-  findBestSprayWindows,
-  getCurrentSprayRating,
-  nextSprayOpening,
-} from '@/lib/weather';
+import { fetchWeather, findBestSprayWindows, getCurrentSprayRating } from '@/lib/weather';
 import { cropStages, groupStages } from '@/lib/coverage-season';
 import { cropSeasonState, cropStatusWord, type SeasonState } from '@/lib/crop-season-state';
 import { applyPhenology } from '@/lib/phenology';
@@ -97,7 +92,6 @@ export default async function TankPage(props: PageProps<'/tank'>) {
       now,
     });
   }
-  const nextOpening = weather ? (nextSprayOpening(weather.hourly, now)?.label ?? null) : null;
 
   // Crops handed off from the Today dashboard ("Plan a spray") — validated
   // against the active crop list so a stale/invalid id is simply ignored.
@@ -136,7 +130,6 @@ export default async function TankPage(props: PageProps<'/tank'>) {
         initialCropIds={initialCropIds}
         seasonStates={seasonStates}
         statusWords={statusWords}
-        nextOpening={nextOpening}
       />
     </PageShell>
   );
