@@ -529,30 +529,38 @@
 
   /* ---------------------------------------------------------------- pages */
 
-  /* The sound of a page turning. A house may put its own recording in the
-     library folder as page-turn.mp3 (or .wav, .m4a) and that is played;
-     otherwise it is made here: a soft, dull rustle that swells and falls,
-     then the page landing. No bright hiss and no sweep, which is what made
-     the first version sound like a whoosh and not like paper. */
+  /* The sound of a page turning: a recording of one (page-turn.wav, with the
+     silence before the turn cut off so it lands with the finger), or a
+     house's own recording from its library folder. Fetched once, on the first
+     turn. Until it has arrived, and where it cannot be decoded, a soft
+     rustle is made here in its place. */
   let audioContext = null;
   let ownTurn;                                   // undefined: not asked yet; null: none
-  function paperSound() {
+  /* Fetched when a picture book is opened, so the very first turn has it. */
+  function readyPaperSound() {
     try {
       audioContext = audioContext || new (window.AudioContext || window.webkitAudioContext)();
       const ctx = audioContext;
       if (ctx.state === 'suspended') ctx.resume();
-      if (ownTurn === undefined) {
-        ownTurn = null;
-        fetch('./sounds/page-turn').then((response) => (response.status === 200 ? response.arrayBuffer() : Promise.reject(new Error('none'))))
-          .then((bytes) => new Promise((resolve, reject) => ctx.decodeAudioData(bytes, resolve, reject)))
-          .then((buffer) => { ownTurn = buffer; })
-          .catch(() => { ownTurn = null; });
-      }
+      if (ownTurn !== undefined) return ctx;
+      ownTurn = null;
+      fetch('./sounds/page-turn').then((response) => (response.status === 200 ? response.arrayBuffer() : Promise.reject(new Error('none'))))
+        .then((bytes) => new Promise((resolve, reject) => ctx.decodeAudioData(bytes, resolve, reject)))
+        .then((buffer) => { ownTurn = buffer; })
+        .catch(() => { ownTurn = null; });
+      return ctx;
+    } catch (_) { return null; }
+  }
+
+  function paperSound() {
+    try {
+      const ctx = readyPaperSound();
+      if (!ctx) return;
       const out = ctx.createGain();
       out.connect(ctx.destination);
       const source = ctx.createBufferSource();
       if (ownTurn) {
-        out.gain.value = 0.6;
+        out.gain.value = 0.8;
         source.buffer = ownTurn;
         source.connect(out);
         source.start();
@@ -851,6 +859,7 @@
     // A tablet's browser bars sliding away change the room without a `resize`.
     if (window.visualViewport) window.visualViewport.addEventListener('resize', refit, { signal: life.signal });
 
+    readyPaperSound();
     arrange(startAt && startAt.page != null ? Math.round(startAt.page) : 0);
     bars.show();
     speak();

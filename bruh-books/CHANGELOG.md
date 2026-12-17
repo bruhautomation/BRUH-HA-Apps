@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.1.3
+
+### Changed
+
+- The page turn is now a recording of a real page, starting the instant the page moves. Your own `page-turn.mp3` in `media/bruh-books` still takes its place.
+
 ## 0.1.2
 
 ### Added

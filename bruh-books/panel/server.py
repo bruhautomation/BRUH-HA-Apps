@@ -278,15 +278,17 @@ async def book_file(request: web.Request) -> web.StreamResponse:
 
 
 async def page_turn_sound(request: web.Request) -> web.StreamResponse:
-    """A house's own page-turn recording, if it put one in the library folder."""
+    """The page-turn sound: a house's own recording if it put one in the
+    library folder, otherwise the one that ships with the app."""
     root = request.app["library"].root
     for extension, ctype in ((".mp3", "audio/mpeg"), (".wav", "audio/wav"), (".m4a", "audio/mp4")):
         path = os.path.join(root, "page-turn" + extension)
         if os.path.isfile(path) and os.path.getsize(path) <= 5 * 1024 * 1024:
             return web.FileResponse(path, headers={"Content-Type": ctype,
                                                    "Cache-Control": "private, max-age=300"})
-    # Not an error: most houses have none, and the page makes its own sound.
-    return web.Response(status=204)
+    return web.FileResponse(os.path.join(PANEL_DIR, "page-turn.wav"),
+                            headers={"Content-Type": "audio/wav",
+                                     "Cache-Control": "private, max-age=300"})
 
 
 async def progress_set(request: web.Request) -> web.Response:
