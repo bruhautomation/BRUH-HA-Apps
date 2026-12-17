@@ -1,5 +1,15 @@
 # Changelog
 
+## 0.1.6
+
+### Added
+
+- **Details** on a video book with its own music track has two sliders: how loud the music is while the story is read, and while the page waits.
+
+### Changed
+
+- A book's music is a little louder under the reading voice (half, was 42%) and a little quieter while the page waits (85%, was full), unless the book or its sliders say otherwise.
+
 ## 0.1.5
 
 ### Changed

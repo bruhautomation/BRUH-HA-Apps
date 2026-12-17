@@ -633,6 +633,9 @@ def _video_extras(archive, base: str, wanted: dict, work: str, video: dict) -> N
         under = wanted.get("music_under")
         if isinstance(under, (int, float)) and not isinstance(under, bool) and 0.05 <= under <= 1:
             video["music_under"] = round(float(under), 2)
+        waiting = wanted.get("music_waiting")
+        if isinstance(waiting, (int, float)) and not isinstance(waiting, bool) and 0.05 <= waiting <= 1:
+            video["music_waiting"] = round(float(waiting), 2)
     for given in wanted.get("pages") or []:
         hold = given.get("hold") if isinstance(given, dict) else None
         if not (isinstance(hold, list) and len(hold) == 2
