@@ -1,7 +1,7 @@
 ---
 name: "BRUH Minecraft"
 description: "Rock-solid Minecraft Java Edition server with ingress panel, RCON, git world backups, auto-updates, plugin management, and deep Home Assistant integration"
-version: "1.21.1"
+version: "1.21.2"
 slug: "bruh_minecraft_server"
 init: false
 
@@ -16,7 +16,7 @@ arch:
   - amd64
 
 # External resources
-url: "https://github.com/bruhautomation/BRUH-HA-Apps/tree/main/bruh-minecraft-server"
+url: "https://www.bruhautomation.com/bruh-minecraft/"
 
 # AppArmor profile — see apparmor.txt next to this file.
 #

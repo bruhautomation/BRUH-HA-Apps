@@ -9,7 +9,7 @@
   ],
   "config_flow": true,
   "dependencies": [],
-  "documentation": "https://github.com/bruhautomation/BRUH-HA-Apps/tree/main/bruh-minecraft-server",
+  "documentation": "https://www.bruhautomation.com/bruh-minecraft/",
   "integration_type": "service",
   "iot_class": "local_polling",
   "issue_tracker": "https://github.com/bruhautomation/BRUH-HA-Apps/issues",
@@ -17,5 +17,5 @@
     "custom_components.bruh_minecraft"
   ],
   "requirements": [],
-  "version": "1.21.1"
+  "version": "1.21.2"
 }

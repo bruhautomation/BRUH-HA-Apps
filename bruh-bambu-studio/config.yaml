@@ -1,7 +1,7 @@
 ---
 name: "BRUH Bambu Studio"
 description: "Bambu Studio in your Home Assistant sidebar, plus full control of your Bambu Lab printers — slice, upload, start, pause and watch prints from Home Assistant and brAIn"
-version: "0.5.16"
+version: "0.5.17"
 slug: "bruh-bambu-studio"
 init: false
 
@@ -15,7 +15,7 @@ image: "ghcr.io/bruhautomation/{arch}-bruh-bambu-studio"
 arch:
   - amd64
 
-url: "https://github.com/bruhautomation/BRUH-HA-Apps/tree/main/bruh-bambu-studio"
+url: "https://www.bruhautomation.com/bruh-bambu-studio/"
 
 apparmor: true
 

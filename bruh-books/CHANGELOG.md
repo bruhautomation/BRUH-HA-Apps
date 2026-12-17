@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.1.8
+
+### Changed
+
+- The app's page link in the Home Assistant app store now opens its overview on bruhautomation.com (https://www.bruhautomation.com/bruh-books/) instead of its folder on GitHub.
+
 ## 0.1.7
 
 ### Added

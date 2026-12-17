@@ -1,7 +1,7 @@
 ---
 name: "BRUH Twinkly"
 description: "Calm, beautiful looks for your Twinkly tree and lights: slow twinkles, warm whites and classic colors, made in a simple editor and written into the lights' own memory"
-version: "0.1.9"
+version: "0.1.10"
 slug: "bruh-twinkly"
 init: false
 
@@ -13,7 +13,7 @@ arch:
   - aarch64
   - amd64
 
-url: "https://github.com/bruhautomation/BRUH-HA-Apps/tree/main/bruh-twinkly"
+url: "https://www.bruhautomation.com/bruh-twinkly/"
 
 apparmor: true
 

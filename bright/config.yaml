@@ -1,7 +1,7 @@
 ---
 name: "BRight"
 description: "Music-driven light show director: analyzes your local music, choreographs LIFX bulbs over the LAN plus switch-driven party lights, and keeps it all in sync with the speaker"
-version: "0.24.14"
+version: "0.24.15"
 slug: "bright"
 init: false
 
@@ -28,7 +28,7 @@ arch:
   - amd64
 
 # External resources
-url: "https://github.com/bruhautomation/BRUH-HA-Apps/tree/main/bright"
+url: "https://www.bruhautomation.com/bright/"
 
 # AppArmor profile — see apparmor.txt next to this file. Same shape as the
 # other add-ons': deny the host-escape set, allow the add-on's own work.

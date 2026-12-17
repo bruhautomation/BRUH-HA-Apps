@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.5.17
+
+### Changed
+
+- The app's page link in the Home Assistant app store and the integration's Documentation link now open its overview on bruhautomation.com (https://www.bruhautomation.com/bruh-bambu-studio/) instead of its folder on GitHub.
+
 ## 0.5.16
 
 ### Fixed

@@ -9,7 +9,7 @@
   ],
   "config_flow": true,
   "dependencies": [],
-  "documentation": "https://github.com/bruhautomation/BRUH-HA-Apps/tree/main/bright",
+  "documentation": "https://www.bruhautomation.com/bright/",
   "integration_type": "service",
   "iot_class": "local_polling",
   "issue_tracker": "https://github.com/bruhautomation/BRUH-HA-Apps/issues",
@@ -17,5 +17,5 @@
     "custom_components.bright"
   ],
   "requirements": [],
-  "version": "0.24.14"
+  "version": "0.24.15"
 }
