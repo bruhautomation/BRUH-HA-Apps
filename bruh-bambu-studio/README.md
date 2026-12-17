@@ -1,5 +1,7 @@
 # BRUH Bambu Studio
 
+**📖 Full documentation: [bruhautomation.com/bruh-bambu-studio](https://www.bruhautomation.com/bruh-bambu-studio/)**
+
 > ⚠️ **Experimental.** It works on the printers it has been tried on; expect
 > rough edges, and keep Bambu Handy or the printer's screen within reach.
 
@@ -41,4 +43,4 @@ from the panel, a dashboard, an automation, or brAIn.
 **amd64 only.** Bambu Lab publishes Bambu Studio for Linux on x86-64 only, so
 the add-on does not install on a Raspberry Pi or other ARM box.
 
-📖 [Full documentation](DOCS.md)
+The reference also ships with the app as [DOCS.md](DOCS.md), on its Documentation tab.

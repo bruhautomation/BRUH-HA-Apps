@@ -1,5 +1,7 @@
 # BRight — light show director for Home Assistant
 
+**📖 Full documentation: [bruhautomation.com/bright](https://www.bruhautomation.com/bright/)**
+
 > ## ⚠️ Under active development
 > **BRight is being built in the open and is not finished.** Features
 > described here may be partial, missing, or broken, and updates may change

@@ -12,7 +12,7 @@
   <img src="https://img.shields.io/badge/Bedrock-cross--play-9cf" alt="Bedrock cross-play" />
 </p>
 
-> 📖 **Full reference** — [DOCS.md](DOCS.md)  ·  **Plugin commands** — [PLUGINS.md](PLUGINS.md)  ·  **Changelog** — [CHANGELOG.md](CHANGELOG.md)
+> 📖 **Full documentation** — [bruhautomation.com/bruh-minecraft](https://www.bruhautomation.com/bruh-minecraft/)  ·  **Full reference** — [DOCS.md](DOCS.md)  ·  **Plugin commands** — [PLUGINS.md](PLUGINS.md)  ·  **Changelog** — [CHANGELOG.md](CHANGELOG.md)
 
 ---
 

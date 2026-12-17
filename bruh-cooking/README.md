@@ -1,5 +1,7 @@
 # BRUH Cooking
 
+**📖 Full documentation: [bruhautomation.com/bruh-cooking](https://www.bruhautomation.com/bruh-cooking/)**
+
 Breville+ and Sage cooking appliances — the ChefSteps Joule, the Joule Turbo
 and the Joule Oven Air Fryer Pro — in Home Assistant and brAIn. Start, stop
 and watch a cook, fill in a preset, and get told when the water is ready or

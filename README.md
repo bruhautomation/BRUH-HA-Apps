@@ -4,7 +4,7 @@ Home Assistant add-on repository by [BRUH Automation](https://bruhautomation.com
 
 [![Add repository to my Home Assistant](https://my.home-assistant.io/badges/supervisor_add_addon_repository.svg)](https://my.home-assistant.io/redirect/supervisor_add_addon_repository/?repository_url=https%3A%2F%2Fgithub.com%2Fbruhautomation%2FBRUH-HA-Apps)
 
-Full documentation for every add-on lives at **[bruhautomation.com](https://bruhautomation.com)**.
+Full documentation for every add-on lives at **[bruhautomation.com](https://www.bruhautomation.com/apps/)**.
 
 ## Add-ons
 
@@ -24,7 +24,7 @@ Since 4.0 it includes **Morph**, which was an add-on of its own: a dashboard tha
 
 One install, one sidebar panel, one login. **Runs on the Claude Pro or Max subscription — or your own API key**.
 
-📖 **[bruhautomation.com/brain](https://bruhautomation.com/brain/)** · [add-on README](brain/)
+📖 **[bruhautomation.com/brain](https://www.bruhautomation.com/brain/)** · [add-on README](brain/)
 
 ### [BRUH Minecraft](bruh-minecraft-server/)
 
@@ -38,6 +38,8 @@ Rock-solid Minecraft **Java Edition** server add-on with an ingress management p
 - **Deep HA integration** - 12 sensors, 2 binary sensors, 4 buttons, 13 services; config-flow + discovery
 - **Aikar-tuned JVM** on Java 25, crash auto-restart, graceful shutdown
 - **Plugin management** with `If-Modified-Since` caching
+
+📖 **[bruhautomation.com/bruh-minecraft](https://www.bruhautomation.com/bruh-minecraft/)** · [add-on README](bruh-minecraft-server/)
 
 ### [BRight](bright/)
 
@@ -63,7 +65,7 @@ switch-driven party lights run the show in sync.
   compiles, and Claude (through brAIn, when it is installed) when you want a
   show designed rather than derived
 
-📖 [add-on README](bright/) · [full documentation](bright/DOCS.md)
+📖 **[bruhautomation.com/bright](https://www.bruhautomation.com/bright/)** · [add-on README](bright/)
 
 ### [BRUH Print](bruh-print/)
 
@@ -86,7 +88,7 @@ from an automation.
   directly over USB
 - **A Lovelace card** with a text mode, a template mode and one-press buttons
 
-📖 [add-on README](bruh-print/) · [full documentation](bruh-print/DOCS.md)
+📖 **[bruhautomation.com/bruh-print](https://www.bruhautomation.com/bruh-print/)** · [add-on README](bruh-print/)
 
 ### [BRUH Bambu Studio](bruh-bambu-studio/)
 
@@ -114,7 +116,7 @@ Assistant's control.
 - **Printer cards** for Lovelace and Morph
 - **amd64 only** — Bambu Lab publishes Bambu Studio for Linux on x86-64 only
 
-📖 [add-on README](bruh-bambu-studio/) · [full documentation](bruh-bambu-studio/DOCS.md)
+📖 **[bruhautomation.com/bruh-bambu-studio](https://www.bruhautomation.com/bruh-bambu-studio/)** · [add-on README](bruh-bambu-studio/)
 
 ### [GardenRX](gardenrx/)
 
@@ -133,7 +135,7 @@ tank-mix planner, and harvests — in the sidebar.
   log a harvest or mark a queued spray done from an automation
 - **Harvest, spray and stock cards** for Lovelace and Morph
 
-📖 [add-on README](gardenrx/) · [full documentation](gardenrx/DOCS.md)
+📖 **[bruhautomation.com/gardenrx](https://www.bruhautomation.com/gardenrx/)** · [add-on README](gardenrx/)
 
 ### [BRUH Task Manager](bruh-task-manager/)
 
@@ -154,7 +156,7 @@ Manager for Home Assistant OS, in the sidebar.
 - **Runaway apps** — an app pinned above a CPU threshold for too long is
   marked, and a Home Assistant sensor turns on for your automations
 
-📖 [add-on README](bruh-task-manager/) · [full documentation](bruh-task-manager/DOCS.md)
+📖 **[bruhautomation.com/bruh-task-manager](https://www.bruhautomation.com/bruh-task-manager/)** · [add-on README](bruh-task-manager/)
 
 ### [BRUH Cooking](bruh-cooking/)
 
@@ -173,7 +175,7 @@ Pro) in Home Assistant, over the same cloud as the Breville+ Cooking app.
 - Built from [kedube/ha-breville-cooking](https://github.com/kedube/ha-breville-cooking),
   GPL-3.0
 
-📖 [add-on README](bruh-cooking/) · [full documentation](bruh-cooking/DOCS.md)
+📖 **[bruhautomation.com/bruh-cooking](https://www.bruhautomation.com/bruh-cooking/)** · [add-on README](bruh-cooking/)
 
 ### [BRUH Browser](bruh-browser/)
 
@@ -191,7 +193,7 @@ you — *"add my usual order plus oat milk"* builds your grocery cart.
 - **Needs a paid Claude plan** and two one-time sign-ins with the same Claude
   account; it does nothing on its own
 
-📖 [add-on README](bruh-browser/) · [full documentation](bruh-browser/DOCS.md)
+📖 **[bruhautomation.com/bruh-browser](https://www.bruhautomation.com/bruh-browser/)** · [add-on README](bruh-browser/)
 
 ### [BRUH Twinkly](bruh-twinkly/)
 
@@ -212,7 +214,7 @@ into the lights' own memory, so they keep playing with Home Assistant off.
   services for automations, and *"make the tree a slow warm twinkle"* with
   brAIn
 
-📖 [add-on README](bruh-twinkly/) · [full documentation](bruh-twinkly/DOCS.md)
+📖 **[bruhautomation.com/bruh-twinkly](https://www.bruhautomation.com/bruh-twinkly/)** · [add-on README](bruh-twinkly/)
 
 ### [BRUH Books](bruh-books/)
 
@@ -230,7 +232,7 @@ leaves your home network.
   grown-ups' books
 - **Like an app**: add it to a tablet's Home Screen and it opens full screen
 
-📖 [add-on README](bruh-books/) · [full documentation](bruh-books/DOCS.md)
+📖 **[bruhautomation.com/bruh-books](https://www.bruhautomation.com/bruh-books/)** · [add-on README](bruh-books/)
 
 ## Installation
 
