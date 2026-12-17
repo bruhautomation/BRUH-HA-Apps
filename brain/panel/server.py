@@ -13808,20 +13808,22 @@ async def h_upgrades_advise(request: web.Request) -> web.Response:
 
 
 async def h_upgrades_install(request: web.Request) -> web.Response:
-    """Install one update, on a person's press — and only one brAIn checked.
+    """Install one update, on a person's press.
 
-    The card offers this on a CHECKED "safe tonight" verdict for exactly
-    the version that is waiting (`upgrades.listing` keys a verdict on it),
-    and the press is the approval, the way Apply is on a plan: the call
-    goes through `typed_fix.execute`, so the protected list and the
-    tripwire are asked at the moment of acting and the action ledger gets
-    the row every other press writes. A backup is asked for where the
-    update offers one (`UpdateEntityFeature.BACKUP`).
+    Every update card offers Update now (#2119: the owner wants no update
+    on Needs you without one), whatever brAIn's verdict: a checked "safe
+    tonight" leads with it, a Wait or a Can't tell shows the verdict and
+    its reason beside it, and the person decides. The press is the
+    approval, the way Apply is on a plan, so what makes it safe is kept:
+    the version the person saw (`latest`, required) must still be the one
+    waiting, the call goes through `typed_fix.execute`, so the protected
+    list and the tripwire are asked at the moment of acting and the action
+    ledger gets the row every other press writes, and a backup is asked
+    for where the update offers one (`UpdateEntityFeature.BACKUP`).
 
     Nothing a timer starts reaches this: it is a POST route and nothing
-    else calls it (`tests/test_upgrade_advisor_reads.py` reads that off the
-    AST), so an unattended run — whatever a verdict says, YOLO or not —
-    never installs an update.
+    else calls it, so an unattended run — whatever a verdict says, YOLO or
+    not — never installs an update.
     """
     body = await _json_body(request)
     entity_id = str(body.get("entity_id") or "")
@@ -13833,19 +13835,11 @@ async def h_upgrades_install(request: web.Request) -> web.Response:
     update = next((u for u in updates if u["entity_id"] == entity_id), None)
     if update is None:
         raise web.HTTPNotFound(text="that update is not waiting any more")
-    if latest and update.get("latest") != latest:
+    if not latest or update.get("latest") != latest:
         raise web.HTTPConflict(text=f"the update waiting now is "
-                                    f"{update.get('latest')}, not the {latest} "
-                                    "brAIn checked — nothing was installed")
-    [row] = await asyncio.to_thread(upgrades.listing, [update])
-    advice = row.get("advice") or {}
-    if advice.get("verdict") != "safe_tonight" or not advice.get("checked"):
-        raise web.HTTPConflict(text="brAIn installs only an update it checked "
-                                    "as safe tonight; this one is "
-                                    + upgrades.VERDICT_WORDS.get(
-                                        advice.get("verdict") or "unknown",
-                                        "not checked")
-                                    + ", so nothing was installed")
+                                    f"{update.get('latest') or 'an unknown version'}"
+                                    f", not the {latest or 'one'} on the card — "
+                                    "nothing was installed")
     hooks = _typed_hooks()
     data: dict = {}
     try:
@@ -25814,7 +25808,8 @@ def _who_for(verb: str, situation: str = "", name: str = "") -> dict:
 
 
 def _installable(update: dict) -> bool:
-    """Whether the card offers Install: a verdict brAIn checked as safe."""
+    """Whether brAIn says go: a verdict it checked as safe tonight. Every
+    update card offers Update now; this decides only whether it leads."""
     advice = update.get("advice") or {}
     return advice.get("verdict") == "safe_tonight" and bool(advice.get("checked"))
 
@@ -25824,9 +25819,10 @@ def _today_payload() -> dict:
     cards = _today_cards()
     tidy_card = cards["tidy"]
     name = personality.assistant_name()
-    # A checked "safe tonight" leads with Apply, which installs it on the
-    # press (`h_upgrades_install`); anything else leads with Add to To Do,
-    # because a Wait or a Can't tell is the person's to decide.
+    # A checked "safe tonight" leads with Update now, which installs it on
+    # the press (`h_upgrades_install`); anything else leads with Add to To
+    # Do, because a Wait or a Can't tell is the person's to decide, and
+    # carries Update now beside it for when they have decided (#2119).
     updates = [{**u, "routine": _routine_update(u), "who": _who_for(
         "apply" if _installable(u) else "todo", name=name)}
                for u in cards["updates"]]

@@ -108,7 +108,7 @@
 }
 
 @media (prefers-color-scheme: light) {
-  :root {
+  :root:not([data-scheme="dark"]) {
     color-scheme: light;
     --plane: #f5f9fc;
     --surface: #ffffff;
@@ -128,6 +128,29 @@
     --shadow: 0 8px 28px rgba(10, 22, 34, 0.08);
     --sel-caret: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='12' height='12' viewBox='0 0 12 12'%3E%3Cpath d='M2.5 4.5 6 8l3.5-3.5' fill='none' stroke='%2333506a' stroke-width='1.6' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E");
   }
+}
+/* The header's switch outside the shell (#2120): `data-scheme` on <html>
+   holds light or dark whatever the device prefers (`applyScheme`); Auto
+   leaves it off and the media query above decides. The same tokens. */
+:root[data-scheme="light"] {
+  color-scheme: light;
+  --plane: #f5f9fc;
+  --surface: #ffffff;
+  --surface-2: #e8f1f8;
+  --ink: #0a1622;
+  --ink-2: #33506a;
+  --ink-3: #46607a;
+  --hairline: rgba(10, 22, 34, 0.10);
+  --grid: #dbe6ef;
+  --accent: #1e9fe0;
+  --accent-2: #0a6ba3;
+  --good-ink: #066a06;
+  --accent-ink: #0a6ba3;
+  --warning-ink: #875500;
+  --serious-ink: #a8421a;
+  --critical-ink: #b62f2f;
+  --shadow: 0 8px 28px rgba(10, 22, 34, 0.08);
+  --sel-caret: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='12' height='12' viewBox='0 0 12 12'%3E%3Cpath d='M2.5 4.5 6 8l3.5-3.5' fill='none' stroke='%2333506a' stroke-width='1.6' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E");
 }
 
 * { box-sizing: border-box; }
@@ -2458,8 +2481,9 @@ body.modal-open {
 }
 
 @media (prefers-color-scheme: light) {
-  .wordmark { --wm-ai: #1e9fe0; }
+  :root:not([data-scheme="dark"]) .wordmark { --wm-ai: #1e9fe0; }
 }
+:root[data-scheme="light"] .wordmark { --wm-ai: #1e9fe0; }
 
 /* The name in the header (`#brandMark`): the wordmark, or the household's
    name. The version is not here any more; it is a quiet link in ⚙'s
@@ -6481,6 +6505,15 @@ p.qplanline { margin: 0; font-size: var(--fs-body); line-height: var(--lh-body);
 .qtidyedit { display: grid; gap: var(--sp-2); padding: var(--sp-2) 0 var(--sp-2) var(--sp-6); }
 .qtidyedit input, .qtidyedit select { width: 100%; max-width: 360px; }
 .qtidyerr { margin: 0; font-size: var(--fs-meta); color: var(--serious-ink); }
+/* The routine updates' rows: each update with its own Update now (#2119). */
+.qupdrows { list-style: none; margin: 0; padding: 0; display: grid; }
+.qupdrow { display: flex; align-items: center; justify-content: space-between;
+  gap: var(--sp-3); padding: var(--sp-2) 0; border-top: 1px solid var(--hairline); min-width: 0; }
+.qupdrow:last-child { border-bottom: 1px solid var(--hairline); }
+.qupdname { display: flex; flex-wrap: wrap; column-gap: var(--sp-2); min-width: 0;
+  font-size: var(--fs-body); line-height: var(--lh-body); color: var(--ink); overflow-wrap: anywhere; }
+.qupdver { color: var(--ink-2); }
+.qupdrow > .btn-secondary { flex: none; white-space: nowrap; }
 .qcard .card-actions .btn.icon { min-width: var(--btn-h); min-height: var(--btn-h); }
 /* The row is the card's one primary first, then the quiet presses
    (Respond, Snooze, Ignore, ⋯) at every width. On a phone the rest fold
@@ -7590,6 +7623,95 @@ html.in-shell .shellclock:not([hidden]) {
     font-size: var(--fs-meta); line-height: 1.15; text-align: right;
   }
   html.in-shell .shellclock .shdate { font-size: var(--fs-meta); font-weight: 500; }
+}
+/* ------------------------------------------------- the theme switch
+   (#2120, `themeSwitch` in app.js). Auto · Light · Dark as a pill with a
+   thumb that slides to the choice with a slight spring; the sun turns and
+   the moon tilts as they are chosen, and the page's colours cross-fade
+   (`html.theming`) instead of snapping. Every option is a 44px target.
+   Below 1200px the pill is folded to the chosen icon (one 44px target in
+   the row: the whole pill pushed the one-row bar's trouble states past
+   1000px) and a press unfolds the three over the header, right-aligned
+   on it; a choice folds it again. Reduced motion: no slide, no turn, no
+   fade. */
+.tswrap { position: relative; display: inline-flex; flex: none; width: 132px; height: 44px; }
+.themeswitch {
+  --ts-seg: 44px;
+  position: absolute; top: 0; right: 0; z-index: 2;
+  display: inline-flex; align-items: center; gap: 0; padding: 0;
+  height: 44px; border-radius: var(--pill-radius);
+  background: color-mix(in srgb, var(--ink) 6%, var(--plane));
+  box-shadow: inset 0 0 0 1px var(--hairline);
+}
+.themeswitch .tsopt {
+  position: relative; z-index: 1;
+  display: inline-flex; align-items: center; justify-content: center;
+  width: var(--ts-seg); height: var(--ts-seg); min-width: 44px; min-height: 44px;
+  padding: 0; margin: 0; border: 0; border-radius: var(--pill-radius);
+  background: transparent; color: var(--ink-3); cursor: pointer;
+  -webkit-tap-highlight-color: transparent;
+}
+.themeswitch .tsopt:hover { color: var(--ink); }
+.themeswitch .tsopt[aria-checked="true"] { color: var(--ink); }
+.themeswitch .tsopt:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
+.themeswitch .ico { width: 20px; height: 20px; }
+.themeswitch .tshalf { fill: currentColor; stroke: none; }
+.themeswitch .tsthumb {
+  position: absolute; z-index: 0; top: 3px; left: 3px;
+  width: calc(var(--ts-seg) - 6px); height: calc(var(--ts-seg) - 6px); border-radius: var(--pill-radius);
+  background: var(--ts-thumb);
+  box-shadow: 0 1px 3px rgba(0, 0, 0, 0.2), 0 0 0 1px var(--hairline);
+  transform: translateX(calc(var(--ts-i, 0) * var(--ts-seg)));
+}
+/* The thumb is lifted off the pill: a lighter tone on dark, the card's
+   white on light. */
+.themeswitch { --ts-thumb: color-mix(in srgb, var(--ink) 14%, var(--surface)); }
+@media (prefers-color-scheme: light) {
+  :root:not([data-scheme="dark"]):not([data-theme]) .themeswitch { --ts-thumb: var(--surface); }
+}
+:root[data-scheme="light"] .themeswitch, :root[data-theme="light"] .themeswitch { --ts-thumb: var(--surface); }
+.themeswitch .tssun, .themeswitch .tsmoon, .themeswitch .tsauto { transform-origin: 50% 50%; }
+.themeswitch .tsopt[aria-checked="true"] .tssun { transform: rotate(90deg); }
+.themeswitch .tsopt[aria-checked="true"] .tsmoon { transform: rotate(-18deg); }
+.themeswitch .tsopt[aria-checked="true"] .tsauto { transform: rotate(180deg); }
+@media (prefers-reduced-motion: no-preference) {
+  .themeswitch .tsthumb { transition: transform .42s cubic-bezier(.34, 1.42, .58, 1); }
+  .themeswitch .tssun, .themeswitch .tsmoon, .themeswitch .tsauto {
+    transition: transform .6s cubic-bezier(.34, 1.42, .58, 1);
+  }
+  .themeswitch .tsopt { transition: color .2s ease; }
+  /* The page's colours cross-fade while the theme changes; the switch
+     keeps its own motion. */
+  html.theming, html.theming body,
+  html.theming *:not(.themeswitch):not(.themeswitch *) {
+    transition: background-color .45s ease, color .45s ease, border-color .45s ease,
+      fill .45s ease, stroke .45s ease, box-shadow .45s ease !important;
+  }
+}
+/* Below 1200px: folded to the chosen icon. The pill is still all there,
+   clipped to the chosen segment and slid so that segment sits in the
+   44px slot; opened, the clip lets go and the pill sits right-aligned. */
+@media (max-width: 1199.98px) {
+  /* The folded pill reaches past the slot on the right, clipped; the bar
+     clips it out of the page's width too, so nothing scrolls sideways. */
+  .topbar { overflow-x: clip; }
+  .tswrap { width: 44px; }
+  .themeswitch:not(.open) {
+    clip-path: inset(0 calc((2 - var(--ts-i, 0)) * var(--ts-seg)) 0 calc(var(--ts-i, 0) * var(--ts-seg)) round var(--pill-radius));
+    transform: translateX(calc((2 - var(--ts-i, 0)) * var(--ts-seg)));
+    background: transparent; box-shadow: none;
+  }
+  .tswrap .themeswitch:not(.open) .tsthumb { opacity: 0; }
+  .themeswitch.open {
+    clip-path: inset(0 0 0 0 round var(--pill-radius));
+    transform: none;
+    background: var(--surface-2);
+    box-shadow: inset 0 0 0 1px var(--hairline);
+  }
+}
+@media (max-width: 1199.98px) and (prefers-reduced-motion: no-preference) {
+  .themeswitch { transition: clip-path .32s cubic-bezier(.3, 1.2, .5, 1), transform .32s cubic-bezier(.3, 1.2, .5, 1), background-color .2s ease, box-shadow .2s ease; }
+  .themeswitch .tsthumb { transition: transform .42s cubic-bezier(.34, 1.42, .58, 1), opacity .2s ease; }
 }
 html.in-shell .viewtab.active {
   color: var(--ink);

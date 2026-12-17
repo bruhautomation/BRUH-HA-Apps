@@ -26,6 +26,30 @@ if (SHELL) {
   try { saved = localStorage.getItem("morph.theme") || ""; } catch (e) { /* storage refused */ }
   applyShellTheme(SHELL_THEMES.includes(saved) ? saved : "dark");
 }
+// The header's theme switch (#2120): auto, light or dark, for this page and
+// Home Assistant in this browser. One state, Home Assistant's own: its
+// frontend keeps the browser's choice in localStorage `selectedTheme`
+// (`{theme, dark}`, dark unset for auto), and through ingress this page
+// shares Home Assistant's origin, so it reads what Home Assistant reads.
+// Inside the shell the page's theme comes from the shell (Morph's
+// palette); outside it `data-scheme` holds a light or dark choice over
+// the device's own (`applyScheme`), set here before anything is drawn.
+const THEME_MODES = ["auto", "light", "dark"];
+function storedThemeMode() {
+  try {
+    const sel = JSON.parse(localStorage.getItem("selectedTheme") || "null");
+    if (sel && sel.dark === true) return "dark";
+    if (sel && sel.dark === false) return "light";
+  } catch (e) { /* storage refused or unreadable: auto */ }
+  return "auto";
+}
+function applyScheme(mode) {
+  if (SHELL) return;
+  const root = document.documentElement;
+  if (mode === "light" || mode === "dark") root.dataset.scheme = mode;
+  else delete root.dataset.scheme;
+}
+applyScheme(storedThemeMode());
 // What the page calls brAIn (Personality: `applyName`).
 let pageName = "brAIn";
 // Whether the page is still deciding where it lands (`settleLanding`): true
@@ -477,15 +501,19 @@ const jsonInScript = (v) => JSON.stringify(v).replace(/</g, "\\u003c");
 // A card in the dashboard's look: inside brAIn's shell the card's own
 // <html> carries the shell's theme as `data-theme` before anything in it
 // is drawn, and the card stylesheet (categories.CARD_STYLES) restates its
-// colours and font for that theme. Outside the shell nothing is written
-// and the card follows prefers-color-scheme, as it always did. Written
+// colours and font for that theme. Outside the shell the header switch's
+// light or dark is written as `data-scheme`, and with Auto nothing is
+// written and the card follows prefers-color-scheme, as it always did. Written
 // just inside <head> (or <html>, or after the doctype), never before a
 // doctype, which would put the card in quirks mode.
 function cardDoc(html) {
   const text = String(html || "");
   const theme = document.documentElement.dataset.theme;
-  if (!SHELL || !SHELL_THEMES.includes(theme)) return text;
-  const tag = `<script>document.documentElement.setAttribute("data-theme",${jsonInScript(theme)});<\/script>`;
+  const scheme = document.documentElement.dataset.scheme;
+  // Outside the shell, the header switch's light or dark (`data-scheme`).
+  const [attr, value] = SHELL ? ["data-theme", theme] : ["data-scheme", scheme];
+  if (SHELL ? !SHELL_THEMES.includes(theme) : !THEME_MODES.includes(scheme)) return text;
+  const tag = `<script>document.documentElement.setAttribute(${jsonInScript(attr)},${jsonInScript(value)});<\/script>`;
   for (const re of [/<head[^>]*>/i, /<html[^>]*>/i, /<!doctype[^>]*>/i]) {
     const m = text.match(re);
     if (m) return text.slice(0, m.index + m[0].length) + tag + text.slice(m.index + m[0].length);
@@ -8726,24 +8754,59 @@ function makeTidyCard(t) {
 
 const UPDATE_WORDS = { safe_tonight: "Safe tonight", wait: "Wait", unknown: "Can't tell" };
 
+// Update now: install one update on a person's press (#2119). Every update
+// card carries it — the owner wants no update on Needs you without one —
+// and the press is the approval: the server installs only the version the
+// card showed (`latest`), through its typed-op path with the protected
+// list, the tripwire and a ledger row, with a backup where the update
+// offers one (`/api/upgrades/install`). Nothing unattended ever installs.
+function updateNowButton(u, primary, busy) {
+  const name = updateName(u);
+  const b = qButton("Update now", primary);
+  b.setAttribute("aria-label", `Update ${name} to ${u.latest || "the new version"} now`);
+  b.addEventListener("click", async () => {
+    busy(true);
+    try {
+      await api("api/upgrades/install", { method: "POST", body: JSON.stringify({
+        entity_id: u.entity_id, latest: u.latest || "" }) });
+      toast(`Installing ${name} — Home Assistant is updating it`);
+      await refreshToday();
+      renderFindings();
+    } catch (e) {
+      toast(e.message || "that didn't work");
+      busy(false);
+    }
+  });
+  return b;
+}
+
+// What pressing Update now risks, said on the face beside the press, in
+// brAIn's own verdict: a Wait sends the person to the reason first.
+function updateRiskLine(advice) {
+  const after = "Home Assistant backs up first where the update offers it; "
+    + "an update cannot be undone from here.";
+  if (advice.verdict === "safe_tonight" && advice.checked) {
+    return `What could go wrong: a change the notes do not mention. ${after}`;
+  }
+  if (advice.verdict === "wait") {
+    return `brAIn says wait: read why above before you press Update now. ${after}`;
+  }
+  return `brAIn could not check this one against your house. ${after}`;
+}
+
 // An update card. The reason is stored whole (#660) and clamped to three
 // lines on the face like every body; Details opens it in full. A verdict
-// brAIn CHECKED as safe leads with Apply, which installs it on the press
-// (`/api/upgrades/install`, the server's typed-op path with its floors and
-// ledger row) — nothing unattended ever installs one. Anything else leads
-// with Add to To Do, and Check again asks once more on the chat's model.
+// brAIn CHECKED as safe leads with Update now. Anything else leads with Add
+// to To Do and carries Update now beside it, under the verdict's own risk
+// line, and Check again asks once more on the chat's model.
 function makeUpdateCard(u) {
   const advice = u.advice || {};
   const installable = advice.verdict === "safe_tonight" && !!advice.checked;
-  const name = u.title || u.entity_id;
+  const name = updateName(u);
   const card = qCard({ id: u.key, chip: advice.verdict === "wait" ? "problem" : "tidy",
     meta: [UPDATE_WORDS[advice.verdict] || "Assessed", `${u.installed || "?"} → ${u.latest || "?"}`],
     title: `Update ${name}`, body: advice.reason || "", who: u.who });
-  if (installable) {
-    card.appendChild(el("p", "findrisk", "What could go wrong: a change the "
-      + "notes do not mention. Home Assistant backs up first where the update "
-      + "offers it; an update cannot be undone from here."));
-  }
+  card.appendChild(el("p", "findrisk", updateRiskLine(advice)));
   const more = qDetails();
   qDetailLine(more, "From the release notes", advice.note_quote || "");
   qDetailLine(more, advice.quote_from === "device" ? "From the device"
@@ -8752,12 +8815,8 @@ function makeUpdateCard(u) {
     qDetailLine(more, "The change brAIn would make first", " ");
     more.appendChild(el("pre", "qdpre", advice.edit));
   }
-  // True on every card — nothing unattended installs one — and said only
-  // where no Apply sits under it, so the line never reads against a press.
-  if (!installable) {
-    qDetailLine(more, "Note", "brAIn never installs an update itself; Apply "
-      + "is offered only on an update it checked as safe.");
-  }
+  qDetailLine(more, "Note", "brAIn never installs an update by itself; "
+    + "Update now installs it when you press it.");
   card.appendChild(more);
   const actions = el("div", "card-actions");
   const btns = [];
@@ -8780,29 +8839,18 @@ function makeUpdateCard(u) {
   };
   let menu;
   if (installable) {
-    const apply = qButton("Apply", true);
-    apply.addEventListener("click", async () => {
-      busy(true);
-      try {
-        await api("api/upgrades/install", { method: "POST", body: JSON.stringify({
-          entity_id: u.entity_id, latest: u.latest || "" }) });
-        toast(`Installing ${name} — Home Assistant is updating it`);
-        await refreshToday();
-        renderFindings();
-      } catch (e) {
-        toast(e.message || "that didn't work");
-        busy(false);
-      }
-    });
-    btns.push(apply);
-    actions.appendChild(apply);
+    const now = updateNowButton(u, true, busy);
+    btns.push(now);
+    actions.appendChild(now);
     menu = [["", "Add to To Do", "Install it yourself later; it moves to your list.",
       addToList]];
   } else {
     const list = qButton("Add to To Do", true);
     list.addEventListener("click", addToList);
-    btns.push(list);
+    const now = updateNowButton(u, false, busy);
+    btns.push(list, now);
     actions.appendChild(list);
+    actions.appendChild(now);
     menu = [["", "Check again", "brAIn reads the notes and the device once more.",
       async () => {
         try {
@@ -8826,8 +8874,9 @@ function makeUpdateCard(u) {
 // check could not tell), as ONE entry naming them (#2078). Four full cards
 // each saying "This needs you" and that brAIn could not tell were most of
 // the badge and said one thing four times; this is one decision, counted
-// once, with one press for all of them. Each one's own reason is under
-// Details, and a Wait or a checked Safe keeps its own card.
+// once. Each update is a row with its own Update now (#2119) — never one
+// press installing them all — and each one's reason is under Details. A
+// Wait or a checked Safe keeps its own card.
 function updateName(u) {
   return u.title || u.entity_id;
 }
@@ -8835,26 +8884,40 @@ function updateName(u) {
 function makeUpdatesFold(list) {
   const n = list.length;
   const names = list.map((u) => `${updateName(u)} (${u.installed || "?"} → ${u.latest || "?"})`);
-  const said = names.length < 2 ? names[0]
-    : `${names.slice(0, -1).join(", ")} and ${names[names.length - 1]}`;
   const card = qCard({ id: "updates:routine", chip: "tidy",
     meta: [n === 1 ? "1 update" : `${n} updates`],
     title: n === 1 ? `Install the update for ${updateName(list[0])}`
       : `Install ${n} updates when it suits you`,
-    body: `${said}. brAIn could not judge ${n === 1 ? "it" : "them"} for this house; `
+    body: `brAIn could not judge ${n === 1 ? "it" : "them"} for this house; `
       + "the reason for each is under Details." });
+  const btns = [];
+  const busy = (on) => btns.forEach((b) => { b.disabled = on; });
+  const rows = el("ul", "qupdrows");
+  list.forEach((u) => {
+    const row = el("li", "qupdrow");
+    const what = el("span", "qupdname");
+    what.appendChild(el("b", null, updateName(u)));
+    what.appendChild(el("span", "qupdver", `${u.installed || "?"} → ${u.latest || "?"}`));
+    row.appendChild(what);
+    const now = updateNowButton(u, false, busy);
+    btns.push(now);
+    row.appendChild(now);
+    rows.appendChild(row);
+  });
+  card.appendChild(rows);
+  card.appendChild(el("p", "findrisk", "Home Assistant backs up first where an "
+    + "update offers it; an update cannot be undone from here."));
   const more = qDetails();
   list.forEach((u) => qDetailLine(more, updateName(u), (u.advice || {}).reason || ""));
-  qDetailLine(more, "Note", "brAIn never installs an update itself; Apply "
-    + "is offered only on an update it checked as safe.");
+  qDetailLine(more, "Note", "brAIn never installs an update by itself; "
+    + "Update now installs that one when you press it.");
   card.appendChild(more);
   const actions = el("div", "card-actions");
-  const btns = [];
   const keys = list.map((u) => u.key);
   const title = card.querySelector(".card-title").textContent;
   const add = qButton("Add to To Do", true);
   add.addEventListener("click", async () => {
-    btns.forEach((b) => { b.disabled = true; });
+    busy(true);
     try {
       takeTodo(await api("api/todo", { method: "POST", body: JSON.stringify({
         text: n === 1 ? `Install the update for ${updateName(list[0])}`
@@ -8869,7 +8932,7 @@ function makeUpdatesFold(list) {
       toast("Added to To Do");
     } catch (e) {
       toast(e.message || "that didn't work");
-      btns.forEach((b) => { b.disabled = false; });
+      busy(false);
     }
   });
   btns.push(add);
@@ -14644,6 +14707,131 @@ async function loadHeaderTabs() {
 }
 setTimeout(loadHeaderTabs, 0);
 
+// ---- the theme switch (#2120) ---------------------------------------------
+// The owner: "a theme selection slider in the header like websites have
+// (auto, dark, light) that sets the theme for the page I'm on and HA".
+// The one theme control: ⚙ › Dashboard keeps only Morph's shade for dark.
+// A press sets Home Assistant's dark mode for this browser — through the
+// shell inside it (`setMode` in shell.js fires the frontend's own
+// `settheme`), else on Home Assistant's root element when this page is
+// framed by it, else in the stored setting itself — and the page follows.
+const themeSw = { mode: storedThemeMode(), pin: "", pressedAt: 0 };
+
+function paintThemeSwitch() {
+  const box = $("#themeSwitch");
+  if (!box) return;
+  box.style.setProperty("--ts-i", String(Math.max(0, THEME_MODES.indexOf(themeSw.mode))));
+  box.querySelectorAll(".tsopt").forEach((b) => {
+    const on = b.dataset.mode === themeSw.mode;
+    b.setAttribute("aria-checked", on ? "true" : "false");
+    b.tabIndex = on ? 0 : -1;
+  });
+}
+
+// The page's colours cross-fade while the theme changes (`html.theming`).
+let themeFadeT = 0;
+function themeFade() {
+  if (window.matchMedia && matchMedia("(prefers-reduced-motion: reduce)").matches) return;
+  document.documentElement.classList.add("theming");
+  clearTimeout(themeFadeT);
+  themeFadeT = setTimeout(() => document.documentElement.classList.remove("theming"), 700);
+}
+
+// What the shell says the choice is: Home Assistant's, or a Morph theme
+// saved before the switch existed. A press wins over a report that left
+// before Home Assistant had taken it.
+function takeShellThemeMode(mode, pin) {
+  if (!THEME_MODES.includes(mode)) return;
+  themeSw.pin = pin === "dark" || pin === "light" || pin === "medium" ? pin : "";
+  if (mode !== themeSw.mode && Date.now() - themeSw.pressedAt < 1500) return;
+  themeSw.mode = mode;
+  paintThemeSwitch();
+}
+
+function tellHomeAssistantTheme(mode) {
+  const dark = mode === "dark" ? true : mode === "light" ? false : undefined;
+  let root = null;
+  try { root = window.top !== window ? window.top.document.querySelector("home-assistant") : null; } catch (e) { /* another origin */ }
+  if (root) {
+    root.dispatchEvent(new CustomEvent("settheme", { bubbles: true, composed: true, detail: { dark } }));
+    return;
+  }
+  try {
+    const sel = JSON.parse(localStorage.getItem("selectedTheme") || "null") || {};
+    if (dark === undefined) delete sel.dark; else sel.dark = dark;
+    localStorage.setItem("selectedTheme", JSON.stringify(sel));
+  } catch (e) { /* storage refused: this page still changed */ }
+}
+
+function setThemeMode(mode) {
+  if (!THEME_MODES.includes(mode)) return;
+  themeFade();
+  themeSw.mode = mode;
+  themeSw.pressedAt = Date.now();
+  paintThemeSwitch();
+  if (SHELL) {
+    shellPost({ theme: mode });
+    // A Morph theme saved before the switch held every device whatever
+    // this said; the switch is the one control now, so it lets go.
+    if (themeSw.pin) {
+      themeSw.pin = "";
+      dashRequest("settings", { patch: { theme: "auto" } });
+    }
+  } else {
+    const was = document.documentElement.dataset.scheme;
+    applyScheme(mode);
+    tellHomeAssistantTheme(mode);
+    // The cards carry the page's light or dark (`cardDoc`): a new one
+    // redraws them.
+    if (was !== document.documentElement.dataset.scheme) render();
+  }
+}
+
+const themeCompact = () => window.matchMedia && matchMedia("(max-width: 1199.98px)").matches;
+function openThemeSwitch(on) {
+  const box = $("#themeSwitch");
+  if (!box) return;
+  box.classList.toggle("open", on);
+}
+
+(() => {
+  const box = $("#themeSwitch");
+  if (!box) return;
+  paintThemeSwitch();
+  box.addEventListener("click", (ev) => {
+    const b = ev.target.closest(".tsopt");
+    if (!b) return;
+    // Below 1200px the folded pill opens first; a keyboard's press (no
+    // pointer, `detail` 0) chooses at once.
+    if (themeCompact() && !box.classList.contains("open") && ev.detail !== 0) {
+      openThemeSwitch(true);
+      return;
+    }
+    setThemeMode(b.dataset.mode);
+    if (themeCompact()) setTimeout(() => openThemeSwitch(false), 450);
+  });
+  box.addEventListener("keydown", (ev) => {
+    const step = { ArrowRight: 1, ArrowDown: 1, ArrowLeft: -1, ArrowUp: -1 }[ev.key];
+    if (ev.key === "Escape") { openThemeSwitch(false); return; }
+    if (!step) return;
+    ev.preventDefault();
+    const next = THEME_MODES[(THEME_MODES.indexOf(themeSw.mode) + step + THEME_MODES.length) % THEME_MODES.length];
+    setThemeMode(next);
+    const b = box.querySelector(`.tsopt[data-mode="${next}"]`);
+    if (b) b.focus();
+  });
+  document.addEventListener("pointerdown", (ev) => {
+    if (box.classList.contains("open") && !box.contains(ev.target)) openThemeSwitch(false);
+  }, true);
+  // Another tab, or Home Assistant's Profile, changed it.
+  window.addEventListener("storage", (ev) => {
+    if (ev.key !== "selectedTheme" || SHELL) return;
+    themeSw.mode = storedThemeMode();
+    applyScheme(themeSw.mode);
+    paintThemeSwitch();
+  });
+})();
+
 // ---- the clock beside ⚙ ---------------------------------------------------
 // The owner: "I think a clock should be visible all the time." The time, in the
 // 12- or 24-hour preference Home Assistant holds for this person when it
@@ -14866,6 +15054,7 @@ if (SHELL) {
       shellState.clock = d.state.clock === 12 || d.state.clock === 24 ? d.state.clock : 0;
       const themeWas = document.documentElement.dataset.theme;
       applyShellTheme(d.state.theme);
+      takeShellThemeMode(d.state.mode, d.state.pin);
       // The cards are drawn in the shell's theme: a new one redraws them.
       if (themeWas && themeWas !== document.documentElement.dataset.theme) render();
       syncShellClock();
@@ -21484,7 +21673,9 @@ let dashRegenSure = false;
 const DASH_PICKS = {
   tell_model: [["", "brAIn's default"], ["sonnet", "Sonnet"], ["opus", "Opus"], ["haiku", "Haiku"]],
   hold_ms: [[400, "Quick"], [540, "Normal"], [800, "Slow"]],
-  theme: [["auto", "Follow Home Assistant"], ["dark", "Dark"], ["medium", "Medium"], ["light", "Light"]],
+  // Light or dark is the header's switch (#2120); this is only the shade
+  // Morph uses when it is dark, under its own key (`dark_shade`).
+  dark_shade: [["dark", "Dark"], ["medium", "Medium"]],
   learning_hours: [[12, "Twice a day"], [24, "Daily"], [72, "Every 3 days"], [168, "Weekly"]],
   learn_model: [["", "brAIn's default"], ["haiku", "Haiku"], ["sonnet", "Sonnet"], ["opus", "Opus"]],
 };
@@ -21553,7 +21744,11 @@ function renderDashboard() {
     + dashPick("tell_model", "Model for changes", s.tell_model)
     + dashPick("hold_ms", "How long a hold takes", s.hold_ms)
     + `<p class="hint tight">In Edit, hold anything and tell brAIn what to change. Every change is one entry in History below, with an Undo.</p>`);
-  parts.push(`<h4 class="sethead">Appearance</h4>` + dashPick("theme", "Theme", s.theme)
+  const pinned = s.theme === "dark" || s.theme === "light" || s.theme === "medium";
+  parts.push(`<h4 class="sethead">Appearance</h4>` + dashPick("dark_shade", "When it is dark", s.dark_shade || "dark")
+    + `<p class="hint tight">${pinned
+      ? `The dashboard is held ${s.theme} on every device, as it was set before the header had a switch. Choosing Auto, Light or Dark there lets it go.`
+      : "Light, dark or the device's own is the switch in the header, for this browser and Home Assistant."}</p>`
     + dashSwitch("reduce_motion", "Reduce motion", "Things move straight to where they belong instead of springing there.", s.reduce_motion));
   parts.push(`<h4 class="sethead">Header tabs</h4>` + dashTabsHtml(s.header_tabs || {})
     + `<p class="hint tight">The name and icon of each tab in the header, on every device of the house. A blank name is the tab's own.</p>`

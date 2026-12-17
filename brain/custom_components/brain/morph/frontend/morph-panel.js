@@ -496,7 +496,13 @@ class MorphPanel extends HTMLElement {
     }
     this._seMemo = new Map();
     const set = this.settings();
-    const theme = set.theme && set.theme !== 'auto' ? set.theme : (this.hass.themes && typeof this.hass.themes.darkMode === 'boolean' ? (this.hass.themes.darkMode ? 'dark' : 'light') : window.matchMedia && matchMedia('(prefers-color-scheme: light)').matches ? 'light' : 'dark');
+    // Light or dark is Home Assistant's, set for this browser by the switch
+    // in brAIn's header (#2120). A saved `dark`, `medium` or `light` keeps
+    // its meaning — that theme on every device — until the switch is
+    // pressed (it clears it to auto). `dark_shade` is which dark auto draws.
+    const pin = set.theme === 'dark' || set.theme === 'light' || set.theme === 'medium' ? set.theme : '';
+    let theme = pin || (this.hass.themes && typeof this.hass.themes.darkMode === 'boolean' ? (this.hass.themes.darkMode ? 'dark' : 'light') : window.matchMedia && matchMedia('(prefers-color-scheme: light)').matches ? 'light' : 'dark');
+    if (!pin && theme === 'dark' && set.dark_shade === 'medium') theme = 'medium';
     // boot.js draws its outline in the theme this page last used.
     if (theme !== this._savedTheme) { this._savedTheme = theme; try { localStorage.setItem('morph.theme', theme); } catch (e) { /* storage refused */ } }
     // brAIn at work: the mark breathes and the strip's edge shimmers (house change).
@@ -766,7 +772,8 @@ class MorphPanel extends HTMLElement {
   // draw itself in, and whether Edit (or Done and YAML) belongs there. Sent
   // only when it changes; the shell passes it to brAIn's page.
   chrome(theme) {
-    const c = { theme, admin: this.admin(), edit: !!this.s.edit, yaml: this.s.yaml != null };
+    const t = this.settings().theme;
+    const c = { theme, pin: t === 'dark' || t === 'light' || t === 'medium' ? t : '', admin: this.admin(), edit: !!this.s.edit, yaml: this.s.yaml != null };
     const key = JSON.stringify(c);
     if (key === this._chromeKey) return;
     this._chromeKey = key;

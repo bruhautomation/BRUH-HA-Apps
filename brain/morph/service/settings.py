@@ -11,6 +11,7 @@ from __future__ import annotations
 import paths
 
 THEMES = ("auto", "dark", "light", "medium")
+DARK_SHADES = ("dark", "medium")
 MODELS = ("", "haiku", "sonnet", "opus")
 
 DEFAULTS = {
@@ -20,6 +21,9 @@ DEFAULTS = {
     "tell_model": "",
     "learn_model": "",
     "theme": "auto",
+    # Which dark Morph draws when Home Assistant is dark and `theme` is
+    # auto (#2120): its own key, so no saved `theme` changes meaning.
+    "dark_shade": "dark",
     "reduce_motion": False,
     "hold_ms": 540,
     # A habit whose prediction was ignored is halved, and one use restores
@@ -87,6 +91,7 @@ def clean(s: dict) -> dict:
     except (TypeError, ValueError):
         pass  # an unreadable hold time keeps the default
     out["theme"] = s.get("theme") if s.get("theme") in THEMES else "auto"
+    out["dark_shade"] = s.get("dark_shade") if s.get("dark_shade") in DARK_SHADES else "dark"
     for key in ("tell_model", "learn_model"):
         out[key] = s.get(key) if s.get(key) in MODELS else ""
     out["habit_weights"] = clean_weights(s.get("habit_weights"))

@@ -28,8 +28,9 @@ Three guardrails, each held in code rather than in the prompt:
     `update.install` or any Supervisor endpoint that changes anything;
     it reads states, one WebSocket command that returns text, and files
     under /config, and the run it is handed holds reading tools only.
-    Installing is a person's press on a checked "safe" verdict, made by
-    the server (`h_upgrades_install`), never by this module or a timer.
+    Installing is a person's press of Update now on the card, made by
+    the server (`h_upgrades_install`), never by this module or a timer;
+    the verdict is what the card says beside that press.
 
 The config is read file by file and never `secrets.yaml`; a line whose key
 is a credential has its value blanked before anything is sent, and the

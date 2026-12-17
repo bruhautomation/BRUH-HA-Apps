@@ -2,6 +2,17 @@
 
 All notable changes to **brAIn**, newest first. This project adheres to [Semantic Versioning](https://semver.org).
 
+## 5.5.140
+
+### Added
+
+- A theme switch in brAIn's header: Auto, Light or Dark, with a sliding thumb and a gentle colour cross-fade. It sets Home Assistant's own light or dark mode for this browser (the same setting as the Profile page's Dark mode), and brAIn's page, its insight cards and Morph follow. On a phone it folds to the chosen icon and opens on a press (#2120).
+
+### Changed
+
+- Every update card on Needs you has **Update now**, whatever brAIn's verdict: a checked safe update leads with it, and a Wait or a Can't tell shows brAIn's reason beside it so you decide. The folded routine updates list each one with its own Update now, never one press for all. An update installs only on your press, only for the version shown on the card, with a backup where the update offers one (#2119).
+- ⚙ › Dashboard › Appearance asks only which shade Morph uses when it is dark (Dark or Medium); light or dark itself comes from the header switch. A theme saved before this keeps meaning exactly what it did until you press the switch (#2120).
+
 ## 5.5.139
 
 ### Fixed
