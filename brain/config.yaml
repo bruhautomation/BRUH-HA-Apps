@@ -1,7 +1,7 @@
 ---
 name: "brAIn"
 description: "Give your smart home a mind — Claude with full run of Home Assistant: every entity, device, area, dashboard and automation, plus insights, findings, memory, voice and a terminal"
-version: "5.5.146"
+version: "5.5.147"
 slug: "brain"
 init: false
 
@@ -23,7 +23,7 @@ arch:
   - amd64
 
 # External resources
-url: "https://github.com/bruhautomation/BRUH-HA-Apps/tree/main/brain"
+url: "https://www.bruhautomation.com/brain/"
 
 # Web interface configuration.
 #

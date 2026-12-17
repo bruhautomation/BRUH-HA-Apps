@@ -16,8 +16,8 @@
     "http",
     "websocket_api"
   ],
-  "documentation": "https://github.com/bruhautomation/BRUH-HA-Apps/tree/main/brain",
+  "documentation": "https://www.bruhautomation.com/brain/",
   "integration_type": "service",
   "iot_class": "local_polling",
-  "version": "5.5.146"
+  "version": "5.5.147"
 }

@@ -1,7 +1,7 @@
 ---
 name: "BRUH Books"
 description: "The family's bookshelf on every tablet in the house: read-aloud video storybooks that wait for you to turn the page, picture books with paper page turns, and a novel reader"
-version: "0.1.7"
+version: "0.1.8"
 slug: "bruh-books"
 init: false
 
@@ -13,7 +13,7 @@ arch:
   - aarch64
   - amd64
 
-url: "https://github.com/bruhautomation/BRUH-HA-Apps/tree/main/bruh-books"
+url: "https://www.bruhautomation.com/bruh-books/"
 
 apparmor: true
 

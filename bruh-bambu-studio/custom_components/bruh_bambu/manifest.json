@@ -4,11 +4,11 @@
   "codeowners": ["@bruhautomation"],
   "config_flow": true,
   "dependencies": ["http"],
-  "documentation": "https://github.com/bruhautomation/BRUH-HA-Apps/tree/main/bruh-bambu-studio",
+  "documentation": "https://www.bruhautomation.com/bruh-bambu-studio/",
   "integration_type": "service",
   "iot_class": "local_push",
   "issue_tracker": "https://github.com/bruhautomation/BRUH-HA-Apps/issues",
   "requirements": [],
   "single_config_entry": true,
-  "version": "0.5.16"
+  "version": "0.5.17"
 }

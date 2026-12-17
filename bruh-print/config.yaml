@@ -1,7 +1,7 @@
 ---
 name: "BRUH Print"
 description: "Design and print labels on a USB DYMO LabelWriter from Home Assistant — a full label designer, fill-in-the-blank templates, Twin Turbo roll selection, and a Lovelace card"
-version: "0.15.12"
+version: "0.15.13"
 slug: "bruh-print"
 init: false
 
@@ -20,7 +20,7 @@ arch:
   - aarch64
   - amd64
 
-url: "https://github.com/bruhautomation/BRUH-HA-Apps/tree/main/bruh-print"
+url: "https://www.bruhautomation.com/bruh-print/"
 
 # AppArmor profile — see apparmor.txt next to this file. Same host-escape
 # denials as the other add-ons, plus the one thing that is specific here:

@@ -4,11 +4,11 @@
   "codeowners": ["@bruhautomation"],
   "config_flow": true,
   "dependencies": ["http", "frontend"],
-  "documentation": "https://github.com/bruhautomation/BRUH-HA-Apps/tree/main/gardenrx",
+  "documentation": "https://www.bruhautomation.com/gardenrx/",
   "integration_type": "service",
   "iot_class": "local_polling",
   "issue_tracker": "https://github.com/bruhautomation/BRUH-HA-Apps/issues",
   "requirements": [],
   "single_config_entry": true,
-  "version": "0.2.25"
+  "version": "0.2.26"
 }

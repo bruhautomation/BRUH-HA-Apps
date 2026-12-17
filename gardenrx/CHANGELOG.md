@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.2.26
+
+### Changed
+
+- The app's page link in the Home Assistant app store and the integration's Documentation link now open its overview on bruhautomation.com (https://www.bruhautomation.com/gardenrx/) instead of its folder on GitHub.
+
 ## 0.2.25
 
 ### Fixed

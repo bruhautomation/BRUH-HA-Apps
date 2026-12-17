@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.1.10
+
+### Changed
+
+- The app's page link in the Home Assistant app store and the integration's Documentation link now open its overview on bruhautomation.com (https://www.bruhautomation.com/bruh-twinkly/) instead of its folder on GitHub.
+
 ## 0.1.9
 
 ### Fixed
