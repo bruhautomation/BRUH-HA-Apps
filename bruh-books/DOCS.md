@@ -150,8 +150,12 @@ book made like this keeps the music going and the picture alive:
 
 - `video` holds the picture, the reading voice and the sound effects, and
   **no music**.
-- `music` is the score alone. The app loops it for as long as the book is
+- `music` is the score alone, best as a `.wav` cut to loop exactly (an MP3
+  or AAC file has a sliver of silence at each end that is heard as a gap).
+  The app loops it for as long as the book is
   open, quieter under the voice and fuller while a page waits.
+- `music_under` (0.05 to 1, 0.42 if left out) is how much of the music is
+  left under the reading voice. While a page waits it plays in full.
 - `music_stops_at` is the second the video's own ending takes over (the last
   page can carry its own final chord in `video`); the looping music fades
   out there. Leave it out and the music loops to the end.

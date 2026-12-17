@@ -285,8 +285,8 @@
      music baked into the video cannot: that stops with the picture. Played
      through Web Audio so it loops without a gap and can be turned down under
      the reading voice, which an iPad will not do for an <audio> element. */
-  function musicBed(url, stopsAt) {
-    const UNDER = 0.42;                           // while the page is being read
+  function musicBed(url, stopsAt, under) {
+    const UNDER = under || 0.42;                  // while the page is being read
     let level = UNDER;
     let silenced = false;
     let closed = false;
@@ -359,7 +359,7 @@
     let frame = 0;
     let auto = BB.store.get('video.auto', false);
     const life = new AbortController();
-    const music = book.video.music ? musicBed(BB.fileUrl(book, book.video.music), book.video.music_stops_at) : null;
+    const music = book.video.music ? musicBed(BB.fileUrl(book, book.video.music), book.video.music_stops_at, book.video.music_under) : null;
 
     const video = el('video', { src: BB.fileUrl(book, book.video.file), playsinline: true, 'webkit-playsinline': true, preload: 'auto' });
     const counter = el('span', { class: 'counter' });

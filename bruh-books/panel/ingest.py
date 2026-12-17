@@ -462,7 +462,8 @@ def _video_extras(archive, base: str, wanted: dict, work: str, video: dict) -> N
 
     `music`: the score as its own file. The reader plays it on a loop of its
     own, so it carries on while a page waits to be turned. `music_stops_at`:
-    the second the video's own ending takes over from it.
+    the second the video's own ending takes over from it. `music_under`: how
+    much of the music is left under the reading voice (1 is all of it).
     A page's `hold`: [from, to] inside that page, a stretch the reader loops
     while it waits, so the picture keeps moving.
     """
@@ -475,6 +476,9 @@ def _video_extras(archive, base: str, wanted: dict, work: str, video: dict) -> N
         if isinstance(stops, (int, float)) and not isinstance(stops, bool) \
                 and 0 < stops <= video["duration"]:
             video["music_stops_at"] = round(float(stops), 2)
+        under = wanted.get("music_under")
+        if isinstance(under, (int, float)) and not isinstance(under, bool) and 0.05 <= under <= 1:
+            video["music_under"] = round(float(under), 2)
     for given in wanted.get("pages") or []:
         hold = given.get("hold") if isinstance(given, dict) else None
         if not (isinstance(hold, list) and len(hold) == 2
