@@ -260,6 +260,48 @@ BB.cover = function (book, size) {
   return face;
 };
 
+/* Press and hold a book on the shelf to forget where everyone was in it. */
+function holdToReset(button, book) {
+  let timer = null;
+  let from = null;
+  let held = false;
+  const stop = () => { clearTimeout(timer); timer = null; };
+  button.addEventListener('pointerdown', (event) => {
+    held = false;
+    from = { x: event.clientX, y: event.clientY };
+    stop();
+    timer = setTimeout(() => { held = true; BB.haptic(); askReset(book); }, 600);
+  });
+  button.addEventListener('pointermove', (event) => {
+    if (from && Math.hypot(event.clientX - from.x, event.clientY - from.y) > 10) stop();   // scrolling the shelf
+  });
+  for (const name of ['pointerup', 'pointercancel', 'pointerleave']) button.addEventListener(name, stop);
+  // The hold must not also open the book, or bring up the browser's own menu.
+  button.addEventListener('click', (event) => { if (held) { event.preventDefault(); event.stopImmediatePropagation(); held = false; } }, true);
+  button.addEventListener('contextmenu', (event) => event.preventDefault());
+}
+
+function askReset(book) {
+  const progress = BB.state.progress[book.id];
+  BB.dialog((box, close) => {
+    box.append(BB.el('h2', {}, book.title),
+      BB.el('p', { class: 'dim' }, progress
+        ? (progress.done ? 'This book is finished. Start it fresh, without its star?' : 'Forget where you were and start this book from the beginning?')
+        : 'This book has not been started yet.'),
+      BB.el('div', { class: 'row end' },
+        BB.el('button', { class: 'btn ghost', autofocus: true, onclick: () => close(false) }, progress ? 'Keep my place' : 'OK'),
+        progress ? BB.el('button', { class: 'btn primary', onclick: async () => {
+          try {
+            await BB.api('progress/' + book.id, { json: { clear: true } });
+            delete BB.state.progress[book.id];
+            close(true);
+            BB.toast('Back to the beginning.');
+            BB.renderShelf();
+          } catch (error) { BB.toast(error.message); }
+        } }, 'Start over') : null));
+  });
+}
+
 function bookCard(book, options) {
   const progress = BB.state.progress[book.id];
   const height = (options && options.height) || 200;
@@ -274,6 +316,7 @@ function bookCard(book, options) {
     face.append(BB.el('span', { class: 'meter' }, BB.el('i', { style: { width: Math.max(4, progress.frac * 100) + '%' } })));
   }
   card.style.width = face.style.width;
+  holdToReset(card, book);
   card.append(face,
     BB.el('span', { class: 'book-title' }, (book.series && book.number != null ? book.number + '. ' : '') + book.title),
     BB.el('span', { class: 'book-meta' }, KIND_WORDS[book.kind](book)));
@@ -297,8 +340,10 @@ function heroFor(books) {
   const progress = BB.state.progress[pick.id];
   const going = reading[0] === pick;
   heroFor.pick = pick;
+  const heroCover = BB.el('button', { class: 'hero-cover', 'aria-label': pick.title, onclick: () => { location.hash = '#/read/' + pick.id; } }, BB.cover(pick, 240));
+  holdToReset(heroCover, pick);
   return BB.el('section', { class: 'hero' },
-    BB.el('button', { class: 'hero-cover', 'aria-label': pick.title, onclick: () => { location.hash = '#/read/' + pick.id; } }, BB.cover(pick, 240)),
+    heroCover,
     BB.el('div', { class: 'hero-words' },
       BB.el('span', { class: 'eyebrow' }, going ? 'Keep reading' : (progress && progress.done ? 'Read it again' : 'New on the shelf')),
       BB.el('h1', {}, pick.title),

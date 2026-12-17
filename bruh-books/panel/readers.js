@@ -123,8 +123,8 @@
     };
   }
 
-  /* The way home is always on the screen. The bars step away while a book is
-     read; a child who wants another book must not have to find them first. */
+  /* The way home. It steps away with the bars while a book is read, and a
+     tap on the page brings both back. */
   function homeButton() {
     return el('button', { class: 'home', 'aria-label': 'Back to the shelf', title: 'Back to the shelf',
       onclick: (event) => { event.stopPropagation(); BB.haptic('soft'); leave(); } }, icon('home'));
@@ -529,29 +529,66 @@
 
   /* ---------------------------------------------------------------- pages */
 
+  /* The sound of a page turning. A house may put its own recording in the
+     library folder as page-turn.mp3 (or .wav, .m4a) and that is played;
+     otherwise it is made here: a soft, dull rustle that swells and falls,
+     then the page landing. No bright hiss and no sweep, which is what made
+     the first version sound like a whoosh and not like paper. */
   let audioContext = null;
+  let ownTurn;                                   // undefined: not asked yet; null: none
   function paperSound() {
     try {
       audioContext = audioContext || new (window.AudioContext || window.webkitAudioContext)();
       const ctx = audioContext;
       if (ctx.state === 'suspended') ctx.resume();
-      const length = Math.floor(ctx.sampleRate * 0.34);
-      const buffer = ctx.createBuffer(1, length, ctx.sampleRate);
+      if (ownTurn === undefined) {
+        ownTurn = null;
+        fetch('./sounds/page-turn').then((response) => (response.status === 200 ? response.arrayBuffer() : Promise.reject(new Error('none'))))
+          .then((bytes) => new Promise((resolve, reject) => ctx.decodeAudioData(bytes, resolve, reject)))
+          .then((buffer) => { ownTurn = buffer; })
+          .catch(() => { ownTurn = null; });
+      }
+      const out = ctx.createGain();
+      out.connect(ctx.destination);
+      const source = ctx.createBufferSource();
+      if (ownTurn) {
+        out.gain.value = 0.6;
+        source.buffer = ownTurn;
+        source.connect(out);
+        source.start();
+        return;
+      }
+      const rate = ctx.sampleRate;
+      const length = Math.floor(rate * 0.5);
+      const buffer = ctx.createBuffer(1, length, rate);
       const data = buffer.getChannelData(0);
+      // Paper is many small crackles, not a steady hiss: the loudness wanders.
+      let wander = 0.6;
+      let low = 0;
       for (let i = 0; i < length; i++) {
         const t = i / length;
-        data[i] = (Math.random() * 2 - 1) * Math.sin(Math.PI * t) ** 1.5 * (0.6 + 0.4 * Math.sin(t * 40));
+        if (i % 180 === 0) wander = 0.35 + Math.random() * 0.65;
+        const swell = t < 0.3 ? (t / 0.3) ** 2 : Math.max(0, 1 - (t - 0.3) / 0.5) ** 2;
+        low += ((Math.random() * 2 - 1) - low) * 0.35;          // a first, gentle low-pass
+        data[i] = low * swell * wander;
       }
-      const source = ctx.createBufferSource();
+      // The page landing: one soft, low pat near the end.
+      const pat = Math.floor(rate * 0.36);
+      let thud = 0;
+      for (let i = 0; i < Math.floor(rate * 0.07) && pat + i < length; i++) {
+        thud += ((Math.random() * 2 - 1) - thud) * 0.04;
+        data[pat + i] += thud * 2.2 * (1 - i / (rate * 0.07)) ** 2;
+      }
       source.buffer = buffer;
-      const filter = ctx.createBiquadFilter();
-      filter.type = 'bandpass';
-      filter.Q.value = 0.8;
-      filter.frequency.setValueAtTime(900, ctx.currentTime);
-      filter.frequency.exponentialRampToValueAtTime(3800, ctx.currentTime + 0.3);
-      const gain = ctx.createGain();
-      gain.gain.value = 0.16;
-      source.connect(filter).connect(gain).connect(ctx.destination);
+      const soften = ctx.createBiquadFilter();
+      soften.type = 'lowpass';
+      soften.frequency.value = 2600;
+      soften.Q.value = 0.3;
+      const thin = ctx.createBiquadFilter();
+      thin.type = 'highpass';
+      thin.frequency.value = 180;
+      out.gain.value = 0.22;
+      source.connect(soften).connect(thin).connect(out);
       source.start();
     } catch (_) { /* a book turns silently where sound is not allowed */ }
   }
@@ -809,7 +846,10 @@
 
     gestures(stage, { onNext: () => step(1), onPrev: () => step(-1), onMiddle: () => bars.toggle(), onHold: sayWordAt, zoomed: zoom.zoomed });
     keys({ ArrowRight: () => step(1), ' ': () => step(1), PageDown: () => step(1), ArrowLeft: () => step(-1), PageUp: () => step(-1), Escape: leave }, life.signal);
-    window.addEventListener('resize', () => { zoom.reset(false); arrange(firstPageShown()); }, { signal: life.signal });
+    const refit = () => { zoom.reset(false); arrange(firstPageShown()); };
+    window.addEventListener('resize', refit, { signal: life.signal });
+    // A tablet's browser bars sliding away change the room without a `resize`.
+    if (window.visualViewport) window.visualViewport.addEventListener('resize', refit, { signal: life.signal });
 
     arrange(startAt && startAt.page != null ? Math.round(startAt.page) : 0);
     bars.show();

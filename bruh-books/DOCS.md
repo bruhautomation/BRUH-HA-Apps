@@ -56,13 +56,16 @@ lock: do not put anything here that must stay private from an older one.
 
 ## Reading
 
+To start a book over, press and hold it on the shelf and choose **Start
+over**. That forgets the place (and the star) for the whole house.
+
 **Video storybooks.** The book reads a page aloud, then stops and shows
 **Turn the page**. Tap it, tap anywhere, or swipe. The buttons at the bottom
 go back a page, read the page again, and pause. The ∞ button keeps reading
 without stopping, like an ordinary video.
 
-The **Home** button at the top left is always there and goes back to the
-shelf.
+The **Home** button at the top left goes back to the shelf. It steps away
+with the other controls while you read; tap the page to bring them back.
 
 **Picture books.** Tap the right side or swipe to turn the page, the left
 side to go back, the middle for the controls. Pinch to enlarge a page, drag
@@ -191,6 +194,12 @@ A novel from chapter files (`.md` or `.html`):
   whole house: a book started on one tablet carries on from another.
 
 ## Good to know
+
+- The page-turn sound is made by the app. To use your own recording, put it
+  in `media/bruh-books` named `page-turn.mp3` (or `.wav`, `.m4a`, up to
+  5 MB). The speaker button in a picture book turns the sound off.
+- In Safari itself, the browser's own bars lie over the top and bottom of
+  the page. Opened from the Home Screen icon there are none.
 
 - A tap you can feel works on Android, and on iPhone and iPad from iOS 18.
 - A tablet's volume buttons set the sound. On an iPad the music stops with
