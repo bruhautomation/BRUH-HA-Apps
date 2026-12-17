@@ -29,7 +29,7 @@ const FL_OZ_PER: Record<string, number> = {
 /** Ounces (weight) per unit. */
 const OZ_PER: Record<string, number> = { oz: 1, lb: 16, g: 1 / 28.3495 };
 
-import { containerNoun, formForUnit, parseSize } from '@/lib/container';
+import { containerNoun, formForUnit } from '@/lib/container';
 
 /** At most `digits` decimals (one by default), no trailing zeros; a sliver above zero is "<0.1". */
 export function stockNumber(n: number, digits = 1): string {
@@ -91,22 +91,4 @@ export function stockAmount(
   const n = containers != null && containers > 0 ? containers : 1;
   const noun = containerNoun(formForUnit(unit), n);
   return `${amountAgreeing(q * d.factor, cap * d.factor)} ${d.unit} left of ${stockNumber(cap * d.factor)} ${d.unit} in ${n} ${noun}`;
-}
-
-/**
- * A product's pack size ("16 fl oz", "4 lb") in the unit and rounding its
- * stock row uses, so the Catalog and Your stock name the same bottle the same
- * way: a size saved in millilitres after a unit change ("472.88 mL") reads
- * "16 fl oz", as printed on the bottle. Words after the size ("concentrate")
- * are kept; a label with no size in it is shown as written.
- */
-export function packSize(priceSize: string | null | undefined): string | null {
-  const label = priceSize?.trim();
-  if (!label) return null;
-  const { size, unit } = parseSize(label);
-  if (size == null || !(size > 0)) return label;
-  const d = displayUnit(unit, size);
-  const shown = `${stockNumber(size * d.factor)} ${d.unit}`;
-  const rest = label.replace(/^.*?\d[\d.]*\s*(?:fl\s*oz|gallons?|gal|lbs?|oz|ml|g)\b/i, '').trim();
-  return rest ? `${shown} ${rest}` : shown;
 }
