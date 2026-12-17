@@ -637,7 +637,15 @@ const button = {
       const val = on.length ? 'Sirens sounding' : cut.length ? unpluggedWords(ctx.hass, cut, all) : 'Sirens off';
       return stripFace({ kind: 'none', icon: 'shield', accent: 'var(--rose)', iconColor: 'var(--rose)', active: on.length > 0, action: on.length ? 'Silence' : 'Sound', armed: ctx.confirm || '', actionColor: on.length ? 'var(--indigo)' : 'var(--rose)', name: ctx.name, val, valColor: !on.length && cut.length ? 'var(--amber)' : undefined, hint: ctx.hint });
     }
-    if (ctx.card.options && ctx.card.options.all_media) { const on = mediaOn(ctx.hass); const pl = deviceCount(ctx.hass, on.filter((e) => ctx.hass.states[e].state === 'playing')); const n = deviceCount(ctx.hass, on); return stripFace({ kind: 'none', icon: 'power', accent: ctx.accent, active: on.length > 0, name: ctx.name, val: pl ? `${pl} playing` : n ? `${n} on` : 'Nothing playing', hint: ctx.hint }); }
+    // The status says what it counts, playing and then paused, never a
+    // bare "1 on": a house's own Media list showed nine screens On beside
+    // this button's "1 on", and neither said which "on" it meant (#2176).
+    if (ctx.card.options && ctx.card.options.all_media) {
+      const on = mediaOn(ctx.hass); const S = ctx.hass.states;
+      const pl = deviceCount(ctx.hass, on.filter((e) => S[e].state === 'playing'));
+      const pa = deviceCount(ctx.hass, on.filter((e) => ['paused', 'buffering'].includes(S[e].state)));
+      return stripFace({ kind: 'none', icon: 'power', accent: ctx.accent, active: on.length > 0, name: ctx.name, val: [pl ? `${pl} playing` : 'Nothing playing', pa ? `${pa} paused` : ''], hint: ctx.hint });
+    }
     const st = ctx.st; const script = domainOf(ctx.card.entity) === 'script';
     const last = st && (script ? st.attributes.last_triggered : st.state);
     const w = whenWord(last);
@@ -936,6 +944,18 @@ function deadProbe(ctx) {
   return probeOffline(ctx.hass, ctx.card.entity, rows.map((r) => [r.t, r.mean]).concat([[now, 0]]));
 }
 
+// A timestamp's state as words: a past one as pastWhen says it, capitalised
+// to lead a tile ("Yesterday 8:44 AM"); a coming one by its clock today, else
+// its date and clock. '' for a state that is not a time.
+function atWords(v) {
+  const t = Date.parse(String(v || '')); if (!t) return '';
+  const d = new Date(t); const now = new Date();
+  const w = t <= Date.now() ? pastWhen(d)
+    : d.toDateString() === now.toDateString() ? clock(d)
+      : `${d.toLocaleDateString([], { weekday: 'short', month: 'short', day: 'numeric' })}, ${clock(d)}`;
+  return w ? w[0].toUpperCase() + w.slice(1) : '';
+}
+
 const sensor = {
   item: { span: 1, grow: 2, dir: 'down', want: 3, hk: 'r' },
   accent: (ctx) => {
@@ -959,12 +979,16 @@ const sensor = {
     if (probe) return goneBox(ctx, 'Offline', 'mid', ic, probe.replace(/^Sensor offline · /, ''));
     // A span of an hour or more reads in hours and minutes, its unit in the words (#2090).
     const span = st && !mc ? spanWords(st.state, unit) : null;
-    const val = !st ? 'Missing' : mc || span || (isNaN(parseFloat(st.state)) ? stateWord(st) : fmt(st.state, ''));
+    // A timestamp sensor ("last load ended") is a time, said the way every
+    // past time is ("Yesterday 8:44 AM"), at a size that fits whole: its
+    // ISO string was drawn in the big figure and cut mid-time (#2177).
+    const at = st && !mc && dc === 'timestamp' ? atWords(st.state) : '';
+    const val = !st ? 'Missing' : mc || at || span || (isNaN(parseFloat(st.state)) ? stateWord(st) : fmt(st.state, ''));
     const old = outdoorStale(ctx.hass, ctx.card.entity);
     // How recently it reported (household rule), beside the unit.
     const fresh = st ? ago(st.last_reported || st.last_updated) : '';
-    const tail = [mc || span || isNaN(parseFloat(st && st.state)) ? '' : unit, off(st) && st ? stateWord(st) : offl || fresh].filter(Boolean).join(' · ');
-    return `<div class="box" style="box-shadow:inset 0 0 0 1px var(--line)${old ? ';opacity:.6' : ''}"><div class="row">${ic}<b class="ttl" style="font-size:13px">${esc(ctx.name)}</b>${old ? `<span class="hint">${esc(old)}</span>` : ctx.hint ? `<span class="hint">${esc(ctx.hint)}</span>` : ''}</div><div class="rowb"><span class="mid"${mc ? ' style="font-size:18px;font-weight:500;letter-spacing:0"' : ''}>${esc(val)}</span><span class="sm">${esc(tail)}</span></div>${st ? sparkline(ctx.hass, ctx.card.entity, ctx.accent, unit) : ''}</div>`;
+    const tail = [mc || span || isNaN(parseFloat(st && st.state)) ? '' : unit, off(st) && st ? stateWord(st) : offl || (at ? '' : fresh)].filter(Boolean).join(' · ');
+    return `<div class="box" style="box-shadow:inset 0 0 0 1px var(--line)${old ? ';opacity:.6' : ''}"><div class="row">${ic}<b class="ttl" style="font-size:13px">${esc(ctx.name)}</b>${old ? `<span class="hint">${esc(old)}</span>` : ctx.hint ? `<span class="hint">${esc(ctx.hint)}</span>` : ''}</div><div class="rowb"><span class="mid"${mc || at ? ' style="font-size:18px;font-weight:500;letter-spacing:0;white-space:normal;overflow-wrap:normal"' : ''}>${esc(val)}</span><span class="sm">${esc(tail)}</span></div>${st ? sparkline(ctx.hass, ctx.card.entity, ctx.accent, unit) : ''}</div>`;
   },
   more: (ctx) => histBlock(ctx),
   // A reading has nothing to switch: tap opens it in place (household rule).

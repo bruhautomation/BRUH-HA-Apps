@@ -343,6 +343,11 @@ export function cardFailure(e) {
 //   small  something to press under PHONE_TARGET px  {w, h}
 //   tiny   a diagram label under 12px as drawn       {px}
 //   over   a diagram label drawn on one of its lines
+//   overlap  words drawn over other words (a summary over its title)
+//   broken   a picture that did not load, drawn as a broken image
+// Text pushed past the edge of a box that hides its overflow (a Reset whose
+// label its row clips by 4px) is `cut` too; text wholly outside it (a
+// carousel's other slides) is hidden, not cut.
 export const PHONE_TARGET = 44;
 const PRESS = 'button, a[href], [role=button], [role=tab], select, summary, input:not([type=hidden])';
 export function cardFaults(el, max = 12) {
@@ -371,11 +376,27 @@ export function cardFaults(el, max = 12) {
     }
     return false;
   });
+  // Where each run of words is drawn, for `overlap`: the text node's own
+  // line boxes, not its element's (a block's box spans its width).
+  const runs = [];
+  const clipped = (n, r) => {
+    for (let a = up(n); a && a !== el; a = up(a)) {
+      if (!(a instanceof Element)) break;
+      const acs = getComputedStyle(a);
+      if (!/hidden|clip/.test(acs.overflowX + acs.overflowY)) continue;
+      const b = a.getBoundingClientRect();
+      const inside = r.left < b.right && r.right > b.left && r.top < b.bottom && r.bottom > b.top;
+      if (inside && (r.left < b.left - 1 || r.right > b.right + 1 || r.top < b.top - 1 || r.bottom > b.bottom + 1)) return true;
+    }
+    return false;
+  };
   for (const n of nodes) {
     const r = n.getBoundingClientRect();
-    if (r.width < 1 || r.height < 1) continue;
+    // A visually hidden label (a 1px screen-reader box) is not drawn text.
+    if (r.width < 2 || r.height < 2) continue;
     const cs = getComputedStyle(n);
     if (cs.visibility === 'hidden' || +cs.opacity < 0.05) continue;
+    if (n.localName === 'img' && n.complete && n.getAttribute('src') && !n.naturalWidth) add('broken', n.getAttribute('alt') || 'a picture');
     if (n instanceof SVGElement) {
       if (n.localName !== 'text') continue;
       const m = n.getScreenCTM(); const px = m ? parseFloat(cs.fontSize) * Math.hypot(m.a, m.b) : 0;
@@ -383,9 +404,20 @@ export function cardFaults(el, max = 12) {
       if (onLine(n, r)) add('over', n.textContent);
       continue;
     }
-    const text = [...n.childNodes].some((c) => c.nodeType === 3 && c.nodeValue.trim());
-    if (text && (((cs.textOverflow === 'ellipsis' || cs.overflowX === 'hidden' || cs.overflowX === 'clip') && n.scrollWidth > n.clientWidth + 1)
-      || (cs.webkitLineClamp && cs.webkitLineClamp !== 'none' && n.scrollHeight > n.clientHeight + 1))) add('cut', n.textContent);
+    const texts = [...n.childNodes].filter((c) => c.nodeType === 3 && c.nodeValue.trim());
+    const text = texts.length > 0;
+    const cut = text && (((cs.textOverflow === 'ellipsis' || cs.overflowX === 'hidden' || cs.overflowX === 'clip') && n.scrollWidth > n.clientWidth + 1)
+      || (cs.webkitLineClamp && cs.webkitLineClamp !== 'none' && n.scrollHeight > n.clientHeight + 1)
+      || clipped(n, r));
+    if (cut) add('cut', n.textContent);
+    // Words already cut are measured as cut: their runs reach past the box
+    // that hides them, and would read as drawn over their neighbours.
+    if (text && !cut && runs.length < 400) {
+      texts.forEach((c) => {
+        const g = document.createRange(); g.selectNodeContents(c);
+        [...g.getClientRects()].forEach((b) => { if (b.width >= 2 && b.height >= 2) runs.push({ n, b }); });
+      });
+    }
     // A press is a control, or where a pointer cursor starts (a span with
     // a click handler draws one; its children only inherit it).
     const parent = up(n);
@@ -395,6 +427,17 @@ export function cardFaults(el, max = 12) {
       if (Math.min(box.width, box.height) < PHONE_TARGET) {
         add('small', n.innerText || n.getAttribute('aria-label') || n.getAttribute('title') || n.localName, { w: Math.round(box.width), h: Math.round(box.height) });
       }
+    }
+  }
+  // Two runs of words from different elements drawn on each other by more
+  // than a sliver (a third of the shorter line's height and 4px across).
+  for (let i = 0; i < runs.length; i++) {
+    for (let j = i + 1; j < runs.length; j++) {
+      const A = runs[i], B = runs[j];
+      if (A.n === B.n || A.n.contains(B.n) || B.n.contains(A.n)) continue;
+      const w = Math.min(A.b.right, B.b.right) - Math.max(A.b.left, B.b.left);
+      const h = Math.min(A.b.bottom, B.b.bottom) - Math.max(A.b.top, B.b.top);
+      if (w > 4 && h > Math.min(A.b.height, B.b.height) / 3) add('overlap', `${A.n.textContent.trim().slice(0, 28)} / ${B.n.textContent.trim().slice(0, 28)}`);
     }
   }
   return out;

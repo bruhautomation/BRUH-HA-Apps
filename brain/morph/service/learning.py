@@ -992,6 +992,12 @@ _PHONE_FAULTS = {
              "diagram labels under 12px as drawn", "A diagram's labels are 12px or larger as drawn and clear of its lines"),
     "over": ("draws {n} on its diagram's lines", "a label", "labels",
              "diagram labels drawn on a line of the drawing", "A diagram's labels are 12px or larger as drawn and clear of its lines"),
+    "overlap": ("draws {n} over other words", "a line", "lines",
+                "words drawn over other words (a summary over its title)",
+                "No words are drawn over other words"),
+    "broken": ("shows {n} that did not load", "a picture", "pictures",
+               "a picture drawn as a broken image",
+               "A picture that does not load is not drawn"),
     "gone": ("points at {n} Home Assistant no longer has", "one thing", "things",
              "entity ids Home Assistant has neither as a state nor in its registry (renamed or removed)",
              "An entity Home Assistant does not have is missing, not unavailable"),
@@ -1074,7 +1080,7 @@ def house_card_faults(name: str, tag: str, faults, now: float | None = None) -> 
         lines.append(f"{_PHONE_FAULTS[k][3]}: {shown} (rule: “{_PHONE_FAULTS[k][4]}”)")
     change = (f"Morph measured the custom card code /config/morph/cards/{f.name} as it is drawn at phone width "
               "(390px), and it breaks the card rules in /config/morph/AGENTS.md (“Custom card code”): "
-              + "; ".join(lines) + ". Fix the file so each of these is whole, readable and big enough at 390px, "
+              + "; ".join(lines) + ". Fix the file so each of these is whole, readable, clear of other words and big enough at 390px, "
               "keeping what the card is for. For an entity id Home Assistant no longer has, find the entity "
               "that replaced it (same device, area or name) and point the card at it, or have the card say "
               "it needs pointing at the new one. It is this house's card code, not Morph's.")

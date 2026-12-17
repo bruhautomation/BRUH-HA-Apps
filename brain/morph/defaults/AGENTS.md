@@ -763,6 +763,28 @@ Then use it in `dashboard.yaml` as `type: custom:morph-pets`. The contract:
   friendly name on the theme's accent colour. A tile's tappable header is
   part of the 40px rule above: a 32px header row is too small however wide
   it is.
+- **No words are drawn over other words.** A title and the summary beside
+  it, a label and its value, a badge and a name each have their own room in
+  the normal flow: never `position:absolute` over another line, never a
+  fixed height that a wrapped line spills out of. A header summary that does
+  not fit beside its title goes on a line of its own under it, composed
+  short ("9 screens on · nothing playing", never a list of every name).
+  Morph measures this at 390px.
+- **A picture that does not load is not drawn.** A map, a snapshot or a
+  cover whose `img` fails (its `error` event) is hidden, or replaced by one
+  line that says why ("No map yet"), never a broken-image icon with its alt
+  text beside it.
+- **A machine's card says what Coming up says, and each figure says which
+  run it is from.** A vacuum, a washer or a printer reads its state from the
+  same entity (and attribute) as its lane in `coming_up_lanes`, so while
+  Coming up says "cleaning · 43 min so far" the tile and the opened card say
+  Cleaning, never Docked or Idle. A figure the device reports only at the
+  end of a run (area cleaned, time running) is labelled as the last run's
+  while a new one is under way ("Last run: 12 m² · 45 min"), never "0 m²
+  cleaned · 45m ago" beside a run that is going. A reset of a counter (a
+  filter, a brush, a mop) is a quiet, secondary control that asks a second
+  tap ("Reset the brush?"), never the same weight as Locate or Start, and
+  its label is whole at 390px.
 - **A broken card is this house's to fix**, by a Tell or in a chat, not a bug
   in Morph: Morph offers the fix as a suggestion on the dashboard rather than
   sending it to Morph's developers.

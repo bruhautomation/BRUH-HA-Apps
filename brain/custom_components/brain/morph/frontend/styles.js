@@ -452,6 +452,13 @@ ${STATUS_RULES}
 .note{display:flex;flex-direction:column;gap:8px;padding:12px 16px;border-radius:var(--m-tile-radius)}
 .note p{font-size:14px;line-height:1.45}
 .note .acts{display:flex;flex-wrap:wrap;gap:0 16px}
+/* An update's paused-changes note: one sentence, one quiet line, two buttons that look like buttons (#2178). */
+.note.slim{gap:4px}.note.slim>.small{font-size:16px;line-height:1.35}.note.slim>.sm{font-size:16px;line-height:1.4;color:var(--muted)}
+.note.slim .acts{gap:8px;margin-top:8px}
+/* On a phone the note is its one sentence and its two buttons, so the rooms stay on the first screen. */
+@media (max-width:639.98px){.note.slim>.sm{display:none}.note.slim .acts{margin-top:4px}}
+.note .wd.pill{padding:0 16px;border-radius:999px;box-shadow:inset 0 0 0 1px var(--line2);color:var(--text);font-weight:600}
+.note .wd.pill.go{background:var(--teal);box-shadow:none;color:var(--bg);font-weight:700}
 .bnote{flex-direction:row;gap:12px;align-items:flex-start;padding:12px 16px 8px 16px}
 .bnote>svg{margin-top:4px}
 .bnin{display:flex;flex-direction:column;min-width:0;gap:2px}
@@ -518,7 +525,7 @@ ${STATUS_RULES}
 .what .wk{color:var(--muted);font-weight:600}
 .what .wv{display:flex;flex-direction:column;gap:2px;min-width:0;overflow-wrap:anywhere}
 .issue.askq{background:color-mix(in oklab,var(--violet) 8%,transparent);box-shadow:inset 0 0 0 1px color-mix(in oklab,var(--violet) 28%,transparent)}
-.update{display:flex;align-items:center;gap:12px;flex-wrap:wrap;margin:0 0 16px;padding:12px 16px;border-radius:12px;font-size:14px;background:color-mix(in oklab,var(--teal) 10%,transparent);box-shadow:inset 0 0 0 1px color-mix(in oklab,var(--teal) 30%,transparent)}
+.update{display:flex;align-items:center;gap:12px;flex-wrap:wrap;margin:0 0 12px;padding:8px 16px;border-radius:12px;font-size:16px;line-height:1.35;background:color-mix(in oklab,var(--teal) 10%,transparent);box-shadow:inset 0 0 0 1px color-mix(in oklab,var(--teal) 30%,transparent)}
 .update span{flex:1 1 220px}
 .moreinfo{display:flex;flex-wrap:wrap;gap:0 16px;margin-top:8px;padding-top:8px;border-top:1px solid var(--line)}
 .issue{display:flex;flex-direction:column;gap:8px;padding:12px 12px;border-radius:12px;font-size:14px;line-height:1.45;background:color-mix(in oklab,var(--amber) 9%,transparent);box-shadow:inset 0 0 0 1px color-mix(in oklab,var(--amber) 30%,transparent)}
