@@ -598,11 +598,15 @@ class BruhPrintCard extends HTMLElement {
         if (counted) box.append(bar);
         if (est.textContent) box.append(est);
       }
+      /* One phrase on both tiles, so they read as one choice: the chosen
+       * roll says where typed text prints, the other what tapping it does.
+       * "Typed text goes here" beside "Tap to print text here" was two
+       * wordings for one idea, and neither said a tap picks the roll. */
       if (choosable && loaded) {
         const dest = document.createElement('div');
         dest.className = 'dest';
         dest.textContent = entity.attributes.stock === chosen
-          ? 'Typed text goes here' : 'Tap to print text here';
+          ? 'Your text prints here' : 'Tap to print here instead';
         box.append(dest);
       }
       wrap.append(box);
