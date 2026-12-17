@@ -268,11 +268,15 @@ select.field option { color: #111; }
   font-weight: 700; box-shadow: 0 8px 24px rgba(0, 0, 0, 0.45); animation: rise 0.22s; transition: opacity 0.4s;
 }
 .toast.gone { opacity: 0; }
-.word-lit { position: fixed; border-radius: var(--sp-1); background: rgba(255, 209, 102, 0.45); box-shadow: 0 0 0 2px var(--gold); transition: opacity 0.35s; }
+/* The word a finger is held on. The light is a child of the page (or of the
+   text) it is on, placed in fractions of it; the word itself is shown large
+   at the top of the screen. */
+.word-lit { position: absolute; z-index: 4; pointer-events: none; border-radius: var(--sp-1); background: rgba(255, 209, 102, 0.45); box-shadow: 0 0 0 2px var(--gold); transition: opacity 0.35s; }
 .word-bubble {
-  position: fixed; padding: var(--sp-3) var(--sp-6); border-radius: var(--card-radius);
+  position: fixed; left: 0; right: 0; top: calc(var(--sp-12) + var(--sp-8) + var(--safe-top)); width: fit-content; max-width: calc(100% - var(--sp-8));
+  margin: 0 auto; padding: var(--sp-3) var(--sp-6); border-radius: var(--card-radius);
   background: #fff; color: var(--navy); font-size: var(--fs-show-2); line-height: 1.1; font-weight: 800;
-  box-shadow: 0 12px 32px rgba(0, 0, 0, 0.45); animation: rise 0.18s; transition: opacity 0.35s; white-space: nowrap;
+  box-shadow: 0 12px 32px rgba(0, 0, 0, 0.45); animation: rise 0.18s; transition: opacity 0.35s; white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
 }
 .word-lit.gone, .word-bubble.gone { opacity: 0; }
 .form { display: flex; flex-direction: column; gap: var(--sp-4); }
@@ -292,6 +296,19 @@ select.field option { color: #111; }
 .quiet .rbar { opacity: 0; pointer-events: none; }
 .quiet .rbar.top { transform: translateY(-12px); }
 .quiet .rbar.bottom { transform: translateY(12px); }
+/* The way home: always on the screen, whatever the bars are doing. */
+.home {
+  position: absolute; z-index: 8; top: calc(var(--sp-3) + var(--safe-top)); left: calc(var(--sp-4) + env(safe-area-inset-left, 0px));
+  width: 48px; height: 48px; border-radius: 50%; display: grid; place-items: center;
+  background: rgba(20, 22, 40, 0.6); color: #fff; border: 1px solid rgba(255, 255, 255, 0.25);
+  -webkit-backdrop-filter: blur(12px); backdrop-filter: blur(12px);
+  transition: transform 0.15s, opacity 0.3s;
+}
+.home:active { transform: scale(0.92); }
+.home .ic { width: 24px; height: 24px; }
+.quiet .home { opacity: 0.55; }
+.home-gap { width: 48px; flex: none; }
+.kind-novel .home { background: var(--paper); color: var(--type); border-color: var(--rule); -webkit-backdrop-filter: none; backdrop-filter: none; }
 .rtitle { flex: 1; min-width: 0; font-size: var(--fs-card); font-weight: 800; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; text-shadow: 0 1px 4px rgba(0, 0, 0, 0.6); }
 .counter { font-size: var(--fs-control); font-weight: 700; color: rgba(255, 255, 255, 0.85); white-space: nowrap; font-variant-numeric: tabular-nums; }
 
@@ -337,26 +354,33 @@ select.field option { color: #111; }
 /* -------------------------------------------------------- reader: pages */
 #reader.kind-pages { background: radial-gradient(circle at 50% 40%, #2b3170, #0b0e26 75%); }
 .pstage { position: absolute; inset: calc(var(--sp-4) + var(--safe-top)) var(--sp-4) calc(var(--sp-4) + var(--safe-bottom)); display: grid; place-items: center; }
-.pbook { position: relative; perspective: 2600px; transition: transform 0.7s cubic-bezier(0.3, 0.05, 0.3, 1), opacity 0.14s; filter: drop-shadow(0 24px 32px rgba(0, 0, 0, 0.55)); }
+/* What a pinch enlarges: the book and nothing else. */
+.pzoom { position: absolute; inset: 0; display: grid; place-items: center; transform-origin: center; }
+/* No `filter` here: a filter on the parent of 3D-turned children makes
+   Safari redraw them flat for a frame, which was the flicker on a turn. The
+   shadow is each page's own, cut off at the spine so it cannot fall on the
+   facing page. */
+.pbook { position: relative; perspective: 2600px; transition: transform 0.7s cubic-bezier(0.3, 0.05, 0.3, 1), opacity 0.14s; }
 .pbook.swap { opacity: 0; }
 .pbook.closed-front { transform: translateX(-25%); }
 .pbook.closed-back { transform: translateX(25%); }
-.pg { position: absolute; top: 0; width: 50%; height: 100%; background: #fff; overflow: hidden; }
-.pg.left { left: 0; border-radius: var(--sp-1) 0 0 var(--sp-1); }
-.pg.right { left: 50%; border-radius: 0 var(--sp-1) var(--sp-1) 0; }
-.pbook.single .pg.right { left: 0; width: 100%; border-radius: var(--sp-1); }
+.pg { position: absolute; top: 0; width: 50%; height: 100%; background: #fff; overflow: hidden; box-shadow: 0 24px 32px rgba(0, 0, 0, 0.55); }
+.pg.left { left: 0; border-radius: var(--sp-1) 0 0 var(--sp-1); clip-path: inset(-64px 0 -64px -64px); }
+.pg.right { left: 50%; border-radius: 0 var(--sp-1) var(--sp-1) 0; clip-path: inset(-64px -64px -64px 0); }
+.pbook.single .pg.right { left: 0; width: 100%; border-radius: var(--sp-1); clip-path: none; }
 .pg.none { visibility: hidden; }
 .pg img, .face img { width: 100%; height: 100%; object-fit: contain; display: block; background: #fff; }
 .pbook.spread .pg.left::after, .pbook.spread .pg.right::after { content: ""; position: absolute; inset: 0; pointer-events: none; }
 .pbook.spread .pg.left::after { background: linear-gradient(270deg, rgba(0, 0, 0, 0.2), rgba(0, 0, 0, 0.04) 6%, transparent 14%); }
 .pbook.spread .pg.right::after { background: linear-gradient(90deg, rgba(0, 0, 0, 0.2), rgba(0, 0, 0, 0.04) 6%, transparent 14%); }
-.leaf { position: absolute; top: 0; width: 50%; height: 100%; z-index: 3; transform-style: preserve-3d; transition: transform 0.74s cubic-bezier(0.35, 0.05, 0.3, 1); }
+.leaf { position: absolute; top: 0; width: 50%; height: 100%; z-index: 3; will-change: transform; -webkit-transform-style: preserve-3d; transform-style: preserve-3d; transition: transform 0.74s cubic-bezier(0.35, 0.05, 0.3, 1); }
 .leaf.fwd { left: 50%; transform-origin: left center; }
 .leaf.back { left: 0; transform-origin: right center; }
 .leaf.fwd.go { transform: rotateY(-180deg); }
 .leaf.back.go { transform: rotateY(180deg); }
 .face { position: absolute; inset: 0; background: #fff; overflow: hidden; -webkit-backface-visibility: hidden; backface-visibility: hidden; }
-.face.behind { transform: rotateY(180deg); }
+.face.front { transform: translateZ(0.5px); }
+.face.behind { transform: rotateY(180deg) translateZ(0.5px); }
 .face::after { content: ""; position: absolute; inset: 0; pointer-events: none; opacity: 0; animation: shade 0.74s ease-in-out; }
 .leaf.fwd .face.front::after, .leaf.back .face.behind::after { background: linear-gradient(90deg, rgba(0, 0, 0, 0.45), rgba(0, 0, 0, 0.1) 45%, rgba(255, 255, 255, 0.15)); }
 .leaf.fwd .face.behind::after, .leaf.back .face.front::after { background: linear-gradient(270deg, rgba(0, 0, 0, 0.45), rgba(0, 0, 0, 0.1) 45%, rgba(255, 255, 255, 0.15)); }
@@ -375,7 +399,7 @@ select.field option { color: #111; }
 .nstage.turning .nflow { opacity: 0; }
 .nframe { position: absolute; inset: 0; margin: 0 auto; max-width: 1280px; overflow: hidden; padding: calc(var(--sp-12) + var(--sp-8) + var(--safe-top)) var(--sp-12) calc(var(--sp-12) + var(--sp-2) + var(--safe-bottom)); }
 .nflow {
-  column-fill: auto; font-family: var(--serif); line-height: 1.62; color: var(--type);
+  position: relative; column-fill: auto; font-family: var(--serif); line-height: 1.62; color: var(--type);
   transition: transform 0.3s cubic-bezier(0.3, 0.1, 0.3, 1), opacity 0.18s;
   text-align: justify; hyphens: auto; -webkit-hyphens: auto; overflow-wrap: break-word; font-kerning: normal;
 }

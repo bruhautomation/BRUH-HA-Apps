@@ -67,6 +67,7 @@ BB.store = {
 BB.icons = {
   back: '<svg viewBox="0 0 24 24"><path d="M15 5l-7 7 7 7" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"/></svg>',
   next: '<svg viewBox="0 0 24 24"><path d="M9 5l7 7-7 7" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"/></svg>',
+  home: '<svg viewBox="0 0 24 24"><path d="M4 11.5L12 4.5l8 7M6.5 10v9h11v-9" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"/><path d="M10.2 19v-4.8h3.6V19" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linejoin="round"/></svg>',
   close: '<svg viewBox="0 0 24 24"><path d="M6 6l12 12M18 6L6 18" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round"/></svg>',
   play: '<svg viewBox="0 0 24 24"><path d="M8 5.5v13a1 1 0 0 0 1.5.86l11-6.5a1 1 0 0 0 0-1.72l-11-6.5A1 1 0 0 0 8 5.5z" fill="currentColor"/></svg>',
   pause: '<svg viewBox="0 0 24 24"><rect x="6" y="5" width="4.5" height="14" rx="1.5" fill="currentColor"/><rect x="13.5" y="5" width="4.5" height="14" rx="1.5" fill="currentColor"/></svg>',
@@ -188,19 +189,19 @@ BB.voice = {
   },
 };
 
-/* The word under a finger: lit up where it is, and shown large above it. */
-BB.showWord = function (box, word) {
-  const layer = document.getElementById('layer');
-  layer.querySelectorAll('.word-lit, .word-bubble').forEach((old) => old.remove());
+/* The word under a finger: lit up where it is, and shown large at the top.
+   The light is drawn INSIDE the page it belongs to (`holder`, with its place
+   given as fractions of the holder), not on a layer over the screen: it then
+   sits on the word whatever the page's zoom or the browser's own scaling,
+   which a fixed layer did not on Safari. */
+BB.showWord = function (holder, place, word) {
+  document.querySelectorAll('.word-lit, .word-bubble').forEach((old) => old.remove());
   const lit = BB.el('i', { class: 'word-lit', style: {
-    left: box.left - 4 + 'px', top: box.top - 2 + 'px', width: box.width + 8 + 'px', height: box.height + 4 + 'px' } });
+    left: (place.left * 100).toFixed(3) + '%', top: (place.top * 100).toFixed(3) + '%',
+    width: (place.width * 100).toFixed(3) + '%', height: (place.height * 100).toFixed(3) + '%' } });
+  holder.append(lit);
   const bubble = BB.el('div', { class: 'word-bubble' }, word);
-  layer.append(lit, bubble);
-  const size = bubble.getBoundingClientRect();
-  const left = Math.min(window.innerWidth - size.width - 8, Math.max(8, box.left + box.width / 2 - size.width / 2));
-  const above = box.top - size.height - 16;
-  bubble.style.left = left + 'px';
-  bubble.style.top = (above > 8 ? above : box.top + box.height + 16) + 'px';
+  document.getElementById('layer').append(bubble);
   setTimeout(() => { lit.classList.add('gone'); bubble.classList.add('gone'); }, 1500);
   setTimeout(() => { lit.remove(); bubble.remove(); }, 1900);
   BB.haptic('soft');

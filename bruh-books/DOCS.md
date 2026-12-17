@@ -61,8 +61,12 @@ lock: do not put anything here that must stay private from an older one.
 go back a page, read the page again, and pause. The ∞ button keeps reading
 without stopping, like an ordinary video.
 
+The **Home** button at the top left is always there and goes back to the
+shelf.
+
 **Picture books.** Tap the right side or swipe to turn the page, the left
-side to go back, the middle for the controls. On a wide screen a book with
+side to go back, the middle for the controls. Pinch to enlarge a page, drag
+to move around it, and double-tap to put it back. On a wide screen a book with
 tall pages opens as two pages; the page button at the top switches to one
 big page. Held upright, it is always one page.
 
@@ -121,6 +125,43 @@ it off). A video with its page turns given, in seconds:
 {"kind": "video", "title": "Gus Brings the Snow", "video": "gus.mp4",
  "pages": [0, 31.4, 55.0, 79.2]}
 ```
+
+### A video whose music never stops
+
+A plain video stops whole when it waits for a page turn, music included. A
+book made like this keeps the music going and the picture alive:
+
+```json
+{
+  "kind": "video",
+  "title": "Gus Brings the Snow",
+  "series": "Blocktown Christmas",
+  "number": 1,
+  "video": "book.mp4",
+  "music": "music.mp3",
+  "music_stops_at": 318.0,
+  "pages": [
+    {"start": 0.0,  "hold": [27.4, 31.4]},
+    {"start": 31.4, "hold": [51.0, 55.0]},
+    {"start": 55.0}
+  ]
+}
+```
+
+- `video` holds the picture, the reading voice and the sound effects, and
+  **no music**.
+- `music` is the score alone. The app loops it for as long as the book is
+  open, quieter under the voice and fuller while a page waits.
+- `music_stops_at` is the second the video's own ending takes over (the last
+  page can carry its own final chord in `video`); the looping music fades
+  out there. Leave it out and the music loops to the end.
+- A page's `start` is where the turn INTO that page begins. Its `hold` is a
+  stretch at the end of the page, `[from, to]` in seconds, that the app
+  loops while it waits: `to` is where the next page's turn begins, and the
+  picture at `to` should match the picture at `from` so the loop has no
+  jump. Nothing in a `hold` should make a sound that would be heard
+  repeating. A page without a `hold` simply stops on its last picture (the
+  music still plays).
 
 A novel from chapter files (`.md` or `.html`):
 

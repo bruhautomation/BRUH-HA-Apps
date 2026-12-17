@@ -123,6 +123,13 @@
     };
   }
 
+  /* The way home is always on the screen. The bars step away while a book is
+     read; a child who wants another book must not have to find them first. */
+  function homeButton() {
+    return el('button', { class: 'home', 'aria-label': 'Back to the shelf', title: 'Back to the shelf',
+      onclick: (event) => { event.stopPropagation(); BB.haptic('soft'); leave(); } }, icon('home'));
+  }
+
   function fullscreenButton(root) {
     if (!document.fullscreenEnabled) return null;
     return el('button', { class: 'round', 'aria-label': 'Full screen', onclick: () => {
@@ -146,13 +153,20 @@
 
   /* Left and right swipes, taps by where they land, and a finger held still
      (`onHold`, given where it is). `onTap`, when given, takes every tap in
-     place of the three zones. */
-  function gestures(target, { onNext, onPrev, onMiddle, onTap, onHold }) {
+     place of the three zones. Two fingers down are a pinch, never a tap or a
+     swipe; and while `zoomed()` says the page is enlarged, a drag moves the
+     page and a tap only brings the bars, so neither can turn it. */
+  function gestures(target, { onNext, onPrev, onMiddle, onTap, onHold, zoomed }) {
     let down = null;
     let holdTimer = null;
+    const fingers = new Set();
+    let pinched = false;
     const drop = () => { clearTimeout(holdTimer); down = null; };
     target.addEventListener('pointerdown', (event) => {
       if (event.target.closest('button, input')) return;
+      fingers.add(event.pointerId);
+      if (fingers.size > 1) { pinched = true; drop(); return; }
+      pinched = false;
       down = { x: event.clientX, y: event.clientY, t: Date.now(), held: false };
       clearTimeout(holdTimer);
       if (onHold) {
@@ -164,23 +178,174 @@
       if (down && !down.held && Math.hypot(event.clientX - down.x, event.clientY - down.y) > 10) clearTimeout(holdTimer);
     });
     target.addEventListener('pointerup', (event) => {
-      if (!down) return;
+      fingers.delete(event.pointerId);
+      if (!down || pinched) { drop(); return; }
       const dx = event.clientX - down.x;
       const dy = event.clientY - down.y;
       const quick = Date.now() - down.t < 700;
       const held = down.held;
       drop();
       if (held) return;
-      if (Math.abs(dx) > 45 && Math.abs(dx) > Math.abs(dy) * 1.4) { (dx < 0 ? onNext : onPrev)(); return; }
+      const enlarged = zoomed ? zoomed() : false;
+      if (Math.abs(dx) > 45 && Math.abs(dx) > Math.abs(dy) * 1.4) {
+        if (!enlarged) (dx < 0 ? onNext : onPrev)();
+        return;
+      }
       if (!quick || Math.abs(dx) > 12 || Math.abs(dy) > 12) return;
+      if (enlarged) { if (onMiddle) onMiddle(); return; }
       if (onTap) { onTap(); return; }
       const box = target.getBoundingClientRect();
       const at = (event.clientX - box.left) / box.width;
       if (at > 0.68) onNext(); else if (at < 0.32) onPrev(); else onMiddle();
     });
-    target.addEventListener('pointercancel', drop);
+    target.addEventListener('pointercancel', (event) => { fingers.delete(event.pointerId); drop(); });
     // A held finger must not bring up the browser's own menu or loupe.
     target.addEventListener('contextmenu', (event) => event.preventDefault());
+  }
+
+  /* Pinch to enlarge a page, drag to move it, double-tap to put it back.
+     The browser's own zoom is not used: it enlarges the whole app, moves
+     everything drawn over the page, and springs back on the next tap. This
+     enlarges `sheet` alone and stays until it is put back. */
+  function zoomer(stage, sheet, signal) {
+    let scale = 1;
+    let x = 0;
+    let y = 0;
+    let lastTap = 0;
+    let travelled = 0;
+    const touches = new Map();
+    let grip = null;
+    const centre = () => { const box = stage.getBoundingClientRect(); return { x: box.left + box.width / 2, y: box.top + box.height / 2, w: box.width, h: box.height }; };
+    const apply = (smooth) => {
+      const box = centre();
+      scale = Math.min(5, Math.max(1, scale));
+      const reachX = (scale - 1) * box.w / 2;
+      const reachY = (scale - 1) * box.h / 2;
+      x = Math.min(reachX, Math.max(-reachX, x));
+      y = Math.min(reachY, Math.max(-reachY, y));
+      sheet.style.transition = smooth ? 'transform 0.25s ease' : 'none';
+      sheet.style.transform = scale === 1 ? '' : `translate3d(${x}px, ${y}px, 0) scale(${scale})`;
+      stage.classList.toggle('zoomed', scale > 1.01);
+    };
+    const reset = (smooth) => { scale = 1; x = 0; y = 0; apply(smooth); };
+    const hold = () => {
+      const points = [...touches.values()];
+      if (points.length < 2) { grip = points.length ? { one: { ...points[0] }, x, y } : null; return; }
+      const box = centre();
+      const mid = { x: (points[0].x + points[1].x) / 2 - box.x, y: (points[0].y + points[1].y) / 2 - box.y };
+      grip = { span: Math.hypot(points[0].x - points[1].x, points[0].y - points[1].y) || 1, scale,
+        // The spot of the page under the fingers: it stays under them.
+        spot: { x: (mid.x - x) / scale, y: (mid.y - y) / scale } };
+    };
+    stage.addEventListener('pointerdown', (event) => {
+      if (event.target.closest('button, input')) return;
+      touches.set(event.pointerId, { x: event.clientX, y: event.clientY });
+      if (touches.size === 1) travelled = 0;
+      hold();
+    }, { signal });
+    stage.addEventListener('pointermove', (event) => {
+      const was = touches.get(event.pointerId);
+      if (!was || !grip) return;
+      travelled += Math.hypot(event.clientX - was.x, event.clientY - was.y);
+      touches.set(event.pointerId, { x: event.clientX, y: event.clientY });
+      const points = [...touches.values()];
+      if (points.length >= 2 && grip.span) {
+        const box = centre();
+        const mid = { x: (points[0].x + points[1].x) / 2 - box.x, y: (points[0].y + points[1].y) / 2 - box.y };
+        scale = Math.min(5, Math.max(1, grip.scale * Math.hypot(points[0].x - points[1].x, points[0].y - points[1].y) / grip.span));
+        x = mid.x - grip.spot.x * scale;
+        y = mid.y - grip.spot.y * scale;
+        apply(false);
+      } else if (points.length === 1 && grip.one && scale > 1.01) {
+        x = grip.x + (points[0].x - grip.one.x);
+        y = grip.y + (points[0].y - grip.one.y);
+        apply(false);
+      }
+    }, { signal });
+    const lift = (event) => {
+      if (!touches.delete(event.pointerId)) return;
+      hold();
+      if (touches.size) return;
+      if (scale < 1.08) { reset(true); return; }
+      if (travelled < 12) {
+        const now = Date.now();
+        if (now - lastTap < 320) { reset(true); BB.haptic('soft'); lastTap = 0; } else lastTap = now;
+      }
+    };
+    stage.addEventListener('pointerup', lift, { signal });
+    stage.addEventListener('pointercancel', lift, { signal });
+    // Safari's own pinch, which would enlarge the whole app instead.
+    for (const name of ['gesturestart', 'gesturechange', 'gestureend']) {
+      document.addEventListener(name, (event) => event.preventDefault(), { signal });
+    }
+    return { zoomed: () => scale > 1.01, reset };
+  }
+
+  /* The score, as its own track. It plays on while the page waits, which
+     music baked into the video cannot: that stops with the picture. Played
+     through Web Audio so it loops without a gap and can be turned down under
+     the reading voice, which an iPad will not do for an <audio> element. */
+  function musicBed(url, stopsAt) {
+    const UNDER = 0.42;                           // while the page is being read
+    let level = UNDER;
+    let silenced = false;
+    let closed = false;
+    let ctx = null;
+    let gain = null;
+    let source = null;
+    let plain = null;
+    const ramp = (to, seconds) => {
+      if (gain) {
+        const now = ctx.currentTime;
+        gain.gain.cancelScheduledValues(now);
+        gain.gain.setValueAtTime(gain.gain.value, now);
+        gain.gain.linearRampToValueAtTime(to, now + seconds);
+      } else if (plain) plain.volume = to;
+    };
+    const fallBack = () => {
+      if (closed) return;
+      plain = new Audio(url);
+      plain.loop = true;
+      plain.volume = level;
+      plain.play().catch(() => {});
+    };
+    try {
+      ctx = new (window.AudioContext || window.webkitAudioContext)();
+      gain = ctx.createGain();
+      gain.gain.value = 0;
+      gain.connect(ctx.destination);
+      if (ctx.state === 'suspended') ctx.resume();
+      fetch(url).then((response) => response.arrayBuffer())
+        .then((bytes) => new Promise((resolve, reject) => ctx.decodeAudioData(bytes, resolve, reject)))
+        .then((buffer) => {
+          if (closed) return;
+          source = ctx.createBufferSource();
+          source.buffer = buffer;
+          source.loop = true;
+          source.connect(gain);
+          source.start();
+          ramp(silenced ? 0 : level, 1.2);
+        })
+        .catch(() => { gain = null; fallBack(); });
+    } catch (_) { gain = null; fallBack(); }
+    return {
+      /* Up when the page waits, down under the voice. */
+      lift(on) { level = on ? 1 : UNDER; if (!silenced) ramp(level, 0.9); },
+      /* The book's own ending is in the video: the bed bows out for it. */
+      follow(time) {
+        if (stopsAt === null || stopsAt === undefined) return;
+        const should = time >= stopsAt;
+        if (should !== silenced) { silenced = should; ramp(should ? 0 : level, should ? 2 : 0.6); }
+      },
+      pause() { if (gain && ctx.state === 'running') ctx.suspend(); if (plain) plain.pause(); },
+      resume() { if (gain && ctx.state === 'suspended') ctx.resume(); if (plain) plain.play().catch(() => {}); },
+      close() {
+        closed = true;
+        try { if (source) source.stop(); } catch (_) { /* never started */ }
+        try { if (ctx) ctx.close(); } catch (_) { /* already closed */ }
+        if (plain) plain.pause();
+      },
+    };
   }
 
   /* ---------------------------------------------------------------- video */
@@ -194,6 +359,7 @@
     let frame = 0;
     let auto = BB.store.get('video.auto', false);
     const life = new AbortController();
+    const music = book.video.music ? musicBed(BB.fileUrl(book, book.video.music), book.video.music_stops_at) : null;
 
     const video = el('video', { src: BB.fileUrl(book, book.video.file), playsinline: true, 'webkit-playsinline': true, preload: 'auto' });
     const counter = el('span', { class: 'counter' });
@@ -214,13 +380,13 @@
       el('span', { class: 'turn-icon', html: BB.icons.turn }), el('span', {}, 'Turn the page'));
     const stage = el('div', { class: 'vstage' }, video, turnButton);
     const top = el('div', { class: 'rbar top' },
-      el('button', { class: 'round', 'aria-label': 'Back to the shelf', onclick: leave }, icon('close')),
+      el('span', { class: 'home-gap' }),
       el('span', { class: 'rtitle' }, book.title), counter, fullscreenButton(root));
     const bottom = el('div', { class: 'rbar bottom' },
       el('button', { class: 'round', 'aria-label': 'Page before', onclick: (event) => { event.stopPropagation(); back(); } }, icon('back')),
       el('button', { class: 'round', 'aria-label': 'Read this page again', onclick: (event) => { event.stopPropagation(); go(page); } }, icon('again')),
       playButton, pips, autoButton);
-    root.append(stage, top, bottom);
+    root.append(stage, top, bottom, homeButton());
     const bars = chrome(root);
 
     function paint() {
@@ -230,7 +396,7 @@
         pip.classList.toggle('here', index === page);
       });
       playButton.replaceChildren(icon(video.paused && !waiting ? 'play' : 'pause'));
-      playButton.setAttribute('aria-label', video.paused ? 'Play' : 'Pause');
+      playButton.setAttribute('aria-label', video.paused && !waiting ? 'Play' : 'Pause');
       turnButton.hidden = !waiting;
       root.classList.toggle('waiting', waiting);
     }
@@ -239,6 +405,7 @@
 
     function play() {
       video.volume = 1;
+      if (music) music.resume();
       const started = video.play();
       if (started && started.catch) started.catch(() => { bars.hold(true); paint(); });
     }
@@ -247,6 +414,7 @@
       page = Math.min(last, Math.max(0, index));
       waiting = false;
       ended = false;
+      if (music) music.lift(false);
       // A page starts where the turn into it starts, so the turn is seen.
       video.currentTime = pages[page].start;
       bars.hold(false);
@@ -264,7 +432,10 @@
       if (!waiting) return;
       BB.haptic();
       waiting = false;
+      // Out of this page's held loop, if it has one, and into the turn.
+      if (pages[page].hold) video.currentTime = pages[page].end;
       page = Math.min(last, page + 1);
+      if (music) music.lift(false);
       bars.hold(false);
       play();
       remember();
@@ -273,7 +444,7 @@
 
     function togglePlay() {
       if (waiting) { turn(); return; }
-      if (video.paused) { bars.hold(false); play(); } else { video.pause(); bars.hold(true); }
+      if (video.paused) { bars.hold(false); play(); } else { video.pause(); if (music) music.pause(); bars.hold(true); }
       paint();
     }
 
@@ -281,25 +452,45 @@
        second, which is late enough to show the start of the next page. */
     function watch() {
       frame = requestAnimationFrame(watch);
-      if (video.paused || waiting || ended) return;
+      if (ended) return;
       const now = video.currentTime;
+      if (music) music.follow(now);
+      if (waiting) {
+        // A page made with a `hold` keeps moving while it waits: its last
+        // seconds are a loop (the snow falls, the dog breathes).
+        const hold = pages[page].hold;
+        if (hold && !video.paused && now >= hold[1] - 0.05) video.currentTime = hold[0];
+        return;
+      }
+      if (video.paused) return;
       if (page < last) {
+        const hold = pages[page].hold;
         const end = pages[page].end;
-        // Reached by playing, not by a jump: a jump far past the end is
+        const stop = hold ? hold[0] : end;
+        // Reached by playing, not by a jump: a jump far past the stop is
         // followed below instead of being taken for the end of this page.
-        if (now >= end - 0.04 && now < end + 0.6) {
-          if (auto) { page += 1; remember(); paint(); return; }
-          video.pause();
+        if (now >= stop - 0.04 && now < stop + 0.6) {
+          if (auto) {
+            if (hold) video.currentTime = end;
+            page += 1;
+            remember();
+            paint();
+            return;
+          }
+          if (!hold) video.pause();           // no loop: the picture holds still
           video.volume = 1;
           waiting = true;
+          if (music) music.lift(true);
           BB.haptic('soft');
           bars.hold(true);
           paint();
           return;
         }
-        // The music is eased down for the last third of a second, so the stop
-        // is not a cut. (An iPad ignores this: its volume is the buttons'.)
-        if (!auto && end - now < 0.35) video.volume = Math.max(0, (end - now) / 0.35);
+        // With the music baked into the video it is eased down for the last
+        // third of a second, so the stop is not a cut. (An iPad ignores this:
+        // its volume is the buttons'.) A book with its own music track needs
+        // none of it: the music never stops.
+        if (!auto && !music && !hold && end - now < 0.35) video.volume = Math.max(0, (end - now) / 0.35);
       }
       // Scrubbed or skipped somewhere else: the page follows the picture.
       if (now < pages[page].start - 0.5 || now > pages[page].end + 0.5) {
@@ -333,7 +524,7 @@
     paint();
     bars.show();
     frame = requestAnimationFrame(watch);
-    return { close() { cancelAnimationFrame(frame); life.abort(); bars.stop(); video.pause(); video.removeAttribute('src'); video.load(); } };
+    return { close() { cancelAnimationFrame(frame); life.abort(); bars.stop(); if (music) music.close(); video.pause(); video.removeAttribute('src'); video.load(); } };
   }
 
   /* ---------------------------------------------------------------- pages */
@@ -394,7 +585,9 @@
     const left = el('div', { class: 'pg left' }, el('img', { alt: '', draggable: 'false' }));
     const right = el('div', { class: 'pg right' }, el('img', { alt: '', draggable: 'false' }));
     const bookEl = el('div', { class: 'pbook' }, left, right);
-    const stage = el('div', { class: 'pstage' }, bookEl);
+    const sheet = el('div', { class: 'pzoom' }, bookEl);
+    const stage = el('div', { class: 'pstage' }, sheet);
+    const zoom = zoomer(stage, sheet, life.signal);
     const counter = el('span', { class: 'counter' });
     const slider = el('input', { type: 'range', class: 'scrub', min: 0, step: 1, 'aria-label': 'Page',
       oninput: () => { counter.textContent = label(Number(slider.value)); }, onchange: () => jump(Number(slider.value)) });
@@ -410,13 +603,13 @@
       arrange(firstPageShown());
     } }) : null;
     const top = el('div', { class: 'rbar top' },
-      el('button', { class: 'round', 'aria-label': 'Back to the shelf', onclick: leave }, icon('close')),
+      el('span', { class: 'home-gap' }),
       el('span', { class: 'rtitle' }, book.title), counter, layoutButton, soundButton, fullscreenButton(root));
     const bottom = el('div', { class: 'rbar bottom' },
       el('button', { class: 'round', 'aria-label': 'Page before', onclick: () => step(-1) }, icon('back')),
       slider,
       el('button', { class: 'round', 'aria-label': 'Next page', onclick: () => step(1) }, icon('next')));
-    root.append(stage, top, bottom);
+    root.append(stage, top, bottom, homeButton());
     const bars = chrome(root, { linger: 3200 });
 
     function paintButtons() {
@@ -467,6 +660,15 @@
       picture.alt = pages[index].text || `Page ${index + 1}`;
     }
 
+    /* Painted, not merely fetched: Safari shows a blank page for a frame when
+       a picture it has in its cache is first put on the screen. */
+    function painted(holder) {
+      const picture = holder.firstChild;
+      if (holder.classList.contains('none') || !picture.getAttribute('src') || !picture.decode) return Promise.resolve();
+      return Promise.race([picture.decode().catch(() => {}), new Promise((resolve) => setTimeout(resolve, 1500))]);
+    }
+    const nextFrame = () => new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve)));
+
     function settle() {
       const view = views[at];
       bookEl.classList.toggle('closed-front', spread && view[0] === null);
@@ -511,6 +713,7 @@
       const from = views[at];
       const to = views[target];
       const forward = target > at;
+      zoom.reset(true);
       await Promise.all(to.filter((index) => index !== null).map((index) => loaded(src(index))));
       const calm = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
       if (calm || Math.abs(target - at) > 1) {
@@ -518,6 +721,7 @@
         await new Promise((resolve) => setTimeout(resolve, 140));
         at = target;
         show();
+        await Promise.all([painted(left), painted(right)]);
         bookEl.classList.remove('swap');
       } else {
         if (sound) paperSound();
@@ -527,23 +731,28 @@
         let leaf;
         if (spread) {
           // The leaf is the page being turned: its front is the page leaving,
-          // its back the page arriving. What it uncovers is already underneath.
+          // its back the page arriving. What it uncovers is put underneath
+          // while the leaf still lies over it.
           leaf = el('div', { class: 'leaf ' + (forward ? 'fwd' : 'back') },
             face(forward ? from[1] : from[0], 'front'), face(forward ? to[0] : to[1], 'behind'));
-          if (forward) put(right, to[1]); else put(left, to[0]);
-        } else if (forward) {
-          leaf = el('div', { class: 'leaf solo fwd' }, face(from[0], 'front'));
-          put(right, to[0]);
         } else {
-          leaf = el('div', { class: 'leaf solo back' }, face(to[0], 'front'));
+          leaf = el('div', { class: 'leaf solo ' + (forward ? 'fwd' : 'back') }, face(forward ? from[0] : to[0], 'front'));
         }
         bookEl.append(leaf);
-        void leaf.offsetWidth;                      // start from the first pose
+        await Promise.all([...leaf.querySelectorAll('img')].map((picture) => (picture.decode ? picture.decode().catch(() => {}) : null)));
+        if (spread) { if (forward) put(right, to[1]); else put(left, to[0]); } else if (forward) put(right, to[0]);
+        // Nothing moves until both the leaf and what is under it are on the
+        // screen: starting earlier is the flash of white Safari showed.
+        await Promise.all([painted(left), painted(right)]);
+        await nextFrame();
         at = target;
         settle();
         leaf.classList.add('go');
         await new Promise((resolve) => setTimeout(resolve, spread ? 760 : 560));
         show();
+        // The leaf stays until the page under it has been painted too.
+        await Promise.all([painted(left), painted(right)]);
+        await nextFrame();
         leaf.remove();
       }
       busy = false;
@@ -587,15 +796,20 @@
         if (!best) return;
         const spoken = best[4].replace(/^[^\p{L}\p{N}]+|[^\p{L}\p{N}]+$/gu, '');
         if (!spoken) return;
-        BB.showWord({ left: originX + best[0] * drawnW, top: originY + best[1] * drawnH,
-          width: (best[2] - best[0]) * drawnW, height: (best[3] - best[1]) * drawnH }, spoken);
+        // As fractions of the page's own box, so it holds at any zoom.
+        const pad = 0.004;
+        BB.showWord(holder, {
+          left: (originX - picture.left + best[0] * drawnW) / picture.width - pad,
+          top: (originY - picture.top + best[1] * drawnH) / picture.height - pad / 2,
+          width: (best[2] - best[0]) * drawnW / picture.width + pad * 2,
+          height: (best[3] - best[1]) * drawnH / picture.height + pad }, spoken);
         return;
       }
     }
 
-    gestures(stage, { onNext: () => step(1), onPrev: () => step(-1), onMiddle: () => bars.toggle(), onHold: sayWordAt });
+    gestures(stage, { onNext: () => step(1), onPrev: () => step(-1), onMiddle: () => bars.toggle(), onHold: sayWordAt, zoomed: zoom.zoomed });
     keys({ ArrowRight: () => step(1), ' ': () => step(1), PageDown: () => step(1), ArrowLeft: () => step(-1), PageUp: () => step(-1), Escape: leave }, life.signal);
-    window.addEventListener('resize', () => arrange(firstPageShown()), { signal: life.signal });
+    window.addEventListener('resize', () => { zoom.reset(false); arrange(firstPageShown()); }, { signal: life.signal });
 
     arrange(startAt && startAt.page != null ? Math.round(startAt.page) : 0);
     bars.show();
@@ -625,12 +839,12 @@
     const line = el('div', { class: 'nline' }, el('i'));
     const stage = el('div', { class: 'nstage' }, frame, foot, line);
     const top = el('div', { class: 'rbar top' },
-      el('button', { class: 'round', 'aria-label': 'Back to the shelf', onclick: leave }, icon('close')),
+      el('span', { class: 'home-gap' }),
       el('span', { class: 'rtitle' }, book.title),
       el('button', { class: 'round', 'aria-label': 'Chapters', onclick: contents }, icon('list')),
       el('button', { class: 'round letters', 'aria-label': 'How the page looks', onclick: looks }, 'Aa'),
       fullscreenButton(root));
-    root.append(stage, top);
+    root.append(stage, top, homeButton());
     const bars = chrome(root, { linger: 3000 });
 
     function dress() {
@@ -732,9 +946,13 @@
       const range = document.createRange();
       range.setStart(node, from);
       range.setEnd(node, to + 1);
-      const box = range.getBoundingClientRect();
-      if (!box.width) return;
-      BB.showWord(box, word);
+      // The first box of the word (a word broken over two lines has two).
+      const box = range.getClientRects()[0] || range.getBoundingClientRect();
+      const within = flow.getBoundingClientRect();
+      if (!box.width || !within.width) return;
+      // Drawn inside the text itself, as fractions of its box.
+      BB.showWord(flow, { left: (box.left - within.left - 3) / within.width, top: (box.top - within.top - 1) / within.height,
+        width: (box.width + 6) / within.width, height: (box.height + 2) / within.height }, word);
     }
 
     function step(by) {

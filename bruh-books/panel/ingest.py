@@ -435,6 +435,7 @@ async def build_package(source: str, work: str, meta: dict, say) -> dict:
             finally:
                 if os.path.exists(scratch):
                     os.unlink(scratch)
+            _video_extras(archive, base, wanted, work, book["video"])
         elif kind == "pages":
             say("Putting the pages in")
             book = await loop.run_in_executor(None, _package_pages, archive, base, wanted,
@@ -454,6 +455,40 @@ async def build_package(source: str, work: str, meta: dict, say) -> dict:
     if wanted.get("shelf") in ("kids", "grownups"):
         book["shelf"] = wanted["shelf"]
     return book
+
+
+def _video_extras(archive, base: str, wanted: dict, work: str, video: dict) -> None:
+    """What only a book made for this app can say about its video.
+
+    `music`: the score as its own file. The reader plays it on a loop of its
+    own, so it carries on while a page waits to be turned. `music_stops_at`:
+    the second the video's own ending takes over from it.
+    A page's `hold`: [from, to] inside that page, a stretch the reader loops
+    while it waits, so the picture keeps moving.
+    """
+    score = _member(archive, base, wanted.get("music"))
+    if score is not None and score.filename.lower().endswith(AUDIO_TYPES):
+        name = "music" + os.path.splitext(score.filename)[1].lower()
+        _copy_member(archive, score, os.path.join(work, name), MAX_AUDIO_BYTES)
+        video["music"] = name
+        stops = wanted.get("music_stops_at")
+        if isinstance(stops, (int, float)) and not isinstance(stops, bool) \
+                and 0 < stops <= video["duration"]:
+            video["music_stops_at"] = round(float(stops), 2)
+    for given in wanted.get("pages") or []:
+        hold = given.get("hold") if isinstance(given, dict) else None
+        if not (isinstance(hold, list) and len(hold) == 2
+                and all(isinstance(v, (int, float)) and not isinstance(v, bool) for v in hold)):
+            continue
+        for page in video["pages"]:
+            try:
+                same = abs(page["start"] - float(given["start"])) < 0.02
+            except (KeyError, TypeError, ValueError):
+                same = False
+            # Inside its own page, and long enough to be a loop and not a stutter.
+            if same and page["start"] < hold[0] and hold[1] <= page["end"] + 0.05 \
+                    and hold[1] - hold[0] >= 0.5:
+                page["hold"] = [round(float(hold[0]), 3), round(float(min(hold[1], page["end"])), 3)]
 
 
 def _package_pages(archive, base: str, wanted: dict, work: str, named: dict) -> dict:
