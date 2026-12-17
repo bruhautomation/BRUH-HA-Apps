@@ -372,9 +372,12 @@ select.field option { color: #111; }
 
 /* -------------------------------------------------------- reader: pages */
 #reader.kind-pages { background: radial-gradient(circle at 50% 40%, #2b3170, #0b0e26 75%); }
-/* The book takes the whole screen: only the status bar and the notch are
-   stepped around. The home indicator may lie over the page's bottom edge. */
-.pstage { position: absolute; inset: var(--safe-top) env(safe-area-inset-right, 0px) 0 env(safe-area-inset-left, 0px); display: grid; place-items: center; }
+/* The book takes the whole screen, top edge to bottom edge. An iPhone or
+   iPad will not let a Home Screen app hide its status bar (the clock and
+   the battery), so the page runs under it instead of stopping short and
+   leaving a dark strip: the bar's white figures all but vanish over a page.
+   Only a notch at the side of a phone held sideways is stepped around. */
+.pstage { position: absolute; inset: 0 env(safe-area-inset-right, 0px) 0 env(safe-area-inset-left, 0px); display: grid; place-items: center; }
 /* What a pinch enlarges: the book and nothing else. */
 .pzoom { position: absolute; inset: 0; display: grid; place-items: center; transform-origin: center; }
 /* No `filter` here: a filter on the parent of 3D-turned children makes
