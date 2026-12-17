@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.1.9
+
+### Fixed
+
+- My lights says what keeping a look does, and every stored look shows Kept or Not kept, instead of "None kept" beside a list of stored looks (#2149).
+- A set of lights' card leads with its looks: Rename and Remove are in a More menu away from Blink (Remove still asks first), each look says whether it is yours, built in or from the Twinkly app, the memory bar has a Used/Free legend, and the facts about the lights are folded under "About these lights" (#2150).
+
 ## 0.1.8
 
 ### Fixed
