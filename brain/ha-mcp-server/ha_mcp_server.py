@@ -2197,7 +2197,9 @@ def simulate_automation(config, days=7):
 
 # The faces a person types into. Past conversations are theirs: a card, a
 # task, a game or voice (a guest may be speaking) is not handed them.
-CONVERSATION_CHANNELS = frozenset({"chat", "terminal"})
+# `connector` is Claude through brAIn's own MCP server (the integration's
+# `/api/brain/mcp`): a Home Assistant administrator signed in, typing.
+CONVERSATION_CHANNELS = frozenset({"chat", "terminal", "connector"})
 # And the grant, because the channel says only that somebody is watching:
 # `chat` also marks a phone reply with "act without asking" on (its answer
 # goes to every phone), a Morph conversation task and a task widened to the

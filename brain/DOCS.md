@@ -1547,6 +1547,89 @@ It is kept as what was said elsewhere, never as a fact or an instruction, and
 nothing in your home changes. If the Model Context Protocol Server is set to
 read only, that tool is not offered and the rest still are.
 
+#### brAIn's tools in Claude and Claude Duet
+
+The section above gives Claude brAIn's memory. This one gives Claude the
+same tools the brAIn chat and terminal use, so Claude on your phone or
+computer (claude.ai, Claude Desktop, Claude Duet) can read and change your
+home through brAIn. It is brAIn's own MCP server, served by the brAIn
+integration at `/api/brain/mcp` on Home Assistant's own address and behind
+Home Assistant's own sign-in. ⚙ Settings › Sources › **brAIn's tools in
+Claude and Claude Duet** shows this home's address and the switch's state.
+
+It is closed until you open it, with an ordinary switch:
+
+- **Claude connector** (`switch.brain_system_claude_connector`, on the
+  brAIn System device). Off by default. Off, `/api/brain/mcp` refuses every
+  request, and turning it off ends the conversations already connected. It
+  remembers its state over a restart, and the logbook shows each change.
+- Only Home Assistant **administrators** get through, even with the switch
+  on: anyone else who signs in is refused.
+
+Setting it up:
+
+1. Update brAIn, then restart Home Assistant once so the integration adds
+   the switch.
+2. Home Assistant needs an https address from outside, because Claude
+   connects from Anthropic's side, even from the desktop app: Home Assistant
+   Cloud (nothing else to set up), or your own domain in Settings → System →
+   Network. No port of the add-on is opened or forwarded; the connector
+   uses the address Home Assistant already has.
+3. Turn on **Claude connector**.
+4. In Claude Duet, Settings › **Plugins** (or **Connections**) › **Add custom
+   connector**; on claude.ai or Claude Desktop, Settings › **Connectors** ›
+   **Add custom connector**. Paste `https://<your Home Assistant>/api/brain/mcp`
+   (the panel shows yours). For the OAuth client, use Claude's published
+   identity, then sign in to Home Assistant as an administrator.
+5. Ask Claude something about your home ("is the garage door shut?").
+
+What Claude can and cannot do there:
+
+- Claude asks you before each tool that changes something, unless you told
+  it to always allow that tool. brAIn's chat approval cards and the action
+  gate are not in that path (Claude is the one asking), so the switch and
+  Claude's own tool permissions are the controls. brAIn's protected list,
+  tripwire and blocked services still refuse what they refuse in the chat.
+- Every change lands on the Timeline and in History as yours, "from Claude,
+  through the connector", and can be put back from there like any other.
+- Claude can search what was said in the brAIn chat and terminal
+  (`search_conversations`), as you can there.
+- To stop a Claude account for good, remove the connector in Claude and
+  delete its refresh token in your Home Assistant profile › Security. The
+  switch alone closes the door while it is off, whatever token Claude holds.
+
+On only while nobody is home, for example:
+
+```yaml
+alias: brAIn's Claude connector only while nobody is home
+triggers:
+  - trigger: numeric_state
+    entity_id: zone.home
+    below: 1
+    id: away
+  - trigger: numeric_state
+    entity_id: zone.home
+    above: 0
+    id: home
+actions:
+  - choose:
+      - conditions:
+          - condition: trigger
+            id: away
+        sequence:
+          - action: switch.turn_on
+            target:
+              entity_id: switch.brain_system_claude_connector
+    default:
+      - action: switch.turn_off
+        target:
+          entity_id: switch.brain_system_claude_connector
+```
+
+`zone.home` counts the people at home. The add-on option
+`enable_ha_mcp_server: false` turns brAIn's MCP server off everywhere, this
+connector included.
+
 #### The events, in one place
 
 Every event brAIn fires carries the thing it is about, so an automation can

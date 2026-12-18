@@ -206,6 +206,9 @@ PERSON_CHANNELS = {
     "voice": ("voice", "you, through a brAIn voice assistant"),
     "chat": ("person", "you, in the brAIn chat"),
     "terminal": ("person", "you, in the brAIn terminal"),
+    # Claude (claude.ai, Claude Duet, Claude Desktop) through brAIn's own
+    # MCP server: an administrator signed in, asking in their own words.
+    "connector": ("person", "you, in Claude through brAIn's connector"),
 }
 
 

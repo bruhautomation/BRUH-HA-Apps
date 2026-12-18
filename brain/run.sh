@@ -2658,6 +2658,40 @@ start_web_terminal() {
 # Arguments: port (answered by the panel now, see BRAIN_TTYD_SOCKET), debug
 # mask, launch command, then any --index arguments. No --credential: the
 # socket is root's alone and the panel asks for the password on the port.
+# ============================================================================
+# Claude connector bridge (brAIn's own MCP server for Claude and Claude Duet)
+# ============================================================================
+
+start_connector_bridge() {
+    # The add-on half of `/api/brain/mcp`: Home Assistant's own sign-in and
+    # the integration's **Claude connector** switch decide who gets through,
+    # and this holds one brAIn MCP server per Claude session behind them. It
+    # always runs (a few MB, idle until the switch is on and someone signs
+    # in), so turning the switch on needs no add-on restart. Never published:
+    # it listens on the hassio network for HA Core, with a root-only token.
+    if [ ! -f /opt/integrations/connector-bridge.py ]; then
+        bashio::log.warning "Claude connector bridge not found, skipping"
+        return
+    fi
+    if [ "$(bashio::config 'enable_ha_mcp_server' 'true')" != "true" ]; then
+        # The connector IS brAIn's MCP server; with it off there is nothing
+        # behind the door, and the door says the add-on is not serving it.
+        rm -f /config/.brain/connector_endpoint.json
+        bashio::log.info "Claude connector bridge not started (enable_ha_mcp_server: false)"
+        return
+    fi
+    (
+        set +e  # see setup_automation_integration's supervisor
+        while true; do
+            BRAIN_VERSION="$(brain_version || echo '1.0.0')" \
+                python3 /opt/integrations/connector-bridge.py
+            bashio::log.warning "Claude connector bridge exited — restarting in 5s"
+            sleep 5
+        done
+    ) &
+    bashio::log.info "Claude connector bridge started (switch.brain_system_claude_connector turns it on)"
+}
+
 start_ttyd() {
     local ttyd_debug="$2" launch_command="$3"
     shift 3
@@ -2772,6 +2806,7 @@ main() {
     setup_assist_integration
     setup_automation_integration
     start_web_terminal
+    start_connector_bridge
     start_panel
 }
 

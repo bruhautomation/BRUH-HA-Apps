@@ -34219,6 +34219,11 @@ async def h_conversations_search(request: web.Request) -> web.Response:
     return web.json_response({"conversations": rows})
 
 
+# The integration's on/off for its `/api/brain/mcp` (switch.py: "Claude
+# connector" on the brAIn System device).
+CONNECTOR_SWITCH = "switch.brain_system_claude_connector"
+
+
 async def h_claude_connector(request: web.Request) -> web.Response:
     """⚙ › Account: the address Claude desktop and claude.ai add as a custom
     connector to reach brAIn's memory (#1917), and whether Home Assistant's
@@ -34236,6 +34241,7 @@ async def h_claude_connector(request: web.Request) -> web.Response:
 
     external = remote = None
     set_up = None
+    switch = None
     try:
         async with aiohttp.ClientSession() as session:
             try:
@@ -34243,6 +34249,14 @@ async def h_claude_connector(request: web.Request) -> web.Response:
                 external = str((config or {}).get("external_url") or "") or None
             except Exception as exc:  # noqa: BLE001 — one part of three
                 log.debug("connector: no core config: %s", exc)
+            try:
+                # brAIn's own connector (`custom_components/brain/connector.py`)
+                # is on while this switch is.
+                state = await ha_data._rest_get(session, f"/states/{CONNECTOR_SWITCH}")
+                if isinstance(state, dict) and state.get("state") in ("on", "off"):
+                    switch = state["state"]
+            except Exception as exc:  # noqa: BLE001
+                log.debug("connector: no switch: %s", exc)
             try:
                 entries, cloud = await ha_data._ws_calls(session, [
                     {"type": "config_entries/get", "domain": "mcp_server"},
@@ -34261,10 +34275,13 @@ async def h_claude_connector(request: web.Request) -> web.Response:
     except Exception as exc:  # noqa: BLE001
         log.debug("connector: Home Assistant did not answer: %s", exc)
     base = (external or remote or "").rstrip("/")
+    https = base.startswith("https://")
     return web.json_response({
-        "url": f"{base}/api/mcp" if base.startswith("https://") else None,
+        "url": f"{base}/api/mcp" if https else None,
         "external_url": external, "remote_url": remote,
-        "mcp_server": set_up})
+        "mcp_server": set_up,
+        "brain_url": f"{base}/api/brain/mcp" if https else None,
+        "brain_switch": switch, "brain_switch_entity": CONNECTOR_SWITCH})
 
 
 async def h_conversations_file(request: web.Request) -> web.Response:
