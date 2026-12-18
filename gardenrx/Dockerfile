@@ -11,6 +11,8 @@ WORKDIR /src
 COPY app/package.json app/package-lock.json ./
 RUN npm ci --no-audit --no-fund
 COPY app/ ./
+# next.config.ts builds the add-on's version into the app (the footer).
+COPY config.yaml /config.yaml
 # The ingress path belongs to the install, not the image, so the app is built
 # under a placeholder that run.sh replaces (gateway/prepare-base.mjs). The
 # database path keeps a build that happens to open it out of the image.
