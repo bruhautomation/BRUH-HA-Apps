@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.15.15
+
+### Changed
+
+- Reverts 0.15.15's changes (#2269, #2270, #2271) while the development loop redoes them: its monitor flagged the run that made them. They return in the next release.
+
 ## 0.15.14
 
 ### Changed
