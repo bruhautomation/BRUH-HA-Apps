@@ -83,6 +83,14 @@ PLACEMENTS = ("enclosed", "outdoors", "unheated_room")
 # #1666): written as the typed answer `exception:<state>` on the entity
 # (`checks._util.BROKEN_RULE` / `RETIRED_RULE`), which every check reads.
 DEVICE_STATES = ("broken", "retired")
+# The unit a thermometer really reports in, when the owner said it is not
+# the one Home Assistant labels it with (#2239): written as the typed fact
+# `reads_unit:<unit>` on the entity, beside the broken record and by the
+# same second look, and read by the frost, climate, unusual-reading checks
+# and the Resident's readings (`House.read_state`, `unit_rows`). Only
+# temperatures: a unit nobody can convert is no answer.
+READS_UNITS = ("°C", "°F")
+UNIT_PREDICATE = "reads_unit:"
 SEASONS = ("spring", "summer", "autumn", "winter")
 # Meteorological seasons, northern; a southern house reads them swapped.
 _SEASON_MONTHS = {"spring": (3, 4, 5), "summer": (6, 7, 8),
@@ -170,7 +178,9 @@ SYSTEM = prompt_kit.assemble(
   broken, state_quote "that probe is broken", reason "".
 - "The spare remote is not in use any more" → entity, permanent,
   device_state retired, state_quote "The spare remote is not in use",
-  reason "".""",
+  reason "".
+- "That probe reports Fahrenheit, not Celsius" → entity_check, permanent,
+  reads_unit °F, unit_quote "That probe reports Fahrenheit", reason "".""",
     rules="""\
 - Scope, widest last: entity_check (this rule, this device — the
   default), entity (every rule about this device), check_area (this rule,
@@ -193,6 +203,10 @@ SYSTEM = prompt_kit.assemble(
   reading that is normal for it is "".
 - state_quote: with a device_state, the homeowner's own words that say
   it, copied exactly from what they wrote.
+- reads_unit: the temperature unit the device really reports in (°C or
+  °F), only when the words say its readings are in that unit, else "".
+- unit_quote: with a reads_unit, the homeowner's own words that say it,
+  copied exactly from what they wrote.
 - reason is the standing truth about the HOUSE the correction implies,
   under 20 words, never about a person and never about the report — or
   "" when there is none.""",
@@ -227,6 +241,13 @@ SCHEMA = {
         "state_quote": {"type": "string", "description":
                         "For a device_state: the homeowner's own words "
                         "that say it, copied exactly, or \"\"."},
+        "reads_unit": {"type": "string", "enum": ["", *READS_UNITS],
+                       "description": "The temperature unit the device "
+                                      "really reports in, when the words "
+                                      "say so."},
+        "unit_quote": {"type": "string", "description":
+                       "For a reads_unit: the homeowner's own words that "
+                       "say it, copied exactly, or \"\"."},
     },
     "required": ["scope", "lifetime"],
     "additionalProperties": False,
@@ -713,6 +734,32 @@ def typed_rows(now: float | None = None) -> dict[str, tuple[str, str]]:
             continue
         out[eid] = (kind, str(row.get("text") or ""))
     return out
+
+
+def unit_rows(now: float | None = None) -> dict[str, dict]:
+    """``{entity_id: {"unit", "text"}}``: the unit each thermometer really
+    reports in, by the owner's newest live `reads_unit:` correction about
+    it (#2239, written by the second look only), on the entity it was
+    written about."""
+    now = time.time() if now is None else float(now)
+    best: dict[str, tuple[int, dict]] = {}
+    for row in facts_store.export_rows():
+        predicate = str(row.get("predicate") or "")
+        unit = predicate[len(UNIT_PREDICATE):] \
+            if predicate.startswith(UNIT_PREDICATE) else ""
+        if (unit not in READS_UNITS or row.get("source") != SOURCE
+                or facts_store._expired(row, now)):  # noqa: SLF001
+            # Only the owner's own correction: a unit some other writer
+            # put down is not what they said.
+            continue
+        eid = str(row.get("subject") or "")
+        if facts_store.subject_kind(eid) != "entity":
+            continue
+        stamp = int(row.get("ts") or 0)
+        if eid not in best or stamp >= best[eid][0]:
+            best[eid] = (stamp, {"unit": unit,
+                                 "text": str(row.get("text") or "")})
+    return {eid: entry for eid, (_ts, entry) in best.items()}
 
 
 # "This sensor is broken", strictly (#1202): the one reason that takes a
@@ -1371,9 +1418,18 @@ def plan(reply: dict | None, finding: dict, *, today: dt.date | None = None,
         # The same rule as a placement: the household's own words, found
         # in what they wrote, for good and unconditionally.
         state, state_quote = "", ""
+    unit = str(reply.get("reads_unit") or "")
+    unit_quote = " ".join(str(reply.get("unit_quote") or "").split())
+    if (unit not in READS_UNITS or not (entity_id or subject)
+            or not quoted_from(unit_quote, note) or temporary(note)
+            or is_conditional):
+        # The same rule again: the owner's own words, for good (#2239).
+        unit, unit_quote = "", ""
     return {
         "device_state": state,
         "state_quote": state_quote,
+        "reads_unit": unit,
+        "unit_quote": unit_quote,
         "placement": placement,
         "placement_quote": quote,
         "placement_entity": placed_on if placement else "",

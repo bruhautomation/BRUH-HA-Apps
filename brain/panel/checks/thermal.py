@@ -188,6 +188,19 @@ def _room_air(house: House, rooms: dict, check_id: str) -> dict:
 
     out = {}
     for eid, entry in rooms.items():
+        # The heat model measured it under Home Assistant's label; the owner
+        # said its readings are in another unit, so its figures are not
+        # this room's (#2239).
+        unit, words = house.owner_unit(eid)
+        if unit:
+            house.gave_up(check_id, [{"entity_id": eid}],
+                          f"you said it reports in {unit}"
+                          + (f" (“{words}”)" if words else "")
+                          + ", and the heat model read it in the unit "
+                          "Home Assistant labels it with, so its figures are "
+                          "not compared with the other rooms",
+                          kind="explained")
+            continue
         kind, said = house.room_air_verdict(eid)
         if kind in ("marked", "not_air", "broken", "placed"):
             house.gave_up(check_id, [{"entity_id": eid}],
@@ -1187,7 +1200,10 @@ def _frost_night(forecast: dict, now: float) -> dict | None:
         night_words, day_words = night, ""
     return {"temp": float(low["temp"]), "unit": unit,
             "until": int(until + 3600), "t": float(low["t"]),
-            "hm": str(low.get("hm") or ""), "date": str(low.get("date") or ""),
+            # A daily low's hour is a stand-in (`occasions._low_rows`), so
+            # no time is said for it.
+            "hm": "" if low.get("daily") else str(low.get("hm") or ""),
+            "date": str(low.get("date") or ""),
             "night": night, "night_words": night_words,
             "day_words": day_words}
 
@@ -1268,7 +1284,8 @@ def _space_holds(house: House, eid: str, night: dict, now: float) -> str:
     if not isinstance(entry, dict) or not entry.get("k"):
         return ""
     unit = str((house.snap.get("thermal") or {}).get("unit") or "")
-    attrs = (house.states.get(eid) or {}).get("attributes") or {}
+    # In the unit the owner said it reports in, where they did (#2239).
+    attrs = house.read_state(eid).get("attributes") or {}
     if str(attrs.get("unit_of_measurement") or unit) != unit \
             or unit not in ("°C", "°F"):
         return ""
@@ -1398,16 +1415,21 @@ def frost_ahead(snap: dict, now: float) -> list[dict]:
         steps.append("keep the unheated spaces above freezing (a heater, or "
                      "leave a tap dripping)")
     fix = "; ".join(steps)
+    when = " ".join(w for w in (
+        f"around {night['hm']}" if night["hm"] else "overnight",
+        night["day_words"]) if w)
     return [{
         "text": f"{'Below' if below else 'Near'} freezing the night of "
                 f"{night['night_words']}: protect what holds water outside",
-        "detail": (f"The forecast low is {low} around {night['hm']} "
-                   f"{night['day_words']}, {margin_words}. At risk here: "
+        "detail": (f"The forecast low is {low} {when}, {margin_words}. "
+                   "At risk here: "
                    + join_names(names[:MAX_FROST_NAMES],
                                 limit=FROST_SENTENCE_NAMES) + "."
                    + nothing),
         "fix": fix[:1].upper() + fix[1:] + ".",
-        "severity": "warning",
+        # From the same low the title and the detail say (#2235): water
+        # left out freezes below freezing; near it, only the most exposed.
+        "severity": "serious" if below else "warning",
         "fixable": False,
         "entity_id": "",
         # The keys the rule is written under, and the names the card shows
@@ -1415,7 +1437,7 @@ def frost_ahead(snap: dict, now: float) -> list[dict]:
         "items": items,
         "item_names": named,
         "evidence": [{"entity": "", "value": f"forecast low {low}",
-                      "when": f"{night['date']} {night['hm']}"}],
+                      "when": f"{night['date']} {night['hm']}".strip()}],
         # Retired once the cold hours are over, even by a pass that could
         # not read a forecast (`findings_store.resolve_clear`).
         "valid_until": night["until"],

@@ -2624,21 +2624,37 @@ function insightLinkList(head, cards, name, open) {
 // sentence once stood under each name, and a card saved from a chat could
 // carry a note about how the reply was put together there, under "All
 // quiet" while a fault was open; the names alone open the cards.
-// "All quiet" only while nothing is open by either count: the lists' own
-// (`needsCount`) or the server's (`serverNeeds`), so the line drawn before
-// the lists land never says it over an open finding.
+// "All quiet" only while nothing is open by any count: the lists' own
+// (`needsCount`), the server's (`serverNeeds`), so the line drawn before
+// the lists land never says it over an open finding, and the problems the
+// health verdict found with brAIn itself (`faults_open`, #2238).
 function houseOpenCount(cardsOpen) {
   return Math.max(state.needsCount || 0, state.serverNeeds || 0, cardsOpen ? 1 : 0);
+}
+
+// null until the first health verdict exists: nothing is known about
+// brAIn itself yet, so the line does not say "All quiet" over it.
+function faultsOpen() {
+  const n = (state.status || {}).faults_open;
+  return n == null ? null : Number(n) || 0;
 }
 
 function quietHead(n, cardsOpen) {
   const count = `${n} report${n === 1 ? "" : "s"}`;
   const open = houseOpenCount(cardsOpen);
+  const faults = faultsOpen();
   const look = ((state.status || {}).status || {}).last_look_at;
-  if (!open) return `All quiet: ${count}` + (look ? `, last look ${agoWords(look)}` : "");
-  const waiting = (state.needsCount || state.serverNeeds)
-    ? `; ${open === 1 ? "1 thing is" : `${open} things are`} open on Needs you` : "";
-  return `Also checked, nothing new: ${count}${waiting}`;
+  if (!open && faults === 0) {
+    return "All quiet: nothing open" + (look ? `, last checked ${agoWords(look)}` : "") + ` (${count})`;
+  }
+  const counted = [];
+  if (state.needsCount || state.serverNeeds) {
+    counted.push(`${open === 1 ? "1 thing is" : `${open} things are`} open on Needs you`);
+  }
+  if (faults) {
+    counted.push(`${faults === 1 ? "1 problem" : `${faults} problems`} with brAIn itself`);
+  }
+  return `Also checked, nothing new: ${count}` + (counted.length ? `; ${counted.join(", ")}` : "");
 }
 
 function quietLine(cards, cardsOpen) {
@@ -3022,6 +3038,9 @@ async function refreshStatus(fresh) {
   if (Date.now() - notesState.at > NOTES_POLL_MS) refreshNotes();
   noteChatHandoffs();
   renderIfChanged();
+  // The folded line's head counts brAIn's own problems, which the render
+  // key does not carry either.
+  syncQuietHead();
   // The dot reads the status line's own state, which the render key above
   // does not carry, so it is repainted on every poll — one attribute.
   renderStatusDot();

@@ -1273,6 +1273,11 @@ def shown_look(record: dict, entry: dict) -> dict:
             entry.get("claim"), entry.get("shown_detail"),
             entry.get("detail")):
         return {**record, "reason": ""}
+    if quotes_other_temperature(record["reason"], entry):
+        # The same for a forecast temperature (#2235): a look that read "25 °F
+        # tonight" beside a card whose forecast low says 33 °F is two
+        # answers to one question, whichever is older.
+        return {**record, "reason": ""}
     if quotes_other_counts(record["reason"], entry.get("detail")):
         # The check refreshed the row's numbers after the look wrote its
         # reason (`refresh_details`): "49 drops" beside a detail saying 36
@@ -3371,6 +3376,50 @@ def quotes_other_counts(sentence, detail) -> bool:
     now = _counts(detail)
     for word, numbers in said.items():
         if word in now and not numbers <= now[word]:
+            return True
+    return False
+
+
+# A temperature written as a figure and its unit ("25 °F", "−4°C", "4 ℉"):
+# the degree sign or the one-glyph unit is required.
+_TEMPERATURE_RE = re.compile(
+    r"(?<![\w.])([-−+]?\d+(?:\.\d+)?)\s?(°\s?[CF]|℃|℉)(?![A-Za-z])")
+
+
+def _temperature_figures(text) -> list[tuple[float, str]]:
+    return [(float(m.group(1).replace("−", "-")),
+             numfmt.temperature_unit(m.group(2).replace(" ", "")))
+            for m in _TEMPERATURE_RE.finditer(str(text or ""))]
+
+
+def quotes_other_temperature(sentence, entry) -> bool:
+    """Whether ``sentence`` states a temperature the row itself does not
+    (#2235), on a row whose evidence is a forecast's temperature: a figure
+    with no sensor behind it (the frost check's forecast low). The card's
+    own figures are its detail and its evidence, and a look's sentence
+    quoting another figure for the same forecast (a low read elsewhere) is
+    a second answer on one card. A row backed by a sensor's reading is
+    left alone: a look may quote a newer reading of it. Decided from the
+    figures and their units, never the words: the same figure in the other
+    unit, or as a difference, is the same figure."""
+    said = _temperature_figures(sentence)
+    if not said or not isinstance(entry, dict):
+        return False
+    evidence = [str(e.get("value") or "") for e in entry.get("evidence") or ()
+                if isinstance(e, dict)]
+    if not any(_temperature_figures(e.get("value"))
+               for e in entry.get("evidence") or ()
+               if isinstance(e, dict) and not e.get("entity")):
+        return False
+    own = _temperature_figures(" ".join(
+        [str(entry.get(k) or "") for k in ("detail", "shown_detail", "text")]
+        + evidence))
+    for n, unit in said:
+        if not unit:
+            continue
+        # In the unit the sentence wrote it in, rounded as people round.
+        if not any(abs(float(numfmt.in_unit(v, there, unit, delta=d)[0]) - n)
+                   <= 0.6 for v, there in own if there for d in (False, True)):
             return True
     return False
 

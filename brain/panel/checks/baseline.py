@@ -851,9 +851,11 @@ def unusual(snap: dict, now: float) -> list[dict]:
     house = House(snap)
     hits = []
     for eid, baseline in entities.items():
-        st = house.states.get(eid)
+        # In the unit the owner said it reports in, where they did (#2239).
+        st = house.read_state(eid)
         if not st:
             continue
+        baseline = house.read_baseline(eid, baseline)
         # Reading a value no sensor of its kind can read is
         # `dev.implausible`'s, which files it as faulty; said on the trail
         # as that, so "why was this not unusual" has the true answer.
