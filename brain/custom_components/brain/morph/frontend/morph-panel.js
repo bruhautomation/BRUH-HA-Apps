@@ -98,6 +98,19 @@ const KIND_WORD = { card: 'card', section: 'section', floor: 'floor', story: 'st
 const SALIENT = ['lock', 'binary_sensor', 'alarm_control_panel', 'person', 'cover', 'vacuum', 'timer'];
 // What a house has to be laid out from before a card is lifted: brAIn.
 const NEEDS_BRAIN = 'brAIn is not running, and the dashboard is drawn from what it knows. Start brAIn.';
+// The because line belongs to the card it explains (#2286): a face drawn as
+// one outlined box or strip takes it inside that outline, under its figure;
+// appended after the face it hung below the card's border, between cards.
+// A face with no outline of its own (a chart, a hosted card) keeps it under.
+function withWhy(html, why) {
+  const t = document.createElement('template'); t.innerHTML = html;
+  const els = [...t.content.children].filter((e) => e.tagName !== 'STYLE');
+  const loose = [...t.content.childNodes].some((n) => n.nodeType === 3 && n.textContent.trim());
+  const root = els.length === 1 && !loose && (els[0].classList.contains('box') || els[0].classList.contains('strip')) ? els[0] : null;
+  if (!root) return html + why;
+  root.insertAdjacentHTML('beforeend', why);
+  return t.innerHTML;
+}
 const agoWords = (ms) => { const m = Math.max(0, Math.round(ms / 60000)); return m < 1 ? 'just now' : m < 60 ? `${m} min ago` : `${Math.round(m / 60)} h ago`; };
 // Uses waiting to be sent when the connection is down; past this the oldest go.
 const USAGE_KEEP = 400;
@@ -2217,8 +2230,7 @@ ${asks.map((a) => this.answerHtml(a)).join('')}</div>`;
       // ask brAIn why.
       // Whether it leads is the APPLIED list's word (the row it sits in was
       // laid out from it, `leadsWithReason`); what it says is the newest.
-      if (!this.s.edit && x.why && (lifted || this.leadsWithReason(id)) && x.why.kind !== 'none') faceHtml += `<p class="because" data-why="${esc(id)}" style="color:${x.why.color}">${esc(x.why.text)}</p>`;
-      else if (lifted && x.why) faceHtml += `<p class="because" data-why="${esc(id)}" style="color:${x.why.color}">${esc(x.why.text)}</p>`;
+      if (x.why && (lifted || (!this.s.edit && this.leadsWithReason(id) && x.why.kind !== 'none'))) faceHtml = withWhy(faceHtml, `<p class="because" data-why="${esc(id)}" style="color:${x.why.color}">${esc(x.why.text)}</p>`);
       if (open && mode === 'adv') moreHtml = `<div class="more rise" data-ctl-scope="1">${this.keepHtml(card, lifted || x.band === 'lead')}${T.more(ctx)}${T.host ? '' : this.moreInfoHtml(card, ctx)}</div>`;
       if (open && mode === 'edit') moreHtml = this.cardEditHtml(hit, name);
       // While brAIn is being told about a card, the card stays OPENED above

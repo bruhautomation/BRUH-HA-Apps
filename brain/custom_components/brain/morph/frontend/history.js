@@ -17,7 +17,7 @@
 // (who or what changed it). Every fetch is cached for a minute and asked at
 // most once at a time; the panel re-renders when an answer lands.
 
-import { esc, mix, clock, dur, fmt, icon, outdoorStale, domainOf, probeOffline, pastWhen } from './util.js';
+import { esc, mix, clock, dur, fmt, icon, outdoorStale, domainOf, probeOffline, probeStuck, pastWhen } from './util.js';
 
 const CACHE = new Map();
 const MAX_CACHE = 400;
@@ -719,12 +719,15 @@ export function readings(hass, card, H, colorFor, head) {
     }
     // #787: a moisture probe that fell straight to 0 is drawn up to the
     // fall and read as a probe to check, never as 0%.
-    const dead = probeOffline(hass, eid, isFinite(cur) ? pts.concat([[now, cur]]) : pts);
+    const withNow = isFinite(cur) ? pts.concat([[now, cur]]) : pts;
+    const dead = probeOffline(hass, eid, withNow);
     if (dead) { let i = pts.length; while (i > 0 && pts[i - 1][1] === 0) i -= 1; pts = pts.slice(0, i); }
+    // #2288: a probe that has sat at 0 keeps its line and its 0%, with a note.
+    const stuck = dead ? '' : probeStuck(hass, eid, withNow);
     const nm = st.attributes.friendly_name || eid;
     // A line's colour is its place in a fixed palette, so two rooms never
     // share one; the reading's own warmth colours its value instead.
-    series.push({ id: eid, old: outdoorStale(hass, eid), dead, stop: dead ? null : stoppedAt(pts, cur, st), name: nm, short: nm.replace(/\s*(temperature|humidity|temp|moisture)$/i, ''), color: SERIES[series.length % SERIES.length], valColor: colorFor(cur), pts, now: dead ? NaN : cur });
+    series.push({ id: eid, old: outdoorStale(hass, eid), dead, stuck, stop: dead ? null : stoppedAt(pts, cur, st), name: nm, short: nm.replace(/\s*(temperature|humidity|temp|moisture)$/i, ''), color: SERIES[series.length % SERIES.length], valColor: colorFor(cur), pts, now: dead ? NaN : cur });
   });
   if (pending && !series.some((x) => x.pts.length)) return header('') + '<p class="sm">Reading the day…</p>';
   const digits = humidity || moisture || unitRaw === '%' ? 0 : temperature ? 1 : Math.abs(series[0] ? series[0].now : 0) >= 100 ? 0 : 1;
@@ -834,9 +837,10 @@ export function readings(hass, card, H, colorFor, head) {
   ticks.push(`<span style="left:100%;transform:translateX(-100%)">${now - t1 < 60000 ? 'Now' : esc(clock(t1))}</span>`);
   const axis = `<div class="ovrow" aria-hidden="true" style="margin-top:4px"><div class="ovaxis">${ticks.join('')}</div><span class="ovside">${z ? resetChip(key) : ''}</span></div>`;
   const env = extreme.length ? `<div class="ovenv">${extreme.map((x) => `<div class="ovenvi${x.old ? ' stale' : ''}"><span class="nm">${esc(x.short)}</span><b style="color:${x.color}">${isFinite(x.now) ? esc(Number(x.now).toFixed(digits) + unit) : '—'}</b>${x.old ? `<span class="age">${esc(x.old)}</span>` : ''}<svg width="56" height="14" viewBox="0 0 56 14" aria-hidden="true"><polyline points="${sparkPts(x.pts, 56, 14)}" stroke-width="1.25" style="fill:none;stroke:${x.color};opacity:.6"></polyline></svg></div>`).join('')}</div>` : '';
-  const notes = series.filter((x) => x.dead).map((x) => `<p class="sm ovnote">${esc(x.short)}: ${esc(x.dead.replace(/^Sensor offline/, 'sensor offline'))}.</p>`).join('')
+  const notes = series.filter((x) => x.dead || x.stuck).map((x) => `<p class="sm ovnote">${esc(x.short)}: ${esc(x.dead ? x.dead.replace(/^Sensor offline/, 'sensor offline') : x.stuck.text)}.</p>`).join('')
     + lines.filter((l) => drawn(l)).map((l) => stopNote(l.stop, t1, l.short)).join('')
-    + (lines.some((l) => !drawn(l)) ? `<p class="sm ovnote">No history in the last 24 hours for ${esc(lines.filter((l) => !drawn(l)).map((l) => l.short).join(', '))}: Home Assistant has recorded nothing for ${lines.filter((l) => !drawn(l)).length === 1 ? 'it' : 'them'} yet.</p>` : '');
+    // A line with nothing to draw because its probe fell to 0 has its note above, never "nothing recorded".
+    + (lines.some((l) => !drawn(l) && !l.dead) ? `<p class="sm ovnote">No history in the last 24 hours for ${esc(lines.filter((l) => !drawn(l) && !l.dead).map((l) => l.short).join(', '))}: Home Assistant has recorded nothing for ${lines.filter((l) => !drawn(l) && !l.dead).length === 1 ? 'it' : 'them'} yet.</p>` : '');
   return done(`${CSS}${ZCSS}${header(sub)}${chips}<div class="ovrow" data-ctl="1" style="margin-top:10px"><div class="chart ovplot" data-chart="${esc(key)}" data-zkey="${esc(key)}" data-ov="1" role="img" aria-label="${esc(hd.name || 'Readings')}, ${z ? 'zoomed' : 'last 24 hours'}, one line per ${what}. Slide along it to read any moment."><svg width="100%" height="${CH}" viewBox="0 0 600 ${CH}" preserveAspectRatio="none" aria-hidden="true" style="overflow:hidden">${band}${polys}</svg><span class="scrub" hidden></span><div class="ovdots" data-ovdots="${esc(key)}"></div></div><div class="ovside ovlabels" data-ovlabels="${esc(key)}">${labelsHtml(o, null)}</div></div>${runsRow}${axis}${notes}${env}`);
 }
 
