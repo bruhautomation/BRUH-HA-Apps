@@ -408,7 +408,7 @@ def resolve_area(value: str, areas: dict | None,
 
 # What the memory pass writes for the person who was talking
 # (`brain-memory-extract.py`'s prompt): it means the conversation's
-# speaker, and names nobody when the panel could not tell who that was.
+# speaker, and is kept as written when the panel could not tell who.
 SPEAKER_SUBJECT = "person:me"
 
 
@@ -420,30 +420,34 @@ def _person_slug(value: str) -> str:
 
 def resolve_person(subject: str, known_entities=frozenset(),
                    speaker: str = "") -> str:
-    """One `person:<slug>` per person, or "" for a person nobody can name.
+    """One `person:<slug>` per spelling of one person, or "" for nothing.
 
     Writers spell a person three ways — the person entity's object id
-    (`person:alex`), the name a run wrote (`person:Alex Smith`), and the
-    memory pass's `person:me` — and Knowledge listed each spelling as a
-    person of its own (#2280). `person:me` is the speaker (`speaker`, a
-    `person.<slug>` entity id) or nobody. A slug the registry does not
-    list is matched to the one person entity it is the first word of, or
-    whose first word it starts with; with no unique match it stays as
-    written, canonically spelled.
+    (`person:alex`), the name a run wrote (`person:Alex`), and the memory
+    pass's `person:me` — and Knowledge listed each spelling as a person of
+    its own (#2280). Only the SAME slug is folded: case and separators
+    ("Sam", "sam" → `sam`). A single-word slug the registry does not list
+    is the one registered person whose first word it is, when exactly one
+    is; a multi-word slug the registry does not list stays as written,
+    because "alex_jones" is not "alex_smith". `person:me` is the speaker
+    (`speaker`, a `person.<slug>` entity id) when one is known, and stays
+    `person:me` otherwise: a personal fact whose person was not recorded,
+    which no rule may guess (`subject_word` names it so).
     """
-    rest = str(subject or "")[len("person:"):]
     if str(subject or "").strip().lower() == SPEAKER_SUBJECT:
         speaker = str(speaker or "")
-        rest = speaker[len("person."):] if speaker.startswith("person.") else ""
+        if not speaker.startswith("person."):
+            return SPEAKER_SUBJECT
+        rest = speaker[len("person."):]
+    else:
+        rest = str(subject or "")[len("person:"):]
     slug = _person_slug(rest)
     if not slug:
         return ""
-    people = sorted(str(e)[len("person."):] for e in (known_entities or ())
-                    if str(e).startswith("person."))
-    if people and slug not in people:
-        head = slug.split("_", 1)[0]
-        near = [p for p in people
-                if p.split("_", 1)[0] == head]
+    people = {str(e)[len("person."):] for e in (known_entities or ())
+              if str(e).startswith("person.")}
+    if people and slug not in people and "_" not in slug:
+        near = [p for p in people if p.split("_", 1)[0] == slug]
         if len(near) == 1:
             slug = near[0]
     return f"person:{slug}"[:MAX_SUBJECT]
@@ -1603,6 +1607,10 @@ def subject_word(subject: str, names: dict | None = None) -> str:
     `minecraft:companion` and `alex`)."""
     subject = str(subject or "")
     names = names or {}
+    if subject == SPEAKER_SUBJECT:
+        # Said by somebody whose person was not recorded (a terminal, a
+        # chat the panel could not tell): said so, never "Me" (#2280).
+        return "Someone, not recorded who"
     if subject.startswith("person:"):
         slug = subject[7:].strip()
         named = names.get(f"person.{slug.replace(' ', '_')}")
@@ -2523,8 +2531,8 @@ def _read_reconcile_state() -> dict:
 # that is only an acknowledgement, a filed Wrong whose reason was one, or a
 # note about Morph's or brAIn's own screens (`not_a_fact`) is dropped, and a
 # rule whose text was only an acknowledgement says what it was about instead.
-# 4: a person is spelled one way (`resolve_person`), and a `person:me`
-# filed without its speaker, which names nobody, is dropped (#2280).
+# 4: one person's spellings of one slug are one subject (`resolve_person`,
+# #2280); a `person:me` filed without its speaker is kept as it is.
 REPAIR_VERSION = 4
 
 

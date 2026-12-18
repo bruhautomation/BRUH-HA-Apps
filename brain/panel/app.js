@@ -10383,6 +10383,7 @@ function factSubjectLabel(subject) {
   }
   // The server names every subject it can (`facts_store.subject_word`);
   // this is the same reading for one it sent no name for.
+  if (s === "person:me") return "Someone, not recorded who";
   if (s.startsWith("person:")) {
     return s.slice(7).replace(/_/g, " ").replace(/\b\w/g, (c) => c.toUpperCase());
   }
