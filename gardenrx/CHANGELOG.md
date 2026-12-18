@@ -1,5 +1,15 @@
 # Changelog
 
+## 0.2.27
+
+### Fixed
+
+- Today's off-season card names the next spray and when it starts, instead of saying nothing needs spraying until spring while a spray is due (#2259).
+- The 3-day spray window says why amber Caution hours are amber, with their hours, next to the Hold reasons (#2260).
+- The header pill and the rating badges say the spray state in plain words, such as "too dark to spray" (#2261).
+- Products › Catalog lists every product in Your stock, with its In stock badge, even when it is not one of the curated products (#2262).
+- The sidebar footer shows the version of the add-on that is running, taken from the build (#2263).
+
 ## 0.2.26
 
 ### Changed
