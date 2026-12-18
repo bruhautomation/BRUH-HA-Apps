@@ -354,3 +354,9 @@ dialog.changes::backdrop { background: rgba(0, 0, 0, .45); }
   background: var(--surface); border: 1px solid var(--line); border-radius: var(--control-radius);
 }
 .signin-form input:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
+
+/* Under the extension's way in New errand: the first setup step not done. */
+.ext-setup { display: flex; flex-wrap: wrap; gap: var(--sp-2); align-items: center; padding-left: calc(20px + var(--sp-2)); color: var(--warn-ink); }
+.ext-setup p { flex: 1 1 16em; }
+/* A folded old errand that did not finish: why, then a way to go again. */
+.stale-why { margin-top: var(--sp-2); }

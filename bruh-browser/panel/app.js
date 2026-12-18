@@ -6,7 +6,7 @@
 
 const $ = (sel) => document.querySelector(sel);
 const state = { data: null, setupOpen: null, busy: false, drafts: {}, confirmBuy: null, sending: false,
-  logOpen: {}, logFree: {}, openHistory: null, openTask: null, oldOpen: null };
+  logOpen: {}, logFree: {}, openHistory: null, openTask: null, oldOpen: null, screenFor: null, screenSet: false };
 const ACTIVE = ["queued", "running", "needs_you"];
 
 const STATE_WORDS = {
@@ -19,12 +19,12 @@ const STEP_ACTIONS = {
        buttons: [["Open the Web Store page", "open", "webstore"], ["Open Chrome's extensions page", "open", "extensions", true]] },
   2: { how: "Open claude.ai below and sign in, then click the puzzle-piece icon in Chrome's toolbar, open Claude, and sign in there too if it asks.",
        buttons: [["Open claude.ai", "open", "claude"]] },
-  3: { how: "If brAIn is signed in with your Claude account, this step does itself: this app borrows that sign-in, so you sign in once. Otherwise, or if you would rather sign in here: a terminal opens on the browser's screen below, running Claude Code. Choose your Claude account (or type /login); its sign-in page opens in this Chrome. When it says you are signed in, press Test: the terminal closes by itself.",
+  3: { how: "If brAIn is signed in with your Claude account, this step does itself: this app borrows that sign-in. Otherwise, or if you would rather sign in here: a terminal opens on the browser's screen below, running Claude Code. Choose your Claude account (or type /login); its sign-in page opens in this Chrome. When it says you are signed in, run a Test: the terminal closes by itself.",
        buttons: [["Open the sign-in window", "terminal"]] },
-  4: { how: "If the extension still asks before it acts: in the live browser below, click the Claude icon in Chrome's toolbar (or the puzzle-piece icon, then Claude) to open its side panel, and answer its question with Allow, choosing the answer that keeps allowing the site if it offers one. The extension's site permissions page lists the sites it may act on. Then press Run the Test.",
-       buttons: [["Open the extension's site permissions", "open", "permissions"], ["Run the Test", "test", null, true]] },
+  4: { how: "If the extension still asks before it acts: in the live browser below, click the Claude icon in Chrome's toolbar (or the puzzle-piece icon, then Claude) to open its side panel, and answer its question with Allow, choosing the answer that keeps allowing the site if it offers one. The extension's site permissions page lists the sites it may act on. Then test the extension.",
+       buttons: [["Open the extension's site permissions", "open", "permissions"]] },
   5: { how: "Opens example.com and reads its heading: a harmless check that Claude Code can drive this Chrome, and that the extension acts without asking.",
-       buttons: [["Run the Test", "test"]] },
+       buttons: [["Test the extension", "test"]] },
 };
 
 function el(tag, attrs, ...kids) {
@@ -122,46 +122,45 @@ async function stepAction(kind, page) {
   }
 }
 
+// A Test's row: that it passed and when, with its own report folded away.
+function testDetail(test) {
+  if (test.status !== "done") return [el("p", { text: test.detail })];
+  return [el("p", { text: test.at ? `Passed ${ago(test.at)}.` : test.detail }),
+    test.report ? el("details", { class: "asked-as" }, el("summary", { text: "What the Test reported" }),
+      el("p", { text: test.report })) : null];
+}
+
 function renderSetup(data) {
   const box = $("#setup");
   if (state.setupOpen === null) state.setupOpen = !(data.ready || (data.direct && data.direct.ready));
   const direct = data.direct || { signed_in: false, sign_in_detail: "", test: { status: "not_yet", detail: "" } };
-  const row = (done, title, status, detail, buttons) => el("li", { class: `step${done ? " is-step-done" : ""}` },
-    el("span", { class: "num", "aria-hidden": "true", text: done ? "✓" : "•" }),
-    el("div", { class: "body" },
-      el("div", { class: "title" }, title, el("span", { class: `badge is-${status}`, text: STEP_WORDS[status] || status })),
-      el("p", { text: detail }),
-      el("div", { class: "actions" }, buttons || [])));
-  $("#directSteps").replaceChildren(
-    row(direct.signed_in, "Claude Code is signed in", direct.signed_in ? "done" : "not_yet", direct.sign_in_detail,
-      direct.signed_in ? [] : [el("button", { type: "button", class: "ghost", onclick: () => showStep(3) }, "Show step 3")]),
-    row(direct.test.status === "done", "Test", direct.test.status,
-      `${direct.test.detail}${direct.test.at ? ` Last proved ${ago(direct.test.at)}.` : ""}`,
-      [el("button", { type: "button", class: direct.test.status === "not_yet" ? "" : "ghost", onclick: () => stepAction("test-direct") }, "Run the Test")]));
   box.hidden = !state.setupOpen;
   // Setup open is a mode of its own: the steps at the top, the errand cards put away.
   document.querySelector("main").classList.toggle("setting-up", state.setupOpen);
   $("#setupToggle").setAttribute("aria-expanded", String(state.setupOpen));
   $("#setupToggle").textContent = state.setupOpen ? "Hide setup" : "Setup";
-  const list = $("#steps");
-  list.replaceChildren(...data.setup.map((step) => {
+  // One row per step, once: Claude Code's sign-in (step 3) is both ways',
+  // so it stands above them; each way has its own Test.
+  const stepRow = (step, buttons, detail) => {
     const extra = STEP_ACTIONS[step.n] || { how: "", buttons: [] };
-    const buttons = extra.buttons.map(([label, kind, page, ghost]) => el("button", {
-      type: "button", class: ghost || step.status === "done" ? "ghost" : "",
-      onclick: () => stepAction(kind, page),
-    }, label));
-    return el("li", { class: `step${step.status === "done" ? " is-step-done" : ""}`, id: `step${step.n}` },
-      el("span", { class: "num", "aria-hidden": "true", text: step.status === "done" ? "✓" : String(step.n) }),
+    const done = step.status === "done";
+    return el("li", { class: `step${done ? " is-step-done" : ""}`, id: step.n ? `step${step.n}` : null },
+      el("span", { class: "num", "aria-hidden": "true", text: done ? "✓" : String(step.n || "•") }),
       el("div", { class: "body" },
-        el("div", { class: "title" }, `${step.n}. ${step.title}`,
+        el("div", { class: "title" }, step.n ? `${step.n}. ${step.title}` : step.title,
           el("span", { class: `badge is-${step.status}`, text: STEP_WORDS[step.status] || step.status })),
-        el("p", { text: step.detail }),
-        step.status === "done" || !extra.how ? null : el("p", { class: "how", text: extra.how }),
-        el("div", { class: "actions" }, buttons)));
-  }));
-  const note = $("#sandboxNote");
-  note.hidden = !data.chrome.sandbox_note;
-  note.textContent = data.chrome.sandbox_note || "";
+        detail || el("p", { text: step.detail }),
+        done || !extra.how ? null : el("p", { class: "how", text: extra.how }),
+        el("div", { class: "actions" }, (buttons || extra.buttons).map(([label, kind, page, ghost]) => el("button", {
+          type: "button", class: ghost || done ? "ghost" : "", onclick: () => stepAction(kind, page),
+        }, label)))));
+  };
+  const steps = data.setup || [];
+  $("#sharedSteps").replaceChildren(...steps.filter((s) => s.n === 3).map((s) => stepRow(s)));
+  $("#directSteps").replaceChildren(stepRow({ title: "Test", ...direct.test },
+    [["Test like a person", "test-direct", null, direct.test.status !== "not_yet"]], testDetail(direct.test)));
+  $("#steps").replaceChildren(...steps.filter((s) => s.n !== 3).map((s) => stepRow(s, null,
+    s.n === 5 ? testDetail(s) : null)));
 }
 
 // ------------------------------------------------------------ errand ---
@@ -374,7 +373,7 @@ function afterBox(task) {
       el("div", { class: "answer-row" }, area, el("button", { type: "button", onclick: send }, "Send")));
   }
   kids.push(el("div", { class: "actions" },
-    el("button", { type: "button", class: "ghost", onclick: () => startErrand(false, task.prompt, task.history === true) }, "Run it again"),
+    el("button", { type: "button", class: "ghost", onclick: () => startErrand(false, task.prompt, task.history === true, task.control) }, "Run it again"),
     el("button", { type: "button", class: "ghost", onclick: () => {
       if (state.setupOpen) { state.setupOpen = false; renderSetup(state.data); }
       $("#composeText").focus(); $("#compose").scrollIntoView({ behavior: "smooth", block: "start" });
@@ -468,6 +467,37 @@ const ERRAND_TITLES = { running: "Working on it now", queued: "Waiting to start"
 // line with its ending and age, and opens on a tap.
 const STALE_S = 12 * 3600;
 
+// What a folded old errand that did not finish says under its row: why, in
+// one plain line (the add-on's own sentence, never the model's report), the
+// part of a cart it had found, and a way to go again. Try again is a new
+// errand through the same route and gates as New errand: it builds a cart at
+// most, and a purchase or the setup Test is never offered it.
+function staleEnding(task) {
+  if (task.state !== "failed" && task.state !== "stopped") return [];
+  const now = state.data?.now || Date.now() / 1000;
+  let why = task.ended_reason || (task.state === "stopped" ? "It was stopped." : "It could not finish.");
+  if (task.failure === "usage_limit") {
+    const at = Number(task.limit_resets_at) || 0;
+    why = at && now < at
+      ? `The Claude plan was at its usage limit; it resets at ${new Date(at * 1000).toLocaleTimeString([], { hour: "numeric", minute: "2-digit" })}.`
+      : "The Claude plan was at its usage limit when it ran; the limit has reset since.";
+  }
+  const cart = task.cart || task.found_cart;
+  const n = cart && Array.isArray(cart.items) ? cart.items.length : 0;
+  const found = n ? ` Before it stopped it had found ${n} item${n === 1 ? "" : "s"}${cart.store ? ` at ${cart.store}` : ""}; nothing was bought.` : "";
+  const ordinary = task.kind === "errand" && !task.purchase;
+  const buttons = [];
+  if (ordinary) buttons.push(el("button", { type: "button",
+    onclick: () => startErrand(false, task.prompt, task.history === true, task.control) }, "Try again"));
+  if (ordinary && task.can_follow_up) buttons.push(el("button", { type: "button", class: "ghost",
+    onclick: () => { state.oldOpen = task.id; renderErrand(state.data?.current);
+      setTimeout(() => document.getElementById(`fu-${task.id}`)?.focus(), 50); } }, "Follow up"));
+  if (task.setup_step) buttons.push(el("button", { type: "button", class: "ghost",
+    onclick: () => showStep(task.setup_step) }, `Show setup step ${task.setup_step}`));
+  return [el("p", { class: "stale-why", text: `${why}${found}` }),
+    buttons.length ? el("div", { class: "actions" }, buttons) : null].filter(Boolean);
+}
+
 function renderErrand(task) {
   const body = $("#errandBody");
   const badge = $("#errandState");
@@ -489,7 +519,7 @@ function renderErrand(task) {
     el("span", { class: `badge is-${task.state}`, text: `${STATE_WORDS[task.state] || task.state} ${ago(ended)}` }),
     el("span", { class: "what" }, el("span", { text: task.title || task.prompt })));
     badge.hidden = true;
-    if (!open) { body.replaceChildren(row); return; }
+    if (!open) { body.replaceChildren(row, ...staleEnding(task)); return; }
     fill(body, [row, el("div", { class: "detail" }, errandNodes(task, true))], [task.id]);
     return;
   }
@@ -502,7 +532,7 @@ function renderErrand(task) {
 // ----------------------------------------------------------- compose ---
 // Start an errand from the page. One runs at a time: a second one waits,
 // or takes the place of what is there.
-async function startErrand(replace, words, history) {
+async function startErrand(replace, words, history, control) {
   if (state.sending) return;
   const box = $("#composeText");
   const typed = words === undefined;
@@ -512,7 +542,8 @@ async function startErrand(replace, words, history) {
   const busy = cur && (cur.state === "running" || cur.state === "queued");
   state.sending = true;
   try {
-    await api("api/tasks", { prompt: text, replace: replace === true, control: chosenControl(state.data),
+    await api("api/tasks", { prompt: text, replace: replace === true,
+      control: WAYS[control] ? control : chosenControl(state.data),
       history: typed ? $("#composeHistory").checked : history === true });
     if (typed) { box.value = ""; $("#composeHistory").checked = false; sizeCompose(); }
     toast(replace ? "Stopped what was there. Yours is next." : busy ? "Added. It starts when the current errand ends." : "Started.");
@@ -553,11 +584,22 @@ function renderCompose(data) {
   $("#composeActions").hidden = !taken;
   const way = chosenControl(data);
   document.querySelectorAll("#composeControl input").forEach((input) => { input.checked = input.value === way; });
-  const set = way === "direct" ? Boolean(data.direct && data.direct.signed_in) : data.ready;
+  // The extension's way names the first step that is not done, from the
+  // same steps Setup draws (nothing is said when all of them are).
+  const missing = (data.setup || []).filter((s) => s.status !== "done");
+  const extBox = $("#composeExtSetup");
+  extBox.hidden = !missing.length;
+  if (missing.length) {
+    const first = missing[0];
+    $("#composeExtSetupText").textContent = `Not set up yet: step ${first.n}, “${first.title}”`
+      + `${missing.length > 1 ? `, and ${missing.length - 1} more` : ""}.`;
+    $("#composeExtSetupBtn").onclick = () => showStep(first.n);
+  }
+  const set = way === "direct" ? Boolean(data.direct && data.direct.signed_in) : !missing.length;
   $("#composeNote").textContent = !set
     ? (way === "direct"
       ? "Claude Code is not signed in yet, so an errand will stop and say so. Press Setup at the top."
-      : "The extension's setup is not finished, so an errand will probably stop and name a setup step. Press Setup at the top, or choose Like a person.")
+      : "An errand this way will probably stop at that step. Or choose Like a person.")
     : busy ? `An errand is ${cur.state === "running" ? "running" : "about to start"}${waiting > (cur.state === "queued" ? 1 : 0) ? `, with more waiting (at most ${data.max_waiting || 3})` : ""}. Add yours to the line, or stop the current one and start yours now.`
       : cur && cur.state === "needs_you" ? "The last errand is waiting for you. A new one starts straight away and leaves that one waiting, unless you stop it."
         : "It builds a cart at most. Buying is a separate step that you approve.";
@@ -773,10 +815,29 @@ function screenUrl() {
 
 // The live picture is only fetched while its fold is open: shut, a phone on
 // mobile data is not streaming a screen nobody is looking at.
+// It opens by itself when an errand starts running or stops to ask, and
+// folds again once nothing runs or waits on a person; a fold by hand holds
+// for that errand.
+function screenErrand(data) {
+  const cur = data.current;
+  if (cur && ACTIVE.includes(cur.state)) return cur.id;
+  const asking = others(data);
+  return asking.length ? asking[0].id : "";
+}
+
 function renderScreen(data) {
   const frame = $("#screen");
   const note = $("#screenNote");
-  const open = $("#screenCard").open;
+  const card = $("#screenCard");
+  const key = screenErrand(data);
+  if (key !== state.screenFor) {
+    state.screenFor = key;
+    let shut = "";
+    try { shut = localStorage.getItem("bruh-browser-screen-shut") || ""; } catch (_) { /* no storage */ }
+    state.screenSet = Boolean(key) && shut !== key;
+    card.open = state.screenSet;
+  }
+  const open = card.open;
   if (open && !frame.getAttribute("src")) frame.src = screenUrl();
   if (!open && frame.getAttribute("src")) frame.removeAttribute("src");
   $("#screenCount").textContent = open ? "" : "Hidden: open to watch";
@@ -971,10 +1032,17 @@ $("#composeText").addEventListener("keydown", (e) => {
   if (e.key === "Enter" && (e.ctrlKey || e.metaKey)) { e.preventDefault(); startErrand(false); }
 });
 $("#screenCard").addEventListener("toggle", () => {
-  try { localStorage.setItem("bruh-browser-screen", $("#screenCard").open ? "open" : "shut"); } catch (_) { /* no storage */ }
+  const open = $("#screenCard").open;
+  // A fold by hand while an errand is on the screen holds for that errand.
+  if (open !== state.screenSet) {
+    state.screenSet = open;
+    try {
+      if (!open && state.screenFor) localStorage.setItem("bruh-browser-screen-shut", state.screenFor);
+      else if (open) localStorage.removeItem("bruh-browser-screen-shut");
+    } catch (_) { /* no storage */ }
+  }
   if (state.data) renderScreen(state.data);
 });
-try { if (localStorage.getItem("bruh-browser-screen") === "shut") $("#screenCard").open = false; } catch (_) { /* no storage */ }
 
 $("#setupToggle").addEventListener("click", () => {
   state.setupOpen = !state.setupOpen;
