@@ -5,6 +5,7 @@
 
 Last retro: 2026-12-14
 Last UX audit: 2026-12-14
+Last notes consolidation: 2026-12-18
 Last ablation: 2026-12-02
 
 The fixer reads this index at the start of every run. Each line is one
