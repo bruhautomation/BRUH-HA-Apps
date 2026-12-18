@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.1.11
+
+### Fixed
+
+- Stored looks have a labelled Keep switch instead of a "Not kept" button that kept the look when pressed, and the sentences explaining how to tap it are gone; the add-a-look menu fits on a phone (#2256).
+- The app shows the name a set of lights was given in Home Assistant (a renamed light, else a renamed device) on every screen, and a Rename made in the app is no longer lost at restart (#2257).
+- Create › Colors: each chosen colour and the + are 48px and easy to tap again (#2258).
+
 ## 0.1.10
 
 ### Changed

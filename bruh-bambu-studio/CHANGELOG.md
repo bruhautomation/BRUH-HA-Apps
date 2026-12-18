@@ -1,5 +1,15 @@
 # Changelog
 
+## 0.5.18
+
+### Fixed
+
+- Printers: each AMS slot shows material and colour on their own lines with no dangling "·", and the slots use the width of the AMS box (#2264).
+- The Lovelace card says "Last print · ended … ago" after a print ends, instead of a big 100%, the layer count and a full bar (#2265).
+- Studio on a laptop shows the same "did not connect" message and Retry as on a phone, never noVNC's own error page (#2266).
+- Failure detection says when the camera couldn't see the plate at the last look and what to check, instead of a green Ready, and no longer shows a pill that reads like the printer's own (#2267).
+- A print made of repeated parts is named like "Assembly ×3" on Printers and the card, with the right count (#2268).
+
 ## 0.5.17
 
 ### Changed

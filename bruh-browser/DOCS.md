@@ -82,12 +82,17 @@ errand to do on a site is yours to decide.
 
 ## Setting it up
 
-**Like a person** needs no setup beyond Claude Code's sign-in: open
-**Setup**, check "Claude Code is signed in", and press **Run the Test**
-under it.
+Open **Setup**. Claude Code's sign-in (step 3 below) is at the top, once,
+because both ways need it.
 
-**Claude extension:** the page shows five steps, each with its
-real state (done, or not yet), above the live browser:
+**Like a person** needs nothing beyond that sign-in. Press **Test like a
+person** under it to check, before a real errand, that Claude Code can see
+and use the screen. A passed Test says when it passed; what Claude wrote
+about it is folded under **What the Test reported**.
+
+**Claude extension:** the page shows its steps, each with its real state
+(done, or not yet), and **New errand** names the first one that is not done
+under the extension's choice. The five steps:
 
 1. **Install the Claude extension.** Chrome installs it by itself through
    its managed policy, usually within a minute of first starting. If the
@@ -117,7 +122,7 @@ real state (done, or not yet), above the live browser:
    icon, then Claude), answer its question with Allow, and choose the answer
    that keeps allowing the site if it offers one. **Open the extension's site
    permissions** shows the sites it may act on. The Test proves this step.
-5. **Test.** Opens example.com and reads its heading: a harmless check that
+5. **Test** (press **Test the extension**). Opens example.com and reads its heading: a harmless check that
    Claude Code can drive this Chrome and that the extension acts without
    asking. The terminal from step 3 closes by itself.
 
@@ -240,7 +245,9 @@ approval.
   "This is the BRUH Browser" are pressed only on this page.
 - **Chrome runs without its own sandbox** when the container cannot give it
   one (normally the case for an app): the app's container and its AppArmor
-  profile are then the boundary. The page says which is in force.
+  profile are then the boundary. It tries Chrome's sandbox first at every
+  start and runs without it only when Chrome says there is none; Chrome then
+  shows a bar saying it runs with `--no-sandbox`.
 - **The spending guard is a net, not a guarantee.** Besides your approval,
   every errand runs with a check that refuses a click on anything labelled
   "Place order", "Buy now", "Pay" and the like when the errand has no

@@ -76,6 +76,19 @@ function duration(min) {
   return h ? `${h} h ${m} min` : `${m} min`;
 }
 
+// How long ago a print ended: the panel's own stamp (`ended_at`, seconds)
+// when it saw the print end, else when the sensor's state last changed.
+function endedAgo(endedAt, since) {
+  const t = endedAt ? endedAt * 1000 : since ? Date.parse(since) : NaN;
+  if (!Number.isFinite(t)) return '';
+  const s = Math.max(0, (Date.now() - t) / 1000);
+  if (s < 60) return 'just now';
+  if (s < 3600) return `${Math.round(s / 60)} min ago`;
+  if (s < 86400) return `${Math.floor(s / 3600)} h ${Math.round((s % 3600) / 60)} min ago`;
+  const days = Math.round(s / 86400);
+  return `${days} day${days > 1 ? 's' : ''} ago`;
+}
+
 function finishAt(min) {
   if (min == null || min <= 0) return '';
   const t = new Date(Date.now() + min * 60000);
@@ -106,6 +119,8 @@ function drawable(ch) {
 // app.js has the same function (this file loads on its own and imports
 // nothing); `fallback` is said when nothing of the name can be drawn.
 function printName(name, fallback) {
+  const plates = repeatedPlates(String(name || ''));
+  if (plates) return plates.join(' + ');
   const text = repeatedTail(urlDecoded(String(name || '').split(/[\\/]/).pop()
     .replace(/\.(gcode\.3mf|gcode|3mf|stl|step|stp|obj|amf)$/i, ''))
     .replace(/-\d{8}-\d{6}$/, '').replace(/\s*\(\d+\)$/, '')
@@ -123,9 +138,29 @@ const JOB_SHORT = 40;
 function jobName(file, fallback) {
   const full = printName(file, fallback);
   const raw = String(file || '').split(/[\\/]/).pop().replace(/\.(gcode\.3mf|gcode|3mf)$/i, '');
-  const plates = raw.split(/\s*\+\s*/).map((part) => printName(part, '')).filter(Boolean);
+  const plates = repeatedPlates(raw) || raw.split(/\s*\+\s*/).map((part) => printName(part, '')).filter(Boolean);
   if (plates.length < 2 || full.length <= JOB_SHORT) return { short: full, full };
   return { short: `${plates[0]} +${plates.length - 1}\u00a0more`, full: plates.join(' + ') };
+}
+
+// A job named by the same part over and over ("Assembly+Assembly+Assembly",
+// a slicer's object name per plate or copy) is said once with how many:
+// "Assembly ×3". Only "+"-joined names holding a letter are counted, in the
+// order they come, so "M3+M4 spacer" and "10+10" stay as they are. Null when
+// nothing repeats.
+function repeatedPlates(name) {
+  const raw = String(name || '').split(/[\\/]/).pop().replace(/\.(gcode\.3mf|gcode|3mf|stl|step|stp|obj|amf)$/i, '');
+  const parts = raw.split(/\s*\+\s*/);
+  if (parts.length < 2) return null;
+  const groups = [];
+  for (const part of parts) {
+    const said = printName(part, '');
+    if (!said) continue;
+    const seen = groups.find((g) => g.key === said.toLowerCase());
+    if (seen) seen.n += 1; else groups.push({ key: said.toLowerCase(), said, n: 1 });
+  }
+  if (!groups.some((g) => g.n > 1 && /\p{L}/u.test(g.said))) return null;
+  return groups.map((g) => (g.n > 1 ? `${g.said} \u00d7${g.n}` : g.said));
 }
 
 // A link's escapes ("19i+Reinforced+Blank") read as the name, for display
@@ -267,7 +302,7 @@ const css = (morph) => `
   .watch.quiet.why summary.line svg { margin-top: 0; }
   .watch.why .chev { flex: none; width: 24px; text-align: center; font-size: 20px; line-height: 1; transition: transform .15s; }
   .watch.why[open] .chev { transform: rotate(90deg); }
-  .watch.why p { margin: 0 0 4px 22px; overflow-wrap: break-word; }
+  .watch.why p, .watch p.after { margin: 0 0 4px 22px; overflow-wrap: break-word; }
   /* Time left and the finish time each stay whole: a line breaks between them. */
   .nw { white-space: nowrap; }
 `;
@@ -318,7 +353,7 @@ class BruhBambuCard extends HTMLElement {
       : Object.keys(hass.states).filter((id) => id.startsWith('sensor.')
         && hass.states[id].attributes && hass.states[id].attributes.bruh_bambu_printer);
     return ids.map((id) => hass.states[id]).filter(Boolean)
-      .map((s) => ({ entity: s.entity_id, state: s.state, attrs: s.attributes }));
+      .map((s) => ({ entity: s.entity_id, state: s.state, attrs: s.attributes, since: s.last_changed }));
   }
 
   _detectionOf(p) {
@@ -352,7 +387,8 @@ class BruhBambuCard extends HTMLElement {
     // look's own summary, and what to do, in the panel's own words:
     // `blind_advice`, watcher.blind_advice) opens under it on a press.
     // Only a print being watched has a last look that is news.
-    const blind = a.last_look_decision === 'blind' && ['watching', 'looking', 'basic'].includes(d.state);
+    // After the print (idle) the last look is still news until the next one.
+    const blind = a.last_look_decision === 'blind' && ['watching', 'looking', 'basic', 'idle'].includes(d.state);
     const dark = blind || d.state === 'dark';
     const lightOff = dark && p.attrs.chamber_light === false;
     const next = a.next_look_layer ? `the next look is at layer ${a.next_look_layer}` : 'it looks again later in the print';
@@ -366,6 +402,11 @@ class BruhBambuCard extends HTMLElement {
       // A glance card says it in one line; what the camera showed and what
       // to do (the panel's words) open under it on a press.
       const more = `${why ? `${why}. ` : ''}${a.blind_advice || `Nothing is needed; ${next}.`}`;
+      // Once the print is over the card has the room (no progress, no
+      // Pause), so what to check is said outright, not behind a press.
+      if (d.state === 'idle') {
+        return `<div class="watch quiet warn"><div class="line">${shield}<span class="text"><b>Failure detection</b> <span class="warnword">Camera couldn't see the last print</span></span></div><p class="after">${esc(more)}</p></div>`;
+      }
       const key = p.attrs.bruh_bambu_printer;
       return `<details class="watch quiet warn why" data-why="${esc(key)}"${this._why.has(key) ? ' open' : ''}><summary class="line">${shield}<span class="text"><b>Failure detection</b> <span class="warnword">Camera can't see the plate</span></span><span class="chev" aria-hidden="true">›</span></summary><p>${esc(more)}</p></details>`;
     }
@@ -497,12 +538,20 @@ class BruhBambuCard extends HTMLElement {
           <button data-act="refresh" data-id="${id}" title="Ask for a full report (after changing a spool)">Refresh</button>
           ${a.connection_error ? `<button data-act="reconnect" data-id="${id}">Reconnect</button>` : ''}
         </div>`) : '';
-      const pct = a.progress != null && (live || p.state === 'finish') ? a.progress : null;
+      const pct = a.progress != null && live ? a.progress : null;
+      // A print that is over is said as over, with when: a big 100%, the
+      // last layer and a full bar read as a print still at its end. The pill
+      // says Finished, Failed or Ready, so this line does not say it again.
+      const ended = !live && (p.state === 'finish' || p.state === 'failed') && a.file;
       // The time left beside the percentage, the finish time on the layer
       // line: both short, so neither wraps in the column Pause leaves.
       const left = a.remaining_min != null && live ? `${duration(a.remaining_min)} left` : '';
       const done = a.remaining_min != null && live ? finishAt(a.remaining_min) : '';
-      const job = live || pct != null ? `<div class="job">
+      const job = ended ? `<div class="job">
+          ${this._titleHtml(a, live)}
+          <span class="muted"><span class="nw">Last print</span>${endedAgo(a.ended_at, p.since) ? ` · <span class="nw">ended ${esc(endedAgo(a.ended_at, p.since))}</span>` : ''}</span>
+        </div>`
+        : live || pct != null ? `<div class="job">
           <span class="pct">${pct != null ? `${pct}%` : ''}${left ? `<small class="nw">${esc(left)}</small>` : ''}</span>
           ${a.file ? this._titleHtml(a, live) : ''}
           <span class="muted">${[a.layer != null && a.total_layers ? `layer ${a.layer}/${a.total_layers}` : '', done ? `done ${done}` : '', live ? a.stage : ''].filter(Boolean).map((t) => `<span class="nw">${esc(t)}</span>`).join(' · ')}</span>

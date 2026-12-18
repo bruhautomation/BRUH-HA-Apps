@@ -443,7 +443,7 @@ async def tree_settings(request: web.Request) -> web.Response:
     if "name" in data:
         name = " ".join(str(data["name"] or "").split())[:40]
         if name:
-            tree.name = name
+            tree.given_name = name
     app.trees.save()
     return web.json_response(tree.summary())
 

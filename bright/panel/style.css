@@ -773,6 +773,19 @@ select { max-width: 100%; min-width: 0; }
 .party-version { width: auto; max-width: 9em; min-width: 0; }
 .party-order { text-align: right; }
 .party-show-note { text-align: right; }
+/* On a phone the picker goes under the name, as wide as its words: beside
+   it, the picker took about as much of the row as the name, and a song's
+   name wrapped to five lines. */
+@media (max-width: 639.98px) {
+  .list .row.party-pick { row-gap: var(--sp-1); }
+  .party-pick .party-version {
+    grid-column: 2;
+    grid-row: 2;
+    justify-self: start;
+    max-width: 100%;
+  }
+  .party-pick .party-order { grid-column: 4; grid-row: 1; }
+}
 /* -- The Manual tab: the room is the instrument, the grid is the clock -- */
 /* One screen. The pane's height is measured at runtime (`mnFit`) rather
    than guessed at in vh, because the top bar's own height depends on how
@@ -1242,7 +1255,7 @@ body.mn-open .foot { display: none; }
 .info-toggle[open] > summary:not(:has(.fold-label))::before { content: "▾"; }
 .info-toggle p { font-size: var(--fs-body); }
 .folder-row .row-actions { flex-wrap: wrap; }
-#btnSetAll, #btnSetNone, #btnSyncAll, #btnSyncNone, #btnFxAll, #btnFxNone { min-width: 56px; }
+#btnSetAll, #btnSetNone, #btnFxAll, #btnFxNone { min-width: 56px; }
 #showVibe { width: 100%; }
 
 .folder-row .path { overflow-wrap: anywhere; }
@@ -1269,7 +1282,6 @@ body.mn-open .foot { display: none; }
 @media (pointer: coarse), (max-width: 639.98px) {
   .script-editor, .revise-input { font-size: var(--fs-control); }
 }
-.player-note { margin: 0; }
 /* As specific as the grid that lays a song row out, and after it, or the
    grid's display beats the fold. */
 .list .row.party-pick.party-later { display: none; }
@@ -1442,7 +1454,8 @@ details[open] > summary .fold-label[data-hide]::after { content: attr(data-hide)
 .map-row-zone { flex: 0 1 11em; min-width: 0; max-width: 45%; }
 .map-row-go { flex: none; font-size: var(--fs-title); line-height: 1; }
 
-/* Why Play is off, beside the Play buttons on Shows and Party, with the
+/* Why Play is off, beside the Play buttons on Shows and Party (and Start
+   in Test mode), with the
    one thing to press (`playBlocked`). */
 .play-blocked {
   display: flex;

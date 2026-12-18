@@ -4,17 +4,28 @@ The numeric sensors go unavailable when the add-on has stopped measuring —
 a CPU figure from an hour ago is not a CPU figure — and say why in the
 coordinator's data, which the binary sensor (which never goes unavailable)
 carries as its `reason`.
+
+Each sensor shows the reading it last chose to write, and a new reading is
+written only when it moved enough (publish.Throttle): a figure that changes
+by a tenth of a point every 15 seconds is history nobody reads. The busiest
+app is held steady by the add-on (its busiest.py), and its top-ten list is
+kept out of the recorder.
 """
 from __future__ import annotations
+
+import time
 
 from homeassistant.components.sensor import SensorEntity, SensorStateClass
 from homeassistant.config_entries import ConfigEntry
 from homeassistant.const import PERCENTAGE
-from homeassistant.core import HomeAssistant
+from homeassistant.core import HomeAssistant, callback
 from homeassistant.helpers.entity_platform import AddEntitiesCallback
 
 from .const import DOMAIN
 from .entity import TaskManagerEntity
+from .publish import Throttle
+
+QUIET = "Nothing notably busy"
 
 
 async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry,
@@ -29,9 +40,41 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry,
 
 
 class _Measured(TaskManagerEntity, SensorEntity):
+    def __init__(self, coordinator, entry, key: str) -> None:
+        super().__init__(coordinator, entry, key)
+        self._throttle = Throttle()
+        self._shown: dict = {}
+        self._was_available: bool | None = None
+        self._consider()
+
     @property
     def available(self) -> bool:
         return super().available and bool(self.data.get("available"))
+
+    @property
+    def shown(self) -> dict:
+        """The coordinator's data as of the last reading written."""
+        return self._shown
+
+    def _reading(self, data: dict):
+        """(number, key) the throttle judges; a change of key always writes."""
+        raise NotImplementedError
+
+    def _consider(self) -> bool:
+        available = self.available
+        changed = available != self._was_available
+        self._was_available = available
+        if available:
+            value, key = self._reading(self.data)
+            if self._throttle.offer(value, time.monotonic(), key) or changed:
+                self._shown = self.data
+                return True
+        return changed
+
+    @callback
+    def _handle_coordinator_update(self) -> None:
+        if self._consider():
+            self.async_write_ha_state()
 
 
 class MachineCpuSensor(_Measured):
@@ -43,11 +86,14 @@ class MachineCpuSensor(_Measured):
 
     @property
     def native_value(self):
-        return (self.data.get("machine") or {}).get("cpu")
+        return (self.shown.get("machine") or {}).get("cpu")
+
+    def _reading(self, data: dict):
+        return (data.get("machine") or {}).get("cpu"), None
 
     @property
     def extra_state_attributes(self) -> dict:
-        m = self.data.get("machine") or {}
+        m = self.shown.get("machine") or {}
         return {"cpus": m.get("cpus"), "load": m.get("load")}
 
 
@@ -60,32 +106,54 @@ class MachineMemorySensor(_Measured):
 
     @property
     def native_value(self):
-        return (self.data.get("machine") or {}).get("mem_percent")
+        return (self.shown.get("machine") or {}).get("mem_percent")
+
+    def _reading(self, data: dict):
+        return (data.get("machine") or {}).get("mem_percent"), None
 
     @property
     def extra_state_attributes(self) -> dict:
-        m = self.data.get("machine") or {}
+        m = self.shown.get("machine") or {}
         return {"used_bytes": m.get("mem_used"), "total_bytes": m.get("mem_total")}
+
+
+def _busiest(data: dict) -> dict:
+    return data.get("busiest") or {}
+
+
+def _busiest_cpu(data: dict):
+    """The named app's CPU; while nothing is notably busy, the highest."""
+    if data.get("busiest"):
+        return data["busiest"].get("cpu")
+    top = data.get("top") or []
+    return top[0].get("cpu") if top else None
 
 
 class BusiestAppSensor(_Measured):
     _attr_name = "Busiest app"
     _attr_icon = "mdi:speedometer"
+    # Ten apps' figures change every reading; history keeps the name.
+    _unrecorded_attributes = frozenset({"top"})
 
     @property
     def native_value(self):
-        busiest = self.data.get("busiest") or {}
-        return busiest.get("name")
+        if self.shown.get("busiest"):
+            return _busiest(self.shown).get("name")
+        return QUIET if self.shown.get("top") else None
+
+    def _reading(self, data: dict):
+        return _busiest(data).get("cpu"), _busiest(data).get("key")
 
     @property
     def extra_state_attributes(self) -> dict:
-        busiest = self.data.get("busiest") or {}
+        busiest = _busiest(self.shown)
         return {
             "slug": busiest.get("slug"),
             "cpu_percent": busiest.get("cpu"),
             "memory_mb": busiest.get("memory_mb"),
-            "top": self.data.get("top") or [],
-            "level": self.data.get("level"),
+            "floor_percent": self.shown.get("busiest_floor"),
+            "top": self.shown.get("top") or [],
+            "level": self.shown.get("level"),
         }
 
 
@@ -98,4 +166,7 @@ class BusiestAppCpuSensor(_Measured):
 
     @property
     def native_value(self):
-        return (self.data.get("busiest") or {}).get("cpu")
+        return _busiest_cpu(self.shown)
+
+    def _reading(self, data: dict):
+        return _busiest_cpu(data), None

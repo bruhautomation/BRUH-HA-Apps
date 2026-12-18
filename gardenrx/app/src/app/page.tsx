@@ -45,7 +45,7 @@ import {
 import { QueuedSprayCard } from '@/components/queued-spray-card';
 import { RainSummaryLine } from '@/components/rain-tracker';
 import { dailyRainfall } from '@/lib/rainfall';
-import { offSeasonLines } from '@/lib/off-season';
+import { offSeasonLines, headlineJob } from '@/lib/off-season';
 import { lastPickDay } from '@/lib/last-pick';
 import { lastSprayDay } from '@/lib/last-spray';
 import { localDate } from '@/lib/ha/summary';
@@ -414,8 +414,8 @@ export default async function TodayPage() {
       });
   const showWatering = rainDaily.length > 0 && anyGrowing;
   // Every crop resting: the headline says so instead of "protected", and
-  // names a dated job whose weeks have begun as optional work.
-  const restingJob = offSeason.find((l) => l.job)?.job ?? null;
+  // names the dated job that is open now or starts soonest.
+  const restingJob = headlineJob(offSeason);
 
   const hasLeft = attention.length > 0 || comingUp.length > 0 || offSeason.length > 0;
   const hasRight = somethingDue || queuedSprayData.length > 0 || showWatering;
