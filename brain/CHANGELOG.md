@@ -2,6 +2,16 @@
 
 All notable changes to **brAIn**, newest first. This project adheres to [Semantic Versioning](https://semver.org).
 
+## 5.5.152
+
+### Fixed
+
+- The frost check quotes one forecast low everywhere: its detail, severity and brAIn's look note agree, and a low at or below freezing is serious (#2235).
+- A temperature is converted to the same unit before it is compared with what is usual, so a freezer probe reporting in °F is no longer read as a warm freezer (#2236).
+- Automations that fail because brAIn's usage limit refused them, including ones that reach brAIn through AI Task or a conversation, are grouped under the usage limit instead of being reported as broken, and Health shows when the limit resets (#2237).
+- Insights' folded line says "All quiet" only when nothing is open, and otherwise counts what is open; an asked card not known to have read the house is no longer folded into it (#2238).
+- When you tell brAIn a sensor reports in °F (or °C), the checks read it that way and cite what you said; frost findings cite what you told brAIn about a device (#2239).
+
 ## 5.5.151
 
 ### Fixed
