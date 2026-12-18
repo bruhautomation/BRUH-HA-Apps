@@ -92,6 +92,81 @@ function connectScreen() {
     return;
   }
   if (s && s.running && !frame.getAttribute("src")) frame.src = screenUrl();
+  watchFrame();
+}
+
+// The desktop's frame says what the phone says (touchscreen.js): until
+// noVNC's own page is connected the frame is hidden, so its error box and
+// side tab never show, and the black area says "Connecting…" or, once noVNC
+// gave up, the phone's sentence with Retry (and a retry every few seconds
+// underneath, keeping the sentence). noVNC's page marks its state on its
+// <html> (noVNC_connected, noVNC_connecting, noVNC_reconnecting) and shows
+// a failure in its status box or its Connect dialog. A page in the frame
+// without noVNC's UI is left alone.
+const SCREEN_FAILED = "Bambu Studio is running, but its screen did not connect.";
+const frameWatch = { timer: null, retry: null, failed: false };
+function frameState(frame) {
+  try {
+    const doc = frame.contentDocument;
+    if (!doc || !doc.documentElement) return "loading";
+    if (!doc.getElementById("noVNC_status")) return doc.readyState === "complete" ? "other" : "loading";
+    const html = doc.documentElement.classList;
+    if (html.contains("noVNC_connected")) return "connected";
+    if (html.contains("noVNC_connecting") || html.contains("noVNC_reconnecting")) return "connecting";
+    const status = doc.getElementById("noVNC_status");
+    const dialog = doc.getElementById("noVNC_connect_dlg");
+    if (status.classList.contains("noVNC_status_error") || (dialog && dialog.classList.contains("noVNC_open"))) {
+      return "failed";
+    }
+    return "connecting";
+  } catch (_) { return "other"; }
+}
+
+function sayScreen(text, retry = false) {
+  $("#screenStateText").textContent = text || "";
+  $("#screenRetry").hidden = !retry;
+  $("#screenState").hidden = !text;
+}
+
+function reloadFrame() {
+  clearTimeout(frameWatch.retry);
+  frameWatch.retry = null;
+  const frame = $("#screen");
+  if (frame.hidden) return;
+  frame.src = screenUrl();
+}
+
+function watchFrame() {
+  const frame = $("#screen");
+  const live = state.view === "studio" && !frame.hidden && frame.getAttribute("src");
+  if (!live) {
+    clearInterval(frameWatch.timer);
+    clearTimeout(frameWatch.retry);
+    frameWatch.timer = frameWatch.retry = null;
+    frameWatch.failed = false;
+    frame.style.visibility = "";
+    sayScreen("");
+    return;
+  }
+  if (frameWatch.timer) return;
+  const look = () => {
+    if (state.view !== "studio" || frame.hidden || !frame.getAttribute("src")) { watchFrame(); return; }
+    const now = frameState(frame);
+    if (now === "connected" || now === "other") {
+      frameWatch.failed = false;
+      frame.style.visibility = "";
+      sayScreen("");
+      return;
+    }
+    frame.style.visibility = "hidden";
+    if (now === "failed" && !frameWatch.retry) {
+      frameWatch.failed = true;
+      frameWatch.retry = setTimeout(reloadFrame, 3000);
+    }
+    sayScreen(frameWatch.failed ? SCREEN_FAILED : "Connecting to Bambu Studio…", frameWatch.failed);
+  };
+  frameWatch.timer = setInterval(look, 500);
+  look();
 }
 
 function renderStudio() {
@@ -136,6 +211,7 @@ function renderStudio() {
   $("#screen").hidden = !s.running || !!touchScreen();
   if (!s.running) {
     $("#screen").removeAttribute("src");
+    watchFrame();
     if (touchScreen()) touchScreen().hide();
   }
   if (state.view === "studio") connectScreen();
@@ -234,6 +310,8 @@ function drawableText(text) {
 // loads on its own and imports nothing. `fallback` is said when no character
 // of the name can be drawn on this device.
 function printName(name, fallback = "This print") {
+  const plates = repeatedPlates(String(name || ""));
+  if (plates) return plates.join(" + ");
   const text = repeatedTail(urlDecoded(String(name || "").split(/[\\/]/).pop()
     .replace(/\.(gcode\.3mf|gcode|3mf|stl|step|stp|obj|amf)$/i, ""))
     .replace(/-\d{8}-\d{6}$/, "").replace(/\s*\(\d+\)$/, "")
@@ -251,9 +329,29 @@ const JOB_SHORT = 40;
 function jobName(file, fallback) {
   const full = printName(file, fallback);
   const raw = String(file || "").split(/[\\/]/).pop().replace(/\.(gcode\.3mf|gcode|3mf)$/i, "");
-  const plates = raw.split(/\s*\+\s*/).map((part) => printName(part, "")).filter(Boolean);
+  const plates = repeatedPlates(raw) || raw.split(/\s*\+\s*/).map((part) => printName(part, "")).filter(Boolean);
   if (plates.length < 2 || full.length <= JOB_SHORT) return { short: full, full };
   return { short: `${plates[0]} +${plates.length - 1}\u00a0more`, full: plates.join(" + ") };
+}
+
+// A job named by the same part over and over ("Assembly+Assembly+Assembly",
+// a slicer's object name per plate or copy) is said once with how many:
+// "Assembly ×3". Only "+"-joined names holding a letter are counted, in the
+// order they come, so "M3+M4 spacer" and "10+10" stay as they are. Null when
+// nothing repeats.
+function repeatedPlates(name) {
+  const raw = String(name || "").split(/[\\/]/).pop().replace(/\.(gcode\.3mf|gcode|3mf|stl|step|stp|obj|amf)$/i, "");
+  const parts = raw.split(/\s*\+\s*/);
+  if (parts.length < 2) return null;
+  const groups = [];
+  for (const part of parts) {
+    const said = printName(part, "");
+    if (!said) continue;
+    const seen = groups.find((g) => g.key === said.toLowerCase());
+    if (seen) seen.n += 1; else groups.push({ key: said.toLowerCase(), said, n: 1 });
+  }
+  if (!groups.some((g) => g.n > 1 && /\p{L}/u.test(g.said))) return null;
+  return groups.map((g) => (g.n > 1 ? `${g.said} \u00d7${g.n}` : g.said));
 }
 
 // A name that came through a link keeps the link's escapes
@@ -618,12 +716,16 @@ function spool(t, active, p) {
   const colour = t.colour || "#c9d2da";
   // The filament's own name, else a colour word from its hex (design.js).
   const words = trayWords(t) || "Empty";
+  // On the tile, material and colour are a line each: a "·" between them
+  // wrapped in a narrow tile and dangled at a line's end.
+  const [mat, hue] = trayParts(t);
   return el("button", { type: "button", class: `spool${active ? " active" : ""}`,
     title: `${words}${t.remaining != null ? ` · ${t.remaining}% left` : ""}. Press to read the tray's tag again.`,
     onclick: () => (t.slot === "external" ? command(p, "refresh") : command(p, "ams_refresh", { value: t.slot })) },
   el("span", { class: "reel", style: `--c:${colour};--l:${level}` }, el("i", {})),
   el("b", {}, t.slot === "external" ? "Ext" : `${(t.slot % 4) + 1}`),
-  el("span", { class: "mat" }, words),
+  el("span", { class: "mat" }, mat || "Empty"),
+  hue ? el("span", { class: "hue" }, hue) : null,
   t.remaining != null ? el("span", { class: "tsub" }, `${t.remaining}%`) : null,
   active ? el("span", { class: "feeding" }, "in use") : null);
 }
@@ -812,7 +914,7 @@ function manualBlock(p) {
 // layers, and the history. Everything it shows comes from the server's
 // summary (`failure_detection`); the history is fetched when opened.
 const WATCH_STATUS = {
-  off: ["Off", ""], idle: ["Ready", "done"], watching: ["Watching", "live"], looking: ["Looking", "live"],
+  off: ["Off", ""], idle: ["", ""], watching: ["Watching", "live"], looking: ["Looking", "live"],
   basic: ["Watching (basic)", "live"], unsure: ["Could not check", ""], warning: ["Warning", "warn"], failure: ["Failure", "bad"],
   covered: ["Camera covered", "warn"], dark: ["Too dark", "warn"], frozen: ["Camera frozen", "warn"],
   no_camera: ["No camera", "warn"],
@@ -868,6 +970,20 @@ const mostlyBlind = (w) => {
 // is not being watched: the green Watching (or Looking) carries the warning.
 const CANNOT_SEE = ["Can't see the plate", "warn"];
 const cannotSee = (w) => ["watching", "looking", "basic"].includes(w.status) && mostlyBlind(w);
+// The newest look could not see, and nothing louder (an alert, a covered or
+// dark camera) has taken the header: it says so, never a green state.
+const CANNOT_SEE_ONCE = ["Couldn't see", ""];
+const lastBlind = (w) => Boolean(w.last && lookDecision(w.last) === "blind"
+  && ["idle", "watching", "looking", "basic"].includes(w.status));
+
+// Once no print runs, the header's sentence is about the last print's blind
+// look: what happened and what to check (the watcher's blind_advice).
+function blindAfter(p, w) {
+  const what = mostlyBlind(w) ? "Most looks at the last print couldn't see the plate"
+    : "The camera couldn't see the plate at the last look";
+  if (p.chamber_light === false) return `${what}: the light was off.`;
+  return `${what}. ${(w.blind && w.blind.advice) || "Nothing is needed."}`;
+}
 
 async function watchAct(p, action, extra = {}) {
   const key = `${p.id}:watch:${action}`;
@@ -1090,12 +1206,21 @@ function watchBlock(p) {
   // contradicting state: until the plate is clear it is waiting for that.
   const onPlate = w.status === "idle" && (p.state === "finish" || p.state === "failed") && !plateClear(p);
   const blindRun = w.enabled && cannotSee(w);
-  const [word, tone] = onPlate ? ["Waiting", ""] : blindRun ? CANNOT_SEE : WATCH_STATUS[w.status] || [w.status, ""];
+  // A blind look is said in the header (pill and, after the print, its
+  // sentence); a named cause or the light off makes it a warning.
+  const after = w.enabled && w.status === "idle" && mostlyBlind(w);
+  const blindOnce = w.enabled && !blindRun && (lastBlind(w) || after);
+  const blindTone = blindOnce && (after || p.chamber_light === false || (w.blind && w.blind.cause)) ? "warn" : "";
+  // Watching for the next print has no pill: the switch says it is on, and
+  // a green "Ready" here read as the printer's own state.
+  const [word, tone] = blindRun ? CANNOT_SEE : blindOnce ? [CANNOT_SEE_ONCE[0], blindTone]
+    : onPlate ? ["Waiting", ""] : WATCH_STATUS[w.status] || [w.status, ""];
+  const sentence = blindOnce && w.status === "idle" ? blindAfter(p, w) : w.sentence;
   const head = el("div", { class: "whead" },
-    el("span", { class: "wicon" }, icon(blindRun || w.status === "warning" || w.status === "failure" ? "shieldAlert" : "shield")),
+    el("span", { class: "wicon" }, icon(blindRun || blindOnce || w.status === "warning" || w.status === "failure" ? "shieldAlert" : "shield")),
     el("div", { class: "grow" }, el("b", {}, "Failure detection"),
-      w.enabled ? el("p", { class: "hint" }, w.sentence) : null),
-    w.enabled ? el("span", { class: `pill ${tone}` }, el("i", { class: "dot" }), word) : null,
+      w.enabled ? el("p", { class: "hint" }, sentence) : null),
+    w.enabled && word ? el("span", { class: `pill ${tone}` }, el("i", { class: "dot" }), word) : null,
     watchInfo(p),
     el("label", { class: "switch", title: w.enabled ? "Turn print failure detection off" : "Turn print failure detection on" },
       el("input", { type: "checkbox", role: "switch", checked: w.enabled, "aria-label": "Print failure detection",
@@ -1164,11 +1289,13 @@ function watchBlind(p, w, last, lastDecision, check) {
     frame ? el("div", { class: "wblindbody" }, frame, el("div", { class: "grow" }, ...kids.slice(0, -1))) : kids.slice(0, -1),
     kids[kids.length - 1]);
   if (!p.printing) {
-    const what = mostly ? "Last print not watched" : "Last look saw nothing usable";
+    // What happened and what to check is the header's sentence (blindAfter):
+    // here only the picture and the one action.
     const act = off ? light("Turn on the light for the next print") : again;
-    return box(" quiet",
-      el("p", {}, off ? `${what}: the light was off.` : `${what}. ${advice}`),
-      act ? el("div", { class: "wblindacts" }, act) : null);
+    const acts = act ? el("div", { class: "wblindacts" }, act) : null;
+    if (!frame && !acts) return el("div", { hidden: true });
+    return el("div", { class: "wblind quiet", role: "status" },
+      frame ? el("div", { class: "wblindbody" }, frame, acts) : acts);
   }
   if (starting) {
     return el("div", { class: "wblind", role: "status" },
@@ -1993,6 +2120,7 @@ async function refresh() {
 document.querySelectorAll(".tab").forEach((t) => t.addEventListener("click", () => show(t.dataset.view)));
 $("#printerForm").addEventListener("submit", savePrinter);
 $("#scanBtn").addEventListener("click", () => scanPrinters());
+$("#screenRetry").addEventListener("click", reloadFrame);
 $("#scanForm").addEventListener("submit", (e) => { e.preventDefault(); scanPrinters($("#scanSubnet").value.trim()); });
 $("#printForm").addEventListener("submit", submitPrint);
 $("#printCancel").addEventListener("click", () => $("#printDialog").close());

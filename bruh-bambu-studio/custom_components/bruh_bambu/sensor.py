@@ -32,7 +32,7 @@ ATTRS = ("file", "stage", "progress", "remaining_min", "layer", "total_layers", 
          "chamber_light", "ams", "ams_units", "active_tray", "external_spool",
          "error_code", "hms_count", "hms", "hms_notes", "fans", "nozzle_c",
          "nozzle_target_c", "bed_c", "bed_target_c", "chamber_c", "nozzle_diameter",
-         "connection_error", "host", "serial", "model", "printing")
+         "connection_error", "host", "serial", "model", "printing", "ended_at")
 
 
 async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry,

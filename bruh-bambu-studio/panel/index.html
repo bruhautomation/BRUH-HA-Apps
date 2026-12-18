@@ -26,6 +26,10 @@
   <section id="viewStudio" class="view" data-view="studio">
     <div id="studioStatus" class="notice" hidden></div>
     <iframe id="screen" title="Bambu Studio" allow="clipboard-read; clipboard-write"></iframe>
+    <div class="tsstate" id="screenState" role="status" hidden>
+      <p id="screenStateText"></p>
+      <button type="button" id="screenRetry" hidden>Retry</button>
+    </div>
     <div id="touchScreen" class="touchscreen" hidden>
       <div class="tsbar" role="toolbar" aria-label="Screen controls">
         <div class="seg" id="tsModes" role="group" aria-label="What one finger does">
