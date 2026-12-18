@@ -13,6 +13,7 @@ import {
 import { FREEZE_ACTION } from '@/lib/weather';
 import type { SprayRating } from '@/lib/weather';
 import { RatingPill } from '@/components/status';
+import type { SeasonJob } from '@/lib/off-season';
 
 type State =
   | 'spray-now'
@@ -45,8 +46,8 @@ type Props = {
   freeze?: { word: string; low: number } | null;
   /** Every crop is dormant or finished for the year. */
   resting?: boolean;
-  /** A resting crop's dated job whose weeks have begun (`offSeasonLines`). */
-  restingJob?: { names: string; does: string } | null;
+  /** The resting crops' dated job open now or starting soonest (`headlineJob`). */
+  restingJob?: SeasonJob | null;
 };
 
 function names(arr: string[]): string {
@@ -171,17 +172,20 @@ export function VerdictHero(props: Props) {
     );
   } else if (state === 'resting') {
     head = 'The garden is resting';
+    // The next dated job is named with its day; with none known, nothing is
+    // promised about when the next one falls.
     sub = restingJob ? (
       <>
-        Every crop is dormant or finished for the year. Optional now for {restingJob.names}:{' '}
+        Every crop is dormant or finished for the year. {restingJob.open ? 'Optional now' : 'Next'}{' '}
+        for {restingJob.names}:{' '}
         <strong>
           {restingJob.does[0].toLowerCase()}
           {restingJob.does.slice(1)}
         </strong>
-        .
+        {restingJob.open ? '' : ` from ${restingJob.from}`}.
       </>
     ) : (
-      <>Every crop is dormant or finished for the year. Nothing needs spraying until spring.</>
+      <>Every crop is dormant or finished for the year.</>
     );
   } else if (state === 'bloom-only') {
     head = `${names(bloomCrops)} in bloom`;
@@ -244,7 +248,6 @@ export function VerdictHero(props: Props) {
         {rating && actionable && (
           <span className="v-metaitem">
             <Gauge className="size-4 text-ink-3" />
-            <span className="k">Spray now:</span>{' '}
             <RatingPill rating={rating} size="sm" dark={dark} />
           </span>
         )}

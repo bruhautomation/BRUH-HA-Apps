@@ -55,7 +55,12 @@ export default async function ProductsPage({
   const stockByProduct = new Map<number, string>();
   for (const inv of inventory) stockByProduct.set(inv.product_id, stockLine(inv));
 
-  const activeProducts = products.filter((p) => ACTIVE_PRODUCT_IDS.has(p.id));
+  // The curated list, and every product Your stock holds even when the list
+  // leaves it out, so whatever is on the shelf can be found here with its
+  // badge and its label.
+  const activeProducts = products.filter(
+    (p) => ACTIVE_PRODUCT_IDS.has(p.id) || stockByProduct.has(p.id)
+  );
 
   // product → its active ingredients
   const ingredientsByProduct = new Map<number, ActiveIngredient[]>();

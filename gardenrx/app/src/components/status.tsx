@@ -1,5 +1,5 @@
 import type { CoverageStatus } from '@/lib/protection';
-import type { SprayRating } from '@/lib/weather';
+import { sprayStateWords, type SprayRating } from '@/lib/weather';
 
 /** Status → CSS color var. Status carries ONE meaning, only on indicators. */
 export function covColor(status: CoverageStatus | 'untracked' | null | undefined): string {
@@ -44,8 +44,9 @@ const RATING_COLORS: Record<SprayRating, [string, string]> = {
   POOR: ['var(--danger)', 'var(--danger-bg)'],
 };
 
-/** The spray rating right now. In the dark nobody can spray, so the pill says
- *  Dark rather than a rating that reads as a go-ahead. */
+/** The spray rating right now, in `sprayStateWords`' plain words. In the dark
+ *  nobody can spray, so the pill says so rather than a rating that reads as a
+ *  go-ahead. */
 export function RatingPill({
   rating,
   size = 'md',
@@ -63,7 +64,7 @@ export function RatingPill({
       className="rating-pill"
       style={{ color: fg, background: bg, fontSize: size === 'sm' ? 10.5 : 11.5 }}
     >
-      {dark ? 'Dark' : rating}
+      {sprayStateWords(rating, dark).badge}
     </span>
   );
 }
