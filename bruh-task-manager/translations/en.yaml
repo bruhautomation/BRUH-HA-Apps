@@ -38,8 +38,10 @@ configuration:
     name: Runaway threshold (% of CPU)
     description: >-
       An app using at least this share of the whole machine's CPU, for at
-      least the number of minutes below, is marked as running away. Nothing
-      is stopped automatically.
+      least the number of minutes below, is marked as running away. An app
+      keeping one CPU core busy for that long is marked too, since on a
+      machine with several cores one core is only a small share of the
+      whole. Nothing is stopped automatically.
   runaway_minutes:
     name: Runaway time (minutes)
     description: >-
