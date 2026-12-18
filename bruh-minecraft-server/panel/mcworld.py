@@ -1289,14 +1289,19 @@ class WorldCollector:
             return
         self._backup_checked = now
         newest = self.last_backup or 0.0
+        # The newest snapshot is the newest COMMIT in HEAD's reflog. A prune
+        # moving the branch or a restore's reset also writes a line there,
+        # and neither made a snapshot to restore (#2277).
         reflog = self.backup_dir / "git" / ".git" / "logs" / "HEAD"
         try:
-            last = reflog.read_text(encoding="utf-8", errors="replace").rstrip("\n").splitlines()[-1]
-            m = re.search(r"> (\d{9,11}) [+-]\d{4}\t", last)
-            if m:
-                newest = max(newest, float(m.group(1)))
-        except (OSError, IndexError):
-            # No git backups, or an empty reflog: the archives below may still say.
+            lines = reflog.read_text(encoding="utf-8", errors="replace").splitlines()
+            for line in reversed(lines):
+                m = re.search(r"> (\d{9,11}) [+-]\d{4}\tcommit[:( ]", line)
+                if m:
+                    newest = max(newest, float(m.group(1)))
+                    break
+        except OSError:
+            # No git backups: the archives below may still say.
             pass
         try:
             for p in (self.backup_dir / "archives").glob("*.tar.gz"):
