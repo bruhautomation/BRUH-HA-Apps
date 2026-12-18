@@ -99,16 +99,16 @@
         <button id="btnSyncStart" class="btn primary" disabled>Start</button>
         <button id="btnSyncStop" class="btn" hidden>Stop &amp; restore</button>
       </div>
+      <div id="syncBlocked" class="play-blocked" role="status" hidden></div>
       <p id="syncHint" class="muted small"></p>
       <div class="demo-controls">
         <span class="muted small">Which bulbs pulse:</span>
-        <button id="btnSyncAll" class="btn small">All</button>
-        <button id="btnSyncNone" class="btn small">None</button>
         <span id="syncCount" class="muted small"></span>
       </div>
-      <!-- One fold per zone from the Light Map, closed, each with a tick
-           for the whole zone: forty tick-boxes in one column buried the
-           Start button and everything under it. -->
+      <!-- The Light Map's lights first, then one fold per Home Assistant
+           room, closed, each with a tick for the whole group: forty
+           tick-boxes in one column buried the Start button, and an All
+           button flashed every bulb in the house. -->
       <div id="syncBulbs" class="sync-groups"></div>
       <div id="syncStatus" class="cal-status"></div>
     </div>
@@ -801,7 +801,7 @@
         them. Nothing ticked plays every song in your music folders,
         leaving out the short clips listed last.
         A song with no show yet gets one written while the party runs.
-        A song with more than one show has a picker on its line for which
+        A song with more than one show has a picker for which
         one to play; Latest is the newest.</p>
       <div id="partySetCount" class="row-note muted" aria-live="polite"></div>
       <div id="partySet" class="list party-set"></div>

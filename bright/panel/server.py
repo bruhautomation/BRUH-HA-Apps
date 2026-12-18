@@ -3214,6 +3214,15 @@ def _without_ids(name: str) -> str:
     return " ".join(w for w in _name_words(name) if not _id_word(w)).strip()
 
 
+def _is_id_label(entity_id: str, label: str | None) -> bool:
+    """Whether `label` is only the entity id after the dot read as words,
+    which is what `_speaker_labels` falls back to when no name is known."""
+    words = str(entity_id).split(".", 1)[-1].replace("_", " ").strip()
+    said = str(label or "").strip().casefold()
+    return not said or said in {words.casefold(),
+                                _without_ids(words).casefold()}
+
+
 def _speaker_labels(profiles: list[dict], names: dict[str, str],
                     areas: list, devices: list, entities: list) -> dict:
     """entity id -> the name a person gave the speaker, or where it is.
@@ -3406,6 +3415,12 @@ async def h_cal_profiles(request: web.Request) -> web.Response:
                     await asyncio.to_thread(calibration_store.set_identity,
                                             eid, identity)
             continue
+        # A gone speaker is named only by a name it was given. With none
+        # kept, the label is its entity id read as words, and that is no
+        # name anybody gave it: the panel then says "the calibrated
+        # speaker".
+        if not names.get(eid) and _is_id_label(eid, profile.get("name")):
+            profile.pop("name", None)
         identity = dict(profile.get("identity") or {})
         # Still in the registry but not running (disabled, its integration
         # failed to load): what the registry says it is beats nothing.
