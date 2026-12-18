@@ -3715,10 +3715,7 @@ const labelCodes = (label) => ((label && label.elements) || [])
   .filter((e) => e.type === 'barcode' || e.type === 'qr')
   .map((e) => `${e.type === 'qr' ? 'QR code' : 'Barcode'}: ${String((e.props || {}).data || '').trim()}`)
   .join(' \u00b7 ');
-/* Only boxes with words of their own: an empty box prints nothing, so its
- * size or font is no difference anybody can see on the label (#2271). */
-const textBoxes = (label) => ((label && label.elements) || [])
-  .filter((e) => e.type === 'text' && String((e.props || {}).text || '').trim());
+const textBoxes = (label) => ((label && label.elements) || []).filter((e) => e.type === 'text');
 /* Each text box's value of one setting, with the defaults the renderer
  * applies to a document that left it out, joined for a label with more
  * than one box. */
@@ -3734,6 +3731,7 @@ const LAYOUT_CUES = [
   (l) => perBox(l, (p) => fontName(p.font || 'sans-bold')),
   (l) => perBox(l, (p) => ALIGNED[p.align || 'center'] || p.align),
   (l) => `Text ${perBox(l, (p) => PLACED[p.valign || 'middle'] || p.valign)}`,
+  (l) => `Text box ${perBox(l, (p, e) => `${tenth(e.w_mm)} \u00d7 ${tenth(e.h_mm)} mm`)}`,
 ];
 function historyDifference(entry, alike) {
   const parts = [];
