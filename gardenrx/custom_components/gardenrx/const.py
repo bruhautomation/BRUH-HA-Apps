@@ -1,7 +1,7 @@
 """Constants for the GardenRX integration."""
 
 DOMAIN = "gardenrx"
-VERSION = "0.2.26"
+VERSION = "0.2.27"
 
 CONF_HOST = "host"
 CONF_PORT = "port"

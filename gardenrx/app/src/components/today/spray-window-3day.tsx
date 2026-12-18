@@ -1,5 +1,5 @@
 import type { HourlyForecast, DailyForecast, SprayRating } from '@/lib/weather';
-import { sprayHours, type SprayHour } from '@/lib/weather';
+import { sprayHours, sprayStateWords, type SprayHour } from '@/lib/weather';
 
 const COLOR: Record<SprayRating, string> = {
   EXCELLENT: 'var(--leaf)',
@@ -65,7 +65,8 @@ export function SprayWindow3Day({
       {dates.map((date, i) => {
         const hours = byDate.get(date)!;
         const best = bestWindow(hours);
-        const holds = holdRuns(hours);
+        const holds = runsRated(hours, 'POOR');
+        const cautions = runsRated(hours, 'FAIR');
         const d = dailyByDate.get(date);
         const hi = d ? Math.round(d.tempHigh) : Math.round(Math.max(...hours.map((h) => h.temp)));
         const lo = d ? Math.round(d.tempLow) : Math.round(Math.min(...hours.map((h) => h.temp)));
@@ -88,9 +89,7 @@ export function SprayWindow3Day({
                   const inBest = best != null && h.hour >= best.start && h.hour <= best.end;
                   const note = h.over
                     ? 'past'
-                    : h.dark
-                      ? 'dark'
-                      : `${h.rating === 'POOR' ? 'hold' : h.rating.toLowerCase()}${h.causes.length ? `: ${h.causes.join(', ')}` : ''}`;
+                    : `${sprayStateWords(h.rating, h.dark).phrase}${!h.dark && h.causes.length ? `: ${h.causes.join(', ')}` : ''}`;
                   return (
                     <div
                       key={h.hour}
@@ -105,12 +104,18 @@ export function SprayWindow3Day({
                   );
                 })}
               </div>
-              {holds.length > 0 && (
+              {(holds.length > 0 || cautions.length > 0) && (
                 <div className="sw3-why">
-                  Hold{' '}
-                  {holds
-                    .map((g) => `${fmtHour(g.start)}–${fmtHour(g.end + 1)} ${g.why}`)
-                    .join(' · ')}
+                  {[['Hold', holds] as const, ['Caution', cautions] as const]
+                    .filter(([, runs]) => runs.length > 0)
+                    .map(([word, runs]) => (
+                      <span key={word}>
+                        {word}{' '}
+                        {runs
+                          .map((g) => `${fmtHour(g.start)}–${fmtHour(g.end + 1)}: ${g.why}`)
+                          .join(' · ')}
+                      </span>
+                    ))}
                 </div>
               )}
             </div>
@@ -129,13 +134,17 @@ export function SprayWindow3Day({
   );
 }
 
-/** The day's Hold hours still ahead in daylight, as runs that share a cause:
+/** The day's hours of one rating (POOR: Hold, FAIR: Caution) still ahead in
+ *  daylight, as runs that share a cause:
  *  [{ start: 6, end: 9, why: 'below 40°' }, { start: 11, end: 15, why: 'wind' }]. */
-function holdRuns(hours: SprayHour[]): Array<{ start: number; end: number; why: string }> {
+function runsRated(
+  hours: SprayHour[],
+  rating: 'POOR' | 'FAIR'
+): Array<{ start: number; end: number; why: string }> {
   const out: Array<{ start: number; end: number; why: string }> = [];
   for (const h of hours) {
-    if (h.over || h.dark || h.rating !== 'POOR') continue;
-    const why = h.causes.join(', ') || 'poor';
+    if (h.over || h.dark || h.rating !== rating) continue;
+    const why = h.causes.join(', ') || sprayStateWords(rating).phrase;
     const last = out[out.length - 1];
     if (last && last.why === why && last.end === h.hour - 1) last.end = h.hour;
     else out.push({ start: h.hour, end: h.hour, why });

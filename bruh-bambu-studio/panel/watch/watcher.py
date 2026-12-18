@@ -145,7 +145,12 @@ BLIND_REPEATED = ("Most looks could not see: check that the camera points at the
                   "nothing is in front of it.",
                   "Most looks could not see: check that the camera points at the plate and "
                   "nothing is in front of it before the next print.")
-BLIND_CALM = ("Nothing is needed.", "Nothing is needed.")
+# One blind look with no cause: what was seen is not evidence of a dirty lens
+# (LENS_AFTER), so this names what a person can look at without guessing.
+BLIND_CALM = ("If the next look can't see either, check that the camera points at the plate "
+              "and nothing is in front of it.",
+              "Before the next print, check that the camera points at the plate and nothing "
+              "is in front of it.")
 BLIND_STAYS = ("blocked", "aimed_away")
 
 

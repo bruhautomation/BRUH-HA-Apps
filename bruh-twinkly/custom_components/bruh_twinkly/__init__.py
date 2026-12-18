@@ -50,6 +50,7 @@ from .const import (
 )
 from .coordinator import TwinklyCoordinator
 from .fingerprint import record_loaded
+from .names import remove as remove_names, track_names
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -142,6 +143,7 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
     hass.data.setdefault(DOMAIN, {})[entry.entry_id] = coordinator
     _register_services(hass)
     await hass.config_entries.async_forward_entry_setups(entry, PLATFORMS)
+    track_names(hass, entry)
     return True
 
 
@@ -153,6 +155,11 @@ async def async_unload_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
             for service in (*ACTIONS, SERVICE_REFRESH):
                 hass.services.async_remove(DOMAIN, service)
     return unloaded
+
+
+async def async_remove_entry(hass: HomeAssistant, entry: ConfigEntry) -> None:
+    """Removed: the panel goes back to the names it holds itself."""
+    await hass.async_add_executor_job(remove_names, hass)
 
 
 def _coordinator(hass: HomeAssistant) -> TwinklyCoordinator:

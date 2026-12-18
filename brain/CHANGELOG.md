@@ -2,6 +2,18 @@
 
 All notable changes to **brAIn**, newest first. This project adheres to [Semantic Versioning](https://semver.org).
 
+## 5.5.149
+
+### Added
+
+- Chat: a message typed while brAIn is answering is queued, shown under the reply with Edit and Remove, and sent by itself as the next turn; Stop hands the queue back to the box (#2241).
+- Chat: a microphone in the composer. Tap to talk, tap to stop; the words are written down by the speech-to-text your Home Assistant voice assistant already uses, and land in the box to edit before sending (#2242).
+- `brain note "<title>" "<body>"` lets any brAIn run add a note to Insights › Notes (#2240).
+
+### Changed
+
+- Insights › Notes keeps a running list of every note, newest first (up to 500), with a count, and the backlog and the notes each sit in one card with the same type (#2240).
+
 ## 5.5.148
 
 ### Fixed
