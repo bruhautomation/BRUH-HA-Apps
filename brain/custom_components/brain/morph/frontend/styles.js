@@ -132,6 +132,7 @@ section.sec.solo .sechead{display:none}
 section.sec.solo:not(.solo-lv) .mtile:not(.isopen){background:var(--surface)!important;border-radius:var(--m-tile-radius)}
 .mtile.lifted{background:var(--surface)}
 .because{font-size:12px;line-height:1.35;padding:0 16px 12px;margin:0;opacity:.8;cursor:default;user-select:none;-webkit-user-select:none}
+.box>.because{padding:0;margin-top:var(--sp-1)}.strip>.because{margin-top:calc(-1 * var(--sp-2))}@media (max-width:639.98px){.strip>.because{padding:0 var(--sp-3) var(--sp-3)}}
 .sechead.nohead{min-height:0;padding:0}
 .sectitle{flex:1;min-width:0;display:flex;align-items:baseline;gap:12px;flex-wrap:wrap;position:relative}
 .roomname{background:none;border:0;padding:0;margin:0;font:inherit;color:inherit;cursor:pointer;text-align:left}

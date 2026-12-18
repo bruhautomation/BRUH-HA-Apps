@@ -862,9 +862,25 @@ export function probeOffline(hass, eid, pts) {
   const st = hass && hass.states && hass.states[eid];
   const zero = pts && pts.length && pts[pts.length - 1][1] === 0;
   const probe = isMoisture(st) || isPercentProbe(st);
-  if (!probe || !zero || !(fellToZero(pts) || ((flatZero(pts) || lowBattery(hass, eid)) && (st.attributes || {}).entity_category !== 'diagnostic'))) return '';
+  if (!probe || !zero || !fellToZero(pts)) return '';
   const bat = batteryOf(hass, eid);
   return 'Sensor offline · check the probe' + (bat ? ' · ' + bat : '');
+}
+// #2288: a probe that has sat at exactly 0 (for 12 hours, or with a flat
+// battery) without falling there is still answering: Home Assistant holds
+// its 0% readings. It was called offline, its zeros were cut from its line,
+// and the chart then said Home Assistant had recorded nothing for it. It
+// reads 0%, says for how long, and asks for the probe to be checked: "at 0%
+// for 24 h · check the probe · battery 78%", or ''.
+export function probeStuck(hass, eid, pts) {
+  const st = hass && hass.states && hass.states[eid];
+  const v = (pts || []).filter((p) => p && isFinite(p[1]));
+  if (!v.length || v[v.length - 1][1] !== 0 || !(isMoisture(st) || isPercentProbe(st)) || fellToZero(v)) return '';
+  if (!(flatZero(v) || lowBattery(hass, eid)) || (st.attributes || {}).entity_category === 'diagnostic') return '';
+  let i = v.length - 1; while (i > 0 && v[i - 1][1] === 0) i -= 1;
+  const span = v[v.length - 1][0] - v[i][0];
+  const bat = batteryOf(hass, eid);
+  return (span >= 3 * 3600000 ? `at 0% for ${Math.round(span / 3600000)} h` : span >= 3600000 ? `at 0% for ${dur(span)}` : 'at 0%') + ' · check the probe' + (bat ? ' · ' + bat : '');
 }
 
 // #1827, #1867: a line that does not fit is shortened by whole words, never

@@ -19,7 +19,7 @@
 // control is markup, not a new handler.
 
 import { STATUS } from './styles.js';
-import { esc, mix, clamp, lightColor, lightTone, fmt, spanWords, since, clock, ago, icon, friendly, shortName, UNAVAILABLE, domainOf, outdoorStale, outsideTemp, weatherNow, minecraftStatus, lastSeen, isMoisture, probeOffline, pastWhen, offlineWords, safetyReading, own } from './util.js';
+import { esc, mix, clamp, lightColor, lightTone, fmt, spanWords, since, clock, ago, icon, friendly, shortName, UNAVAILABLE, domainOf, outdoorStale, outsideTemp, weatherNow, minecraftStatus, lastSeen, isMoisture, probeOffline, probeStuck, pastWhen, offlineWords, safetyReading, own } from './util.js';
 import * as history from './history.js';
 
 const STRIP = { span: 1, grow: 2, dir: 'side', want: 3, hk: 's' };
@@ -934,14 +934,18 @@ function goneBox(ctx, figure, size, ic, more, offline) {
 
 // #787: a moisture sensor that reads 0 is checked against its last day: one
 // that fell straight there is a dead probe, not dry soil.
+// One that has sat at 0 without falling there reads 0% and asks for the
+// probe to be checked (#2288). {off} or {stuck} words, else {}.
 function deadProbe(ctx) {
   const st = ctx.st;
-  if (!isMoisture(st) && !(st && ['humidity', 'moisture'].includes(st.attributes.device_class))) return '';
-  if (parseFloat(st.state) !== 0) return '';
+  if (!isMoisture(st) && !(st && ['humidity', 'moisture'].includes(st.attributes.device_class))) return {};
+  if (parseFloat(st.state) !== 0) return {};
   const now = Date.now();
   const rows = history.stats(ctx.hass, ctx.card.entity, now - 86400000, now, '5minute');
-  if (!Array.isArray(rows)) return '';
-  return probeOffline(ctx.hass, ctx.card.entity, rows.map((r) => [r.t, r.mean]).concat([[now, 0]]));
+  if (!Array.isArray(rows)) return {};
+  const pts = rows.map((r) => [r.t, r.mean]).concat([[now, 0]]);
+  const off = probeOffline(ctx.hass, ctx.card.entity, pts);
+  return off ? { off } : { stuck: probeStuck(ctx.hass, ctx.card.entity, pts) };
 }
 
 // A timestamp's state as words: a past one as pastWhen says it, capitalised
@@ -976,7 +980,7 @@ const sensor = {
     const offl = st && !mc ? offlineWords(ctx.hass, ctx.card.entity) : '';
     if (offl && !safetyReading(st)) return goneBox(ctx, 'Offline', 'mid', ic, offl.replace(/^Offline ?/, '') || 'not answering', true);
     const probe = deadProbe(ctx);
-    if (probe) return goneBox(ctx, 'Offline', 'mid', ic, probe.replace(/^Sensor offline · /, ''));
+    if (probe.off) return goneBox(ctx, 'Offline', 'mid', ic, probe.off.replace(/^Sensor offline · /, ''));
     // A span of an hour or more reads in hours and minutes, its unit in the words (#2090).
     const span = st && !mc ? spanWords(st.state, unit) : null;
     // A timestamp sensor ("last load ended") is a time, said the way every
@@ -987,7 +991,7 @@ const sensor = {
     const old = outdoorStale(ctx.hass, ctx.card.entity);
     // How recently it reported (household rule), beside the unit.
     const fresh = st ? ago(st.last_reported || st.last_updated) : '';
-    const tail = [mc || span || isNaN(parseFloat(st && st.state)) ? '' : unit, off(st) && st ? stateWord(st) : offl || (at ? '' : fresh)].filter(Boolean).join(' · ');
+    const tail = [mc || span || isNaN(parseFloat(st && st.state)) ? '' : unit, off(st) && st ? stateWord(st) : offl || (probe.stuck || '').replace(/^at 0% /, '') || (at ? '' : fresh)].filter(Boolean).join(' · ');
     return `<div class="box" style="box-shadow:inset 0 0 0 1px var(--line)${old ? ';opacity:.6' : ''}"><div class="row">${ic}<b class="ttl" style="font-size:13px">${esc(ctx.name)}</b>${old ? `<span class="hint">${esc(old)}</span>` : ctx.hint ? `<span class="hint">${esc(ctx.hint)}</span>` : ''}</div><div class="rowb"><span class="mid"${mc || at ? ' style="font-size:18px;font-weight:500;letter-spacing:0;white-space:normal;overflow-wrap:normal"' : ''}>${esc(val)}</span><span class="sm">${esc(tail)}</span></div>${st ? sparkline(ctx.hass, ctx.card.entity, ctx.accent, unit) : ''}</div>`;
   },
   more: (ctx) => histBlock(ctx),
