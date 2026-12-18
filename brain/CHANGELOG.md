@@ -2,6 +2,17 @@
 
 All notable changes to **brAIn**, newest first. This project adheres to [Semantic Versioning](https://semver.org).
 
+## 5.5.151
+
+### Fixed
+
+- Memory › Knowledge lists each person once with all their facts: spellings of the same person are folded together, and a fact the memory pass filed as "me" goes to the person who said it; old facts with no speaker show as "Someone, not recorded who" (#2280).
+- Insights on a phone shows Cards, Needs you, Notes and History as a row of buttons instead of a menu that hid three of them (#2281).
+- Times are written in the house's one clock style, without a leading zero, in findings, the Timeline and the House book, and a Timeline span that crosses midnight names the day (#2282).
+- Needs you shows when brAIn has a question for you, with Answer to open it (#2283).
+- A card labelled Problem is listed and counted under Problems: each section's count matches the chips on its cards (#2284).
+- House book entries cite their source by name in the chip, however long, with no loose name line (#2285).
+
 ## 5.5.150
 
 ### Fixed
