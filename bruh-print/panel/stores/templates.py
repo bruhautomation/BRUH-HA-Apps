@@ -76,8 +76,8 @@ class Template:
     use_count: int = 0
     # The last `number` it printed, so a run of lesson numbers picks up
     # where the last one ended instead of at the number it was saved with.
-    # Kept on the template, not read off History: an entry keeps the filled
-    # label, not the values that filled it.
+    # History answers while it holds a print of the template
+    # (`Panel.last_number`); this is the answer once it no longer does.
     last_number: str = ""
 
     def as_dict(self) -> dict:
@@ -141,6 +141,15 @@ class Template:
                     return ""
                 found.add(got.group("n"))
         return found.pop() if len(found) == 1 else ""
+
+    def has_own_words(self) -> bool:
+        """Whether its label says anything besides what is filled in: a
+        letter or digit in a text or code outside every `{{…}}` hole."""
+        form, _ = self.form()
+        return any(
+            re.search(r"\w", PLACEHOLDER.sub(
+                "", str((e.get("props") or {}).get(key, "") or "")))
+            for e in form.get("elements") or [] for key in SUBSTITUTED)
 
     def unknown(self, values: dict) -> list[str]:
         """Fields a caller sent that this template has nowhere to put."""
@@ -317,15 +326,23 @@ class TemplateStore:
         self.save()
         return template
 
-    def used(self, template_id: str, number: str = "") -> None:
-        """Count a print, and keep the number it printed when it had one."""
+    def used(self, template_id: str) -> None:
+        """Count a print of this template."""
         template = self._items.get(template_id)
         if template is None:
             return
         template.use_count += 1
+        self.save()
+
+    def keep_number(self, template_id: str, number: str) -> None:
+        """Keep where this template's numbered run ended, for when History
+        no longer holds its prints. Written by `Panel.record` alone."""
+        template = self._items.get(template_id)
         number = str(number or "").strip()
-        if re.fullmatch(r"[0-9]+", number):
-            template.last_number = number
+        if (template is None or not re.fullmatch(r"[0-9]+", number)
+                or template.last_number == number):
+            return
+        template.last_number = number
         self.save()
 
     def remove(self, template_id: str) -> bool:

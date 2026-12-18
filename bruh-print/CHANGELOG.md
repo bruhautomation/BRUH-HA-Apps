@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.15.17
+
+### Fixed
+
+- Templates pick up the next number from History, so a run printed from the designer, with Edit or with Print again moves the template on: after a run of 33–57 it offers 58. A reprint of an old number, or a label that only shares a number with a template, no longer moves it (#2269).
+- The two roll pills in the laptop header have room above and below their two lines (#2270).
+- History rows no longer show a text box's size in millimetres; an empty box adds nothing to a row (#2271).
+
 ## 0.15.16
 
 ### Changed
