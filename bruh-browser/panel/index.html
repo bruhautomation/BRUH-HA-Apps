@@ -22,15 +22,17 @@
 <main>
   <section id="setup" class="card" hidden aria-labelledby="setupTitle">
     <h2 id="setupTitle">Set up, once</h2>
+    <h3>Both ways: Claude Code</h3>
+    <p class="muted">Claude Code signs in once for both ways of driving the browser. When brAIn is signed in with your Claude account, this happens by itself.</p>
+    <ol id="sharedSteps" class="steps"></ol>
     <h3>Like a person (screen, mouse and keyboard)</h3>
-    <p class="muted">Needs one thing: Claude Code signed in, which is step 3 below and happens by itself when brAIn is signed in with your Claude account. No extension.</p>
+    <p class="muted">Needs nothing more: no extension.</p>
     <ol id="directSteps" class="steps"></ol>
     <h3>Claude extension</h3>
     <p class="note"><strong>Both sign-ins must be the same Claude account</strong>: the
-      extension in step 2 and Claude Code in step 3. A paid Claude plan (Pro, Max,
+      extension's, here, and Claude Code's, above. A paid Claude plan (Pro, Max,
       Team or Enterprise) is needed; an API key does not work here.</p>
     <ol id="steps" class="steps"></ol>
-    <p id="sandboxNote" class="muted" hidden></p>
   </section>
 
   <section id="compose" class="card" aria-labelledby="composeTitle">
@@ -48,7 +50,11 @@
       <label class="check"><input type="radio" name="control" value="direct">
         <span><strong>Like a person</strong>: it looks at the screen and uses the mouse and keyboard. Works on any site, including Amazon, LinkedIn and Reddit.</span></label>
       <label class="check"><input type="radio" name="control" value="extension">
-        <span><strong>Claude extension</strong>: the Claude in Chrome extension. Needs setup steps 1 to 5; some sites refuse it.</span></label>
+        <span><strong>Claude extension</strong>: the Claude in Chrome extension reads pages directly. Some sites refuse it.</span></label>
+      <div id="composeExtSetup" class="ext-setup" hidden>
+        <p id="composeExtSetupText"></p>
+        <button type="button" id="composeExtSetupBtn" class="ghost small">Show it in Setup</button>
+      </div>
     </fieldset>
     <div id="composeMore" class="compose-more" hidden>
       <label class="check"><input type="checkbox" id="composeHistory">
@@ -85,7 +91,7 @@
   </section>
 
 
-  <details id="screenCard" class="card fold screen" open aria-labelledby="screenTitle">
+  <details id="screenCard" class="card fold screen" aria-labelledby="screenTitle">
     <summary><h2 id="screenTitle">Live browser</h2><span id="screenCount" class="count"></span></summary>
     <p id="screenNote" class="muted" hidden></p>
     <iframe id="screen" title="The BRUH Browser Chrome" allow="clipboard-read; clipboard-write"></iframe>

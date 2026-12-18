@@ -542,10 +542,18 @@ function colourName(colour) {
 // one; without a name, colour + type.
 const COLOUR_WORDS = /\b(black|white|grey|gray|silver|red|orange|yellow|green|blue|cyan|purple|pink|brown|beige|gold)\b/i;
 function trayWords(t) {
+  const [mat, hue] = trayParts(t);
+  if (t.name && t.name !== t.type) return hue ? `${mat} · ${hue}` : mat;
+  return [hue, mat].filter(Boolean).join(" ");
+}
+
+// The same label as [material, colour], for a tray tile that gives each its
+// own line; the colour is "" when the name already says one.
+function trayParts(t) {
   const own = t.name && t.name !== t.type ? t.name : "";
   const named = t.colour ? colourName(t.colour).replace(/^./, (c) => c.toUpperCase()) : "";
-  if (own) return named && !COLOUR_WORDS.test(own) ? `${own} · ${named}` : own;
-  return [named, filamentType(t.type)].filter(Boolean).join(" ");
+  if (own) return [own, named && !COLOUR_WORDS.test(own) ? named : ""];
+  return [filamentType(t.type), named];
 }
 
 // A tray's material as a person reads it. Bambu's type for its TPU made to

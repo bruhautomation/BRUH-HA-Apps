@@ -115,7 +115,7 @@ function renderBanners(snap) {
   if (run.length) {
     banner.hidden = false;
     banner.textContent = run.map((r) =>
-      `${r.name} has used over ${snap.runaway.threshold}% of the CPU for ${Math.round(r.minutes)} minutes.`).join(" ");
+      r.reason ? `${r.name}: ${r.reason}` : `${r.name} has used over ${snap.runaway.threshold}% of the CPU for ${Math.round(r.minutes)} minutes.`).join(" ");
   } else {
     banner.hidden = true;
   }

@@ -2114,7 +2114,11 @@
     flex: none;
   }
   /* Why the day's Hold hours are held: "Hold 9a–4p wind". */
+  /* The day's Hold hours, then its Caution hours, each with its reason. */
   .sw3-why {
+    display: flex;
+    flex-wrap: wrap;
+    column-gap: var(--sp-3);
     font-size: var(--fs-meta);
     line-height: var(--lh-meta);
     color: var(--ink-2);

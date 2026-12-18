@@ -9,7 +9,7 @@ is done when the thing it asks for is there.
    preferences when they say so.
 2. The extension is signed in to claude.ai. That lives inside the
    extension's own storage, which nothing outside it can read, so this step
-   is proved by the Test (step 4) and said to be unknown until then — never
+   is proved by the Test (step 5) and said to be unknown until then — never
    claimed.
 3. Claude Code is signed in with a Claude account: `~/.claude/.credentials.json`
    carries a `claudeAiOauth` token, its own or the one borrowed from brAIn
@@ -158,6 +158,15 @@ def acting(last_test: dict | None, last_blocked: dict | None) -> dict:
         "Test proves the extension went along with it.")}
 
 
+def passed(test: dict) -> dict:
+    """A passed Test, for its row: that it passed and when. The Test's own
+    report is the model's first-person account, so it rides separately for
+    the page to fold away, never as the row's sentence."""
+    return {"status": "done", "detail": "The Test passed.",
+            "at": test.get("finished_at") or test.get("created_at"),
+            "report": str(test.get("answer") or "")}
+
+
 def steps(last_test: dict | None, last_blocked: dict | None = None) -> list[dict]:
     """The five steps, in order, for the page."""
     ext = extension()
@@ -168,7 +177,7 @@ def steps(last_test: dict | None, last_blocked: dict | None = None) -> list[dict
     if state == "done":
         signed = {"status": "done", "detail": "Proved by the last Test: the extension "
                                               "answered Claude Code."}
-        tested = {"status": "done", "detail": test.get("answer") or "The Test passed."}
+        tested = passed(test)
     elif state in ("failed", "needs_you", "stopped"):
         tested = {"status": "not_yet",
                   "detail": test.get("error") or test.get("needs_you")
@@ -208,8 +217,7 @@ def direct(steps_now: list[dict], last_test: dict | None,
     if state in ("queued", "running"):
         tested = {"status": "running", "detail": test.get("progress") or "Testing…"}
     elif state == "done":
-        tested = {"status": "done", "detail": test.get("answer") or "The Test passed.",
-                  "at": test.get("finished_at") or test.get("created_at")}
+        tested = passed(test)
     elif proof:
         steps = int(proof.get("steps") or 0)
         tested = {"status": "done", "at": proof.get("finished_at") or proof.get("created_at"),

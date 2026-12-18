@@ -242,6 +242,7 @@ import plain_words
 import notify_learn
 import notify_router
 import notes_store
+import dictation
 import numfmt
 import override_ledger
 import onboarding
@@ -21615,6 +21616,24 @@ async def h_notes(request: web.Request) -> web.Response:
     return web.json_response(await asyncio.to_thread(notes_store.listing))
 
 
+async def h_notes_add(request: web.Request) -> web.Response:
+    """POST {title, body}: keep a note in Insights › Notes. The one writer
+    a conversation has (`brain note`, which every agent's CLAUDE.md lists),
+    through the same store the weekly report writes, so a note an agent
+    leaves sits in the running list with every earlier one. Always a plain
+    note: only the weekly run leaves a weekly one. No push: the Notes
+    count says it is there."""
+    body = await _json_body(request)
+    title, text = body.get("title"), body.get("body")
+    if not isinstance(title, str) or not isinstance(text, str) \
+            or not title.strip() or not text.strip():
+        raise web.HTTPBadRequest(text="send {title, body} as text")
+    note = await asyncio.to_thread(notes_store.add, title, text, kind="note")
+    if note is None:
+        raise web.HTTPInternalServerError(text="the note could not be kept")
+    return web.json_response({"ok": True, "note": note})
+
+
 async def h_notes_seen(request: web.Request) -> web.Response:
     """The Notes pane was opened: what is there is no longer new."""
     await asyncio.to_thread(notes_store.mark_seen)
@@ -34991,6 +35010,24 @@ async def h_chat_send(request: web.Request) -> web.Response:
         {**out, "session_id": session.session_id, "key": session.key})
 
 
+async def h_chat_dictate(request: web.Request) -> web.Response:
+    """POST raw 16 kHz mono S16LE: the chat's mic (#2242, `dictation.py`).
+    Answers {ok, text, error}; the page puts the text in the message box,
+    where it can be edited before it is sent. Read off the stream with its
+    own cap, because a minute of speech is past the app's 1 MB body cap."""
+    _drive_gate(request)
+    pcm = bytearray()
+    while True:
+        chunk = await request.content.read(65536)
+        if not chunk:
+            break
+        pcm += chunk
+        if len(pcm) > dictation.MAX_BYTES:
+            return web.json_response(
+                {"ok": False, "text": "", "error": dictation.TOO_LONG})
+    return web.json_response(await dictation.transcribe(bytes(pcm)))
+
+
 async def h_chat_stop(request: web.Request) -> web.Response:
     _drive_gate(request)
     session = await _chat_for(await _json_body(request))
@@ -36138,6 +36175,7 @@ def make_app() -> web.Application:
     app.router.add_get("/api/weekly", h_weekly)
     app.router.add_post("/api/weekly/run", h_weekly_run)
     app.router.add_get("/api/notes", h_notes)
+    app.router.add_post("/api/notes", h_notes_add)
     app.router.add_post("/api/notes/seen", h_notes_seen)
     app.router.add_get("/api/deep-review", h_deep_review)
     app.router.add_post("/api/deep-review/run", h_deep_review_run)
@@ -36275,6 +36313,7 @@ def make_app() -> web.Application:
     app.router.add_get("/api/chat/state", h_chat_state)
     app.router.add_post("/api/chat/send", h_chat_send)
     app.router.add_post("/api/chat/stop", h_chat_stop)
+    app.router.add_post("/api/chat/dictate", h_chat_dictate)
     app.router.add_post("/api/chat/new", h_chat_new)
     app.router.add_post("/api/chat/handoff", h_chat_handoff)
     app.router.add_post("/api/terminal/open", h_terminal_open)

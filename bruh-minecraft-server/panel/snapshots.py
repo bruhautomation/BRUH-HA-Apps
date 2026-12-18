@@ -15,10 +15,15 @@ snapshot the list holds up as worth keeping.
 * Between those, a stretch with nobody on is one row per local day: the
   newest snapshot of the stretch that day, carrying how many it stands for
   and when the stretch began. With nobody on, nothing anybody built changed.
+
+Pruning keeps one snapshot of every local day: on a quiet day, its newest. Before it did (#2277), a quiet day older than the newest `keep` lost
+every snapshot, and the list went from one day straight to the day before
+last with nothing to restore in between.
 """
 from __future__ import annotations
 
 import re
+import time
 from typing import Any
 
 # How many commits the Backups tab reads from git: hourly, about seven weeks.
@@ -89,15 +94,26 @@ def listing(commits: list[dict[str, Any]], tz_offset_min: int = 0,
             "git_oldest": int(commits[-1]["ts"]) if commits else None}
 
 
-def prune_plan(commits: list[dict[str, Any]], keep: int) -> list[str | None]:
+def _local_day(ts: int, tz_offset_min: int | None) -> int:
+    if tz_offset_min is None:
+        # The house's own clock (the add-on runs in Home Assistant's zone).
+        return (int(ts) + time.localtime(int(ts)).tm_gmtoff) // 86400
+    return (int(ts) - int(tz_offset_min) * 60) // 86400
+
+
+def prune_plan(commits: list[dict[str, Any]], keep: int,
+               tz_offset_min: int | None = None) -> list[str | None]:
     """Why each snapshot is kept, or None for one pruning may drop.
 
     `commits` newest first. Kept: the newest `keep`; every one taken while
     somebody was on and the one just before and just after each stretch of
     play; every one somebody asked for or taken before a restore or a world
-    change; and every one whose players were not recorded (nobody can say
-    it was quiet). Only a scheduled (or kind-less) snapshot that recorded
-    nobody online, older than the newest `keep` and not beside play, goes.
+    change; every one whose players were not recorded (nobody can say it
+    was quiet); and, on a day none of those keeps, its newest quiet one, so
+    no day with snapshots drops out of the list. Only a scheduled (or kind-less) snapshot
+    that recorded nobody online, older than the newest `keep`, not beside
+    play and not its day's last, goes. `tz_offset_min` is as `listing`
+    takes it; None is the machine's own zone.
     """
     keep = max(1, int(keep))
     n = len(commits)
@@ -109,8 +125,10 @@ def prune_plan(commits: list[dict[str, Any]], keep: int) -> list[str | None]:
             if i + 1 < n:
                 beside.setdefault(i + 1, "before play")
     why: list[str | None] = []
+    days: set[int] = set()
     for i, c in enumerate(commits):
         kind = str(c.get("kind") or "")
+        day = _local_day(c["ts"], tz_offset_min)
         if i < keep:
             why.append("newest")
         elif c.get("players") is None:
@@ -121,8 +139,13 @@ def prune_plan(commits: list[dict[str, Any]], keep: int) -> list[str | None]:
             why.append(kind)
         elif i in beside:
             why.append(beside[i])
+        elif day not in days:
+            why.append("last of the day")
         else:
             why.append(None)
+        if why[-1]:
+            # A day with any snapshot kept can be restored from the list.
+            days.add(day)
     return why
 
 

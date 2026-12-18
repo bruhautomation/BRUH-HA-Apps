@@ -2,6 +2,30 @@
 
 All notable changes to **brAIn**, newest first. This project adheres to [Semantic Versioning](https://semver.org).
 
+## 5.5.150
+
+### Fixed
+
+- Morph: a sensor card's "usually about" line sits inside the card's border, closed and open (#2286).
+- Morph: a probe stuck at 0 reads "0 % · for 24 h · check the probe" and keeps its line on the chart, instead of being called offline with "no history" while Home Assistant holds its readings; a probe that fell straight to 0 is still called offline (#2288).
+- Morph: the timeline times a robot vacuum's run from its real start, counting short dock visits as part of the same run (#2291).
+
+### Changed
+
+- Morph's card rules say that a tile keeps end times and dates whole and says how many items it hid, that a card's header summary is one line that never covers its title, that a media card lists each physical screen once and never shows an idle cast player as an On TV, and that a machine's tile leads with what it is doing ("Cleaning · Kitchen"); the house is asked once to check its own cards against them (#2287, #2289, #2290, #2291).
+
+## 5.5.149
+
+### Added
+
+- Chat: a message typed while brAIn is answering is queued, shown under the reply with Edit and Remove, and sent by itself as the next turn; Stop hands the queue back to the box (#2241).
+- Chat: a microphone in the composer. Tap to talk, tap to stop; the words are written down by the speech-to-text your Home Assistant voice assistant already uses, and land in the box to edit before sending (#2242).
+- `brain note "<title>" "<body>"` lets any brAIn run add a note to Insights › Notes (#2240).
+
+### Changed
+
+- Insights › Notes keeps a running list of every note, newest first (up to 500), with a count, and the backlog and the notes each sit in one card with the same type (#2240).
+
 ## 5.5.148
 
 ### Fixed

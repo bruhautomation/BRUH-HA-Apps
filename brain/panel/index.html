@@ -569,22 +569,29 @@
     <header class="panehead">
       <div>
         <h1 class="panetitle">Notes</h1>
-        <p class="panesub">What brAIn has to say at length, like the weekly report. Your phone only says when a new one is here.</p>
+        <p class="panesub">What brAIn has to say at length: the weekly report and the notes it leaves from its work. Every note is kept here, newest first. Your phone only says when a new one is here.</p>
       </div>
     </header>
+    <!-- Two sections, one pattern (docs/notes/ui-standard.md): a 16px
+         heading, then one card whose rows are divided by hairlines. -->
     <!-- brAIn's own list (#1903; `backlog.py`): what it will work next, one
          a night while the house is quiet, what only you can pick up (a chat
          request left unfinished), and what it did lately. -->
-    <section id="backlogBox" class="backlog" aria-labelledby="backlogTitle" hidden>
-      <h2 id="backlogTitle" class="backlogtitle">Its own list</h2>
-      <p id="backlogSub" class="backlogsub"></p>
-      <ol id="backlogList" class="backloglist"></ol>
-      <details id="backlogDoneBox" class="backlogdone" hidden>
-        <summary class="backlogdonehead">Done lately</summary>
-        <ol id="backlogDone" class="backloglist"></ol>
-      </details>
+    <section id="backlogBox" class="notesec backlog" aria-labelledby="backlogTitle" hidden>
+      <h2 id="backlogTitle" class="notesectitle">Its own list</h2>
+      <div class="notecard">
+        <p id="backlogSub" class="backlogsub"></p>
+        <ol id="backlogList" class="backloglist"></ol>
+        <details id="backlogDoneBox" class="backlogdone" hidden>
+          <summary class="backlogdonehead">Done lately</summary>
+          <ol id="backlogDone" class="backloglist"></ol>
+        </details>
+      </div>
     </section>
-    <div id="notesList" class="noteslist"></div>
+    <section class="notesec" aria-labelledby="notesTitle">
+      <h2 id="notesTitle" class="notesectitle">Notes<span id="notesCount" class="notesectcount" hidden></span></h2>
+      <div id="notesList" class="noteslist notecard"></div>
+    </section>
   </section>
 </div>
 
@@ -845,9 +852,19 @@
       <span class="cs-text"></span>
       <button type="button" id="chatStateAct" class="btn small"></button>
     </div>
+    <!-- Messages sent while brAIn is still answering (#2241): each waits
+         here, with Edit and Remove, and goes by itself when the turn ends. -->
+    <ol id="chatQueue" class="chatqueue hidden" aria-label="Queued messages"></ol>
     <form id="chatForm" class="chatbar">
       <textarea id="chatInput" rows="1" enterkeyhint="send" autocomplete="off"
                 placeholder="Message brAIn…" aria-label="Message brAIn"></textarea>
+      <!-- The mic (#2242): tap to talk, tap again and the words land in the
+           box above to edit before sending. The capture is the terminal's
+           Talk; the words are the house's own Assist speech-to-text. -->
+      <button type="button" id="chatMic" class="chatsend mic" aria-label="Talk"
+              aria-pressed="false" title="Talk: tap, speak, tap again">
+        <svg viewBox="0 0 24 24" class="ico" aria-hidden="true"><rect x="9" y="3" width="6" height="11" rx="3"/><path d="M5 11a7 7 0 0 0 14 0M12 18v3"/></svg>
+      </button>
       <button type="submit" id="chatSend" class="chatsend" aria-label="Send">
         <svg viewBox="0 0 24 24" class="ico" aria-hidden="true"><path d="M12 19V5M6 11l6-6 6 6"/></svg>
       </button>

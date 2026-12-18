@@ -105,6 +105,7 @@ body.wide main { max-width: none; padding: var(--sp-4) var(--gutter); }
   display: block; width: 100%; border: 0; background: #000;
   height: calc(100vh - var(--bar-h)); height: calc(100dvh - var(--bar-h));
 }
+#viewStudio { position: relative; }
 .view[hidden] { display: none; }
 /* Sections are a grid, --section-gap apart; cards in a section --card-gap. */
 #viewPrinters, #viewFiles, #viewSettings { display: grid; grid-template-columns: minmax(0, 1fr); gap: var(--section-gap); align-content: start; }
@@ -584,7 +585,9 @@ fieldset.trays { border: 1px solid var(--line); border-radius: var(--control-rad
 .humid .ic { width: 14px; height: 14px; color: var(--accent); }
 .humid.h4, .humid.h5 { color: var(--warn); }
 .humid.h4 .ic, .humid.h5 .ic { color: var(--warn); }
-.spools { display: grid; grid-template-columns: repeat(auto-fill, minmax(64px, 1fr)); gap: var(--sp-2); }
+/* An AMS's trays share its box's width, however wide: auto-fill left empty
+   columns beside four narrow tiles on a laptop. */
+.spools { display: grid; grid-auto-flow: column; grid-auto-columns: minmax(0, 1fr); gap: var(--sp-2); }
 .spool { position: relative; display: grid; justify-items: center; gap: 1px; padding: var(--sp-2) var(--sp-1); min-width: 0;
   min-height: 0; border-radius: var(--control-radius); background: var(--surface); border: 1px solid var(--line);
   text-align: center; white-space: normal; font-weight: 400; }
@@ -596,7 +599,8 @@ fieldset.trays { border: 1px solid var(--line); border-radius: var(--control-rad
 .reel i { position: absolute; inset: 11px; border-radius: 50%; background: var(--surface);
   box-shadow: inset 0 0 0 1px rgba(0, 0, 0, .12); }
 .spool b { font-size: var(--fs-meta); }
-.spool .mat { font-size: var(--fs-meta); font-weight: 600; overflow-wrap: anywhere; }
+.spool .mat { font-size: var(--fs-meta); font-weight: 600; overflow-wrap: break-word; line-height: 1.25; }
+.spool .hue { font-size: var(--fs-meta); color: var(--muted); line-height: 1.25; }
 .spool .tsub { max-width: 100%; white-space: normal; overflow: visible; text-overflow: clip; }
 .feeding { position: absolute; top: -8px; padding: 1px var(--sp-2); border-radius: 999px; font-size: var(--fs-meta);
   font-weight: 700; background: var(--live-chip); color: var(--live-chip-ink); }
@@ -767,6 +771,9 @@ label[hidden], [hidden] { display: none !important; }
   display: grid; justify-items: center; gap: var(--sp-3);
   text-align: center; color: #e8eef3; pointer-events: none;
 }
+/* The desktop's frame, hidden until noVNC is connected: the same black area
+   and words as the phone's. */
+#screenState { inset: 0; margin: 0; padding: 0 var(--sp-3); background: #000; align-content: center; }
 .tsstate[hidden] { display: none; }
 .tsstate p { margin: 0; }
 .tsstate button { pointer-events: auto; }
