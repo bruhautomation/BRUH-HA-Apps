@@ -6435,6 +6435,12 @@ input[type="range"]:focus-visible { outline: 2px solid var(--accent); outline-of
 .qwaiting {
   margin: 0; font-size: var(--fs-meta); line-height: var(--lh-meta); color: var(--ink-3);
 }
+/* "brAIn has 2 questions for you" and the press that opens them (#2283). */
+.qpersq { display: flex; flex-wrap: wrap; align-items: center; gap: var(--sp-2);
+  margin: 0 0 var(--sp-3); }
+.qpersq .qpersqtext { margin: 0; flex: 1 1 12em; font-size: var(--fs-body);
+  line-height: var(--lh-body); color: var(--ink-2); }
+@media (pointer: coarse) { .qpersq .btn { min-height: 44px; } }
 
 /* An Urgent card is set apart from the ordinary problems by a band down its
    leading edge in the urgent colour — beside the word "Urgent" on its chip,
@@ -7253,6 +7259,8 @@ button.kfactsubj:hover { color: var(--accent-2);
 .bookentry .booktext { color: var(--ink); }
 .bookentry .bookfoot { display: flex; align-items: center; gap: var(--sp-2); }
 .bookentry .bookfoot .upchips { flex: 1 1 auto; min-width: 0; }
+/* A long name is the chip's, wrapped inside it, never cut (#2285). */
+.bookentry .bookfoot .upchip { max-width: 100%; overflow-wrap: anywhere; }
 .bookentry .bookact { flex: none; margin-left: auto; width: 32px; height: 32px; }
 .bookentry .bookedit { grid-column: 1 / -1; width: 100%; font: inherit;
   font-size: var(--fs-control); padding: var(--sp-2); border-radius: var(--control-radius);

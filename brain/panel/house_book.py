@@ -52,6 +52,7 @@ from pathlib import Path
 from typing import Any
 
 import atomic_write
+import numfmt
 import prompt_kit
 import textclip
 
@@ -955,7 +956,9 @@ def parse(answer: dict | None, dig: dict, request: str = "",
             clean = redact_text(raw)
             if clean != raw:
                 redacted += 1
-            text = textclip.clip(clean, MAX_ENTRY)
+            # Its clock times in the house's one clock (#2282): "22:00" in
+            # a 12-hour house is "10:00 PM", as everywhere else it is shown.
+            text = textclip.clip(numfmt.said_clocks(clean), MAX_ENTRY)
             keys = []
             labels: set[str] = set()
             for src in entry.get("sources") or []:
@@ -1127,13 +1130,16 @@ def merge(old: dict | None, new_sections: list[dict], mode: str,
             base = before
         else:
             base = [e for e in before if _kept(e)]
-        seen = {_norm(e["text"]) for e in base}
+        # Compared in the house's clock: a line kept from before the book
+        # said its times that way is the same line as its rewrite (#2282).
+        seen = {_norm(numfmt.said_clocks(e["text"])) for e in base}
         merged = list(base)
         if mode != "section" or key == section:
             for e in incoming:
-                if _norm(e["text"]) in seen or len(merged) >= MAX_ENTRIES:
+                said = _norm(numfmt.said_clocks(e["text"]))
+                if said in seen or len(merged) >= MAX_ENTRIES:
                     continue
-                seen.add(_norm(e["text"]))
+                seen.add(said)
                 merged.append(e)
         if merged:
             out[key] = merged

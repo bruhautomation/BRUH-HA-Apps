@@ -981,6 +981,10 @@ def act_tier(case: dict, urgent: bool = False, at_stake: bool = False) -> str:
 
 
 CHIPS = ("urgent", "problem", "tidy", "suggestion", "question")
+# The situations that are a chore rather than a fault: the machine has
+# finished, the door is open at bedtime — real, and nothing is broken.
+CHORE_SITUATIONS = frozenset({"chore_check", "chore", "chore_done",
+                              "opportunity"})
 CHIP_WORDS = {"urgent": "Urgent", "problem": "Problem", "tidy": "Tidy-up",
               "suggestion": "Suggestion", "question": "Question"}
 
@@ -1005,7 +1009,13 @@ def chip(case: dict, urgent: bool = False) -> str:
     # about food, water or heat (`act_tier` above `whenever`, #1327).
     if is_security(case) or case.get("act") in ("today", "soon"):
         return "problem"
-    if situation(case) == "tidy" or case.get("severity") == "info":
+    # A chore (the machine has finished, a door to close at bedtime) is
+    # read with the suggestions and wears their word, so the chip and the
+    # heading it is listed under are one rule (`group`, #2284).
+    sit = situation(case)
+    if kind == "chore" or sit in CHORE_SITUATIONS:
+        return "suggestion"
+    if sit == "tidy" or case.get("severity") == "info":
         return "tidy"
     return "problem"
 
@@ -1127,32 +1137,30 @@ def can_stop_watching(case: dict, urgent: bool = False) -> bool:
 GROUPS = ("problems", "questions", "chores", "tidy")
 GROUP_WORDS = {"problems": "Problems", "questions": "Questions for you",
                "chores": "Chores and suggestions", "tidy": "Tidy-ups"}
-# The situations that are a chore rather than a fault: the machine has
-# finished, the door is open at bedtime — real, and nothing is broken.
-CHORE_SITUATIONS = frozenset({"chore_check", "chore", "chore_done",
-                              "opportunity"})
 # Worst first inside a group. An unknown severity reads as a warning,
 # which is what `cases._base` defaults a row to.
 SEVERITY_RANK = {"critical": 0, "serious": 1, "warning": 2, "info": 3}
 
 
+# The heading each chip is listed under: the chip decides, so a card
+# labelled Problem is never filed and counted with the suggestions (#2284:
+# an open car lock, a security warning on a chore's situation, read
+# "Problem" under "Chores and suggestions" and was counted as a suggestion).
+CHIP_GROUP = {"urgent": "problems", "problem": "problems",
+              "question": "questions", "suggestion": "chores", "tidy": "tidy"}
+
+
 def group(case: dict, urgent: bool = False) -> str:
-    """Which of `GROUPS` this case is read under. Urgent is a problem
-    whatever it was filed as; a change brAIn made is read with the
-    problems, because it is the end of one and Undo is on it."""
-    if urgent or case.get("urgent"):
+    """Which of `GROUPS` this case is read under: the one its `chip` says.
+    Urgent is a problem whatever it was filed as; a change brAIn made is
+    read with the problems, because it is the end of one and Undo is on
+    it."""
+    worn = chip(case, bool(urgent or case.get("urgent")))
+    if worn not in ("urgent", "question", "suggestion") and (
+            case.get("kind") == "change"
+            or (case.get("situation") or situation(case)) == "change"):
         return "problems"
-    kind = case.get("kind")
-    if kind == "question":
-        return "questions"
-    sit = case.get("situation") or situation(case)
-    if kind in ("opportunity", "chore") or sit in CHORE_SITUATIONS:
-        return "chores"
-    if kind == "change" or sit == "change":
-        return "problems"
-    if chip(case) == "tidy":
-        return "tidy"
-    return "problems"
+    return CHIP_GROUP.get(worn, "problems")
 
 
 # `importance.RANK`, spelled here because this module imports no other.
