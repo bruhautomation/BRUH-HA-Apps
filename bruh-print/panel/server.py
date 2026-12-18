@@ -422,58 +422,22 @@ class Panel:
     def last_number(self, template) -> str:
         """The last number a numbered template printed, or "".
 
-        History answers first, because every print lands there however it
-        was started: the template's own Print, Print again, or Edit and
-        Print from the designer (#2269: a run of 33-57 printed from the
-        designer left the form at 29, because only the template's Print
-        moved the number on, and the number it kept outranked History).
-        The newest print of this template that is not a reprint says where
-        the run ended; a reprint only moves it on, never back, so printing
-        lesson 12 again after 57 still opens at 58, and printing 33-57
-        again opens at 58. The number the template keeps is the answer
-        once History no longer holds any of its prints.
+        The template keeps it from every print since it learned to; a run
+        printed before that is still in History, so the newest print of this
+        template that carries a number answers instead (#2067: a run of
+        33-57 opened the form at the label's own 28). A reprint is left
+        out: printing lesson 12 again does not move the next lesson on.
         """
-        ended, again = "", []
+        if template.last_number:
+            return template.last_number
+        name = template.name.casefold()
         for entry in self.history.all(history.MAX_ENTRIES):
-            number = self._number_for(entry, template)
-            if not re.fullmatch(r"[0-9]+", number):
+            if entry.source == "reprint" or entry.template.casefold() != name:
                 continue
-            if entry.source == "reprint":
-                again.append(number)
-                continue
-            ended = number
-            break
-        else:
-            ended = template.last_number
-        candidates = [n for n in [ended, *again]
-                      if re.fullmatch(r"[0-9]+", n or "")]
-        return max(candidates, key=int, default="")
-
-    @staticmethod
-    def _number_for(entry, template) -> str:
-        """The number `entry` printed as `template`, or "".
-
-        A print that names its template reads its own number (or the one
-        in its label, for an entry from before entries kept it); a print
-        that names none (the designer, a text print) is this template's
-        when its label is the template's label with a number in the hole.
-        """
-        if entry.template:
-            if entry.template.casefold() != template.name.casefold():
-                return ""
-            return entry.number or template.number_in(entry.label)
-        return template.number_in(entry.label)
-
-    def record(self, **print_) -> history.Entry:
-        """Put a print in History, and move on every numbered template it
-        was a print of. The one place a print is recorded, so no way of
-        printing can leave a run's end behind."""
-        entry = self.history.add(**print_)
-        for template in self.templates.all():
-            if self._number_for(entry, template):
-                self.templates.keep_number(template.id,
-                                           self.last_number(template))
-        return entry
+            number = entry.number or template.number_in(entry.label)
+            if re.fullmatch(r"[0-9]+", number or ""):
+                return number
+        return ""
 
     def mirror_state(self) -> None:
         """Publish the bits Home Assistant can act on into /config.
@@ -1658,7 +1622,7 @@ async def h_print(request: web.Request) -> web.Response:
                          copies=copies)
 
     state.consume(side, copies)
-    record = state.record(
+    record = state.history.add(
         stock=entry.id, side=side, copies=copies, title=_title(document),
         label=parsed.as_dict(), source=str(payload.get("source", "panel")),
         template=str(payload.get("template", "") or ""),
@@ -1728,7 +1692,7 @@ async def h_quick(request: web.Request) -> web.Response:
     result = await _send(state, rendered, stock=entry, side=side,
                          copies=copies)
     state.consume(side, copies)
-    record = state.record(
+    record = state.history.add(
         stock=entry.id, side=side, copies=copies, title=" ".join(fitted.lines),
         label=document, source=str(payload.get("source", "quick")),
         printer=(state.chosen().key if state.chosen() else ""))
@@ -1886,8 +1850,8 @@ async def h_template_print(request: web.Request) -> web.Response:
     number = (str(_values(payload).get(template_store.NUMBER_FIELD, "") or "").strip()
               or next((f.default for f in template.form()[1]
                        if f.key == template_store.NUMBER_FIELD), ""))
-    state.templates.used(template.id)
-    record = state.record(
+    state.templates.used(template.id, number)
+    record = state.history.add(
         number=number,
         stock=entry.id, side=side, copies=copies,
         title=_title(document) or template.name, label=parsed.as_dict(),
@@ -1922,7 +1886,7 @@ async def h_reprint(request: web.Request) -> web.Response:
                          copies=copies)
 
     state.consume(side, copies)
-    record = state.record(
+    record = state.history.add(
         stock=stock_entry.id, side=side, copies=copies, title=entry.title,
         label=entry.label, source="reprint", template=entry.template,
         number=entry.number,
