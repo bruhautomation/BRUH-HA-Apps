@@ -232,18 +232,21 @@ async def collect(session) -> dict:
 def _brain_callers(collected: dict) -> set[str]:
     """``{"automation:<object id>", "script:<key>"}`` for every automation
     and script that calls one of brAIn's own actions."""
-    from checks.automations import calls_brain  # noqa: PLC0415 — one reading
+    from checks.automations import (  # noqa: PLC0415 — one reading
+        brain_targets, calls_brain)
+    targets = brain_targets(collected.get("entities") or (),
+                            collected.get("config_entries") or ())
     by_uid = {str(e.get("unique_id") or ""): str(e.get("entity_id") or "")
               for e in collected.get("entities") or [] if isinstance(e, dict)
               and e.get("platform") == "automation"}
     out = set()
     for cfg in collected.get("automations") or []:
-        if isinstance(cfg, dict) and calls_brain(cfg):
+        if isinstance(cfg, dict) and calls_brain(cfg, targets):
             eid = by_uid.get(str(cfg.get("id") or ""), "")
             if eid.startswith("automation."):
                 out.add("automation:" + eid.split(".", 1)[1])
     for key, cfg in (collected.get("scripts") or {}).items():
-        if isinstance(cfg, dict) and calls_brain(cfg):
+        if isinstance(cfg, dict) and calls_brain(cfg, targets):
             out.add(f"script:{key}")
     return out
 
@@ -270,6 +273,21 @@ def _limit_explains(rec: dict, callers: set[str], refusals: list,
     # news.
     last = now - float(rec.get("last_hours_ago") or 0) * 3600
     return any(abs(last - float(t)) <= LIMIT_SLACK_S for t in refusals)
+
+
+def _limit_names(recs: list[dict], friendly: dict) -> list[str]:
+    """The automations and scripts behind ``recs`` (log records
+    `_limit_explains` held), by the names a person knows them by."""
+    out: list[str] = []
+    for rec in recs:
+        m = _CALLER_LOGGER.match(str(rec.get("logger") or ""))
+        if not m:
+            continue
+        eid = f"{m.group(1)}.{m.group(2)}"
+        name = str(friendly.get(eid) or "") or m.group(2).replace("_", " ")
+        if name not in out:
+            out.append(name)
+    return out
 
 
 # A call to an entity that is not there. Core's own sentence, from the
@@ -1192,11 +1210,15 @@ def digest(collected: dict, now: float, set_aside=frozenset(),
     callers = _brain_callers(collected)
     refusals = [t for t in collected.get("limit_refusals") or ()
                 if isinstance(t, (int, float))]
+    limited: list[dict] = []
     for rec in logs:
         # A brAIn automation failing while the usage limit refused brAIn's
         # runs is the limit, already a fault that names it (#1669); a
         # failure after the window resets is handed over as any other.
         if _limit_explains(rec, callers, refusals, now):
+            # Said once, on the usage limit's own status, never as a cause
+            # of its own (#2237).
+            limited.append(rec)
             continue
         # A line about calls to an entity the house no longer has at all —
         # in neither the states nor the registry — names it as GONE: the
@@ -1322,8 +1344,13 @@ def digest(collected: dict, now: float, set_aside=frozenset(),
         if isinstance(e, dict) and e.get("domain") in log_domains:
             entry_states.setdefault(str(e["domain"]), []).append(
                 str(e.get("state") or ""))
+    friendly = _friendly_names(collected.get("states") or {})
     return {"records": records,
             "explained": explained_n,
+            # The brAIn automations whose failures were the usage limit's
+            # refusals: named on the limit's one status, beside the records
+            # and never in the prompt.
+            "limit_held": _limit_names(limited, friendly),
             # Beside the records, never in the prompt (`reach_key`).
             "reach": reach,
             "states_now": states_now,

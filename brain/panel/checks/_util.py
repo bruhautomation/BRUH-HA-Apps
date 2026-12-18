@@ -155,6 +155,19 @@ def in_unit_of(value: float, own: str, stored: str) -> float:
     return float(numfmt.in_unit(value, own, stored)[0])
 
 
+def relabel_unit(stored: str, label: str, owner: str) -> str:
+    """The unit a stored figure (a baseline, a band) is really in, when the
+    owner said the sensor reports in ``owner`` (#2239): a figure learnt
+    under Home Assistant's ``label`` was learnt in the owner's unit too.
+    Anything else stays as it was stored."""
+    if not numfmt.temperature_unit(owner):
+        return stored
+    if not stored or numfmt.temperature_unit(stored) == \
+            numfmt.temperature_unit(label or stored):
+        return owner
+    return stored
+
+
 # How many probed entities have to be cut short before the recorder is
 # called incomplete. One could be a single integration writing late; two
 # is the store itself.
@@ -721,6 +734,46 @@ class House:
                                                for n in said):
                 return f" It is named for the {other} but assigned to the {area}."
         return f" It is in the {area}."
+
+    def owner_unit(self, entity_id: str) -> tuple[str, str]:
+        """``(unit, the owner's words)`` when the owner said this
+        thermometer reports in a unit other than Home Assistant's label
+        (`corrections.unit_rows`, #2239), else ``("", "")``. Only a
+        temperature, and only where the two differ."""
+        table = self.snap.get("reads_unit")
+        said = table.get(entity_id) if isinstance(table, dict) else None
+        if not isinstance(said, dict):
+            return "", ""
+        unit = numfmt.temperature_unit(said.get("unit"))
+        attrs = (self.states.get(entity_id) or {}).get("attributes") or {}
+        label = str(attrs.get("unit_of_measurement") or "")
+        if not unit or (label and not numfmt.temperature_unit(label)) \
+                or numfmt.temperature_unit(label) == unit:
+            return "", ""
+        return unit, " ".join(str(said.get("text") or "").split())
+
+    def read_state(self, entity_id: str) -> dict:
+        """The entity's state with its readings' unit as the owner said
+        it reports them (`owner_unit`), else as Home Assistant has it: what
+        the frost, climate and unusual-reading checks compare (#2239)."""
+        st = self.states.get(entity_id) or {}
+        unit, _said = self.owner_unit(entity_id)
+        if not unit:
+            return st
+        return {**st, "attributes": {**(st.get("attributes") or {}),
+                                     "unit_of_measurement": unit}}
+
+    def read_baseline(self, entity_id: str, baseline: dict) -> dict:
+        """A stored band for ``entity_id`` in the unit it was really learnt
+        in (`relabel_unit`): the owner's, where they said the sensor reports
+        in another unit than its label (#2239)."""
+        unit, _said = self.owner_unit(entity_id)
+        if not unit or not isinstance(baseline, dict):
+            return baseline
+        attrs = (self.states.get(entity_id) or {}).get("attributes") or {}
+        return {**baseline, "unit": relabel_unit(
+            str(baseline.get("unit") or ""),
+            str(attrs.get("unit_of_measurement") or ""), unit)}
 
     def room_air_verdict(self, entity_id: str) -> tuple[str, str]:
         """``(kind, why)`` when this thermometer is known NOT to read the
