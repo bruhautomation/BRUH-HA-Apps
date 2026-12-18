@@ -1250,7 +1250,14 @@ def design_context(insights: list, findings: list) -> str:
             parts.append(f"- {chip}{title} — {summary}"
                          + (f" — Next: {step}" if step else ""))
     if quiet:
-        parts.append("- (one folded line, not cards) All quiet: "
+        # Headed as Reports heads it (`quietHead` in app.js, #2238): "All
+        # quiet" only over a list with nothing on it, else what is open.
+        live = sum(1 for f in findings or () if isinstance(f, dict))
+        head = ("All quiet: nothing open" if not live else
+                "Also checked, nothing new; "
+                + (f"{live} things are" if live != 1 else "1 thing is")
+                + " open on Needs you")
+        parts.append(f"- (one folded line, not cards) {head}: "
                      + "; ".join(quiet))
     parts += ["", "FINDINGS AS WORDED (text | detail | what to do | what a look said):"]
     for f in (findings or [])[:40]:

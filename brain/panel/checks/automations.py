@@ -1621,9 +1621,52 @@ LIMIT_REASON = ("it failed while the account's usage limit was refusing "
                 "limit lifts")
 
 
-def calls_brain(config) -> bool:
-    """Whether an automation or script calls one of brAIn's own actions."""
-    return any(s.partition(".")[0] == "brain" for s in _service_calls(config))
+# The actions that reach brAIn through Home Assistant's own services rather
+# than brAIn's (#2237): an AI Task aimed at brAIn's AI Task entity, and a
+# conversation aimed at brAIn's agent. Which one is brAIn's is read off the
+# registry (the entity's platform) and the config entries (an agent named
+# by its entry id), never off a name.
+BRAIN_DOMAIN = "brain"
+_VIA_SERVICES = frozenset({"ai_task.generate_data", "ai_task.generate_image",
+                           "conversation.process"})
+
+
+def brain_targets(entities=(), config_entries=()) -> frozenset[str]:
+    """The entity ids and config entry ids that are brAIn's own: what an
+    `ai_task.*` step's entity or a `conversation.process` step's
+    ``agent_id`` names when it asks brAIn."""
+    out = {str(e.get("entity_id")) for e in entities or ()
+           if isinstance(e, dict) and e.get("platform") == BRAIN_DOMAIN
+           and e.get("entity_id")}
+    out |= {str(e.get("entry_id")) for e in config_entries or ()
+            if isinstance(e, dict) and e.get("domain") == BRAIN_DOMAIN
+            and e.get("entry_id")}
+    return frozenset(out)
+
+
+def is_brain_step(node, targets=frozenset()) -> bool:
+    """Whether one step calls brAIn: one of brAIn's own actions, or an AI
+    Task or conversation whose entity or agent is brAIn's (``targets``,
+    `brain_targets`). A step aimed at another agent is not."""
+    if not isinstance(node, dict):
+        return False
+    service = str(node.get("action") or node.get("service") or "") \
+        .strip().lower()
+    if service.partition(".")[0] == BRAIN_DOMAIN:
+        return True
+    if service not in _VIA_SERVICES or not targets:
+        return False
+    named = set(_target_ids(node)[0])
+    data = node.get("data") if isinstance(node.get("data"), dict) else {}
+    agent = data.get("agent_id") or node.get("agent_id")
+    if isinstance(agent, str):
+        named.add(agent.strip())
+    return bool(named & set(targets))
+
+
+def calls_brain(config, targets=frozenset()) -> bool:
+    """Whether an automation or script calls brAIn (`is_brain_step`)."""
+    return any(is_brain_step(node, targets) for node in walk(config))
 
 
 def _failed_on_limit(house: House, item: dict, last: dict) -> bool:
@@ -1636,9 +1679,8 @@ def _failed_on_limit(house: House, item: dict, last: dict) -> bool:
     # Only a failure AT a brAIn action: a brAIn automation whose other step
     # failed (a light, a lock) is that failure, and it is filed.
     node = _walk_step(_config_for(house, item), last.get("last_step"))
-    service = (str(node.get("action") or node.get("service") or "")
-               if isinstance(node, dict) else "")
-    if service.strip().lower().partition(".")[0] != "brain":
+    if not is_brain_step(node, brain_targets(
+            house.entities, house.snap.get("config_entries") or ())):
         return False
     # The run failed beside a refusal (brAIn's action was refused as it
     # ran); one that failed after the window reset has none near it.

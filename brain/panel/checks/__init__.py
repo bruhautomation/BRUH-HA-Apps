@@ -51,7 +51,7 @@ import textclip
 from . import (audit, automations, baseline, chores,  # noqa: F401
                coverage, dashboards, devices, evening, forecasts, integrations, network, registry,
                safety, security, snapshot, system, thermal)
-from ._util import CouldNotLook, House, history_cut, num
+from ._util import CouldNotLook, House, history_cut, in_unit_of, num
 
 # The catalog. Order is the order results are filed in, which is also the
 # order the Findings tab shows a fresh batch: what breaks an automation
@@ -247,15 +247,26 @@ def _cite_owner(house: House, found: list, cid: str = "") -> list:
                 **row, "detail": (detail.rstrip() + " " if detail else "")
                 + cite})
             continue
-        said = house.owner_explained(eid) if "." in eid else None
-        if said and said.get("via") != eid and said.get("check") != cid:
-            said = None
-        text = " ".join(str((said or {}).get("text") or "").split())
-        if not text or text.startswith("you said this is not"):
-            # Or the newest correction they gave about it on any card (a
-            # reason kept with no rule: an insight card's, a fix's).
-            text = " ".join(str(said_map.get(eid) or "").split())
         detail = str((row or {}).get("detail") or "")
+        lead = "You told brAIn"
+        if "." in eid:
+            text = _owner_text(house, eid, cid, said_map)
+        else:
+            # A row naming several things and no one entity (a frost night
+            # naming the outdoor taps and a cold garage) cites what was said
+            # about the first of them that has an answer, by its name
+            # (#2239): the card uses that thing, so it is read beside it.
+            text = ""
+            for item in (row or {}).get("items") or ():
+                item = str(item or "")
+                text = _owner_text(house, item, cid, said_map) \
+                    if "." in item and ":" not in item else ""
+                if text and not (echo(text)
+                                 or text.startswith("you said this is not")
+                                 or text in detail):
+                    lead = f"You told brAIn about {house.label(item)}"
+                    break
+                text = ""
         if (not text or echo(text) or text.startswith("you said this is not")
                 or text in detail):
             out.append(row)
@@ -265,8 +276,23 @@ def _cite_owner(house: House, found: list, cid: str = "") -> list:
             out.append(row)
             continue
         out.append({**row, "detail": (detail.rstrip() + " " if detail else "")
-                    + f"You told brAIn: “{text}”"})
+                    + f"{lead}: “{text}”"})
     return out
+
+
+def _owner_text(house: House, eid: str, cid: str, said_map: dict) -> str:
+    """What the owner said about ``eid`` that a row of check ``cid`` may
+    quote (`_cite_owner`), or "": an answer given about it, or about another
+    entity of its device under this same check; else the newest correction
+    about it on any card (a reason kept with no rule: an insight card's, a
+    fix's)."""
+    said = house.owner_explained(eid)
+    if said and said.get("via") != eid and said.get("check") != cid:
+        said = None
+    text = " ".join(str((said or {}).get("text") or "").split())
+    if not text or text.startswith("you said this is not"):
+        text = " ".join(str(said_map.get(eid) or "").split())
+    return text
 
 
 # How far outside its own usual band (in its own spreads) a row's entity
@@ -309,12 +335,18 @@ def _own_evidence(house: House, cid: str, found: list, now: float) -> list:
             continue
         extra = {}
         entry = entities.get(eid) if fresh else None
-        value = num((house.states.get(eid) or {}).get("state"))
+        # In the unit its band was measured in (#2236), the sensor's unit
+        # being the one the owner said it reports in where they did.
+        st = house.read_state(eid)
+        value = num(st.get("state"))
         if isinstance(entry, dict) and not entry.get("flat") \
                 and value is not None:
             if bucket is None:
                 tz, _name = baselines.house_timezone()
                 bucket = baselines.hour_of_week(now, tz)
+            entry = house.read_baseline(eid, entry)
+            value = in_unit_of(value, str((st.get("attributes") or {}).get(
+                "unit_of_measurement") or ""), str(entry.get("unit") or ""))
             found_ = baselines.deviation(value, entry, bucket)
             if found_ and abs(found_["sigmas"]) >= EVIDENCE_SPREADS:
                 extra["_evidence"] = (

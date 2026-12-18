@@ -1229,6 +1229,13 @@ async def collect(now: float | None = None) -> dict:
         snap["owner_said"] = corrections.owner_said_map(now)
     except Exception as exc:  # noqa: BLE001
         log.debug("could not read what the household said: %s", exc)
+    # The unit each thermometer really reports in, where the owner said it
+    # is not Home Assistant's label (#2239, `House.read_state`).
+    try:
+        import corrections  # noqa: PLC0415
+        snap["reads_unit"] = corrections.unit_rows(now)
+    except Exception as exc:  # noqa: BLE001
+        log.debug("could not read the units the household gave: %s", exc)
     # The automation errors the household explained on an overnight card
     # ("it only switches the light, the lamp stays powered"), by the
     # identity the overnight check remembers them under (`sre.explained`):
