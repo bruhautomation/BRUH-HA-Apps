@@ -428,25 +428,30 @@ class Panel:
         designer left the form at 29, because only the template's Print
         moved the number on, and the number it kept outranked History).
         The newest print of this template that is not a reprint says where
-        the run ended; a reprint only moves it on, never back, so printing
-        lesson 12 again after 57 still opens at 58, and printing 33-57
-        again opens at 58. The number the template keeps is the answer
-        once History no longer holds any of its prints.
+        the run ended. A reprint is a copy of an earlier print, so it says
+        something only when History holds no first print of its number
+        (the run itself has gone, or was older than History): then it moves
+        the answer on, never back. Printing lesson 12 or the whole of 33-57
+        again after 57 opens at 58, and printing 57 again after a run
+        started over at 1-5 opens at 6. The number the template keeps is
+        the answer once History no longer holds any of its prints.
         """
-        ended, again = "", []
+        ended, again, first = "", [], set()
         for entry in self.history.all(history.MAX_ENTRIES):
             number = self._number_for(entry, template)
             if not re.fullmatch(r"[0-9]+", number):
                 continue
             if entry.source == "reprint":
-                again.append(number)
+                if not ended:
+                    again.append(number)
                 continue
-            ended = number
-            break
-        else:
+            first.add(int(number))
+            ended = ended or number
+        if not ended:
             ended = template.last_number
         candidates = [n for n in [ended, *again]
-                      if re.fullmatch(r"[0-9]+", n or "")]
+                      if re.fullmatch(r"[0-9]+", n or "")
+                      and (n == ended or int(n) not in first)]
         return max(candidates, key=int, default="")
 
     @staticmethod
@@ -456,12 +461,16 @@ class Panel:
         A print that names its template reads its own number (or the one
         in its label, for an entry from before entries kept it); a print
         that names none (the designer, a text print) is this template's
-        when its label is the template's label with a number in the hole.
+        when its label is the template's label with a number in the hole,
+        and the template has words of its own around that hole: a template
+        that is only a number would claim every label that is only a number.
         """
         if entry.template:
             if entry.template.casefold() != template.name.casefold():
                 return ""
             return entry.number or template.number_in(entry.label)
+        if not template.has_own_words():
+            return ""
         return template.number_in(entry.label)
 
     def record(self, **print_) -> history.Entry:

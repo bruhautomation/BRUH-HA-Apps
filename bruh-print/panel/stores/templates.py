@@ -142,6 +142,15 @@ class Template:
                 found.add(got.group("n"))
         return found.pop() if len(found) == 1 else ""
 
+    def has_own_words(self) -> bool:
+        """Whether its label says anything besides what is filled in: a
+        letter or digit in a text or code outside every `{{…}}` hole."""
+        form, _ = self.form()
+        return any(
+            re.search(r"\w", PLACEHOLDER.sub(
+                "", str((e.get("props") or {}).get(key, "") or "")))
+            for e in form.get("elements") or [] for key in SUBSTITUTED)
+
     def unknown(self, values: dict) -> list[str]:
         """Fields a caller sent that this template has nowhere to put."""
         known = {f.key for f in self.form()[1]} | set(builtin_now())
