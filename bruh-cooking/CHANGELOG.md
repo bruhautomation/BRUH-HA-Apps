@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.2.23
+
+### Changed
+
+- The sidebar entry says Cooking instead of BRUH Cooking, like the other BRUH apps.
+
 ## 0.2.22
 
 ### Changed

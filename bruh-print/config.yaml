@@ -1,7 +1,7 @@
 ---
 name: "BRUH Print"
 description: "Design and print labels on a USB DYMO LabelWriter from Home Assistant — a full label designer, fill-in-the-blank templates, Twin Turbo roll selection, and a Lovelace card"
-version: "0.15.13"
+version: "0.15.14"
 slug: "bruh-print"
 init: false
 
@@ -43,7 +43,7 @@ homeassistant: "2023.6.0"
 ingress: true
 ingress_port: 8097
 panel_icon: mdi:printer-pos
-panel_title: "BRUH Print"
+panel_title: "Print"
 panel_admin: true
 
 # USB access. This is the whole reason the add-on exists and it is the one
