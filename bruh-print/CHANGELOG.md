@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.15.14
+
+### Changed
+
+- The sidebar entry says Print instead of BRUH Print, like the other BRUH apps.
+
 ## 0.15.13
 
 ### Changed

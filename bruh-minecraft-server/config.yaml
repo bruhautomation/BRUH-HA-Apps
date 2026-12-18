@@ -1,7 +1,7 @@
 ---
 name: "BRUH Minecraft"
 description: "Rock-solid Minecraft Java Edition server with ingress panel, RCON, git world backups, auto-updates, plugin management, and deep Home Assistant integration"
-version: "1.21.2"
+version: "1.21.3"
 slug: "bruh_minecraft_server"
 init: false
 
@@ -54,7 +54,7 @@ homeassistant: "2023.6.0"
 ingress: true
 ingress_port: 8099
 panel_icon: mdi:minecraft
-panel_title: "BRUH Minecraft"
+panel_title: "Minecraft"
 panel_admin: true
 
 # Minecraft networking

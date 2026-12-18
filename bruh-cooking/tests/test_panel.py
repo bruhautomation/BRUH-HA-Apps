@@ -87,7 +87,7 @@ async def test_the_panel_is_in_the_sidebar_by_default(hass: HomeAssistant) -> No
     sidebar = _sidebar(hass)
     assert list(sidebar) == [PANEL_URL_PATH] == ["bruh-cooking"]
     panel = sidebar[PANEL_URL_PATH]
-    assert panel.sidebar_title == "BRUH Cooking"
+    assert panel.sidebar_title == "Cooking"
     assert panel.sidebar_icon == PANEL_ICON == "mdi:pot-steam-outline"
     assert panel.component_name == "custom"
     # Every user sees it; only preset changes need an admin.
@@ -104,8 +104,8 @@ async def test_the_title_is_the_add_ons_name_for_every_brand(
 ) -> None:
     for index, brand in enumerate(brands):
         await async_add_entry_panel(hass, _entry(hass, f"e{index}", brand))
-    assert _sidebar(hass)[PANEL_URL_PATH].sidebar_title == "BRUH Cooking"
-    assert frontend.registered_title(hass) == "BRUH Cooking"
+    assert _sidebar(hass)[PANEL_URL_PATH].sidebar_title == "Cooking"
+    assert frontend.registered_title(hass) == "Cooking"
 
 
 async def test_the_option_turns_the_panel_off_and_on(hass: HomeAssistant) -> None:
@@ -269,7 +269,7 @@ async def test_setting_up_an_entry_adds_the_panel(hass: HomeAssistant, entry: Mo
     assert diagnostics["panel"] == {
         "enabled": True,
         "registered": True,
-        "title": "BRUH Cooking",
+        "title": "Cooking",
         "module_url": MODULE_URL,
         "custom_presets": 0,
     }

@@ -5,7 +5,7 @@ since Home Assistant started is enabled and has "Show in the sidebar" on, and
 it lists those entries' appliances. An entry keeps its place while it reloads
 or waits to retry its setup, so nobody looking at the panel is sent elsewhere;
 it leaves once it's removed or disabled, or the option is turned off. The
-sidebar says "BRUH Cooking" whatever the accounts' brand. All of this is best effort: every entity works without
+sidebar says "Cooking" whatever the accounts' brand. All of this is best effort: every entity works without
 the panel, so a failure here is logged and never fails setup or unload.
 """
 
@@ -44,7 +44,7 @@ STATIC_URL = f"/{DOMAIN}"
 PANEL_URL_PATH = "bruh-cooking"
 PANEL_ELEMENT = "bruh-cooking-panel"
 # The add-on's name, so it isn't translated.
-TITLE = "BRUH Cooking"
+TITLE = "Cooking"
 PANEL_ICON = "mdi:pot-steam-outline"
 # Sent when an entry the panel shows changes state or options, so open panels
 # follow it too.
