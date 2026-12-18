@@ -482,10 +482,20 @@ function staleEnding(task) {
       ? `The Claude plan was at its usage limit; it resets at ${new Date(at * 1000).toLocaleTimeString([], { hour: "numeric", minute: "2-digit" })}.`
       : "The Claude plan was at its usage limit when it ran; the limit has reset since.";
   }
+  // What became of the cart is said only where it is known: an ordinary
+  // errand never buys, so its partial cart was not bought; a purchase that
+  // ended early may have pressed the order button first, so it is told to
+  // check the shop; the Test has no cart.
+  const ordinary = task.kind === "errand" && !task.purchase;
   const cart = task.cart || task.found_cart;
   const n = cart && Array.isArray(cart.items) ? cart.items.length : 0;
-  const found = n ? ` Before it stopped it had found ${n} item${n === 1 ? "" : "s"}${cart.store ? ` at ${cart.store}` : ""}; nothing was bought.` : "";
-  const ordinary = task.kind === "errand" && !task.purchase;
+  let found = "";
+  if (ordinary && n && task.order_placed !== true) {
+    found = ` Before it stopped it had found ${n} item${n === 1 ? "" : "s"}${cart.store ? ` at ${cart.store}` : ""}; nothing was bought.`;
+  } else if (task.kind === "errand" && task.purchase) {
+    found = task.order_placed ? " The order was placed before it stopped."
+      : ` It may have placed the order before it stopped: check your orders${cart && cart.store ? ` at ${cart.store}` : " at the shop"} before buying again.`;
+  }
   const buttons = [];
   if (ordinary) buttons.push(el("button", { type: "button",
     onclick: () => startErrand(false, task.prompt, task.history === true, task.control) }, "Try again"));
