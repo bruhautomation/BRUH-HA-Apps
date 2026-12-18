@@ -82,6 +82,7 @@ from __future__ import annotations
 
 import re
 
+import numfmt
 import prompt_kit
 
 # Domains whose changes are READINGS. A house publishes tens of thousands
@@ -1492,7 +1493,9 @@ def summary_prompt(payload: dict, tz_name: str = "") -> str:
 
     def clock(ts: float) -> str:
         try:
-            return _dt.datetime.fromtimestamp(float(ts)).strftime("%H:%M")
+            d = _dt.datetime.fromtimestamp(float(ts))
+            # In the house's clock: the paragraph says these back (#2282).
+            return numfmt.house_clock(d.hour, d.minute)
         except (ValueError, OSError, OverflowError):
             return "??:??"
 

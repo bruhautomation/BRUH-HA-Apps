@@ -365,16 +365,18 @@ body.trying .toast { bottom: calc(var(--sp-12) * 3 + var(--sp-4)); }
 .membar i { display: block; height: 100%; background: var(--azure); }
 .legend { display: flex; flex-wrap: wrap; gap: var(--sp-1) var(--sp-4); }
 .legend span { display: inline-flex; align-items: center; gap: var(--sp-1); }
-.swatch { width: 10px; height: 10px; border-radius: 999px; display: inline-block; }
-.swatch.used { background: var(--azure); }
-.swatch.free { background: var(--panel-2); border: 1px solid var(--line); }
+/* The legend's keys have a class of their own, so Create's colour buttons
+   (.swatch) keep their size. */
+.legend .key { width: 10px; height: 10px; border-radius: 999px; display: inline-block; }
+.legend .key.used { background: var(--azure); }
+.legend .key.free { background: var(--panel-2); border: 1px solid var(--line); }
 .movies { list-style: none; margin: 0; padding: 0; border: 1px solid var(--line); border-radius: var(--control-radius); }
 .movies li { display: flex; align-items: center; justify-content: space-between; gap: var(--sp-2); padding: var(--sp-2) var(--sp-3); border-top: 1px solid var(--line); min-height: var(--btn-h); }
 .movies li:first-child { border-top: 0; }
 .movies .now { color: var(--gold); font-weight: 600; }
 .row-btns { display: flex; align-items: center; gap: var(--sp-2); flex: none; }
-.keep-state { min-width: 88px; background: transparent; }
-.keep-state.kept { border-color: var(--ok); color: var(--ok); }
+.keep-toggle { align-items: center; gap: var(--sp-2); min-height: var(--btn-h); padding-left: var(--sp-1); font-size: var(--fs-control); }
+.keep-toggle input { top: 0; left: 0; }
 .keep-state-text { min-width: 88px; text-align: center; }
 .switchrow { display: flex; align-items: flex-start; justify-content: space-between; gap: var(--sp-4); }
 .switchrow .text { display: flex; flex-direction: column; gap: var(--sp-1); }
@@ -418,8 +420,14 @@ body.trying .toast { bottom: calc(var(--sp-12) * 3 + var(--sp-4)); }
   input[type=range] { min-height: var(--btn-h); }
   .switch { min-height: var(--btn-h); align-items: center; }
   .chip { min-height: var(--btn-h); }
-  .swatch .x { width: 32px; height: 32px; top: -12px; right: -12px; }
-  .swatch .x::before { content: ""; position: absolute; inset: -6px; }
+  /* A finger's 40 px for the remove button, drawn as the same small circle:
+     the box is clear and the circle is its ::before. */
+  .palette { gap: var(--sp-4); }
+  .swatch .x { width: 40px; height: 40px; top: -16px; right: -16px; z-index: 1; border: 0; background: transparent; }
+  .swatch .x::before {
+    content: ""; position: absolute; inset: 8px; z-index: -1; border-radius: 999px;
+    border: 1px solid var(--line); background: var(--panel);
+  }
   .switch .track { width: 52px; height: 32px; }
   .switch .knob { width: 24px; height: 24px; }
 }

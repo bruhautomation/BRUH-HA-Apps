@@ -131,14 +131,23 @@ const liveRel = (e, now) => (e.since ? `since ${clock(e.since)}` : e.job && e.jo
 // Past runs, read from the recorder for the last day and kept for five
 // minutes; what is running now comes from the live state.
 const RUNS = { at: 0, pending: false, data: {}, failed: false };
+const RUN_BACK_MS = 12 * 3600000;
+const DOCK_GAP_MS = 20 * 60000;
 let onRuns = () => {};
 export function setOnRuns(fn) { onRuns = fn || (() => {}); }
 function loadRuns(H, now) {
-  if (!H || !H.callWS || RUNS.pending || now - RUNS.at < 300000) return;
+  if (!H || !H.callWS || RUNS.pending) return;
   const ids = DEVICES.flatMap((g) => g.ids).filter((e) => H.states[e]);
   if (!ids.length) return;
+  // Every five minutes, and sooner (not more than twice a minute) when a
+  // machine changed state since the last read, so a run that ended or began
+  // since is not timed from the one before it.
+  const moved = ids.some((e) => Date.parse(H.states[e].last_changed) > RUNS.at);
+  if (now - RUNS.at < (moved ? 30000 : 300000)) return;
   RUNS.pending = true; RUNS.at = now;
-  const start = now - PAST_MIN * 60000;
+  // Read back further than the strip shows, so a run under way is timed
+  // from when it began, not from its last brief stop (#2291).
+  const start = now - RUN_BACK_MS;
   H.callWS({ type: 'history/history_during_period', start_time: new Date(start).toISOString(), end_time: new Date(now).toISOString(), entity_ids: ids, minimal_response: false, no_attributes: false, significant_changes_only: false })
     .then((r) => {
       const out = {};
@@ -154,9 +163,13 @@ function loadRuns(H, now) {
           else if (!isOn && on != null) { runs.push([on.a, x.t, on.word, false, on.clip]); on = null; }
         });
         if (on != null) runs.push([on.a, now, on.word, true, on.clip]);
-        // Gaps under two minutes are one run (a pump that blips, a stage change).
+        // Gaps under two minutes are one run (a pump that blips, a stage
+        // change). A robot vacuum goes back to its dock mid-run to wash its
+        // mop or empty its bin and sets out again: a stop at the dock of up
+        // to DOCK_GAP_MS is the same run (#2291).
+        const gap = domainOf(eid) === 'vacuum' ? DOCK_GAP_MS : 120000;
         const merged = [];
-        runs.forEach((x) => { const l = merged[merged.length - 1]; if (l && x[0] - l[1] < 120000) { l[1] = x[1]; l[3] = x[3]; } else merged.push(x.slice()); });
+        runs.forEach((x) => { const l = merged[merged.length - 1]; if (l && x[0] - l[1] < gap) { l[1] = x[1]; l[3] = x[3]; } else merged.push(x.slice()); });
         merged.forEach((x) => { if (x[0] <= start + 60000) x[4] = true; });
         out[eid] = merged.filter((x) => x[1] - x[0] >= 60000 || x[3]);
       });
@@ -321,7 +334,10 @@ export function collect(H, now, extra) {
     if (live && !(last && last[3])) runs.push([Math.max(Date.parse(st.last_changed) || now, lo), now, runWord(g, st), true]);
     if (!live && last && last[3]) { last[3] = false; last[1] = Math.min(last[1], Date.parse(st.last_changed) || last[1]); }
     const job = live ? jobOf(H, eid, now) : null;
-    const since = live ? (job.start || Date.parse(st.last_changed) || null) : null;
+    // A run the recorder holds from its beginning is timed from there; one
+    // that began before the read back has no start to say.
+    const held = live && last && last[3] ? (last[4] ? 0 : last[0]) : null;
+    const since = live ? (job.start || (held != null ? held : Date.parse(st.last_changed)) || null) : null;
     runs.forEach(([a, b, word, running, clip]) => out.push({ at: a, end: running ? Math.max(b, now) + 1 : b, label: nm, kind: 'device', lane: 'dev:' + g.id, solid: true, eid, running, word, clip: !!clip, sub: running ? `${word} now` : word, ...(running ? { job, since } : {}) }));
   }));
   // Anything a caller adds (`extra`) that is past, or a routine's usual time.

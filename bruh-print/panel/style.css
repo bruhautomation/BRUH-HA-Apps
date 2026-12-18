@@ -205,9 +205,13 @@ p { margin: 0; }
 .chip .rlow::before, .chip .rcount::before { content: "\00b7\00a0"; color: var(--ink-3); font-weight: 400; }
 /* A wide bar's roll chip is two short lines — "Left · prints text" over
  * the name — so two names and the printer still share the tab row at
- * 1200px instead of wrapping it. */
-.roll-chip { display: inline-grid; grid-template-columns: auto auto 1fr; column-gap: var(--sp-1);
-  align-content: center; text-align: left; padding-top: 2px; padding-bottom: 2px; }
+ * 1200px instead of wrapping it. Two lines are a box, not a pill: a pill's
+ * round ends and 2px above and below put both lines against the border
+ * (#2270), so it takes the control radius and the room the chip's row gap
+ * took between the lines goes above and below them instead. */
+.roll-chip { display: inline-grid; grid-template-columns: auto auto 1fr; gap: 0 var(--sp-1);
+  align-content: center; text-align: left; padding-top: var(--sp-2); padding-bottom: var(--sp-2);
+  border-radius: var(--control-radius); }
 .roll-chip .side, .roll-chip .rtag, .roll-chip .rlow, .roll-chip .rcount { font-size: var(--fs-meta); line-height: var(--lh-meta); }
 .roll-chip .rname { grid-column: 1 / -1; grid-row: 2; max-width: 170px;
   line-height: var(--lh-body); }

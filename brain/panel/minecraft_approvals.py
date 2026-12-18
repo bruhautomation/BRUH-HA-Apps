@@ -34,6 +34,7 @@ from pathlib import Path
 from typing import Any
 
 import minecraft_companion
+import numfmt
 
 rules = minecraft_companion.rules
 
@@ -84,7 +85,8 @@ def as_row(tool: str, args: dict, speaker: dict, now: float, assistant: str) -> 
     """The question filed in brAIn › Today."""
     person = str((speaker or {}).get("person") or "A grown-up")[:40]
     what = describe(tool, args)
-    stamp = time.strftime("%H:%M", time.localtime(now))
+    local = time.localtime(now)
+    stamp = numfmt.house_clock(local.tm_hour, local.tm_min)
     ents = _entities(args)
     return {
         "text": f"{person} asked in Minecraft: {what} (at {stamp})",

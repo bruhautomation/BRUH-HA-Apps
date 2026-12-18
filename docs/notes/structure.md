@@ -95,6 +95,7 @@ BRUH-HA-Apps/
 │   │   ├── extract_requests.py  # The memory passes the Stop hook could not sign in, run by the panel
 │   │   ├── unfix.py             # A fix put back: the journal reverted, the calls listed
 │   │   ├── voice_mic.py         # The phone's mic for Claude Code's /voice: page in, arecord stand-in out
+│   │   ├── dictation.py         # The chat's mic: recorded speech to the house's Assist speech-to-text, words back to the box
 │   │   ├── ownership.py         # Hand config files (every mapped tree) to the claude user — loopback route, checks, the sweep
 │   │   ├── permission_mode.py   # "Let brAIn act without asking": the word the terminal reads, and the sessions that kept an old one
 │   │   ├── plan_ops.py          # A fix as typed steps: six ops, checked in code, written out for the card
@@ -153,6 +154,7 @@ BRUH-HA-Apps/
 │   │   ├── brain-check.sh       # `brain check`: run the house checks through the panel API
 │   │   ├── brain-doctor-deep.sh # `brain doctor --deep` / `--rehearse`: the costed checks
 │   │   ├── brain-weekly.sh      # `brain weekly`: the week's numbers, and send one now
+│   │   ├── brain-note.sh        # `brain note`: leave a note in Insights › Notes through the panel's API
 │   │   ├── brain-report.sh      # `brain report`: redacted diagnostics bundle for a bug report
 │   │   ├── usage-limits-tracker.py   # Background Anthropic usage-limits daemon
 │   │   ├── build-mobile-index.py     # Splices mobile UI into ttyd's HTML at startup

@@ -762,10 +762,37 @@ function renderAuth() {
   syncHomeTab();
 }
 
+// The house's one clock (#2282): every time of day the page writes goes
+// through here, in the style its sentences are said in — the 12- or 24-hour
+// preference Home Assistant holds for this person (the shell's
+// `state.clock`), else the house's own (`clock_style` on the status poll,
+// `numfmt.house_clock_style`), else the browser's. Never a leading zero on
+// a 12-hour time ("4:17 PM", not "04:17 PM" or "4:17 pm"): the spelling
+// the server's own sentences use (`numfmt.clock_time`).
+function clockText(d, clock) {
+  const style = clock || shellState.clock
+    || { "12h": 12, "24h": 24 }[(state.status || {}).clock_style] || 0;
+  const mm = String(d.getMinutes()).padStart(2, "0");
+  if (style === 12) return `${d.getHours() % 12 || 12}:${mm} ${d.getHours() < 12 ? "AM" : "PM"}`;
+  if (style === 24) return `${String(d.getHours()).padStart(2, "0")}:${mm}`;
+  return d.toLocaleTimeString([], { hour: "numeric", minute: "2-digit" });
+}
+
 function fmtClock(epoch) {
   const d = new Date(epoch * 1000);
-  return isNaN(d.getTime()) ? "" :
-    d.toLocaleTimeString([], { hour: "numeric", minute: "2-digit" });
+  return isNaN(d.getTime()) ? "" : clockText(d);
+}
+
+// A span of clock times: "4:10 PM–6:05 PM", and with the end's weekday
+// when it is on another day than the start ("11:40 PM–Sat 1:05 AM"), so a
+// stretch across midnight does not read as running backwards (#2282).
+function clockSpan(a, b, sep = "\u2013") {
+  const x = new Date(a * 1000);
+  const y = new Date(b * 1000);
+  const end = fmtClock(b);
+  if (isNaN(x.getTime()) || isNaN(y.getTime())) return `${fmtClock(a)}${sep}${end}`;
+  const other = x.toDateString() !== y.toDateString();
+  return `${fmtClock(a)}${sep}${other ? `${WEEKDAY_WORDS[y.getDay()]} ` : ""}${end}`;
 }
 
 // Token counts, the way the panel says them everywhere: 41231 -> "41.2k".
@@ -5129,7 +5156,7 @@ function devHeldReason(r, data, capped) {
     let when = "tomorrow";
     if (held.frees_at) {
       const d = new Date(held.frees_at * 1000);
-      const time = d.toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
+      const time = fmtClock(held.frees_at);
       when = d.toDateString() === new Date().toDateString()
         ? time : d.toLocaleDateString([], { weekday: "short" }) + " " + time;
     }
@@ -9243,8 +9270,31 @@ function todayGroup(g, items) {
   return sec;
 }
 
+// What ⚙ › Personality has to ask (`personality_questions` on the status
+// poll: "brAIn has 2 questions for you"), as a line on Needs you with the
+// press that opens them (#2283). It is about how brAIn should be, not
+// about the house, so it is said and never counted.
+function personalityQuestions() {
+  return String(((state.status || {}).personality_questions) || "");
+}
+
+function personalityQuestionsLine(words) {
+  const row = el("div", "qpersq");
+  row.appendChild(el("p", "qpersqtext", `${words}.`));
+  const go = el("button", "btn small", "Answer");
+  go.type = "button";
+  go.setAttribute("aria-label", `Answer: ${words}`);
+  go.addEventListener("click", async () => {
+    await openSettings();
+    showSettingsSection("personality");
+  });
+  row.appendChild(go);
+  return row;
+}
+
 function renderFindings() {
   todayState.restartShown = restartPending();
+  todayState.persQShown = personalityQuestions();
   renderTodayChrome();
   const list = $("#findList");
   if (!list) return;
@@ -9258,9 +9308,11 @@ function renderFindings() {
       // need their hands. An empty queue over a full list said two things.
       // The lead line (and a pending restart) is still the first thing said.
       list.appendChild(todayLead(todayGroups(cards), todoRows().length));
+      if (todayState.persQShown) list.appendChild(personalityQuestionsLine(todayState.persQShown));
     } else {
       const groups = todayGroups(cards);
       list.appendChild(todayLead(groups));
+      if (todayState.persQShown) list.appendChild(personalityQuestionsLine(todayState.persQShown));
       const waiting = cards.filter((c) => c.unchecked).length;
       if (waiting) list.appendChild(waitingNote(waiting));
       GROUP_ORDER.forEach((g) => {
@@ -9281,8 +9333,8 @@ function renderTodayChrome() {
   renderTodayStatus();
   renderTodaySetup();
   // The restart card comes and goes with the status poll, not the lists'.
-  if (restartPending() !== !!todayState.restartShown) {
-    todayState.restartShown = restartPending();
+  if (restartPending() !== !!todayState.restartShown
+      || personalityQuestions() !== (todayState.persQShown || "")) {
     renderFindings();
   }
 }
@@ -10347,6 +10399,7 @@ function factSubjectLabel(subject) {
   }
   // The server names every subject it can (`facts_store.subject_word`);
   // this is the same reading for one it sent no name for.
+  if (s === "person:me") return "Someone, not recorded who";
   if (s.startsWith("person:")) {
     return s.slice(7).replace(/_/g, " ").replace(/\b\w/g, (c) => c.toUpperCase());
   }
@@ -13427,8 +13480,7 @@ const CAUSE_WORDS = {
 };
 
 function actTime(ts) {
-  return new Date(ts * 1000).toLocaleTimeString([],
-    { hour: "2-digit", minute: "2-digit" });
+  return fmtClock(ts);
 }
 
 // The label between Earlier and Later says what the length select beside
@@ -13662,17 +13714,17 @@ function epWhen(ep, reads) {
   if (ep.kind === "restart" && ep.last === "started") return `at ${actTime(ep.ended)}`;
   // A device that did the same short thing again and again is one row
   // over the stretch it kept doing it (`episodes._fold_repeats`).
-  if (ep.kind === "repeat") return `${at}–${actTime(ep.ended)}`;
+  if (ep.kind === "repeat") return clockSpan(ep.started, ep.ended);
   if (reads === "moment") {
     return ep.open ? `since ${at}` : `at ${at}`;
   }
   if (reads === "count") {
-    const span = ep.count > 1 ? ` · ${at}–${actTime(ep.ended)}` : ` · ${at}`;
+    const span = ep.count > 1 ? ` · ${clockSpan(ep.started, ep.ended)}` : ` · ${at}`;
     return `${ep.count}×${span}`;
   }
   if (ep.open) return `since ${at} · ${epFor(ep.duration_s)} so far`;
   if (ep.duration_s < 60) return at;
-  return `${at}–${actTime(ep.ended)} · ${epFor(ep.duration_s)}`;
+  return `${clockSpan(ep.started, ep.ended)} · ${epFor(ep.duration_s)}`;
 }
 
 // The state, in as few words as it takes. A single-change episode is one
@@ -13767,7 +13819,7 @@ function actDayWord(ts) {
 
 function awaySentence(spans) {
   const done = spans.filter((s) => !s.ongoing)
-    .map((s) => `from ${actTime(s.start)} to ${actTime(s.end)}`);
+    .map((s) => `from ${clockSpan(s.start, s.end, " to ")}`);
   const now = spans.find((s) => s.ongoing);
   const list = (xs) => xs.length < 2 ? xs.join("")
     : `${xs.slice(0, -1).join(", ")} and ${xs[xs.length - 1]}`;
@@ -14260,7 +14312,9 @@ function syncSegNav(name = currentView) {
 // that a note is here, and its tap opens this pane (`?open=notes`). The
 // Notes segment counts the notes that arrived since the pane was last
 // opened; those are open and marked New, the older ones folded to their
-// title and day.
+// title and day. It is a running list (#2240): the weekly report and every
+// note a conversation leaves (`brain note`, `POST /api/notes`) are kept
+// side by side, and the heading counts them all.
 const notesState = { notes: null, unread: 0, seen: 0, error: "", shownSeen: null, at: 0 };
 const NOTES_POLL_MS = 60000;
 
@@ -14300,6 +14354,11 @@ function renderNotes() {
   if (!list) return;
   list.textContent = "";
   const notes = notesState.notes;
+  const count = $("#notesCount");
+  if (count) {
+    count.textContent = notes && notes.length ? String(notes.length) : "";
+    count.hidden = !(notes && notes.length);
+  }
   if (notes === null) {
     list.appendChild(el("p", "archhint", notesState.error
       ? `The notes could not be read: ${notesState.error}` : "Reading the notes…"));
@@ -14308,7 +14367,7 @@ function renderNotes() {
   if (!notes.length) {
     const empty = el("div", "emptystate");
     empty.appendChild(el("p", null, "No notes yet. brAIn leaves one when it has "
-      + "something longer to say, like the weekly report."));
+      + "something longer to say, like the weekly report, and keeps every one here."));
     list.appendChild(empty);
     return;
   }
@@ -14320,7 +14379,10 @@ function renderNotes() {
     item.open = i === 0 || fresh;
     const head = el("summary", "notehead");
     head.appendChild(el("span", "notetitle", n.title));
-    const when = el("span", "notewhen", `${dateAt(n.at)}, ${clockAt(n.at)}`);
+    // Which kind of note it is rides on the date line, so a list of
+    // years of them reads at a glance: the weekly report says so.
+    const when = el("span", "notewhen", (n.kind === "weekly" ? "Weekly report · " : "")
+      + `${dateAt(n.at)}, ${clockAt(n.at)}`);
     if (fresh) when.prepend(el("b", "notenew", "New"));
     head.appendChild(when);
     const body = document.createElement("article");
@@ -14402,7 +14464,7 @@ function renderBacklog() {
   list.textContent = "";
   const items = d.items || [];
   if (!items.length) {
-    list.appendChild(el("li", "backlogline", "Nothing on it right now. Habits, routines and anything left unfinished in the chat land here."));
+    list.appendChild(el("li", "backlogrow backlogline", "Nothing on it right now. Habits, routines and anything left unfinished in the chat land here."));
   }
   items.forEach((it) => {
     const acts = [];
@@ -14958,10 +15020,7 @@ function openThemeSwitch(on) {
 // AM/PM when it is 12-hour and the date ("Fri, Oct 30") beside it, stacked
 // over the time on a phone (style.css).
 function shellClockParts(now, clock) {
-  const opts = { hour: "numeric", minute: "2-digit" };
-  if (clock === 12) opts.hour12 = true;
-  if (clock === 24) opts.hourCycle = "h23";
-  const time = new Intl.DateTimeFormat([], opts).format(now).trim();
+  const time = clockText(now, clock);
   const date = weekdayDate(now.getTime() / 1000);
   return { date, time };
 }
@@ -15389,6 +15448,7 @@ const chatState = {
   steps: null,       // this reply's "Worked through N steps" fold
   question: "",      // what this reply answers, for "Save as report"
   answerNode: null,  // the reply's last answer, which carries that button
+  queue: [],         // [{id, key, text}]: sent while answering, not gone yet (#2241)
 };
 
 // While older events are drawn behind the last screen (`chatBackfill`),
@@ -16247,13 +16307,13 @@ function chatReset() {
   chatState.answerNode = null;
   $("#chatEmpty").classList.remove("hidden");
   renderComposerState();
+  renderChatQueue();
 }
 
 function chatSetState(runState, error) {
   chatState.runState = runState;
   const busy = runState === "busy";
-  $("#chatSend").classList.toggle("hidden", busy);
-  $("#chatStop").classList.toggle("hidden", !busy);
+  chatSyncSendStop();
   if (busy) {
     chatState.pendingSend = 0;
     chatStatus();
@@ -16270,6 +16330,113 @@ function chatSetState(runState, error) {
   box.textContent = error || "";
   box.classList.toggle("hidden", !error);
   chatComposerOnState(runState);
+  renderChatQueue();
+  // The turn is over: what was queued goes, one message a turn. A turn
+  // that failed hands the queue back to the box instead, to be sent (or
+  // not) by a person who has seen the error.
+  if (runState === "error") chatQueueToComposer();
+  else if (!busy && runState !== "starting") setTimeout(chatQueueFlush, 0);
+}
+
+// ------------------------------------------------- queued messages (#2241)
+//
+// Sending while brAIn is still answering queues the message, as Claude
+// Code does: it waits above the box, can be edited (back into the box) or
+// removed, and goes by itself as the next turn when this one ends. The
+// queue belongs to the conversation it was typed in (its key), so moving
+// to another chat never sends it into the wrong one; Stop hands it back
+// to the box, because stopping is a person taking over.
+// A send whose busy state has not landed yet. Bounded, so a state event
+// that never came cannot hold every later message in the queue.
+const CHAT_SEND_LANDS_MS = 15000;
+function chatSendInFlight() {
+  return !!chatState.pendingSend && Date.now() - chatState.pendingSend < CHAT_SEND_LANDS_MS;
+}
+
+function chatQueueMine() {
+  return chatState.queue.filter((q) => q.key === chatState.key);
+}
+
+function chatEnqueue(text) {
+  chatState.queue.push({ id: `q${Date.now()}${Math.random().toString(36).slice(2, 6)}`,
+    key: chatState.key, text });
+  renderChatQueue();
+}
+
+function chatQueueTake(id) {
+  const at = chatState.queue.findIndex((q) => q.id === id);
+  if (at < 0) return null;
+  const [item] = chatState.queue.splice(at, 1);
+  renderChatQueue();
+  return item;
+}
+
+// Into the box, ahead of anything already typed there.
+function chatQueueIntoBox(texts) {
+  if (!texts.length) return;
+  const input = $("#chatInput");
+  const typed = input.value.trim();
+  input.value = texts.concat(typed ? [typed] : []).join("\n\n");
+  chatGrow();
+  chatSyncSendStop();
+}
+
+function chatQueueToComposer() {
+  const mine = chatQueueMine();
+  if (!mine.length) return;
+  chatState.queue = chatState.queue.filter((q) => q.key !== chatState.key);
+  chatQueueIntoBox(mine.map((q) => q.text));
+  renderChatQueue();
+}
+
+function chatQueueFlush() {
+  if (chatState.runState === "busy" || chatState.runState === "starting"
+      || chatState.runState === "error" || chatSendInFlight()) return;
+  const next = chatQueueMine()[0];
+  if (!next) return;
+  chatQueueTake(next.id);
+  chatSend(next.text);
+}
+
+function renderChatQueue() {
+  const box = $("#chatQueue");
+  if (!box) return;
+  box.textContent = "";
+  const mine = chatQueueMine();
+  box.classList.toggle("hidden", !mine.length);
+  mine.forEach((q, i) => {
+    const li = el("li", "chatqrow");
+    const words = el("div", "chatqwords");
+    words.appendChild(el("span", "chatqlabel", i ? "Queued" : "Next"));
+    words.appendChild(el("span", "chatqtext", q.text));
+    li.appendChild(words);
+    const acts = el("div", "chatqacts");
+    const edit = el("button", "btn small", "Edit");
+    edit.type = "button";
+    edit.addEventListener("click", () => {
+      const item = chatQueueTake(q.id);
+      if (!item) return;
+      chatQueueIntoBox([item.text]);
+      $("#chatInput").focus();
+    });
+    const drop = el("button", "btn small ghost", "Remove");
+    drop.type = "button";
+    drop.setAttribute("aria-label", "Remove this queued message");
+    drop.addEventListener("click", () => chatQueueTake(q.id));
+    acts.append(edit, drop);
+    li.appendChild(acts);
+    box.appendChild(li);
+  });
+}
+
+// One button where Send and Stop take turns: while an answer runs, a box
+// with words in it sends (queues) and an empty one stops. The composer
+// line's own labelled Stop stays either way.
+function chatSyncSendStop() {
+  const busy = chatState.runState === "busy";
+  const typed = !!$("#chatInput").value.trim();
+  $("#chatSend").classList.toggle("hidden", busy && !typed);
+  $("#chatStop").classList.toggle("hidden", !busy || typed);
 }
 
 // Which conversation THIS viewer is in, named on every send, stop, model
@@ -16477,13 +16644,19 @@ function chatDisconnect() {
 
 async function chatSend(text) {
   text = (text || "").trim();
-  if (!text || chatState.runState === "busy") return;
+  if (!text) return;
   // The first message makes a conversation: there is a list to go back to.
   document.body.classList.remove("ask-empty");
   const input = $("#chatInput");
   input.value = "";
   $("#chatCmds").classList.add("hidden");
   chatGrow();
+  chatSyncSendStop();
+  // Still answering, or a send not yet answered: it waits its turn (#2241).
+  if (chatState.runState === "busy" || chatSendInFlight()) {
+    chatEnqueue(text);
+    return;
+  }
   // The busy state hasn't landed yet, but the person has let go of the
   // message — the status line starts here so the send is visibly in flight.
   chatState.pendingSend = Date.now();
@@ -16497,8 +16670,7 @@ async function chatSend(text) {
     chatState.pendingSend = 0;
     chatStatusClear();
     // Put it back rather than losing what they typed.
-    input.value = text;
-    chatGrow();
+    chatQueueIntoBox([text]);
     toast(e.message);
   }
 }
@@ -16518,6 +16690,7 @@ $("#chatForm").addEventListener("submit", (ev) => {
 
 $("#chatInput").addEventListener("input", () => {
   chatGrow();
+  chatSyncSendStop();
   chatState.cmdIndex = 0;
   chatRenderCmds();
 });
@@ -16670,7 +16843,173 @@ window.addEventListener("pagehide", () => { if (kbLift.stop) kbLift.stop(); });
 window.addEventListener("pageshow", () => installKbLift());
 installKbLift();
 
+// ------------------------------------------------------- the mic (#2242)
+//
+// Tap, speak, tap again: the words land in the message box to be edited
+// and sent like anything typed. The capture is the terminal's Talk
+// (ttyd-assets/inject.html): the mic is opened from the tap, box-averaged
+// to 16 kHz mono S16LE, nothing kept but the samples. The words are the
+// house's own: `/api/chat/dictate` hands the recording to the speech-to-
+// text engine Home Assistant's voice assistant uses (`dictation.py`), so
+// nothing here turns speech into text and no service is added.
+const MIC_RATE = 16000;
+const MIC_MAX_MS = 60 * 1000;   // dictation.MAX_SECONDS
+const chatMic = { state: "idle", stream: null, ctx: null, node: null, src: null,
+  chunks: [], resid: new Float32Array(0), started: 0, tick: 0, stopTimer: 0 };
+
+function micPaint() {
+  const btn = $("#chatMic");
+  if (!btn) return;
+  const st = chatMic.state;
+  btn.classList.toggle("on", st === "on");
+  btn.classList.toggle("wait", st === "starting" || st === "working");
+  btn.disabled = st === "working";
+  btn.setAttribute("aria-pressed", st === "idle" ? "false" : "true");
+  const label = st === "on" ? "Stop and write it down"
+    : st === "working" ? "Writing it down" : st === "starting" ? "Opening the mic" : "Talk";
+  btn.setAttribute("aria-label", label);
+  btn.title = st === "idle" ? "Talk: tap, speak, tap again" : label;
+  const input = $("#chatInput");
+  if (st === "on") {
+    const s = Math.floor((Date.now() - chatMic.started) / 1000);
+    input.placeholder = `Listening… ${Math.floor(s / 60)}:${String(s % 60).padStart(2, "0")} · tap the mic when you are done`;
+  } else if (st === "working") {
+    input.placeholder = "Writing down what you said…";
+  } else if (st === "starting") {
+    input.placeholder = "Opening the mic…";
+  } else {
+    input.placeholder = input.dataset.placeholder || "Message brAIn…";
+  }
+}
+
+// The terminal's resampler: box-average to 16 kHz, carrying what is left
+// of a chunk into the next one so no sample is dropped at the seams.
+function micPcm16(input, inRate) {
+  let data = input;
+  if (chatMic.resid.length) {
+    data = new Float32Array(chatMic.resid.length + input.length);
+    data.set(chatMic.resid, 0);
+    data.set(input, chatMic.resid.length);
+  }
+  const ratio = inRate / MIC_RATE;
+  const n = Math.floor(data.length / ratio);
+  const out = new Int16Array(n);
+  for (let i = 0; i < n; i++) {
+    const a = Math.floor(i * ratio);
+    let b = Math.floor((i + 1) * ratio);
+    if (b <= a) b = a + 1;
+    let sum = 0;
+    for (let j = a; j < b; j++) sum += data[j];
+    const v = Math.max(-1, Math.min(1, sum / (b - a)));
+    out[i] = v < 0 ? v * 0x8000 : v * 0x7fff;
+  }
+  chatMic.resid = data.slice(Math.floor(n * ratio));
+  return out;
+}
+
+function micRelease() {
+  clearInterval(chatMic.tick);
+  clearTimeout(chatMic.stopTimer);
+  const m = chatMic;
+  if (m.node) { try { m.node.disconnect(); } catch (e) { /* gone */ } m.node.onaudioprocess = null; }
+  if (m.src) { try { m.src.disconnect(); } catch (e) { /* gone */ } }
+  if (m.stream) m.stream.getTracks().forEach((t) => { try { t.stop(); } catch (e) { /* gone */ } });
+  if (m.ctx) { try { m.ctx.close(); } catch (e) { /* gone */ } }
+  m.stream = m.ctx = m.node = m.src = null;
+  m.resid = new Float32Array(0);
+}
+
+// Where the words go: after whatever is already in the box, to be edited.
+function micLand(text) {
+  const input = $("#chatInput");
+  const typed = input.value.replace(/\s+$/, "");
+  input.value = typed ? `${typed} ${text}` : text;
+  chatGrow();
+  chatSyncSendStop();
+  input.focus();
+  input.setSelectionRange(input.value.length, input.value.length);
+}
+
+async function micFinish() {
+  const chunks = chatMic.chunks;
+  chatMic.chunks = [];
+  micRelease();
+  chatMic.state = "working";
+  micPaint();
+  try {
+    const out = await api("api/chat/dictate", {
+      method: "POST", headers: { "Content-Type": "application/octet-stream" },
+      body: new Blob(chunks.map((c) => c.buffer)), timeout: 90000 });
+    if (out && out.ok && out.text) micLand(out.text);
+    else toast((out && out.error) || "Nothing was heard.");
+  } catch (e) {
+    toast(e.message);
+  } finally {
+    chatMic.state = "idle";
+    micPaint();
+  }
+}
+
+function micStart() {
+  if (!window.isSecureContext || !navigator.mediaDevices
+      || typeof navigator.mediaDevices.getUserMedia !== "function") {
+    toast("The microphone needs Home Assistant over https (Nabu Casa, or your own certificate).");
+    return;
+  }
+  const AC = window.AudioContext || window.webkitAudioContext;
+  if (!AC) { toast("This browser cannot record audio."); return; }
+  // The box's own words come back when the mic is done (the page may
+  // have renamed brAIn in them since it loaded).
+  $("#chatInput").dataset.placeholder = $("#chatInput").placeholder;
+  chatMic.state = "starting";
+  micPaint();
+  // Created inside the tap: iOS will not start an audio context made after
+  // the activation ran out.
+  try { chatMic.ctx = new AC(); } catch (e) {
+    chatMic.state = "idle"; micPaint(); toast("This browser cannot record audio."); return;
+  }
+  if (chatMic.ctx.resume) { try { chatMic.ctx.resume(); } catch (e) { /* later */ } }
+  navigator.mediaDevices.getUserMedia({
+    audio: { channelCount: 1, echoCancellation: true, noiseSuppression: true, autoGainControl: true },
+  }).then((stream) => {
+    if (chatMic.state !== "starting") { stream.getTracks().forEach((t) => t.stop()); return; }
+    const m = chatMic;
+    m.stream = stream;
+    m.chunks = [];
+    m.src = m.ctx.createMediaStreamSource(stream);
+    m.node = m.ctx.createScriptProcessor(4096, 1, 1);
+    const inRate = m.ctx.sampleRate;
+    m.node.onaudioprocess = (e) => {
+      if (m.state !== "on") return;
+      const pcm = micPcm16(e.inputBuffer.getChannelData(0), inRate);
+      if (pcm.length) m.chunks.push(pcm);
+    };
+    m.src.connect(m.node);
+    m.node.connect(m.ctx.destination);  // a ScriptProcessor runs only when connected
+    m.state = "on";
+    m.started = Date.now();
+    m.tick = setInterval(micPaint, 500);
+    m.stopTimer = setTimeout(() => { if (m.state === "on") micFinish(); }, MIC_MAX_MS);
+    micPaint();
+  }, (err) => {
+    micRelease();
+    chatMic.state = "idle";
+    micPaint();
+    const name = err && err.name;
+    toast(name === "NotAllowedError" || name === "SecurityError"
+      ? "Microphone access was refused. Allow it for Home Assistant (in the Companion app: its microphone permission)."
+      : "No microphone could be opened.");
+  });
+}
+
+$("#chatMic").addEventListener("click", () => {
+  if (chatMic.state === "idle") micStart();
+  else if (chatMic.state === "on") micFinish();
+  else if (chatMic.state === "starting") { micRelease(); chatMic.state = "idle"; micPaint(); }
+});
 $("#chatStop").addEventListener("click", async () => {
+  // Stopping is taking over: what was queued comes back to the box.
+  chatQueueToComposer();
   try { await api("api/chat/stop", { method: "POST", body: JSON.stringify(chatWho()) }); }
   catch (e) { toast(e.message); }
 });
@@ -19395,13 +19734,15 @@ function bookPlain(text) {
     (names[id] && names[id].name) ? names[id].name : obj.replace(/_/g, " "));
 }
 
-// What a citation chip says: a short name only. A fact's chip is the word
-// for what it is and the fact's own sentence moves to a note under the line;
-// any other label that is long, or is a bare id, is the kind's word or the
-// id's words. `note` is "" unless there is something more to read.
+// What a citation chip says: the name of what the line came from. A fact's
+// chip is the word for what it is and the fact's own sentence moves to a
+// note under the line; anything else is cited by its name however long it
+// is (the chip wraps), because a long automation name printed as a loose
+// line under a generic "An automation" chip read as part of the sentence
+// (#2285). The kind's word is for a source with no name. `note` is "" unless
+// there is a fact's sentence to read.
 const BOOK_KIND_WORDS = { automation: "An automation", script: "A script", scene: "A scene",
   area: "A room", entity: "A device", fact: "Something brAIn learned" };
-const BOOK_CHIP_MAX = 32;
 function bookChip(src, entry) {
   let label = bookPlain(src.label || "").trim();
   // An automation or script with no name of its own is cited by its id.
@@ -19413,8 +19754,7 @@ function bookChip(src, entry) {
       === label.replace(/\W+/g, "").toLowerCase();
     return { name: kindWord, note: label && !same ? label : "" };
   }
-  if (label && label.length <= BOOK_CHIP_MAX) return { name: label, note: "" };
-  return { name: kindWord || "A source", note: label };
+  return { name: label || kindWord || "A source", note: "" };
 }
 
 // One line of the book: its words, what they came from, and the two
@@ -19473,7 +19813,7 @@ function bookEntryNode(entry) {
     chips.appendChild(el("span", "upchip" + (src.key === "you" ? " you" : ""), chip.name));
     if (chip.note) notes.push(chip.note);
   }
-  // A longer note a chip used to hold is ordinary text under the line.
+  // A fact's own sentence is ordinary text under the line.
   notes.forEach((n) => li.appendChild(el("p", "booknote", n)));
   if (entry.edited) chips.appendChild(el("span", "upchip you", "Edited by you"));
   foot.appendChild(chips);

@@ -286,6 +286,13 @@ def clock_time(hour: int, minute: int, style: str = "24h") -> str:
     return f"{(hour % 12) or 12}:{minute:02d} {'AM' if hour < 12 else 'PM'}"
 
 
+def house_clock(hour: int, minute: int) -> str:
+    """A time of day in the house's clock ('4:17 PM' or '16:17'): what a
+    sentence brAIn writes says a time with, so the words stored match every
+    other time on the page (#2282). The 24-hour clock where nobody said."""
+    return clock_time(hour, minute, house_clock_style() or "24h")
+
+
 def moment(ts, tz=None, now: float | None = None, style: str | None = None) -> str:
     """A past or coming moment as a person reads it, one rule everywhere:
     the time alone today ('4:19 PM'), with its weekday within six days
@@ -356,14 +363,34 @@ def _is_clock(text: str, m: re.Match, prev_end: int | None) -> bool:
         _RANGE_BEFORE.fullmatch(text[prev_end:m.start()]))
 
 
+def _kept_stop(m: re.Match) -> str:
+    """The full stop a 12-hour time's match took with it, when it was the
+    sentence's: "at 4:53 PM." keeps its stop, and "4:53 p.m. and" does
+    not gain one (the dot after "p.m" is the abbreviation's)."""
+    said = m.group(0)
+    if not said.endswith("."):
+        return ""
+    if not re.search(r"[AaPp]\.[Mm]", said):
+        return "."
+    rest = m.string[m.end():]
+    return "." if not rest.strip() or re.match(r"\s+[A-Z]", rest) else ""
+
+
 def said_clocks(text, style: str | None = None) -> str:
     """``text`` with every clock time said in the house's style: a 24-hour
     "18:46" only where its context says it is a time of day (`_is_clock`),
-    a "6:46 PM" always (its AM/PM says so)."""
+    a "6:46 PM" always (its AM/PM says so), and a 12-hour one without a
+    leading zero."""
     if not isinstance(text, str) or ":" not in text:
         return text
     style = house_clock_style() if style is None else style
     if style == "12h":
+        # A 12-hour time is said one way: "04:17 PM" and "4:17pm" are
+        # "4:17 PM" (#2282). Its AM/PM is what identifies it.
+        def twelve(m: re.Match) -> str:
+            hour = int(m.group(1)) % 12 + (12 if m.group(3).lower() == "p" else 0)
+            return clock_time(hour, int(m.group(2)), "12h") + _kept_stop(m)
+        text = _CLOCK_12_RE.sub(twelve, text)
         out, last, prev_end = [], 0, None
         for m in _CLOCK_24_RE.finditer(text):
             if _is_clock(text, m, prev_end):
@@ -378,7 +405,7 @@ def said_clocks(text, style: str | None = None) -> str:
             hour = int(m.group(1)) % 12
             if m.group(3).lower() == "p":
                 hour += 12
-            return clock_time(hour, int(m.group(2)), "24h")
+            return clock_time(hour, int(m.group(2)), "24h") + _kept_stop(m)
         return _CLOCK_12_RE.sub(one, text)
     return text
 

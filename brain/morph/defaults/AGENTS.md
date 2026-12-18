@@ -59,6 +59,8 @@ coming_up_lanes:     # optional: machines that get a lane of their own in Coming
   - label: Laundry
     entities: [sensor.washer_status, sensor.dryer_status]
     not_running: [off, power_off]    # or running: [...]; default on/open/running/cleaning
+  # A lane's label names the machine ("Robot vacuum"), never a floor or a
+  # room it may not be on: a vacuum's stops at its dock mid-run are one run.
   - label: Heating & cooling
     entities: [climate.upstairs]
     attribute: hvac_action           # read an attribute instead of the state
@@ -347,9 +349,11 @@ Then use it in `dashboard.yaml` as `type: custom:morph-pets`. The contract:
   soil: say "Sensor offline · check the probe" (with its battery when one is
   known) and no percentage. The same goes for a percentage sitting at 0 or
   100 beside a battery on its device at or under 15% (or a low-battery flag
-  that is on), or sitting there unmoved for a day on a device that runs on a
-  battery, and for anything `unavailable`. Soil that dried to 0 over hours is
-  a real 0%. A headline or overview built from readings (by the card, or by
+  that is on), and for anything `unavailable`. Soil that dried to 0 over hours is
+  a real 0%. A probe that has sat at exactly 0 for a day without falling
+  there is still answering: it reads 0%, says for how long ("at 0% for 24 h ·
+  check the probe"), keeps its line on a chart, and is never said to have no
+  history when Home Assistant holds its zeros. A headline or overview built from readings (by the card, or by
   brAIn through `converse`) leaves such a reading out of its figures and its
   advice and says the device needs checking instead.
 - **Say what the reading is, not what the card is usually.** A reading outside
@@ -358,7 +362,8 @@ Then use it in `dashboard.yaml` as `type: custom:morph-pets`. The contract:
   "Normal" over a number the card itself shows outside its band, and a status
   worked out from the mode alone is wrong the moment the reading and the mode
   disagree. Compare the reading with its band before choosing the word.
-- **A tile's status is ONE line that ends, composed to fit.** A name and one
+- **A tile's status is ONE line that ends, composed to fit, and its time or
+  date is never the part cut off.** A name and one
   short line under it ("20 of 31 on", "Finished yesterday 6:10 PM"), never two
   lines of status and never a longer sentence cut off mid-word with an
   ellipsis: write the short phrase, checked at 390px. A tile is one row tall
@@ -373,9 +378,15 @@ Then use it in `dashboard.yaml` as `type: custom:morph-pets`. The contract:
   Morph's own tiles do this with `statusHtml` (`cards.js`); a built card does
   it with a container query (`@container (min-width: …)`) that shows the
   later parts, and `white-space: nowrap` on the line.
+  At 390px "last load ended Wed 10:01 AM" ends in "Wed …" and loses the one
+  fact that matters: write "Ended Wed 10:01 AM" (or "Ended 10:01 AM" today),
+  "Docked · cleaned Nov 28", so the time and the date are whole. A tile that
+  lists items shows them all or says how many it left out ("Filter, brush
+  and 2 more"), never a name cut to "…" with nothing after it.
 - **A group's summary leads with the count of what is on, its names
-  are a part that is shown whole or not at all, and it never sits over the
-  card's title.** A tile for several things
+  are a part that is shown whole or not at all, and a card's header summary
+  is one line ("9 screens on") that never sits over the card's title or its
+  icon at 390px.** A tile for several things
   (lights, equipment, switches, covers, media players, people) says how many
   are on, then how many are off ("3 on · 3 off", "20 of 31 on", "All
   equipment off", "3 of 4 open", "Dana home, Eli away"), and names which are
@@ -396,8 +407,10 @@ Then use it in `dashboard.yaml` as `type: custom:morph-pets`. The contract:
   labelled "avg 62%", never "mixed" on one tile and "1%" on another), and a
   count of members that cannot be reached is labelled ("2 unavailable") or
   moved to the opened card.
-- **A media card lists each screen or speaker once, "On" means
-  something is on it, and a hub is not a screen.** A TV often has several entities: its own media
+- **A media card lists each physical screen or speaker once, grouped by
+  Home Assistant's device id, and an idle, standby or off cast player or
+  speaker with nothing showing is never shown as an On TV; a hub is not a
+  screen.** A TV often has several entities: its own media
   player, a cast player and a remote on the same device. Group them by the
   entity registry's `device_id` (`this._hass.entities[id].device_id`) into
   one row named by the device. Decide rows from the device registry
@@ -774,11 +787,16 @@ Then use it in `dashboard.yaml` as `type: custom:morph-pets`. The contract:
   cover whose `img` fails (its `error` event) is hidden, or replaced by one
   line that says why ("No map yet"), never a broken-image icon with its alt
   text beside it.
-- **A machine's card says what Coming up says, and each figure says which
-  run it is from.** A vacuum, a washer or a printer reads its state from the
+- **A machine's card says what Coming up says, its closed tile leads with
+  what the machine is doing, and each figure says which run it is from.** A
+  vacuum, a washer or a printer reads its state from the
   same entity (and attribute) as its lane in `coming_up_lanes`, so while
   Coming up says "cleaning · 43 min so far" the tile and the opened card say
-  Cleaning, never Docked or Idle. A figure the device reports only at the
+  Cleaning, never Docked or Idle. The room it is in comes after the state
+  ("Cleaning · Kitchen"), never in its place: a room name alone does not say
+  the machine is running. A vacuum that goes back to its dock mid-run (to
+  wash its mop or empty its bin) is still on the same run, timed from when
+  that run began. A figure the device reports only at the
   end of a run (area cleaned, time running) is labelled as the last run's
   while a new one is under way ("Last run: 12 m² · 45 min"), never "0 m²
   cleaned · 45m ago" beside a run that is going. A reset of a counter (a

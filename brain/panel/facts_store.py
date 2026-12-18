@@ -406,16 +406,66 @@ def resolve_area(value: str, areas: dict | None,
     return None
 
 
+# What the memory pass writes for the person who was talking
+# (`brain-memory-extract.py`'s prompt): it means the conversation's
+# speaker, and is kept as written when the panel could not tell who.
+SPEAKER_SUBJECT = "person:me"
+
+
+def _person_slug(value: str) -> str:
+    """A person's key as the person registry spells it: lower case, words
+    joined by `_` ("Alex Smith" and "alex-smith" are `alex_smith`)."""
+    return "_".join(re.findall(r"[a-z0-9]+", str(value or "").lower()))
+
+
+def resolve_person(subject: str, known_entities=frozenset(),
+                   speaker: str = "") -> str:
+    """One `person:<slug>` per spelling of one person, or "" for nothing.
+
+    Writers spell a person three ways — the person entity's object id
+    (`person:alex`), the name a run wrote (`person:Alex`), and the memory
+    pass's `person:me` — and Knowledge listed each spelling as a person of
+    its own (#2280). Only the SAME slug is folded: case and separators
+    ("Sam", "sam" → `sam`). A single-word slug the registry does not list
+    is the one registered person whose first word it is, when exactly one
+    is; a multi-word slug the registry does not list stays as written,
+    because "alex_jones" is not "alex_smith". `person:me` is the speaker
+    (`speaker`, a `person.<slug>` entity id) when one is known, and stays
+    `person:me` otherwise: a personal fact whose person was not recorded,
+    which no rule may guess (`subject_word` names it so).
+    """
+    if str(subject or "").strip().lower() == SPEAKER_SUBJECT:
+        speaker = str(speaker or "")
+        if not speaker.startswith("person."):
+            return SPEAKER_SUBJECT
+        rest = speaker[len("person."):]
+    else:
+        rest = str(subject or "")[len("person:"):]
+    slug = _person_slug(rest)
+    if not slug:
+        return ""
+    people = {str(e)[len("person."):] for e in (known_entities or ())
+              if str(e).startswith("person.")}
+    if people and slug not in people and "_" not in slug:
+        near = [p for p in people if p.split("_", 1)[0] == slug]
+        if len(near) == 1:
+            slug = near[0]
+    return f"person:{slug}"[:MAX_SUBJECT]
+
+
 def clean_subjects(subjects, *, known_entities=frozenset(),
                    areas: dict | None = None,
                    area_aliases: dict | None = None,
-                   strict_entities: bool = True) -> list[str]:
+                   strict_entities: bool = True,
+                   speaker: str = "") -> list[str]:
     """Only the subjects that are things, deduplicated, in order.
 
     ``strict_entities`` False keeps a well-shaped entity the registry does
     not list: the repair of stored rows uses it, because a fact about an
     entity the house has since lost is `reconcile`'s orphan rule to age
     out, and dropping its subject here would turn it into a house fact.
+    A person is spelled one way (`resolve_person`), ``speaker`` being who
+    `person:me` is.
     May return an empty list; the caller decides what nothing means.
     """
     out: list[str] = []
@@ -425,6 +475,8 @@ def clean_subjects(subjects, *, known_entities=frozenset(),
         keep = ""
         if subject == "house":
             keep = subject
+        elif subject.startswith("person:"):
+            keep = resolve_person(subject, known, speaker)
         elif subject.startswith(KEPT_PREFIXES):
             head, _, rest = subject.partition(":")
             keep = subject if rest.strip() else ""
@@ -1555,6 +1607,10 @@ def subject_word(subject: str, names: dict | None = None) -> str:
     `minecraft:companion` and `alex`)."""
     subject = str(subject or "")
     names = names or {}
+    if subject == SPEAKER_SUBJECT:
+        # Said by somebody whose person was not recorded (a terminal, a
+        # chat the panel could not tell): said so, never "Me" (#2280).
+        return "Someone, not recorded who"
     if subject.startswith("person:"):
         slug = subject[7:].strip()
         named = names.get(f"person.{slug.replace(' ', '_')}")
@@ -1775,7 +1831,7 @@ def _room_key(row: dict) -> str:
 
 
 def _fold_rooms(rows: list[dict]) -> list[dict]:
-    """One facet per room however many ids it was filed under.
+    """One facet per room (and per person) however many ids it was filed under.
 
     The folded facet's id is every id joined by "|", which `browse`
     reads back as "any of these", so picking it shows every fact. The
@@ -1784,10 +1840,15 @@ def _fold_rooms(rows: list[dict]) -> list[dict]:
     out: list[dict] = []
     rooms: dict[str, dict] = {}
     for row in rows:
-        if row.get("kind") != "area":
+        if row.get("kind") == "person" and row.get("name"):
+            # A person reached by two spellings the store could not tie to
+            # one person entity is still one row under the one name (#2280).
+            key = "person\0" + str(row["name"]).casefold()
+        elif row.get("kind") != "area":
             out.append(row)
             continue
-        key = _room_key(row)
+        else:
+            key = _room_key(row)
         have = rooms.get(key)
         if have is None:
             rooms[key] = dict(row)
@@ -2323,11 +2384,14 @@ def _ingest_line(obj, ctx) -> bool:
             if isinstance(x, str) and str(x).strip()]
     tagged = tag_subjects(text, known_entities=ctx["entities"],
                           areas=ctx["areas"], person=person)
+    speaker = str(obj.get("speaker") or "")
     tagged = clean_subjects(tagged, known_entities=ctx["entities"],
                             areas=ctx["areas"],
-                            area_aliases=ctx["area_aliases"]) or ["house"]
+                            area_aliases=ctx["area_aliases"],
+                            speaker=speaker) or ["house"]
     lead = clean_subjects([named] + also, known_entities=ctx["entities"],
-                          areas=ctx["areas"], area_aliases=ctx["area_aliases"])
+                          areas=ctx["areas"], area_aliases=ctx["area_aliases"],
+                          speaker=speaker)
     if lead:
         # A writer that knows what its fact is about beats a scan of the
         # sentence: `remember_fact` takes a subject for exactly this, and
@@ -2467,7 +2531,9 @@ def _read_reconcile_state() -> dict:
 # that is only an acknowledgement, a filed Wrong whose reason was one, or a
 # note about Morph's or brAIn's own screens (`not_a_fact`) is dropped, and a
 # rule whose text was only an acknowledgement says what it was about instead.
-REPAIR_VERSION = 3
+# 4: one person's spellings of one slug are one subject (`resolve_person`,
+# #2280); a `person:me` filed without its speaker is kept as it is.
+REPAIR_VERSION = 4
 
 
 def _repair_one(row: dict, ctx: dict, version: str) -> bool:

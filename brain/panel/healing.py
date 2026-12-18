@@ -870,8 +870,9 @@ def brief_lines(state: dict, open_ids: set[int], tz=None,
     """
     out = []
     for a in (state.get("attempts") or [])[:limit]:
-        when = dt.datetime.fromtimestamp(
-            float(a.get("at") or 0), tz or dt.timezone.utc).strftime("%H:%M")
+        at = dt.datetime.fromtimestamp(
+            float(a.get("at") or 0), tz or dt.timezone.utc)
+        when = numfmt.house_clock(at.hour, at.minute)
         sentence = str(a.get("sentence") or "made a change")
         if not a.get("ok"):
             out.append(f"brAIn tried to fix something overnight and could "

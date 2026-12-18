@@ -67,6 +67,7 @@ import os
 import time
 
 import answers
+import numfmt
 from urgency import (  # re-exported (named in __all__): callers read these here
     DEFAULT_URGENCY, PRODUCER_URGENCY, URGENCY, is_urgent, urgency_of)
 import textclip
@@ -724,8 +725,9 @@ def compose_escalation(row: dict, tz: dt.tzinfo | None = None) -> tuple[str, str
     sent = list(row.get("sent_at") or [])
     number = max(1, len(sent))
     last = number >= len(ESCALATION_S)
-    when = dt.datetime.fromtimestamp(
-        float(row.get("first_at") or 0), tz or dt.timezone.utc).strftime("%H:%M")
+    first = dt.datetime.fromtimestamp(
+        float(row.get("first_at") or 0), tz or dt.timezone.utc)
+    when = numfmt.house_clock(first.hour, first.minute)
     title = f"{assistant()}: still open"
     lines = [f"[{row.get('severity', 'critical')}] {row.get('text', '')}",
              "",
