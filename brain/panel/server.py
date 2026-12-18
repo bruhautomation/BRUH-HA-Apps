@@ -6697,10 +6697,8 @@ def _score_words(row: dict, muted: bool) -> dict:
     # The household's record standing brAIn's own reports down, said where
     # the record is shown (`rule_record.resident_stand_down`).
     source = str(row.get("source") or "")
-    standing = (_resident_standing(time.time())
-                if source == findings_store.RESIDENT_SOURCE else None)
-    if standing is not None:
-        row["held_back"] = rule_record.resident_stand_down_words(standing)
+    if rule_record.resident_stand_down([row], time.time()):
+        row["held_back"] = rule_record.resident_stand_down_words(row)
     elif not muted and source.startswith("check:"):
         # A house check is held back by `House.stand_down`, which is looser
         # than `holds` for some checks (a measured-only record, a silenced
@@ -18487,13 +18485,12 @@ async def _resident_investigate(signal: dict, now: float, thinking: str,
         return True
 
     # While the household's record stands brAIn's own reports down, a case
-    # no measurement backs is filed held, with the record as its reason;
-    # one shown meanwhile is marked as raised under the stand-down (#577).
-    stood_down, raised_under = await asyncio.to_thread(
+    # no measurement backs is filed held, with the record as its reason.
+    stood_down = await asyncio.to_thread(
         _resident_stand_down, signal, case, {run_id, case_run}, now)
     filed = await asyncio.to_thread(
         findings_store.add_case, case, run_id=case_run, when=now,
-        held=stood_down, raised_under=raised_under)
+        held=stood_down)
     if filed is not None and stood_down:
         RESIDENT_STATE["stood_down"] += 1
         log.info("the Resident set a case aside on its record: %s",
@@ -18593,110 +18590,32 @@ def _record_gate(signal: dict, run_ids) -> str:
     return rule_record.unconfirmed_reason(record)
 
 
-def _resident_standing(now: float) -> dict | None:
-    """The Resident's record over the reports it raised the ordinary way,
-    while that record stands it down across the house (#577), else None.
+def _resident_stand_down(signal: dict, case: dict, run_ids, now: float) -> str:
+    """Why a case is set aside on brAIn's own record, or "" to file it.
 
-    The reports it showed while stood down are left out: they are what it
-    raises under the stand-down, and their answers are the fault's record
-    (`_resident_record`), never a reason to go on standing down or to lift.
-    Never raises: unread is None."""
-    try:
-        return rule_record.resident_stand_down(
-            findings_store.scorecard(keep=rule_record.raised_ordinarily), now)
-    except Exception as exc:  # noqa: BLE001 — a record unread holds nothing
-        log.debug("could not read brAIn's own record: %s", exc)
-        return None
-
-
-# What the house-wide record (#577) may hold back without a measurement:
-# only things whose failure harms nobody, by the registry's type, never
-# by a name. Anything else — an unknown domain, a bare switch, a sensor
-# with no class, a heat, motion or lock reading — is left to the record
-# about the same thing, exactly as before the house-wide record existed.
-#   light         a lamp on or off
-#   media_player  a speaker or a television
-#   update        a firmware or add-on update waiting
-#   button        a stateless press
-LOW_STAKES_DOMAINS = frozenset({"light", "media_player", "update", "button"})
-#   a sensor's power, energy, light level or signal strength: a reading of
-#   use, light or radio, never of heat, water, a door or a person.
-LOW_STAKES_SENSOR_CLASSES = frozenset({"power", "energy", "illuminance",
-                                       "signal_strength"})
-
-
-def _low_stakes_shape(eid: str) -> bool:
-    domain = str(eid or "").split(".", 1)[0]
-    if domain in LOW_STAKES_DOMAINS:
-        return True
-    return domain == "sensor" and _device_class(eid) in LOW_STAKES_SENSOR_CLASSES
-
-
-def _low_stakes(eid: str) -> bool:
-    """Whether a case about ``eid`` may be held by the house-wide record:
-    its own type is on the lists above, and so is every other entity on
-    its device — a power sensor on a plug whose switch could be a heater's
-    or a boiler's is not low stakes. Unknown is not low stakes."""
-    if not _low_stakes_shape(eid):
-        return False
-    dev = _DEVICES.get(_DEVICE_OF.get(str(eid or "")) or "") or {}
-    return all(_low_stakes_shape(str(m[0])) for m in dev.get("members") or ()
-               if m)
-
-
-def _resident_record(now: float) -> dict:
-    """brAIn's own record as the fault list reads it (#577): whether it
-    stands the Resident down, and the scorecard row counted over the
-    reports raised under the behaviour that holds now — while it stands,
-    the ones shown under it; otherwise the ordinary ones. None for a
-    behaviour no answer is about yet."""
-    standing = _resident_standing(now)
-    try:
-        rows = findings_store.scorecard(
-            keep=rule_record.raised_measured_only if standing is not None
-            else rule_record.raised_ordinarily)
-    except Exception as exc:  # noqa: BLE001 — a diagnostics read
-        log.debug("could not read brAIn's own record: %s", exc)
-        rows = []
-    current = next((r for r in rows if r.get("source")
-                    == findings_store.RESIDENT_SOURCE), None)
-    return {"stood_down": standing is not None, "current": current}
-
-
-def _resident_stand_down(signal: dict, case: dict, run_ids,
-                         now: float) -> tuple[str, str]:
-    """Why a case is set aside on brAIn's own record ("" to file it), and
-    what to mark a shown case as raised under.
-
-    While `_resident_standing` stands — the household passed over most of
-    brAIn's own reports, whatever they were about (#577) — a case is filed
-    only when its run read a measurement (`resident.read_a_measurement`
-    over the transcript's tool calls; one that cannot be read showed none),
-    and a case shown then is marked `MEASURED_ONLY`. Otherwise the record
-    counted over the reports about the same thing (#1320, #1478) holds the
-    same way. Never a signal the never-ignore floors keep, a case the
-    not-news floor keeps (safety, security, a leak, smoke or gas sensor, a
-    lock, an alarm, high stakes, critical), one `rule_record.never_held`
-    keeps (a protected entity) or one `corrections.record_floor` keeps
-    (food, water, heat, security). Never raises: a record that cannot be
-    read holds nothing back.
+    `rule_record.resident_stand_down` reads the Resident's scorecard row;
+    while it stands, a case is filed only when its run read a measurement
+    (`resident.read_a_measurement` over the transcript's tool calls; one
+    that cannot be read showed none). Never a signal the never-ignore
+    floors keep, a case the not-news floor keeps (safety, security, a
+    leak, smoke or gas sensor, a lock, an alarm, high stakes, critical) or
+    one `rule_record.never_held` keeps (a protected entity). Never raises:
+    a record that cannot be read holds nothing back.
     """
-    standing = _resident_standing(now)
-    under = rule_record.MEASURED_ONLY if standing is not None else ""
     try:
         if resident.never_ignore(signal)[0]:
-            return "", under
+            return ""
         row = {**case, "source": findings_store.RESIDENT_SOURCE}
         if (findings_store.not_news_floor(row)
                 or rule_record.never_held(row)):
-            return "", under
+            return ""
         subjects = _case_subjects(signal, case)
         # A case whose evidence cites its own subject's history, statistics
         # or baseline (#1836) is measured, whichever tools the run called.
         own = findings_store.case_subject(case, str(signal.get("subject")
                                                     or ""))
         if own and rule_record.own_figures(case, own={own}):
-            return "", under
+            return ""
         # Food, water, heat or security is raised whatever the record says
         # (#1320): a fridge warming was set aside on Wrongs about humidity.
         # The case's own words are read too, only ever to keep it shown
@@ -18708,37 +18627,29 @@ def _resident_stand_down(signal: dict, case: dict, run_ids,
                for eid in subjects) or corrections.record_floor(
                    "", name=" ".join(str(case.get(k) or "") for k in (
                        "claim", "text", "detail"))):
-            return "", under
-        about = ""
-        record = standing
-        if record is not None and not (subjects and all(
-                _low_stakes(eid) for eid in subjects)):
-            # Held across the house only when every thing the case is about
-            # is of a low-stakes type; anything else is held only by the
-            # record about the same thing, as before (#577 review).
-            record = None
+            return ""
+        # The record holds back only what shares an entity, a device or a
+        # kind of reading with a report the household marked Wrong.
+        about = _wrong_about_same(subjects)
+        if not about:
+            return ""
+        # And it is counted over those reports alone (#1478): three Wrongs
+        # about a pipe probe, a room's heat and a remote are no record about a
+        # freezer. The same arithmetic, over the answers about this case's
+        # entities, their devices and their kind of reading.
+        record = rule_record.resident_stand_down(
+            findings_store.scorecard(keep=lambda e: _report_shares_subject(
+                str(e.get("entity_id") or ""), subjects)), now)
         if record is None:
-            # The record holds back only what shares an entity, a device or
-            # a kind of reading with a report the household marked Wrong.
-            about = _wrong_about_same(subjects)
-            if not about:
-                return "", under
-            # And it is counted over those reports alone (#1478): three
-            # Wrongs about a pipe probe, a room's heat and a remote are no
-            # record about a freezer.
-            record = rule_record.resident_stand_down(
-                findings_store.scorecard(keep=lambda e: _report_shares_subject(
-                    str(e.get("entity_id") or ""), subjects)), now)
-            if record is None:
-                return "", under
+            return ""
         for rid in sorted(r for r in run_ids or () if r):
             reads = conversations.tool_reads(engine.CLAUDE_HOME, rid)
             if reads and resident.read_a_measurement(reads.get("tools")):
-                return "", under
-        return rule_record.resident_stand_down_reason(record, about), ""
+                return ""
+        return rule_record.resident_stand_down_reason(record, about)
     except Exception as exc:  # noqa: BLE001 — never the filing's failure
         log.debug("could not read brAIn's own record for a case: %s", exc)
-        return "", under
+        return ""
 
 
 # How much of one remembered answer a case quotes (`_cite_corrections`).
@@ -19073,7 +18984,8 @@ def _outcome_examples(batch: list[dict], now: float, *,
                 outcomes.CALIBRATION_PREDICATE, now))
             # The household's record standing brAIn's own reports down
             # (`_resident_stand_down` holds what this asks for).
-            record = _resident_standing(now)
+            record = rule_record.resident_stand_down(
+                findings_store.scorecard(), now)
             stand = ([f"Your own record: {rule_record.resident_stand_down_words(record)} "
                       "Read what is normal for it, its room's physics or the "
                       "automation's trace before you claim anything."]
@@ -23387,8 +23299,6 @@ def _diagnostics_payload() -> dict:
             "triage_runs_today": _triage_runs_today(time.time()),
             "triage_runs_per_day": triage.MAX_PER_DAY,
             "scorecard": _scorecard(),
-            # brAIn's own record as the fault list counts it (#577).
-            "resident_record": _resident_record(time.time()),
             # Rules a mute suggestion is waiting about on the queue: the
             # fault list points at the question instead of repeating it.
             "mute_offers_open": _mute_offers_open(),

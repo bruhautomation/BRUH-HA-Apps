@@ -2108,11 +2108,6 @@ def _case_fields(entry: dict) -> dict:
     claim = textclip.shorten(str(entry.get("claim") or "").strip(), MAX_CLAIM)
     if claim:
         out["claim"] = claim
-    # A Resident report shown while brAIn's own record stood it down
-    # (`add_case(raised_under=)`, #577): the one value, or nothing.
-    if (entry.get("raised_under") == RAISED_MEASURED_ONLY
-            and entry.get("source") == RESIDENT_SOURCE):
-        out["raised_under"] = RAISED_MEASURED_ONLY
     confidence = entry.get("confidence")
     # `isinstance(True, int)` is True, and a bool here would render as a
     # confidence of 1.0 — which is the one number this field must not be
@@ -4080,8 +4075,6 @@ def add(text: str, **fields) -> tuple[dict | None, bool]:
 # number the design page always wanted is the Resident's own precision.
 # The title is what the tab and the scorecard show instead of the id.
 RESIDENT_SOURCE = "resident"
-# `rule_record.MEASURED_ONLY`, restated: this module does not import it.
-RAISED_MEASURED_ONLY = "measured_only"
 # Morph's learning suggestions (`morph_case`): a model-written producer like
 # an insight card, deduped on its text and never folded across producers.
 MORPH_SOURCE = "morph"
@@ -4177,7 +4170,7 @@ def _name_of(names: dict, eid: str) -> str:
 
 @_mutates
 def add_case(row: dict, *, run_id: str = "", when: float | None = None,
-             held: str = "", raised_under: str = "") -> dict | None:
+             held: str = "") -> dict | None:
     """File a case an investigation wrote. Returns the row, or None.
 
     Every other producer files through `triage.gate`, which marks its rows
@@ -4214,18 +4207,9 @@ def add_case(row: dict, *, run_id: str = "", when: float | None = None,
     household's record standing brAIn's own reports down
     (`rule_record.resident_stand_down`): kept, deduped against, not sent,
     and put back from History › Set aside by brAIn in one press.
-
-    ``raised_under`` is `RAISED_MEASURED_ONLY` for a case shown while that
-    record stood the Resident down (#577), carried onto the ledger entry
-    its answer writes so the record and the fault can tell the reports
-    raised under each behaviour apart. Only this argument sets it: a case's
-    own copy of the field is dropped.
     """
     if not isinstance(row, dict):
         return None
-    row = {k: v for k, v in row.items() if k != "raised_under"}
-    if raised_under == RAISED_MEASURED_ONLY:
-        row["raised_under"] = RAISED_MEASURED_ONLY
     # A case pointing at a line of brAIn's own instructions that brAIn can
     # find is brAIn's own question, read off the words as the run wrote
     # them — the plain pass below takes the file and line out (#736).
@@ -5347,14 +5331,6 @@ def _remember_settled(shaped: dict, kind: str, when: int = 0,
         **({"items": clean_items(shaped.get("items"))}
            if clean_items(shaped.get("items")) else {}),
         **({"causes": causes} if causes else {}),
-        # Shown while brAIn's own record stood it down (#577): the record
-        # and the fault count the two behaviours apart.
-        # An answer written for a row that is gone (`remember_answer`, a
-        # chore finished on To Do) keeps the mark its earlier entry had.
-        **({"raised_under": RAISED_MEASURED_ONLY}
-           if RAISED_MEASURED_ONLY in (shaped.get("raised_under"),
-                                       (prior or {}).get("raised_under"))
-           else {}),
     })
     # A row that names config entries (`entry:<id>`) keeps one text however
     # many entries it is about, and each answer replaces the entry above:
