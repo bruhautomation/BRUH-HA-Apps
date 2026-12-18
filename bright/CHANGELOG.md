@@ -5,6 +5,16 @@ All notable changes to the **BRight** add-on are documented here.
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and this
 project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## 0.24.16
+
+### Fixed
+
+- Light Map on a phone frames the floor to the placed lights and grows taller when it needs to, so each light shows as its own named dot instead of piles (#2272).
+- When the calibrated speaker is gone, the banner says so in plain words and names the speaker that looks like it, with no claim about ids and no name made from an id (#2273).
+- Party › The set on a phone puts the version picker under the song's name, so names no longer wrap to five lines (#2274).
+- Test mode shows the same explanation and "Use its calibration on …" button as Party and Shows when the calibrated speaker is gone (#2275).
+- Test mode's bulb picker offers the lights on the map first, then each room, like Light Map's Add lights, instead of one flat list with All and None (#2276).
+
 ## 0.24.15
 
 ### Changed

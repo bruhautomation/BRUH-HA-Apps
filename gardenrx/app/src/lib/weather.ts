@@ -736,6 +736,28 @@ export function nextRainLabel(hourly: HourlyForecast[], now: Date = new Date()):
 }
 
 /**
+ * A spray state in plain words, the one place every pill, chip and hint gets
+ * them: `badge` for a pill on its own ("Too dark to spray"), `phrase` to sit
+ * inside a sentence or after a "·" ("too dark to spray"). Dark outranks the
+ * rating: nobody sprays in the dark whatever the wind and temperature say.
+ * The words are the 3-day window's legend (Good to spray, Caution, Hold).
+ */
+export function sprayStateWords(
+  rating: SprayRating,
+  dark = false
+): { badge: string; phrase: string } {
+  const phrase = dark
+    ? 'too dark to spray'
+    : {
+        EXCELLENT: 'great to spray',
+        GOOD: 'good to spray',
+        FAIR: 'spray with caution',
+        POOR: 'hold off spraying',
+      }[rating];
+  return { badge: phrase[0].toUpperCase() + phrase.slice(1), phrase };
+}
+
+/**
  * Get current spray-ability rating.
  */
 export function getCurrentSprayRating(

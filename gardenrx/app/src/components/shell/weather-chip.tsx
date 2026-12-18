@@ -3,7 +3,7 @@
 import { useEffect, useState } from 'react';
 import { usePathname, useRouter } from 'next/navigation';
 import { CloudSun } from 'lucide-react';
-import { getCurrentSprayRating, type WeatherData } from '@/lib/weather';
+import { getCurrentSprayRating, sprayStateWords, type WeatherData } from '@/lib/weather';
 import { withBase } from '@/lib/base-path';
 
 /** Topbar weather pill — current temp/wind + spray rating, links to /weather.
@@ -47,8 +47,7 @@ export function WeatherChip() {
           <span className="font-normal text-ink-3"> {Math.round(wx.current.windSpeed)} mph</span>
         </div>
         <div className="wx-loc">
-          {wx.current.description} · spray{' '}
-          {wx.current.isDay === false ? 'dark' : rating.toLowerCase()}
+          {wx.current.description} · {sprayStateWords(rating, wx.current.isDay === false).phrase}
         </div>
       </div>
     </button>

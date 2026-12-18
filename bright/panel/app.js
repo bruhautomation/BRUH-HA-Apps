@@ -210,6 +210,14 @@
     return bare ? bare.charAt(0).toUpperCase() + bare.slice(1) : id;
   }
 
+  // A calibrated speaker Home Assistant no longer has, by the name it had
+  // there. The server leaves the name off when it never knew one, and an
+  // entity id read as words is not a name anybody gave it.
+  function goneName(profile) {
+    const name = String(profile.name || "").trim();
+    return name && name !== profile.entity_id ? name : "";
+  }
+
   // The speakers the last picker was filled from, so anywhere else that
   // names a speaker (a saved set's line) says the same name the picker does.
   let knownSpeakers = [];
@@ -226,8 +234,9 @@
   // speaker, so an id equal to the best one selects the empty choice.
   // A calibration outlives the speaker it measured: a profile the server
   // found missing from Home Assistant (`present: false`) is never offered
-  // or preselected. Shows and Party then say the best calibrated speaker
-  // is gone, in the banner by their Play buttons. When the server found
+  // or preselected. Shows, Party and Test mode then say the best
+  // calibrated speaker is gone, in the banner by their Play or Start
+  // buttons (`playBlocked`, one banner for all three). When the server found
   // the speaker that most likely replaced it (`replacement`: the same
   // registry entry, device or name) the banner names it and its button
   // moves the calibration onto it, on that tap only; otherwise it asks
@@ -238,9 +247,9 @@
     const here = all.filter((p) => p.present !== false);
     const have = here.length > 0;
     if (all.length) knownSpeakers = all.slice();
-    const newest = bestDefault ? bestSpeaker(all) : null;
+    const newest = bestSpeaker(all);
     const gone = newest && newest.present === false ? newest : null;
-    const best = gone ? null : newest;
+    const best = gone || !bestDefault ? null : newest;
     select.innerHTML = "";
     const blank = document.createElement("option");
     blank.value = "";
@@ -261,38 +270,21 @@
     }
     select.disabled = !have;
     const match = gone && gone.replacement ? gone.replacement : null;
+    select.dataset.gone = gone ? "1" : "";
+    select.dataset.goneName = gone ? goneName(gone) : "";
+    select.dataset.match = match ? speakerName(match) : "";
+    select.dataset.matchWhy = match ? match.why || "" : "";
     if (bestDefault) {
       select.dataset.best = best ? best.entity_id : "";
-      select.dataset.gone = gone ? speakerName(gone) : "";
-      select.dataset.match = match ? speakerName(match) : "";
-      select.dataset.matchWhy = match ? match.why || "" : "";
       speakerWhy(select);
       if (!select.dataset.why) {
         select.dataset.why = "1";
         select.addEventListener("change", () => speakerWhy(select));
       }
     }
-    // Shows and Party say why Play is off in a banner beside their Play
-    // buttons, which carries the one action (`playBlocked`); the Lab's
-    // pickers keep a Calibrate button under the select.
-    if (bestDefault) {
-      playBlocked(select, { have, gone, match, calibrated: all.length > 0 });
-      return have;
-    }
-    const host = select.closest("label") || select;
-    let note = host.parentNode.querySelector(
-      ':scope > .player-note[data-for="' + select.id + '"]');
-    if (!have && !note) {
-      note = document.createElement("button");
-      note.type = "button";
-      note.className = "btn small player-note";
-      note.dataset.for = select.id;
-      note.addEventListener("click", openCalibrate);
-      host.after(note);
-    } else if (have && note) {
-      note.remove();
-    }
-    if (note && !have) note.textContent = "Calibrate a speaker first →";
+    // Why Play (or Start) is off is said in a banner beside the button,
+    // which carries the one action (`playBlocked`).
+    playBlocked(select, { have, gone, match, calibrated: all.length > 0 });
     return have;
   }
 
@@ -303,7 +295,7 @@
     try {
       await post("api/calibrate/move",
                  { from: button.dataset.from, to: button.dataset.to });
-      await Promise.all([loadShows(), loadPartyPlayers()]);
+      await Promise.all([loadShows(), loadPartyPlayers(), loadSyncChoices()]);
     } catch (error) {
       button.disabled = false;
       banner.querySelector(".play-blocked-why").textContent =
@@ -316,37 +308,49 @@
     if (tab) tab.click();
   }
 
-  // Where Shows and Party say why Play is off: beside their Play buttons.
-  const PLAY_BANNER = { showPlayer: "showBlocked", partyPlayer: "partyBlocked" };
+  // Where Shows, Party and Test mode say why their button is off: beside
+  // it, under the button's own name.
+  const PLAY_BANNER = {
+    showPlayer: { banner: "showBlocked", button: "Play" },
+    partyPlayer: { banner: "partyBlocked", button: "Play" },
+    syncPlayer: { banner: "syncBlocked", button: "Start" },
+  };
 
   // A banner by the Play buttons while no speaker can be played on: what
   // is wrong in one line, the reason, and the one thing to press. The
   // Play buttons are off for exactly as long as it shows, and its first
-  // line says so, so a faded Play never stands there unexplained.
+  // line says so, so a faded Play never stands there unexplained. Test
+  // mode has no default speaker, and the line under its Start already
+  // asks for one, so its banner shows only while there is something to
+  // explain: no speaker to pick, or the calibrated one gone.
   function playBlocked(select, why) {
-    const banner = $(PLAY_BANNER[select.id]);
+    const place = PLAY_BANNER[select.id];
+    const banner = place && $(place.banner);
     if (!banner) return;
     if (why) banner._why = why;
     const state = banner._why || {};
-    const blocked = !speakerChosen(select);
+    const gone = select.dataset.gone;
+    const blocked = !speakerChosen(select) &&
+      (select.dataset.best !== undefined || !state.have || Boolean(gone));
     banner.hidden = !blocked;
     playGate(select);
     if (!blocked) return;
-    const gone = select.dataset.gone;
     const match = select.dataset.match;
     const title = state.have
-      ? "Play is off until you pick a speaker."
-      : "Play is off: there is no speaker to play on yet.";
+      ? place.button + " is off until you pick a speaker."
+      : place.button + " is off: there is no speaker to play on yet.";
+    // The gone speaker by the name it had, or as the calibrated speaker.
+    const named = select.dataset.goneName;
+    const missing = (named ? named + ", the calibrated speaker," :
+      "The calibrated speaker") + " is no longer in Home Assistant.";
     const reason = gone && match
-      ? gone + ", the speaker calibrated last, is no longer in Home " +
-        "Assistant. " + match + " looks like the same speaker: " +
-        (MATCH_WHY[select.dataset.matchWhy] || "it is the likeliest one") + "."
+      ? missing + " " + match + " looks like the same speaker" +
+        (MATCH_WHY[select.dataset.matchWhy]
+          ? ": " + MATCH_WHY[select.dataset.matchWhy] : "") + "."
       : gone && state.have
-        ? gone + ", the speaker calibrated last, is no longer in Home " +
-          "Assistant. Pick another speaker above, or calibrate one."
+        ? missing + " Pick another speaker above, or calibrate one."
       : gone
-        ? gone + ", the speaker calibrated last, is no longer in Home " +
-          "Assistant, and no speaker there looks like it, so the one that " +
+        ? missing + " No speaker there looks like it, so the one that " +
           "replaced it has to be calibrated."
       : state.calibrated
         ? "None of the calibrated speakers is in Home Assistant now."
@@ -403,13 +407,14 @@
   }
 
   // Why the server thinks a speaker replaced the gone one, as the reason
-  // after "looks like the same speaker:".
+  // after "looks like the same speaker:", said only where it is a plain
+  // fact about the speaker. A match on the entity id less Home Assistant's
+  // number (`renumbered`) is said with no reason: put as a sentence it
+  // claimed how Home Assistant had added the speaker, which nobody saw.
   const MATCH_WHY = {
     same: "Home Assistant has it as the same speaker under a new name",
     device: "it is on the same device",
     name: "it has the same name",
-    renumbered: "Home Assistant added it under the old one's id with a " +
-      "number on the end",
     platform: "it is the only other speaker from the same integration",
   };
 
@@ -786,9 +791,13 @@
   // not be read or checked. So the floor opens zoomed to the lights on the
   // map (all of them, so a light still on the import spot is never off
   // screen), and a button under it shows the whole home or zooms back.
-  // The view is square in map units, so the room keeps its shape, and it
-  // changes only the drawing: a light's stored place is always whole-home.
-  const WHOLE_VIEW = { x0: 0, y0: 0, span: 1 };
+  // A stored place is a fraction of the floor across and down (the floor
+  // is as wide as the window and 340px tall, so it was never square), and
+  // the view is fitted to the lights on each axis on its own: fitted as a
+  // square, lights spread down more than across left a third of a phone's
+  // floor empty while they piled up in the rest. It changes only the
+  // drawing: a light's stored place is always whole-home.
+  const WHOLE_VIEW = { x0: 0, y0: 0, sx: 1, sy: 1 };
   let mapView = WHOLE_VIEW;
   let mapZoomable = false;
   let mapZoomWanted = true;   // false once "Show the whole home" is pressed
@@ -807,40 +816,58 @@
       return;
     }
     const base = mapView;
-    const span = base.span / mapZoom;
-    const centre = mapPan || { x: base.x0 + base.span / 2, y: base.y0 + base.span / 2 };
-    const fit = (c) => Math.min(1 - span, Math.max(0, c - span / 2));
-    mapView = { x0: fit(centre.x), y0: fit(centre.y), span };
-    mapPan = { x: mapView.x0 + span / 2, y: mapView.y0 + span / 2 };
+    const sx = base.sx / mapZoom;
+    const sy = base.sy / mapZoom;
+    const centre = mapPan ||
+      { x: base.x0 + base.sx / 2, y: base.y0 + base.sy / 2 };
+    const fit = (c, span) => Math.min(1 - span, Math.max(0, c - span / 2));
+    mapView = { x0: fit(centre.x, sx), y0: fit(centre.y, sy), sx, sy };
+    mapPan = { x: mapView.x0 + sx / 2, y: mapView.y0 + sy / 2 };
   }
   // Whether a light is inside the floor as the view shows it.
   function inMapView(fixture) {
     const at = toView(fixture.x, fixture.y);
     return at.x >= -0.01 && at.x <= 1.01 && at.y >= -0.01 && at.y <= 1.01;
   }
+  // Room round the lights, in pixels on the floor as drawn: half a dot at
+  // each side and over the top, and a dot and its name under the bottom.
+  const MAP_PAD_PX = { side: 30, top: 28, bottom: 52 };
   function fitMapView() {
     const fixtures = mapData.fixtures;
     mapZoomable = false;
     mapView = WHOLE_VIEW;
     if (!fixtures.length) return;
-    const xs = fixtures.map((f) => f.x);
-    const ys = fixtures.map((f) => f.y);
-    const lo = { x: Math.min(...xs), y: Math.min(...ys) };
-    const hi = { x: Math.max(...xs), y: Math.max(...ys) };
-    // Room round the lights for a dot and its name at the edges.
-    const span = Math.max(hi.x - lo.x, hi.y - lo.y) * 1.3 + 0.12;
-    if (span >= 0.8) return;
+    const floor = $("mapFloor");
+    // Each axis on its own, or the whole home on an axis the lights
+    // nearly fill.
+    const axis = (values, px, before, after) => {
+      const lo = Math.min(...values);
+      const hi = Math.max(...values);
+      // A floor not laid out yet (a hidden tab) is fitted as if 400px.
+      const size = px > 2 * (before + after) ? px : 400;
+      const inner = (size - before - after) / size;
+      const fitted = (hi - lo) / inner;
+      const span = Math.max(fitted, 0.12);
+      if (span >= 0.8) return { start: 0, span: 1 };
+      // Lights in a line (or one light) are centred on that axis.
+      const start = fitted < span
+        ? (lo + hi) / 2 - span / 2 : lo - before / size * span;
+      return { start: Math.min(1 - span, Math.max(0, start)), span };
+    };
+    const across = axis(fixtures.map((f) => f.x), floor.clientWidth,
+      MAP_PAD_PX.side, MAP_PAD_PX.side);
+    const down = axis(fixtures.map((f) => f.y), floor.clientHeight,
+      MAP_PAD_PX.top, MAP_PAD_PX.bottom);
+    if (across.span >= 1 && down.span >= 1) return;
     mapZoomable = true;
     if (!mapZoomWanted) return;
-    const fit = (low, high) => Math.min(1 - span,
-      Math.max(0, (low + high) / 2 - span / 2));
-    mapView = { x0: fit(lo.x, hi.x), y0: fit(lo.y, hi.y), span };
+    mapView = { x0: across.start, y0: down.start, sx: across.span, sy: down.span };
   }
   function toView(x, y) {
-    return { x: (x - mapView.x0) / mapView.span, y: (y - mapView.y0) / mapView.span };
+    return { x: (x - mapView.x0) / mapView.sx, y: (y - mapView.y0) / mapView.sy };
   }
   function fromView(x, y) {
-    return { x: mapView.x0 + x * mapView.span, y: mapView.y0 + y * mapView.span };
+    return { x: mapView.x0 + x * mapView.sx, y: mapView.y0 + y * mapView.sy };
   }
   function renderMapZoom() {
     const button = $("btnMapZoom");
@@ -1012,8 +1039,8 @@
   function pxApart(a, b, floor) {
     const w = floor.clientWidth || 340;
     const h = floor.clientHeight || 340;
-    return Math.hypot((a.x - b.x) / mapView.span * w,
-      (a.y - b.y) / mapView.span * h);
+    return Math.hypot((a.x - b.x) / mapView.sx * w,
+      (a.y - b.y) / mapView.sy * h);
   }
 
   function clusterFixtures(fixtures, radius) {
@@ -1120,9 +1147,43 @@
     into.append(first, more);
   }
 
+  // The floor grows taller (up to about one and a half times its width)
+  // while that parts lights that pile up or names that cannot be drawn:
+  // fitted to the lights, a phone's 340px floor still drew lights a
+  // little apart down the room as numbered dots. It keeps the shortest
+  // height that does best, and zooming in keeps the height it has.
+  const MAP_FLOOR_PX = 340;
+  const MAP_FLOOR_STEP_PX = 40;
   function renderMap() {
-    chooseMapView();
-    drawMap(CLUSTER_PX);
+    const floor = $("mapFloor");
+    if (mapZoom > 1 || !mapData.fixtures.length) {
+      chooseMapView();
+      drawMap(CLUSTER_PX);
+      renderMapZoom();
+      return;
+    }
+    const drawAt = (height) => {
+      floor.style.height = height === MAP_FLOOR_PX ? "" : height + "px";
+      chooseMapView();
+      drawMap(CLUSTER_PX);
+      // Lights in piles first (a pile is lights nobody can tap), then
+      // names left off (a tap still names those).
+      let piled = 0;
+      for (const pile of floor.querySelectorAll(".map-dot.cluster")) {
+        piled += pile.dataset.cluster.split("|").length;
+      }
+      return piled * 1000 + mapNamesHidden;
+    };
+    let best = { height: MAP_FLOOR_PX, crowded: drawAt(MAP_FLOOR_PX) };
+    const tallest = Math.max(MAP_FLOOR_PX,
+      Math.min(640, Math.round(floor.clientWidth * 1.6)));
+    let height = MAP_FLOOR_PX;
+    while (best.crowded && height + MAP_FLOOR_STEP_PX <= tallest) {
+      height += MAP_FLOOR_STEP_PX;
+      const now = drawAt(height);
+      if (now < best.crowded) best = { height, crowded: now };
+    }
+    if (height !== best.height) drawAt(best.height);
     renderMapZoom();
   }
 
@@ -1637,8 +1698,8 @@
       if (panning) {
         const rect = floor.getBoundingClientRect();
         mapPan = {
-          x: panning.from.x - (event.clientX - panning.x) / rect.width * mapView.span,
-          y: panning.from.y - (event.clientY - panning.y) / rect.height * mapView.span,
+          x: panning.from.x - (event.clientX - panning.x) / rect.width * mapView.sx,
+          y: panning.from.y - (event.clientY - panning.y) / rect.height * mapView.sy,
         };
         if (!panFrame) {
           panFrame = requestAnimationFrame(() => { panFrame = 0; renderMap(); });
@@ -2130,17 +2191,7 @@
     $("syncCount").textContent = all.length
       ? on + " of " + all.length + " selected"
       : "no bulbs discovered yet — press Discover bulbs above";
-    // Each zone's fold says its own count and its tick follows its bulbs:
-    // ticked when all are, half-ticked when some are.
-    for (const group of $("syncBulbs").querySelectorAll(".sync-group")) {
-      const boxes = Array.from(group.querySelectorAll("input[data-serial]"));
-      const ticked = boxes.filter((input) => input.checked).length;
-      const tick = group.querySelector(".sync-group-tick");
-      tick.checked = ticked === boxes.length;
-      tick.indeterminate = ticked > 0 && ticked < boxes.length;
-      group.querySelector(".sync-group-count").textContent =
-        ticked + " of " + boxes.length;
-    }
+    countBulbGroups($("syncBulbs"));
     syncReady();
   }
 
@@ -2151,11 +2202,12 @@
     const missing = [];
     if (!$("syncTrack").value) missing.push("a track");
     const player = $("syncPlayer");
-    if (!player.value) missing.push("a speaker");
+    // A speaker that cannot be picked is explained in the banner above.
+    if (!player.value && $("syncBlocked").hidden) missing.push("a speaker");
     if (!$("syncBulbs").querySelector("input[data-serial]:checked")) {
       missing.push("at least one bulb");
     }
-    $("btnSyncStart").disabled = missing.length > 0;
+    $("btnSyncStart").disabled = missing.length > 0 || !player.value;
     const words = missing.length > 1
       ? missing.slice(0, -1).join(", ") + " and " + missing[missing.length - 1]
       : missing[0];
@@ -2163,14 +2215,10 @@
       ? "To start, choose " + words + "." : "";
   }
   $("syncTrack").addEventListener("change", syncReady);
-  $("syncPlayer").addEventListener("change", syncReady);
-
-  function syncSetAll(checked) {
-    for (const input of $("syncBulbs").querySelectorAll("input[data-serial]")) {
-      input.checked = checked;
-    }
-    syncCount();
-  }
+  $("syncPlayer").addEventListener("change", () => {
+    playBlocked($("syncPlayer"));
+    syncReady();
+  });
 
   // The bulbs the last beat test ran on, kept in this browser only: it is
   // a convenience for the next test, never the record of anything, and a
@@ -2192,26 +2240,19 @@
     }
   }
 
-  $("btnSyncAll").addEventListener("click", () => syncSetAll(true));
-  $("btnSyncNone").addEventListener("click", () => syncSetAll(false));
   $("syncBulbs").addEventListener("change", (event) => {
-    const tick = event.target.closest(".sync-group-tick");
-    if (tick) {
-      for (const input of tick.closest(".sync-group")
-        .querySelectorAll("input[data-serial]")) {
-        input.checked = tick.checked;
-      }
-    }
+    tickBulbGroup(event);
     syncCount();
   });
 
   async function loadSyncChoices() {
     try {
-      const [lib, profiles, devices, map] = await Promise.all([
+      const [lib, profiles, devices, map, found] = await Promise.all([
         api("api/library"),
         api("api/calibrate/profiles"),
         api("api/lifx/devices").catch(() => ({ devices: [] })),
         api("api/map").catch(() => ({ fixtures: [] })),
+        api("api/map/candidates").catch(() => ({ candidates: [] })),
       ]);
       const bulbs = $("syncBulbs");
       // Ticks are remembered across a reload of this list, because the
@@ -2225,67 +2266,32 @@
       // browser last tested with, or from none: every bulb ticked is the
       // whole house pulsing, bedrooms included, from one press of Start.
       const last = was.size ? null : syncLastUsed();
-      // Grouped by the zone the Light Map gives each bulb. A fold that
-      // was open stays open across the reload, like the ticks.
-      const opened = new Set(Array.from(
-        bulbs.querySelectorAll(".sync-group[open]")).map((g) => g.dataset.zone));
-      const zoneOf = new Map((map.fixtures || [])
+      // The lights on the Light Map first, as one group: they are the
+      // ones that play in a show, so they are the test worth running.
+      // Every other bulb is under its Home Assistant room, the way Light
+      // Map's Add lights lists them, so a tick is a room and never the
+      // whole house.
+      const onMap = new Map((map.fixtures || [])
         .filter((f) => f.kind === "lifx")
-        .map((f) => [f.serial, String(f.zone || "").trim()]));
-      const groups = new Map();
+        .map((f) => [f.serial, f.label]));
+      const roomOf = new Map((found.candidates || [])
+        .map((bulb) => [bulb.serial, bulb.area]));
+      const mapped = [];
+      const rest = [];
       for (const device of devices.devices || []) {
-        const zone = zoneOf.get(device.serial) || "";
-        if (!groups.has(zone)) groups.set(zone, []);
-        groups.get(zone).push(device);
-      }
-      const zones = Array.from(groups.keys()).sort((x, y) =>
-        (x === "") - (y === "") || x.localeCompare(y));
-      bulbs.innerHTML = "";
-      for (const zone of zones) {
-        const group = document.createElement("details");
-        group.className = "sync-group";
-        group.dataset.zone = zone;
-        group.open = opened.has(zone);
-        const head = document.createElement("summary");
-        const tick = document.createElement("input");
-        tick.type = "checkbox";
-        tick.className = "sync-group-tick";
-        const name = zone || (zones.length === 1 ? "Bulbs" : "No zone");
-        tick.setAttribute("aria-label", "Every bulb in " + name);
-        const title = document.createElement("span");
-        title.className = "sync-group-name";
-        title.textContent = name;
-        const count = document.createElement("span");
-        count.className = "muted small sync-group-count";
-        const fold = document.createElement("span");
-        fold.className = "fold-label";
-        fold.dataset.show = "Show";
-        fold.dataset.hide = "Hide";
-        // The tick sits in its own 44px label so a thumb aimed at it
-        // ticks the zone rather than opening the fold beside it.
-        const hit = document.createElement("label");
-        hit.className = "sync-group-hit";
-        hit.appendChild(tick);
-        head.append(hit, title, count, fold);
-        const box = document.createElement("div");
-        box.className = "fx-fixtures";
-        group.append(head, box);
-        bulbs.appendChild(group);
-        for (const device of groups.get(zone)) {
-          const label = document.createElement("label");
-          label.className = "fx-fixture";
-          const check = document.createElement("input");
-          check.type = "checkbox";
-          check.checked = was.has(device.serial)
-            ? was.get(device.serial) : !!(last && last.has(device.serial));
-          check.dataset.serial = device.serial;
-          const text = document.createElement("span");
-          text.textContent = (device.label || device.serial);
-          label.appendChild(check);
-          label.appendChild(text);
-          box.appendChild(label);
+        const bulb = { serial: device.serial,
+          label: onMap.get(device.serial) || device.label || device.serial };
+        if (onMap.has(device.serial)) {
+          mapped.push(bulb);
+        } else {
+          rest.push({ ...bulb, area: roomOf.get(device.serial) || "" });
         }
       }
+      const groups = (mapped.length
+        ? [{ key: "map", name: "Lights on the map", bulbs: mapped }] : [])
+        .concat(roomGroups(rest));
+      drawBulbGroups(bulbs, groups, (serial) => (was.has(serial)
+        ? was.get(serial) : Boolean(last && last.has(serial))), "Every bulb in ");
       syncCount();
       // Same memory as the tick-boxes above, for the same reason: this
       // list reloads on every tab open and every Discover, and a picker
@@ -3967,31 +3973,51 @@
     $("bulbAddLead").textContent = n + (n === 1 ? " found bulb is" :
       " found bulbs are") + " not on the map and play in no show. Tick a " +
       "room or a bulb to add it; it joins the map in its room.";
+    drawBulbGroups(rooms, roomGroups(candidates), (serial) => was.has(serial),
+      "Every found bulb in ");
+    bulbAddCount();
+  }
+
+  // Bulbs by their Home Assistant room (`area`), rooms in order and the
+  // bulbs with none last. Light Map's Add lights and Test mode both list
+  // bulbs this way, so a tick is a room somebody can name.
+  function roomGroups(bulbs) {
     const groups = new Map();
-    for (const bulb of candidates) {
+    for (const bulb of bulbs) {
       const room = String(bulb.area || "").trim();
       if (!groups.has(room)) groups.set(room, []);
-      groups.get(room).push(bulb);
+      groups.get(room).push({ ...bulb, room });
     }
-    const order = Array.from(groups.keys()).sort((x, y) =>
-      (x === "") - (y === "") || x.localeCompare(y));
-    for (const room of order) {
+    return Array.from(groups.keys()).sort((x, y) =>
+      (x === "") - (y === "") || x.localeCompare(y))
+      .map((room) => ({ key: "room:" + room, name: room || NO_ROOM,
+        bulbs: groups.get(room) }));
+  }
+
+  // Groups of bulbs as closed folds, each with a tick for the whole group
+  // in its own 44px label (so a thumb aimed at it ticks the group rather
+  // than opening the fold), and a tick per bulb. A fold that was open
+  // stays open across a redraw. `ticked(serial)` says which start ticked.
+  function drawBulbGroups(box, groups, ticked, everyIn) {
+    const opened = new Set(Array.from(box.querySelectorAll(".sync-group[open]"))
+      .map((g) => g.dataset.zone));
+    box.innerHTML = "";
+    for (const entry of groups) {
       const group = document.createElement("details");
       group.className = "sync-group";
-      group.dataset.zone = room;
-      group.open = opened.has(room);
+      group.dataset.zone = entry.key;
+      group.open = opened.has(entry.key);
       const head = document.createElement("summary");
       const tick = document.createElement("input");
       tick.type = "checkbox";
       tick.className = "sync-group-tick";
-      const name = room || NO_ROOM;
-      tick.setAttribute("aria-label", "Every found bulb in " + name);
+      tick.setAttribute("aria-label", everyIn + entry.name);
       const hit = document.createElement("label");
       hit.className = "sync-group-hit";
       hit.appendChild(tick);
       const title = document.createElement("span");
       title.className = "sync-group-name";
-      title.textContent = name;
+      title.textContent = entry.name;
       const count = document.createElement("span");
       count.className = "muted small sync-group-count";
       const fold = document.createElement("span");
@@ -3999,34 +4025,31 @@
       fold.dataset.show = "Show";
       fold.dataset.hide = "Hide";
       head.append(hit, title, count, fold);
-      const box = document.createElement("div");
-      box.className = "fx-fixtures";
-      group.append(head, box);
-      for (const bulb of groups.get(room)) {
+      const list = document.createElement("div");
+      list.className = "fx-fixtures";
+      group.append(head, list);
+      for (const bulb of entry.bulbs) {
         const label = document.createElement("label");
         label.className = "fx-fixture";
         const check = document.createElement("input");
         check.type = "checkbox";
         check.dataset.serial = bulb.serial;
-        check.dataset.room = room;
-        check.checked = was.has(bulb.serial);
+        if (bulb.room !== undefined) check.dataset.room = bulb.room;
+        check.checked = ticked(bulb.serial);
         const text = document.createElement("span");
-        text.textContent = bulb.label;
+        text.textContent = bulb.label || bulb.serial;
         label.append(check, text);
-        box.appendChild(label);
+        list.appendChild(label);
       }
-      rooms.appendChild(group);
+      box.appendChild(group);
     }
-    bulbAddCount();
   }
 
-  // Each room's count and tick follow its bulbs; the button and the line
-  // under it say how many will be added, and that they will play in every
-  // show.
-  function bulbAddCount() {
-    const rooms = $("bulbRooms");
-    const all = Array.from(rooms.querySelectorAll("input[data-serial]"));
-    for (const group of rooms.querySelectorAll(".sync-group")) {
+  // Each group's tick follows its bulbs (ticked when all are, half-ticked
+  // when some are) and its count says how many: "3 of 9 ticked", or how
+  // many there are while none is.
+  function countBulbGroups(box) {
+    for (const group of box.querySelectorAll(".sync-group")) {
       const boxes = Array.from(group.querySelectorAll("input[data-serial]"));
       const ticked = boxes.filter((input) => input.checked).length;
       const tick = group.querySelector(".sync-group-tick");
@@ -4035,6 +4058,25 @@
       group.querySelector(".sync-group-count").textContent = ticked
         ? ticked + " of " + boxes.length + " ticked" : String(boxes.length);
     }
+  }
+
+  // A group's own tick ticks or unticks every bulb in it.
+  function tickBulbGroup(event) {
+    const tick = event.target.closest(".sync-group-tick");
+    if (!tick) return;
+    for (const input of tick.closest(".sync-group")
+      .querySelectorAll("input[data-serial]")) {
+      input.checked = tick.checked;
+    }
+  }
+
+  // Each room's count and tick follow its bulbs; the button and the line
+  // under it say how many will be added, and that they will play in every
+  // show.
+  function bulbAddCount() {
+    const rooms = $("bulbRooms");
+    const all = Array.from(rooms.querySelectorAll("input[data-serial]"));
+    countBulbGroups(rooms);
     const on = all.filter((input) => input.checked).length;
     const button = $("btnAddBulbs");
     button.disabled = !on;
@@ -4048,13 +4090,7 @@
   }
 
   $("bulbRooms").addEventListener("change", (event) => {
-    const tick = event.target.closest(".sync-group-tick");
-    if (tick) {
-      for (const input of tick.closest(".sync-group")
-        .querySelectorAll("input[data-serial]")) {
-        input.checked = tick.checked;
-      }
-    }
+    tickBulbGroup(event);
     bulbAddCount();
   });
 
