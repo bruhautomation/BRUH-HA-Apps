@@ -5164,6 +5164,7 @@ brain eval outcomes                # what the Resident decided, and what you did
 brain eval first_look              # replay captured first looks against today's prompt (spends runs)
 brain weekly [send]                # the week's report: what it holds, or send one
 brain tune "<asked>" "<answer>"    # record how you want brAIn to be (⚙ › Personality)
+brain note "<title>" "<body>"      # leave a note in Insights › Notes (kept, newest first)
 brain report                       # redacted diagnostics bundle for a bug report
 
 ha log                             # tail the Home Assistant log

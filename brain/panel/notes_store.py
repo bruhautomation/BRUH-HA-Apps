@@ -10,7 +10,9 @@ with a tap that opens it (#1902).
 A note is a title, a body in markdown (drawn by the page's own markdown
 renderer, which escapes everything first) and when it was left. Newest
 first, capped so the file stays small, and a `seen` stamp so the pane can
-say how many are new. Every change is one locked read-modify-write and an
+say how many are new. Two writers: the weekly report, and `POST
+/api/notes` (`brain note`), which is how a conversation leaves one; both
+append to the same list, so a note is never replaced by a later one. Every change is one locked read-modify-write and an
 atomic replace (`atomic_write`), so two writers never lose one another's
 note. A file that is there but cannot be read is never written over: the
 next note sets it aside, whole, and starts a new one.
@@ -27,8 +29,10 @@ import atomic_write
 log = logging.getLogger("brain.notes")
 
 NOTES_FILE = Path(os.environ.get("BRAIN_NOTES_FILE", "/data/notes.json"))
-# More than a year of weekly notes; the oldest go first.
-MAX_NOTES = 80
+# A running list: years of weekly notes and the notes conversations leave
+# (`brain note`), the oldest going first only past this many. A note is a
+# few hundred words, so the file stays well under a megabyte in practice.
+MAX_NOTES = 500
 MAX_TITLE = 120
 MAX_BODY = 20000
 KINDS = ("weekly", "note")
