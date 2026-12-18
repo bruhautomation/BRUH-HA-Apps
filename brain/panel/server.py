@@ -12362,6 +12362,15 @@ def _insights_listing() -> list[dict]:
         # existed read the same way (its verdict sentence taken off
         # the prose it was written into). The file is not touched.
         ins["quiet"] = card_verdict.folds_quiet(ins, verdict_rows)
+        if ins["quiet"] and ins.get("category") == "custom" \
+                and _card_run_reads(ins) is not True:
+            # The folded line is "checked, nothing new": an asked card is
+            # one of those only when its run is known to have read the
+            # house (#2238). One kept because its answer could not reach
+            # Ask, or whose reads nobody can tell, is drawn as the card it
+            # is — its title was a routing note ("no data needed for this
+            # reply") named under that line.
+            ins["quiet"] = False
         ins.update(card_verdict.legacy(ins, verdict_rows))
         if ins.get("from_chat") is True:
             # A chat answer kept as a report: no house verdict, never
@@ -15271,8 +15280,11 @@ def _measurement_signals(snapshot: dict, now: float) -> int:
         # Compared in the unit its band was measured in (#2236): a probe
         # that reports °F against a band learnt in °C read -4 against -20
         # and offered a cold freezer to the look as a warm one.
-        own = str((st.get("attributes") or {}).get("unit_of_measurement")
-                  or "")
+        # In the unit the owner said it reports in, where they did (#2239).
+        label = str((st.get("attributes") or {})
+                    .get("unit_of_measurement") or "")
+        own = _owner_unit(eid, label)
+        baseline = _owner_baseline(eid, baseline, label)
         unit = baseline.get("unit") or ""
         found = baselines.deviation(
             checks._util.in_unit_of(value, own, unit), baseline, bucket)
@@ -15350,8 +15362,10 @@ def _settled_moves(live: list[dict], now: float
         if (sig.get("kind") in ("state", "baseline") and value is not None
                 and math.isfinite(value) and isinstance(baseline, dict)):
             # In the unit its band was measured in (#2236).
+            label = str((_NAMES.get(eid) or {}).get("unit") or "")
+            baseline = _owner_baseline(eid, baseline, label)
             value = checks._util.in_unit_of(
-                value, str((_NAMES.get(eid) or {}).get("unit") or ""),
+                value, _owner_unit(eid, label),
                 str(baseline.get("unit") or ""))
             why = _settled_why(sig, eid, value, baseline, bucket, now, once)
         if why:
@@ -16410,10 +16424,12 @@ async def _usual_gate(case: dict, signal_subject: str,
                 # Judged in the band's own unit (#1901): a sensor whose
                 # unit was changed since the band was measured is read in
                 # the unit the band was built in.
+                label = str((state.get("attributes") or {})
+                            .get("unit_of_measurement") or "")
+                entry = _owner_baseline(entity, entry, label)
                 if live is not None and entry.get("unit"):
                     live, _unit = numfmt.in_unit(
-                        live, ((state.get("attributes") or {})
-                               .get("unit_of_measurement")),
+                        live, _owner_unit(entity, label),
                         str(entry.get("unit")))
                 changed = checks._util.parse_ts(state.get("last_changed"))
                 fresh = (changed is not None
@@ -17121,8 +17137,19 @@ def _budget_lane_file(pending: list[dict], why: str, now: float) -> list[dict]:
     """`_budget_lane`'s store half, in a thread."""
     store = baselines.load()
     tz, _name = baselines.house_timezone()
+    # Each thermometer in the unit the owner said it reports in (#2239).
+    names = {**_NAMES, **{
+        eid: {**(_NAMES.get(eid) or {}),
+              "unit": _owner_unit(eid, str((_NAMES.get(eid) or {})
+                                           .get("unit") or ""))}
+        for eid in OWNER_UNITS}}
+    bands = store.get("entities") or {}
+    bands = {**bands, **{
+        eid: _owner_baseline(eid, bands[eid], str(
+            (_NAMES.get(eid) or {}).get("unit") or ""))
+        for eid in OWNER_UNITS if eid in bands}}
     found = budget_lane.check(
-        pending, store.get("entities") or {}, _NAMES,
+        pending, bands, names,
         findings_store.LIVE_STATES, baselines.hour_of_week(now, tz),
         unusual_held=_unusual_held(), after_rain=_soil_after_rain(now))
     if found.get("explained"):
@@ -20318,6 +20345,9 @@ async def run_checks(reason: str = "schedule") -> dict:
         await asyncio.to_thread(_record_game, snapshot, started)
         result = checks.run_all(snapshot, started)
         _note_limit_affected(result, snapshot)
+        if isinstance(snapshot.get("reads_unit"), dict):
+            OWNER_UNITS.clear()
+            OWNER_UNITS.update(snapshot["reads_unit"])
 
         def apply() -> tuple[list[dict], int, list[dict], dict]:
             ran_sources = checks.sources_ran(result["ran"])
@@ -27349,6 +27379,65 @@ def _record_device_state(finding: dict, kind: str, words: str,
     return {"ok": True, "id": row["id"], "name": name}
 
 
+def _record_reads_unit(finding: dict, unit: str, words: str,
+                       entity_id: str = "") -> dict:
+    """The owner's answer that a thermometer reports in ``unit`` whatever
+    Home Assistant labels it (#2239): `reads_unit:<unit>` on the entity, a
+    correction in the one facts store, which the frost, climate and
+    unusual-reading checks and the Resident's readings read in place of the
+    label (`House.read_state`, `_owner_unit`). Only on a temperature, and it
+    carries the report's key so Undo takes it back with the rest.
+    ``{"ok", "id", "name"}`` or ``{"error"}``."""
+    eid = str(entity_id or finding.get("entity_id") or "")
+    if unit not in corrections.READS_UNITS or "." not in eid:
+        return {"error": "nothing to read in another unit"}
+    if _device_class(eid) != "temperature":
+        return {"error": "only a temperature is read in another unit"}
+    name = str((_NAMES.get(eid) or {}).get("name") or "") or eid
+    words = " ".join(str(words or "").split())
+    try:
+        row, _created = facts_store.add(
+            textclip.clip(words, corrections.MAX_REASON)
+            or f"{name} reports in {unit}",
+            subject=eid, source="correction",
+            predicate=corrections.UNIT_PREDICATE + unit, confidence=0.95,
+            about=str(finding.get("claim") or finding.get("text") or ""),
+            finding_key=findings_store.normalize(finding.get("text") or ""))
+    except Exception as exc:  # noqa: BLE001 — never the ending's failure
+        log.debug("could not keep the unit of %s: %s", log_safe(eid), exc)
+        return {"error": "brAIn could not write that down"}
+    if not row:
+        return {"error": "brAIn could not write that down"}
+    OWNER_UNITS[eid] = {"unit": unit, "text": str(row.get("text") or "")}
+    return {"ok": True, "id": row["id"], "name": name}
+
+
+# The unit each thermometer really reports in, where the owner said it is
+# not Home Assistant's label (`corrections.unit_rows`, #2239): refreshed by
+# every checks pass from its snapshot, and on the answer itself.
+OWNER_UNITS: dict[str, dict] = {}
+
+
+def _owner_baseline(eid: str, baseline, label: str):
+    """``baseline`` with its unit read as the owner said the sensor reports
+    (`checks._util.relabel_unit`), where they did (#2239)."""
+    said = OWNER_UNITS.get(str(eid or ""))
+    if not isinstance(baseline, dict) or not isinstance(said, dict):
+        return baseline
+    return {**baseline, "unit": checks._util.relabel_unit(
+        str(baseline.get("unit") or ""), label, str(said.get("unit") or ""))}
+
+
+def _owner_unit(eid: str, unit: str) -> str:
+    """``unit`` (Home Assistant's label for ``eid``), or the temperature
+    unit the owner said it really reports in."""
+    said = OWNER_UNITS.get(str(eid or ""))
+    if isinstance(said, dict) and numfmt.temperature_unit(unit or "°C") \
+            and said.get("unit") in corrections.READS_UNITS:
+        return str(said["unit"])
+    return unit
+
+
 async def h_finding_not_room_air(request: web.Request) -> web.Response:
     finding = _finding_or_404(request)
     got = await asyncio.to_thread(_mark_not_room_air, finding)
@@ -30080,6 +30169,16 @@ async def _scope_correction(finding: dict, note: str,
                     state_said += "; no automation or script mentions it"
             elif state == "retired":
                 cleanup = cleanup_result["offer"]
+    # The unit the thermometer really reports in, when the words said so
+    # (#2239): read by the checks in place of Home Assistant's label.
+    if the_plan.get("reads_unit"):
+        got = await asyncio.to_thread(
+            _record_reads_unit, finding, the_plan["reads_unit"],
+            the_plan.get("unit_quote") or note, subject)
+        if got.get("ok"):
+            applied["ids"].append(got["id"])
+            said = (f"now reads {got['name']} in {the_plan['reads_unit']}")
+            state_said = f"{state_said}; {said}" if state_said else said
     offer = None
     if the_plan["offer"]:
         row = await asyncio.to_thread(

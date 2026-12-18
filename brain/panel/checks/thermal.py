@@ -188,6 +188,19 @@ def _room_air(house: House, rooms: dict, check_id: str) -> dict:
 
     out = {}
     for eid, entry in rooms.items():
+        # The heat model measured it under Home Assistant's label; the owner
+        # said its readings are in another unit, so its figures are not
+        # this room's (#2239).
+        unit, words = house.owner_unit(eid)
+        if unit:
+            house.gave_up(check_id, [{"entity_id": eid}],
+                          f"you said it reports in {unit}"
+                          + (f" (“{words}”)" if words else "")
+                          + ", and the heat model read it in the unit "
+                          "Home Assistant labels it with, so its figures are "
+                          "not compared with the other rooms",
+                          kind="explained")
+            continue
         kind, said = house.room_air_verdict(eid)
         if kind in ("marked", "not_air", "broken", "placed"):
             house.gave_up(check_id, [{"entity_id": eid}],
@@ -1271,7 +1284,8 @@ def _space_holds(house: House, eid: str, night: dict, now: float) -> str:
     if not isinstance(entry, dict) or not entry.get("k"):
         return ""
     unit = str((house.snap.get("thermal") or {}).get("unit") or "")
-    attrs = (house.states.get(eid) or {}).get("attributes") or {}
+    # In the unit the owner said it reports in, where they did (#2239).
+    attrs = house.read_state(eid).get("attributes") or {}
     if str(attrs.get("unit_of_measurement") or unit) != unit \
             or unit not in ("°C", "°F"):
         return ""

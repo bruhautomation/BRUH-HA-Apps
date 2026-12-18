@@ -232,18 +232,21 @@ async def collect(session) -> dict:
 def _brain_callers(collected: dict) -> set[str]:
     """``{"automation:<object id>", "script:<key>"}`` for every automation
     and script that calls one of brAIn's own actions."""
-    from checks.automations import calls_brain  # noqa: PLC0415 — one reading
+    from checks.automations import (  # noqa: PLC0415 — one reading
+        brain_targets, calls_brain)
+    targets = brain_targets(collected.get("entities") or (),
+                            collected.get("config_entries") or ())
     by_uid = {str(e.get("unique_id") or ""): str(e.get("entity_id") or "")
               for e in collected.get("entities") or [] if isinstance(e, dict)
               and e.get("platform") == "automation"}
     out = set()
     for cfg in collected.get("automations") or []:
-        if isinstance(cfg, dict) and calls_brain(cfg):
+        if isinstance(cfg, dict) and calls_brain(cfg, targets):
             eid = by_uid.get(str(cfg.get("id") or ""), "")
             if eid.startswith("automation."):
                 out.add("automation:" + eid.split(".", 1)[1])
     for key, cfg in (collected.get("scripts") or {}).items():
-        if isinstance(cfg, dict) and calls_brain(cfg):
+        if isinstance(cfg, dict) and calls_brain(cfg, targets):
             out.add(f"script:{key}")
     return out
 
