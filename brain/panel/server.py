@@ -10594,6 +10594,32 @@ def _rate_limited_now(now: float | None = None) -> float:
     return until if until > now else 0.0
 
 
+def _rate_limit_health(now: float | None = None) -> dict:
+    """The usage limit as health and diagnostics say it (#2237): when
+    brAIn's runs resume and why. The pause this process holds, else the
+    account's own spent window off the usage figures the usage sensors
+    show (`_account_reset_after`): a limit met by runs started outside this
+    process (an automation's task) left the pause unset, and health read
+    ``until: null`` while every one of those runs was refused."""
+    now = time.time() if now is None else now
+    held = _rate_limited_now(now)
+    source = "refused" if held else ""
+    if not held:
+        held = _account_reset_after(now)
+        source = "account" if held else ""
+    return {
+        "until": int(held) or None,
+        # The same time the status line says, for the health verdict's
+        # "resting until" line (`health` has no clock).
+        "until_clock": _house_clock(held) if held else "",
+        # What says so: a refused run ("refused") or the account's own
+        # usage figure at its limit ("account"); "" when nothing holds.
+        "source": source,
+        "streak": int(RATE_LIMIT_STATE.get("streak") or 0),
+        "detail": journal.scrub(RATE_LIMIT_STATE.get("detail") or ""),
+    }
+
+
 def _usage_for_panel(settings: dict) -> dict:
     """`budget_state` plus when the rate-limit pause lifts, for the panel.
 
@@ -11688,6 +11714,10 @@ def _status_payload() -> tuple[dict | None, dict]:
         if counts["queue_count"] is not None else cases.open_count(),
         **counts,
         "status": _brain_status(settings, usage, auth),
+        # What is wrong with brAIn itself, off the last health verdict
+        # (`HEALTH_CACHE`), so Reports' folded line counts it as open
+        # beside Needs you and never says "All quiet" over it (#2238).
+        "faults_open": _faults_open(),
         "brief": _brief_link(),
         "first_look_done": _first_look_done(counts),
         # The version chip in the top bar: the integration Home Assistant
@@ -11703,6 +11733,15 @@ def _status_payload() -> tuple[dict | None, dict]:
         # The header's mark: the choice, the text, the picture's address.
         "header": header_brand.payload(settings),
     }
+
+
+def _faults_open() -> int:
+    """How many problems the last health verdict found. Never raises."""
+    verdict = HEALTH_CACHE.get("verdict")
+    if not isinstance(verdict, dict) or verdict.get("state") == "ok":
+        return 0
+    found = verdict.get("problems")
+    return len(found) if isinstance(found, list) else 0
 
 
 def _devloop_on() -> bool:
@@ -13947,6 +13986,7 @@ async def _run_sre(reason: str = "schedule") -> None:
                      set_aside=await asyncio.to_thread(
                          _sre_set_aside, now, collected.get("states")),
                      explained_keys=sre.explained(state, settled, now))
+    SRE_LIMIT_AFFECTED[:] = list(dig.get("limit_held") or ())[:6]
     summary = {"at": int(now), "reason": reason,
                "records": len(dig["records"]), "available": dig["available"],
                "explained": dig.get("explained", 0), "ran": False,
@@ -15228,14 +15268,22 @@ def _measurement_signals(snapshot: dict, now: float) -> int:
         if ctx.is_set_aside(eid) and not checks.baseline.crosses_safety_limit(
                 st, baseline):
             continue
-        found = baselines.deviation(value, baseline, bucket)
+        # Compared in the unit its band was measured in (#2236): a probe
+        # that reports °F against a band learnt in °C read -4 against -20
+        # and offered a cold freezer to the look as a warm one.
+        own = str((st.get("attributes") or {}).get("unit_of_measurement")
+                  or "")
+        unit = baseline.get("unit") or ""
+        found = baselines.deviation(
+            checks._util.in_unit_of(value, own, unit), baseline, bucket)
         if not found or abs(found["sigmas"]) < MEASURED_SPREADS:
             continue
-        unit = baseline.get("unit") or ""
+        # Said as the sensor reads it, with the house's figure beside it.
+        reads = (numfmt.as_read(value, own) if numfmt.temperature_unit(own)
+                 else numfmt.quantity(found["value"], unit))
         hits.append((abs(found["sigmas"]), {
             "entity_id": eid,
-            "text": (f"{house.label(eid)} is reading "
-                     f"{numfmt.quantity(found['value'], unit)}, "
+            "text": (f"{house.label(eid)} is reading {reads}, "
                      f"{numfmt.number(abs(found['sigmas']))} spreads from "
                      f"its usual {numfmt.quantity(found['median'], unit)}"),
             "value": found["value"],
@@ -15301,6 +15349,10 @@ def _settled_moves(live: list[dict], now: float
             value = None
         if (sig.get("kind") in ("state", "baseline") and value is not None
                 and math.isfinite(value) and isinstance(baseline, dict)):
+            # In the unit its band was measured in (#2236).
+            value = checks._util.in_unit_of(
+                value, str((_NAMES.get(eid) or {}).get("unit") or ""),
+                str(baseline.get("unit") or ""))
             why = _settled_why(sig, eid, value, baseline, bucket, now, once)
         if why:
             held.setdefault(why, []).append(sig)
@@ -20197,6 +20249,10 @@ async def _trial_result(session, row: dict, person_rows: list[dict],
 # failing while the usage limit refused brAIn's runs (`checks.automations.
 # LIMIT_REASON`): the usage-limit fault names them as what it affects.
 LIMIT_AFFECTED: list[str] = []
+# And the ones the overnight check found failing on the limit's refusals in
+# Home Assistant's log (`sre.digest`'s `limit_held`, #2237): kept apart,
+# because every checks pass rewrites the list above.
+SRE_LIMIT_AFFECTED: list[str] = []
 
 
 def _note_limit_affected(result: dict, snapshot: dict) -> None:
@@ -23483,19 +23539,12 @@ def _diagnostics_payload() -> dict:
             # fault row for a run of refused runs names as the way out.
             **{k: usage.get(k) for k in ("resets_at", "week_percent",
                                          "week_resets_at")},
-            "rate_limit": {
-                "until": int(RATE_LIMIT_STATE.get("until") or 0) or None,
-                # The same time the status line says, for the health
-                # verdict's "resting until" line (`health` has no clock).
-                "until_clock": (_house_clock(_rate_limited_now())
-                                if _rate_limited_now() else ""),
-                "streak": int(RATE_LIMIT_STATE.get("streak") or 0),
-                "detail": journal.scrub(RATE_LIMIT_STATE.get("detail") or ""),
-            },
+            "rate_limit": _rate_limit_health(),
             # The automations that call brAIn and failed while the limit
             # refused its runs, which the fault row names as affected
             # rather than each being a problem of its own (#1669).
-            "limit_affected": list(LIMIT_AFFECTED),
+            "limit_affected": list(dict.fromkeys(
+                LIMIT_AFFECTED + SRE_LIMIT_AFFECTED))[:6],
             # Checks waiting for the next usage window (#1674), for the
             # health card's line.
             "deferred_checks": list(DEFERRED_CHECKS["names"]),

@@ -247,15 +247,26 @@ def _cite_owner(house: House, found: list, cid: str = "") -> list:
                 **row, "detail": (detail.rstrip() + " " if detail else "")
                 + cite})
             continue
-        said = house.owner_explained(eid) if "." in eid else None
-        if said and said.get("via") != eid and said.get("check") != cid:
-            said = None
-        text = " ".join(str((said or {}).get("text") or "").split())
-        if not text or text.startswith("you said this is not"):
-            # Or the newest correction they gave about it on any card (a
-            # reason kept with no rule: an insight card's, a fix's).
-            text = " ".join(str(said_map.get(eid) or "").split())
         detail = str((row or {}).get("detail") or "")
+        lead = "You told brAIn"
+        if "." in eid:
+            text = _owner_text(house, eid, cid, said_map)
+        else:
+            # A row naming several things and no one entity (a frost night
+            # naming the outdoor taps and a cold garage) cites what was said
+            # about the first of them that has an answer, by its name
+            # (#2239): the card uses that thing, so it is read beside it.
+            text = ""
+            for item in (row or {}).get("items") or ():
+                item = str(item or "")
+                text = _owner_text(house, item, cid, said_map) \
+                    if "." in item and ":" not in item else ""
+                if text and not (echo(text)
+                                 or text.startswith("you said this is not")
+                                 or text in detail):
+                    lead = f"You told brAIn about {house.label(item)}"
+                    break
+                text = ""
         if (not text or echo(text) or text.startswith("you said this is not")
                 or text in detail):
             out.append(row)
@@ -265,8 +276,23 @@ def _cite_owner(house: House, found: list, cid: str = "") -> list:
             out.append(row)
             continue
         out.append({**row, "detail": (detail.rstrip() + " " if detail else "")
-                    + f"You told brAIn: “{text}”"})
+                    + f"{lead}: “{text}”"})
     return out
+
+
+def _owner_text(house: House, eid: str, cid: str, said_map: dict) -> str:
+    """What the owner said about ``eid`` that a row of check ``cid`` may
+    quote (`_cite_owner`), or "": an answer given about it, or about another
+    entity of its device under this same check; else the newest correction
+    about it on any card (a reason kept with no rule: an insight card's, a
+    fix's)."""
+    said = house.owner_explained(eid)
+    if said and said.get("via") != eid and said.get("check") != cid:
+        said = None
+    text = " ".join(str((said or {}).get("text") or "").split())
+    if not text or text.startswith("you said this is not"):
+        text = " ".join(str(said_map.get(eid) or "").split())
+    return text
 
 
 # How far outside its own usual band (in its own spreads) a row's entity

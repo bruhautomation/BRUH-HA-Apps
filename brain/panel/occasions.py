@@ -342,12 +342,24 @@ def forecast_hours(hourly, *, now: float, tz, unit: str = "°C",
     A provider that gives only a daily (or twice-daily) forecast has no
     hours to keep, so each of its days' lows stands in as one row at six
     in the morning, the usual coldest hour: the frost check runs on a
-    forecast low as it does on an hourly one. Hourly rows, where there
-    are any, are always what is read."""
+    forecast low as it does on an hourly one.
+
+    A day whose daily low is colder than every hour the hourly forecast
+    gives for it keeps that low too, as `forecast_days` does (the colder
+    low of the two), so the frost check and the forecast line brAIn says
+    elsewhere quote one figure (#2235: a card said 33 °F
+    from the hours while the look read 25 °F off the daily low). A low read
+    off a daily row has no hour of its own, and says none (``daily``)."""
     out = _hour_rows(hourly, now, tz)
     if not out:
-        out = _low_rows(daily, now, tz) or _low_rows(hourly, now, tz)
-    return out
+        return _low_rows(daily, now, tz) or _low_rows(hourly, now, tz)
+    coldest: dict[str, float] = {}
+    for row in out:
+        coldest[row["date"]] = min(row["temp"],
+                                   coldest.get(row["date"], row["temp"]))
+    extra = [row for row in _low_rows(daily, now, tz)
+             if row["date"] in coldest and row["temp"] < coldest[row["date"]]]
+    return sorted(out + extra, key=lambda r: r["t"]) if extra else out
 
 
 def _low_rows(rows, now: float, tz) -> list[dict]:
@@ -369,8 +381,11 @@ def _low_rows(rows, now: float, tz) -> list[dict]:
         t = at.timestamp()
         if t < now - 3600 or t > end:
             continue
+        # The usual coldest hour stands in for its time, and is never said
+        # as one (``daily``).
         out.append({"t": int(t), "temp": round(low, 1),
-                    "date": date.isoformat(), "hm": "06:00", "hour": 6})
+                    "date": date.isoformat(), "hm": "06:00", "hour": 6,
+                    "daily": True})
     out.sort(key=lambda r: r["t"])
     return out
 

@@ -1187,7 +1187,10 @@ def _frost_night(forecast: dict, now: float) -> dict | None:
         night_words, day_words = night, ""
     return {"temp": float(low["temp"]), "unit": unit,
             "until": int(until + 3600), "t": float(low["t"]),
-            "hm": str(low.get("hm") or ""), "date": str(low.get("date") or ""),
+            # A daily low's hour is a stand-in (`occasions._low_rows`), so
+            # no time is said for it.
+            "hm": "" if low.get("daily") else str(low.get("hm") or ""),
+            "date": str(low.get("date") or ""),
             "night": night, "night_words": night_words,
             "day_words": day_words}
 
@@ -1398,16 +1401,21 @@ def frost_ahead(snap: dict, now: float) -> list[dict]:
         steps.append("keep the unheated spaces above freezing (a heater, or "
                      "leave a tap dripping)")
     fix = "; ".join(steps)
+    when = " ".join(w for w in (
+        f"around {night['hm']}" if night["hm"] else "overnight",
+        night["day_words"]) if w)
     return [{
         "text": f"{'Below' if below else 'Near'} freezing the night of "
                 f"{night['night_words']}: protect what holds water outside",
-        "detail": (f"The forecast low is {low} around {night['hm']} "
-                   f"{night['day_words']}, {margin_words}. At risk here: "
+        "detail": (f"The forecast low is {low} {when}, {margin_words}. "
+                   "At risk here: "
                    + join_names(names[:MAX_FROST_NAMES],
                                 limit=FROST_SENTENCE_NAMES) + "."
                    + nothing),
         "fix": fix[:1].upper() + fix[1:] + ".",
-        "severity": "warning",
+        # From the same low the title and the detail say (#2235): water
+        # left out freezes below freezing; near it, only the most exposed.
+        "severity": "serious" if below else "warning",
         "fixable": False,
         "entity_id": "",
         # The keys the rule is written under, and the names the card shows
@@ -1415,7 +1423,7 @@ def frost_ahead(snap: dict, now: float) -> list[dict]:
         "items": items,
         "item_names": named,
         "evidence": [{"entity": "", "value": f"forecast low {low}",
-                      "when": f"{night['date']} {night['hm']}"}],
+                      "when": f"{night['date']} {night['hm']}".strip()}],
         # Retired once the cold hours are over, even by a pass that could
         # not read a forecast (`findings_store.resolve_clear`).
         "valid_until": night["until"],

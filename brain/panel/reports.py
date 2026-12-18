@@ -546,7 +546,11 @@ def _rate_limited_row(runs: dict, usage: dict) -> tuple[str, str, str] | None:
     if week_resets and isinstance(week, (int, float)) and week >= 90:
         when.append(f"the weekly window ({week:.0f}% used) resets "
                     f"{week_resets}")
-    held = _clock((usage.get("rate_limit") or {}).get("until"))
+    limit = usage.get("rate_limit") or {}
+    # A held time read off the account's own figure is the reset already
+    # said above, not a pause the scheduler holds.
+    held = (_clock(limit.get("until"))
+            if limit.get("source") != "account" else "")
     detail = ("The account's usage limit is refusing brAIn's runs — this is "
               "the account saying wait, not brAIn failing, and runs resume "
               "by themselves")
