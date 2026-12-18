@@ -871,7 +871,8 @@ export function probeOffline(hass, eid, pts) {
 // its 0% readings. It was called offline, its zeros were cut from its line,
 // and the chart then said Home Assistant had recorded nothing for it. It
 // reads 0%, says for how long, and asks for the probe to be checked: "at 0%
-// for 24 h · check the probe · battery 78%", or ''.
+// for 24 h · check the probe · battery 78%" as `text`, and as `tile` the same
+// without the "at 0%" a tile's own figure already says; or ''.
 export function probeStuck(hass, eid, pts) {
   const st = hass && hass.states && hass.states[eid];
   const v = (pts || []).filter((p) => p && isFinite(p[1]));
@@ -880,7 +881,8 @@ export function probeStuck(hass, eid, pts) {
   let i = v.length - 1; while (i > 0 && v[i - 1][1] === 0) i -= 1;
   const span = v[v.length - 1][0] - v[i][0];
   const bat = batteryOf(hass, eid);
-  return (span >= 3 * 3600000 ? `at 0% for ${Math.round(span / 3600000)} h` : span >= 3600000 ? `at 0% for ${dur(span)}` : 'at 0%') + ' · check the probe' + (bat ? ' · ' + bat : '');
+  const how = span >= 3 * 3600000 ? `for ${Math.round(span / 3600000)} h` : span >= 3600000 ? `for ${dur(span)}` : '';
+  return { how, text: ['at 0%' + (how ? ' ' + how : ''), 'check the probe', bat].filter(Boolean).join(' · '), tile: [how, 'check the probe', bat].filter(Boolean).join(' · ') };
 }
 
 // #1827, #1867: a line that does not fit is shortened by whole words, never

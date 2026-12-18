@@ -991,7 +991,7 @@ const sensor = {
     const old = outdoorStale(ctx.hass, ctx.card.entity);
     // How recently it reported (household rule), beside the unit.
     const fresh = st ? ago(st.last_reported || st.last_updated) : '';
-    const tail = [mc || span || isNaN(parseFloat(st && st.state)) ? '' : unit, off(st) && st ? stateWord(st) : offl || (probe.stuck || '').replace(/^at 0% /, '') || (at ? '' : fresh)].filter(Boolean).join(' · ');
+    const tail = [mc || span || isNaN(parseFloat(st && st.state)) ? '' : unit, off(st) && st ? stateWord(st) : offl || (probe.stuck ? probe.stuck.tile : '') || (at ? '' : fresh)].filter(Boolean).join(' · ');
     return `<div class="box" style="box-shadow:inset 0 0 0 1px var(--line)${old ? ';opacity:.6' : ''}"><div class="row">${ic}<b class="ttl" style="font-size:13px">${esc(ctx.name)}</b>${old ? `<span class="hint">${esc(old)}</span>` : ctx.hint ? `<span class="hint">${esc(ctx.hint)}</span>` : ''}</div><div class="rowb"><span class="mid"${mc || at ? ' style="font-size:18px;font-weight:500;letter-spacing:0;white-space:normal;overflow-wrap:normal"' : ''}>${esc(val)}</span><span class="sm">${esc(tail)}</span></div>${st ? sparkline(ctx.hass, ctx.card.entity, ctx.accent, unit) : ''}</div>`;
   },
   more: (ctx) => histBlock(ctx),

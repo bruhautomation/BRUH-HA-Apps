@@ -384,8 +384,9 @@ Then use it in `dashboard.yaml` as `type: custom:morph-pets`. The contract:
   lists items shows them all or says how many it left out ("Filter, brush
   and 2 more"), never a name cut to "…" with nothing after it.
 - **A group's summary leads with the count of what is on, its names
-  are a part that is shown whole or not at all, and it never sits over the
-  card's title.** A tile for several things
+  are a part that is shown whole or not at all, and a card's header summary
+  is one line ("9 screens on") that never sits over the card's title or its
+  icon at 390px.** A tile for several things
   (lights, equipment, switches, covers, media players, people) says how many
   are on, then how many are off ("3 on · 3 off", "20 of 31 on", "All
   equipment off", "3 of 4 open", "Dana home, Eli away"), and names which are
@@ -406,8 +407,10 @@ Then use it in `dashboard.yaml` as `type: custom:morph-pets`. The contract:
   labelled "avg 62%", never "mixed" on one tile and "1%" on another), and a
   count of members that cannot be reached is labelled ("2 unavailable") or
   moved to the opened card.
-- **A media card lists each screen or speaker once, "On" means
-  something is on it, and a hub is not a screen.** A TV often has several entities: its own media
+- **A media card lists each physical screen or speaker once, grouped by
+  Home Assistant's device id, and an idle, standby or off cast player or
+  speaker with nothing showing is never shown as an On TV; a hub is not a
+  screen.** A TV often has several entities: its own media
   player, a cast player and a remote on the same device. Group them by the
   entity registry's `device_id` (`this._hass.entities[id].device_id`) into
   one row named by the device. Decide rows from the device registry
