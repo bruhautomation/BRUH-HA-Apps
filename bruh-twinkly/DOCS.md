@@ -93,8 +93,7 @@ the Twinkly app. The **My lights** tab shows what is stored and how full the
 memory is:
 
 - **Play** puts any stored effect on, including ones from the Twinkly app.
-- Each stored look says whether it is **Kept** or **Not kept**; tap it to
-  change. A kept look is written back after the memory is cleared to make
+- Each stored look has a **Keep** switch. A kept look is written back after the memory is cleared to make
   room; a look that is not kept is gone once the memory is cleared. Each row
   also says whether it is your look, a built-in look or one from the Twinkly
   app (those cannot be kept).

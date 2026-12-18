@@ -10,6 +10,8 @@ DEFAULT_PORT = 8107
 # The add-on writes this token and the integration sends it as a bearer token.
 # Both sides read /config, so nothing about it crosses a network to arrive.
 TOKEN_PATH = ".bruh_twinkly/api_token"
+# The names given here to each set of lights, written for the add-on's panel.
+NAMES_PATH = ".bruh_twinkly/names.json"
 
 SCAN_INTERVAL_S = 30
 # A summary is quick. An action can render a look and write it into the
