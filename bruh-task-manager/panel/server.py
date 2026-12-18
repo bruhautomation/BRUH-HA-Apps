@@ -46,6 +46,8 @@ import procs  # noqa: E402
 import settings as settings_mod  # noqa: E402
 from ending import Ender  # noqa: E402
 from machine import MachineSampler  # noqa: E402
+import busiest as busiest_mod  # noqa: E402
+from busiest import BusiestPicker  # noqa: E402
 from runaway import RunawayTracker  # noqa: E402
 
 PANEL_DIR = os.path.dirname(os.path.abspath(__file__))
@@ -53,6 +55,8 @@ PORT = int(os.environ.get("PANEL_PORT", "8103"))
 PROC_ROOT = os.environ.get("TASK_MANAGER_PROC", "/proc")
 SHARED = os.environ.get("TASK_MANAGER_SHARED", "/config/.bruh_task_manager")
 VERSION = os.environ.get("ADDON_VERSION", "dev")
+# The last runaway episode survives a restart here (the add-on's own /data).
+RUNAWAY_STATE = os.environ.get("TASK_MANAGER_RUNAWAY_STATE", "/data/runaway.json")
 
 STATIC = {
     "/": ("index.html", "text/html"),
@@ -121,7 +125,8 @@ class Monitor:
 
     def __init__(self, supervisor=None, *, proc_root: str = PROC_ROOT,
                  shared: str | None = SHARED, options=None,
-                 process_sampler=None, ender=None) -> None:
+                 process_sampler=None, ender=None,
+                 runaway_state: str | None = RUNAWAY_STATE) -> None:
         self.supervisor = supervisor
         self.proc_root = proc_root
         self.shared = shared
@@ -130,7 +135,10 @@ class Monitor:
         self.apps = apps_mod.AppSampler(supervisor) if supervisor else None
         self.processes = process_sampler or procs.ProcessSampler(proc_root)
         self.ender = ender or Ender(self.processes)
-        self.runaway = RunawayTracker()
+        state = runaway_state if runaway_state and os.path.isdir(os.path.dirname(runaway_state)) else None
+        self.runaway = RunawayTracker(ncpu=self.machine.ncpu, state_path=state)
+        self.busiest = BusiestPicker()
+        self.busiest_row = None
         self.snapshot: dict = {}
         self.process_view: dict | None = None
         self.jobs: dict[str, dict] = {}
@@ -169,9 +177,12 @@ class Monitor:
             "process_keys": [g["key"] for g in self.process_view["groups"]]
             if self.process_view else [],
             "runaway": {"threshold": opts["runaway_cpu_percent"],
-                        "minutes": opts["runaway_minutes"], "apps": runaway},
+                        "minutes": opts["runaway_minutes"], "apps": runaway,
+                        **self.runaway.summary()},
             "settings": self.settings_payload(),
         }
+        self.busiest_row = self.busiest.update(
+            [a for a in app_rows if not a.get("is_self")])
         self.ender.prune()
         await asyncio.to_thread(self.mirror)
 
@@ -223,17 +234,20 @@ class Monitor:
         snap = self.snapshot
         apps = [a for a in snap.get("apps", []) if not a.get("is_self")]
         measured = [a for a in apps if a.get("cpu") is not None]
-        top = [{"key": a["key"], "name": a["name"], "slug": a.get("slug"),
-                "cpu": a.get("cpu"), "memory_mb": round(a["mem_bytes"] / 1048576, 1)
-                if a.get("mem_bytes") else None}
-               for a in measured[:MIRROR_TOP]]
+        def row(a):
+            return {"key": a["key"], "name": a["name"], "slug": a.get("slug"),
+                    "cpu": a.get("cpu"), "memory_mb": round(a["mem_bytes"] / 1048576, 1)
+                    if a.get("mem_bytes") else None}
+        top = [row(a) for a in measured[:MIRROR_TOP]]
         sample = snap.get("sample_seconds") or 5
         return {
             "version": VERSION,
             "generated_at": snap.get("generated_at"),
             "stale_after_s": max(60, sample * 6),
             "machine": snap.get("machine"),
-            "busiest": top[0] if top else None,
+            # Held steady (busiest.py): None while nothing is notably busy.
+            "busiest": row(self.busiest_row) if self.busiest_row else None,
+            "busiest_floor": busiest_mod.FLOOR_PERCENT,
             "top": top,
             "runaway": snap.get("runaway"),
             "level": (snap.get("level2") or {}).get("level", 1),
