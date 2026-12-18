@@ -846,7 +846,7 @@
   const PLAYER_LIST = (p) => (p.whitelisted ? ['whitelist_remove', 'Unwhitelist'] : ['whitelist_add', 'Whitelist']);
   const PLAYER_MAIN = (p, wl) => [
     ...(wl ? [PLAYER_LIST(p)] : []),
-    p.op ? ['deop', 'Deop'] : ['op', 'Make op'],
+    p.op ? ['deop', 'Remove operator'] : ['op', 'Make operator'],
   ];
   const PLAYER_MORE = (p, wl) => [
     ...(wl ? [] : [PLAYER_LIST(p)]),
@@ -854,7 +854,7 @@
     p.banned ? ['pardon', 'Pardon (unban)'] : ['ban', 'Ban…'],
   ];
   const PLAYER_ASK = {
-    op: (n) => ({ title: `Make ${n} an operator?`, body: ['Operators can run any command on the server.'], ok: `Make ${n} an operator` }),
+    op: (n) => ({ title: `Make ${n} an operator?`, body: ['An operator can use any command in the game: change game mode, give items, teleport, change the time and weather, and kick or ban players.'], ok: `Make ${n} an operator` }),
     ban: (n) => ({ title: `Ban ${n}?`, body: [`${n} will not be able to join until pardoned.`], ok: `Ban ${n}` }),
     kick: (n) => ({ title: `Kick ${n}?`, body: [`${n} is disconnected now and can join again.`], ok: `Kick ${n}` }),
   };
@@ -1557,8 +1557,25 @@
         return items.some((c) => c.players) ? ' · played' : '';
       };
       const count = (items) => items.reduce((n, c) => n + 1 + (c.folded || 0), 0);
+      // Days between two listed days have no snapshot (#2277): the backup
+      // skips an hour when the world did not change, and none is made while
+      // the server is off. Said once, where they would be, so a day is never
+      // silently missing.
+      const noon = (ts) => { const t = new Date(ts * 1000); t.setHours(12, 0, 0, 0); return t; };
+      const gapDay = (t) => t.toLocaleDateString([], { weekday: 'short', month: 'short', day: 'numeric' });
+      const gap = (newer, older) => {
+        const from = noon(older.ts);
+        from.setDate(from.getDate() + 1);
+        const to = noon(newer.ts);
+        to.setDate(to.getDate() - 1);
+        if (from > to) return '';
+        const span = from.toDateString() === to.toDateString() ? gapDay(from) : `${gapDay(from)} – ${gapDay(to)}`;
+        return `<p class="snap-gap muted"><strong>${esc(span)}</strong> · no snapshots. Nobody played, so restoring the day below brings back the world as it was.</p>`;
+      };
+      const list = [...days];
       return head
-        + [...days].map(([d, items], i) => `<details class="snap-day"${i === 0 ? ' open' : ''}><summary>${chevron}<span>${esc(d)} <span class="muted">· ${esc(plural(count(items), 'snapshot'))}${esc(players(items))}</span></span></summary><ul class="snap-list">${rows(items)}</ul></details>`).join('');
+        + list.map(([d, items], i) => (i ? gap(list[i - 1][1][list[i - 1][1].length - 1], items[0]) : '')
+          + `<details class="snap-day"${i === 0 ? ' open' : ''}><summary>${chevron}<span>${esc(d)} <span class="muted">· ${esc(plural(count(items), 'snapshot'))}${esc(players(items))}</span></span></summary><ul class="snap-list">${rows(items)}</ul></details>`).join('');
     };
 
     const renderArchives = () => {
@@ -2041,10 +2058,6 @@
       : '';
     // What the add-on keeps in the world says why it has no Turn off or Remove.
     const kept = item.keep_why ? `<span class="addon-update">${esc(item.keep_why)}</span>` : '';
-    // "Enabled", "Turned off" and "Not in use" are what the row's button
-    // already says (Turn off, Turn on, Use in this world); on a phone they
-    // are left to the button, and only a status no button implies shows.
-    const implied = actions.length && ['active', 'off', 'unused'].includes(item.status) ? ' addon-status-implied' : '';
     row.innerHTML = `
       ${iconHtml(item)}
       <div class="addon-row-main">
@@ -2052,7 +2065,7 @@
         <span class="muted">${meta.filter(Boolean).map(esc).join(' · ')}</span>
         ${updateLine}${clash}${kept}
       </div>
-      <span class="addon-status addon-status-${esc(item.status)}${implied}">${esc(item.status_text)}</span>
+      <span class="addon-status addon-status-${esc(item.status)}">${esc(item.status_text)}</span>
       <div class="addon-row-actions">${actions.join('')}${remove}</div>
       <div class="addon-note" aria-live="polite"></div>`;
     return row;

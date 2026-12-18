@@ -6,8 +6,9 @@
 Which snapshots stay is `panel/snapshots.prune_plan`, the rule the Backups
 tab's list agrees with: the newest N, every one taken while somebody was on
 and the one either side of each stretch of play, every manual one, every one
-taken before a restore or a world change, and every one whose players were
-not recorded. Only quiet scheduled snapshots older than that go.
+taken before a restore or a world change, every one whose players were
+not recorded, and the newest of any day none of those keeps (in the house's
+time zone). Only quiet scheduled snapshots older than that go.
 
 How it changes history, and why it is safe (#2002: the old prune moved
 `refs/heads/main` to the very first snapshot, and did nothing on `master`):
