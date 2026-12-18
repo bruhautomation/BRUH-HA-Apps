@@ -108,11 +108,17 @@ def house_tz() -> dt.tzinfo:
 
 
 def clock(value: Any) -> str:
-    """A time of day for a `detail` line ('14:20'), in the house's zone."""
+    """A time of day for a `detail` line ('2:20 PM' or '14:20'), in the
+    house's zone and clock."""
     ts = parse_ts(value)
     if ts is None:
         return "an unknown time"
-    return dt.datetime.fromtimestamp(ts, tz=house_tz()).strftime("%H:%M")
+    moment = dt.datetime.fromtimestamp(ts, tz=house_tz())
+    try:
+        import numfmt  # noqa: PLC0415 — panel-local, the house's clock (#2282)
+        return numfmt.house_clock(moment.hour, moment.minute)
+    except Exception:  # noqa: BLE001 — a 24-hour time beats no time
+        return moment.strftime("%H:%M")
 
 
 def when(value: Any) -> str:

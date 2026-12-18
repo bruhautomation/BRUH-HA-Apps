@@ -31,6 +31,8 @@ from __future__ import annotations
 
 import time
 
+import numfmt
+
 STATES = ("watching", "paused", "needs_restart", "signed_out", "degraded")
 LABELS = {
     "watching": "Watching",
@@ -81,7 +83,8 @@ def derive(*, signed_in: bool, auth_state: str = "", auth_checked_at: float = 0,
     now = time.time() if now is None else float(now)
     if clock is None:
         def clock(ts: float) -> str:  # noqa: E306
-            return time.strftime("%H:%M", time.localtime(ts))
+            local = time.localtime(ts)
+            return numfmt.house_clock(local.tm_hour, local.tm_min)
     look = float(last_look_at or 0) or None
     out = {"state": "watching", "since": None, "back_at": None,
            "last_look_at": int(look) if look else None}

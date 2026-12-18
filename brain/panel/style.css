@@ -6458,6 +6458,12 @@ input[type="range"]:focus-visible { outline: 2px solid var(--accent); outline-of
 .qwaiting {
   margin: 0; font-size: var(--fs-meta); line-height: var(--lh-meta); color: var(--ink-3);
 }
+/* "brAIn has 2 questions for you" and the press that opens them (#2283). */
+.qpersq { display: flex; flex-wrap: wrap; align-items: center; gap: var(--sp-2);
+  margin: 0 0 var(--sp-3); }
+.qpersq .qpersqtext { margin: 0; flex: 1 1 12em; font-size: var(--fs-body);
+  line-height: var(--lh-body); color: var(--ink-2); }
+@media (pointer: coarse) { .qpersq .btn { min-height: 44px; } }
 
 /* An Urgent card is set apart from the ordinary problems by a band down its
    leading edge in the urgent colour — beside the word "Urgent" on its chip,
@@ -6710,9 +6716,7 @@ p.qplanline { margin: 0; font-size: var(--fs-body); line-height: var(--lh-body);
 /* ---------------------------------------------------------------- Sections
    One segmented control over the tab you are on: Insights · Needs you ·
    History, or Knowledge · Timeline · House book. A pill track whose active
-   segment is a raised chip; one styled select below 640px, because three
-   labels and a count in a phone's row is a row that wraps or scrolls
-   sideways, and the select is the same choice in one control. */
+   segment is a raised chip, at every width (see the phone rule below). */
 .segnav { display: flex; align-items: center; margin-block: 0 var(--sp-5); }
 .segnav[hidden] { display: none; }
 .segnav .segbtns {
@@ -6773,9 +6777,15 @@ p.qplanline { margin: 0; font-size: var(--fs-body); line-height: var(--lh-body);
 }
 .segnav .segcount[hidden] { display: none; }
 .segnav .segsel { display: none; width: 100%; }
+/* A phone: every section's name on screen, one row as wide as the pane
+   (#2281: a "Cards" select hid Needs you, Notes and History). Each segment
+   is as wide as its name and the rest is shared out, the way the shell's
+   phone row has drawn them; narrower than four fit, the strip scrolls with
+   its fade, never cutting a name. */
 @media (max-width: 639.98px) {
-  .segnav .segbtns { display: none; }
-  .segnav .segsel { display: block; }
+  .segnav .segbtns { display: flex; width: 100%; }
+  .segnav .segbtn { flex: 1 0 auto; justify-content: center;
+    padding: 0 var(--sp-1); gap: var(--sp-1); }
 }
 
 /* A pane's own heading: one title per screen and a line of what it is for,
@@ -7291,6 +7301,8 @@ button.kfactsubj:hover { color: var(--accent-2);
 .bookentry .booktext { color: var(--ink); }
 .bookentry .bookfoot { display: flex; align-items: center; gap: var(--sp-2); }
 .bookentry .bookfoot .upchips { flex: 1 1 auto; min-width: 0; }
+/* A long name is the chip's, wrapped inside it, never cut (#2285). */
+.bookentry .bookfoot .upchip { max-width: 100%; overflow-wrap: anywhere; }
 .bookentry .bookact { flex: none; margin-left: auto; width: 32px; height: 32px; }
 .bookentry .bookedit { grid-column: 1 / -1; width: 100%; font: inherit;
   font-size: var(--fs-control); padding: var(--sp-2); border-radius: var(--control-radius);

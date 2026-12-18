@@ -2122,6 +2122,12 @@ def _house_clock(ts: float, style: str | None = None) -> str:
     return numfmt.moment(ts, tz, style=style or _clock_style())
 
 
+def _clock_at(ts: float) -> str:
+    """A moment's time of day in the house's zone and clock (#2282)."""
+    local = _local_now(ts)
+    return numfmt.house_clock(local.hour, local.minute)
+
+
 def _clock_style() -> str:
     """'12h' or '24h': the house's country off Core's config, else its
     timezone. Best effort — an unreadable config is the zone's answer."""
@@ -7568,7 +7574,7 @@ async def _generate(insight_id: str) -> None:
     if job.get("scheduled") and paused_until:
         REFRESH_HOLDS[insight_id] = {
             "why": "the account's usage limit said wait; cards resume at "
-                   + time.strftime("%H:%M", time.localtime(paused_until)),
+                   + _clock_at(paused_until),
             "at": int(time.time())}
         await _refresh_card_figures(insight_id)
         _set_job(insight_id, state="done", error="")
@@ -10815,8 +10821,7 @@ async def _scheduler() -> None:
         if time.time() < float(RATE_LIMIT_STATE.get("until") or 0):
             _set_gate("rate_limited",
                       "the account's usage limit said wait; cards resume at "
-                      + time.strftime("%H:%M", time.localtime(
-                          RATE_LIMIT_STATE["until"])))
+                      + _clock_at(RATE_LIMIT_STATE["until"]))
             continue
         _set_gate(None)
         # The weekly top-up, past every gate above on purpose: proposing
@@ -11703,6 +11708,12 @@ def _status_payload() -> tuple[dict | None, dict]:
                      "shell_url": "/" + shell_link.SHELL_URL},
         # The header's mark: the choice, the text, the picture's address.
         "header": header_brand.payload(settings),
+        # "brAIn has 2 questions for you" (⚙ › Personality's own count), so
+        # Needs you can say so and open them (#2283).
+        "personality_questions": _personality_questions(),
+        # The house's clock ('12h' or '24h', '' when nothing says), so every
+        # time the page writes is in the style its sentences are (#2282).
+        "clock_style": numfmt.house_clock_style(),
     }
 
 
@@ -11895,6 +11906,8 @@ async def h_status(request: web.Request) -> web.Response:
     settings = read["settings"]
     return web.json_response({
         "version": ADDON_VERSION,
+        "clock_style": read.get("clock_style", ""),
+        "personality_questions": read.get("personality_questions", ""),
         "authenticated": bool(auth),
         "auth_type": auth["type"] if auth else None,
         "auth_source": auth.get("source") if auth else None,
@@ -14234,6 +14247,11 @@ def _book_payload() -> dict:
         for sec in book["sections"]:
             for e in sec["entries"]:
                 e["rooms"] = _book_rooms(e)
+                # A line written before the book said times in the house's
+                # clock is shown in it (#2282); what a person typed or
+                # edited stays in their words.
+                if not e.get("edited") and e.get("by") != house_book.YOU_KEY:
+                    e["text"] = numfmt.said_clocks(e.get("text"))
     return {**_maint_status("book"), "book": book,
             "sections": [{"key": k, "title": t} for k, t in house_book.SECTIONS.items()],
             "published": state.get("published"),
@@ -15596,7 +15614,7 @@ async def _safety_clear(entity: str, state: dict, when: float) -> bool:
         ts = int(trip.get("ts") or 0)
         if not ts:
             return False
-        stamp = f"{_local_now(when):%H:%M}"
+        stamp = _clock_at(when)
         row = await asyncio.to_thread(
             findings_store.annotate, ts,
             f"The sensor reported {state.get('state') or 'clear'} at {stamp}.")
@@ -17912,7 +17930,7 @@ async def _file_safety_case(signal: dict, why: str, run_id: str,
     local = _local_now(now)
     base = str(signal.get("text") or signal.get("subject") or "").strip()
     text = (f"{base} ({local:%a} {local.day} {local:%b}, "
-            f"{local:%H:%M})")[:findings_store.MAX_TEXT]
+            f"{numfmt.house_clock(local.hour, local.minute)})")[:findings_store.MAX_TEXT]
     row = {
         "text": text,
         "claim": text,
@@ -29717,9 +29735,9 @@ def _when_words(until: int) -> str:
     local = _local_now(until)
     today = _local_now(time.time())
     if local.date() == today.date():
-        return f"at {local:%H:%M}"
+        return f"at {_clock_at(until)}"
     if (local.date() - today.date()).days == 1:
-        return f"tomorrow at {local:%H:%M}"
+        return f"tomorrow at {_clock_at(until)}"
     return f"on {local:%a} {local.day} {local:%b}"
 
 
@@ -32630,19 +32648,25 @@ def development_mode() -> bool:
         return False
 
 
+def _personality_questions() -> str:
+    """"<name> has 2 questions for you" while the presence loop has
+    something to ask, else "". ⚙'s Personality row and Needs you say the
+    same line (#2283). Never raises."""
+    try:
+        if presence.active()[0]:
+            return presence.waiting_line(
+                presence.load(), time.time(), personality.assistant_name())
+    except Exception as exc:  # noqa: BLE001 — a row is never a failure
+        log.debug("could not count the questions waiting: %s", exc)
+    return ""
+
+
 def _personality_row() -> str:
     """⚙'s Personality row: who it is, and — because it leads — that it has
     something to ask when it does. Never raises."""
     row = personality.summary(personality.load())
-    try:
-        if presence.active()[0]:
-            waiting = presence.waiting_line(
-                presence.load(), time.time(), personality.assistant_name())
-            if waiting:
-                row = f"{row} · {waiting}"
-    except Exception as exc:  # noqa: BLE001 — a row is never a failure
-        log.debug("could not count the questions waiting: %s", exc)
-    return row
+    waiting = _personality_questions()
+    return f"{row} · {waiting}" if waiting else row
 
 
 def _personality_lines() -> str:

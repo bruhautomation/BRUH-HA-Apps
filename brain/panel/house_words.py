@@ -72,7 +72,9 @@ def _local(day: dt.date, hour: int, minute: int,
 
 
 def _clock(moment: dt.datetime) -> str:
-    return moment.strftime("%H:%M")
+    # The house's clock, the one every shown time is in (#2282).
+    import numfmt  # noqa: PLC0415 — a leaf, imported where it is used
+    return numfmt.house_clock(moment.hour, moment.minute)
 
 
 def _date_clock(moment: dt.datetime) -> str:

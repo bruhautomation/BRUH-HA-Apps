@@ -90,6 +90,7 @@ from pathlib import Path
 import atomic_write
 import features
 import house_words
+import numfmt
 import personality
 import prompt_kit
 import textclip
@@ -1590,7 +1591,7 @@ def _ago(now: float, then: float, tz) -> str:
     days = int((_day_start(now, tz) - _day_start(then, tz)) // 86400)
     when = "today" if days <= 0 else "yesterday" if days == 1 else \
         f"{local:%A}"
-    return f"{when} {local:%H:%M}"
+    return f"{when} {numfmt.house_clock(local.hour, local.minute)}"
 
 
 def prompt(state: dict, people: dict, now: float, *, tz=None,

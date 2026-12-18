@@ -762,10 +762,37 @@ function renderAuth() {
   syncHomeTab();
 }
 
+// The house's one clock (#2282): every time of day the page writes goes
+// through here, in the style its sentences are said in — the 12- or 24-hour
+// preference Home Assistant holds for this person (the shell's
+// `state.clock`), else the house's own (`clock_style` on the status poll,
+// `numfmt.house_clock_style`), else the browser's. Never a leading zero on
+// a 12-hour time ("4:17 PM", not "04:17 PM" or "4:17 pm"): the spelling
+// the server's own sentences use (`numfmt.clock_time`).
+function clockText(d, clock) {
+  const style = clock || shellState.clock
+    || { "12h": 12, "24h": 24 }[(state.status || {}).clock_style] || 0;
+  const mm = String(d.getMinutes()).padStart(2, "0");
+  if (style === 12) return `${d.getHours() % 12 || 12}:${mm} ${d.getHours() < 12 ? "AM" : "PM"}`;
+  if (style === 24) return `${String(d.getHours()).padStart(2, "0")}:${mm}`;
+  return d.toLocaleTimeString([], { hour: "numeric", minute: "2-digit" });
+}
+
 function fmtClock(epoch) {
   const d = new Date(epoch * 1000);
-  return isNaN(d.getTime()) ? "" :
-    d.toLocaleTimeString([], { hour: "numeric", minute: "2-digit" });
+  return isNaN(d.getTime()) ? "" : clockText(d);
+}
+
+// A span of clock times: "4:10 PM–6:05 PM", and with the end's weekday
+// when it is on another day than the start ("11:40 PM–Sat 1:05 AM"), so a
+// stretch across midnight does not read as running backwards (#2282).
+function clockSpan(a, b, sep = "\u2013") {
+  const x = new Date(a * 1000);
+  const y = new Date(b * 1000);
+  const end = fmtClock(b);
+  if (isNaN(x.getTime()) || isNaN(y.getTime())) return `${fmtClock(a)}${sep}${end}`;
+  const other = x.toDateString() !== y.toDateString();
+  return `${fmtClock(a)}${sep}${other ? `${WEEKDAY_WORDS[y.getDay()]} ` : ""}${end}`;
 }
 
 // Token counts, the way the panel says them everywhere: 41231 -> "41.2k".
@@ -5113,7 +5140,7 @@ function devHeldReason(r, data, capped) {
     let when = "tomorrow";
     if (held.frees_at) {
       const d = new Date(held.frees_at * 1000);
-      const time = d.toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
+      const time = fmtClock(held.frees_at);
       when = d.toDateString() === new Date().toDateString()
         ? time : d.toLocaleDateString([], { weekday: "short" }) + " " + time;
     }
@@ -9227,8 +9254,31 @@ function todayGroup(g, items) {
   return sec;
 }
 
+// What ⚙ › Personality has to ask (`personality_questions` on the status
+// poll: "brAIn has 2 questions for you"), as a line on Needs you with the
+// press that opens them (#2283). It is about how brAIn should be, not
+// about the house, so it is said and never counted.
+function personalityQuestions() {
+  return String(((state.status || {}).personality_questions) || "");
+}
+
+function personalityQuestionsLine(words) {
+  const row = el("div", "qpersq");
+  row.appendChild(el("p", "qpersqtext", `${words}.`));
+  const go = el("button", "btn small", "Answer");
+  go.type = "button";
+  go.setAttribute("aria-label", `Answer: ${words}`);
+  go.addEventListener("click", async () => {
+    await openSettings();
+    showSettingsSection("personality");
+  });
+  row.appendChild(go);
+  return row;
+}
+
 function renderFindings() {
   todayState.restartShown = restartPending();
+  todayState.persQShown = personalityQuestions();
   renderTodayChrome();
   const list = $("#findList");
   if (!list) return;
@@ -9242,9 +9292,11 @@ function renderFindings() {
       // need their hands. An empty queue over a full list said two things.
       // The lead line (and a pending restart) is still the first thing said.
       list.appendChild(todayLead(todayGroups(cards), todoRows().length));
+      if (todayState.persQShown) list.appendChild(personalityQuestionsLine(todayState.persQShown));
     } else {
       const groups = todayGroups(cards);
       list.appendChild(todayLead(groups));
+      if (todayState.persQShown) list.appendChild(personalityQuestionsLine(todayState.persQShown));
       const waiting = cards.filter((c) => c.unchecked).length;
       if (waiting) list.appendChild(waitingNote(waiting));
       GROUP_ORDER.forEach((g) => {
@@ -9265,8 +9317,8 @@ function renderTodayChrome() {
   renderTodayStatus();
   renderTodaySetup();
   // The restart card comes and goes with the status poll, not the lists'.
-  if (restartPending() !== !!todayState.restartShown) {
-    todayState.restartShown = restartPending();
+  if (restartPending() !== !!todayState.restartShown
+      || personalityQuestions() !== (todayState.persQShown || "")) {
     renderFindings();
   }
 }
@@ -10331,6 +10383,7 @@ function factSubjectLabel(subject) {
   }
   // The server names every subject it can (`facts_store.subject_word`);
   // this is the same reading for one it sent no name for.
+  if (s === "person:me") return "Someone, not recorded who";
   if (s.startsWith("person:")) {
     return s.slice(7).replace(/_/g, " ").replace(/\b\w/g, (c) => c.toUpperCase());
   }
@@ -13411,8 +13464,7 @@ const CAUSE_WORDS = {
 };
 
 function actTime(ts) {
-  return new Date(ts * 1000).toLocaleTimeString([],
-    { hour: "2-digit", minute: "2-digit" });
+  return fmtClock(ts);
 }
 
 // The label between Earlier and Later says what the length select beside
@@ -13646,17 +13698,17 @@ function epWhen(ep, reads) {
   if (ep.kind === "restart" && ep.last === "started") return `at ${actTime(ep.ended)}`;
   // A device that did the same short thing again and again is one row
   // over the stretch it kept doing it (`episodes._fold_repeats`).
-  if (ep.kind === "repeat") return `${at}–${actTime(ep.ended)}`;
+  if (ep.kind === "repeat") return clockSpan(ep.started, ep.ended);
   if (reads === "moment") {
     return ep.open ? `since ${at}` : `at ${at}`;
   }
   if (reads === "count") {
-    const span = ep.count > 1 ? ` · ${at}–${actTime(ep.ended)}` : ` · ${at}`;
+    const span = ep.count > 1 ? ` · ${clockSpan(ep.started, ep.ended)}` : ` · ${at}`;
     return `${ep.count}×${span}`;
   }
   if (ep.open) return `since ${at} · ${epFor(ep.duration_s)} so far`;
   if (ep.duration_s < 60) return at;
-  return `${at}–${actTime(ep.ended)} · ${epFor(ep.duration_s)}`;
+  return `${clockSpan(ep.started, ep.ended)} · ${epFor(ep.duration_s)}`;
 }
 
 // The state, in as few words as it takes. A single-change episode is one
@@ -13751,7 +13803,7 @@ function actDayWord(ts) {
 
 function awaySentence(spans) {
   const done = spans.filter((s) => !s.ongoing)
-    .map((s) => `from ${actTime(s.start)} to ${actTime(s.end)}`);
+    .map((s) => `from ${clockSpan(s.start, s.end, " to ")}`);
   const now = spans.find((s) => s.ongoing);
   const list = (xs) => xs.length < 2 ? xs.join("")
     : `${xs.slice(0, -1).join(", ")} and ${xs[xs.length - 1]}`;
@@ -14952,10 +15004,7 @@ function openThemeSwitch(on) {
 // AM/PM when it is 12-hour and the date ("Fri, Oct 30") beside it, stacked
 // over the time on a phone (style.css).
 function shellClockParts(now, clock) {
-  const opts = { hour: "numeric", minute: "2-digit" };
-  if (clock === 12) opts.hour12 = true;
-  if (clock === 24) opts.hourCycle = "h23";
-  const time = new Intl.DateTimeFormat([], opts).format(now).trim();
+  const time = clockText(now, clock);
   const date = weekdayDate(now.getTime() / 1000);
   return { date, time };
 }
@@ -19669,13 +19718,15 @@ function bookPlain(text) {
     (names[id] && names[id].name) ? names[id].name : obj.replace(/_/g, " "));
 }
 
-// What a citation chip says: a short name only. A fact's chip is the word
-// for what it is and the fact's own sentence moves to a note under the line;
-// any other label that is long, or is a bare id, is the kind's word or the
-// id's words. `note` is "" unless there is something more to read.
+// What a citation chip says: the name of what the line came from. A fact's
+// chip is the word for what it is and the fact's own sentence moves to a
+// note under the line; anything else is cited by its name however long it
+// is (the chip wraps), because a long automation name printed as a loose
+// line under a generic "An automation" chip read as part of the sentence
+// (#2285). The kind's word is for a source with no name. `note` is "" unless
+// there is a fact's sentence to read.
 const BOOK_KIND_WORDS = { automation: "An automation", script: "A script", scene: "A scene",
   area: "A room", entity: "A device", fact: "Something brAIn learned" };
-const BOOK_CHIP_MAX = 32;
 function bookChip(src, entry) {
   let label = bookPlain(src.label || "").trim();
   // An automation or script with no name of its own is cited by its id.
@@ -19687,8 +19738,7 @@ function bookChip(src, entry) {
       === label.replace(/\W+/g, "").toLowerCase();
     return { name: kindWord, note: label && !same ? label : "" };
   }
-  if (label && label.length <= BOOK_CHIP_MAX) return { name: label, note: "" };
-  return { name: kindWord || "A source", note: label };
+  return { name: label || kindWord || "A source", note: "" };
 }
 
 // One line of the book: its words, what they came from, and the two
@@ -19747,7 +19797,7 @@ function bookEntryNode(entry) {
     chips.appendChild(el("span", "upchip" + (src.key === "you" ? " you" : ""), chip.name));
     if (chip.note) notes.push(chip.note);
   }
-  // A longer note a chip used to hold is ordinary text under the line.
+  // A fact's own sentence is ordinary text under the line.
   notes.forEach((n) => li.appendChild(el("p", "booknote", n)));
   if (entry.edited) chips.appendChild(el("span", "upchip you", "Edited by you"));
   foot.appendChild(chips);
