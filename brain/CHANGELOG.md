@@ -2,6 +2,12 @@
 
 All notable changes to **brAIn**, newest first. This project adheres to [Semantic Versioning](https://semver.org).
 
+## 5.5.153
+
+### Removed
+
+- Reverted 5.5.104 (#940): holding back the Resident's unmeasured reports about lights, speakers, updates and power readings across the house while most of its reports are passed over did not stop them being passed over, and the fault came back on the house after the update (#577). The Resident is judged by the record about the same thing, as before 5.5.104.
+
 ## 5.5.152
 
 ### Fixed
