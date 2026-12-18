@@ -1,5 +1,18 @@
 # Changelog
 
+## 0.4.9
+
+### Changed
+
+- Setup shows Claude Code's sign-in once, at the top, with one Test button per way of driving it ("Test like a person", "Test the extension"), and no section points at another's step number (#2252).
+- Live browser is folded while nothing is running, opens by itself when an errand runs or needs you, and can still be opened by hand (#2255).
+
+### Fixed
+
+- A passed Test says it passed and when, with the report folded away; the sandbox note moved from Setup into the documentation (#2251).
+- New errand's Claude extension choice no longer says it needs setup when every step is done; with a step missing it names that step and offers Show it in Setup (#2253).
+- A failed Last errand says why in one plain line (for a usage limit, when it resets), mentions a cart it had started, and offers Try again and Follow up (#2254).
+
 ## 0.4.8
 
 ### Changed

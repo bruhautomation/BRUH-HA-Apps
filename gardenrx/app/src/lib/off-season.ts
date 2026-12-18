@@ -6,16 +6,34 @@ import type { LastPickDay } from '@/lib/last-pick';
 import { LOCATION } from '@/config/thresholds';
 import { stageLabel } from '@/lib/stage-color';
 
+/** A resting crop group's dated job, as Today's headline names it: `open`
+ *  when its weeks before spring have begun (optional work now), otherwise
+ *  `from` is the day it starts ("Jan 23"), `daysAway` from today. */
+export type SeasonJob = {
+  names: string;
+  does: string;
+  open: boolean;
+  from: string;
+  daysAway: number;
+};
+
 /** One line of Today's off-season section: a headline, why, and where it leads.
- *  `job` is set when the line's dated job is open now (its weeks before
- *  spring have begun): optional work Today's headline can name. */
+ *  `job` is the line's dated job, when the stage has one and a spring to
+ *  count it from. */
 export type SeasonLine = {
   key: string;
   title: string;
   detail: string;
   href: string;
-  job?: { names: string; does: string };
+  job?: SeasonJob;
 };
+
+/** The job Today's headline names while the garden rests: one already open,
+ *  else the one that starts soonest. Null when no line has a dated job. */
+export function headlineJob(lines: SeasonLine[]): SeasonJob | null {
+  const jobs = lines.flatMap((l) => (l.job ? [l.job] : []));
+  return jobs.find((j) => j.open) ?? [...jobs].sort((a, b) => a.daysAway - b.daysAway)[0] ?? null;
+}
 
 const MONTH_DAY = new Intl.DateTimeFormat('en-US', { month: 'short', day: 'numeric' });
 
@@ -114,14 +132,18 @@ export function offSeasonLines(input: {
     // date to count from, the job is left out rather than said undated.
     let jobText = '';
     let jobOpen = false;
+    let job: Omit<SeasonJob, 'names'> | null = null;
     if (info.job && wake && wakeInfo && wakeOn) {
       const lead = info.job.weeksBeforeWake * 7;
       if (lead > 0 && wake.daysAway <= lead) {
         jobOpen = true;
         jobText = `${info.job.does} now, before ${wakeInfo.label} around ${wakeOn}.`;
+        job = { does: info.job.does, open: true, from: '', daysAway: 0 };
       } else {
-        const from = MONTH_DAY.format(new Date(now.getTime() + (wake.daysAway - lead) * 86400000));
+        const daysAway = wake.daysAway - lead;
+        const from = MONTH_DAY.format(new Date(now.getTime() + daysAway * 86400000));
         jobText = `${info.job.does} from ${from}.`;
+        job = { does: info.job.does, open: false, from, daysAway };
       }
     }
     const wakeText =
@@ -144,7 +166,7 @@ export function offSeasonLines(input: {
       title: names,
       detail: detail.filter(Boolean).join(' '),
       href: '/crops',
-      ...(jobOpen && info.job ? { job: { names, does: info.job.does } } : {}),
+      ...(job ? { job: { names, ...job } } : {}),
     });
   }
 

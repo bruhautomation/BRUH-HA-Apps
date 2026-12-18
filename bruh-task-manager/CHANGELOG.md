@@ -1,5 +1,14 @@
 # Changelog
 
+## 0.2.2
+
+### Fixed
+
+- Busiest app no longer flips between two nearly idle apps: another app takes over only after leading clearly for three minutes, and below 5% of the machine it reads "Nothing notably busy" (#2247).
+- Runaway app now catches an app holding one CPU core busy on a machine with several cores, which the whole-machine threshold alone could never reach; each runaway says why it counted (#2248).
+- The sensors write to history about once a minute at idle instead of every 15 seconds, and the top list is kept out of the recorder (#2249).
+- Runaway app keeps the last episode (app, peak, start and end) after it clears, or says none since when, and says when it last checked (#2250).
+
 ## 0.2.1
 
 ### Changed

@@ -5,6 +5,14 @@ All notable changes to the **BRUH Minecraft Server** add-on are documented here.
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and this
 project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## 1.21.4
+
+### Fixed
+
+- Backups no longer lose whole quiet days: pruning keeps the last snapshot of every day, the list shows a plain line where days have no snapshot, and Last backup reads the newest snapshot rather than the last time the branch moved (#2277).
+- Players: the buttons say Make operator and Remove operator, and one line says what an operator can do in the game (#2278).
+- Add-ons on a phone: names no longer break mid-word, and every plugin, data pack and resource pack row shows whether it is on, as on a laptop (#2279).
+
 ## 1.21.3
 
 ### Changed

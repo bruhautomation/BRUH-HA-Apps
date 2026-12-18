@@ -120,6 +120,12 @@ An app using at least the **threshold** share of the machine's CPU (default
 a banner on the panel, a mark on its row, and the **Runaway app** binary
 sensor turns on. A short burst, like an update or a backup, does not count,
 and a reading the Supervisor could not take does not reset the clock.
+
+Every figure is a share of the WHOLE machine, so on a machine with several
+cores an app stuck in a loop on one core is a small share (12.5% on eight
+cores) and would never reach the threshold. So an app that keeps one core
+busy for the same time is marked as running away too, and the reason says
+which of the two it was. The threshold still means what it says.
 **Nothing is stopped automatically.** What to do is your decision, or an
 automation's.
 
@@ -133,13 +139,15 @@ adds, on one *BRUH Task Manager* device:
 |---|---|
 | CPU | The whole machine's CPU, % |
 | Memory used | The whole machine's memory, % (used and total bytes as attributes) |
-| Busiest app | The name of the app using the most CPU; its slug, CPU and memory, and the top ten, as attributes |
+| Busiest app | The app using the most CPU, held steady: another app takes its place only after leading it clearly for a few minutes, and below 5% of the machine it reads *Nothing notably busy*. Its slug, CPU and memory, and the top ten (not kept in history), as attributes |
 | Busiest app CPU | That app's CPU, % |
-| Runaway app | On while an app is running away; the apps (with their slugs), the threshold and the time as attributes |
+| Runaway app | On while an app is running away; the apps (with their slugs and why), the threshold and the time as attributes. When off, the last app that ran away (peak, start, end), or since when none has, and when the add-on last checked |
 
 The measurements go unavailable if the add-on stops measuring. **Runaway
 app** goes *unknown* rather than off, with the reason as an attribute,
 because "the add-on could not look" is not "nothing is running hot".
+The sensors write a new reading to history when it changed meaningfully, or
+at most about once a minute for small changes, not every 15 seconds.
 
 An automation that restarts a runaway app uses Home Assistant's own action:
 

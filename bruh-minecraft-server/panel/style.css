@@ -607,23 +607,19 @@ footer {
   main > footer { margin: var(--section-gap) calc(-1 * var(--gutter)) calc(-1 * var(--sp-4)); flex-direction: column; align-items: flex-start; gap: 0; }
   footer .sep { display: none; }
 
-  /* Two lines at most: the name over what it is, with Turn off (or Turn on,
-     or Use in this world) and "…" beside it, and Remove under "…". A status
-     the button already says is left to the button; one it does not say
-     (restart, next start) goes under the name. */
-  /* The mark is left to the desk: beside two buttons it cost the name and
+  /* The name and what it is take the row's whole width, so a name never
+     breaks inside a word beside a wide button; under it, the status (as at
+     the desk: Enabled, Turned off, Not in use) on the left and the row's
+     button and "…" on the right. */
+  /* The mark is left to the desk: beside the name it cost the name and
      what it is a second line on every row. */
-  #addon-world .addon-row { grid-template-columns: minmax(0, 1fr) auto; gap: var(--sp-1) var(--sp-2); }
+  #addon-world .addon-row { grid-template-columns: minmax(0, 1fr) auto; gap: var(--sp-2); }
   .addon-row .addon-icon { display: none; }
-  .addon-row .addon-row-main { grid-column: 1; grid-row: 1; }
-  .addon-row .addon-row-actions { grid-column: 2; grid-row: 1; flex-wrap: nowrap; }
+  #addon-world .addon-row .addon-row-main { grid-column: 1 / -1; grid-row: 1; }
+  #addon-world .addon-row .addon-row-actions { grid-column: 2; grid-row: 2; flex-wrap: nowrap; }
   .addon-row .addon-row-actions .btn { padding: 0 var(--sp-3); }
-  .addon-row .addon-status {
-    grid-column: 1 / -1; grid-row: 2; justify-self: start; white-space: normal;
-    padding: 0; border: 0; background: none;
-  }
+  #addon-world .addon-row .addon-status { grid-column: 1; grid-row: 2; justify-self: start; white-space: normal; }
   #addon-world .addon-row .addon-note { grid-column: 1 / -1; }
-  .addon-row .addon-status-implied { display: none; }
   .software-row { grid-template-columns: minmax(0, 1fr); }
   .software-row .addon-status, .software-when { justify-self: start; }
   .setup-card { padding: var(--card-pad); }
@@ -1265,7 +1261,8 @@ footer {
 
 /* Backups: older snapshots fold under their day; Restore is a quiet button. */
 .snap-day { display: flex; flex-direction: column; gap: var(--sp-2); }
-.snap-day + .snap-day, .snap-count + .snap-day { margin-top: var(--sp-2); }
+.snap-day + .snap-day, .snap-count + .snap-day, .snap-gap + .snap-day { margin-top: var(--sp-2); }
+.snap-gap { margin: var(--sp-2) 0 0; padding-left: calc(16px + var(--sp-2)); }
 .snap-day summary { cursor: pointer; list-style: none; min-height: var(--btn-h); display: flex; align-items: center; gap: var(--sp-2); }
 
 /* Players */

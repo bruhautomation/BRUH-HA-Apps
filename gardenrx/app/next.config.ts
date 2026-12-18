@@ -1,3 +1,5 @@
+import { readFileSync } from 'node:fs';
+import path from 'node:path';
 import type { NextConfig } from 'next';
 
 // Inside Home Assistant the app lives under this install's ingress path,
@@ -6,6 +8,19 @@ import type { NextConfig } from 'next';
 // path over it at start (gardenrx/gateway/prepare-base.mjs). Unset,
 // as in `npm run dev`, the app is served at `/`.
 const basePath = process.env.GARDENRX_BASE_PATH || '';
+
+// The version the add-on reports is the one in its config.yaml, a folder up
+// (the Dockerfile copies it beside the build for this). The app is built
+// with it, so the footer and the changelog say the release that is running
+// and no second copy has to be kept in step by hand.
+function addonVersion(): string {
+  try {
+    const yaml = readFileSync(path.join(process.cwd(), '..', 'config.yaml'), 'utf8');
+    return yaml.match(/^version:\s*["']?([^"'\s]+)["']?\s*$/m)?.[1] ?? 'dev';
+  } catch {
+    return 'dev';
+  }
+}
 
 const nextConfig: NextConfig = {
   basePath: basePath || undefined,
@@ -23,6 +38,7 @@ const nextConfig: NextConfig = {
   output: 'standalone',
   env: {
     NEXT_PUBLIC_BASE_PATH: basePath,
+    NEXT_PUBLIC_APP_VERSION: addonVersion(),
   },
 };
 

@@ -13,10 +13,16 @@ are kept in /data/trees.json with their settings:
 * `frame_cost` — how many of the tree's own memory units one frame of ours
   takes, learned from the first upload (the units are the firmware's and are
   not documented; 1.0 until measured).
+
+A tree's name is the one the household gave it, wherever they gave it: the
+name of its light or device in Home Assistant (the integration writes those
+to /config/.bruh_twinkly/names.json, `HA_NAMES`), else a Rename here, else
+the name the Twinkly app gave the device.
 """
 from __future__ import annotations
 
 import asyncio
+import json
 import logging
 import math
 import os
@@ -38,6 +44,8 @@ LIVE_IDLE_S = 45.0        # a preview nobody is watching stops after this
 LIVE_MAX_S = 15 * 60
 LIVE_BUDGET = 900
 LEGACY_BUDGET = 300
+# Written by the integration, read here: the names given in Home Assistant.
+HA_NAMES = os.path.join(os.environ.get("TWINKLY_SHARED", "/config/.bruh_twinkly"), "names.json")
 
 
 class NeedsRoom(TwinklyError):
@@ -56,8 +64,18 @@ class Tree:
     def __init__(self, entry: dict, session: aiohttp.ClientSession):
         self.id = entry["id"]
         self.host = entry["host"]
-        self.name = entry.get("name") or "Twinkly"
         self.details = entry.get("details") or {}
+        self.device_name = entry.get("name") or "Twinkly"
+        if "given_name" in entry:
+            self.given_name = entry.get("given_name") or ""
+        else:
+            # Saved before the two were kept apart: a name that is not the
+            # device's own was a Rename here.
+            own = self.details.get("device_name") or ""
+            self.given_name = self.device_name if own and self.device_name != own else ""
+            if self.given_name:
+                self.device_name = own
+        self.ha_name = ""
         self.firmware = entry.get("firmware") or ""
         self.settings = {"manage_memory": False, "lineup": [], "frame_cost": 1.0,
                          **(entry.get("settings") or {})}
@@ -73,9 +91,17 @@ class Tree:
         self.last_error = ""
 
     def to_json(self) -> dict:
-        return {"id": self.id, "host": self.host, "name": self.name, "details": self.details,
+        return {"id": self.id, "host": self.host, "name": self.device_name,
+                "given_name": self.given_name, "details": self.details,
                 "firmware": self.firmware, "settings": self.settings, "recent": self.recent[:12],
                 "layout": self.layout}
+
+    @property
+    def name(self) -> str:
+        return self.ha_name or self.given_name or self.device_name
+
+    def answers_to(self, low: str) -> bool:
+        return low in {n.lower() for n in (self.ha_name, self.given_name, self.device_name) if n}
 
     @property
     def leds(self) -> int:
@@ -96,6 +122,7 @@ class Tree:
         d = self.details
         return {
             "id": self.id, "host": self.host, "name": self.name,
+            "device_name": self.device_name, "ha_named": bool(self.ha_name),
             "product": d.get("product_name") or "Twinkly",
             "product_code": d.get("product_code") or "",
             "leds": self.leds, "profile": self.profile,
@@ -110,7 +137,7 @@ class Tree:
         """Model, firmware and the bulb map; asked when added and at start."""
         details = await self.client.gestalt()
         self.details = details
-        self.name = details.get("device_name") or self.name
+        self.device_name = details.get("device_name") or self.device_name
         self.firmware = await self.client.firmware_version() or self.firmware
         layout = await self.client.layout()
         if layout:
@@ -155,6 +182,7 @@ class Trees:
         self.session = session
         self.looks = looks
         self.items: dict[str, Tree] = {}
+        self._ha_names_seen: float | None = None
         for entry in read_json(path, []):
             if isinstance(entry, dict) and entry.get("id") and entry.get("host"):
                 self.items[entry["id"]] = Tree(entry, session)
@@ -163,7 +191,32 @@ class Trees:
         write_json(self.path, [t.to_json() for t in self.items.values()])
 
     def list(self) -> list[Tree]:
+        self._read_ha_names()
         return list(self.items.values())
+
+    def _read_ha_names(self) -> None:
+        """Take the names given in Home Assistant, when the integration has
+        written them since the last look (one stat otherwise)."""
+        try:
+            seen = os.stat(HA_NAMES).st_mtime
+        except OSError:
+            seen = None
+        if seen == self._ha_names_seen:
+            return
+        self._ha_names_seen = seen
+        data = {}
+        if seen is not None:
+            try:  # the integration's file: never moved aside, as read_json would
+                with open(HA_NAMES, encoding="utf-8") as fh:
+                    data = json.load(fh)
+            except (OSError, ValueError):
+                self._ha_names_seen = None  # half written: read it again next time
+                return
+        names = data.get("trees") if isinstance(data, dict) else None
+        names = names if isinstance(names, dict) else {}
+        for tree in self.items.values():
+            given = names.get(tree.id)
+            tree.ha_name = " ".join(given.split())[:80] if isinstance(given, str) else ""
 
     def get(self, ref: str | None) -> Tree:
         """A tree by id, host or name; the only one when none is named."""
@@ -177,7 +230,7 @@ class Trees:
             raise TwinklyError("Say which Twinkly: " + ", ".join(t.name for t in trees) + ".")
         low = ref.lower()
         for tree in trees:
-            if low in (tree.id.lower(), tree.host.lower(), tree.name.lower()):
+            if low in (tree.id.lower(), tree.host.lower()) or tree.answers_to(low):
                 return tree
         partial = [t for t in trees if low in t.name.lower()]
         if len(partial) == 1:
