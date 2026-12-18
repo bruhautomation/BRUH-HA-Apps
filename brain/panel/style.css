@@ -6693,9 +6693,7 @@ p.qplanline { margin: 0; font-size: var(--fs-body); line-height: var(--lh-body);
 /* ---------------------------------------------------------------- Sections
    One segmented control over the tab you are on: Insights · Needs you ·
    History, or Knowledge · Timeline · House book. A pill track whose active
-   segment is a raised chip; one styled select below 640px, because three
-   labels and a count in a phone's row is a row that wraps or scrolls
-   sideways, and the select is the same choice in one control. */
+   segment is a raised chip, at every width (see the phone rule below). */
 .segnav { display: flex; align-items: center; margin-block: 0 var(--sp-5); }
 .segnav[hidden] { display: none; }
 .segnav .segbtns {
@@ -6756,9 +6754,15 @@ p.qplanline { margin: 0; font-size: var(--fs-body); line-height: var(--lh-body);
 }
 .segnav .segcount[hidden] { display: none; }
 .segnav .segsel { display: none; width: 100%; }
+/* A phone: every section's name on screen, one row as wide as the pane
+   (#2281: a "Cards" select hid Needs you, Notes and History). Each segment
+   is as wide as its name and the rest is shared out, the way the shell's
+   phone row has drawn them; narrower than four fit, the strip scrolls with
+   its fade, never cutting a name. */
 @media (max-width: 639.98px) {
-  .segnav .segbtns { display: none; }
-  .segnav .segsel { display: block; }
+  .segnav .segbtns { display: flex; width: 100%; }
+  .segnav .segbtn { flex: 1 0 auto; justify-content: center;
+    padding: 0 var(--sp-1); gap: var(--sp-1); }
 }
 
 /* A pane's own heading: one title per screen and a line of what it is for,
