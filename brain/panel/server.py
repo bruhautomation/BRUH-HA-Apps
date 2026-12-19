@@ -6537,9 +6537,12 @@ def _on_bus_event(event_type: str, data: dict) -> None:
         _note_live_reading(str(data.get("entity_id") or ""),
                            data.get("new_state"))
         # A setting changed: what memory says it is set to is read again.
+        # Only when its value moved, not on every attribute update.
         if (str(data.get("entity_id") or "").split(".", 1)[0]
                 in facts_store.SETTING_DOMAINS
-                and isinstance(data.get("new_state"), dict)):
+                and isinstance(data.get("new_state"), dict)
+                and data["new_state"].get("state") != (
+                    data.get("old_state") or {}).get("state")):
             try:
                 asyncio.get_running_loop().create_task(asyncio.to_thread(
                     _mark_stale_settings,
