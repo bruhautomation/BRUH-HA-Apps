@@ -1,4 +1,5 @@
-"""The machine's CPU and memory, and the app using the most CPU.
+"""The machine's CPU and memory, the app using the most CPU, and the app
+using the most memory.
 
 The numeric sensors go unavailable when the add-on has stopped measuring —
 a CPU figure from an hour ago is not a CPU figure — and say why in the
@@ -8,8 +9,14 @@ carries as its `reason`.
 Each sensor shows the reading it last chose to write, and a new reading is
 written only when it moved enough (publish.Throttle): a figure that changes
 by a tenth of a point every 15 seconds is history nobody reads. The busiest
-app is held steady by the add-on (its busiest.py), and its top-ten list is
+app is held steady by the add-on (its busiest.py), and the top-ten lists are
 kept out of the recorder.
+
+A ranking is published only when every running app was measured. With one
+missing (the Supervisor's stats call failed, or an app has just started and
+its CPU needs a second reading) the app sensors read unknown with a
+`reason`: a figure for "the busiest" that left an app out may be the wrong
+app, and a small number with no app beside it reads as a quiet house.
 """
 from __future__ import annotations
 
@@ -36,6 +43,7 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry,
         MachineMemorySensor(coordinator, entry, "memory"),
         BusiestAppSensor(coordinator, entry, "busiest_app"),
         BusiestAppCpuSensor(coordinator, entry, "busiest_app_cpu"),
+        MostMemorySensor(coordinator, entry, "most_memory"),
     ])
 
 
@@ -117,16 +125,58 @@ class MachineMemorySensor(_Measured):
         return {"used_bytes": m.get("mem_used"), "total_bytes": m.get("mem_total")}
 
 
+def _names(names: list) -> str:
+    shown = ", ".join(str(n) for n in names[:3])
+    return shown + (f" and {len(names) - 3} more" if len(names) > 3 else "")
+
+
+def _gap(data: dict, field: str, what: str) -> str | None:
+    """Why the apps cannot be ranked by ``field`` ("cpu" or "memory") on this
+    reading, or None when every running app was measured."""
+    if data.get("apps_error"):
+        return f"The apps could not be measured, so {what} is not known. " \
+               f"{data['apps_error']}"
+    missing = data.get(f"unmeasured_{field}") or []
+    if missing:
+        return f"Not every running app could be measured ({_names(missing)}), " \
+               f"so {what} is not known."
+    return None
+
+
+def _cpu_gap(data: dict) -> str | None:
+    return _gap(data, "cpu", "the busiest app")
+
+
 def _busiest(data: dict) -> dict:
     return data.get("busiest") or {}
 
 
-def _busiest_cpu(data: dict):
-    """The named app's CPU; while nothing is notably busy, the highest."""
+def _busiest_cpu_row(data: dict) -> dict:
+    """The app whose CPU is published: the one named, or while nothing is
+    notably busy, the highest. Empty when the apps could not all be read."""
+    if _cpu_gap(data):
+        return {}
     if data.get("busiest"):
-        return data["busiest"].get("cpu")
+        return data["busiest"]
     top = data.get("top") or []
-    return top[0].get("cpu") if top else None
+    return top[0] if top else {}
+
+
+def _held_note(data: dict) -> str | None:
+    """Says so when the app named is not the highest in `top` right now."""
+    busiest, top = _busiest(data), data.get("top") or []
+    if not busiest or not top or top[0].get("key") == busiest.get("key"):
+        return None
+    margin = data.get("busiest_margin")
+    hold = data.get("busiest_hold_s")
+    rule = (f" Another app takes its place after leading it by {margin:g} points, "
+            f"or once it falls below {data.get('busiest_floor'):g}%, for "
+            f"{hold / 60:g} minutes in a row, so the name does not flip between "
+            "apps that are close."
+            if isinstance(margin, (int, float)) and isinstance(hold, (int, float))
+            and isinstance(data.get("busiest_floor"), (int, float)) else "")
+    return (f"{top[0].get('name')} is higher right now ({top[0].get('cpu')}%); "
+            f"{busiest.get('name')} is still named.{rule}")
 
 
 class BusiestAppSensor(_Measured):
@@ -137,22 +187,29 @@ class BusiestAppSensor(_Measured):
 
     @property
     def native_value(self):
+        if _cpu_gap(self.shown):
+            return None
         if self.shown.get("busiest"):
             return _busiest(self.shown).get("name")
         return QUIET if self.shown.get("top") else None
 
     def _reading(self, data: dict):
+        if _cpu_gap(data):
+            return None, "unmeasured"
         return _busiest(data).get("cpu"), _busiest(data).get("key")
 
     @property
     def extra_state_attributes(self) -> dict:
-        busiest = _busiest(self.shown)
+        reason = _cpu_gap(self.shown)
+        busiest = {} if reason else _busiest(self.shown)
         return {
             "slug": busiest.get("slug"),
             "cpu_percent": busiest.get("cpu"),
             "memory_mb": busiest.get("memory_mb"),
             "floor_percent": self.shown.get("busiest_floor"),
-            "top": self.shown.get("top") or [],
+            "top": [] if reason else self.shown.get("top") or [],
+            "note": None if reason else _held_note(self.shown),
+            "reason": reason,
             "level": self.shown.get("level"),
         }
 
@@ -166,7 +223,58 @@ class BusiestAppCpuSensor(_Measured):
 
     @property
     def native_value(self):
-        return _busiest_cpu(self.shown)
+        return _busiest_cpu_row(self.shown).get("cpu")
 
     def _reading(self, data: dict):
-        return _busiest_cpu(data), None
+        return _busiest_cpu_row(data).get("cpu"), None
+
+    @property
+    def extra_state_attributes(self) -> dict:
+        row = _busiest_cpu_row(self.shown)
+        return {"app": row.get("name"), "slug": row.get("slug"),
+                "reason": _cpu_gap(self.shown)}
+
+
+def _memory_gap(data: dict) -> str | None:
+    return _gap(data, "memory", "the app using the most memory")
+
+
+def _most_memory(data: dict) -> dict:
+    if _memory_gap(data):
+        return {}
+    top = data.get("top_memory") or []
+    return top[0] if top else {}
+
+
+class MostMemorySensor(_Measured):
+    """The app using the most memory, with its size; Memory used says how
+    full the machine is, this says who is filling it."""
+
+    _attr_name = "Most memory"
+    _attr_icon = "mdi:memory-arrow-down"
+    _unrecorded_attributes = frozenset({"top"})
+
+    @property
+    def native_value(self):
+        return _most_memory(self.shown).get("name")
+
+    def _reading(self, data: dict):
+        row = _most_memory(data)
+        total = (data.get("machine") or {}).get("mem_total")
+        share = row.get("memory_mb") * 1048576 / total * 100 \
+            if row.get("memory_mb") is not None and total else None
+        return share, row.get("key") or ("unmeasured" if _memory_gap(data) else None)
+
+    @property
+    def extra_state_attributes(self) -> dict:
+        reason = _memory_gap(self.shown)
+        row = _most_memory(self.shown)
+        total = (self.shown.get("machine") or {}).get("mem_total")
+        return {
+            "slug": row.get("slug"),
+            "memory_mb": row.get("memory_mb"),
+            "percent_of_machine": round(row["memory_mb"] * 1048576 / total * 100, 1)
+            if row.get("memory_mb") is not None and total else None,
+            "top": [] if reason else self.shown.get("top_memory") or [],
+            "reason": reason,
+        }
