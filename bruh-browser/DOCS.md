@@ -41,7 +41,7 @@ nobody does.
   and uses the mouse and keyboard: it clicks, types, scrolls, switches tabs
   and uses the address bar, as you would. It works on any site a person can
   use, including the ones the extension refuses (Amazon, LinkedIn, Reddit),
-  and needs only Claude Code signed in (step 3 below, which happens by
+  and needs only Claude Code signed in (step 1 below, which happens by
   itself when brAIn is signed in with your Claude account). No extension.
   It is slower than the extension, because each step is a look and a move.
   It reaches Chrome only through the mouse and the keyboard, and at a
@@ -82,8 +82,9 @@ errand to do on a site is yours to decide.
 
 ## Setting it up
 
-Open **Setup**. Claude Code's sign-in (step 3 below) is at the top, once,
-because both ways need it.
+Open **Setup**. Claude Code's sign-in (step 1) is at the top, once,
+because both ways need it. The steps are numbered in the order the page
+shows them.
 
 **Like a person** needs nothing beyond that sign-in. Press **Test like a
 person** under it to check, before a real errand, that Claude Code can see
@@ -94,15 +95,7 @@ about it is folded under **What the Test reported**.
 (done, or not yet), and **New errand** names the first one that is not done
 under the extension's choice. The five steps:
 
-1. **Install the Claude extension.** Chrome installs it by itself through
-   its managed policy, usually within a minute of first starting. If the
-   step still says *not yet*, press **Open the Web Store page** and add it.
-2. **Sign the extension in to claude.ai.** Press **Open claude.ai**, sign in
-   in the browser below, then click the puzzle-piece icon in Chrome's
-   toolbar, open Claude and sign in there if it asks. Nothing outside the
-   extension can read whether it is signed in, so this step turns *done*
-   when the Test passes.
-3. **Sign Claude Code in.** If brAIn is signed in with your **Claude
+1. **Sign Claude Code in.** If brAIn is signed in with your **Claude
    account**, there is nothing to do: this app borrows brAIn's sign-in
    (brAIn 5.5.100 or later) and the step says "uses brAIn's Claude sign-in".
    You sign in once, in brAIn. A brAIn signed in with a token or an API key
@@ -113,7 +106,15 @@ under the extension's choice. The five steps:
    Claude Code. Choose your Claude account (or type `/login`); the sign-in
    page opens in the same Chrome. A sign-in made here is kept and used
    instead of brAIn's. Either way, use the **same Claude account** as in
-   step 2.
+   step 3.
+2. **Install the Claude extension.** Chrome installs it by itself through
+   its managed policy, usually within a minute of first starting. If the
+   step still says *not yet*, press **Open the Web Store page** and add it.
+3. **Sign the extension in to claude.ai.** Press **Open claude.ai**, sign in
+   in the browser below, then click the puzzle-piece icon in Chrome's
+   toolbar, open Claude and sign in there if it asks. Nothing outside the
+   extension can read whether it is signed in, so this step turns *done*
+   when the Test passes.
 4. **Let it act without asking.** Every errand tells the Claude extension in
    this Chrome to act without asking first, because nobody is there to answer
    it. If the extension still asks (an errand stops with "The Claude extension
@@ -124,7 +125,7 @@ under the extension's choice. The five steps:
    permissions** shows the sites it may act on. The Test proves this step.
 5. **Test** (press **Test the extension**). Opens example.com and reads its heading: a harmless check that
    Claude Code can drive this Chrome and that the extension acts without
-   asking. The terminal from step 3 closes by itself.
+   asking. The terminal from step 1 closes by itself.
 
 Then sign in to the shops you want brAIn to use, in the browser below,
 the way you would on your own computer. BRUH Browser never types a

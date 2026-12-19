@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.4.10
+
+### Fixed
+
+- Setup's steps are numbered in the order they are shown (1 Claude Code's sign-in, 2 install the extension, 3 sign the extension in, then 4 and 5), and every message that names a step uses the new numbers; errands stored before are renumbered (#2340).
+- A failed errand's Last errand card says why it failed from what was recorded, with what to do: a usage limit says when it resets, a setup problem names its step, and the raw error is folded under Details. Claude Code's "limit reached · resets" message is now recognised as the usage limit (#2341).
+
 ## 0.4.9
 
 ### Changed

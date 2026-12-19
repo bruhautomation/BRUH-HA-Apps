@@ -1854,6 +1854,10 @@ body.modal-open {
 /* ⚙ → Usage: the week under the session, same bar, no budget mark — the
    budget throttles the session window only. */
 .usageweeklabel { margin-top: var(--sp-2); }
+/* Each meter's name with its figure at the other end of the row. */
+#setModal .setsecbody .usagelabel { display: flex; justify-content: space-between; align-items: baseline;
+  gap: var(--sp-3); }
+.usagepct { font-variant-numeric: tabular-nums; color: var(--ink-2); font-weight: 400; }
 #usageWeekFill {
   position: absolute;
   inset: 0 auto 0 0;
@@ -6569,7 +6573,6 @@ p.qplanline { margin: 0; font-size: var(--fs-body); line-height: var(--lh-body);
    rule outranks the bare one), and Send takes the button's own 44px on
    touch. */
 .qrespond[hidden] { display: none; }
-.qrespondopen.on { border-color: var(--accent); }
 .qthread { display: grid; gap: var(--sp-1); }
 /* Updates to check (#1944): a line per change, each with its try step and
    its own answer. */
@@ -7166,9 +7169,10 @@ button.kfactsubj:hover { color: var(--accent-2);
   .acthead > .actfilterbox { order: 1; }
   .acthead > .actnav { order: 2; }
   /* The window's length is on the Earlier/Later row, sized to its words. */
-  .actnav { gap: var(--sp-2); }
-  .actnav .actrange { flex: 1 1 auto; min-width: 0; white-space: normal;
-    text-align: center; }
+  /* The window's words ("Since yesterday 01:50", or two dates) take the
+     line under the presses, so Earlier and Later keep their one line. */
+  .actnav { gap: var(--sp-2); flex-wrap: wrap; }
+  .actnav .actrange { order: 9; flex: 1 1 100%; min-width: 0; white-space: normal; }
   .actkinds .pill { display: none; }
   .actkinds .actkindsel { display: block; width: 100%; }
 }
