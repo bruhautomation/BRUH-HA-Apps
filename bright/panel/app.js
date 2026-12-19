@@ -487,8 +487,8 @@
     }
     let words;
     if (!checked.length) {
-      words = "None of " + rows.length + " checked yet — Probe all unprobed " +
-        "checks them one by one.";
+      words = "None of " + rows.length + " checked yet — Check all " +
+        "unchecked checks them one by one.";
     } else {
       const verdict = Object.keys(speeds).length === 1
         ? "all " + Object.keys(speeds)[0].toLowerCase()
@@ -518,6 +518,7 @@
         words;
     }
     summary.textContent = words;
+    if (!probeAllRunning) probeAllLabel(unchecked.length);
     const fold = list.querySelector(".lifx-unchecked");
     for (const row of checked) list.insertBefore(row, fold);
     for (const row of unchecked) fold.appendChild(row);
@@ -536,6 +537,7 @@
     if (!devices.length) {
       list.innerHTML = '<p class="muted">No bulbs answered the broadcast. ' +
         "Are they on this network?</p>";
+      if (!probeAllRunning) probeAllLabel(0);
       return;
     }
     list.innerHTML = '<p class="lifx-summary"></p>' +
@@ -644,6 +646,15 @@
   // would time each other).
   let probeAllStop = false;
   let probeAllRunning = false;
+  // The rows' own verb and the count the fold says, so the bulk button
+  // and the bulb's Check read as one action done many times; with
+  // nothing left to check there is no button.
+  function probeAllLabel(count) {
+    const button = $("btnProbeAll");
+    button.textContent = count === 1 ? "Check the 1 unchecked bulb"
+      : "Check all " + count + " unchecked";
+    button.hidden = !count;
+  }
   $("btnProbeAll").addEventListener("click", async () => {
     const button = $("btnProbeAll");
     const status = $("probeAllStatus");
@@ -688,13 +699,12 @@
       const out = row.querySelector(".rtt");
       if (out.textContent === "Checking…") out.textContent = "";
     }
-    tidyDevices();
     renderLabReport();
     status.textContent = (probeAllStop ? "Stopped after " : "Checked ") + done +
       " bulb" + (done === 1 ? "" : "s") + ".";
     probeAllRunning = false;
-    button.textContent = "Probe all unprobed";
     button.disabled = false;
+    tidyDevices();
   });
 
   // Show anything already known (persisted discovery) on load.
@@ -1870,8 +1880,10 @@
         row.dataset.played = show && show.last_played ? show.last_played : "";
         // The commonest action stays on the row — play the show if there
         // is one, build it if not — and the rest sit behind one menu.
-        row.innerHTML = '<div class="row-main"><strong></strong>' +
-          '<span class="rtt row-note"></span></div>' +
+        // The name is what a tap opens, so it is the part drawn as a link;
+        // the note under it is a plain secondary line, as on Party.
+        row.innerHTML = '<div class="row-main"><strong class="row-open"></strong>' +
+          '<span class="rtt row-note muted"></span></div>' +
           '<div class="row-actions">' +
           (show ? '<button class="btn" data-act="play">▶ Play</button>'
                 : '<button class="btn" data-act="compile">Build show</button>') +
@@ -3579,7 +3591,7 @@
         "times each one.", "muted small");
     } else if (!checked.length) {
       line("None of " + bulbs.length + " checked yet: Check on a bulb above, " +
-        "or Probe all unprobed, times the echo every cue is timed from.",
+        "or Check all unchecked, times the echo every cue is timed from.",
       "muted small");
     } else {
       line(checked.length + " of " + bulbs.length + " checked. Typical and " +
@@ -6465,9 +6477,10 @@
   // which is why this is a sparse map rather than a value per song.
   let partyPins = {};
 
-  // What the show picker says for "whatever is live": short enough to sit
-  // on the song's own line on a phone.
-  const PARTY_LATEST = "Latest";
+  // What the show picker says for "whatever is live": it names what the
+  // picker chooses (a bare "Latest" under a song read as nothing), and is
+  // short enough to sit on the song's own line on a phone.
+  const PARTY_LATEST = "Latest show";
 
   // The set's songs and short clips (`findClips`, the Library's own rule),
   // in list order. With nothing ticked a party plays the songs and leaves
