@@ -2,6 +2,14 @@
 
 All notable changes to **brAIn**, newest first. This project adheres to [Semantic Versioning](https://semver.org).
 
+## 5.5.161
+
+### Fixed
+
+- Redone and checked again after 5.5.160 took it out: when the session budget is spent and the account still takes runs, lock, door, window, garage door, gate, valve, siren, alarm, leak, smoke, gas and CO changes get a first look from a small reserve of looks each window; any investigation that look asks for waits for the budget (#2322).
+- Redone: the Resident settles routine changes without a model run (a reading nearer its usual than a noticeable step, a soil-moisture tick inside its band, a change a Wrong already ruled on, the same change earlier looks let go twice); nothing on the safety lane is ever settled this way (#2326).
+- Redone: a remembered fact stating a setting's value is marked out of date when the setting reads otherwise, and looks take thresholds and set points from what their entity reads now; the check runs only when such a setting's value changes, not on every attribute update (#2324).
+
 ## 5.5.160
 
 ### Removed
