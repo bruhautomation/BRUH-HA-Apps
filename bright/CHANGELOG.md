@@ -5,6 +5,22 @@ All notable changes to the **BRight** add-on are documented here.
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and this
 project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## 0.24.19
+
+### Changed
+
+- Redone and checked again after 0.24.18 took it out: Party on a phone, the show picker shares the song's row and reads "Latest show" (#2357); Rooms' bulk button reads "Check all N unchecked" (#2356).
+
+### Fixed
+
+- Redone: Light Map short names keep their last word that is not a number, per family (#2353); drops are found in mastered electronic music and placed on the boundary, with the library analyzed again once (#2354); Shows' song names read as links and clip notes as plain notes (#2355).
+
+## 0.24.18
+
+### Removed
+
+- Reverted the changes of #1096 for now: the development loop's own monitor found that the run which made them used a test-runner flag its rules forbid. They are being redone and checked again (#2353, #2354, #2355, #2356, #2357).
+
 ## 0.24.17
 
 ### Changed
