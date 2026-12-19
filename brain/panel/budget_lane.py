@@ -126,17 +126,28 @@ def kind_of(entity_id: str, device_class: str = "",
     return COLD if spread_c <= COLD_SPREAD_MAX_C else ""
 
 
+# Domains whose every change is a security or safety event: a lock, an
+# alarm panel, a water valve (the main), a siren.
+SAFETY_LANE_DOMAINS = SECURITY_DOMAINS | WATER_DOMAINS | frozenset({"siren"})
+
+
 def on_safety_lane(entity_id: str, device_class: str = "") -> bool:
     """Whether a change on this entity is a security or safety event, by
-    structure: a lock or an alarm panel, or a binary sensor watching a
-    door, window, lock or tamper contact, or a leak, smoke, gas or carbon
-    monoxide detector (`signals.HOT_SAFETY_CLASSES`). What a rule never
-    settles without a look and what a spent budget still keeps a look for
-    (`RESERVED_LOOKS`)."""
-    from signals import HOT_SAFETY_CLASSES  # noqa: PLC0415 — panel-local
+    structure: a lock, an alarm panel, a valve or a siren
+    (`SAFETY_LANE_DOMAINS`); anything that can be left open
+    (`closures.is_closure`: a garage door, a gate, a door or window cover
+    or contact); or a binary sensor watching a lock or tamper contact, or
+    a leak, smoke, gas or carbon monoxide detector
+    (`signals.HOT_SAFETY_CLASSES`). The one definition: what no rule,
+    exception or run of ignored looks settles without a look, and what a
+    spent budget still keeps a look for (`RESERVED_LOOKS`)."""
+    import closures  # noqa: PLC0415 — panel-local
+    from signals import HOT_SAFETY_CLASSES  # noqa: PLC0415
     domain = _domain(entity_id)
     klass = str(device_class or "").strip().lower()
-    if domain in SECURITY_DOMAINS:
+    if domain in SAFETY_LANE_DOMAINS:
+        return True
+    if closures.is_closure(entity_id, {"device_class": klass}):
         return True
     return domain == "binary_sensor" and (
         klass in SECURITY_CLASSES or klass in HOT_SAFETY_CLASSES)

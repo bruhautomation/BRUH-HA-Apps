@@ -18274,11 +18274,14 @@ async def _resident_investigations(queued: list[tuple[dict, str, int]],
             await _outcome(signal, "duplicate", "", now, why, refines)
             continue
         if allowance is None:
-            # The pass was let in by `_resident_gate`, and an investigation
-            # it ran may since have been refused for the usage limit: the
-            # same gate is asked again before the next one, so one refusal
-            # parks the rest instead of starting them into the pause.
-            held_by = _resident_gate(settings) if ran else ""
+            # The gate is asked before EVERY investigation, the first too:
+            # a reserved look runs while the owner's budget is spent
+            # (`_reserve_open`), and the reserve buys the look and nothing
+            # after it, so its investigation is parked until the budget
+            # allows like any other. And an investigation already run may
+            # have been refused for the usage limit, so one refusal parks
+            # the rest instead of starting them into the pause.
+            held_by = _resident_gate(settings)
             allowance = ((False, held_by) if held_by else LEDGER.allows(
                 _resident_tier(resident.JOB_INVESTIGATE, thinking), thinking,
                 now=now))
