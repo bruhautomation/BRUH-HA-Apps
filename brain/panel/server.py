@@ -14163,9 +14163,12 @@ async def _run_book(reason: str = "pressed", snap: dict | None = None,
     def store() -> list[dict]:
         state = house_book.load()
         before = state.get("book")
+        merged = house_book.merge(before, parsed["sections"], mode, section)
+        # Lines kept from an older book get their routine's time too, so
+        # the chapter reads through the day whatever wrote it (#2367).
+        house_book.stamp_times(merged, dig.get("times") or {})
         state["book"] = {**(before or {}), "at": int(now), "reason": reason,
-                         "sections": house_book.merge(before, parsed["sections"],
-                                                      mode, section),
+                         "sections": house_book.order_by_day(merged),
                          "uncited": parsed["uncited"],
                          "redacted": parsed["redacted"],
                          "run_id": _run_id(result)}
@@ -14295,6 +14298,18 @@ def _book_payload() -> dict:
     state = house_book.load()
     book = house_book.normalize(state.get("book"))
     if book:
+        # A book written before its routines carried their time of day is
+        # ordered through the day by the automations as they are now
+        # (#2367); shown, not stored.
+        if any("at_minute" not in e for sec in book["sections"]
+               if sec["key"] == "automations" for e in sec["entries"]):
+            try:
+                autos = checks.snapshot.load_configs().get("automations")
+            except Exception:  # noqa: BLE001 — the order, not the book
+                autos = None
+            house_book.stamp_times(book["sections"],
+                                   house_book.automation_times(autos))
+            book["sections"] = house_book.order_by_day(book["sections"])
         for sec in book["sections"]:
             for e in sec["entries"]:
                 e["rooms"] = _book_rooms(e)
