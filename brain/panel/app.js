@@ -3636,6 +3636,10 @@ function renderUsageMeter(usage, budgetPct, noLimit, autoOn) {
   const pct = Math.min(100, usage.used_percent || 0);
   const fill = $("#usageFill");
   fill.style.width = pct + "%";
+  // Each meter says its figure beside it, on the row's own basis: used.
+  const est = usage.source !== "account" ? "about " : "";
+  const pctSay = $("#usagePct");
+  if (pctSay) pctSay.textContent = `${est}${Math.round(usage.used_percent || 0)}% used`;
   fill.classList.toggle("over", noLimit ? !!usage.blocked : pct >= budgetPct);
   // No budget, no mark: a line at 100% would read as a cap that is not there.
   $("#usageMark").style.left = Math.min(100, budgetPct) + "%";
@@ -3648,6 +3652,8 @@ function renderUsageMeter(usage, budgetPct, noLimit, autoOn) {
     weekFill.parentElement.classList.toggle("hidden", week == null);
     const weekLabel = weekFill.parentElement.previousElementSibling;
     if (weekLabel) weekLabel.classList.toggle("hidden", week == null);
+    const weekSay = $("#usageWeekPct");
+    if (weekSay) weekSay.textContent = week == null ? "" : `${Math.round(week)}% used`;
   }
   const spent = usage.window_tokens >= 1000
     ? `${Math.round(usage.window_tokens / 1000)}k` : String(usage.window_tokens || 0);
@@ -4134,10 +4140,12 @@ function renderSetSummaries(data) {
     const used = Number(usage.used_percent);
     const model = st.model ? (d.model_label || st.model) : "Chosen per job";
     const weekNear = usageWeekNear(usage);
+    // Both figures on one basis, each with its word (#2364): "8% of this
+    // session · 2% of the week left" read as two of the same kind of number.
     setSummary("setSumUsage", model
-      + (Number.isFinite(used) ? ` · ${Math.round(used)}% of this session` : "")
-      + (weekNear ? ` · ${Math.max(0, 100 - Math.round(Number(usage.week_percent)))}% of `
-        + `the week left` + (usage.week_resets_at
+      + (Number.isFinite(used) ? ` · ${Math.round(used)}% of this session used` : "")
+      + (weekNear ? ` · ${Math.round(Number(usage.week_percent))}% of the week used`
+        + (usage.week_resets_at
           ? `, resets ${fmtDayClock(usage.week_resets_at)}` : "") : ""), weekNear);
     setSummary("setSumPermissions", st.yolo_mode === true
       ? "No limits"
@@ -4511,15 +4519,21 @@ function renderDiagnostics(d) {
   const c = d.checks || {};
   const ok = (j.by_outcome || {}).ok || 0;
   const failures = j.failures || [];
-  const faults = (d && d.faults) || [];
+  const allFaults = (d && d.faults) || [];
+  // A row brAIn is already handling (`note`: an accuracy score it acts on)
+  // is a calm line after the faults, and is not counted in "Something needs
+  // a look": that line is for what a person has something to do about.
+  const faults = allFaults.filter((r) => !r.note);
+  const notes = allFaults.filter((r) => r.note);
   // The first row says how many; the lead sentence below says it already.
   // Each fault is one sentence, its title and what is wrong; the rest of
   // what it says and its technical words are one tap under it (#1120).
-  const rows = faults.map((r) => {
+  const faultRow = (r, calm) => {
     const said = r.sentence || [r.what, r.detail].filter(Boolean).join(". ");
     return faultLine(r.title || r.where || "Something", said,
-      r.technical ? `<p class="hint">${esc(r.technical)}</p>` : "");
-  });
+      r.technical ? `<p class="hint">${esc(r.technical)}</p>` : "", calm);
+  };
+  const rows = faults.map((r) => faultRow(r, false));
   // A pending restart is a fault row of its own ("Home Assistant
   // integration", `reports.faults`), so the health verdict's copy of it is
   // left out of the brAIn row: one item, not two (#1819).
@@ -4561,6 +4575,7 @@ function renderDiagnostics(d) {
   }
   // Checks waiting for the next usage window (#1674): calm, not a fault.
   if (h.deferred) rows.push(faultLine("Checks waiting", h.deferred, "", true));
+  notes.forEach((r) => rows.push(faultRow(r, true)));
   const upTop = rows.length;
   rows.push(diagRow("Add-on version",
     esc((d.versions || {}).addon || "unknown")));
@@ -7395,21 +7410,41 @@ const todayState = {
   briefOpen: false,
 };
 
-// A phone's row of answers is one row: on a problem it was the primary,
-// Check again, Dismiss, Snooze, Ignore and the ⋯, which wrapped to two at
-// 390px and made one urgent card the only thing on screen. Below this width
-// the two secondary presses ride behind the card's ⋯ instead — the primary,
-// Snooze and Ignore (the way to say no) stay on its face. The routes and
-// wire ids do not move; only where the press sits does.
-const ROW_NARROW = window.matchMedia ? window.matchMedia("(max-width: 639.98px)") : null;
-const FOLDED_VERBS = new Set(["recheck", "dismiss"]);
-function foldsSecondary() {
-  return !!(ROW_NARROW && ROW_NARROW.matches);
-}
-if (ROW_NARROW && ROW_NARROW.addEventListener) {
-  ROW_NARROW.addEventListener("change", () => {
-    if (typeof currentView !== "undefined" && currentView === "findings") renderFindings();
-  });
+// The row a person reads on a card (#2365): ONE answer, at most two plainly
+// different ways to decline or put it off, and the ⋯ for every other press,
+// in the same words at every width. A problem used to show Go ahead,
+// Respond, Check again, Dismiss, Snooze, Ignore and the ⋯, and a question
+// Yes, Respond, No, Snooze, Doesn't apply — five ways to say "not this"
+// that read alike. Decided by each press's verb (the server's wire ids),
+// never its words; the routes do not move, only where a press sits.
+const POSTPONE_VERBS = ["not_now"];
+// In the order one is chosen: the correction first (it is the one that
+// teaches), then the softer ways to close a card.
+const DECLINE_VERBS = ["wrong", "no", "decline", "drop", "not_applicable", "dismiss"];
+// The ⋯'s order: how a household usually ends a card (Done, To Do) first,
+// then any other answer, Respond, Check again, the quiet closes, Ask.
+const MENU_RANK = { done: 0, complete: 0, ack: 0, todo: 1, respond: 3, recheck: 4,
+  not_now: 5, not_applicable: 6, dismiss: 6, wrong: 6, no: 6, decline: 6, drop: 6,
+  discuss: 7 };
+const menuRank = (verb) => (verb in MENU_RANK ? MENU_RANK[verb] : 2);
+
+// Splits a card's answers into the row and the ⋯: `{shown, hidden}`, each
+// in the server's order. The lead is the press marked primary, or the first
+// that is neither a decline nor a postpone; then the first postpone and the
+// first decline (two declines where nothing postpones).
+function splitAnswers(answers) {
+  const list = answers || [];
+  const soft = (a) => POSTPONE_VERBS.includes(a.verb) || DECLINE_VERBS.includes(a.verb);
+  const lead = list.find((a) => a.primary) || list.find((a) => !soft(a)) || null;
+  const keep = new Set(lead ? [lead] : []);
+  const postpone = list.find((a) => !keep.has(a) && POSTPONE_VERBS.includes(a.verb));
+  if (postpone) keep.add(postpone);
+  for (const verb of DECLINE_VERBS) {
+    if (keep.size >= (lead ? 3 : 2)) break;
+    const a = list.find((x) => !keep.has(x) && x.verb === verb);
+    if (a) keep.add(a);
+  }
+  return { shown: list.filter((a) => keep.has(a)), hidden: list.filter((a) => !keep.has(a)) };
 }
 
 // "9 min ago", the status line's own words (`brain_status.ago`), worked out
@@ -7837,10 +7872,8 @@ function makeCase(row) {
       actions.appendChild(phaseLine("Applying — this can take a few minutes"));
     }
   }
-  const folded = foldsSecondary()
-    ? answers.filter((a) => FOLDED_VERBS.has(a.verb)) : [];
-  answers.forEach((answer) => {
-    if (folded.includes(answer)) return;
+  const { shown, hidden } = splitAnswers(answers);
+  shown.forEach((answer) => {
     if (gap && answer.verb === "answer") {
       card.appendChild(gapAnswerBox(row.id, answer.route, {
         hint: answer.ask, placeholder: answer.placeholder, done: answer.done }, btns));
@@ -7856,11 +7889,11 @@ function makeCase(row) {
         ? askThenRun(row, answer, btns)
         : runAnswer(row, answer, btns));
   });
-  const menu = caseOverflow(row, btns, folded);
-  if (menu) { btns.push(menu); actions.appendChild(menu); }
   card.appendChild(actions);
-  if (!gap && !applied) addRespond(card, row.id, row.thread, btns);
-  else if (applied) {
+  const respond = !gap && !applied ? addRespond(card, row.id, row.thread, btns) : null;
+  const menu = caseOverflow(row, btns, hidden, respond);
+  if (menu) { btns.push(menu); actions.appendChild(menu); }
+  if (applied) {
     // No Respond on an applied fix, but what was already said stays read.
     const said = respondThread(row.thread);
     if (said) card.appendChild(said);
@@ -8008,39 +8041,21 @@ function addRespond(card, id, thread, btns) {
   card.appendChild(form);
   if (respondPending[id]) form.appendChild(phaseLine("brAIn is reading that…"));
 
-  // The press that opens it: first of the quiet presses, straight after
-  // the card's one primary (#1190) — the row reads the same on every card
-  // and at every width: what to do, then the ways to answer otherwise.
-  const open = el("button", "btn-secondary qrespondopen", "Respond");
-  open.type = "button";
-  open.dataset.verb = "respond";
+  // The press that opens it is Respond in the card's ⋯ (#2365): the row
+  // carries one answer and the ways to say no; this returns that press.
   const formId = `qrespond-${String(id).replace(/[^A-Za-z0-9_-]/g, "_")}`;
   form.id = formId;
-  open.setAttribute("aria-controls", formId);
-  const row = btns && btns.actions;
-  const lead = row && row.firstElementChild
-    && row.firstElementChild.classList.contains("btn-primary") ? row.firstElementChild : null;
-  if (row) row.insertBefore(open, lead ? lead.nextSibling : row.firstChild);
-  else card.insertBefore(open, form);
-  if (btns) btns.push(open);
   const show = (on, focus) => {
     const visible = on || !!respondPending[id];
     form.hidden = !visible;
-    open.setAttribute("aria-expanded", visible ? "true" : "false");
-    open.classList.toggle("on", visible);
     if (on) respondOpen[id] = true; else delete respondOpen[id];
     if (on && focus) input.focus();
   };
   show(!!respondOpen[id], false);
-  open.addEventListener("click", () => {
-    if (form.hidden) show(true, true);
-    else { show(false); open.focus(); }
-  });
   form.addEventListener("keydown", (ev) => {
     if (ev.key === "Escape" && !respondPending[id]) {
       ev.preventDefault();
       show(false);
-      open.focus();
     }
   });
   input.addEventListener("input", () => {
@@ -8051,6 +8066,7 @@ function addRespond(card, id, thread, btns) {
     ev.preventDefault();
     if (!empty() && !respondPending[id]) sendRespond(id, input.value.trim(), form, btns);
   });
+  return () => show(form.hidden, true);
 }
 
 async function sendRespond(id, text, form, btns) {
@@ -8283,12 +8299,23 @@ function reportMenuItem(title, text) {
 
 // The ⋯: at most three of Ask, Check again, Done, Fix, Run — the server's
 // `more`, as words with no glyph in front of them.
-function caseOverflow(row, btns, folded = []) {
-  // What a narrow row folded comes first, so Check again and Dismiss are
-  // the ⋯'s first two on a phone; the cap of three still holds.
-  const items = folded.concat(row.more || []).map((item) => [
-    "", item.label, item.hint || "", () => runCaseOverflow(row, item, btns),
-  ]);
+function caseOverflow(row, btns, hidden = [], respond = null) {
+  // Every press the row does not show (`splitAnswers`), the server's own ⋯
+  // (`answers.more`) and Respond, ordered so Done and To Do come first.
+  // Nothing is cut: a press that is not on the row is here.
+  const seen = new Set();
+  const all = hidden.concat(row.more || []).filter((item) => {
+    if (seen.has(item.verb)) return false;
+    seen.add(item.verb);
+    return true;
+  });
+  const ranked = all.map((item) => [menuRank(item.verb), item, () => runCaseOverflow(row, item, btns)]);
+  if (respond) {
+    ranked.push([menuRank("respond"), { label: "Respond",
+      hint: "Tell brAIn a fix, a reason or a question about this card." }, respond]);
+  }
+  ranked.sort((a, b) => a[0] - b[0]);
+  const items = ranked.map(([, item, fn]) => ["", item.label, item.hint || "", fn]);
   // A change brAIn made with service calls can have them put back, one
   // entity at a time — the before-state the chokepoint recorded.
   const f = caseAsFinding(row);
@@ -8297,7 +8324,7 @@ function caseOverflow(row, btns, folded = []) {
       + "how it was before. You press this; brAIn never does it on its own.",
       () => restoreCalls(f, btns)]);
   }
-  const shown = items.slice(0, 3);
+  const shown = items;
   if (devloopOn() && (planRefused(row.plan) || saysBrainCannot(
     row.claim, row.detail, row.fix, row.result, (row.plan || {}).reason))) {
     shown.push(reportMenuItem(row.claim, row.detail || row.result
@@ -8473,8 +8500,6 @@ function makeLooseFinding(f) {
   }
   secondary.push(["Dismiss", "Take the card away. It comes back only if it is seen again.",
     () => looseAction(`api/finding/${f.ts}`, null, "Dismissed", btns, "DELETE")]);
-  const fold = foldsSecondary();
-  if (!fold) secondary.forEach(([label, , fn]) => press(label, false, fn));
   press("Snooze", false, () => looseAction(`api/finding/${f.ts}/snooze`,
     { for: "week" }, "Snoozed", btns));
   press("Ignore", false, () => openNoteForm(card, actions, (note, formBtns) =>
@@ -8485,13 +8510,14 @@ function makeLooseFinding(f) {
     send: "Ignore",
     chips: f.reason_chips || [],
   }));
-  if (fold) {
-    const menu = cardMenuButton(secondary.map(([label, hint, fn]) => ["", label, hint, fn]));
-    btns.push(menu);
-    actions.appendChild(menu);
-  }
+  // The row is the answer and the ways to say no; the rest is the ⋯, at
+  // every width (`splitAnswers`' rule, #2365).
   card.appendChild(actions);
-  if (!gap) addRespond(card, `f:${f.ts}`, f.thread, btns);
+  const respond = !gap ? addRespond(card, `f:${f.ts}`, f.thread, btns) : null;
+  if (respond) secondary.unshift(["Respond", "Tell brAIn a fix, a reason or a question about this card.", respond]);
+  const menu = cardMenuButton(secondary.map(([label, hint, fn]) => ["", label, hint, fn]));
+  btns.push(menu);
+  actions.appendChild(menu);
   return card;
 }
 
@@ -13521,6 +13547,28 @@ function actTime(ts) {
   return fmtClock(ts);
 }
 
+// A row's time with its day when that is not today (#2366): a 24-hour
+// window opened at 1:50 AM holds last evening and the minutes since
+// midnight, and bare clock times read them all as one day. Today's times
+// stay bare; any other day is named ("yesterday 20:50", "Wed 20:50").
+function actDayClock(ts) {
+  const d = new Date(ts * 1000);
+  if (isNaN(d.getTime())) return fmtClock(ts);
+  const start = (x) => new Date(x.getFullYear(), x.getMonth(), x.getDate()).getTime();
+  const diff = Math.round((start(new Date()) - start(d)) / 86400000);
+  if (diff === 0) return fmtClock(ts);
+  return `${diff === 1 ? "yesterday" : WEEKDAY_WORDS[d.getDay()]} ${fmtClock(ts)}`;
+}
+
+// A span in a row: the start with its day when it is not today, and the
+// end's own day only when it differs from the start's.
+function actDaySpan(a, b) {
+  const x = new Date(a * 1000);
+  const y = new Date(b * 1000);
+  const same = !isNaN(x.getTime()) && !isNaN(y.getTime()) && x.toDateString() === y.toDateString();
+  return `${actDayClock(a)}\u2013${same ? fmtClock(b) : actDayClock(b)}`;
+}
+
 // The label between Earlier and Later says what the length select beside
 // it does not. The current window is "Now" (it was "Last 24 hours", the
 // select's own words again); one paged back to is named by its dates, so
@@ -13532,7 +13580,10 @@ function actAskLabel() {
 }
 
 function actDayLabel(end, hours) {
-  if (!end) return "Now";
+  // The window that ends now says where it starts, with that day's word
+  // when it is not today: "Since yesterday 01:50" names both days (#2366),
+  // where "Now" under a "Yesterday" band read as yesterday's list.
+  if (!end) return `Since ${actDayClock(Date.now() / 1000 - (hours || 24) * 3600)}`;
   const start = end - (hours || 24) * 3600;
   const at = (ts) => weekdayDate(ts) + " " + actTime(ts);
   return `${at(start)} \u2013 ${at(end)}`;
@@ -13747,22 +13798,22 @@ function epFor(secs) {
 // when it last happened to fire, and reading it as a duration is how a
 // hall sensor comes out as "on for 83 minutes".
 function epWhen(ep, reads) {
-  const at = actTime(ep.started);
+  const at = actDayClock(ep.started);
   // A restart is said by when Home Assistant was back: "restarted at 9:04".
-  if (ep.kind === "restart" && ep.last === "started") return `at ${actTime(ep.ended)}`;
+  if (ep.kind === "restart" && ep.last === "started") return `at ${actDayClock(ep.ended)}`;
   // A device that did the same short thing again and again is one row
   // over the stretch it kept doing it (`episodes._fold_repeats`).
-  if (ep.kind === "repeat") return clockSpan(ep.started, ep.ended);
+  if (ep.kind === "repeat") return actDaySpan(ep.started, ep.ended);
   if (reads === "moment") {
     return ep.open ? `since ${at}` : `at ${at}`;
   }
   if (reads === "count") {
-    const span = ep.count > 1 ? ` · ${clockSpan(ep.started, ep.ended)}` : ` · ${at}`;
+    const span = ep.count > 1 ? ` · ${actDaySpan(ep.started, ep.ended)}` : ` · ${at}`;
     return `${ep.count}×${span}`;
   }
   if (ep.open) return `since ${at} · ${epFor(ep.duration_s)} so far`;
   if (ep.duration_s < 60) return at;
-  return `${clockSpan(ep.started, ep.ended)} · ${epFor(ep.duration_s)}`;
+  return `${actDaySpan(ep.started, ep.ended)} · ${epFor(ep.duration_s)}`;
 }
 
 // The state, in as few words as it takes. A single-change episode is one
@@ -14153,7 +14204,7 @@ function actWhyHtml(ep) {
       const cause = c.cause === "unattributed"
         ? CAUSE_WORDS.unattributed
         : `${CAUSE_WORDS[c.cause] || c.cause}${c.by_name ? " · " + c.by_name : ""}`;
-      return `<div><span class="t">${esc(actTime(c.ts))}</span> &rarr; `
+      return `<div><span class="t">${esc(actDayClock(c.ts))}</span> &rarr; `
         + `${esc(c.state)} &mdash; ${esc(cause)}</div>`;
     }).join("");
 }
