@@ -1478,6 +1478,26 @@ async def api_backup(_: web.Request) -> web.Response:
     return web.json_response(body)
 
 
+PLAYS_CAP = 4000
+
+
+def _plays_since(since: float) -> list[dict]:
+    """Every join and leave this world's journal recorded from `since` on
+    (`t`, `player`), oldest first: when somebody was on, which a snapshot
+    taken on the hour cannot say."""
+    journal = _world().journal
+    first = journal.day_of(since)
+    out: list[dict] = []
+    for day in sorted(d for d in journal.days(limit=400) if d >= first):
+        for ev in journal.events(day):
+            t = ev.get("t")
+            if (ev.get("kind") in ("join", "leave") and isinstance(t, (int, float))
+                    and t >= since and isinstance(ev.get("player"), str)
+                    and VALID_PLAYER_NAME.match(ev["player"])):
+                out.append({"t": int(t), "player": ev["player"]})
+    return out[-PLAYS_CAP:]
+
+
 async def api_backups_list(request: web.Request) -> web.Response:
     result: dict = {"git": [], "archives": []}
     try:
@@ -1516,9 +1536,15 @@ async def api_backups_list(request: web.Request) -> web.Response:
                     "online": names,
                     "size": int(size.group(1)) if size else None,
                 })
-        # Listed, not deleted: quiet stretches fold into one row a day.
+        # Listed, not deleted: quiet stretches fold into one row a day,
+        # never across a join or leave the journal recorded.
+        oldest = result["git"][-1]["ts"] if result["git"] else time.time()
+        plays = await asyncio.to_thread(_plays_since, oldest - 86400)
         result.update(snapshots.listing(result["git"], tz,
-                                        len(result["git"]) >= snapshots.READ_LIMIT))
+                                        len(result["git"]) >= snapshots.READ_LIMIT,
+                                        plays=plays))
+        # The days between two listed days say who played in them (#2361).
+        result["plays"] = plays
 
     archives_dir = MC_BACKUP_DIR / "archives"
     if archives_dir.is_dir():

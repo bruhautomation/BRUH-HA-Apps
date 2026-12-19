@@ -11,6 +11,12 @@
   const esc = (s) => String(s).replace(/[&<>"']/g, (c) => ({
     '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;',
   }[c]));
+  // "Alex", "Alex and Sam", "Alex, Sam and Kaz", "Alex, Sam and 4 others".
+  const listNames = (names, most = 3) => {
+    if (names.length <= 1) return names.join('');
+    if (names.length > most + 1) return `${names.slice(0, most).join(', ')} and ${names.length - most} others`;
+    return `${names.slice(0, -1).join(', ')} and ${names[names.length - 1]}`;
+  };
 
   // Relative API paths work with HA ingress proxy automatically.
   const api = async (path, opts = {}) => {
@@ -25,7 +31,7 @@
   };
 
   // ------------------------------------------------------------------
-  // What's new (#594): the header's "v1.2.3 · changelog" opens the
+  // What's new (#594): the header's "Add-on 1.2.3 · changelog" opens the
   // release notes in the panel (/api/changelog, newest first). After an
   // update the header says "Updated since you last looked" until the notes
   // are opened; which version was last read is this browser's memory
@@ -33,7 +39,7 @@
   // ------------------------------------------------------------------
   const CHANGELOG_SEEN = 'bruh-minecraft.changelog.seen';
   const versionLink = $('#version-link');
-  const panelVersion = ((versionLink && versionLink.textContent) || '').replace(/^v/, '').split(' ')[0];
+  const panelVersion = (((versionLink && versionLink.textContent) || '').match(/\d[\w.+-]*/) || [''])[0];
   const versionNewer = (a, b) => {
     const pa = String(a || '').split('.').map((n) => parseInt(n, 10) || 0);
     const pb = String(b || '').split('.').map((n) => parseInt(n, 10) || 0);
@@ -884,8 +890,8 @@
     const list = $('#players-list');
     // Don't rebuild under a finger that has a menu open or a confirm up.
     if (list.querySelector('details[open]') || $('#confirm-dialog')?.open) return;
-    renderWhitelist(data.whitelist_on);
     const known = data.known || (data.players || []).map((name) => ({ name, online: true }));
+    renderWhitelist(data.whitelist_on, known);
     $('#players-empty').hidden = known.length > 0;
     list.hidden = known.length === 0;
     $('#players-bedrock').hidden = !known.some((p) => p.name.startsWith('.'));
@@ -929,15 +935,21 @@
   // Whether the whitelist is enforced, at the top of Players, with the one
   // button that changes it (#1983): this world's server.properties, applied
   // to the running server at once (api/properties, RCON `whitelist on|off`).
+  // While it is off, the bar names who turning it on would lock out
+  // (#2358): a known player on no list (an operator joins either way, and
+  // a banned one cannot join at all).
   let whitelistOn = null;
-  function renderWhitelist(on) {
+  let lockedOut = [];
+  const lockedLine = (names, most) => `${listNames(names, most)} ${names.length === 1 ? 'is' : 'are'} not on the whitelist, so turning it on would lock them out.`;
+  function renderWhitelist(on, known) {
     if (typeof on !== 'boolean') return;
     whitelistOn = on;
+    if (known) lockedOut = known.filter((p) => !p.whitelisted && !p.op && !p.banned).map((p) => p.name);
     $('#whitelist-bar').hidden = false;
     $('#whitelist-bar').classList.toggle('is-on', on);
     $('#whitelist-state').innerHTML = on
       ? '<strong>Whitelist is on:</strong> only listed players can join.'
-      : '<strong>Whitelist is off:</strong> anyone who can reach the server can join.';
+      : `<strong>Whitelist is off:</strong> anyone who can reach the server can join.${lockedOut.length ? ` ${esc(lockedLine(lockedOut))}` : ''}`;
     const btn = $('#whitelist-toggle');
     btn.textContent = on ? 'Turn whitelist off' : 'Turn whitelist on';
     btn.className = on ? 'btn btn-ghost' : 'btn btn-primary';
@@ -946,7 +958,7 @@
     if (whitelistOn === null) return;
     const next = !whitelistOn;
     const ok = await askConfirm(next
-      ? { title: 'Turn the whitelist on?', body: ['From now on only players on the whitelist can join this world.', 'Whitelist each player who should still be able to join.'], ok: 'Turn whitelist on' }
+      ? { title: 'Turn the whitelist on?', body: ['From now on only players on the whitelist can join this world.', lockedOut.length ? `${lockedLine(lockedOut, 30)} To keep someone, choose Whitelist under More on their row first.` : 'Everyone who has joined is on the whitelist or an operator.'], ok: 'Turn whitelist on' }
       : { title: 'Turn the whitelist off?', body: ['Anyone who can reach the server can join this world, whether they are listed or not.'], ok: 'Turn whitelist off' });
     if (!ok) return;
     const btn = $('#whitelist-toggle');
@@ -1520,8 +1532,10 @@
         who == null ? 'who was online not recorded' : who].join(' · ');
     };
     // A stretch with nobody on is one row a day (snapshots.py): it says
-    // when the stretch began and how many snapshots it stands for (#1981).
-    const span = (c) => `Nobody on from ${clock(c.folded_from)} · ${plural(c.folded + 1, 'snapshot')} in one row`;
+    // when the stretch began and how many snapshots it stands for (#1981),
+    // and that nobody changed the world in it (#2360). Its Restore is the
+    // newest of them, the world as the stretch left it.
+    const span = (c) => `${c.around === 'after' ? 'Nobody on since the last play: the world is as they left it' : `Nobody on from ${clock(c.folded_from)}: nobody changed the world`} · ${plural(c.folded + 1, 'snapshot')} in one row`;
     const gitSub = (c) => {
       if (c.folded) return [span(c), c.size == null ? '' : `World ${fmtSize(c.size)}`].filter(Boolean).join(' · ');
       return holds(c.size, whoOf(c));
@@ -1549,10 +1563,19 @@
       });
       const total = data.git_total || git.length;
       const oldest = data.git_oldest || git[git.length - 1].ts;
-      const head = `<p class="muted snap-count">${esc(`${data.git_capped ? `The newest ${plural(total, 'snapshot')}` : plural(total, 'snapshot')} back to ${shortDay(oldest)}. Hours with nobody on are folded into one row a day; folding only shortens this list.`)}</p>`;
+      const head = `<p class="muted snap-count">${esc(`${data.git_capped ? `The newest ${plural(total, 'snapshot')}` : plural(total, 'snapshot')} back to ${shortDay(oldest)}. Hours in a row with nobody on are one row; folding only shortens this list.`)}</p>`;
+      // Who played: the names snapshots recorded, and every join or leave
+      // the world's journal recorded that day (#2361), which an hourly
+      // snapshot can miss.
+      const plays = (data.plays || []).filter((p) => p && typeof p.t === 'number');
+      const playedIn = (from, to) => plays.filter((p) => p.t >= from && p.t < to).map((p) => p.player);
+      const dayStart = (ts) => { const t = new Date(ts * 1000); t.setHours(0, 0, 0, 0); return t.getTime() / 1000; };
+      const nextDay = (start) => { const t = new Date(start * 1000); t.setDate(t.getDate() + 1); return t.getTime() / 1000; };
       const players = (items) => {
         const names = new Set();
         items.forEach((c) => (Array.isArray(c.online) ? c.online : []).forEach((n) => names.add(n)));
+        const start = dayStart(items[0].ts);
+        playedIn(start, nextDay(start)).forEach((n) => names.add(n));
         if (names.size) return ` · played: ${[...names].join(', ')}`;
         return items.some((c) => c.players) ? ' · played' : '';
       };
@@ -1560,7 +1583,8 @@
       // Days between two listed days have no snapshot (#2277): the backup
       // skips an hour when the world did not change, and none is made while
       // the server is off. Said once, where they would be, so a day is never
-      // silently missing.
+      // silently missing. Whether anybody played in them is the journal's
+      // joins and leaves, never the missing snapshots (#2361).
       const noon = (ts) => { const t = new Date(ts * 1000); t.setHours(12, 0, 0, 0); return t; };
       const gapDay = (t) => t.toLocaleDateString([], { weekday: 'short', month: 'short', day: 'numeric' });
       const gap = (newer, older) => {
@@ -1570,6 +1594,12 @@
         to.setDate(to.getDate() - 1);
         if (from > to) return '';
         const span = from.toDateString() === to.toDateString() ? gapDay(from) : `${gapDay(from)} – ${gapDay(to)}`;
+        const end = new Date(to); end.setHours(0, 0, 0, 0); end.setDate(end.getDate() + 1);
+        const start = new Date(from); start.setHours(0, 0, 0, 0);
+        const who = [...new Set(playedIn(start.getTime() / 1000, end.getTime() / 1000))];
+        if (who.length) {
+          return `<p class="snap-gap muted"><strong>${esc(span)}</strong> · no snapshots, but ${esc(listNames(who))} played. What they did is not in the day below, so restoring it loses that play.</p>`;
+        }
         return `<p class="snap-gap muted"><strong>${esc(span)}</strong> · no snapshots. Nobody played, so restoring the day below brings back the world as it was.</p>`;
       };
       const list = [...days];
