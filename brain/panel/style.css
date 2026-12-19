@@ -2040,9 +2040,10 @@ body.modal-open {
   padding-left: var(--sp-2);
 }
 /* brAIn's question back on a New insight it could not make (`clarify`):
-   the one thing the box is waiting on, so it reads at body size. */
+   the one thing the box is waiting on, so it reads at the 16px floor. */
 .edit-body #newAsk {
-  font-size: var(--fs-body); line-height: var(--lh-body); color: var(--ink);
+  font-size: var(--fs-card); line-height: var(--lh-card); font-weight: var(--fw-body);
+  color: var(--ink);
   padding: var(--sp-2); border-radius: var(--radius);
 }
 @media (max-width: 639.98px) {
@@ -6413,7 +6414,8 @@ input[type="range"]:focus-visible { outline: 2px solid var(--accent); outline-of
   border: 1px solid var(--status-urgent);
   border-radius: var(--card-radius);
   background: color-mix(in srgb, var(--status-urgent) 10%, var(--surface));
-  font-size: var(--fs-body); line-height: var(--lh-body); color: var(--ink);
+  font-size: var(--fs-card); line-height: var(--lh-card); font-weight: var(--fw-body);
+  color: var(--ink);
 }
 .todaystatus { display: flex; align-items: center; gap: var(--sp-2); min-height: var(--btn-h); }
 .todaystatusline {
@@ -6550,7 +6552,8 @@ p.qplanline { margin: 0; font-size: var(--fs-body); line-height: var(--lh-body);
   gap: var(--sp-3); padding: var(--sp-2) 0; border-top: 1px solid var(--hairline); min-width: 0; }
 .qupdrow:last-child { border-bottom: 1px solid var(--hairline); }
 .qupdname { display: flex; flex-wrap: wrap; column-gap: var(--sp-2); min-width: 0;
-  font-size: var(--fs-body); line-height: var(--lh-body); color: var(--ink); overflow-wrap: anywhere; }
+  font-size: var(--fs-card); line-height: var(--lh-card); font-weight: var(--fw-body);
+  color: var(--ink); overflow-wrap: anywhere; }
 .qupdver { color: var(--ink-2); }
 .qupdrow > .btn-secondary { flex: none; white-space: nowrap; }
 .qcard .card-actions .btn.icon { min-width: var(--btn-h); min-height: var(--btn-h); }
@@ -6689,7 +6692,8 @@ p.qplanline { margin: 0; font-size: var(--fs-body); line-height: var(--lh-body);
 }
 .histtext { flex: 1 1 240px; min-width: 0; display: grid; gap: 2px; }
 .histtitle {
-  font-size: var(--fs-body); line-height: var(--lh-body); color: var(--ink);
+  font-size: var(--fs-card); line-height: var(--lh-card); font-weight: var(--fw-body);
+  color: var(--ink);
   white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
 }
 
