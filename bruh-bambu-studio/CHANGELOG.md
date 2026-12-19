@@ -1,5 +1,17 @@
 # Changelog
 
+## 0.5.19
+
+### Changed
+
+- Failure detection's header is two rows at every width: the heading, ⓘ and switch on one, and the state with its sentence across the card's whole width on the next (#2351).
+
+### Fixed
+
+- When most looks at a print so far could not see the plate, Failure detection says the print is not being checked and names one thing to do, the "Can't see the plate" state shows on a phone too, and the Home Assistant sensor says the same (#2349).
+- A print's name no longer repeats its objects: a run of words said twice is said once and the plate goes last ("Part A, Part B x2 · Plate 1"), on Printers and on the card (#2350).
+- Files: every model not sliced yet has an enabled Slice while the printer is busy, sliced with the profiles a print of it would use; Print shows only on files with a slice ready (#2352).
+
 ## 0.5.18
 
 ### Fixed
