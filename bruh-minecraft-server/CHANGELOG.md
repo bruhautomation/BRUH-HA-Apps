@@ -5,6 +5,18 @@ All notable changes to the **BRUH Minecraft Server** add-on are documented here.
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and this
 project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## 1.21.5
+
+### Changed
+
+- The header labels its number as the add-on's ("Add-on 1.21.4 · changelog"), so it no longer reads as a second game version (#2359).
+- Backups: a stretch of hours with nobody on is one row a day, the newest snapshot and the ones beside a visit included, and the sentence above the list says what is folded (#2360).
+
+### Fixed
+
+- Players: while the whitelist is off, the card and the confirm name the known players who are not on it and would be locked out by turning it on (#2358).
+- Backups: a day or range with a recorded join is never described as "Nobody played"; with no snapshots it says who played and that their changes are not in the earlier snapshot, quiet rows never fold across a visit, and day headings name who played (#2361).
+
 ## 1.21.4
 
 ### Fixed
