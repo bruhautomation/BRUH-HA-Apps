@@ -1058,60 +1058,87 @@
 
   // Names that would print over each other are not left to. Each label tries
   // its full name under its dot, then over it, then its short name (less
-  // the words it shares with other lights, "Kitchen 10" read as "10") the
-  // same two ways. A name that fits none of those is not drawn: the light
+  // the words it shares with other lights, "Kitchen Pendant" read as
+  // "Pendant", "Living Room Kit 10" as "Kit 10") the same two ways. A name that fits none of those is not drawn: the light
   // keeps its own dot, a tap names it on the bar above (a pile keeps its
   // count and a tap lists its lights), and its row names it in the list. Folding such a light into a pile instead made a room's
   // fourteen lights four numbered dots on a phone, none of them tappable
   // as a light. Answers how many names were left off.
+  // Lights read beside each other ("Kit 1" … "Kit 8") are named the same
+  // way: once one of them needs its short name, all of them are drawn
+  // short, so a full "Living Room Kit 2" never sits beside a bare "Kit 3".
   function placeLabels(floor) {
     const area = floor.getBoundingClientRect();
     if (!area.width) return 0;
     const dots = Array.from(floor.querySelectorAll(".map-dot"));
     const taken = dots.map((d) => d.getBoundingClientRect());
-    const placed = [];
     const clash = (a, b) => a.left < b.right && b.left < a.right &&
       a.top < b.bottom && b.top < a.bottom;
-    let hidden = 0;
     // The selected light's name first: it is the one being looked at.
     const order = dots.slice().sort((x, y) =>
       y.classList.contains("selected") - x.classList.contains("selected"));
-    for (const dot of order) {
-      const label = dot.querySelector(".dot-name");
-      if (!label) continue;
-      const ownIndex = dots.indexOf(dot);
-      const full = label.dataset.full;
-      const names = [full];
-      if (label.dataset.short && label.dataset.short !== full) {
-        names.push(label.dataset.short);
-      }
-      let fit = false;
-      for (const name of names) {
-        if (full !== undefined) label.textContent = name;
-        for (const above of [false, true]) {
-          label.classList.toggle("above", above);
-          const box = label.getBoundingClientRect();
-          const inside = box.left >= area.left && box.right <= area.right &&
-            box.top >= area.top && box.bottom <= area.bottom;
-          const free = !placed.some((o) => clash(box, o)) &&
-            !taken.some((o, i) => i !== ownIndex && clash(box, o));
-          if (inside && free) { placed.push(box); fit = true; break; }
+    const place = (shortFamilies) => {
+      const placed = [];
+      let hidden = 0;
+      for (const dot of order) {
+        const label = dot.querySelector(".dot-name");
+        if (!label) continue;
+        label.hidden = false;
+        const ownIndex = dots.indexOf(dot);
+        const full = label.dataset.full;
+        const short = label.dataset.short;
+        const names = [full];
+        if (short && short !== full) {
+          if (shortFamilies.has(label.dataset.family)) names.shift();
+          names.push(short);
         }
-        if (fit || full === undefined) break;
+        let fit = false;
+        for (const name of names) {
+          if (full !== undefined) label.textContent = name;
+          for (const above of [false, true]) {
+            label.classList.toggle("above", above);
+            const box = label.getBoundingClientRect();
+            const inside = box.left >= area.left && box.right <= area.right &&
+              box.top >= area.top && box.bottom <= area.bottom;
+            const free = !placed.some((o) => clash(box, o)) &&
+              !taken.some((o, i) => i !== ownIndex && clash(box, o));
+            if (inside && free) { placed.push(box); fit = true; break; }
+          }
+          if (fit || full === undefined) break;
+        }
+        if (!fit) {
+          label.classList.remove("above");
+          if (full !== undefined) label.textContent = full;
+          // A pile keeps its count, and a tap lists its lights.
+          label.hidden = true;
+          hidden += 1;
+        }
       }
-      if (!fit) {
-        label.classList.remove("above");
-        if (full !== undefined) label.textContent = full;
-        // A pile keeps its count, and a tap lists its lights.
-        label.hidden = true;
-        hidden += 1;
+      return hidden;
+    };
+    const hidden = place(new Set());
+    const shortened = new Set();
+    for (const label of floor.querySelectorAll(".dot-name[data-short]")) {
+      if (!label.hidden && label.textContent !== label.dataset.full) {
+        shortened.add(label.dataset.family);
       }
     }
-    return hidden;
+    if (!shortened.size) return hidden;
+    // A pile led by one of those lights names it the same way.
+    for (const first of floor.querySelectorAll(".pile-first")) {
+      if (shortened.has(first.dataset.family)) {
+        first.textContent = first.dataset.short;
+      }
+    }
+    return place(shortened);
   }
 
   // A light's name less the leading words another light's name also
-  // starts with: "Kitchen 10" beside "Kitchen 9" is "10".
+  // starts with ("Kitchen Pendant" beside "Kitchen Spot" is "Pendant"),
+  // but never less the last word that is not a number: "Kit 10" beside
+  // "Kit 9" stays "Kit 10", because a bare "10" on a map of forty lights
+  // says nothing about which light it is. Answers the short name and the
+  // words it left off, which name the lights it is read beside.
   function shortName(fixture, fixtures) {
     const words = (label) => String(label || "").split(/\s+/).filter(Boolean);
     const mine = words(fixture.label);
@@ -1124,7 +1151,13 @@
         mine[same].toLowerCase() === theirs[same].toLowerCase()) same += 1;
       drop = Math.max(drop, same);
     }
-    return mine.slice(drop).join(" ");
+    while (drop > 0 && mine.slice(drop).every((word) => /\d/.test(word))) {
+      drop -= 1;
+    }
+    return {
+      short: mine.slice(drop).join(" "),
+      family: mine.slice(0, drop).join(" ").toLowerCase(),
+    };
   }
 
   // What a pile says under its count: the zone its lights share, or the
@@ -1141,6 +1174,9 @@
     const first = document.createElement("span");
     first.className = "pile-first";
     first.textContent = group[0].label;
+    const short = shortName(group[0], mapData.fixtures);
+    first.dataset.short = short.short;
+    first.dataset.family = short.family;
     const more = document.createElement("span");
     more.className = "pile-more";
     more.textContent = "\u00a0+" + (group.length - 1);
@@ -1245,7 +1281,9 @@
       name.className = "dot-name";
       name.textContent = fixture.label;
       name.dataset.full = fixture.label;
-      name.dataset.short = shortName(fixture, mapData.fixtures);
+      const short = shortName(fixture, mapData.fixtures);
+      name.dataset.short = short.short;
+      name.dataset.family = short.family;
       dot.appendChild(glyph);
       dot.appendChild(name);
       floor.appendChild(dot);
@@ -2374,7 +2412,10 @@
     return (s.duration ? clock(s.duration) + " · " : "") +
       (s.bpm ? Math.round(s.bpm) + " BPM" : "?") +
       " · " + plural(s.sections || 0, "section", "sections") +
-      " · " + plural(s.drops || 0, "drop", "drops") +
+      // "0 drops" read as a fact about the song; it is what the detector
+      // heard, and a show built on it has no drop moments to check.
+      " · " + (s.drops ? plural(s.drops, "drop", "drops")
+        : "no drops found, so its show marks none") +
       (s.chords ? " · " + plural(s.chords, "chord change", "chord changes") : "") +
       (s.lyrics ? " · lyrics ✓" : "") +
       (track.stale ? " · ⟳ analysed by an older version — press Analyze new tracks"
