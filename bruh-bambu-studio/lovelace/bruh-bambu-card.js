@@ -176,9 +176,10 @@ function urlDecoded(text) {
 // objects' names twice, once as the plate's name and once as the project's
 // ("Plate 1 Hook Clip Hook, Clip x2"). Words are compared without case or
 // punctuation; the repeat that says more (its commas) is kept, the first
-// when they read alike. A run of two words or more goes wherever it sits; a
-// single word only at the end, and only a repeat holding a letter, so
-// "Spacer 10 10" and "Very very small" stay. Words between the two ("Hinge
+// when they read alike, and the separator between the two goes with the one
+// dropped ("Ring, Ring" is "Ring", never "Ring,"). A run of two words or more
+// goes wherever it sits; a single word only at the end, and only a repeat
+// holding a letter, so "Spacer 10 10" and "Very very small" stay. Words between the two ("Hinge
 // pin 3 mm Hinge pin 5 mm") or a full stop in either leave both.
 function repeatedRun(text) {
   const w = text.split(' ');
@@ -195,8 +196,10 @@ function repeatedRun(text) {
       if (!/\p{L}/u.test(said) || said !== second.map(key).join(' ')) continue;
       // A sentence said again with more after it is prose, not a name.
       if ([...first, ...second].some((word) => /[.!?]$/.test(word))) continue;
-      const kept = second.join(' ').length > first.join(' ').length
-        ? [...w.slice(0, a), ...w.slice(b)] : [...w.slice(0, b - gap), ...w.slice(b + k)];
+      // The separator joining the two ("Ring, Ring") ends the first run.
+      const head = [...first.slice(0, -1), first[k - 1].replace(/(\p{L}|\p{N})[-–—·:|,;]+$/u, '$1')];
+      const kept = second.join(' ').length > head.join(' ').length
+        ? [...w.slice(0, a), ...w.slice(b)] : [...w.slice(0, a), ...head, ...w.slice(b + k)];
       return repeatedRun(kept.join(' '));
     }
   }
@@ -204,10 +207,11 @@ function repeatedRun(text) {
 }
 
 // A slicer's plate label in front of the name ("Plate 1 Hook, Clip") is the
-// least telling part of it, so it goes last: "Hook, Clip · Plate 1". A name
+// least telling part of it, so it goes last: "Hook, Clip · Plate 1". The
+// label moves whole ("Plate 2 of 3 Lid" is "Lid · Plate 2 of 3"); a name
 // that is only the label stays as it is.
 function plateLast(text) {
-  const m = /^plate\s*(\d+)[\s\-–—·:|,]+(.*\p{L}.*)$/iu.exec(text);
+  const m = /^plate\s*(\d+(?:\s+of\s+\d+)?)(?!\s+of\s+\d)[\s\-–—·:|,]+(.*\p{L}.*)$/iu.exec(text);
   return m ? `${m[2]} · Plate ${m[1]}` : text;
 }
 

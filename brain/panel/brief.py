@@ -130,9 +130,11 @@ SYSTEM = prompt_kit.assemble(
   problem; the prompt says when they need nothing at all.
 - Never say something was done by hand or by a person, or that no
   automation was involved, unless a reason says so. A change with no
-  recorded cause is said without a cause; where a reason names an
-  automation that can switch it on, say it may be that automation's,
-  never that it was.
+  recorded cause is said to have an unknown cause. Name an automation as
+  a possible cause only where a reason says it ran when the change
+  happened, and then say it may be that automation's, never that it
+  was. Never name one because it can do it, mentions the thing or is
+  found by a lookup.
 - Settle every reading before you write the message: look it up, then
   put its final value in `figures`. The message gives each reading once,
   as settled, and never gives a value and then corrects it.""",
@@ -327,17 +329,18 @@ def worth_saying(state: dict) -> list[str]:
     # Two lines, because only one of them may say who: a light a person
     # is recorded switching on, and one nothing recorded a cause for (a
     # wall switch, an integration's own push, or an automation whose
-    # context was not kept), which is said without one, naming the
-    # automations that can switch it on so the reader can tell (#2044).
+    # context was not kept), which is said with an unknown cause. An
+    # automation is named beside it only when it RAN as the light came on
+    # (`ran_then`); one that merely can switch it on is no evidence (#2044).
     for by_person, lead in (
             (True, "Left on overnight, switched on by a person: "),
-            (False, "On all night, with no record of what switched it "
-                    "on: ")):
+            (False, "On all night, and what switched it on is not "
+                    "known: ")):
         rows = [r for r in left if bool(r.get("by_person")) == by_person]
         if not rows:
             continue
         parts = [f"{row['name']} (on since {row['since']}"
-                 + _can_switch_on(row.get("drivers")) + ")"
+                 + _ran_then_said(row.get("ran")) + ")"
                  for row in rows[:MAX_NAMED]]
         more = len(rows) - MAX_NAMED
         reasons.append(lead + ", ".join(parts)
@@ -346,17 +349,68 @@ def worth_saying(state: dict) -> list[str]:
     return reasons
 
 
-def _can_switch_on(drivers) -> str:
-    """'; "Porch LED" can switch it on' — the automations and scripts that
-    can switch a light with no recorded cause on, or "" for none. Two are
-    named; more are "or N others"."""
-    names = [f"\u201c{n}\u201d" for n in drivers or () if str(n or "").strip()]
+def _ran_then_said(names) -> str:
+    """'; "Porch LED" ran just before it came on and may have switched it
+    on' — the automations and scripts `ran_then` found running as a light
+    with no recorded cause came on, or "" for none. Two are named; more
+    are "or N others"."""
+    names = [f"\u201c{n}\u201d" for n in names or () if str(n or "").strip()]
     if not names:
         return ""
     said = " or ".join(names[:2])
     if len(names) > 2:
         said = ", ".join(names[:2]) + f" or {len(names) - 2} others"
-    return f"; {said} can switch it on"
+    return f"; {said} ran just before it came on and may have switched it on"
+
+
+# How long before a light came on an automation or script may have
+# started and still be that change's possible cause. Its `last_triggered`
+# is stamped as it starts, the change a moment after; a run further back
+# is not this change's, and one that ran again since cannot be dated to
+# it at all, so it is not named.
+CAUSE_WINDOW_S = 60
+# A run stamped a little after the change it caused: clocks round.
+CAUSE_SLACK_S = 2
+
+
+def _runs(states) -> dict[tuple[str, str], float]:
+    """``{(kind, config id): last run}`` off the automations' and scripts'
+    own states (`last_triggered`): an automation by its `id` attribute, a
+    script by its object id."""
+    out: dict[tuple[str, str], float] = {}
+    for st in states or ():
+        if not isinstance(st, dict):
+            continue
+        eid = str(st.get("entity_id") or "")
+        attrs = st.get("attributes") or {}
+        ran = _parse_iso(attrs.get("last_triggered"))
+        if ran is None:
+            continue
+        if eid.startswith("automation.") and attrs.get("id"):
+            out[("automation", str(attrs["id"]))] = ran
+        elif eid.startswith("script."):
+            out[("script", eid.split(".", 1)[1])] = ran
+    return out
+
+
+def ran_then(drivers, runs: dict, since: float) -> list[str]:
+    """The names of ``drivers`` (`actions.switched_on_by`'s rows) whose
+    last run started within `CAUSE_WINDOW_S` before ``since``: the only
+    automations a sentence may offer as a change's possible cause. One
+    whose last run is older did not run for this change, one that ran
+    again later cannot be dated to it, and one with no run on record
+    never did: none of them is named."""
+    out: list[str] = []
+    for row in drivers or ():
+        if not isinstance(row, dict) or not row.get("name"):
+            continue
+        ran = runs.get((str(row.get("kind") or ""), str(row.get("id") or "")))
+        if ran is None:
+            continue
+        if since - CAUSE_WINDOW_S <= ran <= since + CAUSE_SLACK_S:
+            if row["name"] not in out:
+                out.append(str(row["name"]))
+    return out
 
 
 def _names(names: list[str]) -> str:
@@ -421,10 +475,11 @@ def morning_facts(states: list[dict], night_actions: list[dict], now: float,
     on (`actions.said_cause`, off the night's logbook cause and the
     change's own context). A person is named only on that evidence
     (`by_person`). A light with no recorded cause is kept and said with
-    no cause: a wall switch may well have done it. The automations and
-    scripts in `drivers` (`actions.switched_on_by`: `{entity_id: [name]}`)
-    that can switch it on ride along (`drivers`), so the line names them
-    instead of guessing either way.
+    no cause: a wall switch may well have done it. Of the automations and
+    scripts in `drivers` (`actions.switched_on_by`: `{entity_id: [row]}`)
+    that can switch it on, only those whose own run (`last_triggered` in
+    ``states``) started as it came on ride along (`ran`, `ran_then`): one
+    that can switch it on but did not run then is no cause at all.
     `door_pairs` is `closures.door_pairs`: a lock's door sensor its door's
     contact sensor outvotes while the lock is locked is shut (#1130); one
     that disagrees with the contact while the lock is unlocked is not
@@ -446,6 +501,7 @@ def morning_facts(states: list[dict], night_actions: list[dict], now: float,
         if eid.startswith("light.") and str(a.get("state")) == "on":
             last_on[eid] = str(a.get("cause") or "unattributed")
 
+    runs = _runs(states)
     left_on: list[dict] = []
     open_unusual: list[str] = []
     unlocked_unusual: list[str] = []
@@ -484,8 +540,8 @@ def morning_facts(states: list[dict], night_actions: list[dict], now: float,
             left_on.append({"entity_id": eid, "name": name,
                             "since": hhmm(since), "ts": since,
                             "by_person": who == "person",
-                            "drivers": [] if who == "person" else list(
-                                (drivers or {}).get(eid) or [])})
+                            "ran": [] if who == "person" else ran_then(
+                                (drivers or {}).get(eid), runs, since)})
         elif eid in entities and bucket is not None:
             import closures  # noqa: PLC0415 — only the closures branch
 
