@@ -466,7 +466,6 @@ Rules:
   for any other reason — and your "why" names what already answers it.
 - Judge each signal on what you were given. You cannot look anything up
   here: if you need to, that is what "investigate" means.
-- """ + prompt_kit.LIVE_SETTINGS + """
 - """ + prompt_kit.DATA_FENCE + """
 
 Reply with JSON and nothing else:
@@ -1142,7 +1141,6 @@ Rules that matter more than anything about style:
 - """ + prompt_kit.PRIVACY + """ If the only account you can give is
   about a person rather than about the house, make no claim.
 - """ + prompt_kit.HONEST_EMPTY + """
-- """ + prompt_kit.LIVE_SETTINGS + """
 - """ + prompt_kit.DATA_FENCE + """
 - Do not restate what brAIn already knows or what is already in front of
   the homeowner. If the answer is already on their list, make no claim.
@@ -2629,8 +2627,7 @@ DISMISSED_REPEATS = 2
 
 
 def settled_move(signal: dict, sigmas: float | None, *, noted: bool = False,
-                 dismissed=(), slack: float = 0.0, small: bool = False,
-                 to: str = "", dismissed_to=()) -> str:
+                 dismissed=()) -> str:
     """Why a live reading needs no look, or "" (#2043): the decision trail's
     kind for it.
 
@@ -2644,16 +2641,8 @@ def settled_move(signal: dict, sigmas: float | None, *, noted: bool = False,
       the look at (`USUAL_SPREADS`, `server.MEASURED_SPREADS`).
     * ``"exception"``: the household said its swings are normal.
     * ``"dismissed"``: at least `DISMISSED_REPEATS` looks let go a move on
-      the same side at least this far out, give or take ``slack`` (the
-      smallest move a person would notice, in spreads); a reading further
-      out than that is looked at again. For a change that is not a number,
-      ``to`` is the state it moved to and ``dismissed_to`` the states
-      earlier looks let it move to: the same move let go that often is
-      settled the same way.
-
-    ``small`` is a reading nearer its usual than the smallest move a
-    person would notice (`checks.baseline.min_move`): inside its range
-    whatever a tight band's arithmetic says, so ``"usual"``.
+      the same side at least this far out; a reading further out than they
+      did is looked at again.
 
     Never for a row a rule filed or for a signal the never-ignore guard
     floors (safety, protected, hot, a leak or freeze producer). The caller
@@ -2667,15 +2656,11 @@ def settled_move(signal: dict, sigmas: float | None, *, noted: bool = False,
     if noted:
         return "exception"
     if sigmas is None:
-        if to and sum(1 for s in dismissed_to or ()
-                      if s == to) >= DISMISSED_REPEATS:
-            return "dismissed"
         return ""
-    if small or abs(sigmas) < USUAL_SPREADS:
+    if abs(sigmas) < USUAL_SPREADS:
         return "usual"
     covered = sum(1 for s in dismissed or ()
-                  if s * sigmas > 0
-                  and abs(s) + max(0.0, slack) >= abs(sigmas))
+                  if s * sigmas > 0 and abs(s) >= abs(sigmas))
     return "dismissed" if covered >= DISMISSED_REPEATS else ""
 
 

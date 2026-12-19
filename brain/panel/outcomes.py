@@ -329,9 +329,6 @@ def record_look(batch: list[dict], verdicts: dict, run_id: str = "",
                 # when the look judged it (`server._settled_moves`), so a
                 # later move no further out can be let go without a look.
                 "sigmas": _sigmas(signal.get("sigmas")),
-                # And the state a change that is not a number moved to, so
-                # the same move earlier looks let go is too.
-                "to": moved_to(signal),
             })
         _append(out)
         return len(out)
@@ -345,47 +342,13 @@ def _sigmas(value) -> float | None:
     return round(float(value), 2) if math.isfinite(value) else None
 
 
-def moved_to(signal: dict) -> str:
-    """The state a state change moved its subject to, when that is not a
-    number (a script that finished, a light switched on), read off the
-    signal's own evidence row for its subject; "" otherwise."""
-    if not isinstance(signal, dict) or signal.get("kind") != "state":
-        return ""
-    subject = str(signal.get("subject") or "")
-    for ev in signal.get("evidence") or ():
-        if isinstance(ev, dict) and ev.get("entity") == subject:
-            value = str(ev.get("value") or "").strip()
-            try:
-                float(value)
-            except ValueError:
-                return value[:40]
-            return ""
-    return ""
-
-
-def dismissed_states(rows: list[dict], subject: str, since: float) -> list[str]:
-    """`dismissed_moves` for a change that is not a number: the states
-    first looks let this subject move to since ``since`` without a second
-    thought, counted only after the last look or investigation that kept
-    it."""
-    return [str(v) for v in _dismissed(rows, subject, since, "to") if v]
-
-
 def dismissed_moves(rows: list[dict], subject: str, since: float) -> list[float]:
     """The moves (in the entity's own spreads) first looks let go for this
     subject since ``since``, counted only after the last look or
     investigation that kept it (#2043): a look that watched or raised it,
     or an investigation that filed about it, starts the count again. A
     look that came back unreadable is no answer either way."""
-    return [s for s in (_sigmas(v) for v in _dismissed(
-        rows, subject, since, "sigmas")) if s is not None]
-
-
-def _dismissed(rows: list[dict], subject: str, since: float,
-               field: str) -> list:
-    """``field`` of each look that let this subject go since ``since``,
-    after the last look or investigation that kept it."""
-    out: list = []
+    out: list[float] = []
     for row in rows or ():
         if (not isinstance(row, dict) or row.get("subject") != subject
                 or float(row.get("at") or 0) < since):
@@ -395,8 +358,9 @@ def _dismissed(rows: list[dict], subject: str, since: float,
             if verdict != "ignore" or row.get("forced"):
                 out = []
                 continue
-            if row.get(field) is not None:
-                out.append(row.get(field))
+            sigmas = _sigmas(row.get("sigmas"))
+            if sigmas is not None:
+                out.append(sigmas)
         elif stage == "investigate" and verdict in SURFACED_RESULTS:
             out = []
     return out
