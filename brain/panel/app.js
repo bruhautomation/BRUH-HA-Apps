@@ -13512,6 +13512,28 @@ function actTime(ts) {
   return fmtClock(ts);
 }
 
+// A row's time with its day when that is not today (#2366): a 24-hour
+// window opened at 1:50 AM holds last evening and the minutes since
+// midnight, and bare clock times read them all as one day. Today's times
+// stay bare; any other day is named ("yesterday 20:50", "Wed 20:50").
+function actDayClock(ts) {
+  const d = new Date(ts * 1000);
+  if (isNaN(d.getTime())) return fmtClock(ts);
+  const start = (x) => new Date(x.getFullYear(), x.getMonth(), x.getDate()).getTime();
+  const diff = Math.round((start(new Date()) - start(d)) / 86400000);
+  if (diff === 0) return fmtClock(ts);
+  return `${diff === 1 ? "yesterday" : WEEKDAY_WORDS[d.getDay()]} ${fmtClock(ts)}`;
+}
+
+// A span in a row: the start with its day when it is not today, and the
+// end's own day only when it differs from the start's.
+function actDaySpan(a, b) {
+  const x = new Date(a * 1000);
+  const y = new Date(b * 1000);
+  const same = !isNaN(x.getTime()) && !isNaN(y.getTime()) && x.toDateString() === y.toDateString();
+  return `${actDayClock(a)}\u2013${same ? fmtClock(b) : actDayClock(b)}`;
+}
+
 // The label between Earlier and Later says what the length select beside
 // it does not. The current window is "Now" (it was "Last 24 hours", the
 // select's own words again); one paged back to is named by its dates, so
@@ -13523,7 +13545,10 @@ function actAskLabel() {
 }
 
 function actDayLabel(end, hours) {
-  if (!end) return "Now";
+  // The window that ends now says where it starts, with that day's word
+  // when it is not today: "Since yesterday 01:50" names both days (#2366),
+  // where "Now" under a "Yesterday" band read as yesterday's list.
+  if (!end) return `Since ${actDayClock(Date.now() / 1000 - (hours || 24) * 3600)}`;
   const start = end - (hours || 24) * 3600;
   const at = (ts) => weekdayDate(ts) + " " + actTime(ts);
   return `${at(start)} \u2013 ${at(end)}`;
@@ -13738,22 +13763,22 @@ function epFor(secs) {
 // when it last happened to fire, and reading it as a duration is how a
 // hall sensor comes out as "on for 83 minutes".
 function epWhen(ep, reads) {
-  const at = actTime(ep.started);
+  const at = actDayClock(ep.started);
   // A restart is said by when Home Assistant was back: "restarted at 9:04".
-  if (ep.kind === "restart" && ep.last === "started") return `at ${actTime(ep.ended)}`;
+  if (ep.kind === "restart" && ep.last === "started") return `at ${actDayClock(ep.ended)}`;
   // A device that did the same short thing again and again is one row
   // over the stretch it kept doing it (`episodes._fold_repeats`).
-  if (ep.kind === "repeat") return clockSpan(ep.started, ep.ended);
+  if (ep.kind === "repeat") return actDaySpan(ep.started, ep.ended);
   if (reads === "moment") {
     return ep.open ? `since ${at}` : `at ${at}`;
   }
   if (reads === "count") {
-    const span = ep.count > 1 ? ` · ${clockSpan(ep.started, ep.ended)}` : ` · ${at}`;
+    const span = ep.count > 1 ? ` · ${actDaySpan(ep.started, ep.ended)}` : ` · ${at}`;
     return `${ep.count}×${span}`;
   }
   if (ep.open) return `since ${at} · ${epFor(ep.duration_s)} so far`;
   if (ep.duration_s < 60) return at;
-  return `${clockSpan(ep.started, ep.ended)} · ${epFor(ep.duration_s)}`;
+  return `${actDaySpan(ep.started, ep.ended)} · ${epFor(ep.duration_s)}`;
 }
 
 // The state, in as few words as it takes. A single-change episode is one
@@ -14144,7 +14169,7 @@ function actWhyHtml(ep) {
       const cause = c.cause === "unattributed"
         ? CAUSE_WORDS.unattributed
         : `${CAUSE_WORDS[c.cause] || c.cause}${c.by_name ? " · " + c.by_name : ""}`;
-      return `<div><span class="t">${esc(actTime(c.ts))}</span> &rarr; `
+      return `<div><span class="t">${esc(actDayClock(c.ts))}</span> &rarr; `
         + `${esc(c.state)} &mdash; ${esc(cause)}</div>`;
     }).join("");
 }
