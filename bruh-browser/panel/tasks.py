@@ -94,48 +94,31 @@ ACTIVE = ("queued", "running")
 FINAL = ("done", "failed", "stopped", "needs_you")
 
 # How an errand that did not finish ended: the runner's `failure` codes and
-# the stops, each with the plain sentence the page, the log and brAIn read:
-# what happened, then what to do about it.
+# the stops, each with the plain sentence the page, the log and brAIn read.
 FAILURES = {
     "timed_out": "It took longer than the time allowed (the task_timeout_minutes "
-                 "option) and was stopped. Ask for less at once, or allow more "
-                 "minutes in that option.",
+                 "option) and was stopped.",
     "restarted": "BRUH Browser restarted while it was running, so it was dropped. "
                  "Ask for it again.",
-    "setup": "BRUH Browser's setup needs attention: redo setup step {step}, then "
-             "run its Test.",
-    "no_start": "Claude Code could not be started. Restart BRUH Browser, then try "
-                "again.",
-    "no_answer": "Claude Code ended without an answer. Try again; if it ends the same "
-                 "way, restart BRUH Browser.",
+    "setup": "BRUH Browser's setup needs attention (step {step}).",
+    "no_start": "Claude Code could not be started.",
+    "no_answer": "Claude Code ended without an answer.",
     "usage_limit": "The Claude plan was at its usage limit when it ran, so it stopped "
                    "partway. It can be run again once the limit resets.",
-    "run_error": "Claude Code reported an error and stopped. Try again; if it stops "
-                 "the same way, restart BRUH Browser.",
+    "run_error": "Claude Code reported an error and stopped.",
     "reported": "It reported that the errand could not be done; its report says why.",
-    "crash": "BRUH Browser's runner failed. Try again; if it fails again, restart "
-             "BRUH Browser.",
-    "not_ready": "The browser could not be made ready for it. Try again; if it fails "
-                 "again, restart BRUH Browser.",
+    "crash": "BRUH Browser's runner failed.",
+    "not_ready": "The browser could not be made ready for it.",
     "own_chrome": "A purchase is made only in BRUH Browser's own Chrome, which was "
-                  "not available. Check setup step 2, then approve the cart again.",
-    "failed": "It could not finish. Try again; what it did is listed under its steps.",
+                  "not available.",
+    "failed": "It could not finish.",
 }
-# A setup failure that names no step (the screen tools missing from a run
-# driven like a person, a Claude Code that does not know --chrome).
-SETUP_NO_STEP = ("Claude Code in BRUH Browser could not drive the browser. Restart "
-                 "BRUH Browser, or update it if an update is offered, then try again.")
 STOPS = {
     "stopped": "A person stopped it.",
     "stopped_waiting": "A person stopped it while it waited for them.",
     "replaced": "It was stopped to make way for a new errand.",
     "ran_out": "It was stopped after it ran out of steps.",
 }
-# Setup is numbered in the order the page shows it (`setup_state.steps`).
-# An errand stored before that (no `setup_order`) named the steps the old
-# way, with Claude Code's sign-in third: its `setup_step` is moved over once.
-SETUP_ORDER = 2
-OLD_SETUP_STEPS = {1: 2, 2: 3, 3: 1}
 # Failures whose `error` is the model's own prose after reading web pages:
 # the log gets the plain sentence, never that text.
 PROSE_FAILURES = ("reported", "run_error")
@@ -449,12 +432,7 @@ class Errands:
         `run_error`, `no_answer` or `setup` line) becomes the typed
         `usage_limit` failure, decided by the runner's own rule on the CLI's
         text, with its reset read as of when the errand ended. A `reported`
-        failure is the model's prose and is left alone. A setup step stored
-        under the old numbering is renumbered, and an errand that did not
-        finish gets its ending's sentence again from its typed `ended` (or
-        `failure`), including one stored before `ended_reason` existed, so
-        the page never falls back to a bare "it could not finish" while the
-        row says why."""
+        failure is the model's prose and is left alone."""
         words = str(row.get("prompt") or "")
         if row.get("kind") == "errand" and not row.get("purchase") \
                 and row.get("title") == tidy(words, TITLE_CHARS):
@@ -467,22 +445,6 @@ class Errands:
             row.update(error=runner.LIMIT_SENTENCE, failure="usage_limit", setup_step=None,
                        limit_resets_at=runner.limit_resets_at(error, ended) or None)
             self._ended(row, "usage_limit")
-        renumbered = False
-        if row.get("setup_order") != SETUP_ORDER:
-            step = row.get("setup_step")
-            if isinstance(step, int) and not isinstance(step, bool) and step in OLD_SETUP_STEPS:
-                row["setup_step"] = OLD_SETUP_STEPS[step]
-                renumbered = True
-            row["setup_order"] = SETUP_ORDER
-        # The sentence is made from the typed ending alone, so it is made
-        # again: an older row gets this version's words, with what to do.
-        if row.get("state") == "failed":
-            self._ended(row, row.get("ended") or row.get("failure") or "failed")
-            if renumbered and row.get("failure") == "setup":
-                # Its own sentence named the step by the old number.
-                row["error"] = row["ended_reason"]
-        elif row.get("state") == "stopped":
-            self._ended(row, row.get("ended") if row.get("ended") in STOPS else "stopped")
 
     def _save(self) -> None:
         rows = sorted(self.tasks.values(), key=self._recent)[-KEEP:]
@@ -560,9 +522,7 @@ class Errands:
             reason = STOPS[code]
         else:
             code = code if code in FAILURES else "failed"
-            step = task.get("setup_step")
-            reason = (FAILURES[code].format(step=step) if code != "setup" or step
-                      else SETUP_NO_STEP)
+            reason = FAILURES[code].format(step=task.get("setup_step") or "?")
         task.update(ended=code, ended_reason=reason)
         task["summary"] = summary(task)
 
@@ -728,7 +688,6 @@ class Errands:
                     "state": "queued", "created_at": self.now(), "started_at": None,
                     "finished_at": None, "progress": "Waiting to start", "steps": 0,
                     "answer": "", "needs_you": "", "error": "", "setup_step": None,
-                    "setup_order": SETUP_ORDER,
                     "cart": None, "order_placed": False, "order_number": "",
                     "approved_from": None, "approved_total": None, "turns": None,
                     "cost_usd": None, "prompt": words[:MAX_PROMPT], "question": None,
@@ -1060,7 +1019,7 @@ class Errands:
             question = pick["question"]
             if task.get("purchase"):
                 problem = ("BRUH Browser's own Chrome is not connected to Claude right now, "
-                           "and a purchase is made only there. Check setup step 2, then "
+                           "and a purchase is made only there. Check setup step 1, then "
                            "approve the cart again.")
                 failure = "own_chrome"
             else:
