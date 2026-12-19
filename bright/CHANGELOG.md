@@ -5,19 +5,6 @@ All notable changes to the **BRight** add-on are documented here.
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and this
 project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
-## 0.24.17
-
-### Changed
-
-- Party on a phone: the show picker shares the song's row and reads "Latest show", so a one-line song's row is about half as tall (#2357).
-- Rooms: the bulk button uses the rows' verb and count, "Check all 61 unchecked" (#2356).
-
-### Fixed
-
-- Light Map on a phone: a light's short name keeps its last word that is not a number ("Kit 3", never a bare "3"), and lights of one family are shortened together (#2353).
-- Drops are found in mastered electronic music, where the build is as loud as the drop and the bass is what arrives, and each drop is placed on the boundary; the library is analyzed again once to find them. A track with none says "no drops found" rather than "0 drops" (#2354).
-- Shows: the song name you tap reads as a link and the clip note is a plain secondary line, as on Party (#2355).
-
 ## 0.24.16
 
 ### Fixed

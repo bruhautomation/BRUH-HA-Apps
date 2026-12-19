@@ -16,19 +16,9 @@ import numpy as np
 WINDOW_S = 6.0
 MIN_SECTION_S = 8.0
 
-# A drop is found two ways. The whole mix jumps this much (of the track's
-# loudest instant) out of a quieter stretch, led by the bass:
+# A drop: the energy after the moment jumps this much over the stretch
+# before it, from a bar that was already building or breaking down.
 DROP_JUMP = 0.25
-# Or the bass comes back, measured in the bass's own units (against the
-# track's loud bass, its 95th percentile). A mastered track's energy is
-# pushed to one ceiling, so the build into an electronic drop is as loud
-# as the drop and the mix never jumps; what changes is the low end
-# arriving. The bass after the moment has to reach most of its loud level
-# and jump this much over the stretch before it.
-BASS_JUMP = 0.4
-BASS_LEVEL = 0.6
-# Two drops are a section apart at least.
-DROP_SPACING_S = 8.0
 
 
 def _per_second(values: list[float], hop_s: float) -> np.ndarray:
@@ -94,54 +84,24 @@ def find_sections(features: dict, duration_s: float) -> list[dict]:
 
 
 def find_drops(features: dict) -> list[dict]:
-    """The moments the whole room should hit: a sharp sustained jump out
-    of a quieter stretch, led by the bass, or the bass arriving at its
-    loud level out of a stretch without it (a build's risers and snare
-    roll are often as loud as the drop they lead to).
-
-    Each drop is placed where the jump is largest (the boundary itself),
-    not where it first crosses the bar, which is a second early."""
+    """The moments the whole room should hit: a sharp sustained energy jump
+    out of a quieter stretch, led by the bass."""
     hop_s = features["hop_s"]
     energy = np.asarray(features["energy"], dtype=np.float32)
     low = np.asarray(features["low"], dtype=np.float32)
-    if energy.size < int(8.0 / hop_s) or low.size != energy.size:
+    if energy.size < int(8.0 / hop_s):
         return []
     span = int(round(2.0 / hop_s))  # compare 2s before vs 2s after
-
-    def windows(values: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
-        sums = np.concatenate([[0.0], np.cumsum(values, dtype=np.float64)])
-        at = np.arange(span, values.size - span)
-        return ((sums[at] - sums[at - span]) / span,
-                (sums[at + span] - sums[at]) / span)
-
-    energy_before, energy_after = windows(energy)
-    _, low_after = windows(low)
-    mix_jump = energy_after - energy_before
-    mix_hit = (mix_jump >= DROP_JUMP) & (low_after > energy_before)
-    loud_bass = float(np.percentile(low, 95))
-    bass_jump = np.zeros_like(mix_jump)
-    bass_hit = np.zeros(mix_jump.size, dtype=bool)
-    if loud_bass > 0:
-        bass_before, bass_after = windows(low / loud_bass)
-        bass_jump = bass_after - bass_before
-        bass_hit = (bass_jump >= BASS_JUMP) & (bass_after >= BASS_LEVEL)
-    hit = mix_hit | bass_hit
-    strength = np.maximum(mix_jump * 2, bass_jump)
-    drops: list[dict] = []
-    index = 0
-    while index < hit.size:
-        if not hit[index]:
-            index += 1
-            continue
-        end = index
-        while end < hit.size and hit[end]:
-            end += 1
-        # The bass's arrival places the drop when it is what was heard.
-        led = bass_jump if bass_hit[index:end].any() else mix_jump
-        best = index + int(np.argmax(led[index:end]))
-        t = (best + span) * hop_s
-        if not drops or t - drops[-1]["t"] >= DROP_SPACING_S:
+    drops = []
+    last_t = -8.0
+    for i in range(span, energy.size - span):
+        before = float(energy[i - span:i].mean())
+        after = float(energy[i:i + span].mean())
+        bass_after = float(low[i:i + span].mean())
+        jump = after - before
+        t = i * hop_s
+        if jump >= DROP_JUMP and bass_after > before and t - last_t >= 8.0:
             drops.append({"t": round(t, 2),
-                          "strength": round(min(1.0, float(strength[best])), 2)})
-        index = end
+                          "strength": round(min(1.0, jump * 2), 2)})
+            last_t = t
     return drops
