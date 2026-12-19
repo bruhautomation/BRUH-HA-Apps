@@ -1975,6 +1975,22 @@ function makeCard(catInfo, insight, fallbackId) {
   if (question && (active || !shown)) {
     card.appendChild(el("div", "summary asking", `“${question}”`));
   }
+  // brAIn's question back (`clarify` on the card's definition): the run
+  // could not answer this focus from the house, so the card says what it
+  // needs, in place, on every page, until the focus is edited.
+  if (catInfo && catInfo.user && catInfo.clarify && !active && !view) {
+    card.appendChild(el("p", "nextstep clarify", catInfo.clarify));
+    const answer = el("button", "btn small clarifyanswer", "Answer");
+    answer.type = "button";
+    tip(answer, "Change what this card should follow");
+    answer.addEventListener("click", (ev) => {
+      ev.stopPropagation();
+      openUserEdit(catInfo);
+    });
+    const row = el("div", "clarifyrow");
+    row.appendChild(answer);
+    card.appendChild(row);
+  }
 
   // body
   if (active) {
@@ -3008,16 +3024,16 @@ async function deleteCard(id, catInfo, name) {
 const handedToChat = new Set();
 let handoffPrimed = false;
 // A New insight this page asked for that brAIn could not make from the
-// house comes back as a question (`clarify` on its job, the card already
-// off the list): the New insight box opens again with what was typed and
-// the question above it. Only on the page that asked, and once.
+// house comes back as a question, kept on the card (`clarify`, drawn on
+// it for every page): the page that pressed Create also opens the card's
+// edit box at once, with what was typed and the question above it.
 const askedHere = new Set();
 function noteClarifyQuestions() {
-  const jobs = (state.status && state.status.jobs) || {};
-  Object.entries(jobs).forEach(([jid, j]) => {
-    if (!j || !j.clarify || !askedHere.has(jid)) return;
-    askedHere.delete(jid);
-    openNewInsight({ ...(j.asked || {}), clarify: j.clarify });
+  const cats = (state.status && state.status.categories) || [];
+  cats.forEach((cat) => {
+    if (!cat.clarify || !askedHere.has(cat.id)) return;
+    askedHere.delete(cat.id);
+    openUserEdit(cat);
   });
 }
 
@@ -3485,20 +3501,15 @@ let userEditId = null; // null = create mode
 
 function openNewInsight(prefill) {
   userEditId = null;
-  const clarify = (prefill && prefill.clarify) || "";
   $("#newTitleBar").textContent =
-    prefill && prefill.focus && !clarify ? "Save as recurring insight" : "New insight";
+    prefill && prefill.focus ? "Save as recurring insight" : "New insight";
   $("#newName").value = (prefill && prefill.title) || "";
   $("#newIcon").value = (prefill && prefill.icon) || "";
   $("#newFocus").value = (prefill && prefill.focus) || "";
-  // brAIn's question back, when the last request could not be made into a
-  // card (`clarify` on its job): said above the words it is about.
-  $("#newAsk").textContent = clarify;
-  $("#newAsk").hidden = !clarify;
-  const hours = prefill && prefill.refresh_hours;
-  $("#newHours").value = hours == null ? "" : hours;
+  $("#newAsk").hidden = true;
+  $("#newHours").value = "";
   defaultHoursPlaceholder($("#newHours"));
-  $("#newTimes").value = prefill && prefill.schedule ? timesToText(prefill.schedule) : "";
+  $("#newTimes").value = "";
   $("#newEnabledRow").classList.add("hidden");
   $("#newDelete").classList.add("hidden");
   $("#newSave").textContent = "Create & generate";
@@ -3507,7 +3518,8 @@ function openNewInsight(prefill) {
 
 function openUserEdit(cat) {
   userEditId = cat.id;
-  $("#newAsk").hidden = true;
+  $("#newAsk").textContent = cat.clarify || "";
+  $("#newAsk").hidden = !cat.clarify;
   $("#newTitleBar").textContent = `${cat.title} — edit insight`;
   $("#newName").value = cat.title || "";
   $("#newIcon").value = cat.icon || "";
