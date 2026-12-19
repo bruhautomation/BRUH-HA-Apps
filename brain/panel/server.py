@@ -6536,6 +6536,19 @@ def _on_bus_event(event_type: str, data: dict) -> None:
     if event_type == "state_changed" and isinstance(data, dict):
         _note_live_reading(str(data.get("entity_id") or ""),
                            data.get("new_state"))
+        # A setting changed: what memory says it is set to is read again.
+        # Only when its value moved, not on every attribute update.
+        if (str(data.get("entity_id") or "").split(".", 1)[0]
+                in facts_store.SETTING_DOMAINS
+                and isinstance(data.get("new_state"), dict)
+                and data["new_state"].get("state") != (
+                    data.get("old_state") or {}).get("state")):
+            try:
+                asyncio.get_running_loop().create_task(asyncio.to_thread(
+                    _mark_stale_settings,
+                    {str(data["entity_id"]): data["new_state"]}))
+            except RuntimeError:
+                pass
         findings_store.note_state(str(data.get("entity_id") or ""),
                                   data.get("new_state"))
         # A row that ends when this entity reads a state (#2048) is taken
@@ -15405,26 +15418,36 @@ def _settled_moves(live: list[dict], now: float
     still has to judge, and what was let go without one (#2043).
 
     A state change or a measured signal on an entity with a band is held
-    back (`resident.settled_move`) while it is inside its usual range, while
-    a house rule stands `base.unusual` down for it (the same filter
-    `_measurement_signals` asks), or while it is no further out than moves
-    earlier looks let go twice. Never food storage, water or security
-    (`budget_lane.kind_of`), a tripped safety sensor, a reading past the
-    freezing limit, a band a drift has widened, or a subject the household
-    keeps saying a look passed over wrongly (`outcomes.overruled`). What
-    cannot be read holds nothing: the reading goes to the look as before.
-    Every kept reading carries `sigmas`, for the look's verdict row.
+    back (`resident.settled_move`) while it is inside its usual range (or
+    nearer its usual than a move a person would notice,
+    `checks.baseline.min_move`, however tight the band), while a house rule
+    stands `base.unusual` or the Resident down for it (the same filter
+    `_measurement_signals` asks, and the rule a Wrong on a look's case
+    writes), or while it is no further out than moves earlier looks let go
+    twice, give or take a noticeable move. A change that is not a number
+    (a script finishing, a light an automation switched) is held back on
+    the same rule or when earlier looks let the same move go twice. Never
+    the safety lane (`budget_lane.on_safety_lane`: a lock, an alarm, a
+    door, a leak, smoke or CO), food storage, water or security
+    (`budget_lane.kind_of`; a soil-moisture figure is not water getting
+    out, `budget_lane.water_content`), a tripped safety sensor, a reading
+    past the freezing limit, a band a drift has widened, or a subject the
+    household keeps saying a look passed over wrongly
+    (`outcomes.overruled`). What cannot be read holds nothing: the reading
+    goes to the look as before. Every kept reading carries `sigmas`, for
+    the look's verdict row.
     """
     try:
         store = baselines.load()
         entities = store.get("entities") or {}
-        if not entities or baselines.is_stale(store, now):
-            return live, {}
+        if baselines.is_stale(store, now):
+            entities = {}
         tz, _name = baselines.house_timezone()
         bucket = baselines.hour_of_week(now, tz)
-    except Exception as exc:  # noqa: BLE001 — unread holds nothing
+    except Exception as exc:  # noqa: BLE001 — an unread band holds no
+        # reading back; a change that is not a number is still read
         log.debug("could not read the baselines for the look: %s", exc)
-        return live, {}
+        entities, bucket = {}, 0
     lazy: dict = {}
 
     def once(key, read, empty):
@@ -15441,6 +15464,10 @@ def _settled_moves(live: list[dict], now: float
     for sig in live:
         why = ""
         eid = str(sig.get("subject") or "")
+        if _is_safety_signal(sig) or budget_lane.on_safety_lane(
+                eid, _device_class(eid)):
+            kept.append(sig)
+            continue
         baseline = entities.get(eid)
         try:
             value = float((findings_store.LIVE_STATES.get(eid) or {})
@@ -15456,6 +15483,8 @@ def _settled_moves(live: list[dict], now: float
                 value, _owner_unit(eid, label),
                 str(baseline.get("unit") or ""))
             why = _settled_why(sig, eid, value, baseline, bucket, now, once)
+        elif sig.get("kind") == "state" and outcomes.moved_to(sig):
+            why = _settled_state_why(sig, eid, now, once)
         if why:
             held.setdefault(why, []).append(sig)
         else:
@@ -15469,8 +15498,9 @@ def _settled_moves(live: list[dict], now: float
 def _settled_why(sig: dict, eid: str, value: float, baseline: dict,
                  bucket: int, now: float, once) -> str:
     """`_settled_moves` for one reading: the trail kind, or ""."""
-    if _is_safety_signal(sig) or budget_lane.kind_of(
-            eid, (_NAMES.get(eid) or {}).get("class") or "", baseline):
+    klass = _device_class(eid)
+    if budget_lane.kind_of(eid, klass, baseline) and not \
+            budget_lane.water_content(eid, klass):
         return ""
     unit = str(baseline.get("unit") or "")
     if numfmt.temperature_unit(unit) and checks.baseline.crosses_safety_limit(
@@ -15489,15 +15519,48 @@ def _settled_why(sig: dict, eid: str, value: float, baseline: dict,
     if eid in once("overruled",
                    lambda: outcomes.overruled(_graded_items(now)), {}):
         return ""
-    house = once("rules", lambda: House(
-        {"corrections": corrections.scope_map(now)}), None)
-    noted = bool(house) and house.withheld_by(eid, "base.unusual") is not None
+    noted = _settled_rule(eid, now, once, "base.unusual")
+    # The smallest move a person would notice, in this reading's unit: a
+    # reading nearer its usual than that is inside its range however tight
+    # the band, and a move that much past one earlier looks let go is the
+    # same move.
+    floor = checks.baseline.min_move(unit)
+    small = bool(found) and abs(found["value"] - found["median"]) < floor
+    slack = floor / found["spread"] if found and found["spread"] else 0.0
     dismissed = ()
     if sigmas is not None and abs(sigmas) >= resident.USUAL_SPREADS:
         dismissed = outcomes.dismissed_moves(
             once("verdicts", outcomes.load_rows, []), eid,
             now - resident.WATCH_TTL_S)
-    return resident.settled_move(sig, sigmas, noted=noted, dismissed=dismissed)
+    return resident.settled_move(sig, sigmas, noted=noted, dismissed=dismissed,
+                                 slack=slack, small=small)
+
+
+def _settled_rule(eid: str, now: float, once, check_id: str = "") -> bool:
+    """Whether a house rule stands this entity down for the Resident: the
+    rule a Wrong on a look's case writes (`exception:resident`), or
+    ``check_id``'s (`base.unusual` for a reading)."""
+    house = once("rules", lambda: House(
+        {"corrections": corrections.scope_map(now)}), None)
+    if not house:
+        return False
+    return any(house.withheld_by(eid, check) is not None
+               for check in ("resident", check_id) if check)
+
+
+def _settled_state_why(sig: dict, eid: str, now: float, once) -> str:
+    """`_settled_moves` for a change that is not a number: the trail kind,
+    or "". A house rule standing the Resident down for the entity, or the
+    same move let go by `DISMISSED_REPEATS` looks since one last kept it."""
+    if eid in once("overruled",
+                   lambda: outcomes.overruled(_graded_items(now)), {}):
+        return ""
+    to = outcomes.moved_to(sig)
+    return resident.settled_move(
+        sig, None, noted=_settled_rule(eid, now, once), to=to,
+        dismissed_to=outcomes.dismissed_states(
+            once("verdicts", outcomes.load_rows, []), eid,
+            now - resident.WATCH_TTL_S))
 
 
 def _note_closure(entity: str, now: float | None = None) -> None:
@@ -16688,6 +16751,34 @@ def _note_live_readings(snapshot: dict, driven: dict) -> None:
                            for e in sorted(watched)})
 
 
+def _mark_stale_settings(states: dict) -> int:
+    """Mark the remembered facts that give a setting (`facts_store.
+    SETTING_DOMAINS`: a helper's or a device's own figure) a value it does
+    not read now, and unmark those that agree again
+    (`facts_store.mark_stale_settings`), from these Home Assistant states
+    (``{entity: state}``). Never raises; returns how many facts changed."""
+    readings: dict = {}
+    for eid, st in (states or {}).items():
+        if str(eid).split(".", 1)[0] not in facts_store.SETTING_DOMAINS:
+            continue
+        value = _as_number(st)
+        if value is None:
+            continue
+        attrs = (st or {}).get("attributes") or {}
+        unit = str(attrs.get("unit_of_measurement") or "")
+        readings[str(eid)] = {
+            "value": value, "unit": unit,
+            "reads": numfmt.reading(value, unit, house=False),
+            "name": str(attrs.get("friendly_name") or "")}
+    if not readings:
+        return 0
+    try:
+        return facts_store.mark_stale_settings(readings)
+    except Exception as exc:  # noqa: BLE001 — a mark, never the caller
+        log.debug("could not mark remembered settings: %s", exc)
+        return 0
+
+
 def _note_live_reading(entity: str, new_state) -> None:
     """The bus's half: keep a watched reading current."""
     if entity in _LIVE_READINGS:
@@ -17119,6 +17210,38 @@ def _resident_gate(settings: dict) -> str:
     return _spend_hold(settings)
 
 
+# `_spend_hold`'s excuse when the owner's own budget is what stopped the
+# runs (rather than the account), which the reserved looks are kept for.
+BUDGET_SPENT = "the session usage budget is spent"
+
+
+def _reserve_open(settings: dict, now: float) -> bool:
+    """Whether a reserved look may run while the owner's budget is spent
+    (`budget_lane.RESERVED_LOOKS`): the budget is the hold, the account
+    itself still takes runs (its own figure is under its limit, and no
+    run was refused for it), and the window still holds one."""
+    if budget_lane.reserve_left(RESIDENT_STATE.get("reserved_at"), now) <= 0:
+        return False
+    if _rate_limited_now():
+        return False
+    try:
+        state = usage_store.budget_state(settings, now=now)
+    except Exception as exc:  # noqa: BLE001 — unread keeps nothing back
+        log.debug("could not read the budget: %s", exc)
+        return False
+    return bool(state.get("blocked")) and not (
+        state.get("source") == "account"
+        and float(state.get("used_percent") or 0.0) >= 100.0)
+
+
+def _on_safety_lane(signal: dict) -> bool:
+    """A signal about a lock, an alarm, a door, a leak, smoke or CO
+    (`budget_lane.on_safety_lane`), or a tripped safety sensor."""
+    subject = str(signal.get("subject") or "")
+    return bool(signal.get("safety")) or _is_safety_signal(signal) or \
+        budget_lane.on_safety_lane(subject, _device_class(subject))
+
+
 def _spend_hold(settings: dict) -> str:
     """`_resident_gate`'s two spending gates, or "": the account's usage
     limit and the owner's budget. Its own function so the budget lane
@@ -17138,7 +17261,7 @@ def _spend_hold(settings: dict) -> str:
                 + _house_clock(until))
     try:
         if usage_store.budget_state(settings)["blocked"]:
-            return "the session usage budget is spent"
+            return BUDGET_SPENT
     except Exception as exc:  # noqa: BLE001 — a budget that cannot be read
         # must not stop the cheap tier: `budget_state` already falls back
         # to an estimate, and a look is the half the plan spends freely.
@@ -17156,12 +17279,15 @@ BUDGET_LANE_STATE: dict = {"last_at": 0.0, "seen": {}, "tripped_ids": set(),
 
 
 async def _budget_lane(settings: dict, excuse: str,
-                       now: float) -> list[dict]:
+                       now: float, pending: list[dict] | None = None
+                       ) -> list[dict]:
     """Check the held batch by rule when the hold (``excuse``) is for
     budget — not a paused house or a missing credential. Spends no
     run and takes no action: it files through `triage.gate`, marks what it
     filed as not looked at (which is true), and announces it the way the
-    stale sweep does. Never raises; returns what it surfaced."""
+    stale sweep does. ``pending`` is the held signals (all of the pending
+    list unless a reserved look is taking the safety lane's). Never raises;
+    returns what it surfaced."""
     if now - float(BUDGET_LANE_STATE["last_at"] or 0.0) < RESIDENT_LOOK_S:
         return []
     BUDGET_LANE_STATE["last_at"] = now
@@ -17171,7 +17297,8 @@ async def _budget_lane(settings: dict, excuse: str,
         if not why or why != excuse:
             return []
         surfaced = await asyncio.to_thread(
-            _budget_lane_file, list(RESIDENT_PENDING), why, now)
+            _budget_lane_file, list(RESIDENT_PENDING if pending is None
+                                    else pending), why, now)
         BUDGET_LANE_STATE["last_error"] = ""
     except Exception as exc:  # noqa: BLE001 — the hold stands either way
         BUDGET_LANE_STATE["last_error"] = str(exc)[:200]
@@ -17424,28 +17551,40 @@ async def _resident_pass(now: float) -> dict:
 
     settings = await asyncio.to_thread(settings_store.load)
     excuse = _resident_gate(settings)
+    # The owner's budget is spent and the account still takes runs: a lock,
+    # an alarm, a door, a leak, smoke or CO still gets a look, out of a
+    # small reserve (`budget_lane.RESERVED_LOOKS`), and everything else
+    # waits for the budget as before.
+    reserved = bool(
+        look_due and excuse == BUDGET_SPENT
+        and any(_on_safety_lane(s) for s in RESIDENT_PENDING)
+        and await asyncio.to_thread(_reserve_open, settings, now))
     if excuse:
+        held = [s for s in RESIDENT_PENDING
+                if not (reserved and _on_safety_lane(s))]
         # The batch waits. Said once per reason rather than every tick, or
         # a paused house writes the same line twelve times a minute.
         if RESIDENT_STATE.get("last_error") != excuse:
             RESIDENT_STATE["last_error"] = excuse
             log.info("the Resident is holding %d signal(s): %s",
-                     len(RESIDENT_PENDING), excuse)
+                     len(held), excuse)
         # And on the trail, one line per subject per hour however many
         # ticks it waits (`decision_trail.MERGE_S`): "why didn't you tell
         # me" on a paused house is answered by THIS, in these words.
         decision_trail.note_many(_signal_decisions(
-            RESIDENT_PENDING[:50], "gate_hold", excuse))
+            held[:50], "gate_hold", excuse))
         # Held for budget: food storage, water and security are checked by
         # rule instead, and the household is told the look was skipped.
-        await _budget_lane(settings, excuse, now)
-        return {**out, "held": excuse}
-    RESIDENT_STATE["last_error"] = ""
-    # Looks run again: the pause's notice goes with the pause (#1942).
-    await asyncio.to_thread(_budget_lane_resumed)
+        await _budget_lane(settings, excuse, now, pending=held)
+        if not reserved:
+            return {**out, "held": excuse}
+    else:
+        RESIDENT_STATE["last_error"] = ""
+        # Looks run again: the pause's notice goes with the pause (#1942).
+        await asyncio.to_thread(_budget_lane_resumed)
 
     thinking = str(settings.get("thinking") or model_plan.DEFAULT_THINKING)
-    if RESIDENT_PARKED:
+    if RESIDENT_PARKED and not reserved:
         drained = await _resident_investigations([], now, settings, thinking)
         out["parked_ran"] = drained["ran"]
     if not look_due:
@@ -17502,9 +17641,17 @@ async def _resident_pass(now: float) -> dict:
             log.info("the Resident's looks go on at the %s tier: %s", tier,
                      stepped_down)
         RESIDENT_STATE["looks_stepped_down"] = stepped_down
+    if reserved:
+        RESIDENT_STATE["reserved_at"] = [
+            t for t in RESIDENT_STATE.get("reserved_at") or ()
+            if now - float(t) < budget_lane.RESERVED_WINDOW_S] + [now]
+        log.info("the budget is spent; a reserved look judges %d safety "
+                 "change(s)", sum(1 for s in RESIDENT_PENDING
+                                  if _on_safety_lane(s)))
     return await _resident_look(now, settings, thinking, len(surfaced),
                                 tier="" if tier == wanted else tier,
-                                charge=charge if tier == wanted else "")
+                                charge=charge if tier == wanted else "",
+                                only=_on_safety_lane if reserved else None)
 
 
 # Checks waiting for the next usage window (`_pressure_order`), by name,
@@ -17548,14 +17695,21 @@ def _resident_held(now: float) -> None:
 
 async def _resident_look(now: float, settings: dict, thinking: str,
                          surfaced: int, tier: str = "",
-                         charge: str = "") -> dict:
+                         charge: str = "", only=None) -> dict:
     """One first look: build the batch, spend one cheap run, act on it.
 
     `tier` is a tier to run on in place of the planned one, when the
     allowance of the tier the dial or a typed model chose is spent
     (`resident.look_tier`); "" runs the look as planned. `charge` is the
     tier the ledger is charged in place of the one it ran on: the planned
-    tier, for a look only the owner's model option promoted (#630)."""
+    tier, for a look only the owner's model option promoted (#630).
+    ``only`` limits the batch to the signals it accepts (a reserved look's
+    safety lane, `_on_safety_lane`); the rest stay pending, untouched."""
+    kept_back = [s for s in RESIDENT_PENDING if only and not only(s)]
+    if kept_back:
+        waiting = {id(s) for s in kept_back}
+        RESIDENT_PENDING[:] = [s for s in RESIDENT_PENDING
+                               if id(s) not in waiting]
     # Deduped, EXCEPT for the rows a rule filed. `signals.dedupe` folds by
     # `(kind, subject)`, and two different checks about one sensor are two
     # rows the store already deduped by text — folding them here would
@@ -17622,6 +17776,7 @@ async def _resident_look(now: float, settings: dict, thinking: str,
     # twice, and `waiting` is what makes a queue that stopped draining
     # visible rather than quiet.
     RESIDENT_PENDING.extend(row for row in ready if id(row) not in taken)
+    RESIDENT_PENDING.extend(kept_back)
     RESIDENT_INFLIGHT.clear()
     RESIDENT_INFLIGHT.update(int(s["finding_ts"]) for s in batch
                              if s.get("finding_ts"))
@@ -18175,11 +18330,14 @@ async def _resident_investigations(queued: list[tuple[dict, str, int]],
             await _outcome(signal, "duplicate", "", now, why, refines)
             continue
         if allowance is None:
-            # The pass was let in by `_resident_gate`, and an investigation
-            # it ran may since have been refused for the usage limit: the
-            # same gate is asked again before the next one, so one refusal
-            # parks the rest instead of starting them into the pause.
-            held_by = _resident_gate(settings) if ran else ""
+            # The gate is asked before EVERY investigation, the first too:
+            # a reserved look runs while the owner's budget is spent
+            # (`_reserve_open`), and the reserve buys the look and nothing
+            # after it, so its investigation is parked until the budget
+            # allows like any other. And an investigation already run may
+            # have been refused for the usage limit, so one refusal parks
+            # the rest instead of starting them into the pause.
+            held_by = _resident_gate(settings)
             allowance = ((False, held_by) if held_by else LEDGER.allows(
                 _resident_tier(resident.JOB_INVESTIGATE, thinking), thinking,
                 now=now))
@@ -20388,6 +20546,9 @@ async def run_checks(reason: str = "schedule") -> dict:
                 # What a row is read against just before it is shown
                 # (`findings_store.holds_now`, #722); the bus keeps it current.
                 findings_store.seed_states(snapshot.get("states") or {})
+                # A remembered figure for a setting that reads otherwise now
+                # is marked out of date for every run told it.
+                _mark_stale_settings(snapshot.get("states") or {})
                 # And the registry, so a device gone from Home Assistant is
                 # said to be gone rather than down (#789).
                 if (snapshot.get("available") or {}).get("registry"):
