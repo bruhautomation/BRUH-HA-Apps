@@ -7,14 +7,15 @@ chooses what is LISTED. `prune_plan` is the one rule for what
 `scripts/prune_snapshots.py` may take out of history, and it never takes a
 snapshot the list holds up as worth keeping.
 
-* Every snapshot taken while somebody was on is listed, and so is the one
-  just before and just after each stretch of play (how the world was before
-  they started, and how they left it), marked as such.
+* Every snapshot taken while somebody was on is listed.
 * A snapshot somebody asked for, or one taken before a world change or a
   restore (its `kind`), is always listed.
-* Between those, a stretch with nobody on is one row per local day: the
-  newest snapshot of the stretch that day, carrying how many it stands for
-  and when the stretch began. With nobody on, nothing anybody built changed.
+* Between those, a stretch with nobody on is one row per local day, the
+  newest one included (#2360): the newest snapshot of the stretch that day,
+  carrying how many it stands for and when the stretch began, and marked
+  "before" or "after" when it borders play. With nobody on, nothing anybody
+  built changed. A join or leave the journal recorded inside a stretch
+  splits it (#2361): a snapshot only says who was on as it was taken.
 
 Pruning keeps one snapshot of every local day: on a quiet day, its newest. Before it did (#2277), a quiet day older than the newest `keep` lost
 every snapshot, and the list went from one day straight to the day before
@@ -22,6 +23,7 @@ last with nothing to restore in between.
 """
 from __future__ import annotations
 
+import bisect
 import re
 import time
 from typing import Any
@@ -51,11 +53,21 @@ def _quiet(c: dict) -> bool:
 
 
 def listing(commits: list[dict[str, Any]], tz_offset_min: int = 0,
-            capped: bool = False) -> dict[str, Any]:
+            capped: bool = False, plays: list[dict[str, Any]] | None = None) -> dict[str, Any]:
     """`commits` newest first (as `git log` gives them). `tz_offset_min` is
-    the viewer's `Date.getTimezoneOffset()`, so a "day" is their day."""
+    the viewer's `Date.getTimezoneOffset()`, so a "day" is their day.
+    `plays` are the joins and leaves the world's journal recorded (`t`,
+    `player`): a stretch is never folded across one, because a snapshot
+    only says who was on at the moment it was taken (#2361)."""
     def day(c: dict) -> int:
         return (int(c["ts"]) - int(tz_offset_min) * 60) // 86400
+
+    played_at = sorted(int(p["t"]) for p in (plays or [])
+                       if isinstance(p, dict) and isinstance(p.get("t"), (int, float)))
+
+    def play_between(older: int, newer: int) -> bool:
+        lo = bisect.bisect_right(played_at, older)
+        return lo < len(played_at) and played_at[lo] <= newer
 
     n = len(commits)
     around: dict[int, str] = {}
@@ -70,21 +82,29 @@ def listing(commits: list[dict[str, Any]], tz_offset_min: int = 0,
             around.setdefault(i + 1, "before")
 
     shown: list[dict[str, Any]] = []
-    run: dict[str, Any] | None = None  # the row standing for a quiet stretch today
+    # The row standing for the quiet stretch being read: its newest
+    # snapshot, which holds the world as the stretch left it (#2360).
+    run: dict[str, Any] | None = None
     for i, c in enumerate(commits):
-        if _quiet(c) and i not in around and i != 0:
-            if run is not None and run["_day"] == day(c):
-                run["folded"] += 1
-                run["folded_from"] = int(c["ts"])
-                continue
-            run = {**c, "folded": 0, "folded_from": int(c["ts"]), "_day": day(c)}
-            shown.append(run)
+        if not _quiet(c):
+            run = None
+            shown.append({**c})
             continue
-        run = None
-        row = {**c}
+        if (run is not None and run["_day"] == day(c)
+                and not play_between(int(c["ts"]), run["folded_from"])):
+            run["folded"] += 1
+            run["folded_from"] = int(c["ts"])
+            if around.get(i) == "after" and "around" not in run:
+                run["around"] = "after"
+            continue
+        if run is not None and play_between(int(c["ts"]), run["folded_from"]):
+            # Somebody came and went between two quiet snapshots.
+            run.setdefault("around", "after")
+            around.setdefault(i, "before")
+        run = {**c, "folded": 0, "folded_from": int(c["ts"]), "_day": day(c)}
         if i in around:
-            row["around"] = around[i]
-        shown.append(row)
+            run["around"] = around[i]
+        shown.append(run)
     for row in shown:
         row.pop("_day", None)
         if not row.get("folded"):
