@@ -312,10 +312,10 @@ function drawableText(text) {
 function printName(name, fallback = "This print") {
   const plates = repeatedPlates(String(name || ""));
   if (plates) return plates.join(" + ");
-  const text = repeatedTail(urlDecoded(String(name || "").split(/[\\/]/).pop()
+  const text = plateLast(repeatedRun(urlDecoded(String(name || "").split(/[\\/]/).pop()
     .replace(/\.(gcode\.3mf|gcode|3mf|stl|step|stp|obj|amf)$/i, ""))
     .replace(/-\d{8}-\d{6}$/, "").replace(/\s*\(\d+\)$/, "")
-    .replace(/_+/g, " ").replace(/\s+/g, " ").trim());
+    .replace(/_+/g, " ").replace(/\s+/g, " ").trim()));
   return drawableText(text) || fallback;
 }
 
@@ -363,22 +363,45 @@ function urlDecoded(text) {
   try { return decodeURIComponent(text.replace(/\+/g, " ")); } catch (_) { return text.replace(/\+/g, " "); }
 }
 
-// A plate whose name is already the end of its project's name comes back
-// from the printer with it twice ("Box A02 Lid Lid", "Box Lid - Lid"): the
-// repeat (with a dash between) is said once. Only a repeat holding a letter
-// goes, so a size like "Spacer 10 10" stays.
-function repeatedTail(text) {
+// A run of words said twice in a row is said once. A plate named like the
+// end of its project comes back from the printer with it twice ("Box A02 Lid
+// Lid", "Box Lid - Lid"), and a job sent from Bambu Studio can carry its
+// objects' names twice, once as the plate's name and once as the project's
+// ("Plate 1 Hook Clip Hook, Clip x2"). Words are compared without case or
+// punctuation; the repeat that says more (its commas) is kept, the first
+// when they read alike. A run of two words or more goes wherever it sits; a
+// single word only at the end, and only a repeat holding a letter, so
+// "Spacer 10 10" and "Very very small" stay. Words between the two ("Hinge
+// pin 3 mm Hinge pin 5 mm") or a full stop in either leave both.
+function repeatedRun(text) {
   const w = text.split(" ");
+  const key = (word) => word.toLowerCase().replace(/[^\p{L}\p{N}]+/gu, "");
+  const sep = (word) => /^[-–—·:|,;]+$/.test(word);
   for (let k = Math.floor(w.length / 2); k >= 1; k--) {
-    const end = w.length - k;
-    const sep = end > 0 && /^[-–—·:|]+$/.test(w[end - 1]) ? 1 : 0;
-    if (end - sep - k < 0) continue;
-    const tail = w.slice(end).join(" ");
-    if (/\p{L}/u.test(tail) && tail.toLowerCase() === w.slice(end - sep - k, end - sep).join(" ").toLowerCase()) {
-      return w.slice(0, end - sep).join(" ");
+    for (let a = 0; a + 2 * k <= w.length; a++) {
+      const gap = sep(w[a + k]) ? 1 : 0;
+      const b = a + k + gap;
+      if (b + k > w.length || (k === 1 && b + k !== w.length)) continue;
+      const first = w.slice(a, a + k);
+      const second = w.slice(b, b + k);
+      const said = first.map(key).join(" ");
+      if (!/\p{L}/u.test(said) || said !== second.map(key).join(" ")) continue;
+      // A sentence said again with more after it is prose, not a name.
+      if ([...first, ...second].some((word) => /[.!?]$/.test(word))) continue;
+      const kept = second.join(" ").length > first.join(" ").length
+        ? [...w.slice(0, a), ...w.slice(b)] : [...w.slice(0, b - gap), ...w.slice(b + k)];
+      return repeatedRun(kept.join(" "));
     }
   }
   return text;
+}
+
+// A slicer's plate label in front of the name ("Plate 1 Hook, Clip") is the
+// least telling part of it, so it goes last: "Hook, Clip · Plate 1". A name
+// that is only the label stays as it is.
+function plateLast(text) {
+  const m = /^plate\s*(\d+)[\s\-–—·:|,]+(.*\p{L}.*)$/iu.exec(text);
+  return m ? `${m[2]} · Plate ${m[1]}` : text;
 }
 
 // A print running from a plate of a project, when its name cannot be shown.
@@ -1215,20 +1238,27 @@ function watchBlock(p) {
   // a green "Ready" here read as the printer's own state.
   const [word, tone] = blindRun ? CANNOT_SEE : blindOnce ? [CANNOT_SEE_ONCE[0], blindTone]
     : onPlate ? ["Waiting", ""] : WATCH_STATUS[w.status] || [w.status, ""];
+  // While most looks so far were blind the watcher's own sentence says this
+  // print is not being checked and the one thing to do (watcher.summary).
   const sentence = blindOnce && w.status === "idle" ? blindAfter(p, w) : w.sentence;
+  // The heading, ⓘ and switch are one row; the state pill and the sentence
+  // are the next, across the section's whole width, at every width. Beside
+  // the heading the pill broke "Failure detection" over two lines and left
+  // the sentence a narrow column, and a phone had no room for it at all.
   const head = el("div", { class: "whead" },
     el("span", { class: "wicon" }, icon(blindRun || blindOnce || w.status === "warning" || w.status === "failure" ? "shieldAlert" : "shield")),
-    el("div", { class: "grow" }, el("b", {}, "Failure detection"),
-      w.enabled ? el("p", { class: "hint" }, sentence) : null),
-    w.enabled && word ? el("span", { class: `pill ${tone}` }, el("i", { class: "dot" }), word) : null,
+    el("b", { class: "grow" }, "Failure detection"),
     watchInfo(p),
     el("label", { class: "switch", title: w.enabled ? "Turn print failure detection off" : "Turn print failure detection on" },
       el("input", { type: "checkbox", role: "switch", checked: w.enabled, "aria-label": "Print failure detection",
         onchange: (e) => watchSet(p, { enabled: e.target.checked }) }), el("i", {})));
   if (!w.enabled) {
     return el("section", { class: "watch off" }, head,
-      el("p", { class: "hint" }, "brAIn watches the camera at the moments a print is most likely to fail, warns you, and pauses a print that has failed."));
+      el("p", { class: "hint wstate" }, "brAIn watches the camera at the moments a print is most likely to fail, warns you, and pauses a print that has failed."));
   }
+  const said = el("p", { class: "wstate" },
+    word ? el("span", { class: `pill ${tone}` }, el("i", { class: "dot" }), word) : null,
+    sentence ? el("span", { class: "hint" }, sentence) : null);
   const last = w.last;
   // The last look is the alert's own while one is open: said once, not twice.
   const repeats = last && w.alert && w.alert.open && w.alert.check === last.n;
@@ -1245,6 +1275,7 @@ function watchBlock(p) {
         el("span", { class: "hint" }, [last.layer != null ? `layer ${last.layer}` : null, ago(last.at)].filter(Boolean).join(" · "))),
       el("p", {}, last.summary))) : null;
   return el("section", { class: `watch ${tone}` }, head,
+    said,
     blind,
     watchAlert(p, w),
     p.printing ? plan : null,
@@ -1310,6 +1341,12 @@ function watchBlind(p, w, last, lastDecision, check) {
     headline = mostly && counts.blind > 1 ? `Nothing seen at ${counts.blind} of ${counts.done} looks: the chamber light is off.`
       : "The chamber light is off, so the camera can't see the print.";
     why = "No more looks until the light is on; then brAIn looks again straight away.";
+  } else if (cannotSee(w)) {
+    // Detection's sentence above says this print is not being checked and
+    // what to do; this is the evidence: how many looks, and what was seen.
+    headline = lastDecision === "blind" && last.trigger === "manual" ? "Check now: the camera showed nothing usable."
+      : `The camera saw nothing at ${counts.blind} of ${counts.done} looks so far.`;
+    why = lastDecision === "blind" && last.note ? `${last.note} brAIn looks again shortly.` : null;
   } else if (lastDecision !== "blind") {
     headline = `The camera saw nothing at ${counts.blind} of ${counts.done} looks so far.`;
     why = advice;
@@ -1782,6 +1819,12 @@ const isSliced = (f) => Boolean(f.sliced || f.sliced_path);
 // Slice & print, and any time and weight are the estimate a project was
 // saved with, said as one. The same line on every row, so Print never moves.
 function sliceState(f) {
+  if (f.design) {
+    // A designed part is sliced for the printer and its trays each time it
+    // prints (the Design tab's Slice and print): it never has a slice to
+    // wait for, so it is not "not sliced yet".
+    return { line: "Sliced for the printer when it prints", tone: "none", button: "Slice & print" };
+  }
   const figures = [f.seconds ? duration(Math.round(f.seconds / 60)) : null, f.grams ? `${f.grams}\u00a0g` : null]
     .filter(Boolean).join(" · ");
   if (isSliced(f)) {
@@ -1865,8 +1908,8 @@ function renderFiles() {
       el("div", { class: "pmenupop" },
         sliceable(f) && !sliceInstead(f, block) ? el("button", { type: "button", onclick: () => slice(f) }, "Slice") : null,
         el("button", { type: "button", onclick: () => studio("open", f.path) }, "Open in Bambu Studio"),
-        designed ? el("button", { type: "button", onclick: () => { show("design"); if (window.openPart) window.openPart(f.design); } },
-          "Open the design") : el("button", { type: "button", class: "danger", onclick: async () => {
+        designed ? (designInstead(f, block) ? null : el("button", { type: "button", onclick: () => openDesign(f) },
+          "Open the design")) : el("button", { type: "button", class: "danger", onclick: async () => {
           if (!confirm(`Delete ${f.path}?`)) return;
           await api(`api/files?path=${encodeURIComponent(f.path)}`, { method: "DELETE" }).catch((e) => toast(e.message, true));
           loadFiles();
@@ -1884,24 +1927,42 @@ function renderFiles() {
   renderJobs();
 }
 
-// A 3MF that is not sliced yet can be sliced on its own (a bare model needs
-// a printer's profiles, so it is sliced as it prints).
-const sliceable = (f) => !f.design && !f.sliced && f.path.toLowerCase().endsWith(".3mf");
+// Every model file that is not G-code can be sliced on its own: a project
+// with its own settings at once, a bare model (an STL, a STEP, a 3MF with
+// no project) with Bambu Studio's profiles for the printer and the filament
+// picked in the dialog, the way a print of it would be.
+const sliceable = (f) => !f.design && !f.sliced;
 // Slice takes Print's place while no printer is free, on a file not sliced yet.
 const sliceInstead = (f, block) => Boolean(block) && sliceable(f) && !isSliced(f);
+// A designed part opens its design instead: it is sliced as it prints.
+const designInstead = (f, block) => Boolean(block) && Boolean(f.design);
 
 // A row's one button. While no printer is free a print would be refused, so
-// Print is shown disabled with when a printer is free, and a file that can
-// be sliced on its own offers Slice instead (out of the ⋯ menu, said once).
+// a file with a slice ready shows Print disabled with when a printer is free,
+// a file not sliced yet offers Slice, and a designed part its design (each
+// out of the ⋯ menu then, said once).
 function rowAction(f, sliced, block) {
   if (!block) return el("button", { class: "primary", onclick: () => openPrint(f) }, sliced.button);
   if (sliceInstead(f, block)) return el("button", { class: "primary", onclick: () => slice(f) }, "Slice");
+  if (designInstead(f, block)) return el("button", { class: "primary", onclick: () => openDesign(f) }, "Open the design");
   return el("button", { class: "primary", disabled: true,
     title: block.free ? `No printer is free until about ${block.free}` : "No printer is free" },
   block.free ? `Print · free ${block.free}` : "Print");
 }
 
+function openDesign(f) {
+  show("design");
+  if (window.openPart) window.openPart(f.design);
+}
+
 async function slice(f) {
+  if (bareModel(f)) {
+    // Which printer's profiles and which filament: the print dialog, saying Slice.
+    const printers = state.data.printers;
+    if (!printers.length) { toast("Add a printer first.", true); show("settings"); return; }
+    openPrintDialog({ title: `Slice ${f.name}`, printers, file: f, sliceOnly: true });
+    return;
+  }
   try {
     await api("api/slice", { json: { file: f.path } });
     toast("Slicing — it shows up here when it is done.");
@@ -1942,12 +2003,13 @@ function optionInput(o, value, prefix) {
 
 // `values` is what is set already (a part's print settings). `slice` false
 // leaves the slicer options out (a file already sliced keeps its own).
-function buildOptions(box, catalog, values = {}, { slice = true } = {}) {
+function buildOptions(box, catalog, values = {}, { slice = true, start: starting = true } = {}) {
   const start = el("div", { class: "optgrid" },
     catalog.start.filter((o) => o.kind !== "bool").map((o) => optionInput(o, values[o.key], "o:")));
   const toggles = el("div", { class: "opttoggles" },
     catalog.start.filter((o) => o.kind === "bool").map((o) => optionInput(o, values[o.key], "o:")));
-  box.replaceChildren(start, toggles);
+  // Slicing alone starts nothing, so the start options are left out.
+  box.replaceChildren(...(starting ? [start, toggles] : []));
   if (!slice) return;
   const groups = new Map();
   for (const o of catalog.slice) {
@@ -2004,10 +2066,12 @@ function fillFilaments(f) {
       ? `External spool: ${filamentType(printer.external_spool.type)}` : "External spool (PLA)"));
 }
 
-async function openPrintDialog({ title, printers, file, stored, sliced }) {
+async function openPrintDialog({ title, printers, file, stored, sliced, sliceOnly = false }) {
   const dlg = $("#printDialog");
   delete dlg.dataset.stored;
   delete dlg.dataset.file;
+  dlg.dataset.sliceOnly = sliceOnly ? "1" : "";
+  $("#printGo").textContent = sliceOnly ? "Slice" : "Print";
   $("#printTitle").textContent = title;
   $("#printPrinter").replaceChildren(...printers.map((p) => el("option", { value: p.id },
     `${p.name} (${p.online ? STATE_WORDS[p.state] || p.state || "online" : "offline"})`)));
@@ -2016,11 +2080,14 @@ async function openPrintDialog({ title, printers, file, stored, sliced }) {
   $("#printForm").plate.value = (file && file.plates && file.plates[0]) || 1;
   $("#printPicture").replaceChildren(file ? filePicture(file)
     : stored && stored.picture ? el("img", { class: "fthumb", src: stored.picture, alt: "" }) : "");
-  $("#printNote").textContent = sliced ? "It is sliced already, so it prints as it was sliced (more than one copy slices it again)."
+  $("#printNote").textContent = sliceOnly
+    ? "It is sliced with Bambu Studio's profiles for this printer, the filament you pick and the settings below, and waits here with its slice until you print it."
+    : sliced ? "It is sliced already, so it prints as it was sliced (more than one copy slices it again)."
     : file && bareModel(file) ? "It is sliced first with Bambu Studio's profiles for this printer, the filament you pick and the settings below."
       : "It is sliced first with the settings saved in the project.";
   try {
-    buildOptions($("#printOptions"), await optionCatalog(), {}, { slice: Boolean(file && bareModel(file)) });
+    buildOptions($("#printOptions"), await optionCatalog(), {},
+      { slice: Boolean(file && bareModel(file)), start: !sliceOnly });
   } catch (e) { $("#printOptions").replaceChildren(el("p", { class: "warn" }, e.message)); }
   if (file) dlg.dataset.file = file.path;
   dlg.dataset.bare = file && bareModel(file) ? "1" : "";
@@ -2051,6 +2118,17 @@ async function submitPrint(e) {
         size: Number(dlg.dataset.size || 0), plate: Number(f.get("plate")),
         use_ams: f.get("use_ams") === "on", ...start } });
       toast("Started from the printer's own storage.");
+      refresh();
+    } catch (err) { toast(err.message, true); }
+    return;
+  }
+  if (dlg.dataset.sliceOnly) {
+    const body = { file: dlg.dataset.file, printer: f.get("printer"),
+      slot: f.get("slot") === "external" ? "external" : Number(f.get("slot")) };
+    if (Object.keys(settings).length) body.settings = settings;
+    try {
+      await api("api/slice", { json: body });
+      toast("Slicing — it shows up here when it is done.");
       refresh();
     } catch (err) { toast(err.message, true); }
     return;
