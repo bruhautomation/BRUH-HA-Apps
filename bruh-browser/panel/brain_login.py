@@ -2,7 +2,7 @@
 
 This add-on's Claude Code needs a claude.ai ACCOUNT sign-in (an API key or a
 setup-token keeps the Chrome integration off), and it used to need its own:
-setup step 1, a terminal on the browser's screen and `/login`, even on a box
+setup step 3, a terminal on the browser's screen and `/login`, even on a box
 where brAIn was already signed in (owner: "I'm logged in to brAIn. Shouldn't
 they be sharing sessions? … I only want to log in once").
 
@@ -15,7 +15,7 @@ which is outside backups.
 
 **A sign-in made here is never overwritten.** A credential file that carries
 its own refresh token and is not the copy this module wrote is this add-on's
-own sign-in (step 1's terminal): it is left alone and brAIn is not asked.
+own sign-in (step 3's terminal): it is left alone and brAIn is not asked.
 
 **Fresh before every errand** (`ensure`, from `before_run`): a borrowed token
 cannot renew itself, so each errand asks brAIn for one that outlives the
@@ -26,11 +26,11 @@ step is right without an errand having run.
 
 **When brAIn cannot lend** (it is signed in with a token or an API key, or
 not at all) the reason is brAIn's own sentence, kept for the setup step,
-and step 1's terminal still works as it always did.
+and step 3's terminal still works as it always did.
 
 Untested against a real CLI: whether Claude Code accepts a credential file
 with no refresh token for `--chrome` for the life of the access token. If it
-does not, the errand fails with setup step 1 and the terminal is the way.
+does not, the errand fails with setup step 3 and the terminal is the way.
 """
 from __future__ import annotations
 
@@ -249,7 +249,7 @@ class BrainLogin:
                             "one already here", why)
                 return None
             return ("Claude Code in this app has no sign-in to use. " + why +
-                    " Or sign in here instead: setup step 1.")
+                    " Or sign in here instead: setup step 3.")
 
     def peek(self) -> None:
         """On the page's timer: keep the setup step true without renewing

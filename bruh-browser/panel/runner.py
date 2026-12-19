@@ -260,33 +260,32 @@ EXTENSION_SENTENCE = (
 MANY_BROWSERS_SIGNS = ("browsers are connected and none is selected",
                        "several browsers are connected")
 
-# The documented ways this goes wrong, as (signs, setup step, sentence),
-# numbered as Setup shows them (`setup_state.steps`): 1 is Claude Code's
-# sign-in, 2 the extension installed, 3 the extension signed in.
+# The documented ways this goes wrong, as (signs, setup step, sentence). A
+# step of 1 means "the extension" (steps 1 and 2); 3 is Claude Code's sign-in.
 SIGNS = (
     (("browser extension is not connected", "extension is not connected",
       "extension isn't connected", "no browser is connected",
       "no connected browser", "could not connect to the browser",
-      "chrome extension not connected", "the browser chosen for this session could not"), 2,
-     "Claude Code could not reach the Claude extension in this Chrome. Check step 2 "
-     "(the extension is installed and switched on) and step 3 (it is signed in to "
+      "chrome extension not connected", "the browser chosen for this session could not"), 1,
+     "Claude Code could not reach the Claude extension in this Chrome. Check step 1 "
+     "(the extension is installed and switched on) and step 2 (it is signed in to "
      "claude.ai with the same Claude account as Claude Code), then press Test."),
-    (("the extension may need to be re-authenticated",), 3,
-     "The Claude extension in this Chrome is signed out. Redo step 3: open the "
+    (("the extension may need to be re-authenticated",), 2,
+     "The Claude extension in this Chrome is signed out. Redo step 2: open the "
      "Claude side panel in the live browser and sign in to claude.ai with the same "
      "Claude account as Claude Code, then press Test."),
     (("unknown option '--chrome'", 'unknown option "--chrome"'), None,
      "This add-on's Claude Code does not know --chrome. Update BRUH Browser."),
     (("invalid api key", "please run /login", "not logged in", "authentication_error",
       "oauth token has expired", "oauth token is invalid", "login required",
-      "not authenticated", "authentication failed"), 1,
-     "Claude Code is not signed in, or its sign-in expired. Redo step 1: open the "
+      "not authenticated", "authentication failed"), 3,
+     "Claude Code is not signed in, or its sign-in expired. Redo step 3: open the "
      "sign-in window and sign in with /login."),
     (("claude in chrome requires", "chrome integration is not available",
       "claude in chrome is not available", "requires a claude.ai",
-      "requires a paid", "not available with api", "chrome integration is disabled"), 1,
+      "requires a paid", "not available with api", "chrome integration is disabled"), 3,
      "Claude Code's Chrome integration is off for this sign-in. It needs a paid "
-     "Claude plan signed in with /login, not an API key: redo step 1."),
+     "Claude plan signed in with /login, not an API key: redo step 3."),
 )
 DIALOG_SIGNS = ("javascript dialog", "dialog is open", "alert dialog", "beforeunload",
                 "dialog blocking", "blocked by a dialog")
@@ -298,13 +297,10 @@ FATAL_STEPS = (1, 2, 3)
 # event with `error: "rate_limit"`); the text is the fallback, and there it
 # is the CLI's own message shapes: the subscription's "You've hit your
 # <window> limit · resets 12am (<zone>)" (the window's name changes, so the
-# words between "hit your" and "limit" are not listed), a limit followed by
-# the clause that says when it reopens ("5-hour limit reached · resets
-# 3pm", brAIn's `journal` rule), and the older phrases. Neither alternative
-# crosses a sentence end.
+# words between "hit your" and "limit" are not listed), and the older
+# phrases. Neither alternative crosses a sentence end.
 LIMIT_RE = re.compile(
-    r"\bhit your\b[^.\n|]{0,40}?\blimit\b|\blimit\b[^.\n]{0,12}?\bresets\b|"
-    r"usage limit|rate_limit_error|"
+    r"\bhit your\b[^.\n|]{0,40}?\blimit\b|usage limit|rate_limit_error|"
     r"credit balance is too low|out of extra usage", re.IGNORECASE)
 LIMIT_SENTENCE = ("The Claude plan was at its usage limit when this errand ran, so it "
                   "stopped partway. It can be run again once the limit resets.")
@@ -315,8 +311,6 @@ RESETS_RE = re.compile(
     r"(?P<h>\d{1,2})(?::(?P<m>\d{2}))?\s*(?P<ap>[ap])\.?m\b\.?"
     r"(?:\s*\((?P<tz>[A-Za-z][A-Za-z0-9_+\-]*(?:/[A-Za-z0-9_+\-]+)*)\))?",
     re.IGNORECASE)
-# The older "Claude AI usage limit reached|<epoch seconds>".
-RESETS_EPOCH_RE = re.compile(r"limit reached\s*\|\s*(\d{10})\b", re.IGNORECASE)
 # The longest window a plan has is a week; further out is a misread.
 RESET_HORIZON_S = 8 * 86400
 
@@ -327,10 +321,6 @@ def limit_resets_at(text: str, now: float | None = None) -> float:
     occurrence, in the zone the message names (else this machine's)."""
     import datetime as dt
     now = time.time() if now is None else float(now)
-    epoch = RESETS_EPOCH_RE.search(str(text or ""))
-    if epoch:
-        stamp = float(epoch.group(1))
-        return stamp if now < stamp <= now + RESET_HORIZON_S else 0.0
     m = RESETS_RE.search(str(text or ""))
     if not m:
         return 0.0
@@ -793,10 +783,10 @@ def _run(task: dict, cfg: RunConfig, on_progress, stop) -> dict:
                 ended_by = "fatal"
                 break
             if not is_direct(task) and not any(t.startswith(CHROME_PREFIX) for t in tools):
-                fatal = (1, "Claude Code started without its Chrome tools, so the "
+                fatal = (3, "Claude Code started without its Chrome tools, so the "
                             "Chrome integration is off (MCP servers: " + servers +
                             "). It needs a paid Claude plan signed in with /login, "
-                            "not an API key: redo step 1, then press Test.")
+                            "not an API key: redo step 3, then press Test.")
                 ended_by = "fatal"
                 break
             say("Starting")
@@ -855,8 +845,7 @@ def _run(task: dict, cfg: RunConfig, on_progress, stop) -> dict:
         return out
     if ended_by == "timeout":
         out["error"] = (f"The errand took longer than {cfg.timeout_s // 60} minutes "
-                        "(the task_timeout_minutes option) and was stopped. Ask for "
-                        "less at once, or allow more minutes in that option.")
+                        "(the task_timeout_minutes option) and was stopped.")
         out["failure"] = "timed_out"
         return out
     if fatal:
