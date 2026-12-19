@@ -3004,6 +3004,35 @@ TRIPPED_CHECK_SOURCE = "check:safety.tripped"
 SAFETY_LANE_SOURCE = "safety"
 
 
+# The typed next steps a row can carry besides its `fix` sentence: an
+# answer's buttons, a check's own edit or its two choices, a step it asks a
+# person to take, Minecraft's Approve/Deny, brAIn's own edit for its Yes.
+_STEP_FIELDS = ("actions", "step_edit", "fix_choices", "asks_for",
+                "minecraft_approval", "self_edit")
+
+
+def says_nothing(entry: dict) -> bool:
+    """Whether a stored row has neither a sentence of what is wrong nor a
+    next step (#2329): no `detail` (nor a check's `shown_detail`), no
+    `fix`, and none of the typed steps — not a question, which its buttons
+    answer. Such a row is a title and nothing to read or do, and the store
+    files none (`add_many`, the one door every producer goes through). A
+    detail with no step, or a step with no detail, is filed as before.
+
+    Decided from the row's fields, never its words. A safety trip and a
+    `critical` row are never refused here: what such a card says is the
+    lane's business, and a gate about prose must not be able to hide one."""
+    if (entry.get("source") == SAFETY_LANE_SOURCE
+            or entry.get("severity") == "critical"):
+        return False
+    if any(str(entry.get(k) or "").strip()
+           for k in ("detail", "shown_detail", "fix")):
+        return False
+    if entry.get("kind") == "question" or entry.get("asked"):
+        return False
+    return not any(entry.get(k) for k in _STEP_FIELDS)
+
+
 def _held_by_todo(entry: dict) -> bool:
     source = str(entry.get("source") or "")
     if source in TODO_HOLD_EXCLUDED:
@@ -3977,6 +4006,11 @@ def add_many(objs: list[dict]) -> list[dict]:
                     asked.pop("text")
                 entry.update(asked)
         if entry is None:
+            continue
+        if says_nothing(entry):
+            # Nothing wrong said and nothing to do: not a finding (#2329).
+            log.info("finding not filed, it says no problem and no step: "
+                     "%s", textclip.clip(entry.get("text") or "", 80))
             continue
         if (own_question and not care and _model_written(entry.get("source"))
                 and house_words.about_own_setup(*(entry.get(k) for k in (

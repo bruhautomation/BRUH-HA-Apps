@@ -12,6 +12,7 @@ What each rule cost to learn is in `docs/notes/history/findings.md`.
 - **Three kinds of knowledge, one list of decisions.** Hypotheses and findings stay in different stores but are the same *job* — a question only the person living there can answer — and that job has exactly one surface: the Findings tab.
   - Open hypotheses ride down `/api/findings` (`server._findings_payload`) and `open` spans both, because "how much is waiting on me" is the only question a badge on a work list answers.
   - The stored card has no `questions`, there are no `/api/questions*` routes, and the Memory tab has no badge: a badge counting work nobody has to do is how the badge next to it stops being read.
+- **A row that says nothing wrong and offers nothing to do is not a finding, and the store's one door refuses it** (#2329; `findings_store.says_nothing`, asked in `add_many`, which `add`, `add_case`, the inbox sweep and every `triage.gate` caller go through). Empty `detail` (and no check `shown_detail`) AND empty `fix` AND none of the typed steps (`actions`, `step_edit`, `fix_choices`, `asks_for`, a Minecraft approval, a `self_edit`) AND not a question — a card's filter that named nothing, a bare string in a model's `findings` — is logged and dropped before dedupe. Either half alone files as before. Read off the fields, never the words; a safety-lane row (`source: safety`) and any `critical` row are never refused by it.
 
 ## Ending a finding
 
