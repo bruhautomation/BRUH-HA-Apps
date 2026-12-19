@@ -323,18 +323,22 @@ def automation_times(automations) -> dict[str, int]:
 def stamp_times(sections, times: dict[str, int]) -> None:
     """Give each line of "What the house does on its own" the minute of the
     day its earliest cited automation runs (`at_minute`), read off the
-    automations' own triggers, never off the line's words. A line already
-    stamped keeps its minute; one no clock starts gets none."""
+    automations' own triggers, never off the line's words. A routine's
+    time as it is now replaces the one stamped before; a line no clock
+    starts is stamped None (looked at, untimed), and one whose routines
+    cannot be read this time keeps what it had."""
     for sec in sections or []:
         if not isinstance(sec, dict) or sec.get("key") != "automations":
             continue
         for e in sec.get("entries") or []:
-            if not isinstance(e, dict) or "at_minute" in e:
+            if not isinstance(e, dict):
                 continue
             mins = [times[str(s.get("key"))] for s in e.get("sources") or []
                     if isinstance(s, dict) and str(s.get("key")) in times]
             if mins:
                 e["at_minute"] = min(mins)
+            elif "at_minute" not in e:
+                e["at_minute"] = None
 
 
 def _by_day(entries: list[dict]) -> list[dict]:

@@ -8297,8 +8297,8 @@ function reportMenuItem(title, text) {
     + "do. It goes to the development loop.", () => reportToBrain(title, text)];
 }
 
-// The ⋯: at most three of Ask, Check again, Done, Fix, Run — the server's
-// `more`, as words with no glyph in front of them.
+// The ⋯: every press the row leaves out, as words with no glyph in front
+// of them.
 function caseOverflow(row, btns, hidden = [], respond = null) {
   // Every press the row does not show (`splitAnswers`), the server's own ⋯
   // (`answers.more`) and Respond, ordered so Done and To Do come first.
@@ -8338,6 +8338,9 @@ async function runCaseOverflow(row, item, btns) {
   if (item.verb === "discuss" && finding) return discussFinding(finding, btns);
   if (item.verb === "recheck" && finding) return recheckFinding(finding, btns);
   if (item.instruct && btns.card && btns.actions) return instructThenFix(row, item, btns);
+  // A press that opens the reason box on the row opens it from here too:
+  // moving it into the ⋯ (`splitAnswers`) must not drop its box.
+  if (item.note && btns.card && btns.actions) return askThenRun(row, item, btns);
   return runAnswer(row, item, btns);
 }
 

@@ -6559,13 +6559,12 @@ p.qplanline { margin: 0; font-size: var(--fs-body); line-height: var(--lh-body);
 .qupdver { color: var(--ink-2); }
 .qupdrow > .btn-secondary { flex: none; white-space: nowrap; }
 .qcard .card-actions .btn.icon { min-width: var(--btn-h); min-height: var(--btn-h); }
-/* The row is the card's one primary first, then the quiet presses
-   (Respond, Snooze, Ignore, ⋯) at every width. On a phone the rest fold
-   behind the ⋯ (`foldsSecondary`), and five whole labels do not fit one
-   390px row: the one-row version cut them with an ellipsis (#1123), and
-   letting them wrap left one stray button on a second line (#1190). So the
-   primary takes the whole first line on purpose and the quiet presses
-   share the line under it. A label is never cut. */
+/* The row is the card's one primary first, then at most two ways to put
+   it off or say no, and the ⋯ for the rest, at every width (`splitAnswers`,
+   #2365). On a phone the primary takes the whole first line on purpose and
+   the quiet presses share the line under it: the one-row version cut labels
+   with an ellipsis (#1123), and letting them wrap left one stray button on a
+   second line (#1190). A label is never cut. */
 @media (max-width: 639.98px) {
   .qcard > .card-actions { flex-wrap: wrap; gap: var(--sp-2); min-width: 0; }
   .qcard > .card-actions > button:not(.icon) { white-space: nowrap; }
@@ -6576,7 +6575,7 @@ p.qplanline { margin: 0; font-size: var(--fs-body); line-height: var(--lh-body);
 }
 .qcard .findnote { margin-top: 0; }
 
-/* Respond: the first button in a card's answer row opens one line to
+/* Respond: the press in a card's ⋯ opens one line to
    brAIn under the row, and the last two turns of what was said about it
    stay on the card. The box is hidden until Respond is pressed (`[hidden]`
    is a UA rule and `display: flex` would beat it, so it is restated). It
