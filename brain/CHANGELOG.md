@@ -2,6 +2,15 @@
 
 All notable changes to **brAIn**, newest first. This project adheres to [Semantic Versioning](https://semver.org).
 
+## 5.5.159
+
+### Fixed
+
+- Morph: opened light, fan and blind groups keep the title on its own row with members listed below it from the left (#2373).
+- Morph: history lanes and bar charts keep every time and value label whole at phone width, ends anchored inside the chart; only the highest bar keeps its value where all of them do not fit (#2371).
+- Morph: a list card says "and N more" instead of silently dropping items past the sixth (#2374).
+- Morph's card rules, which brAIn follows when it writes and rechecks the house's own cards: a cast player is listed and counted only while it plays, a section header summary is shortened and never drawn over its label, a machine leads with its state with any warning beside it ("Cleaning · water low"), and status lines stay whole; the phone check now also reports words drawn over icons and chart labels hidden inside bars. The house is asked once to recheck its cards (#2369, #2370, #2372, #2374).
+
 ## 5.5.158
 
 ### Fixed
