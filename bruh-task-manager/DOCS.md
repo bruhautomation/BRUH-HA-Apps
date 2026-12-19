@@ -139,15 +139,20 @@ adds, on one *BRUH Task Manager* device:
 |---|---|
 | CPU | The whole machine's CPU, % |
 | Memory used | The whole machine's memory, % (used and total bytes as attributes) |
-| Busiest app | The app using the most CPU, held steady: another app takes its place only after leading it clearly for a few minutes, and below 5% of the machine it reads *Nothing notably busy*. Its slug, CPU and memory, and the top ten (not kept in history), as attributes |
-| Busiest app CPU | That app's CPU, % |
+| Busiest app | The app using the most CPU, held steady: another app takes its place only after leading it clearly for a few minutes (or at once after a few minutes, if the one named falls below 5%), and below 5% of the machine it reads *Nothing notably busy*. Its slug, CPU and memory, and the top ten (not kept in history), as attributes; while the app named is not the top of that list, a `note` says who is higher and why the name has not changed yet |
+| Busiest app CPU | That app's CPU, % (while nothing is notably busy, the highest app's), with the app's name as an attribute |
+| Most memory | The app using the most memory, with its size in MB and its share of the machine's memory, and the top ten by memory (not kept in history), as attributes |
 | Runaway app | On while an app is running away; the apps (with their slugs and why), the threshold and the time as attributes. When off, the last app that ran away (peak, start, end), or since when none has, and when the add-on last checked |
 
-The measurements go unavailable if the add-on stops measuring. **Runaway
+The measurements go unavailable if the add-on stops measuring. The three
+app sensors read *unknown*, with a `reason` attribute, whenever not every
+running app could be measured (the Supervisor did not answer, or an app has
+just started): a ranking that leaves an app out could name the wrong one. **Runaway
 app** goes *unknown* rather than off, with the reason as an attribute,
 because "the add-on could not look" is not "nothing is running hot".
-The sensors write a new reading to history when it changed meaningfully, or
-at most about once a minute for small changes, not every 15 seconds.
+The sensors write a new reading to history at most once a minute, and only
+when it moved by a point or more or the app it names changed, not every 15
+seconds.
 
 An automation that restarts a runaway app uses Home Assistant's own action:
 
