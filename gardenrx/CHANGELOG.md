@@ -1,5 +1,18 @@
 # Changelog
 
+## 0.2.28
+
+### Changed
+
+- On a phone the header no longer carries the theme picker; it is in Settings › Appearance (the gear), and the header shows the GardenRx name (#2344).
+- Today's "While the garden rests" rows lead with the next job and its date, say each crop's state once, and no longer mix two crops' sentences (#2348).
+
+### Fixed
+
+- Your stock colours a product red only at the same low line (20% or less) the stock sensor and card use; there is no amber band for a half-full bottle (#2345).
+- A liquid the catalog sized as a bare "oz" is sized in fl oz and stocked in bottles; stock kept for a catalog liquid by weight is moved to fluid ounces once (#2346).
+- The Harvest card says how many crops it leaves out under the rows it shows, with their weight (#2347).
+
 ## 0.2.27
 
 ### Fixed

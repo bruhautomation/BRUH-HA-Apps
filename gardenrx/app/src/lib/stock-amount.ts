@@ -31,6 +31,18 @@ const OZ_PER: Record<string, number> = { oz: 1, lb: 16, g: 1 / 28.3495 };
 
 import { containerNoun, formForUnit, parseSize } from '@/lib/container';
 
+/**
+ * "% left" at or below this is low stock: the one line the Stock page's level
+ * bar turns red at, the stock sensor counts and the Home Assistant card names.
+ * Above it a row is simply in stock; there is no second, in-between band.
+ */
+export const LOW_STOCK_PCT = 20;
+
+/** Whether a stock row is low: none left, or a known level at or below LOW_STOCK_PCT. */
+export function isLowStock(quantity: number, pct: number | null): boolean {
+  return (Number(quantity) || 0) <= 0 || (pct != null && pct <= LOW_STOCK_PCT);
+}
+
 /** At most `digits` decimals (one by default), no trailing zeros; a sliver above zero is "<0.1". */
 export function stockNumber(n: number, digits = 1): string {
   const v = Number(n) || 0;

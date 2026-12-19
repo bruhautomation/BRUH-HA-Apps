@@ -27,12 +27,10 @@ import type {
 } from '@/lib/database.types';
 import { buildPhiByProductGroup, computeCropPhi } from '@/lib/phi';
 import { pickAmount } from '@/lib/pick-amount';
-import { stockAmount } from '@/lib/stock-amount';
+import { isLowStock, LOW_STOCK_PCT, stockAmount } from '@/lib/stock-amount';
 import { lastSprayDay } from '@/lib/last-spray';
 
 export const SUMMARY_VERSION = 1;
-/** "% left" at or below this is low stock — the inventory bar's red band. */
-export const LOW_STOCK_PCT = 20;
 export const RECENT_HARVESTS = 10;
 export const HARVEST_UNITS = ['lb', 'oz', 'kg', 'g', 'ct'] as const;
 
@@ -287,7 +285,7 @@ export function buildSummary(rows: GardenRows, now: Date, timeZone: string) {
         // What the card shows: the Stock page's own words for this row.
         amount: stockAmount(Number(inv.quantity) || 0, inv.unit, capacity, inv.bottles),
         pct,
-        low: (Number(inv.quantity) || 0) <= 0 || (pct != null && pct <= LOW_STOCK_PCT),
+        low: isLowStock(Number(inv.quantity) || 0, pct),
       };
     })
     .sort((a, b) => (a.pct ?? 101) - (b.pct ?? 101) || a.product.localeCompare(b.product));

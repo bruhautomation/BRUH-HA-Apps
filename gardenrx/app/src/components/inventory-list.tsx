@@ -12,7 +12,7 @@ import { avatarTypeFor } from '@/lib/product-visual';
 import { CATEGORY_ORDER, type CropCategory } from '@/lib/crop-category';
 import { AREA_STYLE } from '@/lib/area-meta';
 import { formForUnit, containerNoun, parseSize, UNIT_GROUPS } from '@/lib/container';
-import { stockAmount } from '@/lib/stock-amount';
+import { LOW_STOCK_PCT, stockAmount } from '@/lib/stock-amount';
 
 /** A numeric input that only saves on blur or Enter — no per-keystroke writes */
 function DebouncedNumber({
@@ -74,20 +74,11 @@ function StockSlider({
   const [drag, setDrag] = useState<number | null>(null);
   const disabled = capacity == null;
   const shown = drag ?? pct ?? 0;
-  const barColor = disabled
-    ? 'bg-muted'
-    : shown > 50
-      ? 'bg-emerald-500'
-      : shown > 20
-        ? 'bg-amber-500'
-        : 'bg-terra-500';
-  const pctColor = disabled
-    ? 'text-muted-foreground'
-    : shown > 50
-      ? 'text-positive'
-      : shown > 20
-        ? 'text-warn'
-        : 'text-danger';
+  // Red is exactly what the stock sensor and the Home Assistant card count as
+  // low; above that line a row is in stock and reads green.
+  const low = !disabled && shown <= LOW_STOCK_PCT;
+  const barColor = disabled ? 'bg-muted' : low ? 'bg-terra-500' : 'bg-emerald-500';
+  const pctColor = disabled ? 'text-muted-foreground' : low ? 'text-danger' : 'text-positive';
 
   function commit(v: number) {
     if (capacity == null) return;

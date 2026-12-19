@@ -230,6 +230,9 @@ class Looks:
         self.path = path
         self._mine = read_json(path, [])
         self._presets = [{**_with_defaults(p), "preset": True} for p in PRESETS]
+        # Names the lights' memories carry (lower case), set by the server:
+        # a number added to a name skips them as well as the saved looks'.
+        self.names_on_lights = lambda: set()
 
     # -- reading --
 
@@ -258,10 +261,15 @@ class Looks:
         return [lk["name"] for lk in self.all() if low and low in lk["name"].lower()][:8]
 
     def unused_name(self, name: str) -> str:
-        """`name`, or `name 2`, `name 3`… if a look is already called that."""
+        """`name`, or `name 2`, `name 3`… if a look is already called that.
+
+        The number skips the names on the lights too, so a new look is never
+        given the name an older or deleted look is still stored under.
+        """
         taken = {lk["name"].lower() for lk in self.all()}
         if name.lower() not in taken:
             return name
+        taken |= self.names_on_lights()
         number = 2
         while True:
             suffix = f" {number}"
