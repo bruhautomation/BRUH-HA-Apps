@@ -2,6 +2,19 @@
 
 All notable changes to **brAIn**, newest first. This project adheres to [Semantic Versioning](https://semver.org).
 
+## 5.5.155
+
+### Changed
+
+- Needs you: each card's row shows one answer, at most one way to put it off and one way to say no, in the same words on a phone and a laptop; Respond, Check again, Done, Dismiss and the rest are in the card's ⋯, which no longer cuts any of them off (#2365).
+- ⚙ › Diagnostics: an accuracy score that brAIn already acts on (holding reports back, asking on Needs you, learning from each Ignore) is a calm line saying what brAIn does about it, no longer a red "Something needs a look" (#2362).
+
+### Fixed
+
+- ⚙ Settings, Model & usage: both figures say "used" on the same basis, and the session and week meters show their percentage beside them (#2364).
+- Timeline: a 24-hour view opened after midnight names the day of every time that is not today ("yesterday 20:50") and labels the window "Since yesterday 01:50" instead of "Now" (#2366).
+- House book: "What the house does on its own" reads in order through the day, by when each routine's own triggers run, with routines no clock starts after them (#2367).
+
 ## 5.5.154
 
 ### Added

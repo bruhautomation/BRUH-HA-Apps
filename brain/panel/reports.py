@@ -347,7 +347,8 @@ def _sentence(*parts) -> str:
 
 def _row(out: list, where: str, what: str, detail: str = "", *,
          title: str | None = None, sentence: str | None = None,
-         technical: str | None = None, seen_at: float = 0) -> None:
+         technical: str | None = None, seen_at: float = 0,
+         note: bool = False) -> None:
     """One fault row.
 
     `where`, `what` and `detail` are the machine fields: the report file
@@ -359,7 +360,12 @@ def _row(out: list, where: str, what: str, detail: str = "", *,
     as a sentence). `seen_at` is when the row's evidence last happened,
     for a row read off a record rather than the house now (a producer's
     newest Wrong): the development loop dates the row by it, so a count
-    that has not moved since a fix is not the fault coming back."""
+    that has not moved since a fix is not the fault coming back.
+
+    `note` marks a row brAIn is already handling, with nothing a person
+    has to do about it (a producer's record that brAIn now acts on): the
+    report and the development loop still carry it, and ⚙ › Diagnostics
+    shows it as a calm line rather than under "Something needs a look"."""
     if not what:
         return
     if sentence is None:
@@ -376,6 +382,8 @@ def _row(out: list, where: str, what: str, detail: str = "", *,
                 "technical": str(technical or "")[:600]})
     if seen_at and seen_at > 0:
         out[-1]["seen_at"] = float(seen_at)
+    if note:
+        out[-1]["note"] = True
 
 
 # The sentence `checks.run_all` writes for a check it could not run because
@@ -1201,13 +1209,13 @@ def _faults(diag) -> list[dict]:
                           "now raises one only when a measurement backs it; "
                           "safety reports are raised as always")
                 sentence = _sentence(
-                    f"{record}. Where three or more of its reports about "
-                    "the same thing or kind of reading were wrong, brAIn "
-                    "raises another about it only when a measurement backs "
-                    "it: what is normal here, a room's physics or an "
-                    "automation's trace. Food, water, heat, safety and "
-                    "security reports are raised as always",
-                    "The rest are in History under Set aside by brAIn, "
+                    f"{record}, so brAIn now holds back a report about "
+                    "anything three or more of its reports were wrong about, "
+                    "unless a measurement backs it: what is normal here, a "
+                    "room's physics or an automation's trace",
+                    "Food, water, heat, safety and security reports are "
+                    "raised as always",
+                    "Those held back are in History under Set aside by brAIn, "
                     "where Restore puts one back",
                     "Agreeing with a report like it lifts that hold")
             elif source in UNMUTABLE_SOURCES:
@@ -1217,13 +1225,12 @@ def _faults(diag) -> list[dict]:
                           "they cannot be muted; a reason given with Ignore "
                           "reaches brAIn's memory as a correction")
                 sentence = _sentence(
-                    f"{record}: you marked brAIn's own reports wrong more "
-                    "often than right",
-                    "They come from brAIn itself rather than a rule, so "
-                    "they cannot be muted",
-                    "When you press Ignore on one, say why in the box: the "
-                    "reason reaches brAIn's memory as a correction and its "
-                    "next looks read it")
+                    f"{record}, so brAIn takes the reason given with each "
+                    "Ignore into its memory as a correction, and its next "
+                    "looks read it",
+                    "These reports come from brAIn itself rather than a "
+                    "rule, so they cannot be muted",
+                    "When you press Ignore on one, say why in the box")
             elif rule_record.qualifies(row):
                 # brAIn quiets this one by itself (`rule_record`): its
                 # first look is told the record and sets the rule's rows
@@ -1242,7 +1249,7 @@ def _faults(diag) -> list[dict]:
                     "unless one carries fresh, specific evidence", ask)
             elif source in offered:
                 sentence = _sentence(
-                    f"{record}. brAIn has asked on Needs you whether to "
+                    f"{record}, so brAIn has asked on Needs you whether to "
                     "stop raising these; answer it there")
             else:
                 sentence = _sentence(
@@ -1254,7 +1261,15 @@ def _faults(diag) -> list[dict]:
                  title=friendly, sentence=sentence,
                  technical=f"{source}: {wrong} wrong, "
                            f"{total - wrong} confirmed",
-                 seen_at=last_wrong)
+                 seen_at=last_wrong,
+                 # A record brAIn already acts on (stood down, held back,
+                 # asked about on Needs you, or read as corrections) is an
+                 # accuracy score, not an alarm: only the last branch, a
+                 # rule brAIn keeps raising and only a mute stops, leaves
+                 # the person something to do here.
+                 note=bool(stood_down or source in UNMUTABLE_SOURCES
+                           or rule_record.qualifies(row)
+                           or source in offered))
 
     # Findings nothing has finished looking at. A look that fails leaves its
     # rows on `triaging` or showing "Nothing finished looking at this one",
