@@ -3601,6 +3601,10 @@ function renderUsageMeter(usage, budgetPct, noLimit, autoOn) {
   const pct = Math.min(100, usage.used_percent || 0);
   const fill = $("#usageFill");
   fill.style.width = pct + "%";
+  // Each meter says its figure beside it, on the row's own basis: used.
+  const est = usage.source !== "account" ? "about " : "";
+  const pctSay = $("#usagePct");
+  if (pctSay) pctSay.textContent = `${est}${Math.round(usage.used_percent || 0)}% used`;
   fill.classList.toggle("over", noLimit ? !!usage.blocked : pct >= budgetPct);
   // No budget, no mark: a line at 100% would read as a cap that is not there.
   $("#usageMark").style.left = Math.min(100, budgetPct) + "%";
@@ -3613,6 +3617,8 @@ function renderUsageMeter(usage, budgetPct, noLimit, autoOn) {
     weekFill.parentElement.classList.toggle("hidden", week == null);
     const weekLabel = weekFill.parentElement.previousElementSibling;
     if (weekLabel) weekLabel.classList.toggle("hidden", week == null);
+    const weekSay = $("#usageWeekPct");
+    if (weekSay) weekSay.textContent = week == null ? "" : `${Math.round(week)}% used`;
   }
   const spent = usage.window_tokens >= 1000
     ? `${Math.round(usage.window_tokens / 1000)}k` : String(usage.window_tokens || 0);
@@ -4099,10 +4105,12 @@ function renderSetSummaries(data) {
     const used = Number(usage.used_percent);
     const model = st.model ? (d.model_label || st.model) : "Chosen per job";
     const weekNear = usageWeekNear(usage);
+    // Both figures on one basis, each with its word (#2364): "8% of this
+    // session · 2% of the week left" read as two of the same kind of number.
     setSummary("setSumUsage", model
-      + (Number.isFinite(used) ? ` · ${Math.round(used)}% of this session` : "")
-      + (weekNear ? ` · ${Math.max(0, 100 - Math.round(Number(usage.week_percent)))}% of `
-        + `the week left` + (usage.week_resets_at
+      + (Number.isFinite(used) ? ` · ${Math.round(used)}% of this session used` : "")
+      + (weekNear ? ` · ${Math.round(Number(usage.week_percent))}% of the week used`
+        + (usage.week_resets_at
           ? `, resets ${fmtDayClock(usage.week_resets_at)}` : "") : ""), weekNear);
     setSummary("setSumPermissions", st.yolo_mode === true
       ? "No limits"

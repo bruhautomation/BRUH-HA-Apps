@@ -1854,6 +1854,10 @@ body.modal-open {
 /* ⚙ → Usage: the week under the session, same bar, no budget mark — the
    budget throttles the session window only. */
 .usageweeklabel { margin-top: var(--sp-2); }
+/* Each meter's name with its figure at the other end of the row. */
+#setModal .setsecbody .usagelabel { display: flex; justify-content: space-between; align-items: baseline;
+  gap: var(--sp-3); }
+.usagepct { font-variant-numeric: tabular-nums; color: var(--ink-2); font-weight: 400; }
 #usageWeekFill {
   position: absolute;
   inset: 0 auto 0 0;
