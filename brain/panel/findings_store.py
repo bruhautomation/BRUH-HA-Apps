@@ -3012,21 +3012,28 @@ _STEP_FIELDS = ("actions", "step_edit", "fix_choices", "asks_for",
 
 
 def says_nothing(entry: dict) -> bool:
-    """Whether a stored row has neither a sentence of what is wrong nor a
-    next step (#2329): no `detail` (nor a check's `shown_detail`), no
-    `fix`, and none of the typed steps — not a question, which its buttons
-    answer. Such a row is a title and nothing to read or do, and the store
-    files none (`add_many`, the one door every producer goes through). A
-    detail with no step, or a step with no detail, is filed as before.
+    """Whether a stored row names no problem at all and offers no next
+    step (#2329): no statement a card shows — `detail`, a check's
+    `shown_detail`, a case's `claim`, its `evidence`, `technical` lines or
+    `todo_text` — no `fix`, none of the typed steps, and not a question,
+    which its buttons answer. Such a row is a title and nothing to read or
+    do, and the store files none (`add_many`, the one door every producer
+    goes through). A statement with no step, or a step with no statement,
+    is filed as before: a Resident case is mostly its claim, and a
+    high-stakes one is let through with no step on purpose
+    (`resident.unfinished`).
 
     Decided from the row's fields, never its words. A safety trip and a
-    `critical` row are never refused here: what such a card says is the
-    lane's business, and a gate about prose must not be able to hide one."""
+    `serious` or `critical` row are never refused here: what such a card
+    says is not a prose gate's to judge, and it must not be able to hide
+    one."""
     if (entry.get("source") == SAFETY_LANE_SOURCE
-            or entry.get("severity") == "critical"):
+            or entry.get("severity") in ("serious", "critical")):
         return False
     if any(str(entry.get(k) or "").strip()
-           for k in ("detail", "shown_detail", "fix")):
+           for k in ("detail", "shown_detail", "claim", "todo_text", "fix")):
+        return False
+    if entry.get("evidence") or entry.get("technical"):
         return False
     if entry.get("kind") == "question" or entry.get("asked"):
         return False
