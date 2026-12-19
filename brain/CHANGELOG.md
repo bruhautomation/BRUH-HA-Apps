@@ -2,6 +2,14 @@
 
 All notable changes to **brAIn**, newest first. This project adheres to [Semantic Versioning](https://semver.org).
 
+## 5.5.158
+
+### Fixed
+
+- History no longer says the recorder lost rows when a Home Assistant restart only reset a state's last-changed time: an unchanged value stamped at a recorded start is not a gap, and a real gap with a different value is still flagged (#2323).
+- The morning brief names an automation as the possible cause of a light left on only when it ran just before the light came on, and otherwise says the cause is not known; it never names one only because it can switch that light (#2327).
+- New insight: a request that is not about the house or too vague to act on reopens the box with one question instead of making a card, and a card that read no house data never says "all fine" (#2328).
+
 ## 5.5.157
 
 ### Fixed
