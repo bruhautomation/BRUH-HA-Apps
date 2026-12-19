@@ -561,6 +561,13 @@ CARD_SCHEMA = {
         # Typed, so neither path has to read the reply's wording.
         "about_house": {"type": "boolean",
                         "description": "false only when the question is not about this house's devices, rooms or readings."},
+        # A request brAIn cannot answer from this house's data — not about
+        # it, or too vague to pick what to read — answered with the one
+        # question that would make it answerable. Typed, so the server
+        # decides "no card" from the field, never from the words: a new
+        # insight is withdrawn and the question shown where it was asked.
+        "clarify": {"type": "string",
+                    "description": "Only when the request is not about this house or too vague to answer from its data: one short question back to the household that would make it answerable. Empty otherwise."},
     },
     "required": ["title", "summary", "highlights", "html"],
     "additionalProperties": False,
@@ -737,7 +744,9 @@ def _framing(
             "Choose the most fitting visualization for the answer. If the question is not about "
             "this house's devices, rooms or readings (an account, a key, brAIn itself, the wider "
             "world), set \"about_house\": false with an empty \"html\" and no highlights: brAIn "
-            "makes no card and answers it in Ask instead. The question itself is never shown on the card, so the title "
+            "makes no card and answers it in Ask instead. If it is about the house but too vague "
+            "to tell what to read, put one short question back in \"clarify\" instead of guessing; "
+            "brAIn makes no card. The question itself is never shown on the card, so the title "
             "must name the finding rather than echo the question, and the summary must OPEN with "
             "the direct answer in a few words (\"Yes — dehumidify first.\", \"About 40 minutes.\") "
             "and then give the reason with its number."
@@ -745,6 +754,16 @@ def _framing(
     else:
         parts.append(f"INSIGHT CATEGORY: {category['title']}")
         parts.append(f"ANALYSIS FOCUS: {category['focus']}")
+        if category.get("user"):
+            # A focus the household wrote: it can be about something that
+            # is not the house, or too vague to act on (`_generate` reads
+            # the typed field and withdraws a new card).
+            parts.append(
+                "The household wrote this focus. If it is not about this house's devices, "
+                "rooms or readings, or is too vague to tell what to read, do not guess and do "
+                "not judge the house: put one short question back in \"clarify\" that would "
+                "make it answerable, with an empty \"html\" and no highlights or verdict."
+            )
 
     refine = (refine or "").strip()
     if refine:

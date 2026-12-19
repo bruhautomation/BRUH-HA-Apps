@@ -2039,6 +2039,12 @@ body.modal-open {
   border: 1px solid color-mix(in srgb, var(--warning) 45%, var(--hairline));
   padding-left: var(--sp-2);
 }
+/* brAIn's question back on a New insight it could not make (`clarify`):
+   the one thing the box is waiting on, so it reads at body size. */
+.edit-body #newAsk {
+  font-size: var(--fs-body); line-height: var(--lh-body); color: var(--ink);
+  padding: var(--sp-2); border-radius: var(--radius);
+}
 @media (max-width: 639.98px) {
   .setgrid { grid-template-columns: 1fr; }
 }

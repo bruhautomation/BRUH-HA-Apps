@@ -3007,6 +3007,20 @@ async function deleteCard(id, catInfo, name) {
 // loaded were said by the page that asked.
 const handedToChat = new Set();
 let handoffPrimed = false;
+// A New insight this page asked for that brAIn could not make from the
+// house comes back as a question (`clarify` on its job, the card already
+// off the list): the New insight box opens again with what was typed and
+// the question above it. Only on the page that asked, and once.
+const askedHere = new Set();
+function noteClarifyQuestions() {
+  const jobs = (state.status && state.status.jobs) || {};
+  Object.entries(jobs).forEach(([jid, j]) => {
+    if (!j || !j.clarify || !askedHere.has(jid)) return;
+    askedHere.delete(jid);
+    openNewInsight({ ...(j.asked || {}), clarify: j.clarify });
+  });
+}
+
 function noteChatHandoffs() {
   const jobs = (state.status && state.status.jobs) || {};
   Object.entries(jobs).forEach(([jid, j]) => {
@@ -3037,6 +3051,7 @@ async function refreshStatus(fresh) {
   // A new note shows as a count on the Notes segment within a minute.
   if (Date.now() - notesState.at > NOTES_POLL_MS) refreshNotes();
   noteChatHandoffs();
+  noteClarifyQuestions();
   renderIfChanged();
   // The folded line's head counts brAIn's own problems, which the render
   // key does not carry either.
@@ -3470,14 +3485,20 @@ let userEditId = null; // null = create mode
 
 function openNewInsight(prefill) {
   userEditId = null;
+  const clarify = (prefill && prefill.clarify) || "";
   $("#newTitleBar").textContent =
-    prefill && prefill.focus ? "Save as recurring insight" : "New insight";
+    prefill && prefill.focus && !clarify ? "Save as recurring insight" : "New insight";
   $("#newName").value = (prefill && prefill.title) || "";
   $("#newIcon").value = (prefill && prefill.icon) || "";
   $("#newFocus").value = (prefill && prefill.focus) || "";
-  $("#newHours").value = "";
+  // brAIn's question back, when the last request could not be made into a
+  // card (`clarify` on its job): said above the words it is about.
+  $("#newAsk").textContent = clarify;
+  $("#newAsk").hidden = !clarify;
+  const hours = prefill && prefill.refresh_hours;
+  $("#newHours").value = hours == null ? "" : hours;
   defaultHoursPlaceholder($("#newHours"));
-  $("#newTimes").value = "";
+  $("#newTimes").value = prefill && prefill.schedule ? timesToText(prefill.schedule) : "";
   $("#newEnabledRow").classList.add("hidden");
   $("#newDelete").classList.add("hidden");
   $("#newSave").textContent = "Create & generate";
@@ -3486,6 +3507,7 @@ function openNewInsight(prefill) {
 
 function openUserEdit(cat) {
   userEditId = cat.id;
+  $("#newAsk").hidden = true;
   $("#newTitleBar").textContent = `${cat.title} — edit insight`;
   $("#newName").value = cat.title || "";
   $("#newIcon").value = cat.icon || "";
@@ -3520,8 +3542,9 @@ async function saveUserInsight() {
         method: "PUT", body: JSON.stringify(body) });
       toast("Insight updated");
     } else {
-      await api("api/user_category", { method: "POST", body: JSON.stringify(body) });
-      toast("Insight created — generating…");
+      const made = await api("api/user_category", { method: "POST", body: JSON.stringify(body) });
+      if (made && made.id) askedHere.add(made.id);
+      toast("Making the card — brAIn asks here if it needs more to go on");
     }
     closeBox("#newModal");
     await refreshStatus();

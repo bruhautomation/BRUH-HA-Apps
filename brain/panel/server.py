@@ -7688,7 +7688,11 @@ async def _generate(insight_id: str) -> None:
         # house; a search run is what its transcript shows it called;
         # unknown (no transcript) is left unsaid.
         gather = str((sent or {}).get("gather_mode") or "")
-        reads_house = True if gather == "snapshot" else None
+        # A snapshot run read what its bundle carried: a bundle with no
+        # entity in it handed the run nothing of the house, and its card
+        # gives no judgement about the house (below).
+        reads_house = (bool(((sent or {}).get("bundle") or {}).get("entities"))
+                       if gather == "snapshot" else None)
         if not not_house and gather == "search":
             sid = str((result.get("meta") or {}).get("session_id") or "")
             reads = (await asyncio.to_thread(
@@ -7698,6 +7702,15 @@ async def _generate(insight_id: str) -> None:
                 reads_house = not card_claims.read_nothing(
                     reads["tools"], _ANALYST_READS)
                 not_house = not reads_house
+        # A reply that asks back instead of answering (`clarify`, typed):
+        # the request was too vague, or not about the house. What it filed
+        # or offered is about the house, so such a reply is still a card.
+        clarify = ("" if obj.get("findings") or obj.get("opportunities")
+                   else " ".join(str(obj.get("clarify") or "").split())[:300])
+        if clarify:
+            not_house = True
+        if not_house and await _withdraw_new_insight(insight_id, cat, clarify):
+            return
         if not_house and await _not_a_card(insight_id, question, job):
             return
         if not_house:
@@ -7796,6 +7809,10 @@ async def _generate(insight_id: str) -> None:
         # sentence (`card_verdict.review`), and absent where there is none.
         card_judgement = card_verdict.clean_verdict(
             verdict["obj"].get("verdict"))
+        if not_house or reads_house is False:
+            # Nothing of the house was read (or the run asked back): no
+            # judgement about the house, "all fine" least of all.
+            card_judgement = None
         quiet_card = card_verdict.quiet_now(
             {**obj, "highlights": highlights}, previous, card_judgement) \
             and not from_chat
@@ -8119,6 +8136,36 @@ def _due_stamp(card: dict | None) -> str:
     card = card or {}
     return max(str(card.get("generated_at") or ""),
                str(card.get("checked_at") or ""))
+
+
+# What brAIn asks back when a new insight's run read nothing of the house
+# and wrote no question of its own.
+CLARIFY_FALLBACK = ("brAIn makes cards from this house's devices, rooms and "
+                    "readings. Which of them should this card follow, and "
+                    "what would you like to know about it?")
+
+
+async def _withdraw_new_insight(insight_id: str, cat: dict,
+                                clarify: str) -> bool:
+    """A New insight whose first run could not answer it from the house:
+    the card is taken back off the Cards list and the job carries the
+    question to ask (`clarify`) with what was typed (`asked`), so the page
+    that asked reopens the New insight box with both. Whether it was
+    handled; False for anything but a household-written card that has
+    never had a card stored, whose list entry is the person's to keep."""
+    if not cat.get("user") or _insight_path(insight_id).exists():
+        return False
+    asked = {k: cat.get(k) for k in
+             ("title", "icon", "focus", "refresh_hours", "schedule")}
+    if not await asyncio.to_thread(user_categories.delete, insight_id):
+        return False
+    await asyncio.to_thread(_purge_card_data, insight_id)
+    CARD_FAILURES.pop(insight_id, None)
+    log.info("insight %s: withdrawn, the request could not be answered "
+             "from the house; asking back", insight_id)
+    _set_job(insight_id, state="done", error="",
+             clarify=clarify or CLARIFY_FALLBACK, asked=asked)
+    return True
 
 
 async def _not_a_card(insight_id: str, question, job: dict) -> bool:
@@ -12008,7 +12055,7 @@ async def h_status(request: web.Request) -> web.Response:
         # a card can say it while the spinner is still turning.
         "jobs": {jid: {k: j.get(k) for k in
                        ("state", "error", "question", "prompt_chars", "entities",
-                        "to_chat")}
+                        "to_chat", "clarify", "asked")}
                  for jid, j in JOBS.items()},
         "queue_size": QUEUE.qsize(),
     })
