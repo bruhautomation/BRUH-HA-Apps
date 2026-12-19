@@ -38,6 +38,7 @@ from twinkly import NotSupported, Twinkly, TwinklyError
 _LOG = logging.getLogger("twinkly.trees")
 
 MAX_MOVIES = 15           # the firmware keeps at most this many movies
+WRITTEN_MAX = 60          # movie ids remembered per tree as written from which look
 STATUS_TTL_S = 3.0
 LIVE_CHECK_S = 5.0        # how often the live preview checks its token
 LIVE_IDLE_S = 45.0        # a preview nobody is watching stops after this
@@ -80,6 +81,14 @@ class Tree:
         self.settings = {"manage_memory": False, "lineup": [], "frame_cost": 1.0,
                          **(entry.get("settings") or {})}
         self.recent = list(entry.get("recent") or [])
+        # unique_id -> the look it was written from. A look's id is a hash of
+        # its settings, so after an edit the old movie no longer matches any
+        # look; this is how it is still known as an older version of it.
+        written = entry.get("written")
+        self.written = {str(k): str(v) for k, v in written.items()} if isinstance(written, dict) else {}
+        # The names the lights' memory carries, as last read: Create's and
+        # Looks.save's suggested names avoid them.
+        self.stored_names: list[str] = []
         self.layout = entry.get("layout") or {}
         self.client = Twinkly(self.host, session)
         self.client.details = dict(self.details)
@@ -94,7 +103,7 @@ class Tree:
         return {"id": self.id, "host": self.host, "name": self.device_name,
                 "given_name": self.given_name, "details": self.details,
                 "firmware": self.firmware, "settings": self.settings, "recent": self.recent[:12],
-                "layout": self.layout}
+                "layout": self.layout, "written": self.written}
 
     @property
     def name(self) -> str:
@@ -155,6 +164,8 @@ class Tree:
             status = {"online": True, "mode": mode.get("mode", ""), "brightness": brightness,
                       "memory": memory, "current_movie": current}
             self.last_error = ""
+            if memory is not None:
+                self.stored_names = [str(m.get("name") or "") for m in memory.get("movies") or []]
         except TwinklyError as err:
             status = {"online": False, "error": str(err)}
             self.last_error = str(err)
@@ -263,6 +274,10 @@ class Trees:
 
     # -- which look is which --
 
+    def stored_names(self) -> set[str]:
+        """Every name the lights' memories carry, as last read (no request)."""
+        return {n.lower() for t in self.items.values() for n in t.stored_names if n}
+
     def uid_map(self, tree: Tree) -> dict[str, dict]:
         out = {}
         for look in self.looks.all():
@@ -285,14 +300,25 @@ class Trees:
         info["brightness"] = status.get("brightness")
         memory = status.get("memory")
         uids = self.uid_map(tree)
+        by_id = {lk["id"]: lk for lk in self.looks.all()}
         playing = None
         movies = []
         if memory is not None:
             for movie in memory["movies"]:
-                look = uids.get(str(movie.get("unique_id", "")).upper())
-                row = {"id": movie.get("id"), "name": movie.get("name") or "Unnamed",
+                uid = str(movie.get("unique_id", "")).upper()
+                look = uids.get(uid)
+                stored_name = movie.get("name") or "Unnamed"
+                # A look is shown by its name now, not the one it was written
+                # under (a rename keeps the movie). A movie written from a look
+                # since edited or deleted is ours but no longer that look.
+                owner = None if look else by_id.get(tree.written.get(uid, ""))
+                row = {"id": movie.get("id"),
+                       "name": (look or owner or {}).get("name") or stored_name,
+                       "stored_name": stored_name,
                        "frames": movie.get("frames_number"), "fps": movie.get("fps"),
-                       "look": look["id"] if look else None, "ours": bool(look)}
+                       "look": look["id"] if look else None,
+                       "older": owner["id"] if owner else None,
+                       "ours": bool(look) or uid in tree.written}
                 movies.append(row)
                 if status.get("current_movie") is not None and movie.get("id") == status["current_movie"]:
                     playing = row
@@ -307,7 +333,8 @@ class Trees:
         else:
             info["memory"] = None
         if info["mode"] == "movie" and playing:
-            info["playing"] = {"name": playing["name"], "look": playing["look"]}
+            name = f"{playing['name']} (older version)" if playing["older"] else playing["name"]
+            info["playing"] = {"name": name, "look": playing["look"], "movie": playing["id"]}
         elif info["mode"] == "movie" and memory is None and tree.recent:
             look = self.looks.get(tree.recent[0])
             info["playing"] = {"name": look["name"] if look else "A look", "look": tree.recent[0]}
@@ -422,6 +449,12 @@ class Trees:
         before = _cap((memory or {}).get("available_frames"))
         movie_id = await tree.client.upload(name=look["name"], uid=uid, data=data,
                                             frames=plan.frames, fps=plan.fps)
+        if look.get("id"):
+            tree.written.pop(uid, None)
+            tree.written[uid] = look["id"]
+            for old in list(tree.written)[:-WRITTEN_MAX]:
+                del tree.written[old]
+            self.save()
         if before is not None and memory is not None:
             after = await tree.client.movies()
             left = _cap((after or {}).get("available_frames"))

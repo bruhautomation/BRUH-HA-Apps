@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.1.12
+
+### Fixed
+
+- Colour dots that are close to their chip's background (a white on the light theme, a near-black on the dark one) get a thin edge, so Icy shows all three of its colours and Cool's dot can be seen (#2342).
+- Looks stored on the lights are shown by the look's current name, a movie written from a look edited since says "Older version of your look", one from a deleted look says so, and Create never suggests a name the lights already carry (#2343).
+
 ## 0.1.11
 
 ### Fixed
