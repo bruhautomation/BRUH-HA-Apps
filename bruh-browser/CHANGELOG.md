@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.4.12
+
+### Fixed
+
+- Redone and checked again after 0.4.11 took it out: Setup's steps are numbered in the order shown and every message that names a step uses the new numbers; errands stored before are renumbered (#2340).
+- Redone, and now also for errands stored with no failure code: a failed errand's Last errand card says why from what was recorded, with what to do; a usage limit says when it resets, a setup problem names its step, the raw error is folded under Details and a model's own report is shown once (#2341).
+
 ## 0.4.11
 
 ### Removed
