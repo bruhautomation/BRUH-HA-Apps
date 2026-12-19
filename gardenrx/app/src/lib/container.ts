@@ -43,6 +43,16 @@ export function containerNoun(form: ProductForm, count = 1): string {
   return Math.abs(count) === 1 ? CONTAINER[form].one : CONTAINER[form].many;
 }
 
+// Longer tokens first + word boundary so "gallon" isn't matched as "g" (grams).
+const SIZE_RE = /(\d{1,7}(?:\.\d{1,4})?)\s{0,3}(fl\s{0,3}oz|gallon|gal|lb|oz|ml|g)\b/i;
+
+function sizeMatch(priceSize: string): RegExpMatchArray | null {
+  // A label is a few words; anything longer is not one, and capping it (and
+  // the digit runs below) keeps a crafted value from making the match slow,
+  // now that a Home Assistant service can hand this a string.
+  return priceSize.slice(0, 120).match(SIZE_RE);
+}
+
 /**
  * Parse a price_size label like "32 oz concentrate" into a numeric size + our unit.
  * Shared by the Stock page and the Home Assistant service that starts
@@ -50,12 +60,8 @@ export function containerNoun(form: ProductForm, count = 1): string {
  */
 export function parseSize(priceSize: string | null): { size: number | null; unit: string } {
   if (!priceSize) return { size: null, unit: 'fl oz' };
-  // A label is a few words; anything longer is not one, and capping it (and
-  // the digit runs below) keeps a crafted value from making the match slow,
-  // now that a Home Assistant service can hand this a string.
   priceSize = priceSize.slice(0, 120);
-  // Longer tokens first + word boundary so "gallon" isn't matched as "g" (grams).
-  const m = priceSize.match(/(\d{1,7}(?:\.\d{1,4})?)\s{0,3}(fl\s{0,3}oz|gallon|gal|lb|oz|ml|g)\b/i);
+  const m = sizeMatch(priceSize);
   if (!m) return { size: null, unit: 'fl oz' };
   const size = parseFloat(m[1]);
   const raw = m[2].toLowerCase().replace(/\s+/g, ' ');
@@ -77,4 +83,14 @@ export function parseSize(priceSize: string | null): { size: number | null; unit
                   : 'oz'
                 : 'fl oz';
   return { size, unit };
+}
+
+/**
+ * Whether a size label's own unit is a volume ("16 fl oz", "140 mL",
+ * "1 gallon"), so the product it sizes is a liquid. A bare "oz" is not one:
+ * it is read as weight, which is why a liquid's size says "fl oz".
+ */
+export function sizeIsVolume(priceSize: string | null): boolean {
+  const m = priceSize ? sizeMatch(priceSize) : null;
+  return !!m && /^(fl\s*oz|gallon|gal|ml)$/i.test(m[2]);
 }
