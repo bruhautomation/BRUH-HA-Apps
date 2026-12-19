@@ -126,6 +126,57 @@ def kind_of(entity_id: str, device_class: str = "",
     return COLD if spread_c <= COLD_SPREAD_MAX_C else ""
 
 
+# Domains whose every change is a security or safety event: a lock, an
+# alarm panel, a water valve (the main), a siren.
+SAFETY_LANE_DOMAINS = SECURITY_DOMAINS | WATER_DOMAINS | frozenset({"siren"})
+
+
+def on_safety_lane(entity_id: str, device_class: str = "") -> bool:
+    """Whether a change on this entity is a security or safety event, by
+    structure: a lock, an alarm panel, a valve or a siren
+    (`SAFETY_LANE_DOMAINS`); anything that can be left open
+    (`closures.is_closure`: a garage door, a gate, a door or window cover
+    or contact); or a binary sensor watching a lock or tamper contact, or
+    a leak, smoke, gas or carbon monoxide detector
+    (`signals.HOT_SAFETY_CLASSES`). The one definition: what no rule,
+    exception or run of ignored looks settles without a look, and what a
+    spent budget still keeps a look for (`RESERVED_LOOKS`)."""
+    import closures  # noqa: PLC0415 — panel-local
+    from signals import HOT_SAFETY_CLASSES  # noqa: PLC0415
+    domain = _domain(entity_id)
+    klass = str(device_class or "").strip().lower()
+    if domain in SAFETY_LANE_DOMAINS:
+        return True
+    if closures.is_closure(entity_id, {"device_class": klass}):
+        return True
+    return domain == "binary_sensor" and (
+        klass in SECURITY_CLASSES or klass in HOT_SAFETY_CLASSES)
+
+
+def water_content(entity_id: str, device_class: str = "") -> bool:
+    """A number saying how wet something is (Home Assistant's `moisture`
+    class on a `sensor`: soil, a wall), not whether water got out — the
+    leak detector is the `binary_sensor` of that class."""
+    return (_domain(entity_id) == "sensor"
+            and str(device_class or "").strip().lower() == "moisture")
+
+
+# While the owner's session budget is spent and the account still takes
+# runs, this many first looks per `RESERVED_WINDOW_S` are kept for a batch
+# of safety-lane changes (`on_safety_lane`): an unlock is judged, where a
+# soil-moisture tick waits for the budget like everything else. A look is
+# the cheap tier, and the window is the session's own five hours.
+RESERVED_LOOKS = 6
+RESERVED_WINDOW_S = 5 * 3600
+
+
+def reserve_left(spent_at, now: float) -> int:
+    """How many reserved looks the window still holds, given when the
+    earlier ones ran (``spent_at``, epoch seconds)."""
+    recent = [t for t in spent_at or () if now - float(t) < RESERVED_WINDOW_S]
+    return max(0, RESERVED_LOOKS - len(recent))
+
+
 def _reading(entity_id: str, live: dict, signal: dict):
     """The entity's state now (the bus keeps `live` current), else the
     value its signal carried."""

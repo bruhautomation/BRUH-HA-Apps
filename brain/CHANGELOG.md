@@ -2,6 +2,26 @@
 
 All notable changes to **brAIn**, newest first. This project adheres to [Semantic Versioning](https://semver.org).
 
+## 5.5.157
+
+### Fixed
+
+- When the session budget is spent and the account still takes runs, lock, door, window, alarm, leak, smoke, gas and CO changes get a first look from a small reserve of looks each window, instead of waiting behind routine readings (#2322).
+- The Resident settles routine changes without a model run: a reading nearer its usual than a noticeable step, a soil-moisture tick inside its band, a change a Wrong already ruled on, and the same change earlier looks let go twice. Safety changes are never settled this way (#2326).
+- A remembered fact stating a setting's value is marked out of date when the setting reads otherwise, and looks take thresholds and set points from what their entity reads now (#2324).
+
+## 5.5.156
+
+### Changed
+
+- Defects in brAIn's own dashboard card files are one request on Needs you that names the cards as they appear on the dashboard ("Repair the cards Doors, Living room…"), with a Yes that has brAIn make the repair, instead of one finding per file (#2330).
+- A skipped-automation finding says in plain words which press or motion did nothing and offers one change as a fix, with no `mode:` syntax; skipped runs that changed nothing raise nothing (#2331).
+
+### Fixed
+
+- The overnight check's fix line holds a step to take, or nothing; readings and counts of other entities that still answer go in the detail. The log-flood check follows the same rule (#2325).
+- A finding with neither a sentence of what is wrong nor a next step is not filed; safety and critical rows are never held back by this (#2329).
+
 ## 5.5.155
 
 ### Changed
