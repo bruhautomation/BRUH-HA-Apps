@@ -121,10 +121,10 @@ function drawable(ch) {
 function printName(name, fallback) {
   const plates = repeatedPlates(String(name || ''));
   if (plates) return plates.join(' + ');
-  const text = repeatedTail(urlDecoded(String(name || '').split(/[\\/]/).pop()
+  const text = plateLast(repeatedRun(urlDecoded(String(name || '').split(/[\\/]/).pop()
     .replace(/\.(gcode\.3mf|gcode|3mf|stl|step|stp|obj|amf)$/i, ''))
     .replace(/-\d{8}-\d{6}$/, '').replace(/\s*\(\d+\)$/, '')
-    .replace(/_+/g, ' ').replace(/\s+/g, ' ').trim());
+    .replace(/_+/g, ' ').replace(/\s+/g, ' ').trim()));
   const shown = /^[\u0000-\u052f]*$/.test(text) ? text : [...text].filter(drawable).join('')
     .replace(/[(（[［{【「『〔《〈]\s*[)）\]］}】」』〕》〉]/g, ' ')
     .replace(/[\s_\-.·]{2,}/g, ' ').replace(/^[\s_\-.·]+|[\s_\-.·]+$/g, '');
@@ -170,21 +170,45 @@ function urlDecoded(text) {
   try { return decodeURIComponent(text.replace(/\+/g, ' ')); } catch (_) { return text.replace(/\+/g, ' '); }
 }
 
-// A plate named like the end of its project comes back from the printer
-// twice over ("Box A02 Lid Lid"): the repeat, holding a letter, is said once
-// (app.js has the same).
-function repeatedTail(text) {
+// A run of words said twice in a row is said once. A plate named like the
+// end of its project comes back from the printer with it twice ("Box A02 Lid
+// Lid", "Box Lid - Lid"), and a job sent from Bambu Studio can carry its
+// objects' names twice, once as the plate's name and once as the project's
+// ("Plate 1 Hook Clip Hook, Clip x2"). Words are compared without case or
+// punctuation; the repeat that says more (its commas) is kept, the first
+// when they read alike. A run of two words or more goes wherever it sits; a
+// single word only at the end, and only a repeat holding a letter, so
+// "Spacer 10 10" and "Very very small" stay. Words between the two ("Hinge
+// pin 3 mm Hinge pin 5 mm") or a full stop in either leave both.
+function repeatedRun(text) {
   const w = text.split(' ');
+  const key = (word) => word.toLowerCase().replace(/[^\p{L}\p{N}]+/gu, '');
+  const sep = (word) => /^[-–—·:|,;]+$/.test(word);
   for (let k = Math.floor(w.length / 2); k >= 1; k--) {
-    const end = w.length - k;
-    const sep = end > 0 && /^[-–—·:|]+$/.test(w[end - 1]) ? 1 : 0;
-    if (end - sep - k < 0) continue;
-    const tail = w.slice(end).join(' ');
-    if (/\p{L}/u.test(tail) && tail.toLowerCase() === w.slice(end - sep - k, end - sep).join(' ').toLowerCase()) {
-      return w.slice(0, end - sep).join(' ');
+    for (let a = 0; a + 2 * k <= w.length; a++) {
+      const gap = sep(w[a + k]) ? 1 : 0;
+      const b = a + k + gap;
+      if (b + k > w.length || (k === 1 && b + k !== w.length)) continue;
+      const first = w.slice(a, a + k);
+      const second = w.slice(b, b + k);
+      const said = first.map(key).join(' ');
+      if (!/\p{L}/u.test(said) || said !== second.map(key).join(' ')) continue;
+      // A sentence said again with more after it is prose, not a name.
+      if ([...first, ...second].some((word) => /[.!?]$/.test(word))) continue;
+      const kept = second.join(' ').length > first.join(' ').length
+        ? [...w.slice(0, a), ...w.slice(b)] : [...w.slice(0, b - gap), ...w.slice(b + k)];
+      return repeatedRun(kept.join(' '));
     }
   }
   return text;
+}
+
+// A slicer's plate label in front of the name ("Plate 1 Hook, Clip") is the
+// least telling part of it, so it goes last: "Hook, Clip · Plate 1". A name
+// that is only the label stays as it is.
+function plateLast(text) {
+  const m = /^plate\s*(\d+)[\s\-–—·:|,]+(.*\p{L}.*)$/iu.exec(text);
+  return m ? `${m[2]} · Plate ${m[1]}` : text;
 }
 
 function temp(now, target) {
