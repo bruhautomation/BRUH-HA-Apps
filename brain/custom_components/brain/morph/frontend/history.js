@@ -212,14 +212,26 @@ const stopNote = (stop, t1, who) => (stopSaid(stop, t1) ? `<p class="sm ovnote">
 // A line as one or more runs of readings: a stretch with none breaks it rather than being bridged.
 const runsOf = (pts) => { const out = []; let cur = []; pts.forEach((p) => { if (isFinite(p[1])) cur.push(p); else if (cur.length) { out.push(cur); cur = []; } }); if (cur.length) out.push(cur); return out; };
 
+// A value over each bar only where every value fits over its bar: a day
+// of 24 hourly bars on a phone printed "72.4°F" two dozen times over one
+// another (#2371). Where they do not fit (a container query at the width
+// the values need, 6.5px a character at 12px), only the highest bar keeps
+// its value; the rest are a tap away. A label at either end of a long row
+// is anchored to the chart's edge instead of hanging past it.
 function barsHtml(points, color, act, fmtv, labelOf) {
   const vals = points.map((p) => p.v).filter((v) => v != null && isFinite(v));
   if (!vals.length) return '<p class="sm">Nothing recorded for this stretch.</p>';
   const lo = Math.min(0, ...vals), hi = Math.max(...vals) || 1;
-  return `<div class="cols" data-hv>${points.map((p) => {
+  const words = points.map((p) => (p.v == null ? '' : fmtv(p.v)));
+  const n = points.length;
+  const need = Math.ceil(n * (Math.max(...words.map((w) => w.length)) * 6.5 + 2) + 4 * (n - 1));
+  const peak = points.reduce((m, p, i) => (p.v != null && (m < 0 || p.v > points[m].v) ? i : m), -1);
+  const edge = (i) => (n > 8 && i === 0 ? ' style="align-self:flex-start"' : n > 8 && i === n - 1 ? ' style="align-self:flex-end"' : '');
+  const cq = `cq${need}`;
+  return `<style>@container (max-width:${need - 1}px){.cols.${cq} .colv.cvx{visibility:hidden}}</style><div class="cols ${cq}" data-hv>${points.map((p, i) => {
     const h = p.v == null ? 2 : Math.max(3, ((p.v - lo) / (hi - lo || 1)) * 64);
     const tip = `${esc(labelOf(p) || new Date(p.t).toLocaleTimeString([], { hour: 'numeric' }))} · ${esc(fmtv(p.v))}`;
-    const inner = `<span class="colv">${p.v == null ? '' : esc(fmtv(p.v))}</span><span class="colbar" style="height:${h}px;background:${mix(color, p.hot ? 85 : 55)}"></span><span class="coll">${esc(labelOf(p))}</span>`;
+    const inner = `<span class="colv${i === peak ? '' : ' cvx'}"${edge(i)}>${esc(words[i])}</span><span class="colbar" style="height:${h}px;background:${mix(color, p.hot ? 85 : 55)}"></span><span class="coll"${edge(i)}>${esc(labelOf(p))}</span>`;
     // A bar that opens nothing is not a button.
     return act ? `<button type="button" class="colb" data-act="${act}" data-v="${p.t}" data-tip="${tip}" aria-label="${esc(labelOf(p))}: ${esc(fmtv(p.v))}">${inner}</button>` : `<span class="colb" style="cursor:default" data-tip="${tip}">${inner}</span>`;
   }).join('')}</div>`;
@@ -348,45 +360,31 @@ const iconOf = (card, st) => {
 };
 const hxNums = (nums) => `<div class="hx-nums">${nums.map(([v, l]) => `<div><b>${esc(v)}</b><span>${esc(l)}</span></div>`).join('')}</div>`;
 
-// The lane chart: one row for 24 hours, one row per day for 7 days.
+// The lane chart: one row for 24 hours, one row per day for 7 days. The
+// lanes are boxes placed in percent and every word is HTML at 12px: an SVG
+// scaled to the card drew its labels at 6px on a phone and 22px on a wide
+// screen, and its last hour printed over "now" (#2371).
 function hxLanes(segs, start, end, week, color, word, gaps) {
-  const W = 600, left = week ? 40 : 0, lane = week ? 9 : 14, rowH = lane + (week ? 6 : 8);
   const rows = [];
   if (week) for (let t = start; t < end; t += HX_DAY) rows.push({ a: t, b: t + HX_DAY, label: new Date(t).toLocaleDateString([], { weekday: 'short' }) });
   else rows.push({ a: start, b: end, label: '' });
-  const wpx = W - left; let k = 0;
-  let svg = `<svg viewBox="0 0 ${W} ${rows.length * rowH + 14}" role="img" aria-label="${esc(word)} over ${week ? 'the last 7 days' : 'the last 24 hours'}"><defs><pattern id="hxhatch" width="5" height="5" patternUnits="userSpaceOnUse" patternTransform="rotate(45)"><rect width="1.6" height="5" fill="var(--line2)"/></pattern></defs>`;
-  let grid = '';
-  rows.forEach((r, i) => {
-    const y = i * rowH; const len = r.b - r.a;
-    if (week) svg += `<text x="0" y="${y + lane - 1}">${esc(r.label)}</text>`;
-    const filled = Math.max(0, Math.min(1, (end - r.a) / len)) * wpx;
-    svg += `<rect x="${left}" y="${y}" width="${filled.toFixed(1)}" height="${lane}" rx="${(lane / 2.4).toFixed(1)}" fill="var(--sunk)"/>`;
-    (gaps || []).forEach((sp) => {
+  const pc = (f) => (Math.max(0, Math.min(1, f)) * 100).toFixed(2) + '%';
+  let k = 0;
+  // The hours under the lanes: round times clear of the ends and of Now
+  // (axisTicks), each kept inside the chart (tickHtml).
+  const ticks = week ? [[0, '12a'], [0.25, '6a'], [0.5, '12p'], [0.75, '6p'], [1, '12a']] : axisTicks(start, end).concat([[1, 'Now']]);
+  const grid = week ? '' : ticks.slice(0, -1).map(([f]) => `<i class="hx-grid" style="left:${pc(f)}"></i>`).join('');
+  const lanes = rows.map((r) => {
+    const len = r.b - r.a;
+    const spans = (list, cls, style, tip) => list.map((sp) => {
       const a = Math.max(sp.a, r.a), b = Math.min(sp.b, r.b, end);
-      if (b <= a) return;
-      svg += `<rect x="${(left + ((a - r.a) / len) * wpx).toFixed(1)}" y="${y}" width="${Math.max(2, ((b - a) / len) * wpx).toFixed(1)}" height="${lane}" fill="url(#hxhatch)" data-tip="Unavailable ${esc(hxWhen(a))} · ${esc(dur(b - a))}"/>`;
-    });
-    segs.forEach((sp) => {
-      const a = Math.max(sp.a, r.a), b = Math.min(sp.b, r.b, end);
-      if (b <= a) return;
-      const x = left + ((a - r.a) / len) * wpx, w = Math.max(3, ((b - a) / len) * wpx);
-      svg += `<rect class="sp" style="animation-delay:${Math.min(k++ * 16, 360)}ms" x="${x.toFixed(1)}" y="${y}" width="${w.toFixed(1)}" height="${lane}" rx="${(lane / 2.4).toFixed(1)}" fill="${color}" data-tip="${esc(word)} ${esc(hxWhen(a))} · ${esc(dur(b - a))}"/>`;
-    });
-  });
-  const by = rows.length * rowH + 10;
-  if (week) {
-    ['12a', '6a', '12p', '6p', '12a'].forEach((t, i) => { svg += `<text x="${(left + i * wpx / 4).toFixed(1)}" y="${by}" text-anchor="${i === 0 ? 'start' : i === 4 ? 'end' : 'middle'}">${t}</text>`; });
-  } else {
-    const first = new Date(start); first.setMinutes(0, 0, 0); first.setHours(Math.ceil((first.getHours() + 1) / 6) * 6);
-    for (let t = first.getTime(); t < end; t += 6 * 3600000) {
-      const x = left + ((t - start) / (end - start)) * wpx; if (x > W - 28) break;
-      grid += `<line x1="${x.toFixed(1)}" x2="${x.toFixed(1)}" y1="0" y2="${by - 9}" stroke="var(--line)" stroke-dasharray="2 3"/>`;
-      svg += `<text x="${x.toFixed(1)}" y="${by}" text-anchor="middle">${esc(new Date(t).toLocaleTimeString([], { hour: 'numeric' }))}</text>`;
-    }
-    svg += `<text x="${W}" y="${by}" text-anchor="end">now</text>`;
-  }
-  return `<div class="hx-tl" data-hv>${svg.replace('</defs>', '</defs>' + grid)}</svg></div>`;
+      if (b <= a) return '';
+      return `<span class="${cls}" style="left:${pc((a - r.a) / len)};width:max(3px,${pc((b - a) / len)});${style()}" data-tip="${esc(tip)} ${esc(hxWhen(a))} · ${esc(dur(b - a))}"></span>`;
+    }).join('');
+    const inner = `<span class="hx-fill" style="width:${pc((end - r.a) / len)}"></span>${grid}${spans(gaps || [], 'hx-gap', () => '', 'Unavailable')}${spans(segs, 'sp', () => `background:${color};animation-delay:${Math.min(k++ * 16, 360)}ms`, word)}`;
+    return `<div class="hx-ln">${week ? `<span class="hx-day">${esc(r.label)}</span>` : ''}<div class="hx-lane">${inner}</div></div>`;
+  }).join('');
+  return `<div class="hx-tl${week ? ' week' : ''}" data-hv role="img" aria-label="${esc(word)} over ${week ? 'the last 7 days' : 'the last 24 hours'}">${lanes}<div class="hx-ax" aria-hidden="true">${ticks.map(([f, l]) => tickHtml(f, l)).join('')}</div></div>`;
 }
 
 function hxWords(card, runs) {
@@ -656,6 +654,15 @@ function axisTicks(t0, t1) {
   }
   return out;
 }
+// One label on a time axis at fraction f of its width, centred on its time
+// and kept inside the axis at either end: the anchor slides from the
+// label's left edge at f = 0 to its middle by f = 0.12, and back to its
+// right edge at f = 1 (a centred "Midnight" near the start hung past the
+// chart's edge).
+export function tickHtml(f, label) {
+  const shift = f < 0.12 ? (f / 0.12) * 50 : f > 0.88 ? 50 + ((f - 0.88) / 0.12) * 50 : 50;
+  return `<span style="left:${(f * 100).toFixed(2)}%;transform:translateX(-${shift.toFixed(1)}%)">${esc(label)}</span>`;
+}
 // The sensor a chart of readings takes its kind and unit from: its first
 // sensor, since a thermostat's own state is its mode, not a reading.
 export const readingsFirst = (hass, ids) => {
@@ -833,8 +840,8 @@ export function readings(hass, card, H, colorFor, head) {
   const runsRow = vis.length ? `<div class="ovrow" style="margin-top:8px;align-items:center"><div class="ovruns" aria-hidden="true">${vis.map((r) => `<span style="left:${PH(r.a).toFixed(2)}%;width:${Math.max(0.8, PH(r.b) - PH(r.a)).toFixed(2)}%;background:${r.color}"></span>`).join('')}</div><span class="ovside small">${esc(runsLabel)}</span></div>` : '';
   // The axis: round times where they fall, and Now at the end (or the end
   // of the zoomed stretch).
-  const ticks = axisTicks(t0, t1).map(([f, l]) => `<span style="left:${(f * 100).toFixed(2)}%;transform:translateX(-50%)">${esc(l)}</span>`);
-  ticks.push(`<span style="left:100%;transform:translateX(-100%)">${now - t1 < 60000 ? 'Now' : esc(clock(t1))}</span>`);
+  const ticks = axisTicks(t0, t1).map(([f, l]) => tickHtml(f, l));
+  ticks.push(tickHtml(1, now - t1 < 60000 ? 'Now' : clock(t1)));
   const axis = `<div class="ovrow" aria-hidden="true" style="margin-top:4px"><div class="ovaxis">${ticks.join('')}</div><span class="ovside">${z ? resetChip(key) : ''}</span></div>`;
   const env = extreme.length ? `<div class="ovenv">${extreme.map((x) => `<div class="ovenvi${x.old ? ' stale' : ''}"><span class="nm">${esc(x.short)}</span><b style="color:${x.color}">${isFinite(x.now) ? esc(Number(x.now).toFixed(digits) + unit) : '—'}</b>${x.old ? `<span class="age">${esc(x.old)}</span>` : ''}<svg width="56" height="14" viewBox="0 0 56 14" aria-hidden="true"><polyline points="${sparkPts(x.pts, 56, 14)}" stroke-width="1.25" style="fill:none;stroke:${x.color};opacity:.6"></polyline></svg></div>`).join('')}</div>` : '';
   const notes = series.filter((x) => x.dead || x.stuck).map((x) => `<p class="sm ovnote">${esc(x.short)}: ${esc(x.dead ? x.dead.replace(/^Sensor offline/, 'sensor offline') : x.stuck.text)}.</p>`).join('')

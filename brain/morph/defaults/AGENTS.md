@@ -408,9 +408,15 @@ Then use it in `dashboard.yaml` as `type: custom:morph-pets`. The contract:
   count of members that cannot be reached is labelled ("2 unavailable") or
   moved to the opened card.
 - **A media card lists each physical screen or speaker once, grouped by
-  Home Assistant's device id, and an idle, standby or off cast player or
-  speaker with nothing showing is never shown as an On TV; a hub is not a
-  screen.** A TV often has several entities: its own media
+  Home Assistant's device id; a cast player is a way to reach a screen, not
+  a screen of its own, and one with nothing playing is never a row or an On
+  TV; a hub is not a screen.** A TV's cast player is often a device of its
+  own in the registry (the cast integration's), so grouping by device id
+  alone lists the TV twice: once Off from its own player and once "On" from
+  its idle cast player. Decide it from the entity registry, never from
+  names: an entity whose `platform` is `cast` is a row only while it is
+  `playing`, `paused` or `buffering`, and then says what is playing; idle,
+  off or standby it is left out of the list and of the count. A TV often has several entities: its own media
   player, a cast player and a remote on the same device. Group them by the
   entity registry's `device_id` (`this._hass.entities[id].device_id`) into
   one row named by the device. Decide rows from the device registry
@@ -456,10 +462,17 @@ Then use it in `dashboard.yaml` as `type: custom:morph-pets`. The contract:
   "All off"), never a longer sentence cut short with an ellipsis. If the
   status does not fit beside the name, it goes on its own line under it,
   and nothing on the button ends in an ellipsis.
-- **A chart's numbers and markers have their own room, and its header is
-  one line.** Axis values ("70°", "50°") sit in a gutter beside the plot or
+- **A chart's numbers, markers and reference lines' labels have their own
+  room, and its header is one line.** Axis values ("70°", "50°") sit in a gutter beside the plot or
   in a row under it, never over the lines, and two labels on one axis never
-  print over each other. Markers (a heating run, a cycle, an event) are
+  print over each other: the last time label and "Now" are one label apart
+  at 390px, so the last tick before the end is left out rather than drawn
+  on it. A reference line (a target, "usually 72°", an average) carries
+  its label in the gutter at the line's end, or above the tallest bar,
+  never inside the bars or on the plot where the bars and lines run.
+  Draw axis and reference labels as HTML text beside the SVG (or in an SVG
+  that is not scaled), so they stay 12px at every width; a label inside a
+  `viewBox` drawn to the card's width shrinks to 6px on a phone. Markers (a heating run, a cycle, an event) are
   spaced at the width the chart is drawn at: where two would touch at 390px,
   they merge into one marker that says what it holds ("3 runs · 5:31–7:48
   AM", the runs listed when it is opened), never a smear of dots that cannot
@@ -787,14 +800,21 @@ Then use it in `dashboard.yaml` as `type: custom:morph-pets`. The contract:
   cover whose `img` fails (its `error` event) is hidden, or replaced by one
   line that says why ("No map yet"), never a broken-image icon with its alt
   text beside it.
-- **A machine's card says what Coming up says, its closed tile leads with
-  what the machine is doing, and each figure says which run it is from.** A
+- **A machine's card says what Coming up says, its closed tile and its
+  opened card both lead with what the machine is doing, a warning goes
+  beside that state and never in its place, and each figure says which run
+  it is from.** A
   vacuum, a washer or a printer reads its state from the
   same entity (and attribute) as its lane in `coming_up_lanes`, so while
   Coming up says "cleaning · 43 min so far" the tile and the opened card say
   Cleaning, never Docked or Idle. The room it is in comes after the state
   ("Cleaning · Kitchen"), never in its place: a room name alone does not say
-  the machine is running. A vacuum that goes back to its dock mid-run (to
+  the machine is running. A warning the device raises (water tank low, bin
+  full, a stuck brush) is a second part after the state ("Cleaning · water
+  low"), in the warning colour, or a line under it where the tile has two:
+  "Water low" alone over a vacuum that is cleaning hides that it is
+  running. Opened, the card's first line is the same state and warning,
+  above its controls and figures. A vacuum that goes back to its dock mid-run (to
   wash its mop or empty its bin) is still on the same run, timed from when
   that run began. A figure the device reports only at the
   end of a run (area cleaned, time running) is labelled as the last run's
