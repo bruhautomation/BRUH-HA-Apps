@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.4.11
+
+### Removed
+
+- Reverted the changes of #1092 for now: the development loop's own monitor found that the run which made them used a test-runner flag its rules forbid. They are being redone and checked again (#2340, #2341).
+
 ## 0.4.10
 
 ### Fixed
