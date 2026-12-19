@@ -158,4 +158,10 @@ DIAGNOSTICS_FILENAME = "diagnostics.json"
 # integration falls back to file IPC whenever HTTP is unavailable.
 API_ENDPOINT_FILENAME = "api_endpoint.json"
 API_TOKEN_FILENAME = "api_token"
+
+# brAIn's own MCP server for Claude and Claude Duet (`connector.py`): the
+# door on Home Assistant's address, and the add-on bridge behind it.
+CONNECTOR_URL = "/api/brain/mcp"
+CONNECTOR_ENDPOINT_FILENAME = "connector_endpoint.json"
+CONNECTOR_TOKEN_FILENAME = "connector_token"
 POOL_STATUS_FILENAME = "cache/pool_status.json"

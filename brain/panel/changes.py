@@ -68,6 +68,7 @@ ACCEPT_MATCH_S = 120
 WHERE = {
     "chat": "from the chat",
     "terminal": "from the terminal",
+    "connector": "from Claude, through the connector",
     "voice": "by voice",
     "fix": "from a fix you approved",
     "restore": "putting a change back",

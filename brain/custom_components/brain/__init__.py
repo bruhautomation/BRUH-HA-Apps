@@ -281,6 +281,9 @@ def _get_platforms(entry: ConfigEntry) -> list[Platform]:
         # brAIn System device. Until now BUTTON was an insight job's
         # platform only, so the main entry never set it up.
         platforms.append(Platform.BUTTON)
+        # ...and the Claude connector switch, the on/off for brAIn's own
+        # MCP server (`connector.py`), on that same device.
+        platforms.append(Platform.SWITCH)
         # The work list rides with them too — it is the same findings
         # mirror the open-findings sensor counts, as items. Looked up
         # rather than named: `todo` arrived in 2023.11 and this
@@ -539,6 +542,9 @@ async def async_unload_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
         if hass.data[DOMAIN].get("_checks_button_entry") == entry.entry_id:
             hass.data[DOMAIN].pop("_checks_button_entry", None)
             hass.data[DOMAIN].pop("_checks_button_added", None)
+        if hass.data[DOMAIN].get("_connector_switch_entry") == entry.entry_id:
+            hass.data[DOMAIN].pop("_connector_switch_entry", None)
+            hass.data[DOMAIN].pop("_connector_switch_added", None)
         if hass.data[DOMAIN].get("_todo_entry") == entry.entry_id:
             hass.data[DOMAIN].pop("_todo_entry", None)
             hass.data[DOMAIN].pop("_todo_added", None)

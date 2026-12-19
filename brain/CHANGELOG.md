@@ -2,6 +2,12 @@
 
 All notable changes to **brAIn**, newest first. This project adheres to [Semantic Versioning](https://semver.org).
 
+## 5.5.154
+
+### Added
+
+- brAIn's own MCP server for Claude and Claude Duet: add `https://<your Home Assistant>/api/brain/mcp` as a custom connector, sign in to Home Assistant as an administrator, and Claude can use the same tools as the brAIn chat. It is behind Home Assistant's own sign-in, administrators only, and open only while the new **Claude connector** switch on the brAIn System device is on (off by default), so an automation can keep it on just while nobody is home. ⚙ Settings › Sources shows the address and the switch; DOCS.md has the steps and an example automation.
+
 ## 5.5.153
 
 ### Removed
