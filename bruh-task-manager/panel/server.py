@@ -82,6 +82,13 @@ def _for_log(value, limit: int = 120) -> str:
     return text if len(text) <= limit else text[:limit] + "…"
 
 
+def unmeasured(apps, field: str) -> list[str]:
+    """The running apps the Supervisor gave no ``field`` for on this pass
+    (its stats call failed, or CPU's first reading, which needs two)."""
+    return [a["name"] for a in apps
+            if a.get("state") == "started" and a.get(field) is None]
+
+
 class QuietAccessLogger(AbstractAccessLogger):
     """A poll that succeeded is not news; everything else is logged."""
 
@@ -181,8 +188,11 @@ class Monitor:
                         **self.runaway.summary()},
             "settings": self.settings_payload(),
         }
-        self.busiest_row = self.busiest.update(
-            [a for a in app_rows if not a.get("is_self")])
+        others = [a for a in app_rows if not a.get("is_self")]
+        if not self.snapshot["apps_error"] and not unmeasured(others, "cpu"):
+            # Only a reading of every running app can say which is busiest:
+            # with one missing, the one shown is neither confirmed nor beaten.
+            self.busiest_row = self.busiest.update(others)
         self.ender.prune()
         await asyncio.to_thread(self.mirror)
 
@@ -233,12 +243,14 @@ class Monitor:
     def mirror_payload(self) -> dict:
         snap = self.snapshot
         apps = [a for a in snap.get("apps", []) if not a.get("is_self")]
-        measured = [a for a in apps if a.get("cpu") is not None]
         def row(a):
             return {"key": a["key"], "name": a["name"], "slug": a.get("slug"),
                     "cpu": a.get("cpu"), "memory_mb": round(a["mem_bytes"] / 1048576, 1)
                     if a.get("mem_bytes") else None}
-        top = [row(a) for a in measured[:MIRROR_TOP]]
+        by_cpu = sorted((a for a in apps if a.get("cpu") is not None),
+                        key=lambda a: -a["cpu"])
+        by_memory = sorted((a for a in apps if a.get("mem_bytes") is not None),
+                           key=lambda a: -a["mem_bytes"])
         sample = snap.get("sample_seconds") or 5
         return {
             "version": VERSION,
@@ -248,7 +260,15 @@ class Monitor:
             # Held steady (busiest.py): None while nothing is notably busy.
             "busiest": row(self.busiest_row) if self.busiest_row else None,
             "busiest_floor": busiest_mod.FLOOR_PERCENT,
-            "top": top,
+            "busiest_margin": busiest_mod.MARGIN_PERCENT,
+            "busiest_hold_s": busiest_mod.HOLD_S,
+            "top": [row(a) for a in by_cpu[:MIRROR_TOP]],
+            "top_memory": [row(a) for a in by_memory[:MIRROR_TOP]],
+            # What the lists above leave out: a ranking of some of the apps
+            # is not a ranking, and Home Assistant must not publish it as one.
+            "apps_error": snap.get("apps_error"),
+            "unmeasured_cpu": unmeasured(apps, "cpu"),
+            "unmeasured_memory": unmeasured(apps, "mem_bytes"),
             "runaway": snap.get("runaway"),
             "level": (snap.get("level2") or {}).get("level", 1),
             "level_state": (snap.get("level2") or {}).get("state"),

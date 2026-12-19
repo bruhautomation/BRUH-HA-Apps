@@ -1,5 +1,17 @@
 # Changelog
 
+## 0.2.3
+
+### Added
+
+- A Most memory sensor names the app using the most memory, with its size and a top ten by memory, so the biggest memory user no longer hides inside Busiest app's details (#2339).
+
+### Fixed
+
+- Busiest app and Busiest app CPU read unknown with a plain reason while any running app could not be measured, instead of showing a small number with no app beside it; Busiest app CPU now names whose figure it is (#2336).
+- The CPU and busiest-app sensors write to history at most once a minute, and only on a move of a point or more or a change of app, instead of at once on every big swing between samples (#2337).
+- Busiest app no longer keeps naming an app that has fallen below Home Assistant or below the busy floor; while the name is briefly held, a note says which app is higher right now and why the name has not changed yet (#2338).
+
 ## 0.2.2
 
 ### Fixed
