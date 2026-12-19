@@ -16264,9 +16264,10 @@ _OPERATED: dict[str, list[dict]] = {}
 # ...and each script's sequence (`house_book.scripted_by`, #1310).
 _SCRIPTED: dict[str, list[dict]] = {}
 # Of those, the ones with a step that can switch the entity on, device
-# actions included (`actions.switched_on_by`): what the brief reads
-# before it says who left a light on (#2044).
-_SWITCHED_ON_BY: dict[str, list[str]] = {}
+# actions included (`actions.switched_on_by`): the brief names one beside
+# a light with no recorded cause only when it ran as the light came on
+# (`brief.ran_then`), never for being able to (#2044).
+_SWITCHED_ON_BY: dict[str, list[dict]] = {}
 
 
 async def _recent_history(ids: list[str], hours: float,
