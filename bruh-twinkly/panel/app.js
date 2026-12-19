@@ -98,6 +98,33 @@ function currentTree() {
 function lookById(id) {
   return ((S.state && S.state.looks) || []).find((l) => l.id === id) || null;
 }
+// A colour dot on a chip. One close to the chip's own background (a white
+// on the light theme, a near black on the dark) would vanish into it, so it
+// gets an edge; the check is redone when the theme changes.
+function luminance(hex) {
+  const m = /^#?([0-9a-f]{6})$/i.exec(String(hex).trim());
+  if (!m) return null;
+  const n = parseInt(m[1], 16);
+  return [16, 8, 0].map((shift) => {
+    const c = ((n >> shift) & 255) / 255;
+    return c <= 0.04045 ? c / 12.92 : Math.pow((c + 0.055) / 1.055, 2.4);
+  }).reduce((sum, c, i) => sum + c * [0.2126, 0.7152, 0.0722][i], 0);
+}
+function edgeDot(dot) {
+  const a = luminance(dot.dataset.hex);
+  const b = luminance(getComputedStyle(document.documentElement).getPropertyValue("--panel"));
+  const ratio = a === null || b === null ? 99 : (Math.max(a, b) + 0.05) / (Math.min(a, b) + 0.05);
+  dot.classList.toggle("edge", ratio < 1.5);
+}
+function colorDot(hex) {
+  const dot = el("i", { style: `background:${hex}`, "data-hex": hex });
+  edgeDot(dot);
+  return dot;
+}
+try {
+  matchMedia("(prefers-color-scheme: light)").addEventListener("change", () => $$(".dots i[data-hex]").forEach(edgeDot));
+} catch (_) { /* an old browser keeps the edges it was drawn with */ }
+
 function periodSeconds(speed) { return 24 * Math.pow(0.68, speed - 1); }
 function secs(value) {
   if (value >= 10) return `${Math.round(value)} s`;
@@ -464,10 +491,14 @@ function newDraft() {
   S.draft = { ...settingsOf(start), id: "", from: "", name: unusedName("My look") };
 }
 
-// A new design starts with a name no look has, so it is never mistaken for
-// one already saved (and on the lights). The server does the same.
+// A new design starts with a name no look has and no light's memory carries
+// (an older or deleted look is still stored under its name), so it is never
+// mistaken for one already saved or on the lights. The server does the same.
 function unusedName(base) {
   const taken = new Set(S.state.looks.map((l) => l.name.toLowerCase()));
+  for (const t of S.state.trees || []) {
+    for (const m of (t.memory && t.memory.movies) || []) taken.add((m.stored_name || m.name).toLowerCase());
+  }
   if (!taken.has(base.toLowerCase())) return base;
   for (let n = 2; ; n++) {
     const tail = ` ${n}`;
@@ -546,11 +577,11 @@ function renderEditor() {
       else if (d.colors.length < 8) d.colors.push(w.hex);
       changed();
     },
-  }, el("span", { class: "dots" }, el("i", { style: `background:${w.hex}` })), w.name)));
+  }, el("span", { class: "dots" }, colorDot(w.hex)), w.name)));
   $("#palettes").replaceChildren(...PALETTES.map((p) => el("button", {
     class: "chip", type: "button",
     onclick: () => { d.colors = [...p.colors]; if (p.colors.length > 2 && d.arrange === "bands") d.arrange = "mixed"; changed(); },
-  }, el("span", { class: "dots" }, p.colors.slice(0, 4).map((c) => el("i", { style: `background:${c}` }))), p.name)));
+  }, el("span", { class: "dots" }, p.colors.slice(0, 4).map(colorDot)), p.name)));
 
   $("#arrange").replaceChildren(...S.state.arrangements.map((a) => el("button", {
     type: "button", "aria-pressed": String(a.id === d.arrange),
@@ -564,9 +595,9 @@ function renderEditor() {
   const accents = ACCENTS.map((a) => el("button", {
     class: "chip", type: "button", "aria-pressed": String(a.hex.toUpperCase() === d.accent.toUpperCase()),
     onclick: () => { d.accent = a.hex; changed(); },
-  }, el("span", { class: "dots" }, el("i", { style: `background:${a.hex}` })), a.name));
+  }, el("span", { class: "dots" }, colorDot(a.hex)), a.name));
   const custom = el("label", { class: "chip", title: "Any color" },
-    el("span", { class: "dots" }, el("i", { style: `background:${d.accent}` })), "Other…");
+    el("span", { class: "dots" }, colorDot(d.accent)), "Other…");
   const picker = el("input", { type: "color", value: d.accent.toLowerCase(), class: "sr" });
   picker.addEventListener("input", (e) => { d.accent = e.target.value.toUpperCase(); changedSoon(); });
   custom.append(picker);
@@ -936,11 +967,17 @@ function storedSection(t, mem) {
   const rows = mem.movies.map((m) => {
     const look = m.look ? lookById(m.look) : null;
     const isKept = !!look && keptIds.includes(look.id);
-    const now = t.playing && t.mode === "movie" && t.playing.name === m.name;
-    const origin = !look ? "From the Twinkly app" : look.preset ? "Built-in look" : "Your look";
+    const now = t.playing && t.mode === "movie" && t.playing.movie === m.id;
+    // A movie written from a look that has since been edited or deleted is
+    // still BRUH Twinkly's, but it is not that look and cannot be kept.
+    const older = m.older ? lookById(m.older) : null;
+    const origin = look ? (look.preset ? "Built-in look" : "Your look")
+      : older ? (older.preset ? "Older version of a built-in look" : "Older version of your look")
+      : m.ours ? "Your look, since deleted" : "From the Twinkly app";
     // A labelled switch, so the row reads "Keep: on/off" and says nothing
-    // twice. A look of the Twinkly app's cannot be kept (BRUH Twinkly cannot
-    // write it back), so its state is said, not offered.
+    // twice. A look of the Twinkly app's, or an older version of a look,
+    // cannot be kept (BRUH Twinkly cannot write it back), so its state is
+    // said, not offered.
     let state;
     if (look && (isKept || keptIds.length < MAX_KEPT)) {
       const box = el("input", { type: "checkbox", role: "switch", "aria-label": `Keep ${look.name} on ${t.name}` });

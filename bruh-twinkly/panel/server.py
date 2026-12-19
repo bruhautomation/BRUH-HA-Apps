@@ -146,6 +146,7 @@ class App:
         self.session = session
         self.looks = looks_mod.Looks(os.path.join(DATA, "looks.json"))
         self.trees = trees_mod.Trees(os.path.join(DATA, "trees.json"), session, self.looks)
+        self.looks.names_on_lights = self.trees.stored_names
         self.jobs: dict[str, dict] = {}
         self.thumbs: dict[str, str] = {}
         self.scan: dict = {"running": False, "found": [], "at": 0}
