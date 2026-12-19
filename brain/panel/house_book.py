@@ -252,6 +252,113 @@ def _id_words(ident: str) -> str:
     return ident.replace("_", " ") if re.fullmatch(r"[a-z0-9]+(_[a-z0-9]+)+", ident) else ident
 
 
+# Where sunrise and sunset sit in a day when the house's own sun times are
+# not to hand: early morning and early evening, so "at sunrise" reads before
+# a 7:15 routine and "at sunset" before a 10 PM one (#2367). Only the order
+# of the book's lines depends on them.
+SUN_MINUTE = {"sunrise": 6 * 60 + 30, "sunset": 18 * 60 + 30}
+_CLOCK_RE = re.compile(r"^\s*(\d{1,2}):(\d{2})(?::\d{2})?\s*$")
+_OFFSET_RE = re.compile(r"^\s*([+-])?(\d{1,2}):(\d{2})(?::(\d{2}))?\s*$")
+
+
+def _offset_minutes(offset) -> int:
+    """A sun trigger's offset ("-00:30:00", "+01:00", or seconds) in
+    minutes; anything else is no offset."""
+    if isinstance(offset, (int, float)) and not isinstance(offset, bool):
+        return int(offset) // 60
+    if isinstance(offset, dict):
+        try:
+            return (int(offset.get("hours") or 0) * 60
+                    + int(offset.get("minutes") or 0))
+        except (TypeError, ValueError):
+            return 0
+    m = _OFFSET_RE.match(str(offset or ""))
+    if not m:
+        return 0
+    minutes = int(m.group(2)) * 60 + int(m.group(3))
+    return -minutes if m.group(1) == "-" else minutes
+
+
+def automation_minute(cfg) -> int | None:
+    """The minute of the day an automation first runs by the clock or the
+    sun, read off its triggers (a `time` trigger's `at`, a `sun` trigger's
+    event and offset), or None for one no clock starts (a motion sensor, a
+    door). An `at` that names a helper rather than a time is not a time."""
+    if not isinstance(cfg, dict):
+        return None
+    raw = cfg.get("triggers", cfg.get("trigger"))
+    triggers = raw if isinstance(raw, list) else [raw]
+    found: list[int] = []
+    for trig in triggers:
+        if not isinstance(trig, dict):
+            continue
+        kind = str(trig.get("platform") or trig.get("trigger") or "")
+        if kind == "time":
+            ats = trig.get("at")
+            for at in ats if isinstance(ats, list) else [ats]:
+                m = _CLOCK_RE.match(str(at or ""))
+                if m and int(m.group(1)) < 24 and int(m.group(2)) < 60:
+                    found.append(int(m.group(1)) * 60 + int(m.group(2)))
+        elif kind == "sun":
+            event = str(trig.get("event") or "")
+            if event in SUN_MINUTE:
+                found.append((SUN_MINUTE[event] + _offset_minutes(
+                    trig.get("offset"))) % (24 * 60))
+    return min(found) if found else None
+
+
+def automation_times(automations) -> dict[str, int]:
+    """``{"automation:<id>": minute}`` for every automation a clock or the
+    sun starts, keyed the way `digest` cites them."""
+    out: dict[str, int] = {}
+    for i, auto in enumerate((automations or [])[:MAX_AUTOMATIONS]):
+        if not isinstance(auto, dict):
+            continue
+        minute = automation_minute(auto)
+        if minute is not None:
+            out[f"automation:{auto.get('id') or f'position-{i}'}"] = minute
+    return out
+
+
+def stamp_times(sections, times: dict[str, int]) -> None:
+    """Give each line of "What the house does on its own" the minute of the
+    day its earliest cited automation runs (`at_minute`), read off the
+    automations' own triggers, never off the line's words. A routine's
+    time as it is now replaces the one stamped before; a line no clock
+    starts is stamped None (looked at, untimed), and one whose routines
+    cannot be read this time keeps what it had."""
+    for sec in sections or []:
+        if not isinstance(sec, dict) or sec.get("key") != "automations":
+            continue
+        for e in sec.get("entries") or []:
+            if not isinstance(e, dict):
+                continue
+            mins = [times[str(s.get("key"))] for s in e.get("sources") or []
+                    if isinstance(s, dict) and str(s.get("key")) in times]
+            if mins:
+                e["at_minute"] = min(mins)
+            elif "at_minute" not in e:
+                e["at_minute"] = None
+
+
+def _by_day(entries: list[dict]) -> list[dict]:
+    """Through the day, earliest first, then every line no clock starts
+    in the order it was written (a stable sort)."""
+    def key(e):
+        at = e.get("at_minute") if isinstance(e, dict) else None
+        return (0, at) if isinstance(at, int) else (1, 0)
+    return sorted(entries, key=key)
+
+
+def order_by_day(sections) -> list[dict]:
+    """The sections with "What the house does on its own" read in order
+    through the day (#2367): the routines a clock or the sun starts by
+    their minute, and the rest after them. Every other section as it is."""
+    return [{**sec, "entries": _by_day(list(sec.get("entries") or []))}
+            if isinstance(sec, dict) and sec.get("key") == "automations" else sec
+            for sec in sections or []]
+
+
 def digest(snap: dict) -> dict:
     """The house as sources with ids, and an index of what may be cited.
 
@@ -346,7 +453,10 @@ def digest(snap: dict) -> dict:
     return {"automations": autos, "scripts": scripts, "scenes": scenes,
             "facts": facts, "areas": areas, "entities": entities,
             "index": index, "placed": placed, "operated": operated,
-            "scripted": scripted, "triggered": triggered, "names": names}
+            "scripted": scripted, "triggered": triggered, "names": names,
+            # When each routine runs, for the order of its chapter; never
+            # in the prompt (`frame` names the keys it sends).
+            "times": automation_times(snap.get("automations"))}
 
 
 def operated_by(automations) -> dict[str, list[dict]]:
@@ -1013,6 +1123,8 @@ def parse(answer: dict | None, dig: dict, request: str = "",
                           "label": textclip.clip(index[key], MAX_LABEL)})
     sections = [{"key": k, "title": SECTIONS[k], "entries": out_sections[k]}
                 for k in SECTIONS if out_sections.get(k)]
+    stamp_times(sections, dig.get("times") or {})
+    sections = order_by_day(sections)
     return {"sections": sections, "questions": questions,
             "uncited": uncited, "redacted": redacted}
 
@@ -1107,7 +1219,7 @@ def normalize(book: dict | None) -> dict | None:
             sections.append({"key": sec["key"], "title": SECTIONS[sec["key"]],
                              "entries": entries})
     sections.sort(key=lambda s: list(SECTIONS).index(s["key"]))
-    out["sections"] = sections
+    out["sections"] = order_by_day(sections)
     return out
 
 
@@ -1143,8 +1255,8 @@ def merge(old: dict | None, new_sections: list[dict], mode: str,
                 merged.append(e)
         if merged:
             out[key] = merged
-    return [{"key": k, "title": SECTIONS[k], "entries": out[k]}
-            for k in SECTIONS if out.get(k)]
+    return order_by_day([{"key": k, "title": SECTIONS[k], "entries": out[k]}
+                         for k in SECTIONS if out.get(k)])
 
 
 def find_entry(book: dict | None, eid: str) -> tuple[dict, dict] | None:
@@ -1332,7 +1444,7 @@ def render_page(book: dict) -> str:
              f"<p class=\"sub\">Written by brAIn from this house's own "
              f"automations and what it has learned · {esc(when)}. Codes and "
              f"passwords are left out on purpose.</p>"]
-    for section in book.get("sections") or []:
+    for section in order_by_day(book.get("sections")):
         parts.append(f"<h2>{esc(section['title'])}</h2><ul>")
         for entry in section.get("entries") or []:
             chips = "".join(

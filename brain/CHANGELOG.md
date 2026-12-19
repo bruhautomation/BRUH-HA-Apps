@@ -2,6 +2,17 @@
 
 All notable changes to **brAIn**, newest first. This project adheres to [Semantic Versioning](https://semver.org).
 
+## 5.5.163
+
+### Changed
+
+- Redone and checked again after 5.5.162 took it out: Needs you shows one answer, at most one way to put it off and one way to say no on each card's row, in the same words on a phone and a laptop, with every other press in an uncapped ⋯ that runs each press exactly as the row would (#2365).
+- Redone: ⚙ › Diagnostics shows an accuracy score brAIn already acts on as a calm line saying what brAIn does about it (#2362).
+
+### Fixed
+
+- Redone: Settings' usage figures both say "used", and the meters show their percentage (#2364); Timeline names the day of every time that is not today after midnight (#2366); House book's routines read in order through the day, and a routine whose time changed moves with it (#2367).
+
 ## 5.5.162
 
 ### Removed
