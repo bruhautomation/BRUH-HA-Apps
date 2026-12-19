@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.5.20
+
+### Fixed
+
+- A print's name whose repeat is a comma list no longer keeps a stray comma ("Ring, Ring" reads "Ring"), and a "Plate 2 of 3" label stays together (#2385).
+
 ## 0.5.19
 
 ### Changed
