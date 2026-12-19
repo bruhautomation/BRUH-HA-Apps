@@ -487,8 +487,8 @@
     }
     let words;
     if (!checked.length) {
-      words = "None of " + rows.length + " checked yet — Check all " +
-        "unchecked checks them one by one.";
+      words = "None of " + rows.length + " checked yet — Probe all unprobed " +
+        "checks them one by one.";
     } else {
       const verdict = Object.keys(speeds).length === 1
         ? "all " + Object.keys(speeds)[0].toLowerCase()
@@ -518,7 +518,6 @@
         words;
     }
     summary.textContent = words;
-    if (!probeAllRunning) probeAllLabel(unchecked.length);
     const fold = list.querySelector(".lifx-unchecked");
     for (const row of checked) list.insertBefore(row, fold);
     for (const row of unchecked) fold.appendChild(row);
@@ -537,7 +536,6 @@
     if (!devices.length) {
       list.innerHTML = '<p class="muted">No bulbs answered the broadcast. ' +
         "Are they on this network?</p>";
-      if (!probeAllRunning) probeAllLabel(0);
       return;
     }
     list.innerHTML = '<p class="lifx-summary"></p>' +
@@ -646,15 +644,6 @@
   // would time each other).
   let probeAllStop = false;
   let probeAllRunning = false;
-  // The rows' own verb and the count the fold says, so the bulk button
-  // and the bulb's Check read as one action done many times; with
-  // nothing left to check there is no button.
-  function probeAllLabel(count) {
-    const button = $("btnProbeAll");
-    button.textContent = count === 1 ? "Check the 1 unchecked bulb"
-      : "Check all " + count + " unchecked";
-    button.hidden = !count;
-  }
   $("btnProbeAll").addEventListener("click", async () => {
     const button = $("btnProbeAll");
     const status = $("probeAllStatus");
@@ -699,12 +688,13 @@
       const out = row.querySelector(".rtt");
       if (out.textContent === "Checking…") out.textContent = "";
     }
+    tidyDevices();
     renderLabReport();
     status.textContent = (probeAllStop ? "Stopped after " : "Checked ") + done +
       " bulb" + (done === 1 ? "" : "s") + ".";
     probeAllRunning = false;
+    button.textContent = "Probe all unprobed";
     button.disabled = false;
-    tidyDevices();
   });
 
   // Show anything already known (persisted discovery) on load.
@@ -1068,87 +1058,60 @@
 
   // Names that would print over each other are not left to. Each label tries
   // its full name under its dot, then over it, then its short name (less
-  // the words it shares with other lights, "Kitchen Pendant" read as
-  // "Pendant", "Living Room Kit 10" as "Kit 10") the same two ways. A name that fits none of those is not drawn: the light
+  // the words it shares with other lights, "Kitchen 10" read as "10") the
+  // same two ways. A name that fits none of those is not drawn: the light
   // keeps its own dot, a tap names it on the bar above (a pile keeps its
   // count and a tap lists its lights), and its row names it in the list. Folding such a light into a pile instead made a room's
   // fourteen lights four numbered dots on a phone, none of them tappable
   // as a light. Answers how many names were left off.
-  // Lights read beside each other ("Kit 1" … "Kit 8") are named the same
-  // way: once one of them needs its short name, all of them are drawn
-  // short, so a full "Living Room Kit 2" never sits beside a bare "Kit 3".
   function placeLabels(floor) {
     const area = floor.getBoundingClientRect();
     if (!area.width) return 0;
     const dots = Array.from(floor.querySelectorAll(".map-dot"));
     const taken = dots.map((d) => d.getBoundingClientRect());
+    const placed = [];
     const clash = (a, b) => a.left < b.right && b.left < a.right &&
       a.top < b.bottom && b.top < a.bottom;
+    let hidden = 0;
     // The selected light's name first: it is the one being looked at.
     const order = dots.slice().sort((x, y) =>
       y.classList.contains("selected") - x.classList.contains("selected"));
-    const place = (shortFamilies) => {
-      const placed = [];
-      let hidden = 0;
-      for (const dot of order) {
-        const label = dot.querySelector(".dot-name");
-        if (!label) continue;
-        label.hidden = false;
-        const ownIndex = dots.indexOf(dot);
-        const full = label.dataset.full;
-        const short = label.dataset.short;
-        const names = [full];
-        if (short && short !== full) {
-          if (shortFamilies.has(label.dataset.family)) names.shift();
-          names.push(short);
-        }
-        let fit = false;
-        for (const name of names) {
-          if (full !== undefined) label.textContent = name;
-          for (const above of [false, true]) {
-            label.classList.toggle("above", above);
-            const box = label.getBoundingClientRect();
-            const inside = box.left >= area.left && box.right <= area.right &&
-              box.top >= area.top && box.bottom <= area.bottom;
-            const free = !placed.some((o) => clash(box, o)) &&
-              !taken.some((o, i) => i !== ownIndex && clash(box, o));
-            if (inside && free) { placed.push(box); fit = true; break; }
-          }
-          if (fit || full === undefined) break;
-        }
-        if (!fit) {
-          label.classList.remove("above");
-          if (full !== undefined) label.textContent = full;
-          // A pile keeps its count, and a tap lists its lights.
-          label.hidden = true;
-          hidden += 1;
-        }
+    for (const dot of order) {
+      const label = dot.querySelector(".dot-name");
+      if (!label) continue;
+      const ownIndex = dots.indexOf(dot);
+      const full = label.dataset.full;
+      const names = [full];
+      if (label.dataset.short && label.dataset.short !== full) {
+        names.push(label.dataset.short);
       }
-      return hidden;
-    };
-    const hidden = place(new Set());
-    const shortened = new Set();
-    for (const label of floor.querySelectorAll(".dot-name[data-short]")) {
-      if (!label.hidden && label.textContent !== label.dataset.full) {
-        shortened.add(label.dataset.family);
+      let fit = false;
+      for (const name of names) {
+        if (full !== undefined) label.textContent = name;
+        for (const above of [false, true]) {
+          label.classList.toggle("above", above);
+          const box = label.getBoundingClientRect();
+          const inside = box.left >= area.left && box.right <= area.right &&
+            box.top >= area.top && box.bottom <= area.bottom;
+          const free = !placed.some((o) => clash(box, o)) &&
+            !taken.some((o, i) => i !== ownIndex && clash(box, o));
+          if (inside && free) { placed.push(box); fit = true; break; }
+        }
+        if (fit || full === undefined) break;
+      }
+      if (!fit) {
+        label.classList.remove("above");
+        if (full !== undefined) label.textContent = full;
+        // A pile keeps its count, and a tap lists its lights.
+        label.hidden = true;
+        hidden += 1;
       }
     }
-    if (!shortened.size) return hidden;
-    // A pile led by one of those lights names it the same way.
-    for (const first of floor.querySelectorAll(".pile-first")) {
-      if (shortened.has(first.dataset.family)) {
-        first.textContent = first.dataset.short;
-      }
-    }
-    return place(shortened);
+    return hidden;
   }
 
   // A light's name less the leading words another light's name also
-  // starts with ("Kitchen Pendant" beside "Kitchen Spot" is "Pendant"),
-  // but never less the last word that is not a number: "Kit 10" beside
-  // "Kit 9" stays "Kit 10", because a bare "10" on a map of forty lights
-  // says nothing about which light it is. Answers the short name and the
-  // words it left off, which name the lights it is read beside.
+  // starts with: "Kitchen 10" beside "Kitchen 9" is "10".
   function shortName(fixture, fixtures) {
     const words = (label) => String(label || "").split(/\s+/).filter(Boolean);
     const mine = words(fixture.label);
@@ -1161,13 +1124,7 @@
         mine[same].toLowerCase() === theirs[same].toLowerCase()) same += 1;
       drop = Math.max(drop, same);
     }
-    while (drop > 0 && mine.slice(drop).every((word) => /\d/.test(word))) {
-      drop -= 1;
-    }
-    return {
-      short: mine.slice(drop).join(" "),
-      family: mine.slice(0, drop).join(" ").toLowerCase(),
-    };
+    return mine.slice(drop).join(" ");
   }
 
   // What a pile says under its count: the zone its lights share, or the
@@ -1184,9 +1141,6 @@
     const first = document.createElement("span");
     first.className = "pile-first";
     first.textContent = group[0].label;
-    const short = shortName(group[0], mapData.fixtures);
-    first.dataset.short = short.short;
-    first.dataset.family = short.family;
     const more = document.createElement("span");
     more.className = "pile-more";
     more.textContent = "\u00a0+" + (group.length - 1);
@@ -1291,9 +1245,7 @@
       name.className = "dot-name";
       name.textContent = fixture.label;
       name.dataset.full = fixture.label;
-      const short = shortName(fixture, mapData.fixtures);
-      name.dataset.short = short.short;
-      name.dataset.family = short.family;
+      name.dataset.short = shortName(fixture, mapData.fixtures);
       dot.appendChild(glyph);
       dot.appendChild(name);
       floor.appendChild(dot);
@@ -1880,10 +1832,8 @@
         row.dataset.played = show && show.last_played ? show.last_played : "";
         // The commonest action stays on the row — play the show if there
         // is one, build it if not — and the rest sit behind one menu.
-        // The name is what a tap opens, so it is the part drawn as a link;
-        // the note under it is a plain secondary line, as on Party.
-        row.innerHTML = '<div class="row-main"><strong class="row-open"></strong>' +
-          '<span class="rtt row-note muted"></span></div>' +
+        row.innerHTML = '<div class="row-main"><strong></strong>' +
+          '<span class="rtt row-note"></span></div>' +
           '<div class="row-actions">' +
           (show ? '<button class="btn" data-act="play">▶ Play</button>'
                 : '<button class="btn" data-act="compile">Build show</button>') +
@@ -2424,10 +2374,7 @@
     return (s.duration ? clock(s.duration) + " · " : "") +
       (s.bpm ? Math.round(s.bpm) + " BPM" : "?") +
       " · " + plural(s.sections || 0, "section", "sections") +
-      // "0 drops" read as a fact about the song; it is what the detector
-      // heard, and a show built on it has no drop moments to check.
-      " · " + (s.drops ? plural(s.drops, "drop", "drops")
-        : "no drops found, so its show marks none") +
+      " · " + plural(s.drops || 0, "drop", "drops") +
       (s.chords ? " · " + plural(s.chords, "chord change", "chord changes") : "") +
       (s.lyrics ? " · lyrics ✓" : "") +
       (track.stale ? " · ⟳ analysed by an older version — press Analyze new tracks"
@@ -3591,7 +3538,7 @@
         "times each one.", "muted small");
     } else if (!checked.length) {
       line("None of " + bulbs.length + " checked yet: Check on a bulb above, " +
-        "or Check all unchecked, times the echo every cue is timed from.",
+        "or Probe all unprobed, times the echo every cue is timed from.",
       "muted small");
     } else {
       line(checked.length + " of " + bulbs.length + " checked. Typical and " +
@@ -6477,10 +6424,9 @@
   // which is why this is a sparse map rather than a value per song.
   let partyPins = {};
 
-  // What the show picker says for "whatever is live": it names what the
-  // picker chooses (a bare "Latest" under a song read as nothing), and is
-  // short enough to sit on the song's own line on a phone.
-  const PARTY_LATEST = "Latest show";
+  // What the show picker says for "whatever is live": short enough to sit
+  // on the song's own line on a phone.
+  const PARTY_LATEST = "Latest";
 
   // The set's songs and short clips (`findClips`, the Library's own rule),
   // in list order. With nothing ticked a party plays the songs and leaves

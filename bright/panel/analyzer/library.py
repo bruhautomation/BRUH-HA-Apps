@@ -40,12 +40,7 @@ SHOWS_DIR = Path(os.environ.get("BRIGHT_STATE", "/data")) / "shows"
 #    analysis ever written carried an empty or near-empty `hits` list —
 #    and the band field added in 4 was decided by a comparison the band
 #    edges had already settled. Every library has to be re-heard.
-# 6: `drops` are found in mastered electronic music. The detector asked
-#    the whole mix to jump, and a build is as loud as the drop it leads
-#    to, so a track with a build and a drop had none; it now also hears
-#    the bass arriving, and places each drop on the boundary rather than
-#    a second before it.
-ANALYSIS_VERSION = 6
+ANALYSIS_VERSION = 5
 
 
 def is_stale(analysis: dict | None) -> bool:
