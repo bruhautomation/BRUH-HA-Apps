@@ -2,6 +2,18 @@
 
 All notable changes to **brAIn**, newest first. This project adheres to [Semantic Versioning](https://semver.org).
 
+## 5.5.156
+
+### Changed
+
+- Defects in brAIn's own dashboard card files are one request on Needs you that names the cards as they appear on the dashboard ("Repair the cards Doors, Living room…"), with a Yes that has brAIn make the repair, instead of one finding per file (#2330).
+- A skipped-automation finding says in plain words which press or motion did nothing and offers one change as a fix, with no `mode:` syntax; skipped runs that changed nothing raise nothing (#2331).
+
+### Fixed
+
+- The overnight check's fix line holds a step to take, or nothing; readings and counts of other entities that still answer go in the detail. The log-flood check follows the same rule (#2325).
+- A finding with neither a sentence of what is wrong nor a next step is not filed; safety and critical rows are never held back by this (#2329).
+
 ## 5.5.155
 
 ### Changed

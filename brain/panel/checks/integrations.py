@@ -229,9 +229,11 @@ def _integration_name(snap: dict, domain: str, logger: str) -> str:
     return f"The {logger.split('.')[0]} library"
 
 
-def _flood_fix(house, device: str, entity: str, who: str = "") -> str:
+def _flood_said(house, device: str, entity: str, who: str = "") -> str:
     """The state of the thing a flood's line names, as brAIn read it, or
-    why there is nothing to do yet when it names nothing (#1318)."""
+    why there is nothing to do yet when it names nothing (#1318): a
+    sentence for the detail. A reading is not a step, and filed as the fix
+    it gave the reader nothing to do (#2325)."""
     if not device or not entity:
         return ("Nothing to do in the house yet, because the lines name no "
                 "device or address brAIn knows: the trouble is inside "
@@ -310,14 +312,15 @@ def log_flood(snap: dict, now: float) -> list[dict]:
             detail += (f" {len(groups) - 1} other error"
                        + ("s" if len(groups) > 2 else "")
                        + " from it repeat as often.")
+        # What brAIn read about what the line names, or why there is
+        # nothing to do yet: a stock "read the log, reload it" sent people
+        # to the log brAIn had already read, and the reading is no step.
+        detail += " " + _flood_said(house, device, entity, who)
         rows.append({
             "text": (f"{spell_integration(domain) if domain else who} is "
                      "logging the same error over and over"),
             "detail": detail,
-            # What brAIn read about what the line names, or why there is
-            # nothing to do yet: a stock "read the log, reload it" sent
-            # people to the log brAIn had already read.
-            "fix": _flood_fix(house, device, entity, who),
+            "fix": "",
             "severity": "warning",
             "fixable": False,
             "entity_id": entity,
