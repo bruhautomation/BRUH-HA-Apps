@@ -1003,6 +1003,23 @@ _PHONE_FAULTS = {
              "An entity Home Assistant does not have is missing, not unavailable"),
 }
 _CARD_NAME = re.compile(r"[A-Za-z0-9_.-]{1,80}\.js")
+_TAG_NAME = re.compile(r"[a-z][a-z0-9]*(?:-[a-z0-9]+)+")
+
+
+def _faults_said(rows: list) -> str:
+    """What a card breaks on a phone, in the household's words ("cuts off a
+    line with “…” and has 2 buttons too small for a finger")."""
+    by: dict = collections.OrderedDict()
+    for r in rows or []:
+        if isinstance(r, dict) and r.get("k") in _PHONE_FAULTS:
+            by.setdefault(r["k"], []).append(r)
+    said = []
+    for k, rs in by.items():
+        words, one, many = _PHONE_FAULTS[k][:3]
+        said.append(words.format(n=one if len(rs) == 1 else f"{len(rs)} {many}"))
+    if not said:
+        return ""
+    return ", ".join(said[:-1]) + " and " + said[-1] if len(said) > 1 else said[0]
 
 
 def _phone_card_file(name: str, tag: str):
@@ -1011,7 +1028,7 @@ def _phone_card_file(name: str, tag: str):
     add-on, which is not the house's to fix)."""
     if name:
         return paths.CARDS_DIR / name if _CARD_NAME.fullmatch(name) and (paths.CARDS_DIR / name).is_file() else None
-    if not re.fullmatch(r"[a-z][a-z0-9]*(?:-[a-z0-9]+)+", tag or "") or not paths.CARDS_DIR.is_dir():
+    if not _TAG_NAME.fullmatch(tag or "") or not paths.CARDS_DIR.is_dir():
         return None
     quoted = r"""['"`]""" + re.escape(tag) + r"""['"`]"""
     texts = []
@@ -1068,11 +1085,7 @@ def house_card_faults(name: str, tag: str, faults, now: float | None = None) -> 
     by: dict = collections.OrderedDict()
     for r in rows:
         by.setdefault(r["k"], []).append(r)
-    said = []
-    for k, rs in by.items():
-        words, one, many = _PHONE_FAULTS[k][:3]
-        said.append(words.format(n=one if len(rs) == 1 else f"{len(rs)} {many}"))
-    why = "On a phone this card " + (", ".join(said[:-1]) + " and " + said[-1] if len(said) > 1 else said[0]) + "."
+    why = "On a phone this card " + _faults_said(rows) + "."
     lines = []
     for k, rs in by.items():
         shown = ", ".join(f"“{r['t']}”" + (f" ({r['w']}×{r['h']}px)" if k == "small" else f" ({r['px']}px)" if k == "tiny" else "")
@@ -1091,9 +1104,14 @@ def house_card_faults(name: str, tag: str, faults, now: float | None = None) -> 
                 item.pop(gone, None)
         item.update(why=why, change=change, faults=rows, phone_card=f.name)
     else:
-        data["items"].append({"id": _mint_id(_taken(data), now), "key": key, "title": title, "why": why,
-                              "change": change, "kind": "dashboard", "status": "open", "created": now,
-                              "faults": rows, "phone_card": f.name})
+        item = {"id": _mint_id(_taken(data), now), "key": key, "title": title, "why": why,
+                "change": change, "kind": "dashboard", "status": "open", "created": now,
+                "faults": rows, "phone_card": f.name}
+        data["items"].append(item)
+    if _TAG_NAME.fullmatch(str(tag or "")):
+        # The element the page drew it as: how the repair case finds the
+        # card's title on screen (`card_titles`).
+        item["phone_tag"] = str(tag)
     _save(data)
     return True
 
@@ -1310,6 +1328,97 @@ def layout_only(item: dict, dash: dict) -> bool:
             and not changes_control(item, dash))
 
 
+# Defects in this house's own card files — one that does not load
+# (`house_card_broken`), one measured breaking the card rules on a phone
+# (`house_card_faults`) — are brAIn's own work to repair, not a household
+# finding each: they reach brAIn's list as ONE case (#2330), naming the
+# cards as the page titles them, whose Yes is brAIn's own repair (one Tell
+# over every file). Each file keeps its suggestion here, as the index of
+# what was measured and what a fix closes (`house_card_loaded`).
+REPAIR_KEY = "card-repair"
+REPAIR_ASK = "Should brAIn make this repair now?"
+_DEFINES = re.compile(r"""customElements\.define\(\s*['"`]([a-z][a-z0-9]*(?:-[a-z0-9]+)+)['"`]""")
+
+
+def _card_file_of(item: dict) -> str:
+    """The house card file a suggestion is a defect in, or ""."""
+    return str(item.get("card_file") or item.get("phone_card") or "")
+
+
+def card_titles(item: dict, dash: dict) -> list[str]:
+    """The titles the page shows for the cards a card-file suggestion is
+    about, read off the dashboard: the cards drawn by the element its file
+    defines (or the one measured), each by its own name or title, else its
+    group's label or its section's title. Never the file name: when no card
+    on the page uses the file, its name with the extension and the joining
+    marks taken off."""
+    name = _card_file_of(item)
+    tags = set()
+    if _TAG_NAME.fullmatch(str(item.get("phone_tag") or "")):
+        tags.add(str(item["phone_tag"]))
+    if _CARD_NAME.fullmatch(name):
+        try:
+            tags |= set(_DEFINES.findall((paths.CARDS_DIR / name).read_text(encoding="utf-8", errors="replace")))
+        except OSError:
+            pass
+    titles: list[str] = []
+    for f in (dash or {}).get("floors") or []:
+        for sec in f.get("sections") or []:
+            for g in sec.get("groups") or []:
+                for c in g.get("cards") or []:
+                    inner = c.get("card") if isinstance(c.get("card"), dict) else c
+                    ctype = str(inner.get("type") or "")
+                    if not ctype.startswith("custom:") or ctype[7:] not in tags:
+                        continue
+                    said = " ".join(str(c.get("name") or inner.get("title") or inner.get("name")
+                                        or g.get("label") or sec.get("title") or "").split())
+                    if said and said not in titles:
+                        titles.append(said)
+    if titles:
+        return titles
+    stem = re.sub(r"\.js$", "", name)
+    stem = " ".join(re.sub(r"[-_.]+", " ", stem).split())
+    return [stem[:1].upper() + stem[1:]] if stem else ["a card"]
+
+
+def _names(words: list[str]) -> str:
+    words = [w for w in words if w]
+    return ", ".join(words[:-1]) + " and " + words[-1] if len(words) > 1 else (words[0] if words else "")
+
+
+def repair_body(items: list[dict], dash: dict) -> dict:
+    """brAIn's one case for every open card-file defect: the cards by their
+    titles, what each does wrong in the household's words, and one change —
+    every file's — for the Tell its Yes starts."""
+    titles: list[str] = []
+    said: list[str] = []
+    for it in items:
+        shown = card_titles(it, dash)
+        for t in shown:
+            if t not in titles:
+                titles.append(t)
+        who = _names(shown)
+        if it.get("card_file"):
+            said.append(f"{who} does not load on the dashboard.")
+        else:
+            wrong = _faults_said(it.get("faults") or [])
+            if wrong:
+                said.append(f"On a phone, {who} {wrong}.")
+    many = len(titles) > 1
+    return {"kind": "morph_case", "action": "file", "key": REPAIR_KEY, "case_kind": "opportunity",
+            "claim": f"Repair the card{'s' if many else ''} {_names(titles)} on the dashboard",
+            "detail": " ".join(said)[:600],
+            "ask": REPAIR_ASK, "section": "", "card": "", "entity_id": "", "via": MORPH_SOURCE}
+
+
+def _repair_item(items: list[dict], dash: dict) -> dict:
+    """The suggestion a Yes on the repair case starts a Tell for: every
+    file's change, one after the other."""
+    body = repair_body(items, dash)
+    return {"id": REPAIR_KEY, "title": body["claim"],
+            "change": "\n\n".join(str(it.get("change") or "") for it in items)}
+
+
 def sync_brain(start_tell=None) -> dict:
     """File what is open and not yet filed; withdraw what ended here; read
     the endings brAIn published and act on them. ``start_tell(item)``
@@ -1331,6 +1440,9 @@ def sync_brain(start_tell=None) -> dict:
                 dash = store.read()[0]
             local = layout_only(it, dash)
             it["layout"] = local
+            # A defect in one of the house's card files is filed with the
+            # others as the one repair case below, never as a case of its own.
+            local = local or bool(_card_file_of(it))
         if it.get("status") == "open" and not it.get("filed") and not snoozed and not local:
             if _drop_request(case_body(it)):
                 it["filed"] = now
@@ -1347,6 +1459,27 @@ def sync_brain(start_tell=None) -> dict:
                     it.pop("filed", None)
                 else:
                     it["withdrawn"] = now
+    # The one repair case: filed while any card file has an open defect,
+    # filed again in new words when the cards it names change, withdrawn
+    # when none is left.
+    files = [it for it in data["items"] if _card_file_of(it) and it.get("status") == "open"
+             and float(it.get("snoozed_until") or 0) <= now]
+    repair = data.get("repair") if isinstance(data.get("repair"), dict) else {}
+    body = None
+    if files:
+        if dash is None:
+            dash = store.read()[0]
+        body = repair_body(files, dash)
+    if repair.get("filed") and (body is None or body["claim"] != repair.get("claim")):
+        if _drop_request({"kind": "morph_case", "action": "withdraw", "key": REPAIR_KEY, "via": MORPH_SOURCE}):
+            withdrawn += 1
+            repair = {}
+    if body is not None and not repair.get("filed") and _drop_request(body):
+        repair = {"filed": now, "claim": body["claim"]}
+        filed += 1
+    if repair.get("filed"):
+        repair["ids"] = [it["id"] for it in files]
+    data["repair"] = repair
     feed = paths.read_json(paths.BRAIN_SHARED / "morph" / "cases.json", {}) or {}
     ended = feed.get("ended_morph") if isinstance(feed, dict) else None
     seen = set(data.setdefault("ended_seen", []))
@@ -1358,6 +1491,10 @@ def sync_brain(start_tell=None) -> dict:
         if not key or mark in seen:
             continue
         seen.add(mark)
+        if key == REPAIR_KEY:
+            if _repair_ended(data, str(e.get("how") or ""), str(e.get("note") or "")[:400], now, start_tell):
+                applied += 1
+            continue
         it = next((x for x in data["items"] if x.get("id") == key), None)
         if not it or it.get("status") not in ("open",):
             continue
@@ -1386,6 +1523,37 @@ def sync_brain(start_tell=None) -> dict:
     data["ended_seen"] = sorted(seen)[-200:]
     _save(data)
     return {"filed": filed, "withdrawn": withdrawn, "applied": applied}
+
+
+def _repair_ended(data: dict, how: str, note: str, now: float, start_tell) -> bool:
+    """The household's answer to the repair case, applied to every card
+    file it covered: Yes starts one Tell over all of them (each settles by
+    it, `settle_doing`), No declines each, anything else is not now."""
+    ids = set((data.get("repair") or {}).get("ids") or [])
+    items = [it for it in data["items"] if it.get("id") in ids and it.get("status") == "open"]
+    data["repair"] = {}
+    if not items:
+        return False
+    if how == "accepted":
+        if not start_tell:
+            return False
+        dash = store.read()[0]
+        tid = start_tell(_repair_item(items, dash))
+        if not tid:
+            return False
+        for it in items:
+            it.update(status="doing", tell=tid, decided=now, withdrawn=now)
+            record_outcome({"kind": "suggestion", "id": it["id"], "verb": "do", "title": it["title"], "tell": tid, "at": now})
+    elif how == "declined":
+        for it in items:
+            it.update(status="declined", note=note, decided=now, withdrawn=now)
+            data["declined"][it["key"]] = {"title": it["title"], "note": note, "at": now}
+            record_outcome({"kind": "suggestion", "id": it["id"], "verb": "no", "title": it["title"], "note": note, "at": now})
+    else:
+        for it in items:
+            it["snoozed_until"] = now + SNOOZE_S
+            record_outcome({"kind": "suggestion", "id": it["id"], "verb": "not_now", "title": it["title"], "at": now})
+    return True
 
 
 # ----------------------------------------------------------------- lessons

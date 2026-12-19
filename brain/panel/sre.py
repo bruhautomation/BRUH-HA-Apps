@@ -1304,8 +1304,8 @@ def digest(collected: dict, now: float, set_aside=frozenset(),
                       for e in reg if e.get("device_id")}
     wide: dict[str, str] = {}
     # What every entity of an integration a record is from reads now, and
-    # of every entity a record names: the facts a fix is made of
-    # (`_evidence_fix`). Beside the records and never in the prompt.
+    # of every entity a record names: the facts its detail says
+    # (`_evidence_said`). Beside the records and never in the prompt.
     domains = {str(r.get(k) or "") for r in records
                for k in ("integration", "owner")} - {""}
     raw_states = collected.get("states") or {}
@@ -1482,10 +1482,12 @@ SYSTEM = prompt_kit.assemble(
   it continues" — brAIn looks again tomorrow night. Say what to change.
   When the answer lives somewhere brAIn cannot see (a router's or access
   point's own app), say once what it is and that brAIn cannot see it.
-- A fix names something the records show (the device that fails, how
-  many of its integration's others still answer) or is left empty. One
-  device failing while its siblings answer is that device, never the
-  router, DNS or the internet. Urgent words ("now", "immediately") only
+- A fix is one step somebody can take (wait for a cloud quota to reset,
+  poll less often, power it on locally) or is left empty. What the
+  records show (the device that fails, how many of its integration's
+  others still answer) goes in the detail, never the fix. One device
+  failing while its siblings answer is that device, never the router,
+  DNS or the internet. Urgent words ("now", "immediately") only
   when two readings agree.
 - A transient is not a cause. A disconnect, timeout, failed login or
   re-authentication, cloud or broker connection error, "not found" or
@@ -1521,7 +1523,9 @@ SCHEMA = {
                                "What the records show, in two or three "
                                "sentences."},
                     "fix": {"type": "string", "description":
-                            "The one thing to do about it."},
+                            "The one thing to do about it, or \"\" when "
+                            "there is nothing to do. Never a reading or a "
+                            "count: those go in the detail."},
                     "severity": {"type": "string", "enum": list(SEVERITIES)},
                     "records": {"type": "array", "items": {"type": "string"},
                                 "description": "Ids of the records it "
@@ -1802,12 +1806,15 @@ def _siblings_said(rec: dict, dig: dict) -> tuple[str, int, int]:
     return said, len(others), answering
 
 
-def _evidence_fix(recs: list[dict], dig: dict) -> str:
-    """What brAIn read about a cause's first record, as the sentence its
-    "what to do" carries when the run gave none that fits — or "" when it
-    read nothing that says more than the detail. Never a canned step: a
-    per-category sentence ("check its settings", "restart the router")
-    told people to look at what brAIn had already read."""
+def _evidence_said(recs: list[dict], dig: dict) -> str:
+    """What brAIn read about a cause's first record, as sentences for its
+    detail — or "" when it read nothing that says more than the lines. A
+    reading and a count of the integration's other entities that answer
+    are evidence, never "what to do": filed as the fix, "the other 3 Roku
+    entities answer" gave the reader a number and nothing to do (#2325).
+    Never a canned step either: a per-category sentence ("check its
+    settings", "restart the router") told people to look at what brAIn had
+    already read."""
     rec = recs[0]
     names = dig.get("names") or {}
     if rec["kind"] == "zigbee":
@@ -1866,13 +1873,14 @@ def _looks_again(rec: dict, dig: dict) -> str:
 
 def _not_yours(logs: list[dict], dig: dict) -> str:
     """For a cause told to edit a template nothing of the owner's reads:
-    where the lines come from, and what brAIn read, in place of the step."""
+    where the lines come from, and what brAIn read — sentences for the
+    detail, said in place of the step."""
     rec = logs[0]
     thing, where = _thing_of(rec, dig), _source_of(rec, dig)
     said = (f"Nothing you wrote reads {thing}" if thing
             else "Nothing you wrote is behind these lines")
     said += (f": they come from {where}." if where else ".")
-    read = _evidence_fix(logs, dig)
+    read = _evidence_said(logs, dig)
     return f"{said} {read}".strip()
 
 
@@ -2275,6 +2283,9 @@ def parse_causes(answer: dict | None, dig: dict) -> dict:
                 eid = ""
         detail = re.sub(r"\s+", " ", str(raw.get("detail") or "")).strip()
         fix = re.sub(r"\s+", " ", str(raw.get("fix") or "")).strip()
+        # What brAIn read about it (`_evidence_said`, `_not_yours`): said in
+        # the detail. The fix is a step, or nothing (#2325).
+        read = ""
         # One cause, one problem: the one its entity is on, else the one
         # its first (most fundamental) record is evidence of.
         subject = ""
@@ -2310,10 +2321,11 @@ def parse_causes(answer: dict | None, dig: dict) -> dict:
             # Nothing the homeowner wrote refers to what the line is about,
             # so "edit the template" sends them looking for a template
             # that is not theirs. The integration is the source.
-            fix = _not_yours(logs, dig)
             kept = [s for s in _SENTENCES.split(detail)
                     if not _TEMPLATE_WORDS.search(s)]
             detail = " ".join(kept).strip()
+            read = _not_yours(logs, dig)
+            fix = ""
             rewritten += 1
         # A cause names only what its own records are about. A fix telling
         # somebody to reload an integration entry none of them came from,
@@ -2376,20 +2388,25 @@ def parse_causes(answer: dict | None, dig: dict) -> dict:
                 fix = house_words.without_network_blame(fix)
         if only_logs and fix and not _fix_follows(fix, logs, dig):
             # A fix that says nothing the error is about ("restart it on
-            # its dock" under a cloud error) is replaced by what brAIn read.
-            fix = _evidence_fix(logs, dig)
+            # its dock" under a cloud error) goes: no step is better than
+            # a step about something else.
+            fix = ""
             unfollowed += 1
-        if not fix:
+        if not fix and not read:
             # A run that wrote no fix, or one whose every sentence was about
-            # another problem: what brAIn read about it, or nothing — never
-            # a canned step (#342's floor, without its stock sentences).
-            fix = _evidence_fix(logs or [by_id[real[0]]], dig)
+            # another problem: what brAIn read about it goes in the detail
+            # and the fix stays empty — never a canned step (#342's floor,
+            # without its stock sentences), never a reading or a count of
+            # the integration's other entities in the step's place (#2325).
+            read = _evidence_said(logs or [by_id[real[0]]], dig)
         if only_logs:
             # Reloading an integration is a step brAIn takes, not one it
             # hands the owner (`_brain_reloads`).
             fix = _reload_is_brains(fix, logs, dig)
         if said:
             detail = f"{detail} {said}".strip()
+        if read and read.lower() not in detail.lower():
+            detail = f"{detail} {read}".strip()
         if logs:
             detail = _with_source(logs, dig, detail)
         causes.append({

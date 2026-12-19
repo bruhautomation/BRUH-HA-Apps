@@ -565,7 +565,8 @@ def dead_service(snap: dict, now: float) -> list[dict]:
 
 
 # ---------------------------------------------------------------------------
-# Trace-based checks: errors, conditions that never pass, mode: single
+# Trace-based checks: errors, conditions that never pass, triggers ignored
+# while a run is still going
 # ---------------------------------------------------------------------------
 
 def _traced(house: House) -> list[dict]:
@@ -2075,7 +2076,74 @@ def _skips_silently(config) -> bool:
     return str(config.get("max_exceeded") or "").strip().lower() == "silent"
 
 
+# A step that makes a run last on purpose: while it waits, a trigger that
+# arrives is ignored, and what the wait was timing is timed from the first.
+_WAIT_KEYS = ("delay", "wait_template", "wait_for_trigger", "repeat")
+
+
+def _actions(config: dict) -> list:
+    raw = config.get("actions")
+    if raw is None:
+        raw = config.get("action")
+    return listify(raw)
+
+
+def _waits(config: dict) -> bool:
+    return any(any(k in node for k in _WAIT_KEYS)
+               for node in _steps_in(_actions(config)))
+
+
+def _same_on_repeat(config: dict) -> bool:
+    """Whether running this automation's actions again straight after a run
+    lands the house where the run already put it: no wait, no toggle, and
+    nothing read off the trigger that started it. A trigger ignored while
+    such a run was going made no difference."""
+    if _waits(config):
+        return False
+    for node in _steps_in(_actions(config)):
+        service = str(node.get("action") or node.get("service") or "")
+        if service.endswith(".toggle"):
+            return False
+    return "trigger." not in json.dumps(_actions(config), default=str)
+
+
+def _after_wait(house: House, config: dict) -> str:
+    """What the automation does once its first top-level wait is over
+    ("turn off Hall light"), or ""."""
+    steps = [s for s in _actions(config) if isinstance(s, dict)]
+    for i, step in enumerate(steps):
+        if any(k in step for k in _WAIT_KEYS):
+            for later in steps[i + 1:]:
+                doing = _doing(house, later)
+                if doing:
+                    return doing
+            return ""
+    return ""
+
+
+def _running_at(ran: list[dict], at: float) -> dict | None:
+    """The run that was going when a trigger was ignored at ``at``: the
+    latest one started by then (and not finished before it, when Core
+    recorded a finish)."""
+    best = None
+    for r in ran:
+        start = _trace_start_ts(r)
+        if start <= at and _trace_end_ts(r) >= at - LATER_RUN_SLACK_S:
+            best = r
+    return best
+
+
 def already_running(snap: dict, now: float) -> list[dict]:
+    """An automation that ignored a trigger because a run was still going,
+    in the words of what did nothing (#2331): the press or the motion that
+    was ignored, read off its triggers and runs, what it should have done,
+    and one change offered as a fix — never the setting's YAML.
+
+    A trigger ignored while a run of the SAME trigger was going, on an
+    automation whose run lands the same result again (`_same_on_repeat`),
+    changed nothing and is not counted. With a wait in the run and the
+    same trigger, the change is to start over (the wait is timed from the
+    latest); otherwise it is to handle each one in turn."""
     house = House(snap)
     configs = {str(c.get("id")): c for c in (snap.get("automations") or [])
                if isinstance(c, dict) and c.get("id") is not None}
@@ -2083,31 +2151,90 @@ def already_running(snap: dict, now: float) -> list[dict]:
     for item in _traced(house):
         if item["kind"] != "Automation":
             continue
-        if _skips_silently(configs.get(item["key"].split(".", 1)[1])):
+        config = configs.get(item["key"].split(".", 1)[1])
+        if _skips_silently(config):
             continue
         eid = item["entity_id"]
         rows = _runs_on_current_definition(snap, item["key"])
+        triggers = _triggers(config) if isinstance(config, dict) else []
+        ran = [r for r in rows
+               if str(r.get("script_execution") or "") != "failed_single"]
+        same_result = isinstance(config, dict) and _same_on_repeat(config)
         recent = []
+        again = 0
+        fired: dict[int, int] = {}
         for r in rows:
             if str(r.get("script_execution") or "") != "failed_single":
                 continue
             age = age_days(_trace_start(r), now)
             # `age is not None`, not `age or`: a trace from this very second
             # ages 0.0, which is false, and would drop the freshest evidence.
-            if age is not None and age <= 1:
-                recent.append(r)
+            if age is None or age > 1:
+                continue
+            which = _trace_fired(house, r, triggers) if triggers else -1
+            if len(triggers) == 1 and which < 0 and not r.get("trigger"):
+                which = 0
+            busy = _running_at(ran, _trace_start_ts(r))
+            busy_which = (_trace_fired(house, busy, triggers)
+                          if busy is not None and triggers else -1)
+            if len(triggers) == 1 and busy is not None and busy_which < 0 \
+                    and not busy.get("trigger"):
+                busy_which = 0
+            if which >= 0 and which == busy_which:
+                if same_result:
+                    # The same trigger again while the same steps were
+                    # already putting the house where they put it.
+                    continue
+                again += 1
+            fired[which] = fired.get(which, 0) + 1
+            recent.append(r)
         if len(recent) < ALREADY_RUNNING_MIN:
             continue
         if not house.should_report(eid, "auto.already_running"):
             continue
+        alias = item["alias"]
+        top = max(fired, key=lambda k: fired[k])
+        named = 0 <= top < len(triggers)
+        what = (_trigger_said(house, triggers[top], top + 1) if named
+                else "what starts it")
+        waits = isinstance(config, dict) and _waits(config)
+        # Start over when most of what was ignored was the same trigger
+        # again during a wait; otherwise handle each in turn.
+        restart = waits and again * 2 >= len(recent)
+        doing = [d for d in (_doing(house, n) for n in
+                             (_actions(config) if isinstance(config, dict)
+                              else [])) if d]
+        after = _after_wait(house, config) if restart else ""
+        detail = (f"{len(recent)} times in the last day, {what} did nothing "
+                  f"(most recently {when(_trace_start(recent[-1]))}): "
+                  f"{alias} was still "
+                  + ("waiting" if waits else "running")
+                  + " from the time before, and it ignores anything that "
+                  "happens until it has finished.")
+        if after:
+            detail += (f" So it went on to {after} timed from the first "
+                       "one, not the latest.")
+        elif doing:
+            detail += (" What it should have done then ("
+                       f"{join_names(doing, limit=2)}) did not happen.")
+        if restart:
+            fix = ("Have it start over each time it is triggered, so the "
+                   "wait is counted from the latest one: in its editor, "
+                   "⋮ › Change mode › Restart.")
+        else:
+            fix = ("Have it handle each one in turn after the run before "
+                   "has finished, so none is ignored: in its editor, "
+                   "⋮ › Change mode › Queued.")
         out.append({
+            # The key a person's answers are filed under: unchanged.
             "text": f"{_label_of(item)} keeps being skipped "
                     "because it is already running",
-            "detail": f"{len(recent)} triggers in the last day arrived "
-                      "while a previous run was still going, and `mode: "
-                      "single` drops them.",
-            "fix": "If every trigger should be handled, set `mode: queued`; "
-                   "if only the latest matters, `mode: restart`.",
+            "headline": (f"{what[0].upper()}{what[1:]} did nothing while "
+                         f"{alias} was still running" if named else
+                         f"{alias} ignored what started it while still "
+                         "running"),
+            "detail": detail,
+            "fix": fix,
             "severity": "warning",
             "fixable": True,
             "entity_id": eid,
@@ -3021,10 +3148,12 @@ def _trigger_said(house: House, trig: dict, place: int) -> str:
     device = (house.devices.get(str(trig.get("device_id") or ""))
               or house.devices.get(str(data.get("device_id") or "")))
     where = house.device_name(device) if device else ""
+    ids = _watched(house, trig)
     if _is_press(house, trig):
         press = _press_words(trig) or "a press"
+        # Which button, by its device, else by the entity it watches.
+        where = where or join_names([house.label(e) for e in ids], limit=2)
         return f"{press} on {where}" if where else press
-    ids = _watched(house, trig)
     watched = [house.label(e) for e in ids]
     if watched:
         what = join_names(watched, limit=3)
@@ -4153,7 +4282,7 @@ CHECKS = [
      "title": "Automations whose condition never passes",
      "needs": ("states", "traces"), "run": condition_never_passes},
     {"id": "auto.already_running", "area": "automations",
-     "title": "Automations dropping triggers on mode: single",
+     "title": "Automations ignoring triggers while still running",
      "needs": ("states", "traces"), "run": already_running},
     {"id": "auto.never_fired", "area": "automations", "title": "Automations that have never fired",
      "needs": ("states", "registry", "automations"), "run": never_fired},

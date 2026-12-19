@@ -3004,6 +3004,42 @@ TRIPPED_CHECK_SOURCE = "check:safety.tripped"
 SAFETY_LANE_SOURCE = "safety"
 
 
+# The typed next steps a row can carry besides its `fix` sentence: an
+# answer's buttons, a check's own edit or its two choices, a step it asks a
+# person to take, Minecraft's Approve/Deny, brAIn's own edit for its Yes.
+_STEP_FIELDS = ("actions", "step_edit", "fix_choices", "asks_for",
+                "minecraft_approval", "self_edit")
+
+
+def says_nothing(entry: dict) -> bool:
+    """Whether a stored row names no problem at all and offers no next
+    step (#2329): no statement a card shows — `detail`, a check's
+    `shown_detail`, a case's `claim`, its `evidence`, `technical` lines or
+    `todo_text` — no `fix`, none of the typed steps, and not a question,
+    which its buttons answer. Such a row is a title and nothing to read or
+    do, and the store files none (`add_many`, the one door every producer
+    goes through). A statement with no step, or a step with no statement,
+    is filed as before: a Resident case is mostly its claim, and a
+    high-stakes one is let through with no step on purpose
+    (`resident.unfinished`).
+
+    Decided from the row's fields, never its words. A safety trip and a
+    `serious` or `critical` row are never refused here: what such a card
+    says is not a prose gate's to judge, and it must not be able to hide
+    one."""
+    if (entry.get("source") == SAFETY_LANE_SOURCE
+            or entry.get("severity") in ("serious", "critical")):
+        return False
+    if any(str(entry.get(k) or "").strip()
+           for k in ("detail", "shown_detail", "claim", "todo_text", "fix")):
+        return False
+    if entry.get("evidence") or entry.get("technical"):
+        return False
+    if entry.get("kind") == "question" or entry.get("asked"):
+        return False
+    return not any(entry.get(k) for k in _STEP_FIELDS)
+
+
 def _held_by_todo(entry: dict) -> bool:
     source = str(entry.get("source") or "")
     if source in TODO_HOLD_EXCLUDED:
@@ -3977,6 +4013,11 @@ def add_many(objs: list[dict]) -> list[dict]:
                     asked.pop("text")
                 entry.update(asked)
         if entry is None:
+            continue
+        if says_nothing(entry):
+            # Nothing wrong said and nothing to do: not a finding (#2329).
+            log.info("finding not filed, it says no problem and no step: "
+                     "%s", textclip.clip(entry.get("text") or "", 80))
             continue
         if (own_question and not care and _model_written(entry.get("source"))
                 and house_words.about_own_setup(*(entry.get(k) for k in (
