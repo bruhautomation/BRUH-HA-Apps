@@ -276,7 +276,12 @@ class GardenHarvestCard extends GardenCard {
     if (!s) return this._missing(morph, 'harvest');
     const a = s.attributes || {};
     const cfg = this._config;
-    const byCrop = (a.by_crop || []).slice(0, cfg.crops);
+    const allCrops = a.by_crop || [];
+    const byCrop = allCrops.slice(0, cfg.crops);
+    // The crops past the shown rows are counted under them, so the rows never
+    // pass for the whole season.
+    const rest = allCrops.slice(byCrop.length);
+    const restLb = rest.reduce((t, c) => t + (Number(c.lb) || 0), 0);
     const top = byCrop.reduce((m, c) => Math.max(m, Number(c.lb) || 0), 0) || 1;
     const crops = a.crops || [];
     const f = this._form;
@@ -294,7 +299,9 @@ class GardenHarvestCard extends GardenCard {
     const bars = byCrop.length ? `<div class="list">${byCrop.map((c) => `<div>
         <div class="row"><span class="name">${esc(c.crop)}</span>
           <span class="muted">${num(c.lb)} lb${c.value ? ` · ${money(c.value)}` : ''}</span></div>
-        <div class="bar"><i style="width:${Math.max(3, Math.round((Number(c.lb) / top) * 100))}%"></i></div></div>`).join('')}</div>`
+        <div class="bar"><i style="width:${Math.max(3, Math.round((Number(c.lb) / top) * 100))}%"></i></div></div>`).join('')}${rest.length
+          ? `<div class="muted">${rest.length} more crop${rest.length === 1 ? '' : 's'}${restLb > 0 ? ` · ${num(restLb)} lb` : ''}</div>`
+          : ''}</div>`
       : morph ? '' : '<div class="empty">Nothing picked yet this year.</div>';
 
     const form = cfg.show_form && crops.length ? `<div class="section"><div class="label">Log a harvest</div>

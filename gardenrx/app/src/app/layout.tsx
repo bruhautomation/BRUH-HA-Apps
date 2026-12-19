@@ -7,7 +7,6 @@ import { Sidebar } from '@/components/shell/sidebar';
 import { MobileNav } from '@/components/shell/mobile-nav';
 import { WeatherChip } from '@/components/shell/weather-chip';
 import { Clock } from '@/components/shell/clock';
-import { ThemeSwitcher } from '@/components/theme-switcher';
 import { ThemeScript } from '@/components/theme-script';
 import { SearchWrapper } from '@/components/search-wrapper';
 import { ToastProvider } from '@/components/ui/toast';
@@ -85,7 +84,7 @@ export default async function RootLayout({
                     <span className="brand-mark size-10">
                       <Leaf className="size-4" />
                     </span>
-                    <span className="brand-name text-base max-[639.98px]:hidden">GardenRx</span>
+                    <span className="brand-name text-base">GardenRx</span>
                   </Link>
                   <div className="topbar-spacer" />
                   {settings.weather_bar && <WeatherChip />}
@@ -99,9 +98,6 @@ export default async function RootLayout({
                   >
                     <Settings className="size-5" />
                   </Link>
-                  <div className="min-[900px]:hidden">
-                    <ThemeSwitcher settings={settings} />
-                  </div>
                 </div>
               </header>
               {children}

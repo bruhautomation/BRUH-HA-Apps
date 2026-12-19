@@ -129,7 +129,10 @@ export function offSeasonLines(input: {
         : null;
     // The stage's dated job, said against this group's own spring: open now
     // in the weeks before it, otherwise the day it starts. With no spring
-    // date to count from, the job is left out rather than said undated.
+    // date to count from, the job is left out rather than said undated. It
+    // leads the row ("Jan 23: spray dormant oil and copper"), because it is
+    // what the row is for.
+    const doesText = info.job ? info.job.does[0].toLowerCase() + info.job.does.slice(1) : '';
     let jobText = '';
     let jobOpen = false;
     let job: Omit<SeasonJob, 'names'> | null = null;
@@ -137,29 +140,30 @@ export function offSeasonLines(input: {
       const lead = info.job.weeksBeforeWake * 7;
       if (lead > 0 && wake.daysAway <= lead) {
         jobOpen = true;
-        jobText = `${info.job.does} now, before ${wakeInfo.label} around ${wakeOn}.`;
+        jobText = `Now: ${doesText}, before ${wakeInfo.label} around ${wakeOn}.`;
         job = { does: info.job.does, open: true, from: '', daysAway: 0 };
       } else {
         const daysAway = wake.daysAway - lead;
         const from = MONTH_DAY.format(new Date(now.getTime() + daysAway * 86400000));
-        jobText = `${info.job.does} from ${from}.`;
+        jobText = `${from}: ${doesText}.`;
         job = { does: info.job.does, open: false, from, daysAway };
       }
     }
-    const wakeText =
-      wakeInfo && wakeOn && !jobOpen ? `${wakeInfo.label} is typically around ${wakeOn}.` : '';
-    // The title names the crops and nothing else; the state is the body's
-    // first words, in the Crops list's word for it, and a row that mixes
-    // states says whose each one is. An annual at rest is finished for the
-    // year, not dormant beside the perennials of its group; the stage's
-    // description and its spring are the perennials'.
+    // Then each crop's state, said once, in the Crops list's word for it: the
+    // resting ones with the spring they wait for (unless the job just named
+    // it), then any annual finished for the year. A row that mixes the two
+    // says whose each one is, one sentence per state, never woven together.
+    // The stage guide's description is left to the Crops page: it restated
+    // the state ("Perennial herbs dormant.") and buried the job.
+    const until = wakeInfo && wakeOn && !jobOpen ? ` until ${wakeInfo.label} around ${wakeOn}` : '';
     const mixed = g.resting.length > 0 && g.finished.length > 0;
     const state = (names: string[], word: string) =>
-      mixed ? `${list(names)}: ${word.toLowerCase()}.` : `${word}.`;
-    const finished = g.finished.length ? state(g.finished, 'Finished for the year') : '';
-    const detail = g.resting.length
-      ? [state(g.resting, stageLabel(g.stage)), info.description, jobText, wakeText, finished]
-      : [finished, jobText];
+      mixed ? `${list(names)}: ${word[0].toLowerCase()}${word.slice(1)}.` : `${word}.`;
+    const detail = [
+      jobText,
+      g.resting.length ? state(g.resting, `${stageLabel(g.stage)}${until}`) : '',
+      g.finished.length ? state(g.finished, 'Finished for the year') : '',
+    ];
     const names = list([...g.resting, ...g.finished]);
     out.push({
       key: `task-${key}`,
