@@ -451,7 +451,13 @@ export function getDatabase(): SqliteDb {
     const db = openDatabase(databasePath());
     migrate(db);
     seed(db, seedPath());
-    fixLiquidsStockedByWeight(db, seedPath());
+    try {
+      fixLiquidsStockedByWeight(db, seedPath());
+    } catch (e) {
+      // The correction rolled back and is tried again next start; the app
+      // still opens with the stock as it was.
+      console.error('GardenRx: could not correct liquids stocked by weight:', e);
+    }
     holder[KEY] = db;
   }
   return holder[KEY]!;
