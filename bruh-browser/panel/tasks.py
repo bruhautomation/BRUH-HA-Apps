@@ -446,7 +446,8 @@ class Errands:
         """Bring an errand stored by an older add-on up to what this one
         records: a title still made from the raw words becomes a task line,
         and a failure the usage limit caused (before 0.4.6 it was a raw
-        `run_error`, `no_answer` or `setup` line) becomes the typed
+        `run_error`, `no_answer` or `setup` line, or a failure with no code
+        at all, whose error is not the model's report) becomes the typed
         `usage_limit` failure, decided by the runner's own rule on the CLI's
         text, with its reset read as of when the errand ended. A `reported`
         failure is the model's prose and is left alone. A setup step stored
@@ -460,8 +461,13 @@ class Errands:
                 and row.get("title") == tidy(words, TITLE_CHARS):
             row["title"] = tidy(task_line(words), TITLE_CHARS) or row["title"]
         error = str(row.get("error") or "")
+        # An older add-on also stored the CLI's limit line on a failure with
+        # no code (or the generic `failed`); its `error` is the CLI's unless
+        # it is the model's own report, which an `outcome: failed` copied there.
+        untyped = row.get("failure") in (None, "", "failed") \
+            and error.strip() not in str(row.get("answer") or "")
         if row.get("state") == "failed" \
-                and row.get("failure") in ("run_error", "no_answer", "setup") \
+                and (row.get("failure") in ("run_error", "no_answer", "setup") or untyped) \
                 and runner.LIMIT_RE.search(error):
             ended = float(row.get("finished_at") or row.get("created_at") or 0) or None
             row.update(error=runner.LIMIT_SENTENCE, failure="usage_limit", setup_step=None,

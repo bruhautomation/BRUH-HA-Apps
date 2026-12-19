@@ -412,6 +412,8 @@ const DETAILED = ["timed_out", "no_start", "no_answer", "run_error", "crash", "n
 function details(task) {
   const words = String(task.error || "").trim();
   if (task.state !== "failed" || !words || words === task.ended_reason) return null;
+  // The model's own report, copied into `error`, is already shown whole.
+  if (String(task.answer || "").includes(words)) return null;
   if (!DETAILED.includes(task.failure || "failed")) return null;
   return el("details", { class: "asked-as" }, el("summary", { text: "Details" }), el("p", { text: words }));
 }
