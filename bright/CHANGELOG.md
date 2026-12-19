@@ -5,6 +5,12 @@ All notable changes to the **BRight** add-on are documented here.
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and this
 project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## 0.24.18
+
+### Removed
+
+- Reverted the changes of #1096 for now: the development loop's own monitor found that the run which made them used a test-runner flag its rules forbid. They are being redone and checked again (#2353, #2354, #2355, #2356, #2357).
+
 ## 0.24.17
 
 ### Changed
