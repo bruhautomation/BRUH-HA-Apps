@@ -7375,21 +7375,41 @@ const todayState = {
   briefOpen: false,
 };
 
-// A phone's row of answers is one row: on a problem it was the primary,
-// Check again, Dismiss, Snooze, Ignore and the ⋯, which wrapped to two at
-// 390px and made one urgent card the only thing on screen. Below this width
-// the two secondary presses ride behind the card's ⋯ instead — the primary,
-// Snooze and Ignore (the way to say no) stay on its face. The routes and
-// wire ids do not move; only where the press sits does.
-const ROW_NARROW = window.matchMedia ? window.matchMedia("(max-width: 639.98px)") : null;
-const FOLDED_VERBS = new Set(["recheck", "dismiss"]);
-function foldsSecondary() {
-  return !!(ROW_NARROW && ROW_NARROW.matches);
-}
-if (ROW_NARROW && ROW_NARROW.addEventListener) {
-  ROW_NARROW.addEventListener("change", () => {
-    if (typeof currentView !== "undefined" && currentView === "findings") renderFindings();
-  });
+// The row a person reads on a card (#2365): ONE answer, at most two plainly
+// different ways to decline or put it off, and the ⋯ for every other press,
+// in the same words at every width. A problem used to show Go ahead,
+// Respond, Check again, Dismiss, Snooze, Ignore and the ⋯, and a question
+// Yes, Respond, No, Snooze, Doesn't apply — five ways to say "not this"
+// that read alike. Decided by each press's verb (the server's wire ids),
+// never its words; the routes do not move, only where a press sits.
+const POSTPONE_VERBS = ["not_now"];
+// In the order one is chosen: the correction first (it is the one that
+// teaches), then the softer ways to close a card.
+const DECLINE_VERBS = ["wrong", "no", "decline", "drop", "not_applicable", "dismiss"];
+// The ⋯'s order: how a household usually ends a card (Done, To Do) first,
+// then any other answer, Respond, Check again, the quiet closes, Ask.
+const MENU_RANK = { done: 0, complete: 0, ack: 0, todo: 1, respond: 3, recheck: 4,
+  not_now: 5, not_applicable: 6, dismiss: 6, wrong: 6, no: 6, decline: 6, drop: 6,
+  discuss: 7 };
+const menuRank = (verb) => (verb in MENU_RANK ? MENU_RANK[verb] : 2);
+
+// Splits a card's answers into the row and the ⋯: `{shown, hidden}`, each
+// in the server's order. The lead is the press marked primary, or the first
+// that is neither a decline nor a postpone; then the first postpone and the
+// first decline (two declines where nothing postpones).
+function splitAnswers(answers) {
+  const list = answers || [];
+  const soft = (a) => POSTPONE_VERBS.includes(a.verb) || DECLINE_VERBS.includes(a.verb);
+  const lead = list.find((a) => a.primary) || list.find((a) => !soft(a)) || null;
+  const keep = new Set(lead ? [lead] : []);
+  const postpone = list.find((a) => !keep.has(a) && POSTPONE_VERBS.includes(a.verb));
+  if (postpone) keep.add(postpone);
+  for (const verb of DECLINE_VERBS) {
+    if (keep.size >= (lead ? 3 : 2)) break;
+    const a = list.find((x) => !keep.has(x) && x.verb === verb);
+    if (a) keep.add(a);
+  }
+  return { shown: list.filter((a) => keep.has(a)), hidden: list.filter((a) => !keep.has(a)) };
 }
 
 // "9 min ago", the status line's own words (`brain_status.ago`), worked out
@@ -7817,10 +7837,8 @@ function makeCase(row) {
       actions.appendChild(phaseLine("Applying — this can take a few minutes"));
     }
   }
-  const folded = foldsSecondary()
-    ? answers.filter((a) => FOLDED_VERBS.has(a.verb)) : [];
-  answers.forEach((answer) => {
-    if (folded.includes(answer)) return;
+  const { shown, hidden } = splitAnswers(answers);
+  shown.forEach((answer) => {
     if (gap && answer.verb === "answer") {
       card.appendChild(gapAnswerBox(row.id, answer.route, {
         hint: answer.ask, placeholder: answer.placeholder, done: answer.done }, btns));
@@ -7836,11 +7854,11 @@ function makeCase(row) {
         ? askThenRun(row, answer, btns)
         : runAnswer(row, answer, btns));
   });
-  const menu = caseOverflow(row, btns, folded);
-  if (menu) { btns.push(menu); actions.appendChild(menu); }
   card.appendChild(actions);
-  if (!gap && !applied) addRespond(card, row.id, row.thread, btns);
-  else if (applied) {
+  const respond = !gap && !applied ? addRespond(card, row.id, row.thread, btns) : null;
+  const menu = caseOverflow(row, btns, hidden, respond);
+  if (menu) { btns.push(menu); actions.appendChild(menu); }
+  if (applied) {
     // No Respond on an applied fix, but what was already said stays read.
     const said = respondThread(row.thread);
     if (said) card.appendChild(said);
@@ -7988,39 +8006,21 @@ function addRespond(card, id, thread, btns) {
   card.appendChild(form);
   if (respondPending[id]) form.appendChild(phaseLine("brAIn is reading that…"));
 
-  // The press that opens it: first of the quiet presses, straight after
-  // the card's one primary (#1190) — the row reads the same on every card
-  // and at every width: what to do, then the ways to answer otherwise.
-  const open = el("button", "btn-secondary qrespondopen", "Respond");
-  open.type = "button";
-  open.dataset.verb = "respond";
+  // The press that opens it is Respond in the card's ⋯ (#2365): the row
+  // carries one answer and the ways to say no; this returns that press.
   const formId = `qrespond-${String(id).replace(/[^A-Za-z0-9_-]/g, "_")}`;
   form.id = formId;
-  open.setAttribute("aria-controls", formId);
-  const row = btns && btns.actions;
-  const lead = row && row.firstElementChild
-    && row.firstElementChild.classList.contains("btn-primary") ? row.firstElementChild : null;
-  if (row) row.insertBefore(open, lead ? lead.nextSibling : row.firstChild);
-  else card.insertBefore(open, form);
-  if (btns) btns.push(open);
   const show = (on, focus) => {
     const visible = on || !!respondPending[id];
     form.hidden = !visible;
-    open.setAttribute("aria-expanded", visible ? "true" : "false");
-    open.classList.toggle("on", visible);
     if (on) respondOpen[id] = true; else delete respondOpen[id];
     if (on && focus) input.focus();
   };
   show(!!respondOpen[id], false);
-  open.addEventListener("click", () => {
-    if (form.hidden) show(true, true);
-    else { show(false); open.focus(); }
-  });
   form.addEventListener("keydown", (ev) => {
     if (ev.key === "Escape" && !respondPending[id]) {
       ev.preventDefault();
       show(false);
-      open.focus();
     }
   });
   input.addEventListener("input", () => {
@@ -8031,6 +8031,7 @@ function addRespond(card, id, thread, btns) {
     ev.preventDefault();
     if (!empty() && !respondPending[id]) sendRespond(id, input.value.trim(), form, btns);
   });
+  return () => show(form.hidden, true);
 }
 
 async function sendRespond(id, text, form, btns) {
@@ -8263,12 +8264,23 @@ function reportMenuItem(title, text) {
 
 // The ⋯: at most three of Ask, Check again, Done, Fix, Run — the server's
 // `more`, as words with no glyph in front of them.
-function caseOverflow(row, btns, folded = []) {
-  // What a narrow row folded comes first, so Check again and Dismiss are
-  // the ⋯'s first two on a phone; the cap of three still holds.
-  const items = folded.concat(row.more || []).map((item) => [
-    "", item.label, item.hint || "", () => runCaseOverflow(row, item, btns),
-  ]);
+function caseOverflow(row, btns, hidden = [], respond = null) {
+  // Every press the row does not show (`splitAnswers`), the server's own ⋯
+  // (`answers.more`) and Respond, ordered so Done and To Do come first.
+  // Nothing is cut: a press that is not on the row is here.
+  const seen = new Set();
+  const all = hidden.concat(row.more || []).filter((item) => {
+    if (seen.has(item.verb)) return false;
+    seen.add(item.verb);
+    return true;
+  });
+  const ranked = all.map((item) => [menuRank(item.verb), item, () => runCaseOverflow(row, item, btns)]);
+  if (respond) {
+    ranked.push([menuRank("respond"), { label: "Respond",
+      hint: "Tell brAIn a fix, a reason or a question about this card." }, respond]);
+  }
+  ranked.sort((a, b) => a[0] - b[0]);
+  const items = ranked.map(([, item, fn]) => ["", item.label, item.hint || "", fn]);
   // A change brAIn made with service calls can have them put back, one
   // entity at a time — the before-state the chokepoint recorded.
   const f = caseAsFinding(row);
@@ -8277,7 +8289,7 @@ function caseOverflow(row, btns, folded = []) {
       + "how it was before. You press this; brAIn never does it on its own.",
       () => restoreCalls(f, btns)]);
   }
-  const shown = items.slice(0, 3);
+  const shown = items;
   if (devloopOn() && (planRefused(row.plan) || saysBrainCannot(
     row.claim, row.detail, row.fix, row.result, (row.plan || {}).reason))) {
     shown.push(reportMenuItem(row.claim, row.detail || row.result
@@ -8453,8 +8465,6 @@ function makeLooseFinding(f) {
   }
   secondary.push(["Dismiss", "Take the card away. It comes back only if it is seen again.",
     () => looseAction(`api/finding/${f.ts}`, null, "Dismissed", btns, "DELETE")]);
-  const fold = foldsSecondary();
-  if (!fold) secondary.forEach(([label, , fn]) => press(label, false, fn));
   press("Snooze", false, () => looseAction(`api/finding/${f.ts}/snooze`,
     { for: "week" }, "Snoozed", btns));
   press("Ignore", false, () => openNoteForm(card, actions, (note, formBtns) =>
@@ -8465,13 +8475,14 @@ function makeLooseFinding(f) {
     send: "Ignore",
     chips: f.reason_chips || [],
   }));
-  if (fold) {
-    const menu = cardMenuButton(secondary.map(([label, hint, fn]) => ["", label, hint, fn]));
-    btns.push(menu);
-    actions.appendChild(menu);
-  }
+  // The row is the answer and the ways to say no; the rest is the ⋯, at
+  // every width (`splitAnswers`' rule, #2365).
   card.appendChild(actions);
-  if (!gap) addRespond(card, `f:${f.ts}`, f.thread, btns);
+  const respond = !gap ? addRespond(card, `f:${f.ts}`, f.thread, btns) : null;
+  if (respond) secondary.unshift(["Respond", "Tell brAIn a fix, a reason or a question about this card.", respond]);
+  const menu = cardMenuButton(secondary.map(([label, hint, fn]) => ["", label, hint, fn]));
+  btns.push(menu);
+  actions.appendChild(menu);
   return card;
 }
 

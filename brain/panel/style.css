@@ -6573,7 +6573,6 @@ p.qplanline { margin: 0; font-size: var(--fs-body); line-height: var(--lh-body);
    rule outranks the bare one), and Send takes the button's own 44px on
    touch. */
 .qrespond[hidden] { display: none; }
-.qrespondopen.on { border-color: var(--accent); }
 .qthread { display: grid; gap: var(--sp-1); }
 /* Updates to check (#1944): a line per change, each with its try step and
    its own answer. */
