@@ -4476,15 +4476,21 @@ function renderDiagnostics(d) {
   const c = d.checks || {};
   const ok = (j.by_outcome || {}).ok || 0;
   const failures = j.failures || [];
-  const faults = (d && d.faults) || [];
+  const allFaults = (d && d.faults) || [];
+  // A row brAIn is already handling (`note`: an accuracy score it acts on)
+  // is a calm line after the faults, and is not counted in "Something needs
+  // a look": that line is for what a person has something to do about.
+  const faults = allFaults.filter((r) => !r.note);
+  const notes = allFaults.filter((r) => r.note);
   // The first row says how many; the lead sentence below says it already.
   // Each fault is one sentence, its title and what is wrong; the rest of
   // what it says and its technical words are one tap under it (#1120).
-  const rows = faults.map((r) => {
+  const faultRow = (r, calm) => {
     const said = r.sentence || [r.what, r.detail].filter(Boolean).join(". ");
     return faultLine(r.title || r.where || "Something", said,
-      r.technical ? `<p class="hint">${esc(r.technical)}</p>` : "");
-  });
+      r.technical ? `<p class="hint">${esc(r.technical)}</p>` : "", calm);
+  };
+  const rows = faults.map((r) => faultRow(r, false));
   // A pending restart is a fault row of its own ("Home Assistant
   // integration", `reports.faults`), so the health verdict's copy of it is
   // left out of the brAIn row: one item, not two (#1819).
@@ -4526,6 +4532,7 @@ function renderDiagnostics(d) {
   }
   // Checks waiting for the next usage window (#1674): calm, not a fault.
   if (h.deferred) rows.push(faultLine("Checks waiting", h.deferred, "", true));
+  notes.forEach((r) => rows.push(faultRow(r, true)));
   const upTop = rows.length;
   rows.push(diagRow("Add-on version",
     esc((d.versions || {}).addon || "unknown")));
