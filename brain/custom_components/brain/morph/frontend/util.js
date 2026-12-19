@@ -342,8 +342,11 @@ export function cardFailure(e) {
 //   cut    text cut with an ellipsis, a line clamp or a hidden overflow
 //   small  something to press under PHONE_TARGET px  {w, h}
 //   tiny   a diagram label under 12px as drawn       {px}
-//   over   a diagram label drawn on one of its lines
-//   overlap  words drawn over other words (a summary over its title)
+//   over   a diagram label drawn on one of its lines, or inside one of its
+//          marks (a bar, a dot: a filled shape smaller than half the
+//          drawing), as a reference line's label sunk in a chart's bars
+//   overlap  words drawn over other words (a summary over its title, an
+//          axis label over the next, in HTML or SVG), or over an icon
 //   broken   a picture that did not load, drawn as a broken image
 // Text pushed past the edge of a box that hides its overflow (a Reset whose
 // label its row clips by 4px) is `cut` too; text wholly outside it (a
@@ -376,6 +379,24 @@ export function cardFaults(el, max = 12) {
     }
     return false;
   });
+  // A label inside a mark: a filled shape that is not the drawing's
+  // background (under half its box), sampled the same way (#2371).
+  const area = (b) => b.width * b.height;
+  const marks = nodes.filter((n) => typeof n.isPointInFill === 'function' && n.ownerSVGElement && !n.closest('text')
+    && getComputedStyle(n).fill !== 'none' && +getComputedStyle(n).fillOpacity > 0.05 && +getComputedStyle(n).opacity > 0.05
+    && area(n.getBoundingClientRect()) < area(n.ownerSVGElement.getBoundingClientRect()) / 2);
+  const inMark = (n, r) => marks.some((g) => {
+    if (g.ownerSVGElement !== n.ownerSVGElement) return false;
+    const b = g.getBoundingClientRect(); const m = g.getScreenCTM();
+    if (!m || b.right < r.left || b.left > r.right || b.bottom < r.top || b.top > r.bottom) return false;
+    const inv = m.inverse(); let hit = 0;
+    for (const fx of [0.2, 0.5, 0.8]) for (const fy of [0.3, 0.5, 0.7]) if (g.isPointInFill(new DOMPoint(r.left + fx * r.width, r.top + fy * r.height).matrixTransform(inv))) hit++;
+    return hit >= 3;
+  });
+  // Icons, for words drawn over one: an outer svg, an <img> or ha-icon of
+  // icon size (a chart or a photo is not one).
+  const icons = nodes.filter((n) => (n.localName === 'svg' && !n.ownerSVGElement) || n.localName === 'img' || n.localName === 'ha-icon')
+    .map((n) => ({ n, b: n.getBoundingClientRect() })).filter((x) => x.b.width >= 8 && x.b.height >= 8 && x.b.width <= 64 && x.b.height <= 64);
   // Where each run of words is drawn, for `overlap`: the text node's own
   // line boxes, not its element's (a block's box spans its width).
   const runs = [];
@@ -401,7 +422,10 @@ export function cardFaults(el, max = 12) {
       if (n.localName !== 'text') continue;
       const m = n.getScreenCTM(); const px = m ? parseFloat(cs.fontSize) * Math.hypot(m.a, m.b) : 0;
       if (px && px < 12) add('tiny', n.textContent, { px: Math.round(px * 10) / 10 });
-      if (onLine(n, r)) add('over', n.textContent);
+      if (onLine(n, r) || inMark(n, r)) add('over', n.textContent);
+      // An SVG label's box is its run: two axis labels printed on each
+      // other are `overlap` like any words (#2371).
+      if (n.textContent.trim() && runs.length < 400) runs.push({ n, b: r });
       continue;
     }
     const texts = [...n.childNodes].filter((c) => c.nodeType === 3 && c.nodeValue.trim());
@@ -440,6 +464,16 @@ export function cardFaults(el, max = 12) {
       if (w > 4 && h > Math.min(A.b.height, B.b.height) / 3) add('overlap', `${A.n.textContent.trim().slice(0, 28)} / ${B.n.textContent.trim().slice(0, 28)}`);
     }
   }
+  // Words over an icon they do not belong to (a wrapped summary over its
+  // section's label and icon, #2370). A badge's figure sits wholly inside
+  // its icon and is left alone.
+  runs.forEach((A) => icons.forEach((I) => {
+    if (I.n.contains(A.n) || A.n.contains(I.n)) return;
+    const w = Math.min(A.b.right, I.b.right) - Math.max(A.b.left, I.b.left);
+    const h = Math.min(A.b.bottom, I.b.bottom) - Math.max(A.b.top, I.b.top);
+    const inside = A.b.left >= I.b.left && A.b.right <= I.b.right && A.b.top >= I.b.top && A.b.bottom <= I.b.bottom;
+    if (!inside && w > 4 && h > Math.min(A.b.height, I.b.height) / 3) add('overlap', `${A.n.textContent.trim().slice(0, 28)} / an icon`);
+  }));
   return out;
 }
 
