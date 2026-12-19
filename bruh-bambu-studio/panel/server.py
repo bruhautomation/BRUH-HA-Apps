@@ -1013,17 +1013,43 @@ async def h_file_delete(request):
     return web.json_response({"ok": True})
 
 
+def _slice_for_printer(panel: Panel, body: dict) -> dict | None:
+    """Slice a model that carries no profiles for the printer named in `printer`.
+
+    The same profiles a print of it would use (`_bare_model_profiles`: the
+    printer's model, the tray's material, the slicer settings sent), so a
+    bare model can be sliced while every printer is busy and printed later
+    from its slice. None when no printer is named or the file has its own
+    profiles (a project, or a request that names them): `slicer.start`
+    slices those as before.
+    """
+    if not body.get("printer") or not body.get("file"):
+        return None
+    row, client = panel.printer(body.get("printer"))
+    prepared = _bare_model_profiles(body, row, client)
+    if prepared is None:
+        return None
+    paths = prepared["paths"]
+    return slicer.start_paths(
+        library.path_of(body["file"]), plate=int(body.get("plate") or 0),
+        machine=Path(paths["machine"]), process=Path(paths["process"]),
+        filaments=[Path(f) for f in paths.get("filaments") or [paths["filament"]]],
+        arrange=True, orient=bool(body.get("orient")), env=panel.studio.env())
+
+
 async def h_slice(request):
     body = await _body(request)
     panel = _panel(request)
     try:
-        job = await asyncio.to_thread(
-            slicer.start, str(body.get("file") or ""), plate=int(body.get("plate") or 0),
-            machine=str(body.get("machine") or ""), process=str(body.get("process") or ""),
-            filaments=[str(f) for f in body.get("filaments") or []],
-            arrange=bool(body.get("arrange")), orient=bool(body.get("orient")),
-            env=panel.studio.env())
-    except (ValueError, LookupError, FileNotFoundError, RuntimeError) as exc:
+        job = await asyncio.to_thread(_slice_for_printer, panel, body)
+        if job is None:
+            job = await asyncio.to_thread(
+                slicer.start, str(body.get("file") or ""), plate=int(body.get("plate") or 0),
+                machine=str(body.get("machine") or ""), process=str(body.get("process") or ""),
+                filaments=[str(f) for f in body.get("filaments") or []],
+                arrange=bool(body.get("arrange")), orient=bool(body.get("orient")),
+                env=panel.studio.env())
+    except (ValueError, LookupError, FileNotFoundError, RuntimeError, OSError) as exc:
         return _err(str(exc))
     job = await _wait_for(panel, job, body.get("wait"))
     return web.json_response({"ok": job["state"] != "failed", "job": job,

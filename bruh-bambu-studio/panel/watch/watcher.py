@@ -1104,6 +1104,12 @@ class PrinterWatch:
                                   repeated=repeated, next_layer=nxt["layer"] if nxt else None,
                                   in_a_row=lens_run(rec.get("checks")))
                      if seen and settings["enabled"] else None)
+            if blind and repeated and status in ("watching", "looking", "basic"):
+                # Most looks so far saw nothing: "Watching. Next look at …"
+                # would say this print is being checked when it is not. The
+                # same shape as covered and dark, then the one thing to do
+                # (which says when the next look is).
+                sentence = f"This print is not being checked. {blind['advice']}"
             return {
                 "enabled": settings["enabled"], "mode": settings["mode"],
                 "sensitivity": settings["sensitivity"], "light": settings["light"],

@@ -813,7 +813,11 @@ label[hidden], [hidden] { display: none !important; }
 .watch details.more { padding: 0; border: 0; border-top: 1px solid var(--line); border-radius: 0; background: transparent; }
 .watch details.more[open] { padding-bottom: 0; }
 .whead { display: flex; align-items: center; gap: var(--sp-2); }
-.whead .hint { margin: 2px 0 0; }
+/* The state pill, then the sentence flowing on under it: the section's
+   whole width, never a column beside the heading. */
+.wstate { margin: 0; }
+.wstate .pill { vertical-align: middle; margin-right: var(--sp-2); }
+.wstate .hint { margin: 0; }
 .wicon { display: grid; place-items: center; width: 32px; height: 32px; flex: none; border-radius: var(--control-radius);
   background: var(--sunk); color: var(--accent); }
 .watch.warn .wicon { color: var(--warn); }
@@ -897,8 +901,6 @@ label[hidden], [hidden] { display: none !important; }
 .plate { display: flex; align-items: center; gap: var(--sp-2); flex-wrap: wrap; }
 .plate .hint { margin: 0; flex: 1 1 180px; }
 @media (prefers-reduced-motion: reduce) { .wtick.looking::after { animation: none; } }
-/* On a phone the sentence under the title says what the pill would. */
-@media (max-width: 639.98px) { .whead .pill { display: none; } }
 
 /* The camera could not see: what, why, and Light and Check now on one row. */
 .wblind { display: grid; gap: var(--sp-1); padding: var(--sp-2) var(--sp-3); border-radius: var(--control-radius); background: var(--warn-bg); color: var(--warn-ink); }
