@@ -6943,18 +6943,62 @@ def _history_cut_short(entity_id, rows, end):
     if changed is None or changed > end.timestamp():
         return ""
     last = None
+    last_state = None
     for row in rows or []:
         if not isinstance(row, dict):
             continue
         when = _iso_epoch(row.get("last_changed") or row.get("last_updated"))
         if when is not None and (last is None or when > last):
-            last = when
+            last, last_state = when, row.get("state")
     if last is None or changed - last <= HISTORY_GAP_S:
+        return ""
+    # A start re-stamps `last_changed` on every entity with the state it
+    # already had, and writes no row because nothing changed: the clock
+    # was reset, no history is missing. The VALUE is compared, never the
+    # stamp (`checks._util.history_cut`); a different value is a real gap.
+    if (live.get("state") is not None and last_state is not None
+            and str(live.get("state")) == str(last_state)
+            and _ha_started_near(changed)):
         return ""
     return (f"Home Assistant's history for {entity_id} stops at "
             f"{_local_text(last)}, but its live state last changed at "
             f"{_local_text(changed)}: the recorder is missing rows. Do not "
             "read a quiet, flat or offline stretch out of this window.")
+
+
+# How far a live `last_changed` may sit from one of Home Assistant's own
+# starts and still be that start re-stamping it — the panel's
+# `checks._util.RESTART_WINDOW_S`. Either side: integrations set up before
+# Core says "started" and some only after it.
+RESTART_WINDOW_S = 600
+
+
+def _ha_started_near(epoch):
+    """True when the logbook has Home Assistant starting within
+    `RESTART_WINDOW_S` of ``epoch`` — the panel's `actions.lifecycle`: a
+    row with no entity, domain ``homeassistant``, message "started".
+    Asked only for a value that did not move; a logbook that cannot be
+    read answers False, so the history keeps its note."""
+    from datetime import datetime, timezone
+    start = datetime.fromtimestamp(epoch - RESTART_WINDOW_S, timezone.utc)
+    stop = datetime.fromtimestamp(epoch + RESTART_WINDOW_S, timezone.utc)
+    rows = ha_api_request(f"/api/logbook/{start.isoformat()}?"
+                          f"{_query({'end_time': stop.isoformat()})}")
+    if not isinstance(rows, list):
+        return False
+    for row in rows:
+        if not isinstance(row, dict) or row.get("entity_id"):
+            continue
+        if str(row.get("domain") or "") != "homeassistant":
+            continue
+        if str(row.get("message") or "").strip().lower() != "started":
+            continue
+        when = row.get("when")
+        when = (float(when) if isinstance(when, (int, float))
+                and not isinstance(when, bool) else _iso_epoch(when))
+        if when is not None and abs(epoch - when) <= RESTART_WINDOW_S:
+            return True
+    return False
 
 
 def _local_text(epoch):
