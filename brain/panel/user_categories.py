@@ -39,6 +39,7 @@ MAX_USER_CATEGORIES = 24
 MAX_TITLE = 60
 MAX_ICON = 4
 MAX_FOCUS = 4000
+MAX_CLARIFY = 300
 
 
 def _load_raw() -> list[dict]:
@@ -83,6 +84,11 @@ def _as_category(entry: dict) -> dict:
         "schedule": schedule,
         "created_at": entry.get("created_at"),
         "user": True,
+        # brAIn's question back when a run could not answer this focus from
+        # the house (`set_clarify`): kept on the card, never a verdict, until
+        # the focus or name is edited or a run makes a card.
+        **({"clarify": str(entry["clarify"])[:MAX_CLARIFY]}
+           if str(entry.get("clarify") or "").strip() else {}),
     }
 
 
@@ -163,10 +169,32 @@ def update(cat_id: str, fields: dict) -> dict | None:
     cats = _load_raw()
     for entry in cats:
         if entry.get("id") == cat_id:
-            entry.update(_clean_fields(fields, partial=True))
+            clean = _clean_fields(fields, partial=True)
+            entry.update(clean)
+            # Editing what the card is about answers brAIn's question.
+            if "focus" in clean or "title" in clean:
+                entry.pop("clarify", None)
             _write(cats)
             return _as_category(entry)
     return None
+
+
+def set_clarify(cat_id: str, question: str) -> bool:
+    """Store (or, with "", clear) brAIn's question back on one card.
+    Nothing else about the card changes. Whether the card exists."""
+    question = " ".join(str(question or "").split())[:MAX_CLARIFY]
+    cats = _load_raw()
+    for entry in cats:
+        if entry.get("id") == cat_id:
+            if (entry.get("clarify") or "") == question:
+                return True
+            if question:
+                entry["clarify"] = question
+            else:
+                entry.pop("clarify", None)
+            _write(cats)
+            return True
+    return False
 
 
 def delete(cat_id: str) -> bool:

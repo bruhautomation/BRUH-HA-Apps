@@ -443,18 +443,22 @@ def said_cause(cause: str = "", context: dict | None = None) -> str:
 
 
 def switched_on_by(operated: dict, scripted: dict,
-                   entity_of: dict | None = None) -> dict[str, list[str]]:
-    """``{entity_id: [name]}`` — the automations and scripts with a step
-    that can switch the entity on (`TURNS_ON`), read off
-    `house_book.operated_by` / `scripted_by`. A step that only names the
-    entity (turns it off, sets a colour) does not count.
+                   entity_of: dict | None = None) -> dict[str, list[dict]]:
+    """``{entity_id: [{"name", "kind", "id"}]}`` — the automations and
+    scripts with a step that can switch the entity on (`TURNS_ON`), read
+    off `house_book.operated_by` / `scripted_by`. A step that only names
+    the entity (turns it off, sets a colour) does not count. ``kind`` is
+    "automation" or "script" and ``id`` its config id, so a reader can
+    find its run (`last_triggered`): being able to switch a light on is
+    not having done it (`brief.ran_then`).
 
     A device action names its entity by its registry id rather than its
     entity id; ``entity_of`` (registry id → entity id) puts it back. A
     target this cannot resolve is left out, never guessed."""
     entity_of = entity_of or {}
-    out: dict[str, list[str]] = {}
-    for table in (operated or {}, scripted or {}):
+    out: dict[str, list[dict]] = {}
+    for kind, table in (("automation", operated or {}),
+                        ("script", scripted or {})):
         for key, rows in table.items():
             eid = str(key) if "." in str(key) else entity_of.get(str(key), "")
             if not eid:
@@ -465,9 +469,11 @@ def switched_on_by(operated: dict, scripted: dict,
                 verb = str(row.get("service") or "").rsplit(".", 1)[-1]
                 name = str(row.get("alias") or "")
                 if verb in TURNS_ON and name:
+                    item = {"name": name, "kind": kind,
+                            "id": str(row.get("id") or "")}
                     names = out.setdefault(eid, [])
-                    if name not in names:
-                        names.append(name)
+                    if item not in names:
+                        names.append(item)
     return out
 
 

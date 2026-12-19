@@ -7578,6 +7578,14 @@ async def _generate(insight_id: str) -> None:
     # too. A scheduled card still waiting when the account has said "not
     # now" is let go with the hold written where "why did this card stop
     # updating" is read; a press is never held.
+    if job.get("scheduled") and cat.get("clarify"):
+        # brAIn asked this card's writer a question and has no answer yet:
+        # a scheduled run would only ask it again. A press still runs.
+        REFRESH_HOLDS[insight_id] = {
+            "why": "waiting on an answer to brAIn's question on this card",
+            "at": int(time.time())}
+        _set_job(insight_id, state="done", error="")
+        return
     paused_until = _rate_limited_now()
     if job.get("scheduled") and paused_until:
         REFRESH_HOLDS[insight_id] = {
@@ -7698,7 +7706,11 @@ async def _generate(insight_id: str) -> None:
         # house; a search run is what its transcript shows it called;
         # unknown (no transcript) is left unsaid.
         gather = str((sent or {}).get("gather_mode") or "")
-        reads_house = True if gather == "snapshot" else None
+        # A snapshot run read what its bundle carried: a bundle with no
+        # entity in it handed the run nothing of the house, and its card
+        # gives no judgement about the house (below).
+        reads_house = (bool(((sent or {}).get("bundle") or {}).get("entities"))
+                       if gather == "snapshot" else None)
         if not not_house and gather == "search":
             sid = str((result.get("meta") or {}).get("session_id") or "")
             reads = (await asyncio.to_thread(
@@ -7708,6 +7720,19 @@ async def _generate(insight_id: str) -> None:
                 reads_house = not card_claims.read_nothing(
                     reads["tools"], _ANALYST_READS)
                 not_house = not reads_house
+        # A reply that asks back instead of answering (`clarify`, typed):
+        # the request was too vague, or not about the house. What it filed
+        # or offered is about the house, so such a reply is still a card.
+        clarify = ("" if obj.get("findings") or obj.get("opportunities")
+                   else " ".join(str(obj.get("clarify") or "").split())[:300])
+        if clarify and question is None and cat.get("user"):
+            # A card the household (or brAIn, for them) wrote the focus of:
+            # the question is kept ON the card, which stays where it is with
+            # no new verdict, until the focus is edited or a run answers.
+            await _ask_back(insight_id, clarify)
+            return
+        if clarify:
+            not_house = True
         if not_house and await _not_a_card(insight_id, question, job):
             return
         if not_house:
@@ -7806,6 +7831,10 @@ async def _generate(insight_id: str) -> None:
         # sentence (`card_verdict.review`), and absent where there is none.
         card_judgement = card_verdict.clean_verdict(
             verdict["obj"].get("verdict"))
+        if not_house or reads_house is False:
+            # Nothing of the house was read (or the run asked back): no
+            # judgement about the house, "all fine" least of all.
+            card_judgement = None
         quiet_card = card_verdict.quiet_now(
             {**obj, "highlights": highlights}, previous, card_judgement) \
             and not from_chat
@@ -8026,6 +8055,10 @@ async def _generate(insight_id: str) -> None:
                        "tags": tags, "html_bytes": len(html.encode())},
                 tokens=cost or {})
         CARD_FAILURES.pop(insight_id, None)
+        if cat.get("clarify"):
+            # A card made answers brAIn's question back.
+            await asyncio.to_thread(user_categories.set_clarify,
+                                    insight_id, "")
         _set_job(insight_id, state="done", error="")
         log.info("insight %s generated (%s)%s%s", insight_id, insight["title"],
                  f", {len(filed)} new finding(s)" if filed else "",
@@ -8129,6 +8162,20 @@ def _due_stamp(card: dict | None) -> str:
     card = card or {}
     return max(str(card.get("generated_at") or ""),
                str(card.get("checked_at") or ""))
+
+
+async def _ask_back(insight_id: str, clarify: str) -> None:
+    """A household-written card whose run asked back (`clarify`) instead
+    of answering from the house: the question is stored on the card
+    (`user_categories.set_clarify`), so every page draws it in place, and
+    the card is never deleted or given a verdict — a card it already had
+    stays as it was. Cleared when the focus or name is edited, or a run
+    makes a card. The job carries it too, for the page that pressed Create."""
+    await asyncio.to_thread(user_categories.set_clarify, insight_id, clarify)
+    CARD_FAILURES.pop(insight_id, None)
+    log.info("insight %s: brAIn asked back instead of making a card",
+             insight_id)
+    _set_job(insight_id, state="done", error="", clarify=clarify)
 
 
 async def _not_a_card(insight_id: str, question, job: dict) -> bool:
@@ -11327,6 +11374,7 @@ def _category_status(c: dict, insights: dict) -> dict:
                                   or insights.get(c["id"]) or "", now),
             "refresh_hold": REFRESH_HOLDS.get(c["id"]),
             "user": True,
+            **({"clarify": c["clarify"]} if c.get("clarify") else {}),
             "job": {k: JOBS.get(c["id"], {}).get(k) for k in ("state", "error")},
         }
     eff = prompt_store.effective_category(c["id"]) or c
@@ -12018,7 +12066,7 @@ async def h_status(request: web.Request) -> web.Response:
         # a card can say it while the spinner is still turning.
         "jobs": {jid: {k: j.get(k) for k in
                        ("state", "error", "question", "prompt_chars", "entities",
-                        "to_chat")}
+                        "to_chat", "clarify")}
                  for jid, j in JOBS.items()},
         "queue_size": QUEUE.qsize(),
     })
@@ -13117,12 +13165,16 @@ async def h_user_category_create(request: web.Request) -> web.Response:
 async def h_user_category_put(request: web.Request) -> web.Response:
     cat_id = request.match_info["id"]
     body = await request.json()
+    asked = (user_categories.get(cat_id) or {}).get("clarify")
     try:
         cat = user_categories.update(cat_id, body if isinstance(body, dict) else {})
     except ValueError as exc:
         raise web.HTTPBadRequest(text=_exc_text(exc))
     if cat is None:
         raise web.HTTPNotFound(text="no such insight")
+    if asked and not cat.get("clarify") and cat.get("enabled", True):
+        # The edit answered brAIn's question: the card is made now.
+        _enqueue(cat_id)
     return web.json_response(cat)
 
 
@@ -16324,9 +16376,10 @@ _OPERATED: dict[str, list[dict]] = {}
 # ...and each script's sequence (`house_book.scripted_by`, #1310).
 _SCRIPTED: dict[str, list[dict]] = {}
 # Of those, the ones with a step that can switch the entity on, device
-# actions included (`actions.switched_on_by`): what the brief reads
-# before it says who left a light on (#2044).
-_SWITCHED_ON_BY: dict[str, list[str]] = {}
+# actions included (`actions.switched_on_by`): the brief names one beside
+# a light with no recorded cause only when it ran as the light came on
+# (`brief.ran_then`), never for being able to (#2044).
+_SWITCHED_ON_BY: dict[str, list[dict]] = {}
 
 
 async def _recent_history(ids: list[str], hours: float,

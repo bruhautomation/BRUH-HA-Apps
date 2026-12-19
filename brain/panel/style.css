@@ -624,6 +624,10 @@ a.btn {
 .nextstep.unchecked { color: var(--ink-2); }
 /* The one thing to do on a card that is not all fine. */
 .nextstep { margin: var(--sp-2) var(--card-pad) 0; font-size: var(--fs-body); color: var(--ink); }
+/* brAIn's question back on a household-written card (`clarify`), and the
+   one press that answers it: kept on the card until the focus is edited. */
+.nextstep.clarify { font-size: var(--fs-card); line-height: var(--lh-card); font-weight: var(--fw-body); }
+.clarifyrow { margin: var(--sp-2) var(--card-pad) var(--sp-3); }
 /* The figures behind a card's first sentence, one press away (#1298). */
 .carddetails { margin: var(--sp-1) var(--card-pad) 0; color: var(--ink-2); font-size: var(--fs-body); line-height: 1.5; }
 .carddetails > summary {
@@ -2038,6 +2042,13 @@ body.modal-open {
   color: var(--ink-2);
   border: 1px solid color-mix(in srgb, var(--warning) 45%, var(--hairline));
   padding-left: var(--sp-2);
+}
+/* brAIn's question back on a New insight it could not make (`clarify`):
+   the one thing the box is waiting on, so it reads at the 16px floor. */
+.edit-body #newAsk {
+  font-size: var(--fs-card); line-height: var(--lh-card); font-weight: var(--fw-body);
+  color: var(--ink);
+  padding: var(--sp-2); border-radius: var(--radius);
 }
 @media (max-width: 639.98px) {
   .setgrid { grid-template-columns: 1fr; }
