@@ -3123,20 +3123,8 @@
   .topbar-in {
     gap: var(--sp-3);
   }
-  /* Header controls are touch targets here: --btn-h at least. */
-  .topbar .mode-seg button {
-    min-width: var(--btn-h);
-    width: auto;
-    height: var(--btn-h);
-  }
-  /* On a phone the chosen theme is its name alone, so the header still fits
-     beside search and Settings; the others keep their icons. */
-  .topbar .mode-seg button.on {
-    padding: 0 var(--sp-2);
-  }
-  .topbar .mode-seg button.on svg {
-    display: none;
-  }
+  /* Header controls are touch targets here: --btn-h at least. The theme is
+     not among them: it is chosen once, in Settings behind the gear. */
   .topbar .topbar-ctl {
     flex: none;
     width: var(--btn-h);

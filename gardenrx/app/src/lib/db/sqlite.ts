@@ -17,6 +17,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { SCHEMA, TABLE_ORDER, primaryKeyOf, tableOf, type Column, type Table } from './schema';
 import { dbError, type DbRequest, type DbResult, type Filter } from './query';
+import { parseSize, sizeIsVolume } from '@/lib/container';
 
 // The slice of node:sqlite this file uses. @types/node for the Node version
 // the app is checked against predates the module, and a hand-written
@@ -34,6 +35,7 @@ export interface SqliteDb {
 
 const MAX_LIMIT = 10000;
 const SEED_KEY = 'catalog_seed_version';
+const LIQUID_FIX_KEY = 'liquid_stock_by_weight_fixed';
 
 const q = (ident: string) => `"${ident.replace(/"/g, '""')}"`;
 
@@ -368,6 +370,72 @@ export function execute(db: SqliteDb, req: DbRequest): DbResult<unknown> {
 const KEY = Symbol.for('gardenrx.sqlite');
 type Holder = { [KEY]?: SqliteDb };
 
+/** Fluid ounces for an amount a liquid was wrongly kept in, by weight unit. */
+const WEIGHT_AS_FL_OZ: Record<string, number> = { oz: 1, lb: 16, g: 1 / 28.3495 };
+
+/**
+ * Once: a catalog product the catalog sizes in a volume unit is a liquid, and
+ * stock kept for it by weight is moved to fluid ounces. An older catalog gave
+ * a liquid's size as a bare "16 oz", which reads as weight, so its stock was
+ * opened as a 1 lb bag; the corrected catalog row only reaches new installs
+ * (the seed is INSERT OR IGNORE), so the rows an install already has are put
+ * right here. The number is kept and the unit changed (16 oz is 16 fl oz,
+ * 1 lb is 16 fl oz), because the label's number was always fluid ounces.
+ * Only a weight unit is touched; a row already in a volume or a count is left
+ * as it is.
+ */
+export function fixLiquidsStockedByWeight(db: SqliteDb, seedFile: string): void {
+  const done = db
+    .prepare('SELECT "value" FROM "gardenrx_meta" WHERE "key" = ?')
+    .all(LIQUID_FIX_KEY);
+  if (done.length || !fs.existsSync(/*turbopackIgnore: true*/ seedFile)) return;
+  const data = JSON.parse(fs.readFileSync(/*turbopackIgnore: true*/ seedFile, 'utf8')) as Seed;
+  const liquids = (data.tables.products ?? []).filter((p) =>
+    sizeIsVolume(typeof p.price_size === 'string' ? p.price_size : null)
+  );
+  const round = (n: number) => Math.round(n * 100) / 100;
+  db.exec('BEGIN');
+  try {
+    for (const p of liquids) {
+      const have = db
+        .prepare('SELECT "price_size" FROM "products" WHERE "id" = ? AND "brand" = ?')
+        .all(Number(p.id), String(p.brand))[0];
+      if (!have) continue;
+      const label = typeof have.price_size === 'string' ? have.price_size : null;
+      const { size, unit } = parseSize(label);
+      const f = WEIGHT_AS_FL_OZ[unit];
+      if (size != null && f != null && !sizeIsVolume(label)) {
+        db.prepare('UPDATE "products" SET "price_size" = ? WHERE "id" = ?').run(
+          `${round(size * f)} fl oz`,
+          Number(p.id)
+        );
+      }
+      const stock = db
+        .prepare(
+          'SELECT "id", "quantity", "unit", "bottle_size", "bottle_unit" FROM "treatment_inventory" WHERE "product_id" = ?'
+        )
+        .all(Number(p.id));
+      for (const r of stock) {
+        const qf = WEIGHT_AS_FL_OZ[String(r.unit)];
+        if (qf == null) continue;
+        const bf = WEIGHT_AS_FL_OZ[String(r.bottle_unit ?? r.unit)] ?? qf;
+        const bottle = r.bottle_size == null ? null : round(Number(r.bottle_size) * bf);
+        db.prepare(
+          `UPDATE "treatment_inventory" SET "quantity" = ?, "unit" = 'fl oz', "bottle_size" = ?, "bottle_unit" = 'fl oz' WHERE "id" = ?`
+        ).run(round(Number(r.quantity) * qf), bottle, Number(r.id));
+      }
+    }
+    db.prepare('INSERT OR REPLACE INTO "gardenrx_meta" ("key", "value") VALUES (?, ?)').run(
+      LIQUID_FIX_KEY,
+      new Date().toISOString()
+    );
+    db.exec('COMMIT');
+  } catch (e) {
+    db.exec('ROLLBACK');
+    throw e;
+  }
+}
+
 /** Where the database lives. `/data/gardenrx.db` in the add-on. */
 export function databasePath(): string {
   return process.env.GARDENRX_DB_PATH || path.join(process.cwd(), 'gardenrx.db');
@@ -383,6 +451,7 @@ export function getDatabase(): SqliteDb {
     const db = openDatabase(databasePath());
     migrate(db);
     seed(db, seedPath());
+    fixLiquidsStockedByWeight(db, seedPath());
     holder[KEY] = db;
   }
   return holder[KEY]!;

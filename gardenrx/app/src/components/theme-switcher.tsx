@@ -29,10 +29,11 @@ function applyTheme(s: Pick<AppSettings, 'theme_mode' | 'figures'>) {
 }
 
 /**
- * The theme choice. The chosen theme always shows its name (in a phone's
- * header in place of its icon, to fit), so a person can see why the page
- * looks the way it does; `labels="all"`
- * (Settings, where there is room) names every choice.
+ * The theme choice: in the sidebar's foot on a wide screen and in Settings.
+ * A phone's header does not carry it (it is set once, and took half the
+ * header); there the gear leads to Settings. The chosen theme always shows its
+ * name, so a person can see why the page looks the way it does;
+ * `labels="all"` (Settings, where there is room) names every choice.
  */
 export function ThemeSwitcher({
   settings,
