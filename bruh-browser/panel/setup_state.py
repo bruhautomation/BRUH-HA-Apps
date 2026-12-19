@@ -3,18 +3,23 @@
 Nothing here is a flag the panel set when somebody pressed a button: a step
 is done when the thing it asks for is there.
 
-1. The Claude extension is in Chrome's profile
-   (`Default/Extensions/<id>/<version>/manifest.json`), at a version the docs
-   accept (1.0.36 or later), and not switched off in the profile's
-   preferences when they say so.
-2. The extension is signed in to claude.ai. That lives inside the
-   extension's own storage, which nothing outside it can read, so this step
-   is proved by the Test (step 5) and said to be unknown until then — never
-   claimed.
-3. Claude Code is signed in with a Claude account: `~/.claude/.credentials.json`
+The numbers are the order the page shows them in, top to bottom: Claude
+Code's sign-in first, because both ways of driving the browser need it,
+then the extension's steps. Errands (`setup_step`), their sentences and
+brAIn name a step by this number.
+
+1. Claude Code is signed in with a Claude account: `~/.claude/.credentials.json`
    carries a `claudeAiOauth` token, its own or the one borrowed from brAIn
    (`brain_login`), and the step says which. An API key (in `~/.claude.json` or the
    environment) is called out, because it keeps the Chrome integration off.
+2. The Claude extension is in Chrome's profile
+   (`Default/Extensions/<id>/<version>/manifest.json`), at a version the docs
+   accept (1.0.36 or later), and not switched off in the profile's
+   preferences when they say so.
+3. The extension is signed in to claude.ai. That lives inside the
+   extension's own storage, which nothing outside it can read, so this step
+   is proved by the Test (step 5) and said to be unknown until then — never
+   claimed.
 4. The extension acts without asking in this Chrome. Every errand tells it
    so (`runner.environment`: `CLAUDE_CHROME_PERMISSION_MODE`), but whether
    the extension honours that for a script, and what its own settings or
@@ -182,7 +187,7 @@ def steps(last_test: dict | None, last_blocked: dict | None = None) -> list[dict
         tested = {"status": "not_yet",
                   "detail": test.get("error") or test.get("needs_you")
                   or "The last Test did not finish."}
-        signed = ({"status": "not_yet", "detail": tested["detail"]} if test_step == 2
+        signed = ({"status": "not_yet", "detail": tested["detail"]} if test_step == 3
                   else {"status": "unknown", "detail": (
                       "Cannot be read from outside the extension; the Test "
                       "proves it.")})
@@ -194,9 +199,9 @@ def steps(last_test: dict | None, last_blocked: dict | None = None) -> list[dict
         signed = {"status": "unknown", "detail": (
             "Cannot be read from outside the extension; the Test proves it.")}
     return [
-        {"n": 1, "title": "Install the Claude extension", **ext},
-        {"n": 2, "title": "Sign the extension in to claude.ai", **signed},
-        {"n": 3, "title": "Sign Claude Code in", **code},
+        {"n": 1, "title": "Sign Claude Code in", **code},
+        {"n": 2, "title": "Install the Claude extension", **ext},
+        {"n": 3, "title": "Sign the extension in to claude.ai", **signed},
         {"n": 4, "title": "Let it act without asking", **acting(last_test, last_blocked)},
         {"n": 5, "title": "Test", **tested},
     ]
@@ -209,7 +214,7 @@ def direct(steps_now: list[dict], last_test: dict | None,
     an errand driven like a person that took a step on the screen (`driven`,
     `Errands.last_driven`) proves the same thing, so it counts as the Test
     passing, with when. Ready is the sign-in alone."""
-    code = next((s for s in steps_now if s.get("n") == 3), {})
+    code = next((s for s in steps_now if s.get("n") == 1), {})
     test = last_test or {}
     state = test.get("state")
     proof = driven if driven and (driven.get("created_at") or 0) > (

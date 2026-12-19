@@ -15,12 +15,12 @@ const STATE_WORDS = {
 };
 const STEP_WORDS = { done: "Done", not_yet: "Not yet", unknown: "Not proved yet", running: "Testing…", optional: "Optional" };
 const STEP_ACTIONS = {
-  1: { how: "",
-       buttons: [["Open the Web Store page", "open", "webstore"], ["Open Chrome's extensions page", "open", "extensions", true]] },
-  2: { how: "Open claude.ai below and sign in, then click the puzzle-piece icon in Chrome's toolbar, open Claude, and sign in there too if it asks.",
-       buttons: [["Open claude.ai", "open", "claude"]] },
-  3: { how: "If brAIn is signed in with your Claude account, this step does itself: this app borrows that sign-in. Otherwise, or if you would rather sign in here: a terminal opens on the browser's screen below, running Claude Code. Choose your Claude account (or type /login); its sign-in page opens in this Chrome. When it says you are signed in, run a Test: the terminal closes by itself.",
+  1: { how: "If brAIn is signed in with your Claude account, this step does itself: this app borrows that sign-in. Otherwise, or if you would rather sign in here: a terminal opens on the browser's screen below, running Claude Code. Choose your Claude account (or type /login); its sign-in page opens in this Chrome. When it says you are signed in, run a Test: the terminal closes by itself.",
        buttons: [["Open the sign-in window", "terminal"]] },
+  2: { how: "",
+       buttons: [["Open the Web Store page", "open", "webstore"], ["Open Chrome's extensions page", "open", "extensions", true]] },
+  3: { how: "Open claude.ai below and sign in, then click the puzzle-piece icon in Chrome's toolbar, open Claude, and sign in there too if it asks.",
+       buttons: [["Open claude.ai", "open", "claude"]] },
   4: { how: "If the extension still asks before it acts: in the live browser below, click the Claude icon in Chrome's toolbar (or the puzzle-piece icon, then Claude) to open its side panel, and answer its question with Allow, choosing the answer that keeps allowing the site if it offers one. The extension's site permissions page lists the sites it may act on. Then test the extension.",
        buttons: [["Open the extension's site permissions", "open", "permissions"]] },
   5: { how: "Opens example.com and reads its heading: a harmless check that Claude Code can drive this Chrome, and that the extension acts without asking.",
@@ -139,8 +139,9 @@ function renderSetup(data) {
   document.querySelector("main").classList.toggle("setting-up", state.setupOpen);
   $("#setupToggle").setAttribute("aria-expanded", String(state.setupOpen));
   $("#setupToggle").textContent = state.setupOpen ? "Hide setup" : "Setup";
-  // One row per step, once: Claude Code's sign-in (step 3) is both ways',
-  // so it stands above them; each way has its own Test.
+  // One row per step, once, numbered in the order shown: Claude Code's
+  // sign-in (step 1) is both ways', so it stands above them; each way has
+  // its own Test.
   const stepRow = (step, buttons, detail) => {
     const extra = STEP_ACTIONS[step.n] || { how: "", buttons: [] };
     const done = step.status === "done";
@@ -156,10 +157,10 @@ function renderSetup(data) {
         }, label)))));
   };
   const steps = data.setup || [];
-  $("#sharedSteps").replaceChildren(...steps.filter((s) => s.n === 3).map((s) => stepRow(s)));
+  $("#sharedSteps").replaceChildren(...steps.filter((s) => s.n === 1).map((s) => stepRow(s)));
   $("#directSteps").replaceChildren(stepRow({ title: "Test", ...direct.test },
     [["Test like a person", "test-direct", null, direct.test.status !== "not_yet"]], testDetail(direct.test)));
-  $("#steps").replaceChildren(...steps.filter((s) => s.n !== 3).map((s) => stepRow(s, null,
+  $("#steps").replaceChildren(...steps.filter((s) => s.n !== 1).map((s) => stepRow(s, null,
     s.n === 5 ? testDetail(s) : null)));
 }
 
@@ -381,20 +382,57 @@ function afterBox(task) {
   return el("div", { class: "after" }, kids);
 }
 
-// An errand the Claude usage limit stopped: said in the household's words,
-// with when it can go on, and once that has passed, a way to go on.
-function limitBox(task, now) {
-  const at = Number(task.limit_resets_at) || 0;
-  const reset = at && now >= at;
-  const when = at ? new Date(at * 1000).toLocaleTimeString([], { hour: "numeric", minute: "2-digit" }) : "";
-  const head = "The Claude plan was at its usage limit when this errand ran, so it stopped partway.";
-  const text = reset ? `${head} The limit has reset since: it can be run again now.`
-    : at ? `${head} It can be run again after ${when}, when the limit resets.`
-      : `${head} It can be run again once the limit resets.`;
-  const go = reset && task.can_follow_up && !boughtFrom(task.id) ? el("div", { class: "actions" },
-    el("button", { type: "button", onclick: () => errandAction("follow_up", task.id,
-      { words: "Carry on where you stopped." }, "Carrying on in the same tab.") }, "Carry on now")) : null;
-  return el("div", { class: reset ? "callout" : "callout warn" }, el("p", { text }), go);
+// Why an errand did not finish and what to do about it, from its typed
+// ending: a usage limit with when it resets; a setup failure in the add-on's
+// own sentence naming the step to redo; anything else in `ended_reason`,
+// the add-on's sentence for its `failure` code. Never the model's report or
+// the CLI's raw words (`details` says whether those are worth a fold).
+function endingWhy(task, now) {
+  if (task.failure === "usage_limit") {
+    const at = Number(task.limit_resets_at) || 0;
+    const head = "The Claude plan was at its usage limit when this errand ran, so it stopped partway.";
+    if (at && now >= at) return `${head} The limit has reset since: it can be run again now.`;
+    if (at) {
+      const day = new Date(at * 1000).toDateString() !== new Date(now * 1000).toDateString();
+      const when = new Date(at * 1000).toLocaleString([], day ? { weekday: "long", hour: "numeric", minute: "2-digit" }
+        : { hour: "numeric", minute: "2-digit" });
+      return `${head} It can be run again after ${when}, when the limit resets.`;
+    }
+    return `${head} It can be run again once the limit resets.`;
+  }
+  if (task.failure === "setup" && task.setup_step && task.error) return task.error;
+  return task.ended_reason || (task.state === "stopped" ? "It was stopped." : "It could not finish.");
+}
+
+// The recorded words behind a failure, folded under its reason when they
+// add to it: the CLI's or the browser's own message. Not for a usage limit
+// or setup (the reason is already their sentence), a restart (the same
+// sentence), or a reported failure (its report is shown whole below).
+const DETAILED = ["timed_out", "no_start", "no_answer", "run_error", "crash", "not_ready", "own_chrome", "failed"];
+function details(task) {
+  const words = String(task.error || "").trim();
+  if (task.state !== "failed" || !words || words === task.ended_reason) return null;
+  // The model's own report, copied into `error`, is already shown whole.
+  if (String(task.answer || "").includes(words)) return null;
+  if (!DETAILED.includes(task.failure || "failed")) return null;
+  return el("details", { class: "asked-as" }, el("summary", { text: "Details" }), el("p", { text: words }));
+}
+
+// An errand that did not finish: why and what to do, and once a usage limit
+// has reset, a way to go on.
+function endingBox(task, now) {
+  const limit = task.failure === "usage_limit" && task.state === "failed";
+  const reset = limit && Number(task.limit_resets_at) && now >= Number(task.limit_resets_at);
+  const step = task.setup_step;
+  const buttons = [];
+  if (reset && task.can_follow_up && !boughtFrom(task.id)) buttons.push(el("button", { type: "button",
+    onclick: () => errandAction("follow_up", task.id, { words: "Carry on where you stopped." },
+      "Carrying on in the same tab.") }, "Carry on now"));
+  if (step) buttons.push(el("button", { type: "button", class: "ghost",
+    onclick: () => showStep(step) }, `Show setup step ${step}`));
+  const tone = limit ? (reset ? "callout" : "callout warn") : task.state === "stopped" ? "callout warn" : "callout bad";
+  return el("div", { class: tone }, el("p", { text: endingWhy(task, now) }), details(task),
+    buttons.length ? el("div", { class: "actions" }, buttons) : null);
 }
 
 function errandNodes(task, named) {
@@ -422,13 +460,8 @@ function errandNodes(task, named) {
   if (live) kids.push(el("p", { class: "progress" }, el("span", { class: "spinner", "aria-hidden": "true" }),
     el("span", { text: task.progress || "Working" })));
   if (task.state === "needs_you") kids.push(questionBox(task));
-  if (task.failure === "usage_limit" && task.state === "failed") kids.push(limitBox(task, now));
-  else if (task.error && task.state !== "needs_you") {
-    const step = task.setup_step;
-    kids.push(el("div", { class: task.state === "stopped" ? "callout warn" : "callout bad" },
-      el("p", { text: task.error }),
-      step ? el("div", { class: "actions" }, el("button", { type: "button", class: "ghost",
-        onclick: () => showStep(step) }, `Show setup step ${step}`)) : null));
+  if (task.state === "failed" || (task.state === "stopped" && (task.ended_reason || task.error))) {
+    kids.push(endingBox(task, now));
   }
   if (task.order_placed) kids.push(el("div", { class: "callout good" },
     el("strong", { text: `Order placed${task.order_number ? ` (${task.order_number})` : ""}` })));
@@ -475,13 +508,7 @@ const STALE_S = 12 * 3600;
 function staleEnding(task) {
   if (task.state !== "failed" && task.state !== "stopped") return [];
   const now = state.data?.now || Date.now() / 1000;
-  let why = task.ended_reason || (task.state === "stopped" ? "It was stopped." : "It could not finish.");
-  if (task.failure === "usage_limit") {
-    const at = Number(task.limit_resets_at) || 0;
-    why = at && now < at
-      ? `The Claude plan was at its usage limit; it resets at ${new Date(at * 1000).toLocaleTimeString([], { hour: "numeric", minute: "2-digit" })}.`
-      : "The Claude plan was at its usage limit when it ran; the limit has reset since.";
-  }
+  const why = endingWhy(task, now);
   // What became of the cart is said only where it is known: an ordinary
   // errand never buys, so its partial cart was not bought; a purchase that
   // ended early may have pressed the order button first, so it is told to
