@@ -2,6 +2,12 @@
 
 All notable changes to **brAIn**, newest first. This project adheres to [Semantic Versioning](https://semver.org).
 
+## 5.5.160
+
+### Removed
+
+- Reverted the changes of #1099 for now: the development loop's own monitor found that the run which made them used a test-runner flag its rules forbid. They are being redone and checked again (#2322, #2324, #2326).
+
 ## 5.5.159
 
 ### Fixed
