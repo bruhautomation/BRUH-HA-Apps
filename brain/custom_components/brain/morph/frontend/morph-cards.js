@@ -60,7 +60,7 @@ export const KINDS = {
   person: { name: 'Person', description: 'Who is home, and since when.', domains: ['person'] },
   weather: { name: 'Weather', description: 'Now and the forecast.', domains: ['weather'] },
   alarm: { name: 'Alarm', description: 'The alarm’s modes as buttons; disarming asks twice.', domains: ['alarm_control_panel'] },
-  scenes: { name: 'Scenes', description: 'A row of scenes, with the one the lights are still in lit.', domains: ['scene'], multi: true },
+  scenes: { name: 'Scenes', description: 'A row of scenes, with the one last set lit.', domains: ['scene'], multi: true },
   entity: { name: 'Entity', description: 'Any entity as a strip with its state.', domains: null },
   note: { name: 'Note', description: 'A line of words on the dashboard.', note: true },
 };

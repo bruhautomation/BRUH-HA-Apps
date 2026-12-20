@@ -385,7 +385,7 @@ ${STATUS_RULES}
 .colb{flex:1;display:flex;flex-direction:column;align-items:center;gap:4px;height:100%;justify-content:flex-end;min-width:0;border:0;background:none;padding:0;font:inherit;color:inherit;cursor:pointer}
 .colbar{width:100%;border-radius:8px;transition:filter .2s var(--ease),height .5s var(--ease)}
 .colb:hover .colbar{filter:brightness(1.35)}
-.colv{font-size:12px;line-height:16px;min-height:16px;color:var(--muted);white-space:nowrap}
+.colv{font-size:12px;color:var(--muted);white-space:nowrap}
 .coll{font-size:12px;line-height:16px;min-height:16px;color:var(--quiet);white-space:nowrap}
 .crumbs{display:flex;align-items:center;gap:8px;flex-wrap:wrap}
 .crumb{background:none;border:0;padding:0 2px;margin:0;min-height:32px;font-size:12px;font-weight:700;letter-spacing:.12em;text-transform:uppercase;color:var(--quiet);cursor:pointer}

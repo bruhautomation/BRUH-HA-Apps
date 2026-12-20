@@ -96,13 +96,9 @@ def install_docs() -> None:
             paths.write_text(dst, new)
         if name == "AGENTS.md":
             # The house's own cards were written under the rules of their
-            # day: a change of the rules asks once to check them again. A
-            # card type's code (types/<slug>.js) keeps the same contract as
-            # a card file, so it is checked too: left out, a house-made
-            # vacuum or sleep card built as a type never met a rule change.
+            # day: a change of the rules asks once to check them again.
             learning.card_rules_changed(learning.card_rules(new),
-                                        [f"cards/{p.name}" for p in paths.CARDS_DIR.glob("*.js")]
-                                        + [f"types/{p.name}" for p in paths.TYPES_DIR.glob("*.js")])
+                                        [p.name for p in paths.CARDS_DIR.glob("*.js")])
     readme = paths.CARDS_DIR / "README.md"
     if not readme.exists() and (paths.DEFAULTS / "cards-README.md").exists():
         shutil.copyfile(paths.DEFAULTS / "cards-README.md", readme)
