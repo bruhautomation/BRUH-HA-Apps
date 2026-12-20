@@ -5,6 +5,18 @@ All notable changes to the **BRUH Minecraft Server** add-on are documented here.
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and this
 project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## 1.21.6
+
+### Changed
+
+- When there is no room for the picture pads beside a child (a wall, water, a protected place), the companion puts them at the nearest safe spot within 10 blocks and shows the child the way in chat and with sparkles; the question card says where the pads went (#2433).
+- The companion card's "What it did" and "What it said" say plainly what was built, changed or said, who asked or that it did it on its own, use the panel's short date and time, and no longer show "(done)" (#2436).
+
+### Fixed
+
+- Questions that could not be asked are one short line per child (with the reason) that opens to each question and its choices (#2434).
+- Quick chat's box and Send button are greyed out while nobody is online and come back when someone joins (#2435).
+
 ## 1.21.5
 
 ### Changed

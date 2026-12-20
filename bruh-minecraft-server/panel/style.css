@@ -1367,3 +1367,11 @@ details[open] > summary .chev { transform: rotate(90deg); }
 .whitelist-bar.is-on { box-shadow: inset 4px 0 0 var(--accent-ink); }
 .whitelist-bar p { margin: 0; flex: 1 1 16rem; }
 .whitelist-bar .btn { flex: none; }
+/* Quick chat with nobody online (#2435): the box and Send read as off. */
+#f-say input:disabled, #f-say .btn:disabled { opacity: .5; cursor: not-allowed; }
+#f-say .btn-primary:disabled:hover { background: var(--primary-btn); }
+/* A group of questions that were not asked: one line that opens to each. */
+.companion-list li.companion-group { display: block; }
+.companion-group summary { cursor: pointer; display: list-item; padding: var(--sp-3) 0; line-height: var(--lh-body); }
+.companion-group summary::marker { color: var(--muted); }
+.companion-group summary .muted { display: block; overflow-wrap: anywhere; }
