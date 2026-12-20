@@ -2,6 +2,12 @@
 
 All notable changes to **brAIn**, newest first. This project adheres to [Semantic Versioning](https://semver.org).
 
+## 5.5.169
+
+### Removed
+
+- Reverted 5.5.168 (#1124) for now: the development loop's own monitor flagged how it was made, not what it does, and it is being redone (#2445, #2446, #2447, #2448, #2449).
+
 ## 5.5.167
 
 ### Changed
