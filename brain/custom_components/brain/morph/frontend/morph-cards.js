@@ -60,7 +60,7 @@ export const KINDS = {
   person: { name: 'Person', description: 'Who is home, and since when.', domains: ['person'] },
   weather: { name: 'Weather', description: 'Now and the forecast.', domains: ['weather'] },
   alarm: { name: 'Alarm', description: 'The alarm’s modes as buttons; disarming asks twice.', domains: ['alarm_control_panel'] },
-  scenes: { name: 'Scenes', description: 'A row of scenes, with the one last set lit.', domains: ['scene'], multi: true },
+  scenes: { name: 'Scenes', description: 'A row of scenes, with the one the lights are still in lit.', domains: ['scene'], multi: true },
   entity: { name: 'Entity', description: 'Any entity as a strip with its state.', domains: null },
   note: { name: 'Note', description: 'A line of words on the dashboard.', note: true },
 };
@@ -298,9 +298,9 @@ export function watched(card, hass) {
   if (card.entity) out.add(card.entity);
   (card.entities || []).forEach((e) => out.add(e));
   ((card.options && card.options.actions) || []).forEach((e) => out.add(typeof e === 'string' ? e : e && e.entity));
-  const st = card.entity && hass && hass.states[card.entity];
-  const members = st && st.attributes && st.attributes.entity_id;
-  if (Array.isArray(members)) members.forEach((e) => out.add(e));
+  // What a group or a scene stands for (its `entity_id` attribute): a scene
+  // is lit only while its lights are in it (cards.js `currentScene`).
+  [...out].forEach((e) => { const members = hass && hass.states[e] && hass.states[e].attributes && hass.states[e].attributes.entity_id; if (Array.isArray(members)) members.forEach((x) => out.add(x)); });
   out.delete(undefined);
   return out;
 }

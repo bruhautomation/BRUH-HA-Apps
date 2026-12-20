@@ -2,6 +2,13 @@
 
 All notable changes to **brAIn**, newest first. This project adheres to [Semantic Versioning](https://semver.org).
 
+## 5.5.171
+
+### Fixed
+
+- A row of scenes no longer keeps a scene lit after every light it sets was switched off, on a scenes card, a room's or floor's heading and the house-wide row (#2447).
+- The 7-day and hourly bars of a temperature or other reading show every day's value on a phone, and a cold day is no longer drawn as an empty bar beside days a degree warmer, below zero too; amounts still stand on zero (#2448).
+
 ## 5.5.170
 
 ### Changed

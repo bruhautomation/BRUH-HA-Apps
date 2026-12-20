@@ -1362,17 +1362,33 @@ export function sceneWords(names) {
   const shared = parts.length > 0 && parts.every((m) => m && m[1].toLowerCase() === p0);
   return names.map((n, i) => (shared ? parts[i][2] : n));
 }
-function activeScene(hass, ids) {
+// The scene a row shows as current, one rule for a scenes card, a room's
+// and a floor's title-row scenes and the house-wide row: the one applied
+// last (a scene's state is when it was applied) within 12 hours, while its
+// lights are still in it. It is not once every light, switch or fan it sets
+// (its `entity_id` attribute) is off and went off after it was applied:
+// Dinner stayed lit over a dark room after the lights were switched off by
+// hand. A scene that itself turns them off (Off) still holds, since they
+// went off as it was applied (within SCENE_SETTLE_MS); a scene that does
+// not say what it sets is read by when it was applied alone.
+const SCENE_SETTLE_MS = 15000;
+const SCENE_SETS = new Set(['light', 'switch', 'fan']);
+function sceneHolds(hass, st, at) {
+  const set = [].concat((st.attributes || {}).entity_id || []).filter((e) => SCENE_SETS.has(domainOf(e)) && hass.states[e]);
+  return !set.length || set.some((e) => { const x = hass.states[e]; return x.state !== 'off' || !(Date.parse(x.last_changed) > at + SCENE_SETTLE_MS); });
+}
+export function currentScene(hass, ids) {
   let best = null, bt = 0;
-  ids.forEach((e) => { const st = hass.states[e]; const t = st ? Date.parse(st.state) : 0; if (t > bt) { bt = t; best = e; } });
-  return Date.now() - bt < 12 * 3600000 ? best : null;
+  (ids || []).forEach((e) => { const st = hass.states[e]; const t = st ? Date.parse(st.state) : 0; if (t > bt) { bt = t; best = e; } });
+  if (!best || Date.now() - bt > 12 * 3600000) return null;
+  return sceneHolds(hass, hass.states[best], bt) ? best : null;
 }
 const scenes = {
   item: { span: 3, grow: 4, full: true },
   accent: () => 'var(--violet)',
   face: (ctx) => {
     const ids = ctx.card.entities || [];
-    const cur = activeScene(ctx.hass, ids);
+    const cur = currentScene(ctx.hass, ids);
     const names = sceneWords(ids.map((e) => shortName(friendly(ctx.hass, e), ctx.sec.title)));
     return `<div class="scenes">${ids.map((e, i) => `<button type="button" class="wd" data-ctl="1" data-act="scene" data-v="${esc(e)}" aria-pressed="${cur === e}">${esc(names[i])}</button>`).join('')}</div>`;
   },
