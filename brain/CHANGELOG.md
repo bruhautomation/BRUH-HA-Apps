@@ -2,6 +2,19 @@
 
 All notable changes to **brAIn**, newest first. This project adheres to [Semantic Versioning](https://semver.org).
 
+## 5.5.167
+
+### Changed
+
+- The frost warning comes once a winter, and again only when a night is colder or something new is exposed, naming it; measured pipe and water-line risk is raised as before (#2412).
+- A question brAIn cannot answer as asked shows brAIn's one question in its place, with no card or verdict (#2409).
+
+### Fixed
+
+- The morning brief no longer blames automations that did not run, and no longer lists a light an automation deliberately keeps in a colour, such as an alarm indicator (#2405).
+- A low battery on a remote or button that starts an automation is raised (with "Charge it" for rechargeable ones), and brAIn can say why it held any low battery back (#2406).
+- A temperature that is a sensor's reading is shown in your units, and a finding whose figure disagrees with the reading is refused (#2410).
+
 ## 5.5.166
 
 ### Changed
