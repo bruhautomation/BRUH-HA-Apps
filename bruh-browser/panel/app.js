@@ -303,9 +303,14 @@ function cartTable(cart, task) {
     : cart.on_review_page ? (finished ? "In the cart: read back from the store's cart page."
       : "In the cart when it last checked the store's cart page; it stopped before checking again.")
       : "Found, not confirmed in the cart: it did not read these back from the store's cart page.";
+  // An errand that failed or was stopped never reached a checkout it
+  // finished reading, so its total is what it last saw, not a confirmed one.
+  const unfinished = task && (task.state === "failed" || task.state === "stopped");
   const total = cart.total === null || cart.total === undefined
     ? el("td", { class: "n unconfirmed", colspan: "2", text: "Not confirmed at checkout" })
-    : el("td", { class: "n", colspan: "2", text: money(cart.total, cur) });
+    : unfinished ? el("td", { class: "n unconfirmed", colspan: "2",
+      text: `${money(cart.total, cur)}, not confirmed at checkout` })
+      : el("td", { class: "n", colspan: "2", text: money(cart.total, cur) });
   const rows = cart.items.map((it) => el("tr", {},
     el("td", { text: it.name }), el("td", { class: "n", text: `× ${it.quantity}` }),
     el("td", { class: "n", text: money(it.price, cur) })));
@@ -505,6 +510,27 @@ const STALE_S = 12 * 3600;
 // part of a cart it had found, and a way to go again. Try again is a new
 // errand through the same route and gates as New errand: it builds a cart at
 // most, and a purchase or the setup Test is never offered it.
+// The part of a cart a folded errand had found before it stopped, readable
+// without opening it: each item's name and price as the errand recorded
+// them (the first few, then how many more), and that the prices were never
+// confirmed at checkout. An ordinary errand never buys, so nothing was.
+const PARTIAL_SHOWN = 3;
+function partialCart(cart) {
+  const items = cart.items;
+  const cur = cart.currency || "";
+  const shown = items.length > PARTIAL_SHOWN + 1 ? items.slice(0, PARTIAL_SHOWN) : items;
+  const rows = shown.map((it) => el("li", {},
+    el("span", { class: "what", text: `${it.name}${it.quantity > 1 ? ` × ${it.quantity}` : ""}` }),
+    el("span", { class: "n", text: it.price === null || it.price === undefined ? "No price seen" : money(it.price, cur) })));
+  const more = items.length - shown.length;
+  if (more) rows.push(el("li", { class: "muted" }, el("span", { text: `+${more} more` })));
+  const n = items.length;
+  return el("div", { class: "stale-found" },
+    el("p", { text: `Before it stopped it had found ${n === 1 ? "this" : `these ${n} items`}${cart.store ? ` at ${cart.store}` : ""}:` }),
+    el("ul", { class: "partial" }, rows),
+    el("p", { class: "muted", text: `${n === 1 ? "The price is" : "Prices are"} as it last saw ${n === 1 ? "it" : "them"}, not confirmed at checkout. Nothing was bought.` }));
+}
+
 function staleEnding(task) {
   if (task.state !== "failed" && task.state !== "stopped") return [];
   const now = state.data?.now || Date.now() / 1000;
@@ -517,8 +543,9 @@ function staleEnding(task) {
   const cart = task.cart || task.found_cart;
   const n = cart && Array.isArray(cart.items) ? cart.items.length : 0;
   let found = "";
+  let partial = null;
   if (ordinary && n && task.order_placed !== true) {
-    found = ` Before it stopped it had found ${n} item${n === 1 ? "" : "s"}${cart.store ? ` at ${cart.store}` : ""}; nothing was bought.`;
+    partial = partialCart(cart);
   } else if (task.kind === "errand" && task.purchase) {
     found = task.order_placed ? " The order was placed before it stopped."
       : ` It may have placed the order before it stopped: check your orders${cart && cart.store ? ` at ${cart.store}` : " at the shop"} before buying again.`;
@@ -531,7 +558,7 @@ function staleEnding(task) {
       setTimeout(() => document.getElementById(`fu-${task.id}`)?.focus(), 50); } }, "Follow up"));
   if (task.setup_step) buttons.push(el("button", { type: "button", class: "ghost",
     onclick: () => showStep(task.setup_step) }, `Show setup step ${task.setup_step}`));
-  return [el("p", { class: "stale-why", text: `${why}${found}` }),
+  return [el("p", { class: "stale-why", text: `${why}${found}` }), partial,
     buttons.length ? el("div", { class: "actions" }, buttons) : null].filter(Boolean);
 }
 
