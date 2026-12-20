@@ -212,26 +212,48 @@ const stopNote = (stop, t1, who) => (stopSaid(stop, t1) ? `<p class="sm ovnote">
 // A line as one or more runs of readings: a stretch with none breaks it rather than being bridged.
 const runsOf = (pts) => { const out = []; let cur = []; pts.forEach((p) => { if (isFinite(p[1])) cur.push(p); else if (cur.length) { out.push(cur); cur = []; } }); if (cur.length) out.push(cur); return out; };
 
-// A value over each bar only where every value fits over its bar: a day
-// of 24 hourly bars on a phone printed "72.4°F" two dozen times over one
-// another (#2371). Where they do not fit (a container query at the width
-// the values need, 6.5px a character at 12px), only the highest bar keeps
-// its value; the rest are a tap away. A label at either end of a long row
-// is anchored to the chart's edge instead of hanging past it.
-function barsHtml(points, color, act, fmtv, labelOf) {
-  const vals = points.map((p) => p.v).filter((v) => v != null && isFinite(v));
+// A value over each bar wherever it fits: a day of 24 hourly bars on a
+// phone printed "72.4°F" two dozen times over one another (#2371). Each
+// value is said whole where all of them fit (a container query at the width
+// they need, 6.5px a character at 12px), then in its short form ("-3.4°",
+// the unit left to the heading) where those fit, so a week's seven days each
+// keep their figure on a phone; only where even those do not fit does the
+// highest bar alone keep its value, the rest a tap away. A label at either
+// end of a long row is anchored to the chart's edge instead of hanging past
+// it.
+//
+// `opts.level`: the bars are a level (a temperature, a humidity), not an
+// amount. An amount (a meter's day) stands on zero; a level's zero means
+// nothing (0°F is not "no temperature"), and measured from zero, or from the
+// row's own lowest value, a cold day drew as an empty bar beside days a
+// degree warmer. A level stands on a floor half the row's spread below its
+// lowest value, so the lowest day is a third of the tallest, never empty,
+// below zero too. The tallest bar is what the row's 84px leaves under its
+// value and over its label (two 16px lines and two 4px gaps): drawn 64px,
+// the top 20px were squeezed off and days apart stood the same height.
+const BAR_MAX = 44;
+const SPAN_UNITS = new Set(['s', 'min', 'h']);
+const shortUnit = (unit) => (SPAN_UNITS.has(unit) ? unit : String(unit || '').startsWith('°') ? '°' : unit === '%' ? '%' : '');
+function barsHtml(points, color, act, fmtv, labelOf, opts) {
+  const o = opts || {};
+  const has = (p) => p.v != null && isFinite(p.v);
+  const vals = points.filter(has).map((p) => p.v);
   if (!vals.length) return '<p class="sm">Nothing recorded for this stretch.</p>';
-  const lo = Math.min(0, ...vals), hi = Math.max(...vals) || 1;
-  const words = points.map((p) => (p.v == null ? '' : fmtv(p.v)));
+  let lo, hi;
+  if (o.level) { const a = Math.min(...vals); hi = Math.max(...vals); lo = a - (hi > a ? (hi - a) / 2 : Math.abs(a) || 1); } else { lo = Math.min(0, ...vals); hi = Math.max(...vals) || 1; }
+  const words = points.map((p) => (has(p) ? fmtv(p.v) : ''));
+  const shorts = points.map((p) => (has(p) ? fmt(p.v, shortUnit(o.unit)) : ''));
   const n = points.length;
-  const need = Math.ceil(n * (Math.max(...words.map((w) => w.length)) * 6.5 + 2) + 4 * (n - 1));
-  const peak = points.reduce((m, p, i) => (p.v != null && (m < 0 || p.v > points[m].v) ? i : m), -1);
+  const width = (ws) => Math.ceil(n * (Math.max(...ws.map((w) => w.length)) * 6.5 + 2) + 4 * (n - 1));
+  const need = width(words), needShort = Math.min(need, width(shorts));
+  const peak = points.reduce((m, p, i) => (has(p) && (m < 0 || p.v > points[m].v) ? i : m), -1);
   const edge = (i) => (n > 8 && i === 0 ? ' style="align-self:flex-start"' : n > 8 && i === n - 1 ? ' style="align-self:flex-end"' : '');
-  const cq = `cq${need}`;
-  return `<style>@container (max-width:${need - 1}px){.cols.${cq} .colv.cvx{visibility:hidden}}</style><div class="cols ${cq}" data-hv>${points.map((p, i) => {
-    const h = p.v == null ? 2 : Math.max(3, ((p.v - lo) / (hi - lo || 1)) * 64);
+  const cq = `cq${need}-${needShort}`;
+  const said = (i) => (words[i] === shorts[i] ? esc(words[i]) : `<span class="cvf">${esc(words[i])}</span><span class="cvs">${esc(shorts[i])}</span>`);
+  return `<style>.cols.${cq} .cvs{display:none}@container (max-width:${need - 1}px){.cols.${cq} .cvf{display:none}.cols.${cq} .cvs{display:inline}}@container (max-width:${needShort - 1}px){.cols.${cq} .colv.cvx{visibility:hidden}}</style><div class="cols ${cq}" data-hv>${points.map((p, i) => {
+    const h = !has(p) ? 2 : Math.max(3, ((p.v - lo) / (hi - lo || 1)) * BAR_MAX);
     const tip = `${esc(labelOf(p) || new Date(p.t).toLocaleTimeString([], { hour: 'numeric' }))} · ${esc(fmtv(p.v))}`;
-    const inner = `<span class="colv${i === peak ? '' : ' cvx'}"${edge(i)}>${esc(words[i])}</span><span class="colbar" style="height:${h}px;background:${mix(color, p.hot ? 85 : 55)}"></span><span class="coll"${edge(i)}>${esc(labelOf(p))}</span>`;
+    const inner = `<span class="colv${i === peak ? '' : ' cvx'}"${edge(i)}>${said(i)}</span><span class="colbar" style="height:${h}px;background:${mix(color, p.hot ? 85 : 55)}"></span><span class="coll"${edge(i)}>${esc(labelOf(p))}</span>`;
     // A bar that opens nothing is not a button.
     return act ? `<button type="button" class="colb" data-act="${act}" data-v="${p.t}" data-tip="${tip}" aria-label="${esc(labelOf(p))}: ${esc(fmtv(p.v))}">${inner}</button>` : `<span class="colb" style="cursor:default" data-tip="${tip}">${inner}</span>`;
   }).join('')}</div>`;
@@ -465,7 +487,7 @@ function hxReading(hass, card, st, H, color, name, meter, unit) {
     const peak = vals.reduce((m, p) => (p.v != null && (!m || p.v > m.v) ? p : m), null);
     const label = (p) => (week ? new Date(p.t).toLocaleDateString([], { weekday: 'short' }) : hourLabel(p));
     // A day's bar opens that day; an hour's bar opens that hour.
-    return `<div class="hx" style="--c:${color}">${head}${barsHtml(vals, color, week ? 'h-day' : 'h-hour', fv, label)}${hxNums([[fv(sum), week ? 'in 7 days' : day != null ? 'that day' : 'in 24 h'], [peak ? fv(peak.v) : '—', week ? 'busiest day' : 'busiest hour'], [peak ? (week ? new Date(peak.t).toLocaleDateString([], { weekday: 'long' }) : clock(peak.t)) : '—', week ? 'on' : 'at']])}</div>`;
+    return `<div class="hx" style="--c:${color}">${head}${barsHtml(vals, color, week ? 'h-day' : 'h-hour', fv, label, { unit })}${hxNums([[fv(sum), week ? 'in 7 days' : day != null ? 'that day' : 'in 24 h'], [peak ? fv(peak.v) : '—', week ? 'busiest day' : 'busiest hour'], [peak ? (week ? new Date(peak.t).toLocaleDateString([], { weekday: 'long' }) : clock(peak.t)) : '—', week ? 'on' : 'at']])}</div>`;
   }
   let pts;
   if (week) {
@@ -488,7 +510,7 @@ function hxReading(hass, card, st, H, color, name, meter, unit) {
     drill = `<div class="row" style="flex-wrap:wrap;gap:0 14px">${days.map((d) => `<button type="button" class="wd" data-act="h-day" data-v="${d}">${esc(new Date(d).toLocaleDateString([], { weekday: 'short' }))}</button>`).join('')}</div>`;
   } else {
     const hrs = stats(hass, card.entity, start, now, 'hour');
-    if (Array.isArray(hrs) && hrs.length > 1) drill = `<span class="small">Each hour · tap one for its readings</span>${barsHtml(hrs.map((p) => ({ t: p.t, v: p.mean })), color, 'h-hour', fv, hourLabel)}`;
+    if (Array.isArray(hrs) && hrs.length > 1) drill = `<span class="small">Each hour · tap one for its readings</span>${barsHtml(hrs.map((p) => ({ t: p.t, v: p.mean })), color, 'h-hour', fv, hourLabel, { level: true, unit })}`;
   }
   const cur = parseFloat(st.state);
   const stop = day == null ? stoppedAt(pts, cur, st) : null;
@@ -549,7 +571,7 @@ function blockOne(hass, card, st, H, color, name) {
         }
         const pts = week.map((p) => ({ t: p.t, v: val(p) }));
         const today = pts[pts.length - 1];
-        return `<div class="rowb"><b style="font-size:13px">${meter ? 'Today ' + esc(fv(today && today.v)) : 'Daily average · 7 days'}</b></div>${barsHtml(pts.map((p) => ({ ...p, hot: p.t === (today && today.t) })), color, 'h-day', fv, (p) => new Date(p.t).toLocaleDateString([], { weekday: 'short' }))}`;
+        return `<div class="rowb"><b style="font-size:13px">${meter ? 'Today ' + esc(fv(today && today.v)) : 'Daily average · 7 days'}</b></div>${barsHtml(pts.map((p) => ({ ...p, hot: p.t === (today && today.t) })), color, 'h-day', fv, (p) => new Date(p.t).toLocaleDateString([], { weekday: 'short' }), { level: !meter, unit })}`;
       }
       return hxReading(hass, card, st, H, color, name, meter, unit);
     }
