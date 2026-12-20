@@ -1981,7 +1981,7 @@ function makeCard(catInfo, insight, fallbackId) {
   // needs, in place, on every page, until the focus is edited.
   // And an asked question brAIn could not answer as asked (#2409): no
   // card was made, so its place carries brAIn's question under the one
-  // that was asked, and Answer puts that question back in the ask box.
+  // that was asked, and Answer opens New insight with both.
   if (!insight && !catInfo && job.clarify && !active && !view) {
     card.appendChild(el("p", "nextstep clarify", job.clarify));
     const answer = el("button", "btn small clarifyanswer", "Answer");
@@ -1989,10 +1989,12 @@ function makeCard(catInfo, insight, fallbackId) {
     tip(answer, "Ask again with what brAIn needs");
     answer.addEventListener("click", (ev) => {
       ev.stopPropagation();
-      const box = $("#askInput");
-      if (!box) return;
-      box.value = `${job.question || ""} `.trimStart();
-      box.focus();
+      // The New insight box, with what was asked and brAIn's question
+      // above it: the same box a written card's Answer opens.
+      openNewInsight();
+      $("#newFocus").value = job.question || "";
+      $("#newAsk").textContent = job.clarify;
+      $("#newAsk").hidden = false;
     });
     const row = el("div", "clarifyrow");
     row.appendChild(answer);
