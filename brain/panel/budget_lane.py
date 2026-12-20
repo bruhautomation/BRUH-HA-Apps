@@ -216,6 +216,24 @@ def _unusual_bar(value: float, baseline: dict, bucket: int,
     return not base.recent_level(baseline, found, unit)
 
 
+def past_food_line(value: float, baseline: dict) -> bool:
+    """Whether a food-storage reading (`kind_of` said `COLD`) is past its
+    alarm line: a freezer warmer than `FREEZER_LIMIT_C`, a fridge
+    warmer than `FRIDGE_LIMIT_C`, decided by its own measured usual. A
+    reading or a usual this cannot convert says True, so nothing unread is
+    settled as safe."""
+    usual = _usual(baseline)
+    unit = str((baseline or {}).get("unit") or "")
+    if usual is None:
+        return True
+    reading_c, usual_c = _celsius(value, unit), _celsius(usual[0], unit)
+    if reading_c is None or usual_c is None:
+        return True
+    limit_c = (FREEZER_LIMIT_C if usual_c <= FREEZER_USUAL_MAX_C
+               else FRIDGE_LIMIT_C)
+    return reading_c > limit_c
+
+
 def _measured_trip(entity_id: str, kind: str, value: float, baseline: dict,
                    bucket: int, unusual_held: bool = False) -> dict | None:
     """A numeric reading outside its band the harmful way, or None.

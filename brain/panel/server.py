@@ -15428,9 +15428,10 @@ def _settled_moves(live: list[dict], now: float
     (a script finishing, a light an automation switched) is held back on
     the same rule or when earlier looks let the same move go twice. Never
     the safety lane (`budget_lane.on_safety_lane`: a lock, an alarm, a
-    door, a leak, smoke or CO), food storage, water or security
-    (`budget_lane.kind_of`; a soil-moisture figure is not water getting
-    out, `budget_lane.water_content`), a tripped safety sensor, a reading
+    door, a leak, smoke or CO), water or security (`budget_lane.kind_of`;
+    a soil-moisture figure is not water getting out,
+    `budget_lane.water_content`), food storage past its alarm line or
+    climbing (#2407), a tripped safety sensor, a reading
     past the freezing limit, a band a drift has widened, or a subject the
     household keeps saying a look passed over wrongly
     (`outcomes.overruled`). What cannot be read holds nothing: the reading
@@ -15495,14 +15496,37 @@ def _settled_moves(live: list[dict], now: float
     return kept, {kind: len(rows) for kind, rows in held.items()}
 
 
+# What each food fridge or freezer read as its changes reached a look's
+# gate, newest last (`resident.sustained_climb`). In memory: a restart
+# starts it again, which can only delay calling a climb by `CLIMB_S`, and
+# the alarm line does not wait for it.
+_COLD_SEEN: dict[str, list[tuple[float, float]]] = {}
+COLD_SEEN_MAX = 40
+
+
 def _settled_why(sig: dict, eid: str, value: float, baseline: dict,
                  bucket: int, now: float, once) -> str:
     """`_settled_moves` for one reading: the trail kind, or ""."""
     klass = _device_class(eid)
-    if budget_lane.kind_of(eid, klass, baseline) and not \
-            budget_lane.water_content(eid, klass):
-        return ""
+    kind = budget_lane.kind_of(eid, klass, baseline)
     unit = str(baseline.get("unit") or "")
+    if kind == budget_lane.COLD:
+        # A food fridge or freezer's compressor swing is settled like any
+        # other reading's (#2407), only while it is under its alarm line
+        # and not climbing: past the line, or rising for `CLIMB_S` without
+        # once falling, it is looked at at once.
+        seen = _COLD_SEEN.setdefault(eid, [])
+        seen.append((now, value))
+        del seen[:-COLD_SEEN_MAX]
+        if budget_lane.past_food_line(value, baseline) or \
+                resident.sustained_climb(seen, now,
+                                         checks.baseline.min_move(unit)):
+            return ""
+        trend = float((baseline.get("trend") or {}).get("spreads") or 0.0)
+        if (baseline.get("trend") or {}).get("consistent") and trend > 0:
+            return ""
+    elif kind and not budget_lane.water_content(eid, klass):
+        return ""
     if numfmt.temperature_unit(unit) and checks.baseline.crosses_safety_limit(
             {"state": value, "attributes": {
                 "device_class": "temperature",
@@ -15519,6 +15543,13 @@ def _settled_why(sig: dict, eid: str, value: float, baseline: dict,
     if eid in once("overruled",
                    lambda: outcomes.overruled(_graded_items(now)), {}):
         return ""
+    # Outdoor soil getting wetter after rain is the rain (#2411), the
+    # reason `base.unusual` gives it too.
+    if (found and found["value"] > found["median"]
+            and eid in _SOIL_SENSORS and not sig.get("finding_ts")
+            and not resident.never_ignore(sig)[0]
+            and _soil_after_rain(now).get(eid)):
+        return "explained"
     noted = _settled_rule(eid, now, once, "base.unusual")
     # The smallest move a person would notice, in this reading's unit: a
     # reading nearer its usual than that is inside its range however tight
@@ -16085,6 +16116,10 @@ def _note_registry(snapshot: dict) -> None:
             labels = [str(x) for x in (reg.get("labels") or []) if x]
             if labels:
                 names[eid]["labels"] = labels[:8]
+            # The integration it reports through, a fact about what it is
+            # where its name is only a guess (#2411).
+            if reg.get("platform"):
+                names[eid]["platform"] = str(reg["platform"])[:40]
         _NAMES.clear()
         _NAMES.update(names)
     except Exception as exc:  # noqa: BLE001
@@ -16913,6 +16948,55 @@ def _controlled_by_rows(entities) -> list[str]:
                 f"{e} " + numfmt.reading(_LIVE_READINGS[e], (
                     _NAMES.get(e) or {}).get("unit")) for e in now[:4]))
     return rows
+
+
+# At most one line per signal in half a batch: the first look is cheap.
+IDENTITY_ROWS_MAX = signals.MAX_BATCH // 2
+
+
+def _identity_rows(entities) -> list[str]:
+    """One line per entity saying what the registry says it is (#2411):
+    the device's model and maker, the integration, its room (and that the
+    room is outdoors) and its labels. Off the last checks pass, never a
+    fetch; an entity nothing is known about has no line."""
+    import thermal  # noqa: PLC0415 — panel-local, as checks/thermal.py
+
+    rows: list[str] = []
+    for eid in dict.fromkeys(str(e) for e in entities or ()):
+        if len(rows) >= IDENTITY_ROWS_MAX:
+            break
+        row = _NAMES.get(eid) or {}
+        dev = _DEVICES.get(_DEVICE_OF.get(eid) or "") or {}
+        bits = []
+        if dev.get("said"):
+            bits.append(f"the registry says it is {dev['said']}")
+        if row.get("platform"):
+            bits.append(f"reports through the {row['platform']} integration")
+        area = str(row.get("area") or "")
+        if area:
+            outdoors = thermal._area_is_outdoors(area)  # noqa: SLF001
+            bits.append(f"placed in the {area}"
+                        + (" (outdoors)" if outdoors else ""))
+        if row.get("class"):
+            bits.append(f"Home Assistant class {row['class']}")
+        if row.get("labels"):
+            bits.append("labelled " + ", ".join(row["labels"][:4]))
+        if not bits:
+            continue
+        name = str(row.get("name") or "")
+        label = f"{eid} ({name})" if name and name != eid else eid
+        rows.append(f"{label}: " + "; ".join(bits))
+    return rows
+
+
+def _weather_line(entities, now: float) -> str:
+    """The rain an outdoor soil reading among these follows, or "" (#2411):
+    `_soil_after_rain`'s sentence, the one `base.unusual` gives."""
+    rained = _soil_after_rain(now)
+    for eid in entities or ():
+        if rained.get(str(eid)):
+            return rained[str(eid)][:1].upper() + rained[str(eid)][1:] + "."
+    return ""
 
 
 def _used_by_rows(entities) -> list[str]:
@@ -17824,6 +17908,8 @@ async def _resident_look(now: float, settings: dict, thinking: str,
         situation_line=await asyncio.to_thread(_situation_line, now),
         rule_records=await asyncio.to_thread(_rule_records, batch),
         passed_over=outcomes.overruled_lines(batch, passed_over),
+        identity=_identity_rows(outcomes.scope_subjects(batch)),
+        weather_line=_weather_line(outcomes.scope_subjects(batch), now),
         inputs=look_inputs)
     TRIAGE_STATE["runs"] = _triage_runs_today(now) + 1
     RESIDENT_STATE["last_look_at"] = now
@@ -18429,6 +18515,8 @@ async def _resident_investigate(signal: dict, now: float, thinking: str,
         used_by=_used_by_rows(about),
         controlled_by=_controlled_by_rows(about),
         on_device=on_device,
+        identity=_identity_rows(about),
+        weather_line=_weather_line(about, now),
         signal_row=rows[0] if rows else "", why=why, refining=refining,
         now_line=_now_line(now),
         examples=await asyncio.to_thread(_outcome_examples, [signal], now,
@@ -19036,6 +19124,8 @@ async def _resident_escalate(case: dict, signal: dict, now: float,
             used_by=_used_by_rows(_signal_entities(signal)),
             controlled_by=_controlled_by_rows(_signal_entities(signal)),
             on_device=_device_rows(_signal_entities(signal))[0],
+            identity=_identity_rows(_signal_entities(signal)),
+            weather_line=_weather_line(_signal_entities(signal), now),
             signal_row=rows[0] if rows else "", why=why, refining=refining,
             prior_case=case, now_line=_now_line(now),
             examples=await asyncio.to_thread(_outcome_examples, [signal], now,
