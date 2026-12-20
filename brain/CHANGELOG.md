@@ -2,6 +2,18 @@
 
 All notable changes to **brAIn**, newest first. This project adheres to [Semantic Versioning](https://semver.org).
 
+## 5.5.165
+
+### Changed
+
+- Morph's rules for house-made media cards say a TV is on only when the TV itself is: idle speakers and music-system players no longer count as screens that are on, and the house is asked once to recheck its cards (#2442).
+
+### Fixed
+
+- Morph's learning pass reads every lesson, however many there are, and folds or retires lessons by name with a reason instead of quietly losing everything past the 25th (#2413).
+- An ignored prediction keeps one lesson per device instead of adding a new line every time (#2413).
+- Morph's learning pass sees an outline of every room and card on a large dashboard instead of the top of the file cut off (#2414).
+
 ## 5.5.164
 
 ### Fixed
