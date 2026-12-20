@@ -1,5 +1,17 @@
 # Changelog
 
+## 0.5.21
+
+### Changed
+
+- Files rows for parts designed with brAIn show the print time and weight from their last slice, marked as an estimate because the part is sliced again when it prints (#2430).
+
+### Fixed
+
+- On a phone the printer's current or last print name uses the card's full width and stays within two lines; tap it to read the rest, on Printers and on the Lovelace card (#2428).
+- A print named by its parts and then by the same parts with counts lists each part once (#2428).
+- Black filament dots have a visible outline in dark mode (#2429).
+
 ## 0.5.20
 
 ### Fixed

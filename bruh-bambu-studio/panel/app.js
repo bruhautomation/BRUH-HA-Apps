@@ -312,10 +312,10 @@ function drawableText(text) {
 function printName(name, fallback = "This print") {
   const plates = repeatedPlates(String(name || ""));
   if (plates) return plates.join(" + ");
-  const text = plateLast(repeatedRun(urlDecoded(String(name || "").split(/[\\/]/).pop()
+  const text = plateLast(repeatedRun(listedAgain(urlDecoded(String(name || "").split(/[\\/]/).pop()
     .replace(/\.(gcode\.3mf|gcode|3mf|stl|step|stp|obj|amf)$/i, ""))
     .replace(/-\d{8}-\d{6}$/, "").replace(/\s*\(\d+\)$/, "")
-    .replace(/_+/g, " ").replace(/\s+/g, " ").trim()));
+    .replace(/_+/g, " ").replace(/\s+/g, " ").trim())));
   return drawableText(text) || fallback;
 }
 
@@ -361,6 +361,42 @@ function repeatedPlates(name) {
 function urlDecoded(text) {
   if (/\s/.test(text) || !/\+|%[0-9a-f]{2}/i.test(text)) return text;
   try { return decodeURIComponent(text.replace(/\+/g, " ")); } catch (_) { return text.replace(/\+/g, " "); }
+}
+
+// A job sent from Bambu Studio can name its parts twice: once bare, as the
+// plate's name, and again as a list with how many of each ("Lid Hinge Knob
+// Lid, Hinge x2, Knob x2, Spring x4"), the bare names sometimes stopping
+// short of the list's end. The bare run is dropped when its words are, in
+// order, the first names of the list right after it, ending where a name
+// ends; the list is kept as it is. Only a list holding a count ("x2", "×2")
+// is read this way, so "Hinge pin 3 mm Hinge pin 5 mm" and names that do
+// not repeat stay as they are.
+function listedAgain(text) {
+  const w = text.split(" ");
+  const key = (word) => word.toLowerCase().replace(/[^\p{L}\p{N}]+/gu, "");
+  const count = (word) => /^[x×]\d+[,;]?$/i.test(word);
+  const sep = (word) => /^[-–—·:|,;]+$/.test(word);
+  for (let a = 0; a < w.length; a++) {
+    for (let b = a + 1; b < w.length; b++) {
+      const first = w.slice(a, b);
+      if (first.some((word) => count(word) || /[,;.!?]$/.test(word))) break;
+      const start = sep(w[b]) ? b + 1 : b;
+      const rest = w.slice(start);
+      if (count(w[start]) || !rest.some(count) || rest.some((word) => /[.!?]$/.test(word))) continue;
+      let i = start;
+      let ok = /\p{L}/u.test(first.map(key).join(""));
+      for (const word of first) {
+        while (i < w.length && count(w[i])) i++;
+        if (!ok || i >= w.length || key(word) !== key(w[i])) { ok = false; break; }
+        i++;
+      }
+      // The match ends where a name ends: a comma, a count or the end.
+      if (ok && (i === w.length || count(w[i]) || /[,;]$/.test(w[i - 1]))) {
+        return [...w.slice(0, a), ...w.slice(start)].join(" ");
+      }
+    }
+  }
+  return text;
 }
 
 // A run of words said twice in a row is said once. A plate named like the
@@ -463,19 +499,29 @@ function jobLine(p) {
   return { short: say(name.short), full: say(name.full) };
 }
 
-// The header's job line: two lines at most, and when the name was said
-// short (jobName) a press shows it whole. Which printers show it whole
-// outlives the four-second redraw.
+// The header's job line: across the card's whole width under the name and
+// the pill, two lines at most. A line cut short, or a name jobName said
+// short, becomes a press that shows it whole (a 44px summary); one that fits
+// stays plain text. The cut is measured before the line is painted. Which
+// printers show it whole outlives the four-second redraw.
 const jobOpen = new Set();
 function jobNode(p) {
   const line = jobLine(p);
   if (!line) return null;
-  if (line.short === line.full) return el("p", { class: "pjob" }, line.short);
   const key = `${p.id}\n${p.file}`;
-  const node = el("details", { class: "pjob long" },
-    el("summary", {}, el("span", { class: "short" }, line.short), el("span", { class: "full" }, line.full)));
-  node.open = jobOpen.has(key);
-  node.addEventListener("toggle", () => { if (node.open) jobOpen.add(key); else jobOpen.delete(key); });
+  const whole = () => {
+    const node = el("details", { class: "pjob long" },
+      el("summary", {}, el("span", { class: "short" }, line.short), el("span", { class: "full" }, line.full)));
+    node.open = jobOpen.has(key);
+    node.addEventListener("toggle", () => { if (node.open) jobOpen.add(key); else jobOpen.delete(key); });
+    return node;
+  };
+  if (line.short !== line.full || jobOpen.has(key)) return whole();
+  const shown = el("span", { class: "short" }, line.short);
+  const node = el("p", { class: "pjob" }, shown);
+  requestAnimationFrame(() => {
+    if (node.isConnected && shown.scrollHeight > shown.clientHeight + 1) node.replaceWith(whole());
+  });
   return node;
 }
 
@@ -1403,10 +1449,10 @@ function printerCard(p) {
   // the name: the same state the Status sensor and the card show, said
   // without the camera, which may be off or still starting.
   const head = el("header", { class: "phead" },
-    el("div", { class: "grow" }, el("h2", {}, p.name), jobNode(p),
-      el("p", { class: "hint", title: p.wifi ? `Wi-Fi signal ${p.wifi}` : "" }, meta)),
+    el("div", { class: "grow" }, el("h2", {}, p.name)),
     el("span", { class: `pill ${stateTone(p)}` }, el("i", { class: "dot" }), stateWord(p)),
-    menu);
+    menu, jobNode(p),
+    el("p", { class: "hint", title: p.wifi ? `Wi-Fi signal ${p.wifi}` : "" }, meta));
   // What the printer is doing now on the left (the picture, the job and its
   // controls, the temperatures and the filament); what watches it and what
   // is stored on it on the right. One column on a phone, in that order.
@@ -1823,14 +1869,20 @@ const isSliced = (f) => Boolean(f.sliced || f.sliced_path);
 // Slice & print, and any time and weight are the estimate a project was
 // saved with, said as one. The same line on every row, so Print never moves.
 function sliceState(f) {
+  const said = (seconds, grams) => [seconds ? duration(Math.round(seconds / 60)) : null,
+    grams ? `${grams}\u00a0g` : null].filter(Boolean).join(" · ");
   if (f.design) {
     // A designed part is sliced for the printer and its trays each time it
     // prints (the Design tab's Slice and print): it never has a slice to
-    // wait for, so it is not "not sliced yet".
-    return { line: "Sliced for the printer when it prints", tone: "none", button: "Slice & print" };
+    // wait for, so it is not "not sliced yet". What an earlier slice of this
+    // version came to (a slice made from its file, else its newest print,
+    // `last_slice`) is said as the estimate it is.
+    const last = f.last_slice || {};
+    const known = said(f.seconds, f.grams) || said(last.seconds, last.grams);
+    return { line: known ? `Estimate ${known} · sliced again when it prints` : "Sliced for the printer when it prints",
+      tone: "none", button: "Slice & print" };
   }
-  const figures = [f.seconds ? duration(Math.round(f.seconds / 60)) : null, f.grams ? `${f.grams}\u00a0g` : null]
-    .filter(Boolean).join(" · ");
+  const figures = said(f.seconds, f.grams);
   if (isSliced(f)) {
     const what = f.sliced ? "Sliced" : "Slice ready";
     return { line: figures ? `${what} · ${figures}` : `${what} · time and weight not known`, tone: "", button: "Print" };

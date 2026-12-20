@@ -121,10 +121,10 @@ function drawable(ch) {
 function printName(name, fallback) {
   const plates = repeatedPlates(String(name || ''));
   if (plates) return plates.join(' + ');
-  const text = plateLast(repeatedRun(urlDecoded(String(name || '').split(/[\\/]/).pop()
+  const text = plateLast(repeatedRun(listedAgain(urlDecoded(String(name || '').split(/[\\/]/).pop()
     .replace(/\.(gcode\.3mf|gcode|3mf|stl|step|stp|obj|amf)$/i, ''))
     .replace(/-\d{8}-\d{6}$/, '').replace(/\s*\(\d+\)$/, '')
-    .replace(/_+/g, ' ').replace(/\s+/g, ' ').trim()));
+    .replace(/_+/g, ' ').replace(/\s+/g, ' ').trim())));
   const shown = /^[\u0000-\u052f]*$/.test(text) ? text : [...text].filter(drawable).join('')
     .replace(/[(（[［{【「『〔《〈]\s*[)）\]］}】」』〕》〉]/g, ' ')
     .replace(/[\s_\-.·]{2,}/g, ' ').replace(/^[\s_\-.·]+|[\s_\-.·]+$/g, '');
@@ -168,6 +168,42 @@ function repeatedPlates(name) {
 function urlDecoded(text) {
   if (/\s/.test(text) || !/\+|%[0-9a-f]{2}/i.test(text)) return text;
   try { return decodeURIComponent(text.replace(/\+/g, ' ')); } catch (_) { return text.replace(/\+/g, ' '); }
+}
+
+// A job sent from Bambu Studio can name its parts twice: once bare, as the
+// plate's name, and again as a list with how many of each ("Lid Hinge Knob
+// Lid, Hinge x2, Knob x2, Spring x4"), the bare names sometimes stopping
+// short of the list's end. The bare run is dropped when its words are, in
+// order, the first names of the list right after it, ending where a name
+// ends; the list is kept as it is. Only a list holding a count ("x2", "×2")
+// is read this way, so "Hinge pin 3 mm Hinge pin 5 mm" and names that do
+// not repeat stay as they are.
+function listedAgain(text) {
+  const w = text.split(' ');
+  const key = (word) => word.toLowerCase().replace(/[^\p{L}\p{N}]+/gu, '');
+  const count = (word) => /^[x×]\d+[,;]?$/i.test(word);
+  const sep = (word) => /^[-–—·:|,;]+$/.test(word);
+  for (let a = 0; a < w.length; a++) {
+    for (let b = a + 1; b < w.length; b++) {
+      const first = w.slice(a, b);
+      if (first.some((word) => count(word) || /[,;.!?]$/.test(word))) break;
+      const start = sep(w[b]) ? b + 1 : b;
+      const rest = w.slice(start);
+      if (count(w[start]) || !rest.some(count) || rest.some((word) => /[.!?]$/.test(word))) continue;
+      let i = start;
+      let ok = /\p{L}/u.test(first.map(key).join(''));
+      for (const word of first) {
+        while (i < w.length && count(w[i])) i++;
+        if (!ok || i >= w.length || key(word) !== key(w[i])) { ok = false; break; }
+        i++;
+      }
+      // The match ends where a name ends: a comma, a count or the end.
+      if (ok && (i === w.length || count(w[i]) || /[,;]$/.test(w[i - 1]))) {
+        return [...w.slice(0, a), ...w.slice(start)].join(' ');
+      }
+    }
+  }
+  return text;
 }
 
 // A run of words said twice in a row is said once. A plate named like the
@@ -270,12 +306,13 @@ const css = (morph) => `
   .job .pct { grid-row: 2; grid-column: 1; }
   .job .muted { grid-row: 3; grid-column: 1; }
   .title { font-size: 14px; font-weight: 600; overflow-wrap: break-word; }
-  /* A name said short opens on a press, a finger's height to press. */
+  /* Two lines at most: a name cut short opens on a press, a finger's height
+     to press. */
   .title.long summary { list-style: none; cursor: pointer; min-height: 44px; display: flex; align-items: center; }
   .title.long summary::-webkit-details-marker { display: none; }
   .title.long .full, .title.long[open] .short { display: none; }
   .title.long[open] .full { display: inline; }
-  .title.long .short { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; }
+  .title .short { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; }
   .job > button { grid-row: 2 / span 2; grid-column: 2; }
   .muted { color: var(--b-muted); font-size: 12px; overflow-wrap: anywhere; }
   .bar { height: 4px; border-radius: 2px; background: var(--b-sunk); overflow: hidden; }
@@ -285,7 +322,9 @@ const css = (morph) => `
   .ams { display: flex; gap: 6px; flex-wrap: wrap; }
   .tray { display: inline-flex; align-items: center; gap: 4px; font-size: 12px;
     padding: 2px 8px; border: 1px solid var(--b-line); border-radius: 999px; }
-  .tray i { width: 10px; height: 10px; border-radius: 50%; border: 1px solid var(--b-line); }
+  /* A filament's dot is ringed in the faded text colour, so a black one
+     shows on a dark card and a white one on a light card. */
+  .tray i { width: 10px; height: 10px; border-radius: 50%; border: 1px solid color-mix(in srgb, var(--b-text) 60%, transparent); }
   .tray.active { border-color: var(--b-live); box-shadow: 0 0 0 1px var(--b-live); }
   .controls { display: flex; gap: 6px; flex-wrap: wrap; }
   button, select { font: inherit; font-size: 14px; font-weight: 600; min-height: 44px; padding: 0 16px;
@@ -524,12 +563,16 @@ class BruhBambuCard extends HTMLElement {
     this._disarm = setTimeout(() => { this._armed = null; this._key = ''; this.hass = this._hass; }, 4000);
   }
 
-  // The job's name: whole when it is short; a job of many plates as its
-  // first plate "+N more", which a press opens (kept open across redraws).
-  _titleHtml(a, live) {
+  // The job's name: two lines at most. A name cut short, or a job of many
+  // plates said as its first plate "+N more", is a press that opens it
+  // whole (kept open across redraws); one that fits stays plain text. The
+  // cut is measured once the card is drawn (_render).
+  _titleHtml(a, live, whole = false) {
     const name = jobName(a.file, live ? 'This print' : 'Last print');
-    if (name.short === name.full) return `<span class="title">${esc(name.full)}</span>`;
     const key = `${a.bruh_bambu_printer}\n${a.file}`;
+    if (!whole && name.short === name.full && !this._names.has(key)) {
+      return `<span class="title" data-clip="${esc(a.bruh_bambu_printer)}"><span class="short">${esc(name.full)}</span></span>`;
+    }
     return `<details class="title long" data-name="${esc(key)}"${this._names.has(key) ? ' open' : ''}><summary><span class="short">${esc(name.short)}</span><span class="full">${esc(name.full)}</span></summary></details>`;
   }
 
@@ -610,6 +653,12 @@ class BruhBambuCard extends HTMLElement {
       box.prepend(this._camImg(box.dataset.cam));
       const ratio = this._cams[box.dataset.cam] && this._cams[box.dataset.cam].ratio;
       if (ratio) box.style.aspectRatio = ratio;
+    });
+    this.shadowRoot.querySelectorAll('[data-clip]').forEach((t) => {
+      const shown = t.firstElementChild;
+      if (shown.scrollHeight <= shown.clientHeight + 1) return;
+      const p = printers.find((x) => String(x.attrs.bruh_bambu_printer) === t.dataset.clip);
+      if (p) t.outerHTML = this._titleHtml(p.attrs, p.attrs.printing, true);
     });
     this.shadowRoot.querySelectorAll('[data-name]').forEach((d) => d.addEventListener('toggle', () => {
       if (d.open) this._names.add(d.dataset.name); else this._names.delete(d.dataset.name);
