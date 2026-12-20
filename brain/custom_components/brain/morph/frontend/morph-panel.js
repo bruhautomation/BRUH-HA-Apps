@@ -33,7 +33,7 @@
 import { Engine } from './engine.js';
 import { CSS as STYLES, FONTS_URL } from './styles.js';
 import { floorFields } from './floor.js';
-import { TYPES, typeOf, hueColor, listWord, climatePending, tileAria, sceneWords, currentScene, stateWord, fanHasSpeed, hollowList, echoedList } from './cards.js';
+import { TYPES, typeOf, hueColor, listWord, climatePending, tileAria, sceneWords, stateWord, fanHasSpeed, hollowList, echoedList } from './cards.js';
 import * as history from './history.js';
 import * as snap from './snap.js';
 import { benchType } from './morph-types.js';
@@ -52,6 +52,12 @@ import { POLISH_CSS, markSvg, rollDigits, touchLight, pulseTile, stateColor } fr
 const sceneWord = (H, e) => {
   const st = H.states[e]; const n = String((st && st.attributes.friendly_name) || e.split('.').pop().replace(/_/g, ' '));
   const r = n.replace(/^.*?\s[-–—]\s+/, '').trim(); return r ? r[0].toUpperCase() + r.slice(1) : n;
+};
+// The scene applied last (a scene's state is when it was applied), within 12 h.
+const currentScene = (H, ids) => {
+  let cur = null, bt = 0;
+  ids.forEach((e) => { const t = H.states[e] ? Date.parse(H.states[e].state) : 0; if (t > bt) { bt = t; cur = e; } });
+  return Date.now() - bt > 12 * 3600000 ? null : cur;
 };
 // brAIn's severities as colours, and a finding's first sentence.
 const sevCol = (s, info = 'var(--quiet)') => (s === 'critical' || s === 'serious' ? 'var(--rose)' : s === 'warning' ? 'var(--amber)' : info);
@@ -283,9 +289,6 @@ class MorphPanel extends HTMLElement {
     ((this.dash && this.dash.scenes) || []).forEach((e) => W.add(e));
     const H = this._hass;
     (JSON.stringify(this.dash || {}).match(/\b[a-z_]+\.[a-z0-9_]+\b/g) || []).forEach((e) => { if (H && H.states[e]) W.add(e); });
-    // What a scene sets: a scene is lit only while it holds (`currentScene`),
-    // so its row redraws when those lights go off.
-    [...W].filter((e) => domainOf(e) === 'scene').forEach((e) => [].concat((H && H.states[e] && H.states[e].attributes.entity_id) || []).forEach((x) => W.add(x)));
     this._watchSet = W; this._watch = [...W]; this._watchRev = this.revision; this._watchDash = this.dash;
     return this._watch;
   }
