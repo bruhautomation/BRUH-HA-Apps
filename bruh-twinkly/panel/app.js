@@ -352,16 +352,18 @@ function lookCard(look, isPlaying) {
     el("div", { class: "look-foot" },
       trying ? el("span", { class: "badge azure", text: "Trying" })
         : isPlaying ? el("span", { class: "badge gold", text: "Playing" })
-          : el("span", { class: "badge", text: styleLabel(look.style) }),
+          : styleLabel(look) ? el("span", { class: "badge", text: styleLabel(look) }) : el("span"),
       el("button", { class: "btn small ghost", onclick: () => editLook(look) }, "Edit")),
     S.busyLook === look.id ? el("div", { class: "busy", text: "Writing to your tree…" }) : null);
   return card;
 }
 
-function styleLabel(id) {
-  if (id === "composed") return "Described";
-  const st = (S.state.styles || []).find((s) => s.id === id);
-  return st ? st.label : id;
+/* A built-in look's tag is its style; a described look's says how it moves
+ * (the server picks it from the layer that moves), never "Described". */
+function styleLabel(look) {
+  if (look.style === "composed") return look.motion || "";
+  const st = (S.state.styles || []).find((s) => s.id === look.style);
+  return st ? st.label : look.style;
 }
 
 async function loadThumbs() {
@@ -964,15 +966,30 @@ function storedSection(t, mem) {
   const unkept = storedLooks.filter((l) => !keptIds.includes(l.id));
   const keptStored = storedLooks.length - unkept.length;
 
-  const rows = mem.movies.map((m) => {
+  // A movie written from a look since edited is a leftover copy of it. When
+  // the look as it is now is stored too, the copy is folded under that row
+  // rather than listed as a second look of the same name: it is counted
+  // once, and it says it goes when the memory is cleared.
+  const storedIds = new Set(storedLooks.map((l) => l.id));
+  const folded = (m) => !m.look && m.older && storedIds.has(m.older);
+  const copiesOf = (id) => mem.movies.filter((m) => folded(m) && m.older === id);
+  const playingNow = (m) => t.playing && t.mode === "movie" && t.playing.movie === m.id;
+  const playBtn = (m, label) => el("button", {
+    class: "btn small", type: "button", "aria-label": label,
+    onclick: () => runJob(api(`api/trees/${t.id}/play`, { body: { movie: m.id } })),
+  }, "Play");
+  const copyNote = "From before the look was changed. Not kept: it goes when the memory is cleared.";
+
+  const shown = mem.movies.filter((m) => !folded(m));
+  const rows = shown.flatMap((m) => {
     const look = m.look ? lookById(m.look) : null;
     const isKept = !!look && keptIds.includes(look.id);
-    const now = t.playing && t.mode === "movie" && t.playing.movie === m.id;
+    const now = playingNow(m);
     // A movie written from a look that has since been edited or deleted is
     // still BRUH Twinkly's, but it is not that look and cannot be kept.
     const older = m.older ? lookById(m.older) : null;
     const origin = look ? (look.preset ? "Built-in look" : "Your look")
-      : older ? (older.preset ? "Older version of a built-in look" : "Older version of your look")
+      : older ? (older.preset ? "Older copy of a built-in look" : "Older copy of your look")
       : m.ours ? "Your look, since deleted" : "From the Twinkly app";
     // A labelled switch, so the row reads "Keep: on/off" and says nothing
     // twice. A look of the Twinkly app's, or an older version of a look,
@@ -990,20 +1007,32 @@ function storedSection(t, mem) {
     } else {
       state = el("span", { class: "keep-state-text muted small", text: "Not kept" });
     }
-    return el("li", {},
+    const out = [el("li", {},
       el("span", { class: "keep-name" },
         el("span", { class: now ? "now" : "" }, m.name),
-        el("span", { class: "muted small", text: now ? `${origin} · playing now` : origin })),
-      el("span", { class: "row-btns" }, state,
-        el("button", {
-          class: "btn small", type: "button", "aria-label": `Play ${m.name}`,
-          onclick: () => runJob(api(`api/trees/${t.id}/play`, { body: { movie: m.id } })),
-        }, "Play")));
+        el("span", { class: "muted small", text: now ? `${origin} · playing now` : origin }),
+        older ? el("span", { class: "muted small", text: "It goes when the memory is cleared." }) : null),
+      el("span", { class: "row-btns" }, state, playBtn(m, `Play ${m.name}`)))];
+    if (look) {
+      for (const c of copiesOf(look.id)) {
+        out.push(el("li", { class: "older-copy" },
+          el("span", { class: "keep-name" },
+            el("span", { class: playingNow(c) ? "now" : "" }, "Older copy"),
+            el("span", { class: "muted small", text: playingNow(c) ? `${copyNote} Playing now.` : copyNote })),
+          el("span", { class: "row-btns" }, playBtn(c, `Play the older copy of ${look.name}`))));
+      }
+    }
+    return out;
   });
+  // Every row but a folded copy is a look; the ones that cannot be kept
+  // (the Twinkly app's, older copies, deleted looks) say so on their row,
+  // and the Keep button below says it leaves them out.
+  const lookCount = shown.length;
+  const unkeepable = lookCount - storedLooks.length;
 
   const parts = [
     el("div", { class: "label-row" }, el("strong", { text: "Looks stored on these lights" }),
-      el("span", { class: "muted small", text: mem.movies.length ? `${plural(mem.movies.length, "look")} · ${keptStored} kept` : "" })),
+      el("span", { class: "muted small", text: lookCount ? `${plural(lookCount, "look")} · ${keptStored} kept` : "" })),
     el("p", { class: "muted small", text: "A kept look is written back after the memory is cleared to make room. A look that is not kept is gone once the memory is cleared." }),
   ];
   if (pct !== null) {
@@ -1029,9 +1058,10 @@ function storedSection(t, mem) {
       class: "btn small", type: "button",
       onclick: () => setKept(t, [...keptIds, ...add.map((l) => l.id)],
         `${plural(add.length, "stored look")} will be kept on ${t.name}.`),
-    }, unkept.length === storedLooks.length
-      ? `Keep all ${plural(add.length, "stored look")}`
-      : `Keep the other ${plural(add.length, "stored look")}`)));
+    }, (unkept.length === storedLooks.length
+      ? (unkeepable ? `Keep the ${plural(add.length, "stored look")}` : `Keep all ${plural(add.length, "stored look")}`)
+      : `Keep the other ${plural(add.length, "stored look")}`)
+      + (unkeepable ? " that can be kept" : ""))));
   }
   return el("section", { class: "mem", "aria-label": "Looks stored on these lights" }, parts);
 }

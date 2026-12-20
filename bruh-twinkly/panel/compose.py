@@ -122,8 +122,24 @@ LAYER_TYPES: dict[str, dict] = {
     },
 }
 
-# For the one plain line a described look gets when nobody wrote one.
-_WORDS = {
+# What the page calls a described look's motion, the tag on its card where a
+# built-in look names its style, and the words that open its one plain line.
+# Picked from the layer that moves (`motion_layer`).
+_MOTION = {
+    "gradient": ("Color roll", "Colors rolling"),
+    "wave": ("Chase", "Bands of light moving"),
+    "noise": ("Color flow", "Color flowing"),
+    "twinkle": ("Twinkle", "Bulbs twinkling"),
+    "sparkle": ("Sparkle", "Soft glints"),
+    "pulse": ("Breathe", "Swelling and settling"),
+    "flicker": ("Flicker", "Flickering"),
+}
+_STILL = ("Steady", "Steady")
+
+# The plain line described looks were given before they said their colours
+# and motion (BRUH Twinkly 0.1.12 and earlier), so a saved look still
+# carrying it can be told from a line somebody wrote (`Looks` reads it).
+_OLD_WORDS = {
     "solid": "a solid color", "gradient": "a gradient", "wave": "moving bands",
     "noise": "flowing color", "twinkle": "twinkling bulbs", "sparkle": "soft glints",
     "pulse": "a slow pulse", "flicker": "a flicker",
@@ -295,8 +311,10 @@ def colors_of(layers: list[dict]) -> list[str]:
     return seen[:MAX_COLORS] or ["#FFA055"]
 
 
-def describe(look: dict) -> str:
-    words = [_WORDS[layer["type"]] for layer in look["layers"]]
+def old_describe(look: dict) -> str:
+    """The line a described look was given by 0.1.12 and earlier."""
+    words = [_OLD_WORDS.get(str(layer.get("type")), "") for layer in look.get("layers") or []
+             if isinstance(layer, dict)]
     words = list(dict.fromkeys(words))
     if len(words) == 1:
         text = words[0]
@@ -305,16 +323,109 @@ def describe(look: dict) -> str:
     return f"Described look: {text}."
 
 
-def moves(look: dict) -> bool:
-    for layer in look["layers"]:
-        kind = layer["type"]
-        if kind in ("twinkle", "sparkle", "pulse", "flicker"):
-            return True
-        if kind in ("gradient", "wave") and layer["cycles"]:
-            return True
-        if kind == "noise" and (layer["flow"] or layer["cycles"]):
-            return True
+def _layer_moves(layer: dict) -> bool:
+    kind = layer["type"]
+    if kind in ("twinkle", "sparkle", "pulse", "flicker"):
+        return True
+    if kind in ("gradient", "wave"):
+        return bool(layer["cycles"])
+    if kind == "noise":
+        return bool(layer["flow"] or layer["cycles"])
     return False
+
+
+def motion_layer(look: dict) -> dict | None:
+    """The layer that says how a described look moves, or None if it is still.
+
+    The top moving layer that paints colour, else the top moving modifier:
+    fireflies over deep blue sparkle, a rolling gradient under a pulse rolls.
+    """
+    layers = look["layers"]
+    for paints in (True, False):
+        for layer in reversed(layers):
+            if (layer["type"] not in ("pulse", "flicker")) == paints and _layer_moves(layer):
+                return layer
+    return None
+
+
+def motion(look: dict) -> str:
+    """The tag a described look's card carries, as a built-in look's style."""
+    layer = motion_layer(look)
+    return _MOTION[layer["type"]][0] if layer else _STILL[0]
+
+
+def _pace(look: dict, layer: dict) -> str:
+    """How quickly it moves, in the words the built-in looks' lines use."""
+    kind = layer["type"]
+    if kind == "sparkle":
+        seconds = layer["fade"] / 10  # how long one glint lasts
+        return "very slow" if seconds >= 5 else "slow" if seconds >= 2.5 else "medium"
+    rate = max(layer["flow"], abs(layer["cycles"])) if kind == "noise" else abs(layer["cycles"])
+    seconds = look["loop"] / max(1, rate)
+    return ("very slow" if seconds >= 15 else "slow" if seconds >= 6
+            else "medium" if seconds >= 2.5 else "lively")
+
+
+def color_name(value: str) -> str:
+    """A plain name for a colour, close enough to say on a card."""
+    text = str(value).lstrip("#")
+    r, g, b = (int(text[i:i + 2], 16) / 255 for i in (0, 2, 4))
+    hi, lo = max(r, g, b), min(r, g, b)
+    sat = (hi - lo) / hi if hi else 0.0
+    if hi < 0.08:
+        return "black"
+    if hi == lo:
+        hue = 0.0
+    elif hi == r:
+        hue = (60 * (g - b) / (hi - lo)) % 360
+    elif hi == g:
+        hue = 60 * (b - r) / (hi - lo) + 120
+    else:
+        hue = 60 * (r - g) / (hi - lo) + 240
+    if sat < 0.12:
+        return "white" if hi > 0.8 else "grey"
+    if sat < 0.35 and hi > 0.8 and 10 <= hue <= 60:
+        return "warm white"
+    for top, name in ((12, "red"), (35, "orange"), (50, "gold"), (66, "yellow"), (90, "lime"),
+                      (150, "green"), (190, "teal"), (250, "blue"), (290, "violet"),
+                      (340, "pink"), (361, "red")):
+        if hue < top:
+            break
+    return f"deep {name}" if hi < 0.45 else name
+
+
+def color_words(colors: list[str]) -> str:
+    """"deep blue, teal and violet": a look's colours by name, three at most."""
+    names: list[str] = []
+    for c in colors:
+        name = color_name(c)
+        base = name.removeprefix("deep ")
+        if base in [n.removeprefix("deep ") for n in names]:
+            # A dark and a bright one of the same colour read as that colour.
+            names = [base if n.removeprefix("deep ") == base else n for n in names]
+            continue
+        names.append(name)
+    shown = names[:3]
+    if len(names) > 3:
+        return ", ".join(shown) + " and more"
+    return shown[0] if len(shown) == 1 else ", ".join(shown[:-1]) + " and " + shown[-1]
+
+
+def describe(look: dict) -> str:
+    """One plain line for a described look: how it moves, its colours, its pace.
+
+    "Soft glints in deep blue, lime and gold, slow." The same shape as a
+    built-in look's line, so no card reads as a different kind of thing.
+    """
+    colours = color_words(colors_of(look["layers"]))
+    layer = motion_layer(look)
+    if layer is None:
+        return f"{_STILL[1]} in {colours}."
+    return f"{_MOTION[layer['type']][1]} in {colours}, {_pace(look, layer)}."
+
+
+def moves(look: dict) -> bool:
+    return any(_layer_moves(layer) for layer in look["layers"])
 
 
 def fps(look: dict) -> int:

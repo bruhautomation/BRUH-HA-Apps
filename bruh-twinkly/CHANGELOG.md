@@ -1,5 +1,15 @@
 # Changelog
 
+## 0.1.13
+
+### Changed
+
+- Looks made from a description say on their card how they move (Sparkle, Color roll, Color flow…) and in one line which colours they use and how slowly, instead of "Described" (#2421).
+
+### Fixed
+
+- On My lights, an older copy of a look that is still stored is folded under that look and says it goes when the memory is cleared; the look count and the Keep button agree, or the button says it keeps only the looks that can be kept (#2422).
+
 ## 0.1.12
 
 ### Fixed
