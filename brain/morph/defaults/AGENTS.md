@@ -485,7 +485,13 @@ Then use it in `dashboard.yaml` as `type: custom:morph-pets`. The contract:
   be told apart or tapped. A chart's header ("Runs by day · today 1h 2m ·
   this week 13h") keeps its title and its first figure on one line; the
   later figures drop out where they do not fit, as a tile's status does,
-  rather than wrapping it onto two lines.
+  rather than wrapping it onto two lines. Bars of a level (a temperature,
+  a humidity: anything whose zero is not "none") stand on a floor below
+  their lowest value, never on zero or on the lowest value itself, so a
+  cold day a degree under the others is not an empty bar, below zero too;
+  bars of an amount (energy, water, minutes run) stand on zero. A week of
+  bars shows each day's value on a phone, shortened ("-3.4°") before any is
+  left out.
 - **A sentence written earlier says when, and is marked out of date once
   the house moves past it.** A card that shows text it did not compose from the states in front
   of it — brAIn's sentence on `sensor.brain_house` (written at its
@@ -628,14 +634,20 @@ Then use it in `dashboard.yaml` as `type: custom:morph-pets`. The contract:
   them, so it wraps at the separator and never in the middle of a figure.
   Morph clips a built card at its edge as a last resort; that hides a
   reading, it does not fix it.
-- **A figure still counting is compared only with the same point.**
+- **A figure still counting is named for the stretch under way and
+  compared only with the same point.**
   While a night, a cycle or a day is under way (the person is asleep now,
-  the machine is running, the day is not over), its running figure
+  the machine is running, the day is not over), its figures are named for
+  it: "tonight" or "so far" ("Asleep 2 h 10 min so far tonight"), never
+  "last night", which is the night that ended. Whether the night is under
+  way is read from the tracker's own state (asleep or in bed now), never
+  from the clock. Its running figure
   ("settled 2 h") is never set against a whole one ("3 h less than
   usual", "usually 9 h 10 min"): compare it with the usual figure at the
   same point (two hours into the night), or show it with no comparison
-  until it ends. A figure for a night that has ended ("last night") is a
-  whole one and is compared as before.
+  until it ends: no "more than usual", "less than usual" or "usually"
+  beside it while the person is still asleep. A figure for a night that
+  has ended ("last night") is a whole one and is compared as before.
 - **A figure that disagrees with its neighbour says why.** Two numbers about
   one thing that cannot both be the whole story (asleep 1h beside in bed 7h,
   a total beside a part that is far smaller) get a one-line note naming the
@@ -647,6 +659,23 @@ Then use it in `dashboard.yaml` as `type: custom:morph-pets`. The contract:
   ("last on Tue 8:12 PM" reads as the coming Tuesday). Every last-ran, last-on,
   last-seen and since on one card uses the same style. Morph's own cards use
   `pastWhen` (`util.js`); a built card writes the same shapes.
+- **A list of what happened and what is coming keeps the two apart: the
+  next one first, on its own line, and each past one with its date.** A
+  pickup, a delivery, a service visit: the next one leads ("Next pickup ·
+  Thu Dec 18"), and what already happened sits under it in its own group
+  ("Earlier"), each with the date as the rule above says it ("Dec 15,
+  6:42 AM", "last Tue, Dec 15"), never a bare "Tue 6:42 AM" between them
+  that reads as the coming Tuesday. Past or coming is read from the event's
+  time against now, never from its words.
+- **A button says what it does, and a line about what a camera saw says it
+  in plain words.** A button's words name the action and what it acts on
+  ("Check the driveway camera", "Mark as out"), never a bare verb ("Check",
+  "Run", "Go") that leaves a person guessing what a press will do; if the
+  press takes a while or changes something, a short line beside it says
+  what will happen. What a camera or an image check found is said as a
+  person would say it ("The camera saw the bins at the curb at 6:40 AM",
+  "No picture from the driveway camera since 5:10 AM"), never a field name,
+  a model's name, a confidence figure or an entity id.
 - **An appliance that is offline is drawn quiet, not as a fault, and says
   since when it was last seen.** Offline is read from Home Assistant, never
   from a name: the entity is `unavailable`, or a `connectivity` binary
@@ -807,15 +836,19 @@ Then use it in `dashboard.yaml` as `type: custom:morph-pets`. The contract:
   line that says why ("No map yet"), never a broken-image icon with its alt
   text beside it.
 - **A machine's card says what Coming up says, its closed tile and its
-  opened card both lead with what the machine is doing, a warning goes
-  beside that state and never in its place, and each figure says which run
-  it is from.** A
+  opened card both lead with what the machine is doing, the room it is in
+  and a warning go after that state and never in its place, and each
+  figure says which run it is from.** A
   vacuum, a washer or a printer reads its state from the
   same entity (and attribute) as its lane in `coming_up_lanes`, so while
   Coming up says "cleaning · 43 min so far" the tile and the opened card say
   Cleaning, never Docked or Idle. The room it is in comes after the state
   ("Cleaning · Kitchen"), never in its place: a room name alone does not say
-  the machine is running. A warning the device raises (water tank low, bin
+  the machine is running. The same holds for every state that is not at
+  rest, read from the entity's own state and never from which line has a
+  value: "Paused · Kitchen", "Returning to dock", "Error · stuck brush"
+  (the error in the warning colour). Only a machine at rest says its last
+  run in place of a state ("Docked · cleaned Nov 28"). A warning the device raises (water tank low, bin
   full, a stuck brush) is a second part after the state ("Cleaning · water
   low"), in the warning colour, or a line under it where the tile has two:
   "Water low" alone over a vacuum that is cleaning hides that it is
