@@ -374,6 +374,7 @@ body.trying .toast { bottom: calc(var(--sp-12) * 3 + var(--sp-4)); }
 .movies { list-style: none; margin: 0; padding: 0; border: 1px solid var(--line); border-radius: var(--control-radius); }
 .movies li { display: flex; align-items: center; justify-content: space-between; gap: var(--sp-2); padding: var(--sp-2) var(--sp-3); border-top: 1px solid var(--line); min-height: var(--btn-h); }
 .movies li:first-child { border-top: 0; }
+.movies li.older-copy { padding-left: calc(var(--sp-3) + var(--sp-4)); border-top-style: dashed; }
 .movies .now { color: var(--gold); font-weight: 600; }
 .row-btns { display: flex; align-items: center; gap: var(--sp-2); flex: none; }
 .keep-toggle { align-items: center; gap: var(--sp-2); min-height: var(--btn-h); padding-left: var(--sp-1); font-size: var(--fs-control); }
