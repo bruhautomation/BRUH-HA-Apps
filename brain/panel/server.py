@@ -20586,6 +20586,9 @@ async def run_checks(reason: str = "schedule") -> dict:
             if (snapshot.get("available") or {}).get("states"):
                 todo_store.wake_worse(snapshot.get("states") or {}, started)
             created = findings_store.add_many(triage.gate(result["findings"]))
+            # What the frost warning said this season, so the next cold
+            # night no colder says nothing again (#2412).
+            checks.thermal.note_frost_told(result["findings"])
             refreshed = findings_store.refresh_details(result["findings"])
             # A "for now" snooze whose thing reports again is over early
             # (`findings_store.wake_returned`): woken before the clear, so a
@@ -28234,6 +28237,7 @@ async def _recheck_finding(finding: dict) -> dict:
         # moved rather than gone (the same hub, a different device), and
         # filing that in the same breath is what makes one press enough.
         created = findings_store.add_many(triage.gate(found))
+        checks.thermal.note_frost_told(found)
         # The number in a detail is the half that is allowed to change —
         # the text is stable because the store dedupes on it — so a row
         # that is still there comes back with today's number rather than
