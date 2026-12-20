@@ -445,7 +445,8 @@ def add(text: str, *, detail: str = "", fix: str = "", entity_id: str = "",
         now: float | None = None, claim: str = "",
         from_case: str = "", todo_line: str = "",
         valid_until: int = 0, device: str = "",
-        worse: dict | None = None) -> dict | None:
+        worse: dict | None = None,
+        device_of: dict | None = None) -> dict | None:
     """Put something on the list. Returns the item, or None if it is not one.
 
     ``worse`` (`{"entity", "below", "from"}`) is the reading that ends the
@@ -463,8 +464,16 @@ def add(text: str, *, detail: str = "", fix: str = "", entity_id: str = "",
     item is never joined to or from, and neither is a report about a moment
     (``valid_until``) or an item that holds one: its date is the item's
     own, so it lapses by itself and takes nothing undated with it (#1988).
+
+    ``device_of`` (``{entity id: device id}``, the panel's names map) is
+    how an item that knows only its entity is matched to a report that
+    knows its device, either way round (#2438: two chores about one
+    remote, one filed on the remote's entity and one on the device).
     """
+    device_of = device_of or {}
     text = _clean(text, MAX_TEXT)
+    if not device and entity_id:
+        device = str(device_of.get(entity_id) or "")
     if not text:
         return None
     items = _load()
@@ -473,7 +482,7 @@ def add(text: str, *, detail: str = "", fix: str = "", entity_id: str = "",
             if (entry.get("status", "open") == "open"
                     and entry.get("origin") == "finding"
                     and not int(entry.get("valid_until") or 0)
-                    and _same_thing(entry, device, entity_id)):
+                    and _same_thing(entry, device, entity_id, device_of)):
                 also = _also(entry.get("also"))
                 if finding_key and (entry.get("finding_key") == finding_key or any(
                         a["finding_key"] == finding_key for a in also)):
@@ -519,11 +528,31 @@ def add(text: str, *, detail: str = "", fix: str = "", entity_id: str = "",
     return entry
 
 
-def _same_thing(entry: dict, device: str, entity_id: str) -> bool:
+def _device_of_entry(entry: dict, device_of: dict | None) -> str:
+    """The device a stored item is about: its own `device`, else its
+    entity's, else the one device every folded row's entity is on."""
+    if entry.get("device"):
+        return str(entry["device"])
+    device_of = device_of or {}
+    own = str(device_of.get(str(entry.get("entity_id") or "")) or "")
+    if own:
+        return own
+    if entry.get("entity_id"):
+        return ""
+    found = {str(device_of.get(a["entity_id"]) or "")
+             for a in _also(entry.get("also")) if a.get("entity_id")}
+    found.discard("")
+    return found.pop() if len(found) == 1 else ""
+
+
+def _same_thing(entry: dict, device: str, entity_id: str,
+                device_of: dict | None = None) -> bool:
     """Whether a stored item is about this device (or, with no device
-    known on either side, this entity)."""
-    if device and entry.get("device"):
-        return str(entry["device"]) == str(device)
+    known on either side, this entity). A side that knows only its entity
+    is resolved to its device through ``device_of`` first."""
+    known = _device_of_entry(entry, device_of)
+    if device and known:
+        return known == str(device)
     return bool(entity_id) and str(entry.get("entity_id") or "") == str(entity_id)
 
 
@@ -622,9 +651,11 @@ def upkeep(now: float | None = None,
             expired.append(int(entry.get("id") or 0))
             changed = True
             continue
-        if not entry.get("device") and device_of.get(str(entry.get("entity_id") or "")):
-            entry["device"] = str(device_of[str(entry["entity_id"])])
-            changed = True
+        if not entry.get("device"):
+            dev = _device_of_entry(entry, device_of)
+            if dev:
+                entry["device"] = dev
+                changed = True
     keep: dict[str, dict] = {}
     out = []
     for entry in sorted(items, key=lambda e: (int(e.get("added_at") or 0),

@@ -27820,9 +27820,13 @@ async def _move_finding_to_todo(finding: dict, note: str = "",
             # A report about a moment lapses with it, and one about a
             # device that already has a chore joins that chore (#1824).
             valid_until=findings_store.clean_valid_until(
-                finding.get("valid_until")),
+                finding.get("valid_until"))
+            or findings_store.clean_valid_until(finding.get("event_ends")),
             device=findings_store.todo_device(finding, _NAMES),
-            worse=_todo_worse(finding))
+            worse=_todo_worse(finding),
+            device_of={eid: str(row.get("device"))
+                       for eid, row in _NAMES.items()
+                       if isinstance(row, dict) and row.get("device")})
 
     item = await asyncio.to_thread(place)
     if item is None:

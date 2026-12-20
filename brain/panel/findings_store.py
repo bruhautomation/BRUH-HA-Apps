@@ -1525,6 +1525,9 @@ def _display_name(entity_id: str, names: dict | None = None) -> str:
 # The longest headline and line a To Do card carries, and the longest a
 # device's name may be inside a headline before it is shortened.
 TODO_HEADLINE_MAX = 80
+# The longest a headline's first clause is shown whole when no clause of
+# it ends inside `TODO_HEADLINE_MAX` (#2438): wrapped, never cut with "…".
+TODO_HEADLINE_WHOLE = 120
 MAX_TODO_LINE = 160
 TODO_NAME_MAX = 40
 # An entity id in prose: the names map's name for it, else said as words.
@@ -1632,8 +1635,12 @@ def todo_device(row: dict, names: dict | None = None) -> str:
     eid = str(row.get("entity_id") or "")
     if eid:
         return device(eid)
+    # Items with no device in the names map (a helper, an entity the last
+    # pass did not name) say nothing either way; the ones that have one
+    # must all be on the same device.
     found = {device(i) for i in row.get("items") or [] if isinstance(i, str) and "." in i}
-    return found.pop() if len(found) == 1 and "" not in found else ""
+    found.discard("")
+    return found.pop() if len(found) == 1 else ""
 
 
 def _steps(text) -> list[str]:
@@ -1666,6 +1673,29 @@ def _names_it(words: str, name: str) -> bool:
     return bool(own & _words(words))
 
 
+def _headline_fit(text: str, room: int) -> str:
+    """``text`` within ``room`` as a whole sentence (#2438): a To Do title
+    cut with "…" before it said what to do is not a title. Past the room it
+    ends at the last clause end that fits ("; ", " — ", ", ") with a full
+    stop, never mid-clause. A first clause with no end inside the room is
+    shown whole up to `TODO_HEADLINE_WHOLE` (the list wraps a title, it
+    never cuts one); only one longer than that is clipped."""
+    text = " ".join(str(text or "").split())
+    if len(text) <= room:
+        return text
+    head = text[:room]
+    cut = max(head.rfind(mark) for mark in ("; ", " — ", ", ", ": "))
+    if cut >= int(room * 0.4):
+        return head[:cut].rstrip(" ,;:—") + "."
+    whole = room + TODO_HEADLINE_WHOLE - TODO_HEADLINE_MAX
+    ends = [i for i in (text.find(m) for m in ("; ", " — ", ", ", ": ")) if 0 < i <= whole]
+    if len(text) <= whole:
+        return text
+    if ends:
+        return text[:min(ends)].rstrip(" ,;:—") + "."
+    return textclip.clip(text, whole)
+
+
 def _headline(words: str, name: str, known: tuple[str, ...] = ()) -> str:
     """The item's own first step, as written, with the device's name put in
     front only when the words do not name it ("Hall sensor: Wake it up."),
@@ -1675,8 +1705,65 @@ def _headline(words: str, name: str, known: tuple[str, ...] = ()) -> str:
         return ""
     if name and not any(_names_it(first, n) for n in (name, *known) if n):
         room = TODO_HEADLINE_MAX - len(name) - 2
-        return clean_todo_text(f"{name}: {textclip.clip(first, room)}")
-    return clean_todo_text(textclip.clip(first, TODO_HEADLINE_MAX))
+        return clean_todo_text(f"{name}: {_headline_fit(first, room)}")
+    return clean_todo_text(_headline_fit(first, TODO_HEADLINE_MAX))
+
+
+def _device_names(entity_id, names: dict, device: str = "") -> tuple[str, list[str]]:
+    """``(device's name, [the names of its entities])`` for the device an
+    item is about: its own ``device``, else its entity's."""
+    if not isinstance(names, dict):
+        return "", []
+    row = names.get(str(entity_id or "")) if entity_id else None
+    dev = str(device or "") or (str(row.get("device") or "")
+                                if isinstance(row, dict) else "")
+    if not dev:
+        return "", []
+    said = ""
+    members: list[str] = []
+    for eid, r in names.items():
+        if not isinstance(r, dict) or str(r.get("device") or "") != dev:
+            continue
+        said = said or " ".join(str(r.get("device_name") or "").split())
+        own = " ".join(str(r.get("name") or "").split())
+        if own and own != eid:
+            members.append(own)
+    return said, members
+
+
+def _fold_device_names(text: str, entity_id, names: dict,
+                       device: str = "") -> str:
+    """``text`` with a list of two or more of one device's entity names
+    ("Remote Button 1, Remote Button 2 and Remote Battery") said as the
+    device's name ("the Remote"), #2438: a To Do title that listed a
+    remote's buttons was cut off before it said what to replace. Only that
+    shape, the names read from the registry's names map; every other text
+    is returned as written."""
+    text = str(text or "")
+    dev_name, members = _device_names(entity_id, names, device)
+    members = [m for m in dict.fromkeys(members) if m.casefold() != dev_name.casefold()]
+    if not text or not dev_name or len(members) < 2:
+        return text
+    one = "(?:the )?(?:" + "|".join(re.escape(m) for m in sorted(
+        members, key=len, reverse=True)) + ")"
+    run = re.compile(rf"(?<![\w]){one}(?:,\s+{one})*,?\s+(?:and|&)\s+{one}(?![\w])"
+                     rf"(?:\s+(?P<verb>{'|'.join(_PLURAL_VERBS)})\b)?", re.I)
+    lead = "" if dev_name.casefold().startswith("the ") else "the "
+
+    def said(m: re.Match) -> str:
+        out = lead + dev_name
+        if m.start() == 0:
+            out = out[:1].upper() + out[1:]
+        verb = m.group("verb")
+        return out + (" " + _PLURAL_VERBS[verb.lower()] if verb else "")
+    return run.sub(said, text)
+
+
+# The verb right after a folded list, made to agree with the one device
+# that list becomes ("… and Remote Battery have gone quiet" → "the Remote
+# has gone quiet"). Only these, and only right after the list.
+_PLURAL_VERBS = {"have": "has", "are": "is", "were": "was", "need": "needs",
+                 "report": "reports", "show": "shows"}
 
 
 def _clip_line(text: str) -> str:
@@ -1846,10 +1933,15 @@ def todo_parts(row: dict) -> tuple[str, str]:
         return "", ""
     names = _names_now()
     name = _device_name(row.get("entity_id"), names)
-    fix = _no_ids(str(row.get("fix") or ""), names)
-    claim = _no_ids(str(row.get("claim") or row.get("text") or ""), names)
-    detail = _no_ids(str(row.get("detail") or ""), names)
-    own = _no_ids(str(row.get("todo_text") or ""), names)
+    dev = todo_device(row, names)
+
+    def said(text) -> str:
+        return _fold_device_names(_no_ids(str(text or ""), names),
+                                  row.get("entity_id"), names, dev)
+    fix = said(row.get("fix"))
+    claim = said(row.get("claim") or row.get("text"))
+    detail = said(row.get("detail"))
+    own = said(row.get("todo_text"))
     if own and not _worded_before(own, name, fix):
         return _parts(own, [claim, detail], fix, name,
                       _no_ids(str(row.get("todo_line") or ""), names),
@@ -1880,7 +1972,12 @@ def todo_item_parts(item: dict) -> tuple[str, str]:
     names = _names_now()
     name = _device_name(item.get("entity_id"), names)
     text = _renamed(text, item.get("entity_id"), name, names)
-    fix = _no_ids(str(item.get("fix") or ""), names)
+    dev = str(item.get("device") or "")
+
+    def said(value) -> str:
+        return _fold_device_names(_no_ids(str(value or ""), names),
+                                  item.get("entity_id"), names, dev)
+    fix = said(item.get("fix"))
     if "todo_line" in item:
         return (clean_todo_text(_no_ids(text, names)),
                 clean_todo_line(_no_ids(str(item.get("todo_line") or ""), names)))
@@ -1893,10 +1990,12 @@ def todo_item_parts(item: dict) -> tuple[str, str]:
         words = None
     if words and words[0]:
         return clean_todo_text(words[0]), clean_todo_line(words[1])
-    claim = _no_ids(str(item.get("claim") or ""), names)
-    detail = _no_ids(str(item.get("detail") or ""), names)
-    own = _no_ids(text, names)
-    if claim and _worded_before(own, name, fix):
+    claim = said(item.get("claim"))
+    detail = said(item.get("detail"))
+    own = said(text)
+    # A headline an earlier release stored already cut with "…" is that
+    # release's clip, not the item's words: composed again from its claim.
+    if claim and (_worded_before(own, name, fix) or own.endswith("\u2026")):
         own = claim
     return _parts(own, [claim, detail], fix, name,
                   label=str(item.get("source_title") or ""),
@@ -2290,6 +2389,9 @@ def _shape(entry: dict) -> dict:
     if cause:
         # Which cause a Wrong on this row is about (`server._record_exception`).
         out["cause"] = cause
+    ends = clean_valid_until(entry.get("event_ends"))
+    if ends:
+        out["event_ends"] = ends
     until = clean_valid_until(entry.get("valid_until"))
     if until:
         out["valid_until"] = until
@@ -4269,8 +4371,9 @@ def add_case(row: dict, *, run_id: str = "", when: float | None = None,
     if not claim:
         return None
     stamp = int(when if when is not None else time.time())
+    ends = clean_valid_until(row.get("event_ends"))
     created = add_many([{
-        **row,
+        **{k: v for k, v in row.items() if k != "event_ends"},
         "source": str(row.get("source") or RESIDENT_SOURCE)[:64],
         "source_title": str(row.get("source_title") or RESIDENT_TITLE)[:120],
         "run_id": str(row.get("run_id") or run_id or "")[:64],
@@ -4285,6 +4388,10 @@ def add_case(row: dict, *, run_id: str = "", when: float | None = None,
                    "wrote_fix": bool(str(row.get("fix") or "").strip())},
         "claim": claim,
     }])
+    if created and ends:
+        # Only here and in `refine`: the run that looked said the claim is
+        # tied to an event that ends then (#2439). No other door sets it.
+        _stamp_event_ends(created[0], ends)
     if created and str(held or "").strip():
         # A producer files `open` or `triaging` only (`PRE_STATUSES`), so
         # the hold is the look's own transition, made inside this lock.
@@ -4292,6 +4399,17 @@ def add_case(row: dict, *, run_id: str = "", when: float | None = None,
                                str(row.get("run_id") or run_id or ""), stamp,
                                by_record=True)
     return created[0] if created else None
+
+
+def _stamp_event_ends(row: dict, ends: int) -> None:
+    """Write ``event_ends`` onto the stored row ``row`` names (by `ts`)."""
+    items = _load()
+    for entry in items:
+        if int(entry.get("ts") or 0) == int(row.get("ts") or 0):
+            entry["event_ends"] = int(ends)
+            row["event_ends"] = int(ends)
+            _write(items)
+            return
 
 
 # What an investigation may rewrite on a row it was sent to look at, and
@@ -4372,6 +4490,14 @@ def refine(ts: int, case: dict, run_id: str = "",
         if _severity_rank(case.get("severity")) > _severity_rank(
                 entry.get("severity")):
             entry["severity"] = case["severity"]
+        # The event the claim is tied to (a print, a job) and when it ends
+        # (#2439), from the run that looked; a rewrite without one drops an
+        # older one, which described the claim it replaced.
+        ends = clean_valid_until(case.get("event_ends"))
+        if ends:
+            entry["event_ends"] = ends
+        elif case.get("claim"):
+            entry.pop("event_ends", None)
         if entry.get("status") == "triaging":
             entry["status"] = "open"
         # The reason is what a look CONCLUDED, and the claim is not that:
@@ -6947,6 +7073,14 @@ def resolve_clear(items: list[dict], sources: set[str],
     is history, and a pass that could not read a new forecast must not
     keep last night's warning on the list. Not when this pass reported it
     again, and never a row somebody is acting on outside `CLEARABLE`.
+
+    So does a case whose ``event_ends`` has passed (#2439): the run that
+    looked said its claim is about an event that ends then (a print, a
+    job), and a card saying "once the print finishes at 01:00" an hour
+    after it finished is not current. Never a critical row: what is about
+    the house being safe is not ended by a model's clock. If what the
+    card was about is still true, the next signal files it again, in the
+    present.
     """
     kept: list[dict] = []
     gone: list[dict] = []
@@ -6957,7 +7091,9 @@ def resolve_clear(items: list[dict], sources: set[str],
                 and normalize(f.get("text", "")) not in keep_keys and (
                     (f.get("source") in sources
                      and int(f.get("ts") or 0) not in exempt)
-                    or 0 < clean_valid_until(f.get("valid_until")) <= now):
+                    or 0 < clean_valid_until(f.get("valid_until")) <= now
+                    or (0 < clean_valid_until(f.get("event_ends")) <= now
+                        and f.get("severity") != "critical")):
             gone.append(_shape(f))
             continue
         kept.append(f)

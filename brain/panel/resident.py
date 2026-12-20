@@ -966,6 +966,11 @@ CASE_SCHEMA = {
         # What is safe now, from a reading (#1661): shown as the detail's
         # first sentence, so a harmless fault says so before anything else.
         "safe_now": {"type": "string"},
+        # When the claim is tied to an event that ends — a print, a job, a
+        # programme — the local date and time it ends (#2439). The card
+        # clears then (`findings_store.resolve_clear`), so it is never
+        # shown as current after the print it was about has finished.
+        "ends_at": {"type": "string"},
     },
     "required": ["claim", "detail", "confidence", "stakes", "evidence",
                  "actions", "escalate"],
@@ -1024,6 +1029,12 @@ Answer with ONE JSON object and nothing else. What it means:
   ("switch.turn_off", "lock.lock", "button.press"). brAIn reads the
   history, and looks again if it was done and did not help. Leave it out
   for a step Home Assistant cannot see (a battery, a cable, an app).
+- "ends_at" — when the claim or the step is tied to something that will
+  end (a 3D print, a wash, a job: "until the print finishes"), when it
+  ends, as a local date and time "YYYY-MM-DDTHH:MM" read from that
+  device's own remaining time. The card is cleared then, so say what is
+  true until then, never a clock time or a percentage as if it were now.
+  Leave it empty for anything that does not end by itself.
 - "safe_now" — when what you found means nothing is at risk now (the
   door is locked, the food is cold), that ONE sentence, from a reading you
   made ("The back door reads locked since 22:10."); it is shown first.
@@ -1556,7 +1567,42 @@ def typed_endings(obj, read_entities=None) -> dict:
                 and service.split(".", 1)[0] in (eid.split(".", 1)[0],
                                                  "homeassistant")):
             out["asks_for"] = {"entity_id": eid, "service": service}
+    ends = _ends_at(obj.get("ends_at"))
+    if ends:
+        out["event_ends"] = ends
     return out
+
+
+# How far ahead an event's end may be (#2439): a print or a job, not a
+# season. Further than this is not the kind of end this field is for.
+ENDS_AT_MAX_S = 3 * 86400
+
+
+def _ends_at(value, now: float | None = None) -> int:
+    """A reply's ``ends_at`` ("YYYY-MM-DDTHH:MM", the house's local time,
+    or with an offset) as epoch seconds, or 0. One already past is kept:
+    the event is over, and the card is cleared on the next pass."""
+    raw = str(value or "").strip()
+    if not raw or len(raw) > 40:
+        return 0
+    try:
+        when = dt.datetime.fromisoformat(raw)
+    except ValueError:
+        return 0
+    if when.tzinfo is None:
+        try:
+            import baselines  # noqa: PLC0415 — the house's zone, one answer
+            when = when.replace(tzinfo=baselines.house_timezone()[0])
+        except Exception:  # noqa: BLE001 — the process's zone stands in
+            pass
+    try:
+        stamp = when.timestamp()
+    except (OverflowError, OSError, ValueError):
+        return 0
+    now = time.time() if now is None else float(now)
+    if not (now - 86400 <= stamp <= now + ENDS_AT_MAX_S):
+        return 0
+    return int(stamp)
 
 
 def step_taken(series, since: float, service: str
