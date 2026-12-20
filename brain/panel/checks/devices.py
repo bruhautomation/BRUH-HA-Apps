@@ -1186,10 +1186,13 @@ def _trigger_devices(house: House) -> dict[str, list[str]]:
     battery: when it runs out the automation stops, and nothing says so."""
     import shadow  # noqa: PLC0415 — panel-local, a leaf
     out: dict[str, list[str]] = {}
+    autos = {str(e.get("unique_id") or ""): str(e["entity_id"])
+             for e in house.entities
+             if e.get("platform") == "automation" and e.get("entity_id")}
     for cfg in house.snap.get("automations") or ():
         if not isinstance(cfg, dict):
             continue
-        auto = house.automation_entity(str(cfg.get("id") or ""))
+        auto = autos.get(str(cfg.get("id") or ""), "")
         if auto and str((house.states.get(auto) or {}).get("state")) == "off":
             continue
         name = str(cfg.get("alias") or (house.name(auto) if auto else "")
