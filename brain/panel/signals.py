@@ -645,6 +645,21 @@ def cause_words(cause: dict | None) -> str:
     return f", set by the {domain} {name}"
 
 
+# A run or a play ending the ordinary way (#2408): a script going back to
+# `off` when it finishes, a speaker going from playing to idle when the
+# music stops. Home Assistant's own state words, by domain. A script that
+# failed says so in its trace (`from_trace`), never in this change.
+ROUTINE_ENDS = {"script": (frozenset({"on"}), frozenset({"off"})),
+                "media_player": (frozenset({"playing"}), frozenset({"idle"}))}
+
+
+def routine_end(entity_id: str, was: str, now_state: str) -> bool:
+    """Whether this change is a run or a play finishing as it should."""
+    pair = ROUTINE_ENDS.get(domain_of(entity_id))
+    return bool(pair) and str(was or "").lower() in pair[0] \
+        and str(now_state or "").lower() in pair[1]
+
+
 def from_state_change(event: dict, ctx: RegistryContext, now: float,
                       rhythm_payload: dict | None = None,
                       tz: dt.tzinfo | None = None,
@@ -698,6 +713,11 @@ def from_state_change(event: dict, ctx: RegistryContext, now: float,
     # evidence of nothing. A protected entity or a safety sensor is never
     # set aside here, whatever was said.
     if ctx.is_set_aside(entity) and not (protected or safety_class):
+        return None
+    # A script finishing, a speaker stopping: brAIn holding a fact about it
+    # is no reason to ask a model about it each time (#2408). Only the
+    # household's protected list keeps one, which is a person asking.
+    if routine_end(entity, was, value) and not (protected or safety_class):
         return None
 
     # A safety sensor is hot when it is *tripped*, never when it clears —
@@ -1272,12 +1292,13 @@ __all__ = [
     "HOT_SAFETY_CLASSES", "HOT_SAFETY_STATES", "KINDS", "KIND_BASE",
     "SAFETY_CHECKS", "SAFETY_FLAG_CHECKS", "TRIPPED_CHECKS",
     "MAX_BATCH", "MAX_EVIDENCE", "MAX_TEXT", "NIGHT_END_H", "NIGHT_START_H",
-    "PERSON_DOMAINS", "REPEAT_CAP", "ROW_CHARS", "RegistryContext",
+    "PERSON_DOMAINS", "REPEAT_CAP", "ROUTINE_ENDS", "ROW_CHARS",
+    "RegistryContext",
     "SEVERITY_WEIGHT", "SIGNAL_KEYS", "URGENCY_WEIGHT", "W_KNOWN",
     "W_ODD_HOUR", "W_PROTECTED", "W_RECENCY", "W_REPEAT_EACH", "W_SAFETY",
     "batch", "dedupe", "domain_of", "evidence_row", "from_appliance",
     "from_baseline", "from_finding", "from_override", "from_presence",
     "from_reply", "from_state_change", "from_thermal", "from_time",
     "from_trace", "is_odd_hour", "make", "night_window", "prompt_rows",
-    "rank", "score",
+    "rank", "routine_end", "score",
 ]

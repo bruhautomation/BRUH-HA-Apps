@@ -547,13 +547,44 @@ def _examples_block(examples) -> list[str]:
     return out if len(out) > 2 else []
 
 
+# What each subject IS, by the registry and the household rather than by
+# its name (#2411): a name is what somebody typed, and a claim resting on
+# it ("the freezer", "the leak sensor") was raised about a device whose
+# model, integration and placement said otherwise. One string in both
+# tiers' prompts, so the two cannot be told different things.
+IDENTITY_RULE = (
+    "WHAT EACH ONE IS — the device registry's model and maker, the "
+    "integration it reports through, where it is placed and the labels "
+    "somebody gave it. A name is only what somebody typed: judge what a "
+    "device is for by these lines and by what the household has noted, "
+    "and never call it a kind of thing they do not support. When "
+    "they disagree with what its name implies, say what it read and leave "
+    "the role out, or let it go:")
+WEATHER_RULE = ("THE WEATHER — read it before you call an outdoor reading "
+                "a fault:")
+
+
+def _identity_block(identity, weather_line: str) -> list[str]:
+    """`IDENTITY_RULE`'s lines and the weather line, for either tier."""
+    parts: list[str] = []
+    rows = _rows(identity)
+    if rows:
+        parts.append(IDENTITY_RULE)
+        parts += [f"- {row}" for row in rows]
+        parts.append("")
+    if str(weather_line or "").strip():
+        parts.append(WEATHER_RULE + " " + str(weather_line).strip() + "\n")
+    return parts
+
+
 def first_look_prompt(batch_rows, memory_excerpt: str = "",
                       open_cases_rows=None, *, now_line: str = "",
                       watch_notes=None, examples=None,
                       inputs: dict | None = None,
                       situation_line: str = "", used_by=None,
                       rule_records=None, controlled_by=None,
-                      passed_over=None) -> str:
+                      passed_over=None, identity=None,
+                      weather_line: str = "") -> str:
     """The prompt for one batch.
 
     ``batch_rows`` is what `signals.prompt_rows` returned — or the raw
@@ -586,6 +617,8 @@ def first_look_prompt(batch_rows, memory_excerpt: str = "",
             "rule_records": _rows(rule_records),
             "controlled_by": _rows(controlled_by),
             "passed_over": _rows(passed_over),
+            "identity": _rows(identity),
+            "weather_line": str(weather_line or ""),
         })
     parts = ["Decide what each of these signals is worth.\n"]
     # The clock, in the house's own time. A door at 03:00 and a door at
@@ -605,6 +638,7 @@ def first_look_prompt(batch_rows, memory_excerpt: str = "",
     if memory_excerpt.strip():
         parts.append("WHAT BRAIN KNOWS ABOUT THIS HOME:\n"
                      + memory_excerpt.strip() + "\n")
+    parts += _identity_block(identity, weather_line)
     used = _rows(used_by)
     if used:
         parts.append("WHAT USES THESE DEVICES — automations and scripts "
@@ -1266,7 +1300,8 @@ def investigate_prompt(signal: dict, memory_excerpt: str = "",
                        now_line: str = "", examples=None,
                        situation_line: str = "", used_by=None,
                        camera_line: str = "", controlled_by=None,
-                       on_device=None) -> str:
+                       on_device=None, identity=None,
+                       weather_line: str = "") -> str:
     """The prompt for one investigation.
 
     One signal, not a batch: the whole point of the tier is that this run
@@ -1289,6 +1324,10 @@ def investigate_prompt(signal: dict, memory_excerpt: str = "",
     there is one — `first_look_prompt`'s block, the same words.
     ``on_device`` is `server._device_rows`: the device each entity is on and
     what else it carries, read before a remedy is named (#1421).
+    ``identity`` is `server._identity_rows` and ``weather_line``
+    `server._weather_line`: what each subject is by the registry, where it
+    is, and the rain an outdoor reading follows (#2411), the first look's
+    block in the same words.
     ``camera_line`` is `camera_policy.prompt_line` when the run may look at
     a camera. It goes ABOVE the sign-off: it was appended after "reply with
     the JSON contract and nothing else", so the last thing a run read
@@ -1348,6 +1387,7 @@ def investigate_prompt(signal: dict, memory_excerpt: str = "",
     if memory_excerpt.strip():
         parts.append("WHAT BRAIN KNOWS ABOUT THIS HOME:\n"
                      + memory_excerpt.strip() + "\n")
+    parts += _identity_block(identity, weather_line)
     device = _rows(on_device)
     if device:
         parts.append(DEVICE_RULE)
@@ -2800,6 +2840,31 @@ def settled_move(signal: dict, sigmas: float | None, *, noted: bool = False,
                   if s * sigmas > 0
                   and abs(s) + max(0.0, slack) >= abs(sigmas))
     return "dismissed" if covered >= DISMISSED_REPEATS else ""
+
+
+# A food fridge or freezer climbing this long without once falling is not
+# its compressor's swing: a cycle's warm half is shorter, and a door left
+# open or a compressor that stopped is longer (#2407).
+CLIMB_S = 45 * 60
+
+
+def sustained_climb(readings, now: float, move: float) -> bool:
+    """Whether ``readings`` (``(epoch seconds, value)``, oldest first: what
+    this entity read as its changes reached brAIn) have risen without once
+    falling for at least `CLIMB_S` up to ``now``, by at least ``move`` (the
+    smallest move a person would notice, in their unit). Too few readings
+    to say is False: the alarm line and the band still stand."""
+    rows = [(float(t), float(v)) for t, v in readings or ()
+            if now - float(t) <= 2 * CLIMB_S]
+    if len(rows) < 3:
+        return False
+    # The run of readings up to now that never fell.
+    start = len(rows) - 1
+    while start > 0 and rows[start - 1][1] <= rows[start][1]:
+        start -= 1
+    first_t, first_v = rows[start]
+    return (now - first_t >= CLIMB_S
+            and rows[-1][1] - first_v >= max(0.0, move))
 
 
 # ---------------------------------------------------------------------------
