@@ -112,6 +112,9 @@ signals from other apps; when that happens the add-on says so and points at
 Restart.
 
 Every process ended and every app restarted is written to the add-on's log.
+So are the version and what it is watching when it starts, each runaway
+episode as it starts and ends, and the Supervisor failing to list the apps
+and recovering. A measurement on its own is not logged.
 
 ## Runaway apps
 
@@ -139,9 +142,12 @@ adds, on one *BRUH Task Manager* device:
 |---|---|
 | CPU | The whole machine's CPU, % |
 | Memory used | The whole machine's memory, % (used and total bytes as attributes) |
-| Busiest app | The app using the most CPU, held steady: another app takes its place only after leading it clearly for a few minutes (or at once after a few minutes, if the one named falls below 5%), and below 5% of the machine it reads *Nothing notably busy*. Its slug, CPU and memory, and the top ten (not kept in history), as attributes; while the app named is not the top of that list, a `note` says who is higher and why the name has not changed yet |
-| Busiest app CPU | That app's CPU, % (while nothing is notably busy, the highest app's), with the app's name as an attribute |
+| Busiest app | The app using the most CPU, averaged over the last five minutes, held steady: another app takes its place only after its average leads clearly for a few minutes, and when no app averages 5% of the machine it reads *Nothing notably busy* (short spikes over 5% do not count). Its slug, average CPU and memory, and the top ten by the same average (not kept in history), as attributes; while the app named is not the top of that list, a `note` says who is higher and why the name has not changed yet |
+| Busiest app CPU | That app's CPU averaged over the same five minutes, % (while nothing is notably busy, the highest app's), with the app's name as an attribute |
 | Most memory | The app using the most memory, with its size in MB and its share of the machine's memory, and the top ten by memory (not kept in history), as attributes |
+
+Busiest app and Most memory refresh their figures and lists at least every
+five minutes, and sooner when they move clearly.
 | Runaway app | On while an app is running away; the apps (with their slugs and why), the threshold and the time as attributes. When off, the last app that ran away (peak, start, end), or since when none has, and when the add-on last checked |
 
 The measurements go unavailable if the add-on stops measuring. The three
