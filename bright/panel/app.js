@@ -2417,10 +2417,10 @@
   function trackSummary(track) {
     if (!track.analyzed) return "not analyzed";
     const s = track.summary || {};
-    // A stale analysis says so on the row it belongs to. It still plays —
-    // it has beats and a duration — but it was heard by an older
-    // analyzer, and a person looking at a show that ignores the melody
-    // deserves to see the reason on the track rather than guess at it.
+    // A stale analysis is marked on its row. It still plays — it has
+    // beats and a duration — but it was heard by an older analyzer, and a
+    // person looking at a show that ignores the melody deserves to see the
+    // reason on the track rather than guess at it.
     return (s.duration ? clock(s.duration) + " · " : "") +
       (s.bpm ? Math.round(s.bpm) + " BPM" : "?") +
       " · " + plural(s.sections || 0, "section", "sections") +
@@ -2430,8 +2430,9 @@
         : "no drops found, so its show marks none") +
       (s.chords ? " · " + plural(s.chords, "chord change", "chord changes") : "") +
       (s.lyrics ? " · lyrics ✓" : "") +
-      (track.stale ? " · ⟳ analysed by an older version — press Analyze new tracks"
-                   : "");
+      // A short marker only: the line above the list says once what it
+      // means and that analyzing again is optional.
+      (track.stale ? " · ⟳ older analysis" : "");
   }
 
   // Which of the listed folders a track lives in, and where inside it: the
@@ -2853,7 +2854,19 @@
   const fromOptions = (folder) =>
     folder.source === "main" || folder.source === "option";
 
+  // What Analyze does with this library: new tracks, older analyses
+  // heard again, or both (`analyze_folders` always does both).
+  function analyzeLabel(tracks) {
+    const waiting = tracks.some((t) => !t.analyzed);
+    const older = tracks.some((t) => t.analyzed && t.stale);
+    if (waiting && older) return "Analyze new and older tracks";
+    if (older) return "Analyze older tracks again";
+    return "Analyze new tracks";
+  }
+
   function renderFolders(box, folders, tracks) {
+    const waiting = tracks.filter((t) => !t.analyzed).length;
+    const older = tracks.filter((t) => t.analyzed && t.stale).length;
     const base = (f) => f.path.replace(/\/$/, "") + "/";
     const counts = new Map(folders.map((f) => [f, tracks.filter(
       (t) => folderOf(t, folders) === base(f)).length]));
@@ -2882,26 +2895,41 @@
       // header saying "1 folder" over rows naming four is a count nobody
       // can check. The roots are what the fold opens.
       const places = new Set(tracks.map((t) => trackPlace(t, folders)));
-      const waiting = tracks.filter((t) => !t.analyzed).length;
-      const older = tracks.filter((t) => t.analyzed && t.stale).length;
-      const ready = tracks.length - waiting - older;
-      const todo = [];
-      if (waiting) todo.push(waiting + " not analyzed");
-      if (older) todo.push(older + " to analyze again");
-      // What the tracks are, in the words Shows and Party count them in.
+      // What the tracks are, and how many songs play, in the words Shows
+      // and Party count them in (`countSongs`): a song analyzed by an
+      // older BRight plays as it is, so it is counted as playing, and
+      // analyzing it again is said once, here, as the option it is.
       const count = countSongs(tracks);
+      const playing = count.playable.length;
+      const bits = [];
+      if (count.waiting) {
+        bits.push(playing + " of " + plural(count.songs, "song plays",
+          "songs play") + ", " + waitingWords(count).replace(" (Library)", "") +
+          " — press " + analyzeLabel(tracks));
+      }
+      if (older) {
+        // With nothing waiting, still say how many play, or "older" reads
+        // as "not ready".
+        if (!count.waiting && playing) {
+          bits.push(playing === 1 ? "the song plays"
+            : "all " + playing + " songs play");
+        }
+        bits.push(older === 1
+          ? "1 track has an older analysis (⟳): it plays as it is, and " +
+            "analyzing it again is optional"
+          : older + " tracks have an older analysis (⟳): they play as they " +
+            "are, and analyzing them again is optional");
+      }
       words.textContent = plural(tracks.length, "track", "tracks") + " in " +
         plural(places.size, "folder", "folders") +
         (count.clips.size ? ": " + songWords(count) : "") +
-        (todo.length ? " · " + ready + " ready, " + todo.join(", ") +
-          " — press Analyze new tracks"
-          : " — nothing to do");
+        (bits.length ? " · " + bits.join(" · ") : " — nothing to do");
     }
-    // The button that does the outstanding work is the one that stands
-    // out, and only while there is some.
-    const behind = tracks.some((t) => !t.analyzed || t.stale);
-    $("btnAnalyzeAll").classList.toggle("primary", behind);
-    $("btnScanLibrary").classList.toggle("primary", !behind);
+    // The button names the work there is, and stands out only while a
+    // track is waiting: analyzing an older analysis again is optional.
+    $("btnAnalyzeAll").textContent = analyzeLabel(tracks);
+    $("btnAnalyzeAll").classList.toggle("primary", waiting > 0);
+    $("btnScanLibrary").classList.toggle("primary", !waiting);
     // The fold says what it holds in words; an arrow alone is a control
     // nobody can name.
     const more = document.createElement("span");
@@ -6478,8 +6506,7 @@
   let partyPins = {};
 
   // What the show picker says for "whatever is live": it names what the
-  // picker chooses (a bare "Latest" under a song read as nothing), and is
-  // short enough to sit on the song's own line on a phone.
+  // picker chooses (a bare "Latest" under a song read as nothing).
   const PARTY_LATEST = "Latest show";
 
   // The set's songs and short clips (`findClips`, the Library's own rule),
@@ -6539,8 +6566,8 @@
         // show starts instantly, which is most of them, so saying so on
         // every row is a second line of the same words twenty times. A
         // song without one says so in its show slot, and the line above
-        // the set says what happens to it.
-        if (track.stale) bits.push("analysed by an older BRight");
+        // the set says what happens to it. An analysis by an older BRight
+        // plays as it is; the Library says so once, not here on every row.
         if (copies.has(track.hash)) {
           bits.push(copyNote(track, copies.get(track.hash), lib.folders));
         }
@@ -6567,10 +6594,10 @@
           pinned.selected = true;
           pick.appendChild(pinned);
         }
-        // One line per song. The picker is on the line only where there is
-        // a choice (more than one show, or a pinned one); a song with no
-        // show yet says so in the same place in small words, and a song
-        // with one show has nothing there, which is most of them.
+        // The picker is there only where there is a choice (more than one
+        // show, or a pinned one); a song with no show yet says so in the
+        // same place in small words, and a song with one show has nothing
+        // there. On a phone the slot sits under the name (style.css).
         const shows = track.show ? Number(track.show.versions || 1) : 0;
         if (!(shows > 1 || partyPins[track.hash])) {
           const said = document.createElement("span");

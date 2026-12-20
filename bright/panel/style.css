@@ -756,13 +756,12 @@ select { max-width: 100%; min-width: 0; }
      used on a phone with the music already playing. */
   min-height: var(--btn-h);
 }
-/* One line for every song at every width: tick, name, the show slot,
-   tick order. The slot holds a picker only for a song with more than one
-   show, small words for a song with none yet, and nothing otherwise; a
-   long name wraps inside its own column. There is no header row: the
-   intro above the set names what the picker is, and its default says
-   "Latest show". Stacked under the name on a phone, the picker doubled
-   every row's height. */
+/* Tick, name, the show slot, tick order. The slot holds a picker only for
+   a song with more than one show, small words for a song with none yet,
+   and nothing otherwise; a long name wraps inside its own column. There
+   is no header row: the intro above the set names what the picker is, and
+   its default says "Latest show". The picker is sized to its words, so
+   "Latest show" is never cut off. */
 .list .row.party-pick {
   display: grid;
   grid-template-columns: auto minmax(0, 1fr) auto 2em;
@@ -772,15 +771,28 @@ select { max-width: 100%; min-width: 0; }
 .party-set > .row.party-pick:first-child { border-top: 0; }
 .party-pick input[type="checkbox"] { flex: none; width: 22px; height: 22px; margin: 0; }
 .party-pick .row-main { min-width: 0; overflow-wrap: anywhere; }
-.party-version { width: auto; max-width: 9em; min-width: 0; }
+.party-version { width: auto; max-width: 16em; min-width: 0; }
 .party-order { text-align: right; }
 .party-show-note { text-align: right; }
-/* A phone's narrower gaps leave the name the room the picker took. */
+/* On a phone a picker beside the name left the name a column a few words
+   wide, so the slot goes under the name and the name keeps the row's
+   width. Only a song with a choice (or no show yet) has a second line; a
+   song with one show stays one line. */
 @media (max-width: 639.98px) {
   .list .row.party-pick {
-    grid-template-columns: auto minmax(0, 1fr) auto 1.5em;
+    grid-template-columns: auto minmax(0, 1fr) 1.5em;
     column-gap: var(--sp-2);
+    row-gap: var(--sp-1);
   }
+  .party-pick input[type="checkbox"] { grid-column: 1; grid-row: 1; }
+  .party-pick .row-main { grid-column: 2; grid-row: 1; }
+  .party-pick .party-order { grid-column: 3; grid-row: 1; }
+  .party-pick .party-version,
+  .party-pick .party-show-note {
+    grid-column: 2; grid-row: 2; justify-self: start; text-align: left;
+    max-width: 100%;
+  }
+  .party-pick .party-show-note:empty { display: none; }
 }
 /* -- The Manual tab: the room is the instrument, the grid is the clock -- */
 /* One screen. The pane's height is measured at runtime (`mnFit`) rather
