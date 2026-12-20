@@ -1066,6 +1066,17 @@ def rechargeable(house: House, eid: str) -> bool:
     return _read_as_rechargeable(house, eid)
 
 
+def _docks(house: House, eid: str) -> bool:
+    """A charged battery something puts back on charge by routine: one the
+    integration provides as that kind (a phone, a car, a home battery) or
+    on a device that docks (a vacuum, a mower)."""
+    reg = house.registry.get(eid) or {}
+    if str(reg.get("platform") or "") in RECHARGEABLE_PLATFORMS:
+        return True
+    return any(domain_of(other) in RECHARGEABLE_DOMAINS
+               for other in house.siblings(eid))
+
+
 def _read_as_rechargeable(house: House, eid: str) -> bool:
     """A confident world-model reading, and nothing guessed from a name.
 
@@ -1167,8 +1178,54 @@ def _battery_todo(who: str, line: str = "") -> dict:
             **({"todo_line": line} if line else {})}
 
 
+def _trigger_devices(house: House) -> dict[str, list[str]]:
+    """``{device_id: [automation name]}`` — the devices an automation that is
+    on starts from: a device or Z-Wave event trigger naming the device (one
+    id or a list, on the trigger or in its ``event_data``), or a trigger
+    naming one of its entities. A wall remote's battery is the automation's
+    battery: when it runs out the automation stops, and nothing says so."""
+    import shadow  # noqa: PLC0415 — panel-local, a leaf
+    out: dict[str, list[str]] = {}
+    for cfg in house.snap.get("automations") or ():
+        if not isinstance(cfg, dict):
+            continue
+        auto = house.automation_entity(str(cfg.get("id") or ""))
+        if auto and str((house.states.get(auto) or {}).get("state")) == "off":
+            continue
+        name = str(cfg.get("alias") or (house.name(auto) if auto else "")
+                   or "an automation")[:80]
+        for trig in shadow.triggers_of(cfg):
+            if not isinstance(trig, dict):
+                continue
+            data = trig.get("event_data")
+            data = data if isinstance(data, dict) else {}
+            devices: list[str] = []
+            for value in (trig.get("device_id"), data.get("device_id")):
+                devices += [value] if isinstance(value, str) else [
+                    str(v) for v in value or () if isinstance(v, str)] \
+                    if isinstance(value, list) else []
+            ids = trig.get("entity_id")
+            for eid in [ids] if isinstance(ids, str) else (
+                    ids if isinstance(ids, list) else []):
+                dev = house.device_of(str(eid))
+                if dev:
+                    devices.append(str(dev["id"]))
+            for dev_id in devices:
+                if name not in out.setdefault(dev_id, []):
+                    out[dev_id].append(name)
+    return out
+
+
+def _battery_trail(house: House, eid: str, kind: str, reason: str) -> None:
+    """A low battery the check stood down for, on the decision trail, so
+    "why was I not told" has the rule's own answer (`explain_decision`)."""
+    house._note({"kind": kind, "subject": eid, "check": "dev.battery_low",
+                 "reason": reason})
+
+
 def battery_low(snap: dict, now: float) -> list[dict]:
     house = House(snap)
+    starts = _trigger_devices(house)
     # A node the Z-Wave controller has declared dead is dev.zwave_dead's
     # row: the battery it shows is the last thing it said before the mesh
     # lost it (often a frozen 0%), and "replace the battery" under it is
@@ -1189,25 +1246,42 @@ def battery_low(snap: dict, now: float) -> list[dict]:
         if not _is_battery(st):
             continue
         dev = house.device_of(eid)
+        level = num(st.get("state"))
+        low = level is not None and level <= BATTERY_LOW_PCT
         if dev and dev["id"] in dead_devices:
+            if low:
+                _battery_trail(house, eid, "claimed",
+                               "the device is not answering on its network, "
+                               "and that row says to check its battery")
             continue
         # Charged, not replaced: see RECHARGEABLE_PLATFORMS. Both halves
         # of this check are about a cell somebody has to go and change,
         # and neither is true of a phone at 9% or an app that has not
         # reported since it was uninstalled.
-        if rechargeable(house, eid):
+        # Except a charged battery on a device an automation starts from
+        # that nothing puts back on charge by routine (a rechargeable wall
+        # remote, not a phone or a vacuum on its dock): run flat, it stops
+        # the automation as surely as a spent cell does.
+        charged = rechargeable(house, eid)
+        if charged and not (dev and starts.get(dev["id"])
+                            and not _docks(house, eid)):
+            if low:
+                _battery_trail(house, eid, "explained",
+                               "brAIn reads it as a battery that is charged "
+                               "rather than replaced")
             continue
         # Wrong on one of these rows writes an exception fact, and the
         # check has to read it, or it files the same row in new words.
         if not house.should_report(eid, "dev.battery_low"):
             continue
-        level = num(st.get("state"))
         if level == 0 and (_never_above_zero(snap, eid)
                            or _runs_on_mains(house, eid, now)):
+            _battery_trail(house, eid, "explained",
+                           "it has only ever read 0%, or the device is "
+                           "running on mains power")
             continue
-        dev = house.device_of(eid)
         who = house.device_name(dev) if dev else house.name(eid)
-        if level is not None and level <= BATTERY_LOW_PCT:
+        if low:
             # Acknowledged: new words only when it went further down than
             # it was (and under the floor); one acknowledged already under
             # the floor is not news until it drops below that level.
@@ -1215,22 +1289,35 @@ def battery_low(snap: dict, now: float) -> list[dict]:
             worse = (house.acknowledged(eid, "dev.battery_low")
                      and at is not None
                      and level < min(at, BATTERY_ACK_REOPEN_PCT))
+            # A device an automation starts from (a wall remote, a
+            # button): when its battery goes the automation stops, so the
+            # row says which, and a record of Wrongs about other batteries
+            # does not hold it back (`triage._record_held`'s `_floor`).
+            drives = starts.get(dev["id"]) if dev else None
             out.append({
                 "text": (f"{who} battery is almost flat" if worse
                          else f"{who} battery is low"),
                 "detail": f"{level:g}% as of {when(st.get('last_updated'))}."
                           + _battery_outlook(snap, eid, level, now)
+                          + (_drives_said(drives) if drives else "")
                           + house.placed(eid, who),
-                "fix": ("Replace the battery. If this device runs off "
+                **({"_floor": "an automation starts from this device, and "
+                              "it stops working when the battery runs out"}
+                   if drives else {}),
+                "fix": ("Charge it." if charged else
+                        "Replace the battery. If this device runs off "
                         "mains power and has no battery, disable its "
                         "battery entity in Home Assistant instead."
                         if level == 0 else "Replace the battery."),
                 "severity": "warning" if level > 5 else "serious",
                 "fixable": False,
                 "entity_id": eid,
-                **_battery_todo(who, "If it runs off mains power and has no "
-                                     "battery, disable its battery entity "
-                                     "instead." if level == 0 else ""),
+                **({"todo_text": f"Charge {network.the_name(who)}",
+                    "todo_line": ""} if charged else
+                   _battery_todo(who, "If it runs off mains power and has "
+                                      "no battery, disable its battery "
+                                      "entity instead."
+                                 if level == 0 else "")),
             })
             continue
         # A dead device stops reporting its own battery, and the last
@@ -1259,6 +1346,17 @@ def battery_low(snap: dict, now: float) -> list[dict]:
             })
     out.extend(_flag_rows(house, flagged, dead_devices))
     return out
+
+
+def _drives_said(names: list[str]) -> str:
+    """' It starts "Hall lights", which stops when the battery runs out.'"""
+    quoted = [f"\u201c{n}\u201d" for n in names[:2]]
+    said = " and ".join(quoted)
+    if len(names) > 2:
+        said = ", ".join(quoted) + f" and {len(names) - 2} more"
+    verb = "stops" if len(names) == 1 else "stop"
+    return (f" It starts {said}, which {verb} working when the battery "
+            "runs out.")
 
 
 def _is_low_battery_flag(eid: str, st: dict) -> bool:
