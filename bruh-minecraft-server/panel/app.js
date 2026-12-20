@@ -325,6 +325,10 @@
       $('#say-input').placeholder = !running ? 'The server is stopped'
         : online ? 'Message everyone' : 'Nobody is online right now';
       sayOnline = running ? online : 0;
+      // Nobody to read it: the box and Send are off until someone joins
+      // (#2435). Quick command is the server's, so it stays.
+      $('#say-input').disabled = !sayOnline;
+      $('#say-send').disabled = !sayOnline;
       $('#m-online-text').textContent = !running ? '—'
         : `${online}${max ? ` of ${max}` : ''} online`;
 
@@ -353,7 +357,10 @@
   // the pads. Who is family, bedtime, limits and the model are brAIn's
   // (⚙ › Minecraft). Without brAIn the card is hidden and one line says why.
   // ------------------------------------------------------------------
-  const fmtWhen = (t) => (t ? new Date(t * 1000).toLocaleString() : '');
+  // The short date and time the rest of the panel uses (#2436).
+  const fmtWhen = (t) => (t ? new Date(t * 1000).toLocaleString([], {
+    weekday: 'short', month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit',
+  }) : '');
   // The choice pads' pictures. Each is set on a fence post with setblock,
   // so only full blocks that stay put: nothing that falls (sand), decays
   // (leaves), needs ground (flowers) or is an entity (pig). Every id must
@@ -544,27 +551,58 @@
   // A question whose pads could not be put down was never seen, so it is
   // "Not asked" with why, never "no answer" (#2072): it ran out of tries
   // without ever being put to them (no asked_at). The same refusal for the
-  // same person is one line.
+  // same person is one short line with a count that opens to each question
+  // and its choices (#2434).
   const notAsked = (q) => q.status === 'expired' && !q.asked_at;
+  const choicesOf = (q) => (q.options || []).map((o) => esc(o.label)).join(' · ');
+  const plural = (n, w) => `${n} ${w}${n === 1 ? '' : 's'}`;
+  // Pads put a few steps away because there was no room beside the child
+  // (#2433): said on the question's line.
+  const awayOf = (q, who) => (q.away && q.away.blocks
+    ? ` · pads put ${plural(q.away.blocks, 'block')} ${esc(q.away.toward || '')} of ${esc(who)}, as there was no room beside them`
+    : '');
   function questionLine(run) {
     const q = run[0];
     const who = q.person || q.player;
     if (notAsked(q)) {
-      const texts = run.map((x) => esc(x.text)).join(' · ');
       const why = q.note ? ` ${esc(q.note)}` : '';
-      return `<li><span>${esc(who)}: ${texts}</span>
-        <span class="muted"><strong>Not asked</strong>${times(run.length)} · ${esc(companionName())} could not put the pads down beside ${esc(who)}.${why}</span></li>`;
+      const each = run.map((x) => `<li><span>${esc(x.text)}</span>
+        <span class="muted">Choices: ${choicesOf(x)}${x.created_at ? ` · ${esc(fmtWhen(x.created_at))}` : ''}</span></li>`).join('');
+      return `<li class="companion-group"><details>
+        <summary>${esc(who)}: ${plural(run.length, 'question')} not asked
+          <span class="muted">${esc(companionName())} found no safe place for the pads near ${esc(who)}.${why}</span></summary>
+        <ul class="companion-list">${each}</ul></details></li>`;
     }
-    return `<li><span>${esc(who)}: ${esc(q.text)} <span class="muted">(${(q.options || []).map((o) => esc(o.label)).join(' or ')})</span></span>
-        <span class="muted">${q.answer ? `answered <strong>${esc(q.answer)}</strong>` : esc(Q_STATUS[q.status] || q.status)}${q.note ? ` · ${esc(q.note)}` : ''}</span></li>`;
+    return `<li><span>${esc(who)}: ${esc(q.text)}</span>
+        <span class="muted">Choices: ${choicesOf(q)} · ${q.answer ? `answered <strong>${esc(q.answer)}</strong>` : esc(Q_STATUS[q.status] || q.status)}${awayOf(q, who)}${q.note ? ` · ${esc(q.note)}` : ''}</span></li>`;
+  }
+  // Who an entry was for: the person named as asking, or the companion on
+  // its own (brAIn signs what it decides itself as "brAIn") (#2436).
+  const byLine = (by) => (by && by !== 'brAIn' ? `asked by ${esc(by)}` : 'on its own');
+  const ACT_STATUS = { active: 'still there', failed: 'did not work', undone: 'undone' };
+  // What an action did, in plain words. A build or a change says what was
+  // built or changed (its title); an older one without a title keeps the
+  // words it was logged with, less the "(asked by …)" the log added, which
+  // the line now says itself.
+  function actionWhat(a) {
+    const name = a.name || companionName();
+    const beside = a.player ? ` beside ${a.player}` : '';
+    if ((a.kind === 'build' || a.kind === 'edit') && a.title) {
+      return `${name} ${a.kind === 'build' ? 'built' : 'changed'} ${a.title}${beside}`;
+    }
+    const tail = a.by ? ` (asked by ${a.by})` : '';
+    const text = a.text || a.kind;
+    return tail && text.endsWith(tail) ? text.slice(0, -tail.length) : text;
   }
   function actionLine(run) {
     const a = run[0];
     if (run.length > 1 && a.kind === 'greet') {
       const who = namesIn(run, 'player');
-      return `<li><span>${esc(fmtWhen(a.t))} · ${esc(a.name || companionName())} said hello${times(run.length)}${who ? ` <span class="muted">(to ${esc(who)})</span>` : ''}</span></li>`;
+      return `<li><span>${esc(fmtWhen(a.t))} · ${esc(a.name || companionName())} said hello${who ? ` to ${esc(who)}` : ''}${times(run.length)} <span class="muted">· on its own</span></span></li>`;
     }
-    return `<li><span>${esc(fmtWhen(a.t))} · ${esc(a.text || a.kind)} <span class="muted">(${esc(a.status)})${times(run.length)}</span>
+    const status = ACT_STATUS[a.status];
+    const why = a.status === 'failed' && a.note ? `: ${a.note}` : '';
+    return `<li><span>${esc(fmtWhen(a.t))} · ${esc(actionWhat(a))} <span class="muted">· ${byLine(a.by)}${status ? ` · ${esc(status + why)}` : ''}${times(run.length)}</span>
         ${a.undo_note ? `<span class="muted">${esc(a.undo_note)}</span>` : ''}</span>
         ${a.undoable ? `<button type="button" class="btn btn-ghost" data-companion-undo="${esc(a.id)}">Undo</button>` : ''}</li>`;
   }
@@ -580,7 +618,7 @@
     $('#companion-said').innerHTML = withEarlier('said', said.map((run) => {
       const t = run[0];
       return `
-      <li><span>${esc(fmtWhen(t.t))} · ${esc(t.name || companionName())} to ${esc((t.to || []).join(', '))}${t.by ? ` <span class="muted">(asked by ${esc(t.by)})</span>` : ''}</span>
+      <li><span>${esc(fmtWhen(t.t))} · ${esc(t.name || companionName())} said to ${esc((t.to || []).join(', '))} <span class="muted">· ${byLine(t.by)}</span></span>
         <span class="muted">“${esc(t.text)}”${times(run.length)}</span></li>`;
     }), `<li class="muted">Nothing said yet. A grown-up on brAIn's family list can start a chat message with “${esc(companionName())}” in the game.</li>`);
   }
