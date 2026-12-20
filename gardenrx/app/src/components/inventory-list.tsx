@@ -101,6 +101,15 @@ function StockSlider({
             <div className={`h-full rounded-full ${barColor}`} style={{ width: `${shown}%` }} />
           )}
         </div>
+        {/* The handle: what says the bar can be dragged, where a native thumb
+            would sit (kept inside the track at 0% and 100%). */}
+        {!disabled && (
+          <div
+            aria-hidden
+            className={`pointer-events-none absolute top-1/2 size-4 -translate-x-1/2 -translate-y-1/2 rounded-full border-2 border-white shadow-sm ring-1 ring-black/20 ${barColor}`}
+            style={{ left: `calc(8px + (100% - 16px) * ${shown / 100})` }}
+          />
+        )}
         <input
           type="range"
           min={0}
@@ -650,6 +659,11 @@ export function InventoryList({
         </div>
       ) : (
         <div>
+          {/* Said before the first card, where it is read before a bar is touched. */}
+          <p className="text-xs text-muted-foreground px-1 pb-2">
+            {inStock.length} {inStock.length === 1 ? 'product' : 'products'} in stock. Drag the dot
+            on a level bar to set how much is left; tap the pencil to edit size, count and cost.
+          </p>
           <div className="grid grid-cols-1 items-start gap-2 sm:grid-cols-2">
             {matched.map((inv) => renderCard(inv))}
           </div>
@@ -675,11 +689,6 @@ export function InventoryList({
               </div>
             </>
           )}
-
-          <p className="text-xs text-muted-foreground px-1 py-2">
-            Drag the level bar to set how much is left; tap the pencil to edit size, count and cost.{' '}
-            {inStock.length} {inStock.length === 1 ? 'product' : 'products'} in stock.
-          </p>
         </div>
       )}
     </div>
