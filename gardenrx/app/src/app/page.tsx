@@ -30,6 +30,7 @@ import {
   fetchSprayHistory,
   fetchQueuedSprays,
   fetchLastPickDay,
+  fetchStockIngredients,
   buildIngredientMap,
 } from '@/lib/queries';
 import { VerdictHero } from '@/components/today/verdict-hero';
@@ -70,6 +71,7 @@ export default async function TodayPage() {
     { queuedSprays, queuedSprayProducts, queuedSprayCrops },
     lastDayPicks,
     allCrops,
+    onHand,
   ] = await Promise.all([
     fetchWeather().catch(() => null),
     fetchCrops({ activeOnly: true }),
@@ -86,6 +88,8 @@ export default async function TodayPage() {
     // Names for every crop a past spray touched, retired ones included,
     // as the Home Assistant summary names them.
     fetchCrops(),
+    // Your stock, for what the off-season jobs need; unread, the rows say nothing of it.
+    fetchStockIngredients().catch(() => null),
   ]);
 
   const cropGroupName = new Map(cropGroups.map((g) => [g.id, g.name]));
@@ -395,6 +399,7 @@ export default async function TodayPage() {
           };
         }),
         freezes: freezes.filter((f) => f !== freezeSoon),
+        onHand,
         lastSpray: lastSprayDay({
           events: sprayEvents,
           eventProducts: sprayEventProducts,

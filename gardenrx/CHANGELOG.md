@@ -1,5 +1,20 @@
 # Changelog
 
+## 0.2.31
+
+### Changed
+
+- Redone and checked again after 0.2.30 took it out: Today's dormant-spray reminders say what you have on hand and what is missing, for example "Copper in stock · no dormant oil" (#2423).
+- Redone: the Inventory level bars show a handle you can drag, and the instruction is above the first product (#2424).
+- Redone: the Harvest card's unit box starts on the unit you last used for that crop, or for any crop (#2426).
+- Redone: Garden legend names start with a capital, and trellises, cages and spacers are listed under "Supports" (#2427).
+
+### Fixed
+
+- Redone: a Today reminder to start seeds no longer also calls the same crop finished for the year (#2425).
+- Today says nothing about stock when the inventory cannot be read, instead of saying none is on hand (#2423).
+- Garden legend names that start with a capital of their own, such as "eBay planter", are no longer changed (#2427).
+
 ## 0.2.30
 
 ### Removed
