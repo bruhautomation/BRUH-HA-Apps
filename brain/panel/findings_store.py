@@ -1733,7 +1733,7 @@ def _device_names(entity_id, names: dict, device: str = "") -> tuple[str, list[s
 
 def _fold_device_names(text: str, entity_id, names: dict,
                        device: str = "") -> str:
-    """``text`` with a list of two or more of one device's entity names
+    """``text`` with a list of three or more of one device's entity names
     ("Remote Button 1, Remote Button 2 and Remote Battery") said as the
     device's name ("the Remote"), #2438: a To Do title that listed a
     remote's buttons was cut off before it said what to replace. Only that
@@ -1746,7 +1746,10 @@ def _fold_device_names(text: str, entity_id, names: dict,
         return text
     one = "(?:the )?(?:" + "|".join(re.escape(m) for m in sorted(
         members, key=len, reverse=True)) + ")"
-    run = re.compile(rf"(?<![\w]){one}(?:,\s+{one})*,?\s+(?:and|&)\s+{one}(?![\w])"
+    # Three or more names: two parts named side by side ("the light and the
+    # motion sensor") say which parts, and folding them loses that.
+    run = re.compile(rf"(?<![\w]){one}(?:,\s+{one})+,?\s+(?:and|&)\s+{one}(?![\w])"
+                     rf"(?!\s+(?:\w+\s+)?(?:both|all)\b)"
                      rf"(?:\s+(?P<verb>{'|'.join(_PLURAL_VERBS)})\b)?", re.I)
     lead = "" if dev_name.casefold().startswith("the ") else "the "
 
