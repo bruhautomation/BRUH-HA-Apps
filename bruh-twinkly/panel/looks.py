@@ -231,11 +231,13 @@ def _refresh_blurb(entry: dict) -> None:
     Only the exact line those versions wrote for these layers is replaced;
     a line somebody wrote is left as it is.
     """
-    if entry.get("style") != compose.STYLE or entry.get("blurb") != compose.old_describe(entry):
-        return
+    # A malformed entry (hand-edited file) is left exactly as it loaded.
     try:
+        if (not isinstance(entry, dict) or entry.get("style") != compose.STYLE
+                or entry.get("blurb") != compose.old_describe(entry)):
+            return
         entry["blurb"] = describe(_with_defaults(entry))
-    except (ValueError, KeyError, TypeError):
+    except (ValueError, KeyError, TypeError, IndexError, AttributeError):
         pass
 
 
