@@ -1807,8 +1807,9 @@ export function GardenMap({ zones, regions, templates, varieties, crops, cropGro
       const stripped = (r.name ?? '').replace(/\s*\([^)]*\)\s*$/, '').trim();
       const name = stripped || v?.name || r.name || '';
       // A name given in lower case (a template's, such as "arch trellis")
-      // starts with a capital like the plant names beside it.
-      return /^[a-z]/.test(name) ? name[0].toUpperCase() + name.slice(1) : name;
+      // starts with a capital like the plant names beside it; a first word
+      // with a capital of its own ("eBay planter") is left as written.
+      return /^[a-z]+(\s|$)/.test(name) ? name[0].toUpperCase() + name.slice(1) : name;
     };
     for (const r of zoneRegions) {
       if (!r.color) continue;

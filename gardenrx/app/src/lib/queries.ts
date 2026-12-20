@@ -169,6 +169,28 @@ export async function fetchInventory() {
   return rows<TreatmentInventory>(await supabase.from('treatment_inventory').select('*'));
 }
 
+/**
+ * Your stock as the off-season jobs check it: the active ingredients of each
+ * product with some left. Null when the inventory or the ingredient tables
+ * could not be read, so Today says nothing of stock rather than "none".
+ */
+export async function fetchStockIngredients(): Promise<ActiveIngredient[][] | null> {
+  const supabase = await createClient();
+  const [inv, links, ingredients] = await Promise.all([
+    supabase.from('treatment_inventory').select('*'),
+    supabase.from('product_ingredients').select('*'),
+    supabase.from('active_ingredients').select('*'),
+  ]);
+  if (inv.error || links.error || ingredients.error) return null;
+  const map = buildIngredientMap(
+    rows<ProductIngredient>(links),
+    rows<ActiveIngredient>(ingredients)
+  );
+  return rows<TreatmentInventory>(inv)
+    .filter((row) => (Number(row.quantity) || 0) > 0)
+    .map((row) => map.get(row.product_id) ?? []);
+}
+
 // ── Ingredient map builder ──
 
 /**
