@@ -457,7 +457,8 @@ def morning_facts(states: list[dict], night_actions: list[dict], now: float,
                   bucket: int | None = None, clock=None,
                   labels: dict | None = None,
                   door_pairs: dict | None = None,
-                  drivers: dict | None = None) -> dict:
+                  drivers: dict | None = None,
+                  looks: dict | None = None) -> dict:
     """What is true of the house at wake-up that somebody would act on.
 
     Two things, both read off the states the brief fetches once: a
@@ -480,6 +481,10 @@ def morning_facts(states: list[dict], night_actions: list[dict], now: float,
     that can switch it on, only those whose own run (`last_triggered` in
     ``states``) started as it came on ride along (`ran`, `ran_then`): one
     that can switch it on but did not run then is no cause at all.
+    `looks` is `actions.looks_set` (`{entity_id: [look]}`): a light held in
+    a colour an automation or a script deliberately sets (an armed alarm's
+    red lamp) was put there on purpose, whoever switched it on, and is not
+    left on (#2405).
     `door_pairs` is `closures.door_pairs`: a lock's door sensor its door's
     contact sensor outvotes while the lock is locked is shut (#1130); one
     that disagrees with the contact while the lock is unlocked is not
@@ -536,6 +541,8 @@ def morning_facts(states: list[dict], night_actions: list[dict], now: float,
             if who == "house":
                 continue
             if always_on_label((labels or {}).get(eid)):
+                continue
+            if actions.holds_look(st, (looks or {}).get(eid)):
                 continue
             left_on.append({"entity_id": eid, "name": name,
                             "since": hhmm(since), "ts": since,
@@ -839,6 +846,60 @@ def contradiction_note(found: list[dict]) -> str:
             + said + "). Settle each reading once in figures, after any "
             "lookup, then write the message giving it once, exactly as "
             "settled, with no value followed by a correction of it.")
+
+
+def routine_names(states) -> list[str]:
+    """The names of the house's automations and scripts, off the states the
+    brief already fetched: what a sentence would call one by."""
+    out: list[str] = []
+    for st in states or ():
+        if not isinstance(st, dict):
+            continue
+        eid = str(st.get("entity_id") or "")
+        if not eid.startswith(("automation.", "script.")):
+            continue
+        name = " ".join(str((st.get("attributes") or {}).get("friendly_name")
+                            or "").split())
+        if name and name not in out:
+            out.append(name)
+    return out
+
+
+# A one-word name ("Night") is a word the paragraph may use about anything,
+# so it counts as naming the automation only where the message quotes it.
+_QUOTES = "\"\u201c\u201d\u2018\u2019'"
+
+
+def _names_in(text: str, name: str) -> bool:
+    words = name.split()
+    body = r"\s+".join(re.escape(w) for w in words)
+    if len(words) > 1 and len(name) >= 8:
+        pattern = rf"(?<!\w){body}(?!\w)"
+    else:
+        pattern = rf"[{_QUOTES}]{body}[{_QUOTES}]"
+    return bool(re.search(pattern, text, re.I))
+
+
+def unrun_named(message: str, reasons: list[str],
+                names: list[str]) -> list[str]:
+    """The automations and scripts the message names that no reason names
+    (#2405). A reason names one only as a recorded cause (`ran_then`, off
+    its own run as the change happened) or as the subject of a finding; a
+    paragraph that names any other — one that can switch the thing on, one
+    a lookup found — has blamed an automation with no run behind it."""
+    said = "\n".join(str(r) for r in reasons or ())
+    return [n for n in names or ()
+            if _names_in(message or "", n) and not _names_in(said, n)
+            and n.casefold() not in said.casefold()]
+
+
+def unrun_note(names: list[str]) -> str:
+    """The retry note for a reply that named an automation no reason did."""
+    said = ", ".join(f"\u201c{n}\u201d" for n in names[:4])
+    return ("Your last message named " + said + ", which no reason names. "
+            "Say why something is on only as a reason gives it; where no "
+            "reason gives a cause, say the cause is not known. Do not name "
+            "an automation or a script because it can do it.")
 
 
 def tidy(text: str) -> str:

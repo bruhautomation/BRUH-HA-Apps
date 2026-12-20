@@ -1182,6 +1182,18 @@ def would_do(config: dict) -> list[dict]:
     return out
 
 
+def would_set(config: dict) -> list[dict]:
+    """`would_do`, each call with the ``data`` its step sends (a colour, a
+    brightness), for a reader that asks what a call sets rather than what
+    it touches. `would_do` is unchanged: its rows are stored and compared."""
+    raw = config.get("actions")
+    if raw is None:
+        raw = config.get("action")
+    out: list[dict] = []
+    _walk_actions(raw, out, 0, keep_data=True)
+    return out
+
+
 # The keys a Home Assistant action can hide more actions behind. A
 # `choose` used to be skipped with the delays and the waits, which meant
 # `_protected_refusal` — whose whole job is to read what an automation
@@ -1209,7 +1221,7 @@ def _ids(value) -> list[str]:
             if isinstance(v, (str, int)) and str(v).strip()]
 
 
-def _call(step: dict, service) -> dict:
+def _call(step: dict, service, keep_data: bool = False) -> dict:
     """One service call, with every way its targets can be spelled.
 
     A **scope** — an area, a device, a label or a floor — is recorded and
@@ -1233,10 +1245,13 @@ def _call(step: dict, service) -> dict:
         call[key] = next(
             (source.get(key) for source in (target, data, step)
              if source.get(key) is not None), None)
+    if keep_data:
+        call["data"] = {k: v for k, v in data.items() if k not in _TARGET_KEYS}
     return call
 
 
-def _walk_actions(raw, out: list[dict], depth: int) -> None:
+def _walk_actions(raw, out: list[dict], depth: int,
+                  keep_data: bool = False) -> None:
     if depth > _MAX_ACTION_DEPTH:
         return                             # somebody's YAML, not a promise
     if isinstance(raw, dict):
@@ -1246,7 +1261,7 @@ def _walk_actions(raw, out: list[dict], depth: int) -> None:
             continue
         service = step.get("action") or step.get("service")
         if service:
-            out.append(_call(step, service))
+            out.append(_call(step, service, keep_data))
             continue
         if step.get("device_id") and not any(k in step for k in _ACTION_KEYS):
             # A **device action** — what Home Assistant's own automation
@@ -1261,16 +1276,16 @@ def _walk_actions(raw, out: list[dict], depth: int) -> None:
             continue
         for branch in (step.get("choose") or []):
             if isinstance(branch, dict):
-                _walk_actions(branch.get("sequence"), out, depth + 1)
+                _walk_actions(branch.get("sequence"), out, depth + 1, keep_data)
         for key in _ACTION_KEYS:
             if key in step:
-                _walk_actions(step[key], out, depth + 1)
+                _walk_actions(step[key], out, depth + 1, keep_data)
         repeat = step.get("repeat")
         if isinstance(repeat, dict):
-            _walk_actions(repeat.get("sequence"), out, depth + 1)
+            _walk_actions(repeat.get("sequence"), out, depth + 1, keep_data)
         parallel = step.get("parallel")
         if parallel is not None:
-            _walk_actions(parallel, out, depth + 1)
+            _walk_actions(parallel, out, depth + 1, keep_data)
 
 
 def replay(config: dict, history: dict, start: float, end: float,

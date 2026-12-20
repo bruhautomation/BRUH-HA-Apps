@@ -2217,7 +2217,7 @@ def _brief_morning(now: float, night: dict) -> dict:
             labels={eid: row.get("labels") for eid, row in _NAMES.items()
                     if isinstance(row, dict) and row.get("labels")},
             door_pairs=dict(_DOOR_PAIRS),
-            drivers=dict(_SWITCHED_ON_BY))
+            drivers=dict(_SWITCHED_ON_BY), looks=dict(_HELD_LOOKS))
     except Exception as exc:  # noqa: BLE001 — a reason lost, not the brief
         log.info("brief could not read this morning: %s", exc)
         return {}
@@ -2254,6 +2254,7 @@ async def _send_brief(now: float) -> str:
 
     reasons = brief.worth_saying(state)
     BRIEF_STATE["last_reasons"] = reasons
+    state["routine_names"] = brief.routine_names(night.get("states"))
     # The held rows in brAIn's own lines, under the paragraph: never left
     # to a model that has eighty words for everything else (#2045).
     held_rows = await asyncio.to_thread(
@@ -2325,13 +2326,19 @@ async def _brief_paragraph(now: float, state: dict,
     # is asked for once more. The brief is never cut or edited, and the
     # retry never costs a reply the time check passed: an uncorrected
     # reply that passes is sent, else the last one that passes, whole.
+    # And a reply that names an automation or a script no reason names
+    # (#2405) blamed something with no run behind it: asked for once more,
+    # and never sent.
     passed: list[tuple[str, list]] = []
     strays: list[str] = []
     found: list[dict] = []
+    blamed: list[str] = []
+    names = list(state.get("routine_names") or [])
     why = ""
     for attempt in range(2):
         notes = ([brief.retry_note(strays)] if strays else []) + (
-            [brief.contradiction_note(found)] if found else [])
+            [brief.contradiction_note(found)] if found else []) + (
+            [brief.unrun_note(blamed)] if blamed else [])
         asked = prompt if not attempt else (
             prompt + "\n\n" + "\n\n".join(notes))
         result = await _claude(
@@ -2354,6 +2361,14 @@ async def _brief_paragraph(now: float, state: dict,
         if not body:
             why = "the reply was too short to send"
             break
+        blamed = brief.unrun_named(message, reasons, names)
+        if blamed:
+            why = ("the reply named an automation as a cause that no "
+                   "recorded run backs, twice, so it was not sent")
+            log.warning("morning brief: the reply named %s",
+                        ", ".join(blamed[:4]))
+            found = []
+            continue
         found = brief.contradicted(message, figures)
         passed.append((message, found))
         if not found:
@@ -16162,6 +16177,9 @@ def _note_registry(snapshot: dict) -> None:
              for row in snapshot.get("entities") or ()
              if isinstance(row, dict) and row.get("id")
              and row.get("entity_id")}))
+        _HELD_LOOKS.clear()
+        _HELD_LOOKS.update(actions.looks_set(snapshot.get("automations"),
+                                             snapshot.get("scripts")))
     except Exception as exc:  # noqa: BLE001
         log.debug("driven-by note failed: %s", exc)
     _note_world(snapshot)
@@ -16383,6 +16401,10 @@ _SCRIPTED: dict[str, list[dict]] = {}
 # a light with no recorded cause only when it ran as the light came on
 # (`brief.ran_then`), never for being able to (#2044).
 _SWITCHED_ON_BY: dict[str, list[dict]] = {}
+# The colours an automation or a script turns each light on in
+# (`actions.looks_set`): a light the brief finds held in one was put there
+# on purpose (#2405).
+_HELD_LOOKS: dict[str, list[dict]] = {}
 
 
 async def _recent_history(ids: list[str], hours: float,
