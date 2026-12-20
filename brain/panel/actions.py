@@ -477,6 +477,144 @@ def switched_on_by(operated: dict, scripted: dict,
     return out
 
 
+# A look an automation or a script deliberately puts a light in (#2405):
+# an armed alarm turning a lamp red, a doorbell pulsing one blue. A light
+# held in it at wake-up was put there on purpose, whoever switched it on,
+# and the brief must not offer it as left on. Only a COLOUR or an effect
+# is a look: a plain white at full level is what any switch gives, and a
+# light that happens to be in it says nothing about who put it there.
+_COLOUR_KEYS = ("rgb_color", "rgbw_color", "rgbww_color", "hs_color",
+                "xy_color", "color_name")
+_LOOK_KEYS = _COLOUR_KEYS + ("effect", "brightness", "brightness_pct",
+                             "brightness_step", "brightness_step_pct")
+# The colour names an automation is written with, as Home Assistant reads
+# them (CSS). A name not here is not matched: the look is not identified,
+# never guessed.
+_NAMED_RGB = {
+    "red": (255, 0, 0), "green": (0, 128, 0), "lime": (0, 255, 0),
+    "blue": (0, 0, 255), "yellow": (255, 255, 0), "orange": (255, 165, 0),
+    "purple": (128, 0, 128), "magenta": (255, 0, 255),
+    "fuchsia": (255, 0, 255), "cyan": (0, 255, 255), "aqua": (0, 255, 255),
+    "pink": (255, 192, 203), "white": (255, 255, 255),
+    "darkred": (139, 0, 0), "crimson": (220, 20, 60),
+    "violet": (238, 130, 238), "indigo": (75, 0, 130),
+    "gold": (255, 215, 0), "amber": (255, 191, 0),
+}
+HUE_SLACK = 8.0
+SAT_SLACK = 12.0
+LEVEL_SLACK = 4
+
+
+def looks_set(automations, scripts=None) -> dict[str, list[dict]]:
+    """``{entity_id: [look]}`` — the colours (and the levels and effects
+    with them) each automation and script turns a light on in, read off
+    the step's own data (`shadow.would_set`). A step whose look is a
+    template, or that names its light by area or device, is not read."""
+    import shadow  # noqa: PLC0415 — panel-local, a leaf
+    configs = [c for c in automations or () if isinstance(c, dict)]
+    if isinstance(scripts, dict):
+        configs += [{"actions": b.get("sequence")} for b in scripts.values()
+                    if isinstance(b, dict)]
+    out: dict[str, list[dict]] = {}
+    for cfg in configs:
+        for call in shadow.would_set(cfg):
+            if str(call.get("service") or "") != "light.turn_on":
+                continue
+            data = call.get("data") or {}
+            look = {k: data[k] for k in _LOOK_KEYS if k in data}
+            if not any(k in look for k in _COLOUR_KEYS + ("effect",)):
+                continue
+            if re.search(r"\{[{%]", json.dumps(look, default=str)):
+                continue
+            for eid in call.get("entity_id") or ():
+                if str(eid).startswith("light.") and look not in out.get(
+                        str(eid), []):
+                    out.setdefault(str(eid), []).append(look)
+    return out
+
+
+def _hs_of(look: dict):
+    """A look's colour as (hue, saturation), or None when it gives none
+    this can read."""
+    import colorsys  # noqa: PLC0415
+
+    if isinstance(look.get("hs_color"), (list, tuple)) \
+            and len(look["hs_color"]) == 2:
+        try:
+            return float(look["hs_color"][0]), float(look["hs_color"][1])
+        except (TypeError, ValueError):
+            return None
+    rgb = None
+    for key in ("rgb_color", "rgbw_color", "rgbww_color"):
+        if isinstance(look.get(key), (list, tuple)) and len(look[key]) >= 3:
+            rgb = look[key][:3]
+            break
+    if rgb is None and look.get("color_name") is not None:
+        rgb = _NAMED_RGB.get(str(look["color_name"]).strip().lower())
+    if rgb is None:
+        return None
+    try:
+        h, s, _v = colorsys.rgb_to_hsv(*(float(c) / 255.0 for c in rgb))
+    except (TypeError, ValueError):
+        return None
+    return h * 360.0, s * 100.0
+
+
+def holds_look(state: dict, looks) -> bool:
+    """Whether a light that is on is in one of ``looks`` (`looks_set`):
+    its colour, and the level and effect the look sets with it.
+    Anything the look gives that this cannot read is not a match."""
+    if not isinstance(state, dict) or str(state.get("state")) != "on":
+        return False
+    attrs = state.get("attributes") or {}
+    for look in looks or ():
+        if _in_look(attrs, look):
+            return True
+    return False
+
+
+def _in_look(attrs: dict, look: dict) -> bool:
+    if look.get("effect") is not None and str(attrs.get("effect")) != str(
+            look["effect"]):
+        return False
+    if any(k in look for k in _COLOUR_KEYS):
+        if "xy_color" in look and not any(k in look for k in _COLOUR_KEYS
+                                          if k != "xy_color"):
+            have, want = attrs.get("xy_color"), look["xy_color"]
+            try:
+                if not have or max(abs(float(a) - float(b))
+                                   for a, b in zip(have, want)) > 0.01:
+                    return False
+            except (TypeError, ValueError):
+                return False
+        else:
+            want = _hs_of(look)
+            have = _hs_of({"hs_color": attrs.get("hs_color")}) if attrs.get(
+                "hs_color") else _hs_of({"rgb_color": attrs.get("rgb_color")})
+            if want is None or have is None:
+                return False
+            if not (want[1] < SAT_SLACK and have[1] < SAT_SLACK):
+                gap = abs(want[0] - have[0]) % 360.0
+                if min(gap, 360.0 - gap) > HUE_SLACK \
+                        or abs(want[1] - have[1]) > SAT_SLACK:
+                    return False
+    if any(k in look for k in ("brightness_step", "brightness_step_pct")):
+        return False                 # a step from wherever it was is no level
+    level = look.get("brightness")
+    if level is None and look.get("brightness_pct") is not None:
+        try:
+            level = round(float(look["brightness_pct"]) * 255 / 100)
+        except (TypeError, ValueError):
+            return False
+    if level is not None:
+        try:
+            if abs(float(attrs.get("brightness")) - float(level)) > LEVEL_SLACK:
+                return False
+        except (TypeError, ValueError):
+            return False
+    return True
+
+
 # ---------------------------------------------------------------------------
 # Overrides — a person undoing an automation
 # ---------------------------------------------------------------------------

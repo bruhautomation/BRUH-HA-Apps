@@ -1126,6 +1126,9 @@ async def collect(now: float | None = None) -> dict:
         # skipped — the frost check has nothing to look at (#1007).
         if fresh and told.get("weather_down"):
             snap["forecast"]["not_answering"] = str(told["weather_down"])
+        # What the frost check already said this cold season (#2412).
+        from . import thermal  # noqa: PLC0415 — the check owns the file
+        snap["frost_told"] = thermal.frost_told()
         # A read that ran and was not refused is a read, even when this
         # house's weather gives no hours (a daily-only provider, or none at
         # all): the frost check then has nothing to look at, which is not a
