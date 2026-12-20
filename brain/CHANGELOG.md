@@ -2,6 +2,17 @@
 
 All notable changes to **brAIn**, newest first. This project adheres to [Semantic Versioning](https://semver.org).
 
+## 5.5.166
+
+### Changed
+
+- brAIn's looks are given each device's model, maker, integration, room and labels, and whether it has rained, so a device is judged by what it is and not by its name; outdoor soil getting wetter after rain is no longer raised (#2411).
+
+### Fixed
+
+- A fridge or freezer's normal compressor swing no longer sends brAIn to look again and again; a reading past its alarm line or climbing for 45 minutes is still looked at straight away (#2407).
+- A script finishing or a speaker going from playing to idle no longer counts as something for brAIn to judge, unless the device is on the protected list (#2408).
+
 ## 5.5.165
 
 ### Changed

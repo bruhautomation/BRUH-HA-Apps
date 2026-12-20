@@ -1782,7 +1782,9 @@ def replay_prompt(entry: dict) -> str:
         examples=inputs.get("examples") or [],
         situation_line=str(inputs.get("situation_line") or ""),
         used_by=inputs.get("used_by") or [],
-        rule_records=inputs.get("rule_records") or [])
+        rule_records=inputs.get("rule_records") or [],
+        identity=inputs.get("identity") or [],
+        weather_line=str(inputs.get("weather_line") or ""))
 
 
 def replay_look(entry: dict, ask) -> dict:
