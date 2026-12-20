@@ -2,6 +2,13 @@
 
 All notable changes to **brAIn**, newest first. This project adheres to [Semantic Versioning](https://semver.org).
 
+## 5.5.170
+
+### Changed
+
+- Morph's rules for this house's own cards say what a machine is doing before the room it is in ("Cleaning · Kitchen", "Paused", "Returning to dock", an error), call a night still under way "tonight" or "so far" with no comparison until the person is up, keep the next event apart from past ones with their dates, and name what a button does and what a camera saw in plain words; the house is asked once to check its cards again (#2445, #2446, #2449).
+- A rule change now asks the house to check its card types as well as its card files, so a card built as a type is no longer missed (#2445).
+
 ## 5.5.169
 
 ### Removed
