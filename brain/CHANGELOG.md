@@ -11,7 +11,7 @@ All notable changes to **brAIn**, newest first. This project adheres to [Semanti
 
 ### Fixed
 
-- The morning brief no longer blames automations that did not run, and no longer lists a light an automation deliberately keeps in a colour, such as an alarm indicator (#2405).
+- The morning brief no longer blames automations that did not run for something being on (a sentence that does is left out rather than the whole message), and no longer lists a light an automation deliberately keeps in a colour, such as an alarm indicator (#2405).
 - A low battery on a remote or button that starts an automation is raised (with "Charge it" for rechargeable ones), and brAIn can say why it held any low battery back (#2406).
 - A temperature that is a sensor's reading is shown in your units, and a finding whose figure disagrees with the reading is refused (#2410).
 
