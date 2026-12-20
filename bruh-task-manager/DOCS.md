@@ -145,10 +145,10 @@ adds, on one *BRUH Task Manager* device:
 | Busiest app | The app using the most CPU, averaged over the last five minutes, held steady: another app takes its place only after its average leads clearly for a few minutes, and when no app averages 5% of the machine it reads *Nothing notably busy* (short spikes over 5% do not count). Its slug, average CPU and memory, and the top ten by the same average (not kept in history), as attributes; while the app named is not the top of that list, a `note` says who is higher and why the name has not changed yet |
 | Busiest app CPU | That app's CPU averaged over the same five minutes, % (while nothing is notably busy, the highest app's), with the app's name as an attribute |
 | Most memory | The app using the most memory, with its size in MB and its share of the machine's memory, and the top ten by memory (not kept in history), as attributes |
+| Runaway app | On while an app is running away; the apps (with their slugs and why), the threshold and the time as attributes. When off, the last app that ran away (peak, start, end), or since when none has, and when the add-on last checked |
 
 Busiest app and Most memory refresh their figures and lists at least every
 five minutes, and sooner when they move clearly.
-| Runaway app | On while an app is running away; the apps (with their slugs and why), the threshold and the time as attributes. When off, the last app that ran away (peak, start, end), or since when none has, and when the add-on last checked |
 
 The measurements go unavailable if the add-on stops measuring. The three
 app sensors read *unknown*, with a `reason` attribute, whenever not every
