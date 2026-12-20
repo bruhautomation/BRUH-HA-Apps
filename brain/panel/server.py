@@ -7743,11 +7743,27 @@ async def _generate(insight_id: str) -> None:
         # or offered is about the house, so such a reply is still a card.
         clarify = ("" if obj.get("findings") or obj.get("opportunities")
                    else " ".join(str(obj.get("clarify") or "").split())[:300])
+        if clarify:
+            # brAIn as the one narrator of its question, as on a card or
+            # a finding (`house_words.self_said`, #2409).
+            who = await asyncio.to_thread(personality.identity)
+            clarify = house_words.self_said(clarify, who["name"],
+                                            who["voice"], keep=True)
         if clarify and question is None and cat.get("user"):
             # A card the household (or brAIn, for them) wrote the focus of:
             # the question is kept ON the card, which stays where it is with
             # no new verdict, until the focus is edited or a run answers.
             await _ask_back(insight_id, clarify)
+            return
+        if clarify and question is not None and not job.get("from_chat"):
+            # An asked question brAIn cannot answer as asked: no card and
+            # no verdict, and brAIn's one question is shown where the
+            # question was asked (the job's `clarify`, drawn in the asked
+            # card's place), never handed to Ask as off-topic (#2409).
+            CARD_FAILURES.pop(insight_id, None)
+            log.info("insight %s: brAIn asked back instead of making a card",
+                     insight_id)
+            _set_job(insight_id, state="done", error="", clarify=clarify)
             return
         if clarify:
             not_house = True
