@@ -1,5 +1,15 @@
 # Changelog
 
+## 0.4.13
+
+### Changed
+
+- The total of an errand that failed or was stopped says it was not confirmed at checkout (#2420).
+
+### Fixed
+
+- Last errand lists the items an errand that failed or was stopped had found, each with its price (the first few, then how many more), and says the prices were not confirmed at checkout and nothing was bought (#2420).
+
 ## 0.4.12
 
 ### Fixed
