@@ -39,6 +39,10 @@
   --live: #1f9d55; --live-chip: #17703d; --live-chip-ink: #ffffff; --bad: #c62828; --warn-bg: #fff4e5; --warn-ink: #7a4a00;
   --sunk: #eef2f5; --done: #3d7bd9; --warn: #c77700;
   --bar-h: 52px;
+  /* The ring round a filament's colour dot: the text colour faded, so a
+     black dot is ringed on a dark surface and a white one on a light one
+     (the divider colour all but vanished round a black dot in dark mode). */
+  --swatch-ring: color-mix(in srgb, var(--ink) 60%, transparent);
   --shadow: 0 1px 2px rgba(16, 24, 32, .05), 0 4px 16px rgba(16, 24, 32, .05);
   color-scheme: light;
 }
@@ -276,7 +280,7 @@ dialog.choices { width: min(460px, calc(100vw - 2 * var(--gutter))); }
   align-items: center; font-size: var(--fs-body); }
 .bodytray select { min-width: 0; }
 .bodytray i { display: inline-block; width: 14px; height: 14px; border-radius: 50%;
-  border: 1px solid var(--line); vertical-align: -2px; }
+  border: 1px solid var(--swatch-ring); vertical-align: -2px; }
 /* Three columns on a desktop — parts, the view, the conversation — each the
    height of the window, so the conversation scrolls inside itself and the
    view never leaves the screen. */
@@ -375,7 +379,7 @@ body.has-filled { overflow: hidden; }
 .grid.two { grid-template-columns: 1fr 1fr; }
 fieldset.trays { border: 1px solid var(--line); border-radius: var(--control-radius); display: grid; gap: var(--sp-2); padding: var(--sp-3) var(--card-pad); margin: 0; }
 .tray { display: inline-flex; gap: var(--sp-2); align-items: center; font-size: var(--fs-meta); }
-.tray i { width: 14px; height: 14px; border-radius: 50%; border: 1px solid var(--line); display: inline-block; }
+.tray i { width: 14px; height: 14px; border-radius: 50%; border: 1px solid var(--swatch-ring); display: inline-block; }
 /* The ? over the 3D view, and what it opens. Both sit on the dark stage
    in its own colours, so they read the same in a light or dark theme. */
 .viewhelp { position: absolute; top: var(--sp-3); right: var(--sp-3); z-index: 2;
@@ -406,7 +410,7 @@ fieldset.trays { border: 1px solid var(--line); border-radius: var(--control-rad
   min-height: var(--btn-h-sm); display: inline-flex; align-items: center; }
 .bodydot { padding: 0 var(--sp-1) 0 var(--sp-2); }
 .bodyname { padding: 0 var(--sp-2) 0 var(--sp-1); }
-.chip.body i { width: 16px; height: 16px; border-radius: 50%; border: 1px solid var(--line); flex: none;
+.chip.body i { width: 16px; height: 16px; border-radius: 50%; border: 1px solid var(--swatch-ring); flex: none;
   box-shadow: 0 0 0 2px transparent; }
 .bodydot:hover i, .bodydot:focus-visible i { box-shadow: 0 0 0 2px var(--accent); }
 .chip.body.off .bodyname { opacity: 0.5; text-decoration: line-through; }
@@ -418,7 +422,7 @@ fieldset.trays { border: 1px solid var(--line); border-radius: var(--control-rad
 .colourpop p { margin: 0; }
 .swatches { display: flex; flex-wrap: wrap; gap: var(--sp-2); }
 .swatch { width: var(--btn-h-sm); height: var(--btn-h-sm); min-height: 0; padding: 0; border-radius: 50%;
-  border: 1px solid var(--line); background: var(--c); cursor: pointer; }
+  border: 1px solid var(--swatch-ring); background: var(--c); cursor: pointer; }
 .anycolour { display: flex; align-items: center; gap: var(--sp-2); }
 .anycolour input { width: 44px; height: var(--btn-h-sm); padding: 0; border: 0; background: none; }
 .colourpop .row { display: flex; gap: var(--sp-2); flex-wrap: wrap; }
@@ -533,18 +537,19 @@ fieldset.trays { border: 1px solid var(--line); border-radius: var(--control-rad
 .phead { display: flex; align-items: center; gap: var(--sp-2); }
 .phead h2 { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .phead .hint { margin: 2px 0 0; }
-/* What it is printing and how far, under the name, wrapping between words. */
-/* The job's name beside the pill and the menu, whole: it wraps as many
-   lines as it needs. A clamp cut "… print B08 …" off on a phone, and the
-   end of a name is often what tells one plate from the next. A job of many
-   plates is said as its first plate "+N more" (jobName in app.js), which a
-   press opens to every plate's name. */
+/* What it is printing (or last printed) and how far: its own row under the
+   name and the pill, across the card's whole width, and two lines at most.
+   Beside the pill on a phone a long name was a narrow column five bold
+   lines tall. A press opens it whole (jobNode in app.js); a job of many
+   plates is said as its first plate "+N more" until then. */
+.phead { row-gap: 0; }
+.phead > .pjob, .phead > .hint { flex: 1 1 100%; min-width: 0; }
 .phead .pjob { margin: 2px 0 0; font-size: var(--fs-body); font-weight: 600; overflow-wrap: anywhere; }
 .phead .pjob.long > summary { list-style: none; cursor: pointer; min-height: var(--btn-h); padding-block: 0; display: flex; align-items: center; }
 .phead .pjob.long summary::-webkit-details-marker { display: none; }
 .phead .pjob.long .full, .phead .pjob.long[open] .short { display: none; }
 .phead .pjob.long[open] .full { display: inline; }
-.phead .pjob.long .short { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; }
+.phead .pjob .short { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; }
 .phead > .pill { flex: none; }
 .job { display: flex; align-items: center; gap: var(--sp-3); padding: var(--sp-3); border-radius: var(--card-radius); background: var(--sunk); }
 .ring { --p: 0; flex: none; width: 56px; height: 56px; border-radius: 50%; display: grid; place-items: center;
@@ -693,7 +698,7 @@ fieldset.trays { border: 1px solid var(--line); border-radius: var(--control-rad
 .fchips { display: flex; flex-wrap: wrap; gap: var(--sp-2); }
 .fchip { display: inline-flex; align-items: center; gap: var(--sp-2); font-size: var(--fs-meta); padding: 2px var(--sp-2);
   border-radius: 999px; border: 1px solid var(--line); }
-.fchip i { width: 12px; height: 12px; border-radius: 50%; border: 1px solid var(--line); }
+.fchip i { width: 12px; height: 12px; border-radius: 50%; border: 1px solid var(--swatch-ring); flex: none; }
 .factions { display: flex; gap: var(--sp-2); align-items: center; flex: none; }
 .frow .hint { margin: 2px 0; }
 .busyline { margin: 0 0 var(--sp-2); font-size: var(--fs-body); line-height: var(--lh-body); }
