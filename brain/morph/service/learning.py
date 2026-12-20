@@ -1171,6 +1171,7 @@ def card_rules_changed(rules: list[str], files: list[str], now: float | None = N
     if not rules or before == rules:
         return False
     data["card_rules"] = rules
+    # Each named from /config/morph ("cards/doors.js", "types/vacuum.js").
     files = sorted(str(f)[:80] for f in files or [])[:40]
     key = _key(CARD_RULES_TITLE)
     item = next((it for it in data["items"] if it.get("key") == key), None)
@@ -1182,8 +1183,9 @@ def card_rules_changed(rules: list[str], files: list[str], now: float | None = N
            + ("new since the last check: " + "; ".join(r.rstrip(".") for r in new[:6]) if new
               else "nothing has checked them against the rules since")) + "."
     change = (f"Morph's rules for this house's own card code changed (/config/morph/AGENTS.md, "
-              f"“Custom card code”). Read that section, then check each card file in "
-              f"/config/morph/cards against it: {', '.join(files)}. Fix what a file breaks, "
+              f"“Custom card code”). Read that section, then check each file of card code in "
+              f"/config/morph (card files and card types) against it: {', '.join(files)}. "
+              "Fix what a file breaks, "
               "keeping what each card is for, and leave alone a file that already follows the rules. "
               "Say which files you changed and which rule each one broke.")
     if item and item.get("status") == "open":
