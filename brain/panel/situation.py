@@ -239,14 +239,20 @@ def build_frame(states, *, now: float, tz, tz_name: str = "",
                 closures_store: dict | None = None,
                 appliances_store: dict | None = None,
                 calendars=(), occasions=(), world: dict | None = None,
-                door_pairs: dict | None = None) -> dict:
+                door_pairs: dict | None = None,
+                set_aside=()) -> dict:
     """One deterministic picture of the house now. Never raises on data.
 
     `door_pairs` is `closures.door_pairs` off the last checks pass: a
     lock's own door sensor outvoted by its door's contact sensor while the
     lock is locked is a shut door here (`closures.outvoted`, #1130); one
     that disagrees with the contact while the lock is unlocked is said as a
-    disagreement, never as an open door (`closures.disputed`)."""
+    disagreement, never as an open door (`closures.disputed`).
+
+    `set_aside` is the entities the household said are broken or not worth
+    tracking (`corrections.known_faulty`): such a sensor's "open" is not
+    put in the frame, so the sentence cannot say a door is open on its
+    word (#2440)."""
     import baselines  # noqa: PLC0415 — the hour-of-week bucket, one answer
     import closures  # noqa: PLC0415
 
@@ -304,7 +310,7 @@ def build_frame(states, *, now: float, tz, tz_name: str = "",
             continue
         if str(st.get("state") or "").lower() not in closures.OPEN_STATES:
             continue
-        if eid in shut_by_contact:
+        if eid in shut_by_contact or eid in set_aside:
             continue
         usual = closures.usual_open(shut.get(eid) or {}, bucket)
         # A lock is unlocked, never "open": the frame said every closure
@@ -406,8 +412,8 @@ def rooms_in_use(frame: dict) -> list[str]:
 def fingerprint(frame: dict) -> str:
     """What has to MOVE before the model is asked again.
 
-    The part of the day, who is home, the rooms in use, the unusual
-    closures, the running machines, the weather's condition, the calendar
+    The part of the day, who is home, the rooms in use, every open
+    closure and the unusual ones, what is playing, the running machines, the weather's condition, the calendar
     and what is coming up — and deliberately not the minute, a light's
     brightness or a temperature's decimal, which move constantly and say
     nothing new about what the house is doing.
@@ -420,8 +426,17 @@ def fingerprint(frame: dict) -> str:
         "part": (frame.get("time") or {}).get("part"),
         "home": who,
         "rooms": sorted(rooms_in_use(frame)),
+        # Every open closure and everything playing, not only the unusual
+        # ones and the rooms (#2440): a sentence saying "the back door is
+        # open" or "music is playing" was still shown as current after the
+        # door shut and the music stopped, because nothing it said was in
+        # what had to move.
         "unusual": sorted(r["entity_id"] for r in frame.get("closures") or []
                           if r.get("unusual")),
+        "open": sorted((r["entity_id"], r.get("word") or "")
+                       for r in frame.get("closures") or []),
+        "media": sorted(eid for row in (frame.get("rooms") or {}).values()
+                        for eid in row.get("media") or []),
         "running": sorted(r["entity_id"] for r in frame.get("appliances") or []),
         "weather": ((frame.get("weather") or {}).get("condition") or ""),
         "calendar": sorted(e["title"] for e in frame.get("calendar") or []),

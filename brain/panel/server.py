@@ -21473,7 +21473,8 @@ async def _situation_pass(now: float | None, states, run_model: bool) -> dict:
             appliances_store=await asyncio.to_thread(appliances.load),
             calendars=settings.get("occasion_calendars") or [],
             occasions=upcoming, world=WORLD_VIEW["world"],
-            door_pairs=dict(_DOOR_PAIRS))
+            door_pairs=dict(_DOOR_PAIRS),
+            set_aside=frozenset(await asyncio.to_thread(corrections.known_faulty, now)))
     except Exception as exc:  # noqa: BLE001 — a frame that could not be
         # built is a frame that says so; it reads `unknown`, never `away`.
         frame = situation.failed_frame(now, str(exc))
@@ -22976,7 +22977,7 @@ async def _house_now() -> dict:
     import aiohttp
     import ha_data  # noqa: PLC0415 — deferred; see `_wait_for_entity`
     out: dict = {"classes": {}, "live": {}, "people_trackers": None,
-                 "platforms": {}, "own_names": {}}
+                 "platforms": {}, "own_names": {}, "devices": {}}
     raw = None
     regs = None
     try:
@@ -22995,6 +22996,10 @@ async def _house_now() -> dict:
     for row in rows if isinstance(rows, list) else []:
         if isinstance(row, dict) and row.get("entity_id") and row.get("platform"):
             out["platforms"][str(row["entity_id"])] = str(row["platform"])
+        # Which device each entity is on, so a device's own `problem`
+        # sensor is read in that device's section (`episodes.group`).
+        if isinstance(row, dict) and row.get("entity_id") and row.get("device_id"):
+            out["devices"][str(row["entity_id"])] = str(row["device_id"])
         # The entity's own name under its device ("Low battery"), which a
         # `problem` sensor's row says as what happened (`said_words`).
         if (isinstance(row, dict) and row.get("entity_id")
@@ -23042,7 +23047,8 @@ def _group_activity(mined: dict, rows: list[dict], house: dict,
         live=live, people_trackers=house.get("people_trackers"),
         platforms=house.get("platforms") or {},
         lifecycle=mined.get("lifecycle") or [],
-        own_names=house.get("own_names") or {})
+        own_names=house.get("own_names") or {},
+        devices=house.get("devices") or {})
 
 
 async def h_activity(request: web.Request) -> web.Response:
@@ -23172,9 +23178,16 @@ def _activity_narrow(grouped: dict, query) -> tuple[list[dict], list[dict], list
         cause = ""
     words = [w for w in str(query.get("q") or "").lower().split() if w][:8]
     eps = grouped.get("episodes") or []
+    def area_of(eid: str) -> str:
+        row = _NAMES.get(eid or "") or {}
+        return str(row.get("area") or "") if isinstance(row, dict) else ""
+
     for ep in eps:
-        row = _NAMES.get(ep.get("entity_id") or "") or {}
-        ep["area"] = str(row.get("area") or "") if isinstance(row, dict) else ""
+        ep["area"] = area_of(ep.get("entity_id") or "")
+        if ep.get("kind") == "together":
+            # Covers moved at once: their room when they share one.
+            rooms = {area_of(e) for e in ep.get("entities") or []}
+            ep["area"] = rooms.pop() if len(rooms) == 1 else ""
 
     def causes_of(ep: dict) -> set[str]:
         got = {c for c, n in (ep.get("causes") or {}).items() if n}
@@ -23191,7 +23204,8 @@ def _activity_narrow(grouped: dict, query) -> tuple[list[dict], list[dict], list
             return False
         if words:
             hay = " ".join([str(ep.get("name") or ""), str(ep.get("entity_id") or ""),
-                            ep["area"]]).lower()
+                            ep["area"], *map(str, ep.get("names") or []),
+                            *map(str, ep.get("entities") or [])]).lower()
             if not all(w in hay for w in words):
                 return False
         return True
@@ -23284,7 +23298,8 @@ async def h_activity_summary(request: web.Request) -> web.Response:
         # the prompt is this process's local time, and a run told which
         # zone it is reading cannot place an evening in somebody's morning.
         _tz, tz_name = baselines.house_timezone()
-        return payload, episodes.summary_prompt(payload, tz_name)
+        return payload, episodes.summary_prompt(
+            payload, tz_name, frozenset(corrections.known_faulty(now)))
 
     payload, prompt = await asyncio.to_thread(build)
     if not payload["sections"]:
