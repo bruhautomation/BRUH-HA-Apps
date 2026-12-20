@@ -2217,7 +2217,7 @@ def _brief_morning(now: float, night: dict) -> dict:
             labels={eid: row.get("labels") for eid, row in _NAMES.items()
                     if isinstance(row, dict) and row.get("labels")},
             door_pairs=dict(_DOOR_PAIRS),
-            drivers=dict(_SWITCHED_ON_BY))
+            drivers=dict(_SWITCHED_ON_BY), looks=dict(_HELD_LOOKS))
     except Exception as exc:  # noqa: BLE001 — a reason lost, not the brief
         log.info("brief could not read this morning: %s", exc)
         return {}
@@ -2254,6 +2254,7 @@ async def _send_brief(now: float) -> str:
 
     reasons = brief.worth_saying(state)
     BRIEF_STATE["last_reasons"] = reasons
+    state["routine_names"] = brief.routine_names(night.get("states"))
     # The held rows in brAIn's own lines, under the paragraph: never left
     # to a model that has eighty words for everything else (#2045).
     held_rows = await asyncio.to_thread(
@@ -2325,13 +2326,21 @@ async def _brief_paragraph(now: float, state: dict,
     # is asked for once more. The brief is never cut or edited, and the
     # retry never costs a reply the time check passed: an uncorrected
     # reply that passes is sent, else the last one that passes, whole.
+    # And a reply that gives as a cause (its typed `causes`) an automation
+    # or a script no reason names (#2405) blamed something with no run
+    # behind it: asked for once more, and on a second such reply the
+    # sentences giving that cause are left out; the morning is never lost
+    # over it (with too little left, the reasons go in their own words).
     passed: list[tuple[str, list]] = []
     strays: list[str] = []
     found: list[dict] = []
+    blamed: list[dict] = []
+    names = list(state.get("routine_names") or [])
     why = ""
     for attempt in range(2):
         notes = ([brief.retry_note(strays)] if strays else []) + (
-            [brief.contradiction_note(found)] if found else [])
+            [brief.contradiction_note(found)] if found else []) + (
+            [brief.unrun_note(blamed)] if blamed else [])
         asked = prompt if not attempt else (
             prompt + "\n\n" + "\n\n".join(notes))
         result = await _claude(
@@ -2344,6 +2353,17 @@ async def _brief_paragraph(now: float, state: dict,
             break
         message, figures = brief.reply_of(
             result.get("text") or result.get("raw") or "", _answer(result))
+        blamed = brief.unrun_causes(brief.causes_of(_answer(result)),
+                                    reasons, names)
+        if blamed:
+            log.warning("morning brief: the reply gave %s as a cause",
+                        ", ".join(b["name"] for b in blamed[:4]))
+            if not attempt:
+                strays, found = [], []
+                continue
+            message = brief.without_causes(message, blamed)
+            if len(brief.tidy(message)) < brief.MIN_CHARS:
+                return brief.plain_reasons(reasons) or None
         body, strays = brief.fill(brief.tidy(message), times, style)
         if strays:
             why = ("the reply wrote a time of day itself instead of the "
@@ -7728,11 +7748,27 @@ async def _generate(insight_id: str) -> None:
         # or offered is about the house, so such a reply is still a card.
         clarify = ("" if obj.get("findings") or obj.get("opportunities")
                    else " ".join(str(obj.get("clarify") or "").split())[:300])
+        if clarify:
+            # brAIn as the one narrator of its question, as on a card or
+            # a finding (`house_words.self_said`, #2409).
+            who = await asyncio.to_thread(personality.identity)
+            clarify = house_words.self_said(clarify, who["name"],
+                                            who["voice"], keep=True)
         if clarify and question is None and cat.get("user"):
             # A card the household (or brAIn, for them) wrote the focus of:
             # the question is kept ON the card, which stays where it is with
             # no new verdict, until the focus is edited or a run answers.
             await _ask_back(insight_id, clarify)
+            return
+        if clarify and question is not None and not job.get("from_chat"):
+            # An asked question brAIn cannot answer as asked: no card and
+            # no verdict, and brAIn's one question is shown where the
+            # question was asked (the job's `clarify`, drawn in the asked
+            # card's place), never handed to Ask as off-topic (#2409).
+            CARD_FAILURES.pop(insight_id, None)
+            log.info("insight %s: brAIn asked back instead of making a card",
+                     insight_id)
+            _set_job(insight_id, state="done", error="", clarify=clarify)
             return
         if clarify:
             not_house = True
@@ -7899,8 +7935,13 @@ async def _generate(insight_id: str) -> None:
             # A temperature in a unit the house does not use (#2046), as
             # the Resident's cases are held to it; never a leak, smoke,
             # lock, alarm, critical or protected row.
-            foreign = ("" if findings_store.not_news_floor(f) else
-                       resident.foreign_temperature(f, numfmt.house_unit()))
+            foreign = ""
+            if not findings_store.not_news_floor(f):
+                f, foreign = resident.settle_readings(
+                    f, resident.case_readings(f, _recorded_reading, _declared_unit),
+                    numfmt.house_unit())
+                foreign = foreign or resident.foreign_temperature(
+                    f, numfmt.house_unit())
             if foreign:
                 log.info("%s: dropping a finding in a unit the house does "
                          "not use: %s", insight_id, foreign)
@@ -16197,6 +16238,9 @@ def _note_registry(snapshot: dict) -> None:
              for row in snapshot.get("entities") or ()
              if isinstance(row, dict) and row.get("id")
              and row.get("entity_id")}))
+        _HELD_LOOKS.clear()
+        _HELD_LOOKS.update(actions.looks_set(snapshot.get("automations"),
+                                             snapshot.get("scripts")))
     except Exception as exc:  # noqa: BLE001
         log.debug("driven-by note failed: %s", exc)
     _note_world(snapshot)
@@ -16418,6 +16462,10 @@ _SCRIPTED: dict[str, list[dict]] = {}
 # a light with no recorded cause only when it ran as the light came on
 # (`brief.ran_then`), never for being able to (#2044).
 _SWITCHED_ON_BY: dict[str, list[dict]] = {}
+# The colours an automation or a script turns each light on in
+# (`actions.looks_set`): a light the brief finds held in one was put there
+# on purpose (#2405).
+_HELD_LOOKS: dict[str, list[dict]] = {}
 
 
 async def _recent_history(ids: list[str], hours: float,
@@ -16857,6 +16905,30 @@ async def _never_dropped(signal: dict, case: dict) -> bool:
 def _unit_of(entity: str) -> str:
     """The unit an entity reports in (`_NAMES`), or ""."""
     return str((_NAMES.get(entity) or {}).get("unit") or "")
+
+
+def _filed_rows(rows, created) -> list[dict]:
+    """The rows of a pass that the store actually filed (`add_many`'s
+    answer, matched by text): what a warning said is kept only once it
+    was filed, never for a row the store turned away (#2412)."""
+    keys = {findings_store.normalize(str(c.get("text") or ""))
+            for c in created or () if isinstance(c, dict)}
+    return [r for r in rows or () if isinstance(r, dict)
+            and findings_store.normalize(str(r.get("text") or "")) in keys]
+
+
+def _recorded_reading(entity: str) -> float | None:
+    """An entity's last recorded reading: the live one where brAIn follows
+    it, else the last checks pass's (`_READINGS`)."""
+    value = _LIVE_READINGS.get(entity)
+    return value if value is not None else _as_number(_READINGS.get(entity))
+
+
+def _declared_unit(entity: str) -> str:
+    """The unit a sensor itself declares, off its last recorded state, else
+    `_unit_of`."""
+    attrs = (_READINGS.get(entity) or {}).get("attributes") or {}
+    return str(attrs.get("unit_of_measurement") or _unit_of(entity))
 
 
 # The keys of a trigger that say WHEN it fires, beside the entity it reads.
@@ -18616,7 +18688,14 @@ async def _resident_investigate(signal: dict, now: float, thinking: str,
     # is a comparison made in that unit (#2046): a °F probe's -4 set beside
     # a -15 °C target. Refused, with the figure on the trail; a safety
     # signal is never dropped over its wording (`_never_dropped`).
-    foreign = resident.foreign_temperature(case, numfmt.house_unit())
+    # Each temperature that is a sensor's recorded reading is said in the
+    # house's unit by code, from the sensor's own unit, and one that is the
+    # sensor's number under the house's unit disagrees with it (#2410).
+    case, foreign = resident.settle_readings(
+        case, resident.case_readings(case, _recorded_reading, _declared_unit),
+        numfmt.house_unit())
+    foreign = foreign or resident.foreign_temperature(case,
+                                                      numfmt.house_unit())
     if foreign and await _never_dropped(signal, case):
         log.info("an investigation of %s wrote a temperature in a unit the "
                  "house does not use; filed, as a safety signal: %s",
@@ -20612,6 +20691,10 @@ async def run_checks(reason: str = "schedule") -> dict:
             if (snapshot.get("available") or {}).get("states"):
                 todo_store.wake_worse(snapshot.get("states") or {}, started)
             created = findings_store.add_many(triage.gate(result["findings"]))
+            # What the frost warning said this season, so the next cold
+            # night no colder says nothing again (#2412).
+            checks.thermal.note_frost_told(_filed_rows(result["findings"],
+                                                       created))
             refreshed = findings_store.refresh_details(result["findings"])
             # A "for now" snooze whose thing reports again is over early
             # (`findings_store.wake_returned`): woken before the clear, so a
@@ -28260,6 +28343,7 @@ async def _recheck_finding(finding: dict) -> dict:
         # moved rather than gone (the same hub, a different device), and
         # filing that in the same breath is what makes one press enough.
         created = findings_store.add_many(triage.gate(found))
+        checks.thermal.note_frost_told(_filed_rows(found, created))
         # The number in a detail is the half that is allowed to change —
         # the text is stable because the store dedupes on it — so a row
         # that is still there comes back with today's number rather than

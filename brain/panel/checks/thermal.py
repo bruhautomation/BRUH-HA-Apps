@@ -83,6 +83,7 @@ worth waking somebody for.
 """
 from __future__ import annotations
 
+import os
 import re
 
 import numfmt
@@ -1157,6 +1158,71 @@ MAX_FROST_NAMES = 8
 FROST_SENTENCE_NAMES = 3
 
 
+# One warning a cold season (#2412). A row a night repeated the same
+# advice through the winter, so what was said is kept across passes
+# (`FROST_TOLD_FILE`: the season, how cold, which things) and a night no
+# colder than that, about nothing new, files nothing. Colder is said again,
+# and a later warning names what is exposed in its title. The season's
+# label is in the first warning's text, so an answer to it holds for the
+# season and the next season's warning is a new row.
+FROST_TOLD_FILE = os.environ.get("BRAIN_FROST_TOLD_FILE",
+                                 "/data/frost-told.json")
+# How cold a night is, in steps that each change what to do: near freezing
+# (the most exposed spots), below freezing (water left out freezes), and a
+# hard freeze (buried and insulated lines too).
+FROST_LEVELS = ("near", "below", "hard")
+HARD_FREEZE_C = -4.0
+
+
+def frost_told(path: str | None = None) -> dict:
+    """What the frost check said this season, or {}. Never raises."""
+    import json  # noqa: PLC0415
+    try:
+        with open(path or FROST_TOLD_FILE, encoding="utf-8") as fh:
+            raw = json.load(fh)
+    except (OSError, ValueError):
+        return {}
+    return raw if isinstance(raw, dict) else {}
+
+
+def note_frost_told(rows, path: str | None = None) -> None:
+    """Keep what a pass's frost rows said (their transient `_frost`): the
+    season, the coldest level and every thing named. Never raises."""
+    said = [r.get("_frost") for r in rows or ()
+            if isinstance(r, dict) and isinstance(r.get("_frost"), dict)]
+    if not said:
+        return
+    path = path or FROST_TOLD_FILE
+    if not os.path.isdir(os.path.dirname(path) or "."):
+        return
+    told = frost_told(path)
+    for new in said:
+        if told.get("season") != new.get("season"):
+            told = {"season": new.get("season"), "level": -1, "items": []}
+        told["level"] = max(int(told.get("level", -1)), int(new["level"]))
+        told["items"] = sorted(set(told.get("items") or ())
+                               | set(new.get("items") or ()))
+    try:
+        import json  # noqa: PLC0415
+
+        import atomic_write  # noqa: PLC0415 — panel-local
+        atomic_write.write_text(path, json.dumps(told))
+    except Exception:  # noqa: BLE001 — a lost note repeats one warning
+        pass
+
+
+def _cold_season(date: str) -> str:
+    """The cold season a night belongs to, as its years: "2026–27" for any
+    night from July 2026 to June 2027."""
+    import datetime as _dt  # noqa: PLC0415
+    try:
+        day = _dt.date.fromisoformat(str(date or "")[:10])
+    except ValueError:
+        return ""
+    start = day.year if day.month >= 7 else day.year - 1
+    return f"{start}\u2013{str(start + 1)[2:]}"
+
+
 def _frost_night(forecast: dict, now: float) -> dict | None:
     """The coldest hour in the next `FROST_AHEAD_H`, when it is within
     `FROST_WARN_C` of freezing: ``{"temp", "unit", "hm", "date", "night"}``
@@ -1386,6 +1452,23 @@ def frost_ahead(snap: dict, now: float) -> list[dict]:
     named = names[:MAX_FROST_NAMES]
     items = list(dict.fromkeys(k for n in named for k in keys[n.lower()]))
     temp, unit = night["temp"], night["unit"]
+    celsius = _to_celsius(temp, unit)
+    level = 2 if celsius <= HARD_FREEZE_C else 1 if celsius <= 0 else 0
+    season = _cold_season(night["night"] or night["date"])
+    told = house.snap.get("frost_told") or {}
+    told = told if season and told.get("season") == season else {}
+    if told:
+        before = set(told.get("items") or ())
+        new = [n for n in named if not set(keys[n.lower()]) <= before]
+        if level <= int(told.get("level", -1)) and not new:
+            # Said already this season, at least this cold, about these.
+            house.gave_up(FROST_CHECK, [{"entity_id": k} for k in items],
+                          "brAIn already warned about freezing nights this "
+                          "winter, and this one is no colder and "
+                          "names nothing new", kind="dedupe")
+            return []
+        # A later warning names what is exposed: what is new first.
+        named = new + [n for n in named if n not in new]
     low = numfmt.temperature(temp, unit, whole=True)
     # How far from freezing the low is, in the forecast's own degrees.
     freezing = 32.0 if unit == "°F" else 0.0
@@ -1418,9 +1501,22 @@ def frost_ahead(snap: dict, now: float) -> list[dict]:
     when = " ".join(w for w in (
         f"around {night['hm']}" if night["hm"] else "overnight",
         night["day_words"]) if w)
+    if told:
+        text = (f"{('Near freezing', 'Below freezing', 'Hard freeze')[level]}"
+                f" the night of "
+                f"{night['night_words']}: "
+                + join_names(named, limit=FROST_SENTENCE_NAMES) + " exposed")
+    else:
+        text = (f"{('Near-freezing', 'Freezing', 'Hard-freeze')[level]} "
+                f"nights this winter ({season}): protect what holds water "
+                "outside" if season else
+                f"{'Below' if below else 'Near'} freezing the night of "
+                f"{night['night_words']}: protect what holds water outside")
     return [{
-        "text": f"{'Below' if below else 'Near'} freezing the night of "
-                f"{night['night_words']}: protect what holds water outside",
+        "text": text,
+        # What this said, kept across passes by the caller
+        # (`note_frost_told`); transient, the store keeps no `_` key.
+        "_frost": {"season": season, "level": level, "items": items},
         "detail": (f"The forecast low is {low} {when}, {margin_words}. "
                    "At risk here: "
                    + join_names(names[:MAX_FROST_NAMES],

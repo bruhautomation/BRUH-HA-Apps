@@ -1879,7 +1879,8 @@ function makeCard(catInfo, insight, fallbackId) {
     catRow.appendChild(el("span", "badge", "custom prompt"));
   }
   if (disabled) catRow.appendChild(el("span", "badge off", "disabled"));
-  const headline = shown ? shown.title : (catInfo ? catInfo.title : "Custom insight");
+  const headline = shown ? shown.title : (catInfo ? catInfo.title
+    : job.clarify ? "One question first" : "Custom insight");
   // The line over the title says what the card is ABOUT; when that is the
   // title itself (a card with no headline of its own yet) it is said once
   // (1596), not cut in the eyebrow and again in bold under it.
@@ -1978,6 +1979,27 @@ function makeCard(catInfo, insight, fallbackId) {
   // brAIn's question back (`clarify` on the card's definition): the run
   // could not answer this focus from the house, so the card says what it
   // needs, in place, on every page, until the focus is edited.
+  // And an asked question brAIn could not answer as asked (#2409): no
+  // card was made, so its place carries brAIn's question under the one
+  // that was asked, and Answer opens New insight with both.
+  if (!insight && !catInfo && job.clarify && !active && !view) {
+    card.appendChild(el("p", "nextstep clarify", job.clarify));
+    const answer = el("button", "btn small clarifyanswer", "Answer");
+    answer.type = "button";
+    tip(answer, "Ask again with what brAIn needs");
+    answer.addEventListener("click", (ev) => {
+      ev.stopPropagation();
+      // The New insight box, with what was asked and brAIn's question
+      // above it: the same box a written card's Answer opens.
+      openNewInsight();
+      $("#newFocus").value = job.question || "";
+      $("#newAsk").textContent = job.clarify;
+      $("#newAsk").hidden = false;
+    });
+    const row = el("div", "clarifyrow");
+    row.appendChild(answer);
+    card.appendChild(row);
+  }
   if (catInfo && catInfo.user && catInfo.clarify && !active && !view) {
     card.appendChild(el("p", "nextstep clarify", catInfo.clarify));
     const answer = el("button", "btn small clarifyanswer", "Answer");
@@ -2117,7 +2139,7 @@ function makeCard(catInfo, insight, fallbackId) {
     retry.addEventListener("click", () => generate(id, question, true));
     box.appendChild(retry);
     card.appendChild(box);
-  } else {
+  } else if (!(job.clarify && !catInfo && !insight)) {
     const box = el("div", "empty");
     box.appendChild(el("div", "big", catInfo ? catInfo.icon : "✨"));
     box.appendChild(el("div", null, catInfo ? catInfo.description : ""));
@@ -2444,7 +2466,8 @@ function render() {
   // custom in-flight jobs that have no stored insight yet
   Object.keys(s.jobs || {}).forEach((jid) => {
     if (jid.startsWith("custom-") && !insightFor(jid) &&
-        ACTIVE_STATES.concat("error").includes(s.jobs[jid].state)) {
+        (ACTIVE_STATES.concat("error").includes(s.jobs[jid].state) ||
+         s.jobs[jid].clarify)) {
       customs.unshift({ id: jid, category: "custom", category_title: "Custom", icon: "✨", virtual: true });
     }
   });
