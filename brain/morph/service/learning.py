@@ -69,7 +69,13 @@ log = logging.getLogger("morph.learning")
 MAX_SUGGESTIONS = 5
 ACTIONS = ("add", "change", "move", "remove")
 MAX_OPEN = 8
+# Over this many lines a pass is asked to fold lines that say the same thing
+# and retire those the evidence no longer holds. Nothing is dropped to keep
+# under it (#2413: a cap of 25 on the pass's answer and on the file lost every
+# line past the 25th without anybody seeing which). ``LESSONS_CEILING`` is a
+# runaway bound only, and what it drops is named in the commit.
 MAX_LESSONS = 25
+LESSONS_CEILING = 200
 WINDOW_S = 30 * 86400
 SNOOZE_S = 7 * 86400
 PASS_TIMEOUT_S = 600
@@ -123,16 +129,27 @@ SCHEMA = {
                 "section": {"type": "string", "description": "Section id it belongs in, if any."},
                 "card": {"type": "string", "description": "Card id it is about, if any."},
             }}},
-        "lessons": {"type": "array", "maxItems": MAX_LESSONS, "items": {
+        "lessons": {"type": "array", "items": {
             "type": "object", "required": ["text"], "additionalProperties": False,
             "properties": {
                 "text": {"type": "string", "description": "The rule, without its (you)/(tell)/(learned) mark."},
+                "replaces": {"type": "array", "items": {"type": "integer"},
+                             "description": "For a line that folds existing lessons into one: their "
+                                            "numbers (L3 is 3). Never a (you) line."},
                 "evidence": {"type": "array", "items": {"type": "string"},
                              "description": "For a NEW lesson: at least two separate things in the digest "
                                             "that point to it, or one reason a person typed, quoted as "
-                                            "`note: <their words>`. Not needed to keep an existing one."}}},
-            "description": "The COMPLETE revised list of lessons, not only new ones. Rules about the "
-                           "dashboard, never facts about the house."},
+                                            "`note: <their words>`. Not needed for a fold of two or more "
+                                            "existing lines."}}},
+            "description": "Only what is new: a new lesson, or one line folding several existing ones "
+                           "(`replaces`). An existing line you do not mention is kept as it is. Rules "
+                           "about the dashboard, never facts about the house."},
+        "retire": {"type": "array", "items": {
+            "type": "object", "required": ["n", "why"], "additionalProperties": False,
+            "properties": {"n": {"type": "integer", "description": "The lesson's number (L3 is 3)."},
+                           "why": {"type": "string", "description": "The evidence above that it no "
+                                                                    "longer holds."}}},
+            "description": "Existing lessons the evidence now contradicts. Never a (you) line."},
         "code_reports": {"type": "array", "maxItems": 5, "items": {
             "type": "object", "required": ["what", "detail"], "additionalProperties": False,
             "properties": {"what": {"type": "string"}, "detail": {"type": "string"},
@@ -1633,9 +1650,11 @@ def _rows_of(lessons) -> list[dict]:
 
 def write_lessons(lessons, commit: bool = True, message: str = "") -> None:
     """Write LEARNED.md from lines (marks parsed; an unmarked line is the
-    household's) or ``{text, source}`` rows. Over ``MAX_LESSONS`` the oldest
-    line a machine wrote goes first; a household's own line is never cut to
-    make room."""
+    household's) or ``{text, source}`` rows. Every line is kept: the list is
+    kept short by the learning pass folding and retiring lines it names
+    (`merge_pass_lessons`), never by dropping the oldest unseen. Only past
+    ``LESSONS_CEILING``, a runaway, does the oldest machine-written line go,
+    and the commit names it."""
     import gitrepo
     seen, out = set(), []
     for row in _rows_of(lessons):
@@ -1643,11 +1662,17 @@ def write_lessons(lessons, commit: bool = True, message: str = "") -> None:
         if k not in seen:
             seen.add(k)
             out.append(row)
-    while len(out) > MAX_LESSONS:
+    dropped = []
+    while len(out) > LESSONS_CEILING:
         machine = next((i for i, r in enumerate(out) if r["source"] != "you"), None)
         if machine is None:
             break
-        out.pop(machine)
+        dropped.append(out.pop(machine)["text"])
+    if dropped:
+        log.warning("LEARNED.md over %d lines: dropped the %d oldest machine-written", LESSONS_CEILING, len(dropped))
+        message = (message or "Learned: revised what Morph knows about this household") + (
+            f"\n\nOver {LESSONS_CEILING} lines, so the oldest machine-written went:\n"
+            + "\n".join("- " + t for t in dropped))
     body = ("# What this household has taught Morph\n\n"
             "Every Tell and every learning pass reads this. Edit it freely — it is yours.\n"
             "Each line ends with who wrote it: (you) the household, (tell) brAIn during a Tell,\n"
@@ -1736,11 +1761,17 @@ def restore_clipped_lessons() -> list[str]:
     return restored
 
 
-def add_lesson(text: str, source: str = "tell") -> None:
+def add_lesson(text: str, source: str = "tell", replaces: str = "") -> None:
+    """Append a line. ``replaces``: a machine-written line that starts with
+    these words is the same lesson said earlier (a figure that has moved
+    since), and the new line takes its place instead of standing beside it."""
     body, _ = split_lesson(text)
     if not body:
         return
-    write_lessons(read_lesson_rows() + [{"text": body, "source": source if source in SOURCES else "tell"}])
+    rows = read_lesson_rows()
+    if replaces:
+        rows = [r for r in rows if r["source"] == "you" or not r["text"].startswith(replaces)]
+    write_lessons(rows + [{"text": body, "source": source if source in SOURCES else "tell"}])
 
 
 def _norm(text: str) -> str:
@@ -1763,46 +1794,76 @@ def _evidenced(evidence, notes) -> bool:
     return False
 
 
-def merge_pass_lessons(returned, notes=()) -> dict:
-    """A pass's complete list of lessons, merged under three rules the
-    prompt states and this enforces:
+def merge_pass_lessons(returned, notes=(), retire=(), sent=None) -> dict:
+    """A pass's answer about the lessons, merged under rules the prompt
+    states and this enforces:
 
-    * a (you) line is kept exactly as written, whatever the pass answered,
-      and a pass line that rewords one is dropped rather than added beside
-      it;
-    * a line the pass returns that is already on the list keeps its source;
-    * a NEW line needs evidence (`_evidenced`), or it is not written.
+    * a line the pass does not mention is kept: only a line it names goes,
+      folded into one of its lines (`replaces`) or retired with a reason
+      (`retire`), so a list of any length is read and none is dropped
+      unseen (#2413);
+    * a (you) line is kept exactly as written: never folded or retired, and
+      a pass line that rewords one is dropped rather than added beside it;
+    * a NEW line needs evidence (`_evidenced`), or it is not written; a fold
+      of two or more existing lines carries theirs.
 
-    Answers what was dropped, for the pass's note."""
+    Numbers are the ones the pass was shown (``sent``, the rows the prompt
+    listed), resolved by the line's words, so a line added or edited while
+    the pass ran is never the one a number takes away. Answers what changed,
+    for the pass's note and the commit."""
     current = read_lesson_rows()
-    known = {_key(r["text"]): r for r in current}
+    shown = sent if sent is not None else current
+    numbered = {i: _key(r["text"]) for i, r in enumerate(shown, 1) if isinstance(r, dict)}
+    by_key = {_key(r["text"]): r for r in current}
     yours = [r for r in current if r["source"] == "you"]
     your_words = [_words(r["text"]) for r in yours]
-    keep = {_key(r["text"]) for r in yours}
+
+    def machine(n) -> str:
+        try:
+            k = numbered.get(int(n), "")
+        except (TypeError, ValueError):
+            return ""
+        r = by_key.get(k)
+        return k if r and r["source"] != "you" else ""
+
+    gone: dict[str, str] = {}
+    for item in retire or []:
+        if not isinstance(item, dict):
+            continue
+        k, why = machine(item.get("n")), " ".join(str(item.get("why") or "").split())
+        if k and why:
+            gone[k] = why
+    retired_n = len(gone)
     new: list[dict] = []
+    folded = 0
     unsupported = 0
+    added = set()
     for item in returned or []:
         if isinstance(item, dict):
-            text, evidence = item.get("text"), item.get("evidence")
+            text, evidence, replaces = item.get("text"), item.get("evidence"), item.get("replaces")
         else:
-            text, evidence = item, None
+            text, evidence, replaces = item, None, None
         body, _ = split_lesson(str(text or ""))
         k = _key(body)
-        if not body or k in keep:
-            continue
+        if not body or k in by_key or k in added:
+            continue  # already on the list (or a repeat): kept as it is
         if any(_similar(_words(body), w) for w in your_words):
             continue  # a rewording of a household line: theirs stands as written
-        if k in known:
-            keep.add(k)
-            continue
-        if not _evidenced(evidence, notes):
+        parts = {m for m in (machine(n) for n in (replaces if isinstance(replaces, list) else [])) if m}
+        if len(parts) < 2 and not _evidenced(evidence, notes):
             unsupported += 1
             continue
-        keep.add(k)
+        fresh = [m for m in parts if m not in gone]
+        for m in fresh:
+            gone[m] = "folded into: " + body[:120]
+        folded += len(fresh)
+        added.add(k)
         new.append({"text": _cap_learned(body), "source": "learned"})
-    rows = [r for r in current if _key(r["text"]) in keep] + new
-    write_lessons(rows)
-    return {"added": len(new), "unsupported": unsupported}
+    rows = [r for r in current if _key(r["text"]) not in gone] + new
+    retired = [f"- {by_key[k]['text']} ({why})" for k, why in gone.items()]
+    write_lessons(rows, message=("Learned: revised what Morph knows about this household"
+                                 + ("\n\nRetired or folded:\n" + "\n".join(retired) if retired else "")))
+    return {"added": len(new), "unsupported": unsupported, "retired": retired_n, "folded": folded}
 
 
 # --------------------------------------------------------------- the digest
@@ -2020,15 +2081,104 @@ def fit(items: list, limit: int, noun: str, newest: bool = False) -> str:
     return _compact(kept) + (f"\n({cut} more {noun} not shown{', the oldest' if newest else ''}.)" if cut else "")
 
 
+# The dashboard's YAML is handed to a pass whole only while it is this small.
+# A larger file was cut to its first lines (#2414), and a pass that saw the
+# top rooms only could not hold the design rules to the rest; it gets the
+# outline below instead, which is never cut. Acting on a suggestion is a Tell,
+# and a Tell is handed the full YAML of the card or section it names
+# (`tell.target_yaml`), so the outline is what a pass decides from.
+YAML_WHOLE = 16000
+_CARD_KEYS = ("id", "type", "entity", "entities", "name", "card", "options", "cards")
+
+
+def _q(text) -> str:
+    return "“" + " ".join(str(text or "").split()) + "”"
+
+
+def _scalar(v) -> bool:
+    return isinstance(v, (str, int, float, bool)) and len(str(v)) <= 60
+
+
+def yaml_block(text: str) -> list[str]:
+    """The dashboard's own YAML when it is small enough to read whole, and
+    otherwise a line saying why it is not here: never a cut file."""
+    text = (text or "").rstrip("\n")
+    if len(text) <= YAML_WHOLE:
+        return ["The dashboard as it is now (dashboard.yaml, whole):", "```yaml", text, "```"]
+    return [f"dashboard.yaml is {text.count(chr(10)) + 1} lines, too long to include here; the outline "
+            "above lists every card in it. Name the card or section each suggestion is about in "
+            "`card` or `section`: if a person presses Do it, the change is handed to brAIn with that "
+            "card's or section's full YAML."]
+
+
+def outline(dash: dict, d: dict, kept: set | frozenset = frozenset()) -> list[str]:
+    """Every floor, section, group and card of the dashboard, one line each,
+    with what the digest knows of it (uses, unavailable, gone). Whole at any
+    size: a line per card is what lets a pass check every room."""
+    cards = {c["id"]: c for c in d.get("cards") or []}
+    secs = {s["section"]: s for s in d.get("sections") or []}
+    dead = set(d.get("dead") or [])
+    page = {k: v for k, v in dash.items() if k != "floors"}
+    out = ["page " + _compact(page)] if page else []
+    for fl in dash.get("floors") or []:
+        out.append(f"floor {fl.get('id', '')} {_q(fl.get('title'))}"
+                   + (" (no heading)" if fl.get("heading") is False else ""))
+        for sec in fl.get("sections") or []:
+            info = secs.get(sec.get("id"), {})
+            bits = [f"position {info['position']}"] if info.get("position") else []
+            bits += [f"{k} {_compact(sec[k]) if not isinstance(sec[k], str) else sec[k]}"
+                     for k in sec if k not in ("id", "title", "groups") and _scalar(sec[k])]
+            if "uses" in info:
+                bits.append(f"uses {info['uses']}" + (f" {_compact(info['when'])}" if info.get("when") else ""))
+            out.append(f"  section {sec.get('id', '')} {_q(sec.get('title'))} · " + ", ".join(bits))
+            for g in sec.get("groups") or []:
+                head = "    group " + (_q(g["label"]) if g.get("label") else "(no label)")
+                if g.get("note"):
+                    head += f" note {_q(g['note'])}"
+                if g.get("when"):
+                    head += f" shown when {_compact(g['when'])}"
+                out.append(head)
+                for c in g.get("cards") or []:
+                    t = str(c.get("type") or "")
+                    hosted = c.get("card") if isinstance(c.get("card"), dict) else None
+                    if hosted and hosted.get("type"):
+                        t += f"({hosted['type']})"
+                    parts = [str(c.get("id") or ""), t]
+                    ents = list(dict.fromkeys(_shown_entities(c)))
+                    if ents:
+                        parts.append(" ".join(ents))
+                    if c.get("name"):
+                        parts.append(f"name {_q(c['name'])}")
+                    extra = [f"{k}={c[k]}" for k in c if k not in _CARD_KEYS and _scalar(c[k])]
+                    extra += [k for k in c if k not in _CARD_KEYS and not _scalar(c[k])]
+                    if isinstance(c.get("options"), dict) and c["options"]:
+                        extra.append("options: " + ",".join(map(str, c["options"])))
+                    if extra:
+                        parts.append(" ".join(extra))
+                    row = cards.get(c.get("id"))
+                    if c.get("id") in kept:
+                        parts.append("kept as it is")
+                    elif row:
+                        st = [f"uses {row['uses']}"]
+                        if row.get("missing"):
+                            st.append("gone from Home Assistant")
+                        elif row.get("unavailable"):
+                            st.append(f"unavailable {row.get('down_days', 0)} days")
+                        if row["id"] in dead:
+                            st.append("may be removed")
+                        parts.append(", ".join(st))
+                    out.append("      card " + " · ".join(p for p in parts if p))
+    return out
+
+
 def build_prompt(d: dict, dash_text: str, lessons, declined: dict,
-                 items: list[dict] | None = None, keeps: dict | None = None) -> str:
+                 items: list[dict] | None = None, keeps: dict | None = None,
+                 dash: dict | None = None, kept: set | frozenset = frozenset()) -> str:
     import json
-    # The dashboard below already lists every card; repeating the ones nobody
-    # touched (and that are not broken) is tokens spent saying nothing.
-    used = [c for c in d["cards"] if c["uses"] or c["unavailable"]]
     pending = [it["title"] for it in items or [] if it.get("status") in ("open", "doing")]
     finished = [it["title"] for it in items or [] if it.get("status") in ("done", "sent")]
-    marked = [f"- {r['text']} ({r['source']})" if isinstance(r, dict) else f"- {r}" for r in lessons or []]
+    marked = [f"L{i}. {r['text']} ({r['source']})" if isinstance(r, dict) else f"L{i}. {r}"
+              for i, r in enumerate(lessons or [], 1)]
     lines = [
         "MORPH · learning pass. Morph is this house's dashboard. You are improving the DASHBOARD —",
         "its layout, its cards, what is on it and where — from how the household actually uses it.",
@@ -2066,19 +2216,15 @@ def build_prompt(d: dict, dash_text: str, lessons, declined: dict,
         "in `action`, what it rests on in `ground`, and for a move list every section it reorders in",
         "`moves`.",
         "",
-        "Sections in dashboard order, with how often each was used and when:",
-        fit(d["sections"], 6000, "sections"),
+        "The dashboard, every floor, section, group and card in order, one line each (a card: id,",
+        "type, the entities it shows, its name, the keys it sets, then its uses in 30 days and",
+        "whether what it shows is unavailable, gone, or may be removed: whole days every entity",
+        "it shows has been unavailable, or Home Assistant no longer has them):",
+        *outline(dash or {}, d, kept),
         "",
-        "Cards that were used or are unavailable (id, section, type, entity, uses, unavailable,",
-        "down_days: whole days every entity it shows has been unavailable);",
-        "every other card is in the dashboard below:",
-        fit(used, 8000, "cards"),
-        "",
-        f"Cards nobody has touched in a month: {d['never_used'][:40]}"
-        + (f" (and {len(d['never_used']) - 40} more)" if len(d["never_used"]) > 40 else ""),
-        f"Cards that may be removed (Home Assistant no longer has what they show, or it has been "
-        f"unavailable for {DEAD_AFTER_S // 86400} days or more): {d['dead'][:40]}"
-        + (f" (and {len(d['dead']) - 40} more)" if len(d["dead"]) > 40 else ""),
+        *([f"{len(d['never_used'])} cards nobody has touched in a month (uses 0 above)."] if d["never_used"] else []),
+        f"Only a card marked \"may be removed\" may be proposed for removal (Home Assistant no longer "
+        f"has what it shows, or it has been unavailable for {DEAD_AFTER_S // 86400} days or more).",
         "",
         "Changes people asked brAIn for, whether they were then UNDONE, and for an undone one what",
         "it had changed on the dashboard (`rejected`):",
@@ -2099,13 +2245,15 @@ def build_prompt(d: dict, dash_text: str, lessons, declined: dict,
         "Already done or sent (the dashboard reflects them; suggest only what is still missing):",
         json.dumps(finished[-30:], ensure_ascii=False),
         "",
-        "Lessons so far (LEARNED.md). Each ends with who wrote it: (you) the household, (tell) brAIn",
-        "during a Tell, (learned) an earlier pass. A (you) line is kept exactly as written whatever",
-        "you answer: return it unchanged or leave it out, and never reword it.",
+        f"Lessons so far (LEARNED.md), all {len(marked)} of them, numbered. Each ends with who wrote",
+        "it: (you) the household, (tell) brAIn during a Tell, (learned) an earlier pass. A (you) line",
+        "is kept exactly as written whatever you answer: never fold, retire or reword it.",
         *marked,
+        *([f"That is more than {MAX_LESSONS}: fold the lines that say the same thing and retire the "
+           "ones the evidence no longer holds, so the list stays short enough to follow."]
+          if len(marked) > MAX_LESSONS else []),
         "",
-        "The dashboard as it is now:",
-        "```yaml", store.clip_lines(dash_text, 16000, "this run cannot read the rest."), "```",
+        *yaml_block(dash_text),
         "",
         f"Answer with at most {MAX_SUGGESTIONS} dashboard suggestions, each backed by the evidence",
         "above (a card whose entity Home Assistant no longer has; something the household keeps",
@@ -2113,8 +2261,10 @@ def build_prompt(d: dict, dash_text: str, lessons, declined: dict,
         "rule). Fewer is better than weak; none is a fine answer. `change` is the",
         "exact instruction you would want to be handed.",
         "",
-        "Then revise the COMPLETE list of lessons: keep what still holds and drop what the evidence",
-        "contradicts. A NEW lesson needs evidence — at least two separate things above that point to",
+        "Then revise the lessons. A line you do not mention is kept as it is, so answer only what",
+        "changes: in `lessons` a NEW line, or one line that folds two or more lines saying the same",
+        "thing (their numbers in `replaces`); in `retire` a line the evidence now contradicts, with",
+        "its number and why. A NEW lesson needs evidence — at least two separate things above that point to",
         "it (two undone changes, an undo and a decline) or one reason a person typed — listed in its",
         "`evidence`, a person's reason quoted as `note: <their words>`. A lesson without that is not",
         "written. A reason given for a decline is evidence; it is a lesson only if it states a rule",
@@ -2173,7 +2323,9 @@ async def run_pass(states: dict | None = None, *, pressed: bool = False,
     if not pressed and fp == st.get("fingerprint"):
         _set_state(last_pass=time.time(), last_note="Nothing new to learn from since the last pass.")
         return {"skipped": "unchanged"}
-    prompt = build_prompt(d, text, read_lesson_rows(), data["declined"], data["items"], data.get("keeps"))
+    sent = read_lesson_rows()
+    prompt = build_prompt(d, text, sent, data["declined"], data["items"], data.get("keeps"),
+                          dash=dash, kept=kept_cards)
     tid = brain.new_id("morph-learn")
     # The fingerprint is recorded only by a pass that answered: one written
     # here would let a pass that failed (brAIn stopped, signed out, slow)
@@ -2218,10 +2370,15 @@ async def run_pass(states: dict | None = None, *, pressed: bool = False,
         # Morph's own code problems go with the pass (plan 3.5).
         send_code_reports()
         merged = {"unsupported": 0}
-        if isinstance(obj.get("lessons"), list) and obj["lessons"]:
+        returned = obj.get("lessons") if isinstance(obj.get("lessons"), list) else []
+        retire = obj.get("retire") if isinstance(obj.get("retire"), list) else []
+        if returned or retire:
             notes = [s.get("note") for s in d["suggestions"] if s.get("note")]
-            merged = merge_pass_lessons(obj["lessons"], notes)
+            merged = merge_pass_lessons(returned, notes, retire, sent)
         note = f"Learned from {d['events']} uses; {added} new suggestion{'s' if added != 1 else ''}."
+        if merged.get("retired") or merged.get("folded"):
+            note += (f" Lessons: {merged.get('folded', 0)} folded into fewer lines, "
+                     f"{merged.get('retired', 0)} retired.")
         if merged["unsupported"]:
             note += (f" {merged['unsupported']} new lesson{'s' if merged['unsupported'] != 1 else ''} "
                      "without enough evidence left out.")
