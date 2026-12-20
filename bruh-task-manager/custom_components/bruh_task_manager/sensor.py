@@ -8,9 +8,12 @@ carries as its `reason`.
 
 Each sensor shows the reading it last chose to write, and a new reading is
 written only when it moved enough (publish.Throttle): a figure that changes
-by a tenth of a point every 15 seconds is history nobody reads. The busiest
-app is held steady by the add-on (its busiest.py), and the top-ten lists are
-kept out of the recorder.
+by a tenth of a point every 15 seconds is history nobody reads. Busiest app
+and Most memory are also rewritten every few minutes (`REFRESH_S`), so their
+lists and figures never lag the add-on by more than that. The busiest app
+is chosen by the add-on from each app's CPU averaged over a few minutes
+(its busiest.py), and every CPU figure here about apps is that average; the
+top-ten lists are kept out of the recorder.
 
 A ranking is published only when every running app was measured. With one
 missing (the Supervisor's stats call failed, or an app has just started and
@@ -32,6 +35,10 @@ from .const import DOMAIN
 from .entity import TaskManagerEntity
 from .publish import Throttle
 
+# How often a sensor with lists and figures in its attributes is rewritten
+# when its own number has not moved by a point (publish.Throttle's refresh).
+REFRESH_S = 300.0
+
 QUIET = "Nothing notably busy"
 
 
@@ -48,9 +55,11 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry,
 
 
 class _Measured(TaskManagerEntity, SensorEntity):
+    _refresh: float | None = None
+
     def __init__(self, coordinator, entry, key: str) -> None:
         super().__init__(coordinator, entry, key)
-        self._throttle = Throttle()
+        self._throttle = Throttle(refresh=self._refresh)
         self._shown: dict = {}
         self._was_available: bool | None = None
         self._consider()
@@ -169,12 +178,11 @@ def _held_note(data: dict) -> str | None:
         return None
     margin = data.get("busiest_margin")
     hold = data.get("busiest_hold_s")
-    rule = (f" Another app takes its place after leading it by {margin:g} points, "
-            f"or once it falls below {data.get('busiest_floor'):g}%, for "
-            f"{hold / 60:g} minutes in a row, so the name does not flip between "
-            "apps that are close."
+    rule = (f" Another app takes its place after leading it by {margin:g} points "
+            f"for {hold / 60:g} minutes in a row, so the name does not flip "
+            "between apps that are close."
             if isinstance(margin, (int, float)) and isinstance(hold, (int, float))
-            and isinstance(data.get("busiest_floor"), (int, float)) else "")
+            else "")
     return (f"{top[0].get('name')} is higher right now ({top[0].get('cpu')}%); "
             f"{busiest.get('name')} is still named.{rule}")
 
@@ -182,6 +190,7 @@ def _held_note(data: dict) -> str | None:
 class BusiestAppSensor(_Measured):
     _attr_name = "Busiest app"
     _attr_icon = "mdi:speedometer"
+    _refresh = REFRESH_S
     # Ten apps' figures change every reading; history keeps the name.
     _unrecorded_attributes = frozenset({"top"})
 
@@ -207,6 +216,8 @@ class BusiestAppSensor(_Measured):
             "cpu_percent": busiest.get("cpu"),
             "memory_mb": busiest.get("memory_mb"),
             "floor_percent": self.shown.get("busiest_floor"),
+            "averaged_over_minutes": self.shown["busiest_window_s"] / 60
+            if isinstance(self.shown.get("busiest_window_s"), (int, float)) else None,
             "top": [] if reason else self.shown.get("top") or [],
             "note": None if reason else _held_note(self.shown),
             "reason": reason,
@@ -252,6 +263,7 @@ class MostMemorySensor(_Measured):
 
     _attr_name = "Most memory"
     _attr_icon = "mdi:memory-arrow-down"
+    _refresh = REFRESH_S
     _unrecorded_attributes = frozenset({"top"})
 
     @property

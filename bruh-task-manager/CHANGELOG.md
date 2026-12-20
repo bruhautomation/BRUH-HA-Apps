@@ -1,5 +1,14 @@
 # Changelog
 
+## 0.2.4
+
+### Fixed
+
+- Busiest app, its CPU figure and its top ten now use each app's CPU averaged over five minutes, so short spikes just over 5% no longer keep a mostly idle app named for hours (#2416).
+- The add-on's log now says when it starts (version and what it watches), when an app starts or stops running away, and when the Supervisor stops or resumes listing the apps (#2417).
+- Most memory gets the same `sensor.bruh_task_manager_…` style id as the other entities; an install that got a generic `sensor.sensor_…` id is moved to it, unless you renamed it yourself (#2418).
+- Most memory and Busiest app refresh their figures and top lists at least every five minutes instead of keeping their first reading (#2419).
+
 ## 0.2.3
 
 ### Added
