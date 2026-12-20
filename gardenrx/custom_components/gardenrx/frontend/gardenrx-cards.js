@@ -267,21 +267,7 @@ class GardenHarvestCard extends GardenCard {
 
   setConfig(config) {
     super.setConfig({ show_form: true, crops: 6, recent: 5, ...(config || {}) });
-    // `unit` stays empty until the person picks one: until then the box shows
-    // the unit last used (`_unit`).
-    this._form = { crop: '', variety: '', weight: '', unit: '', date: todayLocal() };
-  }
-
-  /** The unit the form logs in: the one picked, else the one last used for
-   *  the chosen crop, else the one last used for any pick, else lb. */
-  _unit(a) {
-    const units = a.units || ['lb'];
-    const f = this._form;
-    if (f.unit && units.includes(f.unit)) return f.unit;
-    const recent = (a.recent || []).filter((h) => units.includes(h.unit));
-    const forCrop = f.crop ? recent.find((h) => String(h.crop_id) === String(f.crop)) : null;
-    const last = forCrop || recent[0];
-    return last ? last.unit : units.includes('lb') ? 'lb' : units[0];
+    this._form = { crop: '', variety: '', weight: '', unit: 'lb', date: todayLocal() };
   }
 
   getCardSize() { return 6; }
@@ -304,7 +290,6 @@ class GardenHarvestCard extends GardenCard {
     const recent = (a.recent || []).slice(0, cfg.recent);
     const needCrop = !f.crop;
     const needWeight = !(Number(f.weight) > 0);
-    const unit = this._unit(a);
     // The default Lovelace heading already names the year.
     const yearInHeading = !morph && cfg.title == null && !!a.year;
 
@@ -326,7 +311,7 @@ class GardenHarvestCard extends GardenCard {
         ${varieties.length ? `<span class="field pick"><select data-f="variety" aria-label="Variety"><option value="">Any variety</option>
           ${varieties.map((v) => `<option value="${v.id}" ${String(v.id) === String(f.variety) ? 'selected' : ''}>${esc(v.name)}</option>`).join('')}</select></span>` : ''}
         <span class="field${needWeight ? ' need' : ''}" data-need="weight"><input data-f="weight" type="number" inputmode="decimal" min="0" step="any" placeholder="Amount" aria-label="Amount" value="${esc(f.weight)}"></span>
-        <span class="field pick"><select data-f="unit" aria-label="Unit">${(a.units || ['lb']).map((u) => `<option ${u === unit ? 'selected' : ''}>${esc(u)}</option>`).join('')}</select></span>
+        <span class="field pick"><select data-f="unit" aria-label="Unit">${(a.units || ['lb']).map((u) => `<option ${u === f.unit ? 'selected' : ''}>${esc(u)}</option>`).join('')}</select></span>
         <span class="field"><input data-f="date" type="date" aria-label="Date" value="${esc(f.date)}"></span>
         <div class="actions log wide"><button class="primary" data-act="log" ${this._busy || needCrop || needWeight ? 'disabled' : ''}>Log harvest</button>
           <span class="muted hint" data-hint>${esc(this._logHint())}</span></div>
@@ -390,8 +375,7 @@ class GardenHarvestCard extends GardenCard {
 
   async _log() {
     const f = this._form;
-    const unit = this._unit((this._sensor && this._sensor.attributes) || {});
-    const data = { crop: Number(f.crop), weight: Number(f.weight), unit, date: f.date };
+    const data = { crop: Number(f.crop), weight: Number(f.weight), unit: f.unit, date: f.date };
     if (f.variety) data.variety = Number(f.variety);
     const r = await this._call('log_harvest', data);
     if (!r) return;

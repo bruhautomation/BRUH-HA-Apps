@@ -49,21 +49,8 @@ export interface StageInfo {
    * next stage (`stageGuideText`). A December that read "start basil indoors"
    * or "ideal window for dormant oil" was the job without its date.
    */
-  job?: { does: string; weeksBeforeWake: number; needs?: JobNeed[] };
+  job?: { does: string; weeksBeforeWake: number };
 }
-
-/**
- * A product a dated job is done with, as Today checks it against the
- * inventory: `label` is how the row names it ("Copper", "Dormant oil"), and a
- * product is that kind when one of its active ingredients has one of
- * `ingredientIds` (the catalog's own ids) or is in FRAC/IRAC group `group`.
- */
-export type JobNeed = { label: string; ingredientIds?: number[]; group?: string };
-
-/** Copper: FRAC M1 is the copper group, whatever the salt. */
-const COPPER: JobNeed = { label: 'Copper', group: 'M1' };
-/** Dormant oil: the catalog's horticultural (paraffinic) mineral oil. */
-const DORMANT_OIL: JobNeed = { label: 'Dormant oil', ingredientIds: [98] };
 
 /** A stage's guide text: its description, then its dated job said against
  *  the stage that follows it in the group's list. */
@@ -86,11 +73,7 @@ export const POME_FRUIT_STAGES: StageInfo[] = [
     label: 'Dormant',
     emoji: '🌑',
     description: 'Buds tightly closed, no visible swelling. Tree is leafless.',
-    job: {
-      does: 'Spray dormant oil and copper',
-      weeksBeforeWake: 4,
-      needs: [COPPER, DORMANT_OIL],
-    },
+    job: { does: 'Spray dormant oil and copper', weeksBeforeWake: 4 },
   },
   {
     stage: 'bud_break',
@@ -173,7 +156,6 @@ export const STONE_FRUIT_STAGES: StageInfo[] = [
     job: {
       does: 'Apply dormant sprays for scale, peach leaf curl and bacterial diseases',
       weeksBeforeWake: 6,
-      needs: [COPPER, DORMANT_OIL],
     },
   },
   {
@@ -435,7 +417,6 @@ export const ORNAMENTAL_STAGES: StageInfo[] = [
     job: {
       does: 'Prune hybrid teas and floribundas and spray dormant oil on roses',
       weeksBeforeWake: 3,
-      needs: [DORMANT_OIL],
     },
   },
   {
