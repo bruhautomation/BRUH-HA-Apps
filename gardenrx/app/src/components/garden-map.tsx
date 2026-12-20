@@ -1791,9 +1791,7 @@ export function GardenMap({ zones, regions, templates, varieties, crops, cropGro
 
   // Legend — grouped by category. Plants = anything with a variety assigned.
   // Beds = planting / tree regions that haven't been linked to a specific crop.
-  // Supports = trellis type: trellises, cages, spacers and whatever else a
-  // person drew with it, so the heading does not call them all trellises.
-  // Structures = path / structure / landmark.
+  // Trellises = trellis type. Structures = path / structure / landmark.
   const legend = useMemo(() => {
     type Entry = { name: string; color: string; border: string };
     const plants = new Map<string, Entry>();
@@ -1805,10 +1803,7 @@ export function GardenMap({ zones, regions, templates, varieties, crops, cropGro
     const cleanName = (r: GardenRegion): string => {
       const v = varieties.find((vv) => vv.id === (r.variety_id ?? -1));
       const stripped = (r.name ?? '').replace(/\s*\([^)]*\)\s*$/, '').trim();
-      const name = stripped || v?.name || r.name || '';
-      // A name given in lower case (a template's, such as "arch trellis")
-      // starts with a capital like the plant names beside it.
-      return /^[a-z]/.test(name) ? name[0].toUpperCase() + name.slice(1) : name;
+      return stripped || v?.name || r.name || '';
     };
     for (const r of zoneRegions) {
       if (!r.color) continue;
@@ -2296,7 +2291,7 @@ export function GardenMap({ zones, regions, templates, varieties, crops, cropGro
                   {[
                     { title: 'Plants', items: legend.plants },
                     { title: 'Beds', items: legend.beds },
-                    { title: 'Supports', items: legend.trellises },
+                    { title: 'Trellises', items: legend.trellises },
                     { title: 'Structures', items: legend.structures },
                   ]
                     .filter((g) => g.items.length > 0)
@@ -2465,7 +2460,7 @@ export function GardenMap({ zones, regions, templates, varieties, crops, cropGro
               <div className="space-y-3">
                 {[
                   { title: 'Plants', items: legend.plants },
-                  { title: 'Supports', items: legend.trellises },
+                  { title: 'Trellises', items: legend.trellises },
                   { title: 'Structures', items: legend.structures },
                 ]
                   .filter((g) => g.items.length > 0)
