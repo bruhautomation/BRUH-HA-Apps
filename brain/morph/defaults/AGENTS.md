@@ -407,31 +407,37 @@ Then use it in `dashboard.yaml` as `type: custom:morph-pets`. The contract:
   labelled "avg 62%", never "mixed" on one tile and "1%" on another), and a
   count of members that cannot be reached is labelled ("2 unavailable") or
   moved to the opened card.
-- **A media card lists each physical screen or speaker once, grouped by
-  Home Assistant's device id; a cast player is a way to reach a screen, not
-  a screen of its own, and one with nothing playing is never a row or an On
-  TV; a hub is not a screen.** A TV's cast player is often a device of its
-  own in the registry (the cast integration's), so grouping by device id
-  alone lists the TV twice: once Off from its own player and once "On" from
-  its idle cast player. Decide it from the entity registry, never from
-  names: an entity whose `platform` is `cast` is a row only while it is
-  `playing`, `paused` or `buffering`, and then says what is playing; idle,
-  off or standby it is left out of the list and of the count. A TV often has several entities: its own media
-  player, a cast player and a remote on the same device. Group them by the
-  entity registry's `device_id` (`this._hass.entities[id].device_id`) into
-  one row named by the device. Decide rows from the device registry
-  (`this._hass.devices`), never from words in names: a device that other
-  listed devices are reached through (their `via_device_id`) is a hub, not
-  a row, and a device whose `entry_type` is `service` (an account or a
-  server) is a row only while something plays on it. Say a row's state from the entity that is
-  doing something: playing, paused or buffering on any of them, else On
-  when the TV's own player is `on`. A cast player that is `idle`, `off` or
-  `standby` with no `media_title` has nothing on it: it is not On, and a
-  switch drawn for it is off. The count in the header is of those rows and
-  uses the rule Morph's own "everything off" button uses (playing, paused,
-  buffering or on, one per device, hubs and idle service entries left out
-  as above, leaving out anything labelled
-  `always_on`), so two cards on one page never give two counts.
+- **A media card lists each physical screen or speaker once, and a screen
+  is On only when its own player says so: a speaker's, a music system's or
+  a cast player that is idle, on or standby with nothing playing never makes
+  a screen On or counts in "screens on"; a hub is not a screen.** Decide it
+  from the registries and each player's own `device_class` attribute, never
+  from names. Group a device's entities (its own media player, a cast
+  player, a remote) by the entity registry's `device_id`
+  (`this._hass.entities[id].device_id`) into one row named by the device. A
+  screen's own player is the media player whose `attributes.device_class`
+  is `tv` (where none on the device says `tv`, the player of the device's
+  own integration, the one that is not a cast or a music system's player);
+  its row says On or Off from that entity alone (and from its
+  `remote` on the same device), so a TV that is off reads Off whatever else
+  is idle beside it. Every other player — a cast player (`platform` `cast`,
+  often a device of its own in the registry), a speaker or receiver, or a
+  music system's player (a multi-room or library integration that keeps one
+  player per room, on the TV's device or on its own) — changes a row only
+  while it is `playing`, `paused` or `buffering`, and then says what is
+  playing; `idle`, `on`, `off` or `standby` with nothing playing it is
+  never On. A speaker is a row of its own named by its device, reading
+  Playing, Paused or Idle, and is never counted as a screen. A device that
+  other listed devices are reached through (their `via_device_id`) is a
+  hub, not a row, and a device whose `entry_type` is `service` (an account
+  or a server) is a row only while something plays on it. The header
+  counts rows, one per device: "screens on" counts screens whose own player
+  is on or that are playing or paused, and what is playing counts any row
+  playing, paused or buffering; anything labelled `always_on` is left out.
+  So the header never says a screen is on that its own row says is Off. A
+  row's name is the device's name whole: it wraps to a second line at 390px
+  rather than ending in "…", and the state keeps its own room beside or
+  under it.
 - **A thing's state is said once in a card.** The tile, a row and the opened
   card each say what a thing is doing in one place: not "Off" in the header
   and "Off" on a badge beside it, not "Zone 2 on" over a row that says "On",

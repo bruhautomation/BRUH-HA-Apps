@@ -454,7 +454,10 @@ async def handle(kind: str, p: dict) -> dict:
             return {"ok": False, "error": "Not an entity."}
         s = await asyncio.to_thread(settings.habit, eid, bool(p.get("used")))
         if not p.get("used"):
-            await asyncio.to_thread(learning.add_lesson, f"The prediction for {eid} was ignored; it is weighed {s['habit_weights'].get(eid, 1):.2g} now", "learned")
+            # One line per entity, its weight kept current: a line per ignored
+            # prediction filled LEARNED.md with the same lesson (#2413).
+            await asyncio.to_thread(learning.add_lesson, f"The prediction for {eid} was ignored; it is weighed {s['habit_weights'].get(eid, 1):.2g} now", "learned",
+                                    f"The prediction for {eid} was ignored;")
         await asyncio.to_thread(publish_state)
         return {"ok": True}
     if kind == "lesson_add":
