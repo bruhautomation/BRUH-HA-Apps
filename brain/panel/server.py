@@ -2326,13 +2326,15 @@ async def _brief_paragraph(now: float, state: dict,
     # is asked for once more. The brief is never cut or edited, and the
     # retry never costs a reply the time check passed: an uncorrected
     # reply that passes is sent, else the last one that passes, whole.
-    # And a reply that names an automation or a script no reason names
-    # (#2405) blamed something with no run behind it: asked for once more,
-    # and never sent.
+    # And a reply that gives as a cause (its typed `causes`) an automation
+    # or a script no reason names (#2405) blamed something with no run
+    # behind it: asked for once more, and on a second such reply the
+    # sentences giving that cause are left out; the morning is never lost
+    # over it (with too little left, the reasons go in their own words).
     passed: list[tuple[str, list]] = []
     strays: list[str] = []
     found: list[dict] = []
-    blamed: list[str] = []
+    blamed: list[dict] = []
     names = list(state.get("routine_names") or [])
     why = ""
     for attempt in range(2):
@@ -2351,6 +2353,17 @@ async def _brief_paragraph(now: float, state: dict,
             break
         message, figures = brief.reply_of(
             result.get("text") or result.get("raw") or "", _answer(result))
+        blamed = brief.unrun_causes(brief.causes_of(_answer(result)),
+                                    reasons, names)
+        if blamed:
+            log.warning("morning brief: the reply gave %s as a cause",
+                        ", ".join(b["name"] for b in blamed[:4]))
+            if not attempt:
+                strays, found = [], []
+                continue
+            message = brief.without_causes(message, blamed)
+            if len(brief.tidy(message)) < brief.MIN_CHARS:
+                return brief.plain_reasons(reasons) or None
         body, strays = brief.fill(brief.tidy(message), times, style)
         if strays:
             why = ("the reply wrote a time of day itself instead of the "
@@ -2361,14 +2374,6 @@ async def _brief_paragraph(now: float, state: dict,
         if not body:
             why = "the reply was too short to send"
             break
-        blamed = brief.unrun_named(message, reasons, names)
-        if blamed:
-            why = ("the reply named an automation as a cause that no "
-                   "recorded run backs, twice, so it was not sent")
-            log.warning("morning brief: the reply named %s",
-                        ", ".join(blamed[:4]))
-            found = []
-            continue
         found = brief.contradicted(message, figures)
         passed.append((message, found))
         if not found:
@@ -16902,6 +16907,16 @@ def _unit_of(entity: str) -> str:
     return str((_NAMES.get(entity) or {}).get("unit") or "")
 
 
+def _filed_rows(rows, created) -> list[dict]:
+    """The rows of a pass that the store actually filed (`add_many`'s
+    answer, matched by text): what a warning said is kept only once it
+    was filed, never for a row the store turned away (#2412)."""
+    keys = {findings_store.normalize(str(c.get("text") or ""))
+            for c in created or () if isinstance(c, dict)}
+    return [r for r in rows or () if isinstance(r, dict)
+            and findings_store.normalize(str(r.get("text") or "")) in keys]
+
+
 def _recorded_reading(entity: str) -> float | None:
     """An entity's last recorded reading: the live one where brAIn follows
     it, else the last checks pass's (`_READINGS`)."""
@@ -20678,7 +20693,8 @@ async def run_checks(reason: str = "schedule") -> dict:
             created = findings_store.add_many(triage.gate(result["findings"]))
             # What the frost warning said this season, so the next cold
             # night no colder says nothing again (#2412).
-            checks.thermal.note_frost_told(result["findings"])
+            checks.thermal.note_frost_told(_filed_rows(result["findings"],
+                                                       created))
             refreshed = findings_store.refresh_details(result["findings"])
             # A "for now" snooze whose thing reports again is over early
             # (`findings_store.wake_returned`): woken before the clear, so a
@@ -28327,7 +28343,7 @@ async def _recheck_finding(finding: dict) -> dict:
         # moved rather than gone (the same hub, a different device), and
         # filing that in the same breath is what makes one press enough.
         created = findings_store.add_many(triage.gate(found))
-        checks.thermal.note_frost_told(found)
+        checks.thermal.note_frost_told(_filed_rows(found, created))
         # The number in a detail is the half that is allowed to change —
         # the text is stable because the store dedupes on it — so a row
         # that is still there comes back with today's number rather than

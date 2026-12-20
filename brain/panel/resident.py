@@ -1787,15 +1787,37 @@ def case_readings(case: dict, live, unit_of) -> dict[str, tuple[float, str]]:
 _READING_SLACK = 0.05
 
 
+# The one shape a figure is positively a reading in (#2410 review): what
+# a thing reads, is or reached, said right before the figure, and nothing
+# after it that makes it a change, a rate or a difference, or a figure
+# already given in the other unit beside it. Everything else ("up 5 °F",
+# "a 5 °F drop", "2 °F an hour", "5 °F colder") is left exactly as written,
+# for `foreign_temperature` to judge.
+_READING_BEFORE_RE = re.compile(
+    r"\b(?:reads|reading|read|reached|reaches|showed|shows|is|was|at|"
+    r"now)\s+(?:about\s+|around\s+|roughly\s+)?$", re.I)
+_CHANGE_AFTER_RE = re.compile(
+    r"^\s*(?:\(|/|per\b|an?\s+(?:hour|day|minute|night|week)\b|"
+    r"(?:colder|warmer|higher|lower|more|less|above|below|over|under|"
+    r"drop|rise|change|difference|swing)\b)", re.I)
+
+
+def _absolute_reading(text: str, m: re.Match) -> bool:
+    """Whether a written temperature is in the reading shape above."""
+    return bool(_READING_BEFORE_RE.search(text[max(0, m.start() - 40):m.start()])
+                and not _CHANGE_AFTER_RE.match(text[m.end():]))
+
+
 def settle_readings(case: dict, readings: dict, house: str) -> tuple[dict, str]:
     """A case whose temperatures a person reads are put in the house's unit
     by code, from each sensor's own declared unit (#2410), and why it is
     refused, or "".
 
     One shape is rewritten, the one this can positively identify: a figure
-    written with a degree unit that IS a recorded reading in its sensor's
-    own unit ("-4 °F" for a °F probe reading -4), which becomes the house's
-    figure ("−20 °C"). Every other figure is left exactly as written, for
+    in the reading shape (`_absolute_reading`: "reads -4 °F", never a change
+    or a rate) that IS a recorded reading in its sensor's own unit, which
+    becomes the house's figure ("−20 °C"). The refusal below reads the same
+    shape only. Every other figure is left exactly as written, for
     `foreign_temperature` to judge. And a figure written in the house's unit
     that is a sensor's own number under the wrong unit ("-4 °C" for that
     probe, which is −20 °C) disagrees with the recorded reading: refused,
@@ -1815,6 +1837,8 @@ def settle_readings(case: dict, readings: dict, house: str) -> tuple[dict, str]:
             continue
         pieces, last = [], 0
         for m, n, unit in _temperatures(text):
+            if not _absolute_reading(text, m):
+                continue
             for value, own in foreign:
                 if abs(n - value) > _READING_SLACK:
                     continue

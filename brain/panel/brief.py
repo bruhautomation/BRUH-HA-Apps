@@ -137,7 +137,9 @@ SYSTEM = prompt_kit.assemble(
   found by a lookup.
 - Settle every reading before you write the message: look it up, then
   put its final value in `figures`. The message gives each reading once,
-  as settled, and never gives a value and then corrects it.""",
+  as settled, and never gives a value and then corrects it.
+- Every cause the message gives for something's state goes in `causes`,
+  and the message gives no cause that is not there.""",
     output=prompt_kit.ANSWER_SCHEMA,
 )
 
@@ -166,6 +168,23 @@ SCHEMA = {
                 "required": ["thing", "value"],
             },
         },
+        "causes": {
+            "type": "array",
+            "description": (
+                "Every cause the message gives for why something is on, "
+                "open or as it is: one entry per cause, the thing as the "
+                "message names it and the cause as the message says it "
+                "(thing \"hall lamp\", cause \"the Porch LED automation\"). "
+                "Empty when the message gives no cause."),
+            "items": {
+                "type": "object",
+                "properties": {
+                    "thing": {"type": "string"},
+                    "cause": {"type": "string"},
+                },
+                "required": ["thing", "cause"],
+            },
+        },
         "message": {
             "type": "string",
             "description": (
@@ -173,7 +192,7 @@ SCHEMA = {
                 "each reading as settled in figures, given once."),
         },
     },
-    "required": ["figures", "message"],
+    "required": ["figures", "causes", "message"],
 }
 
 # The usage tracker's codes whose remedy is the account sign-in (the
@@ -865,41 +884,86 @@ def routine_names(states) -> list[str]:
     return out
 
 
-# A one-word name ("Night") is a word the paragraph may use about anything,
-# so it counts as naming the automation only where the message quotes it.
-_QUOTES = "\"\u201c\u201d\u2018\u2019'"
+def _says(text: str, name: str) -> bool:
+    """Whether ``text`` gives ``name`` as a whole phrase, in any case."""
+    body = r"\s+".join(re.escape(w) for w in name.split())
+    return bool(body) and bool(
+        re.search(rf"(?<!\w){body}(?!\w)", text or "", re.I))
 
 
-def _names_in(text: str, name: str) -> bool:
-    words = name.split()
-    body = r"\s+".join(re.escape(w) for w in words)
-    if len(words) > 1 and len(name) >= 8:
-        pattern = rf"(?<!\w){body}(?!\w)"
-    else:
-        pattern = rf"[{_QUOTES}]{body}[{_QUOTES}]"
-    return bool(re.search(pattern, text, re.I))
+def causes_of(data) -> list[dict] | None:
+    """The reply's typed `causes`, or None for a reply with no schema
+    object (nothing to hold it to)."""
+    if not isinstance(data, dict) or not isinstance(data.get("message"), str):
+        return None
+    return [c for c in data.get("causes") or []
+            if isinstance(c, dict) and str(c.get("cause") or "").strip()]
 
 
-def unrun_named(message: str, reasons: list[str],
-                names: list[str]) -> list[str]:
-    """The automations and scripts the message names that no reason names
-    (#2405). A reason names one only as a recorded cause (`ran_then`, off
-    its own run as the change happened) or as the subject of a finding; a
-    paragraph that names any other — one that can switch the thing on, one
-    a lookup found — has blamed an automation with no run behind it."""
+def unrun_causes(causes, reasons: list[str], names: list[str]) -> list[dict]:
+    """The causes the reply CLAIMS (its typed `causes`, #2405) that are an
+    automation or a script no reason names: ``[{thing, cause, name}]``.
+
+    Judged from what the reply says is a cause, never by finding a name
+    in its prose: "the front door was left unlocked" names no cause,
+    whatever an automation is called. A reason names an automation only as
+    a recorded cause (`ran_then`, off its own run) or as a finding's
+    subject; any other one blamed has no run behind it."""
     said = "\n".join(str(r) for r in reasons or ())
-    return [n for n in names or ()
-            if _names_in(message or "", n) and not _names_in(said, n)
-            and n.casefold() not in said.casefold()]
+    out: list[dict] = []
+    for row in causes or ():
+        cause = str(row.get("cause") or "")
+        for name in names or ():
+            if _says(cause, name) and not _says(said, name):
+                out.append({"thing": str(row.get("thing") or ""),
+                            "cause": cause, "name": name})
+                break
+    return out
 
 
-def unrun_note(names: list[str]) -> str:
-    """The retry note for a reply that named an automation no reason did."""
-    said = ", ".join(f"\u201c{n}\u201d" for n in names[:4])
-    return ("Your last message named " + said + ", which no reason names. "
-            "Say why something is on only as a reason gives it; where no "
-            "reason gives a cause, say the cause is not known. Do not name "
-            "an automation or a script because it can do it.")
+def unrun_note(blamed: list[dict]) -> str:
+    """The retry note for a reply that blamed an automation no reason
+    names."""
+    said = ", ".join(f"\u201c{b['name']}\u201d" for b in blamed[:4])
+    return ("Your last message gave " + said + " as a cause, and no reason "
+            "names it. Say why something is on only as a reason gives it; "
+            "where no reason gives a cause, say the cause is not known. Do "
+            "not name an automation or a script because it can do it.")
+
+
+def without_causes(message: str, blamed: list[dict]) -> str:
+    """``message`` less each sentence that gives one of ``blamed`` as a
+    cause: the sentence naming the cause and the thing it is given for,
+    else the one naming the cause. Everything else is kept as written."""
+    spans = _sentences(message)
+    drop: set[int] = set()
+    for b in blamed:
+        named = [i for i, (a, z) in enumerate(spans)
+                 if _says(message[a:z], b["name"])]
+        both = [i for i in named if b["thing"]
+                and _says(message[spans[i][0]:spans[i][1]], b["thing"])]
+        drop.update(both or named)
+    kept = [message[a:z].strip() for i, (a, z) in enumerate(spans)
+            if i not in drop]
+    return " ".join(k for k in kept if k)
+
+
+def plain_reasons(reasons: list[str]) -> str:
+    """The reasons in their own words, for a morning whose paragraph could
+    not be kept: whole reasons, under `MAX_WORDS`, the first always."""
+    out: list[str] = []
+    words = 0
+    for reason in reasons or ():
+        line = re.sub(r"^\[\w+\]\s*", "", str(reason or "").strip())
+        line = re.sub(r"(:\s*)\[\w+\]\s*", r"\1", line)
+        if not line:
+            continue
+        n = len(line.split())
+        if out and words + n > MAX_WORDS:
+            break
+        out.append(line if line.endswith((".", "!", "?")) else line + ".")
+        words += n
+    return " ".join(out)
 
 
 def tidy(text: str) -> str:
