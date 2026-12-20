@@ -702,26 +702,51 @@ _HA_FILE_RE = re.compile(
 #    fixed, and Details-level lines stay in the stored record.
 _FIXED_RE = re.compile(
     r"^brAIn fixed this on (?P<date>\d{4}-\d{2}-\d{2}): (?P<what>.+?) \u2014 .+$", re.S)
+# 5. A Wrong with no reason (server's `FINDING_VERBS["wrong"]["memory"]`):
+#    "Not a problem in this home: <the whole report>". What was learned is
+#    that the household asked not to hear about it, not the report's alarm
+#    (#2441), so it is said as that request, by what it was about.
+_QUIET_RE = re.compile(r"^Not a problem in this home: (?P<claim>.+)$", re.S)
 
 
-def shown_text(text) -> str:
+def _why_said(why: str) -> str:
+    why = why.strip()
+    if not why:
+        return ""
+    why = why[:1].upper() + why[1:]
+    return why if why.endswith((".", "!", "?")) else why + "."
+
+
+def shown_text(text, about: str = "") -> str:
     """A stored fact as Knowledge says it (see the shapes above): one of
     the endings' templates as the claim (the reason is `shown_source`), a fix's record as
     its date and what was fixed, a sentence holding
     a backticked brAIn command dropped when another remains, and Home
     Assistant's own configuration files by what they hold. Anything else
-    is returned exactly as stored."""
+    is returned exactly as stored.
+
+    A dismissed report (#2441) is said as what was learned: the household's
+    own reason when they gave one, else "You asked not to hear about
+    <``about``>" — ``about`` being the fact's subject as the house names
+    it, or "" for none, when the report's first sentence is quoted as what
+    was asked about. The report's alarm is never stated as the fact."""
     raw = str(text or "")
     body = raw.strip()
     found = _TEMPLATE_RE.match(body)
+    if found and found.group("how") == "reported":
+        why = found.group("why")
+        if not bare_acknowledgement(why) and _why_said(why):
+            return _why_said(why)
+        return _asked_quiet(found.group("claim"), about)
     if found:
         claim = found.group("claim").strip().rstrip(".")
-        lead = ("Not a problem in this home" if found.group("how") == "reported"
-                else "Not true here")
         # The statement alone: the household's reason is its source, said
         # under it in small type (`shown_source`), never run on as one
         # log line.
-        return f"{lead}: {claim}."
+        return f"Not true here: {claim}."
+    quiet = _QUIET_RE.match(body)
+    if quiet:
+        return _asked_quiet(quiet.group("claim"), about)
     fixed = _FIXED_RE.match(body)
     if fixed:
         import numfmt  # noqa: PLC0415 — leaf, lazy
@@ -750,19 +775,27 @@ def shown_text(text) -> str:
     return out if out != body else raw
 
 
+def _asked_quiet(claim: str, about: str) -> str:
+    """"You asked not to hear about <about>.", or with no subject the
+    report's first sentence quoted as what was asked about."""
+    about = " ".join(str(about or "").split())
+    if about:
+        return f"You asked not to hear about {about}."
+    first = next((p for p in _SENTENCE_RE.split(" ".join(str(claim).split()))
+                  if p.strip()), "").strip().rstrip(".;")
+    return f"You asked not to hear about this again: \u201c{first}\u201d."
+
+
 def shown_source(text) -> str:
     """The household's own words behind a fact `shown_text` states, for
     Knowledge to show in small type under it: the reason typed with a
     Wrong (the endings' templates, shape 1 above). "" for every other
-    fact, which has no such words to show."""
+    fact, which has no such words to show. A dismissed report's reason IS
+    what `shown_text` says for it, so it is not said again here."""
     found = _TEMPLATE_RE.match(str(text or "").strip())
-    if not found:
+    if not found or found.group("how") == "reported":
         return ""
-    why = found.group("why").strip()
-    if not why:
-        return ""
-    why = why[:1].upper() + why[1:]
-    return why if why.endswith((".", "!", "?")) else why + "."
+    return _why_said(found.group("why"))
 
 
 def acknowledged_correction(text) -> bool:
@@ -1780,7 +1813,11 @@ def browse(*, query: str = "", kind: str = "", source: str = "",
         out["kind"] = _kind_of(row)
         # What Knowledge says for it, where that differs from the stored
         # text (`shown_text`); `text` stays the key.
-        said = shown_text(row.get("text"))
+        subj = str(row.get("subject") or "")
+        # What a dismissal was about, as the house names it: only an
+        # entity's name the names map holds, never a word made up for it.
+        about = str(names.get(subj) or "") if "." in subj else ""
+        said = shown_text(row.get("text"), about)
         if said != row.get("text"):
             out["shown"] = said
         source = shown_source(row.get("text"))

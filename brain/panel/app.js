@@ -13563,6 +13563,14 @@ function actDayClock(ts) {
   return `${diff === 1 ? "yesterday" : WEEKDAY_WORDS[d.getDay()]} ${fmtClock(ts)}`;
 }
 
+// A moment in a row as a sentence says it: "at 20:50" today, "yesterday
+// at 20:50" or "Wed at 20:50" on another day — never "at yesterday 20:50".
+function actAt(ts) {
+  const said = actDayClock(ts);
+  const clock = fmtClock(ts);
+  return said === clock ? `at ${clock}` : `${said.slice(0, said.length - clock.length).trim()} at ${clock}`;
+}
+
 // A span in a row: the start with its day when it is not today, and the
 // end's own day only when it differs from the start's.
 function actDaySpan(a, b) {
@@ -13803,12 +13811,12 @@ function epFor(secs) {
 function epWhen(ep, reads) {
   const at = actDayClock(ep.started);
   // A restart is said by when Home Assistant was back: "restarted at 9:04".
-  if (ep.kind === "restart" && ep.last === "started") return `at ${actDayClock(ep.ended)}`;
+  if (ep.kind === "restart" && ep.last === "started") return actAt(ep.ended);
   // A device that did the same short thing again and again is one row
   // over the stretch it kept doing it (`episodes._fold_repeats`).
   if (ep.kind === "repeat") return actDaySpan(ep.started, ep.ended);
   if (reads === "moment") {
-    return ep.open ? `since ${at}` : `at ${at}`;
+    return ep.open ? `since ${at}` : actAt(ep.started);
   }
   if (reads === "count") {
     const span = ep.count > 1 ? ` · ${actDaySpan(ep.started, ep.ended)}` : ` · ${at}`;
@@ -13931,8 +13939,11 @@ function renderSummary(host) {
     const box = el("div", "actsum");
     box.appendChild(el("p", null, sum.text));
     const foot = el("div", "actsumfoot");
+    // With the time it was read up to, so a paragraph that says what was
+    // still going on is not read as now an hour later (#2440).
+    const upto = sum.end ? ` up to ${actDayClock(sum.end)}` : "";
     foot.appendChild(el("span", null, sum.cached
-      ? "brAIn read this window earlier" : "brAIn read this window"));
+      ? `brAIn read this window${upto}, earlier` : `brAIn read this window${upto}`));
     const again = el("button", "btn tiny ghost", "Ask again");
     tip(again, "Spends one Claude run on this window. The rest of this tab "
       + "costs nothing and never has.");
@@ -13969,7 +13980,7 @@ async function askActivitySummary(again) {
     const data = await api("api/activity/summary?" + q.toString(),
                            { method: "POST" });
     actState.summary = { text: data.summary || "", cached: !!data.cached,
-                         run_id: data.run_id || "" };
+                         run_id: data.run_id || "", end: Number(data.end) || 0 };
   } catch (e) {
     actState.summaryError = e.message || String(e);
   }
@@ -13977,6 +13988,10 @@ async function askActivitySummary(again) {
   renderActivity();
 }
 
+
+// How old the situation's frame may be and still be read as now: the
+// server rebuilds it every three minutes (`situation.REFRESH_S`).
+const ACT_NOW_LIVE_S = 6 * 60;
 
 // The top line of What happened: the situation reading, in its own words.
 // One read per visit, the same `/api/situation` the Resident keeps current.
@@ -14002,6 +14017,11 @@ async function refreshActNow() {
   // it there is nothing to show.
   if (!said) { node.hidden = true; return; }
   node.appendChild(el("b", "actnowmode", actHeadline(d)));
+  // Said with its time when the read it rests on is not live (#2440): the
+  // frame is rebuilt every few minutes, so one older than that is a
+  // picture of the house then, not now.
+  const at = Number(d && d.frame_at) || 0;
+  if (at && Date.now() / 1000 - at > ACT_NOW_LIVE_S) said += ` (as of ${fmtClock(at)})`;
   node.appendChild(el("span", "actnowsaid", said));
   node.hidden = false;
 }
@@ -14154,7 +14174,8 @@ function actSection(sec) {
          ? `<span class="actundid">a person undid ${esc(ep.undid)}</span>` : "");
     // A restart names no entity, so there is no history to open under it —
     // only the devices it took down, when it took any.
-    const folded = ep.kind === "mass" || (ep.kind === "restart" && (ep.entities || []).length);
+    const folded = ep.kind === "mass" || ep.kind === "together"
+      || (ep.kind === "restart" && (ep.entities || []).length);
     if (!ep.entity_id && !folded) row.disabled = true;
     box.appendChild(row);
     if (actState.open === key) {
@@ -14170,6 +14191,15 @@ function actSection(sec) {
 // payload, so nothing is fetched. The server lists the ones still offline
 // first (`offline` of them), so they are read before the ones that returned.
 function actMassHtml(ep) {
+  // Covers one cause moved at once (`episodes._fold_together`): which ones,
+  // by name, and what moved them.
+  if (ep.kind === "together") {
+    const names = ep.names || ep.entities || [];
+    const cause = epCause(ep);
+    return `<div>${esc(String(names.length))} moved together`
+      + (cause ? ` (${esc(cause)})` : "") + `:</div>`
+      + names.map((n) => `<div>${esc(n)}</div>`).join("");
+  }
   const ids = ep.entities || [];
   const more = (ep.devices || ids.length) - ids.length;
   const off = Math.min(ep.offline || 0, ids.length);

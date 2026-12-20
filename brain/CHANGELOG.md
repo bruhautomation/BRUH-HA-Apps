@@ -2,6 +2,19 @@
 
 All notable changes to **brAIn**, newest first. This project adheres to [Semantic Versioning](https://semver.org).
 
+## 5.5.164
+
+### Fixed
+
+- Timeline rows from another day read "yesterday at 20:50", never "at yesterday 20:50" (#2437).
+- Shades one automation or scene moves together are one Timeline row you can open to see which ones (#2437).
+- A device reporting a problem that cleared is listed with that device and says "problem cleared"; robot vacuums and mowers sit under Everything else (#2437).
+- The line at the top of the Timeline is no longer shown as current after a door shuts or music stops, leaves out sensors you said are broken or not worth tracking, and shows its time when it is not live (#2440).
+- Knowledge shows a report you dismissed as your own reason, or as "You asked not to hear about …", instead of repeating the alarm (#2441).
+- To Do keeps one job per device, even when one report named the device and another only one of its parts (#2438).
+- To Do titles are a whole sentence: a list of a device's parts is said as the device, and a long title ends at a clause instead of "…" (#2438).
+- A card about something with an end, like a 3D print, is cleared once it ends instead of showing an old time as current (#2439).
+
 ## 5.5.163
 
 ### Changed
