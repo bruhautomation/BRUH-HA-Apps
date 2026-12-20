@@ -12,6 +12,12 @@ does. A change of availability (the add-on stopped measuring) is always
 written at once; the entity does that itself. The add-on's own page is not
 held back by any of this.
 
+A sensor whose attributes carry more than its one figure (a top-ten list,
+an app's memory beside its CPU) also takes a ``refresh``: once that long
+has passed since the last write, the next reading is written whatever it
+says. Without it, a list could stay as it was at the last write for hours
+while the one number judged did not move by a point.
+
 Pure (no Home Assistant import) so a simulated day can be driven through it.
 """
 from __future__ import annotations
@@ -22,8 +28,9 @@ SMALL_CHANGE = 1.0   # percentage points worth a write once a minute has passed
 
 class Throttle:
     def __init__(self, small: float = SMALL_CHANGE,
-                 interval: float = MIN_INTERVAL_S) -> None:
-        self.small, self.interval = small, interval
+                 interval: float = MIN_INTERVAL_S,
+                 refresh: float | None = None) -> None:
+        self.small, self.interval, self.refresh = small, interval, refresh
         self.value = None
         self.key = None
         self.at: float | None = None
@@ -35,6 +42,8 @@ class Throttle:
             return self._take(value, key, now)
         if now - self.at < self.interval:
             return False
+        if self.refresh is not None and now - self.at >= self.refresh:
+            return self._take(value, key, now)
         if key != self.key or (value is None) != (self.value is None):
             return self._take(value, key, now)
         if value is not None and abs(value - self.value) >= self.small:
