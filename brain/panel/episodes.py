@@ -165,7 +165,8 @@ SUBJECTS: tuple[dict, ...] = (
      "blurb": "The bulk of what a house does, grouped so it can be read."},
     {"id": "other", "label": "Everything else", "gap_s": 900.0,
      "reads": "span",
-     "blurb": "Scripts, scenes, helpers, and anything whose kind this "
+     "blurb": "Scripts, scenes, helpers, appliances such as a robot "
+              "vacuum, and anything whose kind this "
               "could not tell — never guessed into a section it might "
               "not belong in."},
     # Last: the tab opens on what people and automations did (#1121). A
@@ -210,7 +211,8 @@ ACTIVE_STATES = frozenset({
 # the sensor's name and a raw state, where the house means "the dryer
 # reported a problem". Keyed on the device class, never on the name.
 EVENT_WORDS = {
-    "problem": ("reported a problem", "back to normal"),
+    # "back to normal" said nothing about WHAT had been wrong (#2437).
+    "problem": ("reported a problem", "problem cleared"),
     "door": ("opened", "closed"), "garage_door": ("opened", "closed"),
     "window": ("opened", "closed"), "opening": ("opened", "closed"),
     "motion": ("saw movement", "clear"), "occupancy": ("occupied", "clear"),
@@ -278,6 +280,7 @@ def said_words(entity_id: str, device_class: str, name: str,
             and stem.casefold().endswith(" " + own.casefold())
             and stem[:-len(own)].strip()):
         said["on"] = "reported " + own[:1].lower() + own[1:]
+        said["off"] = own[:1].lower() + own[1:] + " cleared"
         out = {"said_first": said.get(_norm(first), str(first or "")),
                "said_last": said.get(_norm(last), str(last or "")),
                "called": stem[:-len(own)].strip()}
@@ -430,10 +433,35 @@ def subject_for(entity_id: str, device_class: str = "") -> str:
         if klass in SAFETY_CLASSES:
             return "security"
         return "other"
-    if domain in ("light", "switch", "fan", "input_boolean", "vacuum",
-                  "lawn_mower", "remote"):
+    if domain in ("light", "switch", "fan", "input_boolean", "remote"):
         return "lights"
     return "other"
+
+
+# The domains that ARE a device's job, for `_device_subjects`: a robot
+# vacuum's own `vacuum` entity, never its sensors, buttons or settings.
+DEVICE_DOMAINS = frozenset({
+    "vacuum", "lawn_mower", "media_player", "climate", "water_heater",
+    "humidifier", "fan", "light", "switch", "cover", "lock", "camera",
+    "valve", "remote", "alarm_control_panel", "siren"})
+
+
+def _device_subjects(devices: dict[str, str] | None,
+                     classes: dict[str, str]) -> dict[str, str]:
+    """``{device id: section}`` for each device whose own job entities
+    (`DEVICE_DOMAINS`) all sit in one section. A `problem` sensor is the
+    device reporting a fault of its own, so its row is read with that
+    device (a robot vacuum's recovery under Everything else, beside the
+    vacuum), not under Locks & safety; a device with none, or whose
+    entities sit in two sections, says nothing and the sensor keeps its
+    class's section."""
+    found: dict[str, set[str]] = {}
+    for eid, dev in (devices or {}).items():
+        if not dev or domain_of(eid) not in DEVICE_DOMAINS:
+            continue
+        found.setdefault(str(dev), set()).add(
+            subject_for(eid, classes.get(eid, "")))
+    return {dev: subs.pop() for dev, subs in found.items() if len(subs) == 1}
 
 
 def is_reading(entity_id: str) -> bool:
@@ -494,7 +522,8 @@ def group(actions: list[dict], classes: dict[str, str] | None = None,
           people_trackers: set[str] | frozenset[str] | None = None,
           platforms: dict[str, str] | None = None,
           lifecycle: list[dict] | None = None,
-          own_names: dict[str, str] | None = None) -> dict:
+          own_names: dict[str, str] | None = None,
+          devices: dict[str, str] | None = None) -> dict:
     """Mined actions, oldest first, as episodes.
 
     Returns ``{"episodes": [...], "dropped": n, "kinds": {id: count}}`` —
@@ -515,7 +544,9 @@ def group(actions: list[dict], classes: dict[str, str] | None = None,
     * ``platforms`` — ``{entity_id: integration}`` to name a collapsed row;
     * ``lifecycle`` — `actions.lifecycle`'s starts and stops;
     * ``own_names`` — ``{entity_id: its own name under its device}``, for
-      a `problem` sensor's words (`said_words`).
+      a `problem` sensor's words (`said_words`);
+    * ``devices`` — ``{entity_id: device id}``, so a `problem` sensor is
+      read in its device's section (`_device_subjects`).
     """
     classes = classes or {}
     dropped = 0
@@ -535,8 +566,14 @@ def group(actions: list[dict], classes: dict[str, str] | None = None,
     has_person = any(domain_of(a["entity_id"]) == "person" for a in rows) or \
         any(domain_of(e) == "person" for e in (live or {}))
 
+    by_device = _device_subjects(devices, classes)
+
     def subject_of(entity_id: str) -> str:
         subject = subject_for(entity_id, classes.get(entity_id, ""))
+        if (subject == "security" and domain_of(entity_id) == "binary_sensor"
+                and str(classes.get(entity_id) or "").strip().lower() == "problem"):
+            subject = by_device.get(str((devices or {}).get(entity_id) or ""),
+                                    subject)
         if subject == "people" and domain_of(entity_id) == "device_tracker":
             if has_person or (people_trackers is not None
                               and entity_id not in people_trackers):
@@ -612,22 +649,86 @@ def group(actions: list[dict], classes: dict[str, str] | None = None,
     out.sort(key=lambda e: (_ORDER[e["subject"]], not e.get("problem"),
                             e.get("kind") == "repeat",
                             -e["ended"], -e["started"]))
-    kinds: dict[str, int] = {}
     for ep in out:
         ep.pop("_routine", None)
-        kinds[ep["subject"]] = kinds.get(ep["subject"], 0) + 1
         # A folded Locks & safety row is said in its class's words too
         # ("reported a problem N times", #1566).
         if ep.get("entity_id") and (
                 not ep.get("kind")
-                or (ep.get("kind") == "repeat" and ep.get("subject") == "security")):
+                or (ep.get("kind") == "repeat"
+                    and (ep.get("subject") == "security"
+                         or domain_of(ep["entity_id"]) == "binary_sensor"))):
             ep.update(said_words(ep["entity_id"],
                                  classes.get(ep["entity_id"], ""),
                                  ep.get("name", ""), ep.get("first", ""),
                                  ep.get("last", ""),
                                  (own_names or {}).get(ep["entity_id"], "")))
     _name_rows(out, classes)
+    out = _fold_together(out)
+    kinds: dict[str, int] = {}
+    for ep in out:
+        kinds[ep["subject"]] = kinds.get(ep["subject"], 0) + 1
     return {"episodes": out, "dropped": dropped, "kinds": kinds}
+
+
+# Covers one cause moved at once (#2437): a scene or an automation that
+# closes the shades closes each shade AND the group holding them, and the
+# Timeline listed every one of them as a row of its own for the same move.
+# Rows of covers in one section, moved by the same named cause to the same
+# state, starting within this long of the first, are one row.
+TOGETHER_S = 30.0
+TOGETHER_DOMAINS = frozenset({"cover"})
+
+
+def _fold_together(episodes: list[dict]) -> list[dict]:
+    """One row (`kind` "together") for covers one cause moved at once,
+    opening onto the ones it holds (`entities`, `names`). Only finished or
+    open single-entity rows with a recorded cause fold: a row nothing
+    claims is not known to be one move, and a burst, a restart or a folded
+    repeat is already a row about many changes."""
+    groups: dict[tuple, list[list[dict]]] = {}
+    for ep in sorted(episodes, key=lambda e: e.get("started") or 0):
+        eid = str(ep.get("entity_id") or "")
+        cause = str(ep.get("cause") or "unattributed")
+        if (ep.get("kind") or not eid or cause == "unattributed"
+                or domain_of(eid) not in TOGETHER_DOMAINS):
+            continue
+        key = (ep.get("subject"), domain_of(eid), cause,
+               str(ep.get("by_name") or ""), _norm(ep.get("first")),
+               _norm(ep.get("last")))
+        runs = groups.setdefault(key, [])
+        if runs and float(ep["started"]) - float(runs[-1][0]["started"]) <= TOGETHER_S:
+            runs[-1].append(ep)
+        else:
+            runs.append([ep])
+    folded: dict[int, dict] = {}
+    gone: set[int] = set()
+    for runs in groups.values():
+        for rows in runs:
+            if len({r["entity_id"] for r in rows}) < 2:
+                continue
+            # Led by the shortest name — a group is usually the plain
+            # plural ("Lounge shades") and each member its longer name.
+            rows.sort(key=lambda r: (len(r.get("called") or r.get("name") or ""),
+                                     r.get("called") or r.get("name") or ""))
+            head = dict(rows[0])
+            lead = head.get("called") or head.get("name") or head["entity_id"]
+            more = len(rows) - 1
+            head.update(
+                kind="together", entity_id="",
+                entities=[r["entity_id"] for r in rows][:MASS_KEEP],
+                names=[r.get("called") or r.get("name") or r["entity_id"]
+                       for r in rows][:MASS_KEEP],
+                devices=len(rows),
+                called=f"{lead} and {more} other{'s' if more > 1 else ''}",
+                started=min(float(r["started"]) for r in rows),
+                ended=max(float(r["ended"]) for r in rows),
+                open=any(r.get("open") for r in rows),
+                count=sum(int(r.get("count") or 0) for r in rows))
+            head["duration_s"] = max(float(r.get("duration_s") or 0) for r in rows)
+            folded[id(rows[0])] = head
+            gone.update(id(r) for r in rows[1:])
+    return [folded.get(id(ep), ep) for ep in episodes if id(ep) not in gone]
 
 
 def _mass_changes(rows: list[dict], platforms: dict[str, str]
@@ -1476,18 +1577,24 @@ SUMMARY_SYSTEM = prompt_kit.assemble(
   dryer reported a problem", "the dryer is running"), never a sensor's
   name with a raw state ("Dryer Problem on").
 - Do not invent a cause. If an episode says nothing moved it, it says
-  nothing moved it.""",
+  nothing moved it.
+- Say something is still going on only of a row marked "(still)"; every
+  other row is over. A row the household set aside is not evidence.""",
     output="Answer with the paragraph and nothing else.",
 ).replace("{{WORDS}}", str(SUMMARY_MAX_WORDS))
 
 
-def summary_prompt(payload: dict, tz_name: str = "") -> str:
+def summary_prompt(payload: dict, tz_name: str = "", set_aside=()) -> str:
     """The window, capped, as the text one run is handed.
 
     Built from the SECTIONS rather than from the raw actions: what is being
     summarised is what the person is looking at, and a model handed the
     four hundred underlying rows would write about the ones the tab
     deliberately does not show.
+
+    ``set_aside`` is the entities the household said are broken or not
+    worth tracking (`corrections.known_faulty`): their rows are said as
+    such and never as still going on (#2440).
     """
     import datetime as _dt
 
@@ -1525,8 +1632,14 @@ def summary_prompt(payload: dict, tz_name: str = "") -> str:
             bits.append(f", {clock(ep['started'])}")
             if ep["duration_s"] >= 60:
                 bits.append(f" for {round(ep['duration_s'] / 60)} min")
-            if ep["open"]:
+            members = [ep.get("entity_id")] if ep.get("entity_id") \
+                else list(ep.get("entities") or [])
+            doubted = any(e in set_aside for e in members if e)
+            if ep["open"] and not doubted:
                 bits.append(" (still)")
+            if doubted:
+                bits.append(" [the household said this sensor is broken or "
+                            "not worth tracking: not evidence of anything]")
             if ep["count"] > 1:
                 bits.append(f", {ep['count']} changes")
             if ep.get("cause") and ep["cause"] != "unattributed":

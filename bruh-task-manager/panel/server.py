@@ -82,6 +82,15 @@ def _for_log(value, limit: int = 120) -> str:
     return text if len(text) <= limit else text[:limit] + "…"
 
 
+def _duration(seconds: float) -> str:
+    minutes = round(seconds / 60)
+    if minutes < 1:
+        return "less than a minute"
+    if minutes < 120:
+        return f"{minutes} minute{'s' if minutes != 1 else ''}"
+    return f"{minutes / 60:.1f} hours"
+
+
 def unmeasured(apps, field: str) -> list[str]:
     """The running apps the Supervisor gave no ``field`` for on this pass
     (its stats call failed, or CPU's first reading, which needs two)."""
@@ -146,6 +155,11 @@ class Monitor:
         self.runaway = RunawayTracker(ncpu=self.machine.ncpu, state_path=state)
         self.busiest = BusiestPicker()
         self.busiest_row = None
+        # What the log has already said (`_log_changes`): one line when a
+        # thing starts or ends, never one per pass.
+        self._announced = False
+        self._apps_failed_at: float | None = None
+        self._open_runaways: dict[str, dict] = {}
         self.snapshot: dict = {}
         self.process_view: dict | None = None
         self.jobs: dict[str, dict] = {}
@@ -193,8 +207,45 @@ class Monitor:
             # Only a reading of every running app can say which is busiest:
             # with one missing, the one shown is neither confirmed nor beaten.
             self.busiest_row = self.busiest.update(others)
+        self._log_changes(others, runaway, status, opts)
         self.ender.prune()
         await asyncio.to_thread(self.mirror)
+
+    def _log_changes(self, others, runaway, status, opts) -> None:
+        """The add-on's log: what it watches once it has looked, and a line
+        when reading the apps fails or recovers and when a runaway episode
+        starts or ends. Nothing per pass."""
+        now = time.time()
+        error = self.snapshot.get("apps_error")
+        if error and self._apps_failed_at is None:
+            self._apps_failed_at = now
+            _LOG.warning("Could not read the apps: %s", _for_log(error, 300))
+        elif not error and self._apps_failed_at is not None:
+            _LOG.info("Reading the apps again after %s.",
+                      _duration(now - self._apps_failed_at))
+            self._apps_failed_at = None
+        if not self._announced and not error:
+            self._announced = True
+            addons = sum(a.get("kind") == "addon" for a in others)
+            _LOG.info("BRUH Task Manager %s is watching %d app%s, Home "
+                      "Assistant, the Supervisor and its plugins every %s "
+                      "seconds, at Level %s. Runaway: above %s%% of the whole "
+                      "machine, or one CPU core held busy, for %s minutes.",
+                      VERSION, addons, "" if addons == 1 else "s",
+                      opts["sample_seconds"],
+                      status.get("level", 1), opts["runaway_cpu_percent"],
+                      opts["runaway_minutes"])
+        current = {r["key"]: r for r in runaway}
+        for key, row in current.items():
+            if key not in self._open_runaways:
+                _LOG.warning("%s is running away: %s", _for_log(row.get("name")),
+                             row.get("reason"))
+        for key, row in self._open_runaways.items():
+            if key not in current:
+                _LOG.info("%s is no longer running away (peak %s%%, for %s).",
+                          _for_log(row.get("name")), row.get("peak"),
+                          _duration(self.runaway.clock() - row["since"]))
+        self._open_runaways = current
 
     async def run(self) -> None:
         while True:
@@ -243,12 +294,18 @@ class Monitor:
     def mirror_payload(self) -> dict:
         snap = self.snapshot
         apps = [a for a in snap.get("apps", []) if not a.get("is_self")]
+        # CPU here is each app's average over the busiest window, the one
+        # the name is chosen from (busiest.py), so the list, the name and
+        # the figure beside it agree.
+        averages = self.busiest.averages
+
         def row(a):
             return {"key": a["key"], "name": a["name"], "slug": a.get("slug"),
-                    "cpu": a.get("cpu"), "memory_mb": round(a["mem_bytes"] / 1048576, 1)
+                    "cpu": averages.get(a["key"], a.get("cpu")),
+                    "memory_mb": round(a["mem_bytes"] / 1048576, 1)
                     if a.get("mem_bytes") else None}
-        by_cpu = sorted((a for a in apps if a.get("cpu") is not None),
-                        key=lambda a: -a["cpu"])
+        by_cpu = sorted((row(a) for a in apps if a.get("cpu") is not None),
+                        key=lambda r: -r["cpu"])
         by_memory = sorted((a for a in apps if a.get("mem_bytes") is not None),
                            key=lambda a: -a["mem_bytes"])
         sample = snap.get("sample_seconds") or 5
@@ -262,7 +319,8 @@ class Monitor:
             "busiest_floor": busiest_mod.FLOOR_PERCENT,
             "busiest_margin": busiest_mod.MARGIN_PERCENT,
             "busiest_hold_s": busiest_mod.HOLD_S,
-            "top": [row(a) for a in by_cpu[:MIRROR_TOP]],
+            "busiest_window_s": busiest_mod.WINDOW_S,
+            "top": by_cpu[:MIRROR_TOP],
             "top_memory": [row(a) for a in by_memory[:MIRROR_TOP]],
             # What the lists above leave out: a ranking of some of the apps
             # is not a ranking, and Home Assistant must not publish it as one.
@@ -499,7 +557,8 @@ def main() -> None:
     web.run_app(build_app(monitor), host="0.0.0.0", port=PORT,
                 access_log_class=QuietAccessLogger,
                 access_log=logging.getLogger("task_manager.access"),
-                print=lambda _msg: _LOG.info("Panel listening on 0.0.0.0:%s", PORT))
+                print=lambda _msg: _LOG.info("BRUH Task Manager %s: panel listening on "
+                                              "0.0.0.0:%s", VERSION, PORT))
 
 
 if __name__ == "__main__":

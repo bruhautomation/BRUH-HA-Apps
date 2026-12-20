@@ -4,7 +4,7 @@ from __future__ import annotations
 from homeassistant.config_entries import ConfigEntry
 from homeassistant.helpers.update_coordinator import CoordinatorEntity
 
-from .const import DOMAIN
+from .const import DOMAIN, ENTITY_IDS
 from .coordinator import TaskManagerCoordinator
 
 
@@ -15,6 +15,9 @@ class TaskManagerEntity(CoordinatorEntity[TaskManagerCoordinator]):
                  key: str) -> None:
         super().__init__(coordinator)
         self._attr_unique_id = f"{entry.entry_id}_{key}"
+        # The id a NEW entity is registered with; one already in the entity
+        # registry keeps its own (see __init__.migrate_entity_ids).
+        self.entity_id = ENTITY_IDS.get(key)
         self._attr_device_info = {
             "identifiers": {(DOMAIN, entry.entry_id)},
             "name": "BRUH Task Manager",
