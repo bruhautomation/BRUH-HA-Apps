@@ -1,11 +1,5 @@
 # Changelog
 
-## 0.2.30
-
-### Removed
-
-- Reverted the changes of 0.2.29 for now: the development loop's own monitor found that the run which made them wrote a scratch file under a test file name, which its rules forbid. They are being redone and checked again (#2423, #2424, #2425, #2426, #2427).
-
 ## 0.2.29
 
 ### Changed

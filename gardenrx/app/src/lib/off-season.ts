@@ -1,7 +1,7 @@
 import type { PhenologicalStage } from '@/lib/database.types';
 import { FREEZE_ACTION, type FreezeNight } from '@/lib/weather';
 import { nextWake } from '@/lib/phenology';
-import { STAGES_BY_GROUP, DEFAULT_STAGES } from '@/lib/growth-stages';
+import { STAGES_BY_GROUP, DEFAULT_STAGES, type JobNeed } from '@/lib/growth-stages';
 import type { LastPickDay } from '@/lib/last-pick';
 import { LOCATION } from '@/config/thresholds';
 import { stageLabel } from '@/lib/stage-color';
@@ -57,6 +57,42 @@ function stampLabel(stamp: string): string {
   }).format(new Date(t));
 }
 
+/** An active ingredient as a stock check reads it: its id and FRAC/IRAC group. */
+export type StockIngredient = { id: number; frac_irac_hrac_group: string | null };
+
+/** Whether a product with these ingredients is the kind `need` names. */
+function meets(need: JobNeed, ingredients: StockIngredient[]): boolean {
+  return ingredients.some(
+    (i) =>
+      (need.ingredientIds ?? []).includes(i.id) ||
+      (need.group != null &&
+        (i.frac_irac_hrac_group ?? '')
+          .split('+')
+          .map((g) => g.trim())
+          .includes(need.group))
+  );
+}
+
+/**
+ * What the shelf holds for a job, from Your stock: "Copper in stock · no
+ * dormant oil". Empty when the job names no products or the stock is unknown.
+ */
+function stockText(needs: JobNeed[] | undefined, onHand: StockIngredient[][] | null): string {
+  if (!needs?.length || !onHand) return '';
+  const has = needs.filter((n) => onHand.some((ings) => meets(n, ings)));
+  const lacks = needs.filter((n) => !has.includes(n));
+  const lower = (l: string) => l[0].toLowerCase() + l.slice(1);
+  const parts: string[] = [];
+  if (has.length)
+    parts.push(`${has.map((n, i) => (i ? lower(n.label) : n.label)).join(' and ')} in stock`);
+  if (lacks.length)
+    parts.push(
+      `no ${lacks.map((n) => lower(n.label)).join(' or ')}${has.length ? '' : ' in stock'}`
+    );
+  const text = parts.join(' · ');
+  return text[0].toUpperCase() + text.slice(1) + '.';
+}
+
 function list(names: string[]): string {
   const uniq = [...new Set(names)];
   if (uniq.length <= 2) return uniq.join(' and ');
@@ -84,8 +120,12 @@ export function offSeasonLines(input: {
   lastSpray: { date: string; summary: string; thisYear: number; thisYearText: string } | null;
   /** `lastPickDay`'s answer: every pick of the last day anything was picked. */
   lastPick: LastPickDay | null;
+  /** Your stock: the active ingredients of each product with some left, or
+   *  null when the inventory could not be read (the row then says nothing). */
+  onHand?: StockIngredient[][] | null;
 }): SeasonLine[] {
   const { now, crops, freezes, lastSpray, lastPick } = input;
+  const onHand = input.onHand ?? null;
   const out: SeasonLine[] = [];
 
   // The coldest freezing night ahead, named by the day its low falls on
@@ -149,20 +189,26 @@ export function offSeasonLines(input: {
         job = { does: info.job.does, open: false, from, daysAway };
       }
     }
+    const stock = job ? stockText(info.job?.needs, onHand) : '';
     // Then each crop's state, said once, in the Crops list's word for it: the
     // resting ones with the spring they wait for (unless the job just named
     // it), then any annual finished for the year. A row that mixes the two
     // says whose each one is, one sentence per state, never woven together.
     // The stage guide's description is left to the Crops page: it restated
     // the state ("Perennial herbs dormant.") and buried the job.
+    // An annual finished for the year is what a dated job starts again (the
+    // resting stage of an annual group is its pre-plant), so under a job it
+    // is not also called finished: "start basil" beside "basil: finished".
+    const finished = job ? [] : g.finished;
     const until = wakeInfo && wakeOn && !jobOpen ? ` until ${wakeInfo.label} around ${wakeOn}` : '';
     const mixed = g.resting.length > 0 && g.finished.length > 0;
     const state = (names: string[], word: string) =>
       mixed ? `${list(names)}: ${word[0].toLowerCase()}${word.slice(1)}.` : `${word}.`;
     const detail = [
       jobText,
+      stock,
       g.resting.length ? state(g.resting, `${stageLabel(g.stage)}${until}`) : '',
-      g.finished.length ? state(g.finished, 'Finished for the year') : '',
+      finished.length ? state(finished, 'Finished for the year') : '',
     ];
     const names = list([...g.resting, ...g.finished]);
     out.push({
