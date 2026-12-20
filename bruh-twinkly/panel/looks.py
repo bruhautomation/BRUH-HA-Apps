@@ -225,10 +225,28 @@ def describe(look: dict) -> str:
     return f"{style.capitalize()}, {colours}, {pace}."
 
 
+def _refresh_blurb(entry: dict) -> None:
+    """Give a described look saved by 0.1.12 or earlier today's plain line.
+
+    Only the exact line those versions wrote for these layers is replaced;
+    a line somebody wrote is left as it is.
+    """
+    # A malformed entry (hand-edited file) is left exactly as it loaded.
+    try:
+        if (not isinstance(entry, dict) or entry.get("style") != compose.STYLE
+                or entry.get("blurb") != compose.old_describe(entry)):
+            return
+        entry["blurb"] = describe(_with_defaults(entry))
+    except (ValueError, KeyError, TypeError, IndexError, AttributeError):
+        pass
+
+
 class Looks:
     def __init__(self, path: str):
         self.path = path
         self._mine = read_json(path, [])
+        for entry in self._mine:
+            _refresh_blurb(entry)
         self._presets = [{**_with_defaults(p), "preset": True} for p in PRESETS]
         # Names the lights' memories carry (lower case), set by the server:
         # a number added to a name skips them as well as the saved looks'.
