@@ -5,6 +5,18 @@ All notable changes to the **BRight** add-on are documented here.
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and this
 project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## 0.24.20
+
+### Changed
+
+- Party: on a phone, the show picker sits under the song name, so names use the full width of the row (#2431).
+- Library: the Analyze button says what it will do (analyze new tracks, analyze older ones again, or both), and is highlighted only while some track has not been analyzed yet (#2432).
+
+### Fixed
+
+- Library: tracks analyzed by an older BRight count as playing, so the Library gives the same song count as Shows and Party; it says once that analyzing them again is optional, and those rows carry only a short "⟳ older analysis" mark (#2432).
+- Party: the show picker is wide enough that "Latest show" is not cut off (#2431).
+
 ## 0.24.19
 
 ### Changed

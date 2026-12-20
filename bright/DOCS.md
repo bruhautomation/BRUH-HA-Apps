@@ -345,11 +345,12 @@ falls on the beat. If you are writing effects by hand you do not have to
 think about this; it is in the compiler.
 
 **If a track was analysed by an older version of BRight it has none of
-this**, and its row in the Library says so (`⟳ analysed by an older
-version`). Press **Analyze new tracks** — out-of-date tracks are re-heard
-along with the new ones, and the status line says how many were refreshed. A
-stale track still plays and its shows still run; it is just answering
-with less than BRight can now hear.
+this**, and its row in the Library is marked `⟳ older analysis`. Analyzing
+it again is optional: a stale track still plays and its shows still run; it
+is just answering with less than BRight can now hear. The Analyze button
+says what it will do (**Analyze new tracks**, **Analyze older tracks
+again**, or both), re-hears out-of-date tracks along with the new ones, and
+the status line says how many were refreshed.
 
 ### Library — the music, analyzed ahead of time
 
@@ -366,7 +367,8 @@ folders is one track.
   without this. Nothing here needs the add-on restarted.
 - The folders being scanned are listed at the top of the card, and one that
   has gone missing says so rather than silently contributing nothing.
-- **Analyze new tracks** works through everything unanalyzed, one at a time
+- **Analyze new tracks** works through everything unanalyzed (and anything
+  analysed by an older BRight, when the button says so), one at a time
   (analysis is CPU-bound; two at once just thrash), reporting progress per
   track. One bad file is reported and skipped, never the end of the folder.
 - Full songs are listed first, then short clips under their own heading: a
