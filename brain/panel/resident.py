@@ -1718,6 +1718,83 @@ def foreign_temperature(case: dict, house: str) -> str:
     return ""
 
 
+def case_readings(case: dict, live, unit_of) -> dict[str, tuple[float, str]]:
+    """``{entity: (recorded reading, the sensor's own unit)}`` for each
+    temperature entity a case names (its own, its subject, its evidence
+    rows'), off the live readings brAIn keeps (``live``) and the unit each
+    sensor declares (``unit_of``). One with no reading is left out."""
+    import numfmt  # noqa: PLC0415
+    ids = [str(case.get(k) or "") for k in ("entity_id", "subject")]
+    ids += [str(ev.get("entity") or "") for ev in case.get("evidence") or ()
+            if isinstance(ev, dict)]
+    out: dict[str, tuple[float, str]] = {}
+    for eid in ids:
+        if "." not in eid or eid in out:
+            continue
+        unit = str(unit_of(eid) or "")
+        value = live(eid)
+        if value is None or not numfmt.temperature_unit(unit):
+            continue
+        try:
+            out[eid] = (float(value), unit)
+        except (TypeError, ValueError):
+            continue
+    return out
+
+
+# The recorded reading written back as a figure: as the sensor gives it,
+# to the precision a person writes (#2410).
+_READING_SLACK = 0.05
+
+
+def settle_readings(case: dict, readings: dict, house: str) -> tuple[dict, str]:
+    """A case whose temperatures a person reads are put in the house's unit
+    by code, from each sensor's own declared unit (#2410), and why it is
+    refused, or "".
+
+    One shape is rewritten, the one this can positively identify: a figure
+    written with a degree unit that IS a recorded reading in its sensor's
+    own unit ("-4 °F" for a °F probe reading -4), which becomes the house's
+    figure ("−20 °C"). Every other figure is left exactly as written, for
+    `foreign_temperature` to judge. And a figure written in the house's unit
+    that is a sensor's own number under the wrong unit ("-4 °C" for that
+    probe, which is −20 °C) disagrees with the recorded reading: refused,
+    since every comparison drawn from it was made with the wrong figure."""
+    import numfmt  # noqa: PLC0415
+    house = numfmt.temperature_unit(house)
+    if not house or not isinstance(case, dict) or not readings:
+        return case, ""
+    foreign = [(v, numfmt.temperature_unit(u)) for v, u in readings.values()
+               if numfmt.temperature_unit(u) != house]
+    if not foreign:
+        return case, ""
+    out = dict(case)
+    for key in _SHOWN_FIELDS:
+        text = out.get(key)
+        if not isinstance(text, str) or not text:
+            continue
+        pieces, last = [], 0
+        for m, n, unit in _temperatures(text):
+            for value, own in foreign:
+                if abs(n - value) > _READING_SLACK:
+                    continue
+                if unit == own:
+                    pieces.append(text[last:m.start()])
+                    pieces.append(numfmt.temperature(value, own))
+                    last = m.end()
+                    break
+                if unit == house and abs(float(numfmt.in_unit(
+                        value, own, house)[0]) - n) > _READING_SLACK:
+                    said = numfmt.number(value) + numfmt.unit_text(own)
+                    return case, (
+                        f"It gave {m.group(0).strip()} for a sensor that "
+                        f"reads {said} ({numfmt.temperature(value, own)}), "
+                        "so its figure disagrees with the recorded reading.")
+        if pieces:
+            out[key] = "".join(pieces) + text[last:]
+    return out, ""
+
+
 def evidence_reading(value: str, unit: str) -> str:
     """An evidence row's figure with its entity's unit, and a temperature
     in the house's too (#2046, `numfmt.reading`): a bare figure, or one

@@ -7930,8 +7930,13 @@ async def _generate(insight_id: str) -> None:
             # A temperature in a unit the house does not use (#2046), as
             # the Resident's cases are held to it; never a leak, smoke,
             # lock, alarm, critical or protected row.
-            foreign = ("" if findings_store.not_news_floor(f) else
-                       resident.foreign_temperature(f, numfmt.house_unit()))
+            foreign = ""
+            if not findings_store.not_news_floor(f):
+                f, foreign = resident.settle_readings(
+                    f, resident.case_readings(f, _recorded_reading, _declared_unit),
+                    numfmt.house_unit())
+                foreign = foreign or resident.foreign_temperature(
+                    f, numfmt.house_unit())
             if foreign:
                 log.info("%s: dropping a finding in a unit the house does "
                          "not use: %s", insight_id, foreign)
@@ -16862,6 +16867,20 @@ def _unit_of(entity: str) -> str:
     return str((_NAMES.get(entity) or {}).get("unit") or "")
 
 
+def _recorded_reading(entity: str) -> float | None:
+    """An entity's last recorded reading: the live one where brAIn follows
+    it, else the last checks pass's (`_READINGS`)."""
+    value = _LIVE_READINGS.get(entity)
+    return value if value is not None else _as_number(_READINGS.get(entity))
+
+
+def _declared_unit(entity: str) -> str:
+    """The unit a sensor itself declares, off its last recorded state, else
+    `_unit_of`."""
+    attrs = (_READINGS.get(entity) or {}).get("attributes") or {}
+    return str(attrs.get("unit_of_measurement") or _unit_of(entity))
+
+
 # The keys of a trigger that say WHEN it fires, beside the entity it reads.
 _TRIGGER_TERMS = ("above", "below", "to", "from", "for", "at")
 
@@ -18566,7 +18585,14 @@ async def _resident_investigate(signal: dict, now: float, thinking: str,
     # is a comparison made in that unit (#2046): a °F probe's -4 set beside
     # a -15 °C target. Refused, with the figure on the trail; a safety
     # signal is never dropped over its wording (`_never_dropped`).
-    foreign = resident.foreign_temperature(case, numfmt.house_unit())
+    # Each temperature that is a sensor's recorded reading is said in the
+    # house's unit by code, from the sensor's own unit, and one that is the
+    # sensor's number under the house's unit disagrees with it (#2410).
+    case, foreign = resident.settle_readings(
+        case, resident.case_readings(case, _recorded_reading, _declared_unit),
+        numfmt.house_unit())
+    foreign = foreign or resident.foreign_temperature(case,
+                                                      numfmt.house_unit())
     if foreign and await _never_dropped(signal, case):
         log.info("an investigation of %s wrote a temperature in a unit the "
                  "house does not use; filed, as a safety signal: %s",
