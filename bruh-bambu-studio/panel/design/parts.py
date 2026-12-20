@@ -133,8 +133,27 @@ def final_files() -> list[dict]:
         stat = path.stat()
         out.append({"path": library.relative(path), "name": f"{row['name']}.3mf",
                     "size": stat.st_size, "modified": int(stat.st_mtime),
-                    "design": row["id"], "version": current["n"]})
+                    "design": row["id"], "version": current["n"],
+                    "last_slice": last_slice(part, current["n"])})
     return out
+
+
+def last_slice(part: dict, n) -> dict | None:
+    """The time and weight the newest slice of version n came to, or None.
+
+    A designed part is sliced again for the printer and trays each time it
+    prints, so these are what the Files list says as an estimate: the newest
+    print of this version that its slice gave a time or a weight for. Another
+    version's figures are a different shape and are never used.
+    """
+    for row in reversed(part.get("prints") or []):
+        if not isinstance(row, dict) or row.get("version") != n:
+            continue
+        seconds, grams = row.get("seconds"), row.get("grams")
+        if seconds or grams:
+            return {"seconds": seconds or None, "grams": grams or None,
+                    "printer": row.get("printer") or None}
+    return None
 
 
 def version(part: dict, n) -> dict | None:
