@@ -23,7 +23,10 @@ and it only ever does what it is asked through the integration's services:
   fence post, a picture block and maybe an item floating over it (an item
   entity nobody can pick up); standing on one for `PAD_HOLD` seconds is the answer,
   confirmed with a chime and sparkles, announced as the Home Assistant
-  event `bruh_minecraft_answer`, and the pads are taken away again.
+  event `bruh_minecraft_answer`, and the pads are taken away again. With no
+  room beside the child (a wall, water, a protected place around them) the
+  nearest safe spot within `NEARBY_REACH` takes them, held to the same
+  rules, and the child is told the way in chat and shown it in sparkles.
 * **Blocks** — `build` and `place_blocks`, the one path that changes
   blocks: it refuses a footprint inside a protected place or on or next to
   a build in the build log, checks every cell is air over natural ground,
@@ -224,6 +227,21 @@ PAD_COLOURS = (("minecraft:lime_carpet", "minecraft:lime_wool"),
 # and its post, for two and for three options.
 PAD_LAYOUTS = {2: ((-3, -2, -3), (2, 3, 3)),
                3: ((-5, -4, -5), (-1, 0, -1), (3, 4, 4))}
+DIRECTIONS = ((1, 0), (-1, 0), (0, 1), (0, -1))
+# No room for the pads beside a child (a wall, water, a protected place
+# around them): the nearest safe spot this far away, ground at most this much
+# higher or lower, is found instead and the child is pointed to it (#2433).
+NEARBY_REACH = 10
+NEARBY_RISE = 2
+NEARBY_TRIES = 6              # candidate spots asked of the server before giving up
+_AIR = frozenset({"minecraft:air", "minecraft:cave_air"})
+# What a read of the blocks takes for natural ground when picking a spot:
+# NATURAL_GROUND by name. Only a first pass; the spot is then asked of the
+# server with the tags themselves.
+_NATURAL_LOOK = re.compile(
+    r"^minecraft:(dirt|grass_block|coarse_dirt|rooted_dirt|podzol|mycelium|moss_block|"
+    r"pale_moss_block|mud|muddy_mangrove_roots|sand|red_sand|suspicious_sand|stone|granite|"
+    r"diorite|andesite|tuff|deepslate|gravel|snow_block)$")
 ICON_TAG = "_o"               # an option's icon: the action's tag + _o<index>
 SPYGLASS_NAME_MAX = 32
 POST_BLOCK = "minecraft:oak_fence"
@@ -270,6 +288,16 @@ def quote_name(name: str) -> str:
     if _UNQUOTED.match(name):
         return name
     return '"' + name.replace("\\", "\\\\").replace('"', '\\"') + '"'
+
+
+def compass(dx: float, dz: float) -> str:
+    """The way from one place to another in the game's own words (north is
+    -z, east is +x), eight ways round."""
+    if not dx and not dz:
+        return "here"
+    ways = ("east", "south-east", "south", "south-west", "west", "north-west", "north",
+            "north-east")
+    return ways[round(math.degrees(math.atan2(dz, dx)) / 45) % 8]
 
 
 def parse_test(reply: str) -> bool | None:
@@ -1519,7 +1547,7 @@ class Companion:
             who = str(by or "")[:40]
             text = f"{speaker} built {title}" + (f" beside {beside}" if beside else "") + \
                 (f" (asked by {who})" if who else "")
-            act = self.actions.start("build", beside, text, by=who, name=speaker)
+            act = self.actions.start("build", beside, text, by=who, name=speaker, title=title)
             why = self.place_blocks(act, cells, dim)
             now = self.clock()
             if why:
@@ -1882,7 +1910,8 @@ class Companion:
             who = str(by or "")[:40]
             text = f"{speaker} changed {title}" + (f" beside {beside}" if beside else "") + \
                 (f" (asked by {who})" if who else "")
-            act = self.actions.start("edit", beside, text, by=who, name=speaker, trusted=True,
+            act = self.actions.start("edit", beside, text, by=who, name=speaker, title=title,
+                                     trusted=True,
                                      job=job, dimension=dim)
             # Runs of one before and one after along x; a bed's or door's
             # half is a cell of its own, because its undo checks its partner.
@@ -2172,7 +2201,39 @@ class Companion:
             self._pose(q, now)
             return
 
+    @staticmethod
+    def _layout(px: int, pz: int, gy: int, dx: int, dz: int, n: int, dim: str
+                ) -> tuple[list[dict[str, Any]], dict[str, Any]]:
+        """The cells and layout of `n` pads in front of (px, gy + 1, pz),
+        looking along (dx, dz)."""
+        perp = (dz, dx)
+
+        def at(a, b, y):
+            return {"x": px + a * dx + b * perp[0], "y": y, "z": pz + a * dz + b * perp[1]}
+        layout: dict[str, Any] = {"dim": dim, "y": gy + 1, "pads": []}
+        cells = []
+        for i, (b1, b2, bp) in enumerate(PAD_LAYOUTS[n]):
+            pad = [at(a, b, gy + 1) for a in (2, 3) for b in (b1, b2)]
+            post = at(4, bp, gy + 1)
+            pic = at(4, bp, gy + 2)
+            layout["pads"].append({"cells": pad, "post": post, "picture": pic,
+                                   "min_x": min(c["x"] for c in pad),
+                                   "min_z": min(c["z"] for c in pad)})
+            cells += [dict(c, ground=True, role=("pad", i)) for c in pad]
+            cells += [dict(post, ground=True, role=("post", i)),
+                      dict(pic, role=("picture", i))]
+        return cells, layout
+
+    def _fits(self, cells: list[dict[str, Any]], dim: str) -> bool:
+        """Every cell air, natural ground under the ones on the ground (the
+        server's own answer: what `place_blocks` checks again)."""
+        return all(self._air(c["x"], c["y"], c["z"], dim) and
+                   (not c.get("ground") or self._natural(c["x"], c["y"] - 1, c["z"], dim))
+                   for c in cells)
+
     def _site(self, player: str, n: int = 2) -> tuple[list[dict[str, Any]] | None, dict[str, Any], str]:
+        """Where the pads go: beside the player, else the nearest safe spot
+        a few steps away (`layout["away"]` says how far and which way)."""
         here = self._pos(player)
         if not here:
             return None, {}, "Where they are is not known yet."
@@ -2180,32 +2241,84 @@ class Companion:
         px, py, pz = (math.floor(c) for c in pos)
         gy = py - 1
         why = "There is no flat, clear, natural ground beside them."
-        for dx, dz in ((1, 0), (-1, 0), (0, 1), (0, -1)):
-            perp = (dz, dx)
-
-            def at(a, b, y):
-                return {"x": px + a * dx + b * perp[0], "y": y, "z": pz + a * dz + b * perp[1]}
-            layout: dict[str, Any] = {"dim": dim, "y": gy + 1, "pads": []}
-            cells = []
-            for i, (b1, b2, bp) in enumerate(PAD_LAYOUTS[n]):
-                pad = [at(a, b, gy + 1) for a in (2, 3) for b in (b1, b2)]
-                post = at(4, bp, gy + 1)
-                pic = at(4, bp, gy + 2)
-                layout["pads"].append({"cells": pad, "post": post, "picture": pic,
-                                       "min_x": min(c["x"] for c in pad),
-                                       "min_z": min(c["z"] for c in pad)})
-                cells += [dict(c, ground=True, role=("pad", i)) for c in pad]
-                cells += [dict(post, ground=True, role=("post", i)),
-                          dict(pic, role=("picture", i))]
+        for dx, dz in DIRECTIONS:
+            cells, layout = self._layout(px, pz, gy, dx, dz, n, dim)
             refusal = self.footprint_refusal(cells, dim)
             if refusal:
                 why = refusal
                 continue
-            if all(self._air(c["x"], c["y"], c["z"], dim) and
-                   (not c.get("ground") or self._natural(c["x"], c["y"] - 1, c["z"], dim))
-                   for c in cells):
+            if self._fits(cells, dim):
                 return cells, layout, ""
-        return None, {}, why
+        cells, layout = self._nearby_site(player, (px, py, pz), dim, n)
+        if cells is None:
+            return None, {}, f"{why} Nor anywhere safe within {NEARBY_REACH} blocks of them."
+        return cells, layout, ""
+
+    def _nearby_site(self, player: str, feet: tuple[int, int, int], dim: str, n: int
+                     ) -> tuple[list[dict[str, Any]] | None, dict[str, Any]]:
+        """The nearest spot within NEARBY_REACH where the pads may go: one
+        read of the blocks around the player picks the candidates, nearest
+        first, and each is then held to the same rules as a spot beside them
+        (outside every protected place and build, air over natural ground,
+        asked of the server itself)."""
+        if self.reader is None:
+            return None, {}
+        px, py, pz = feet
+        gy = py - 1
+        spread = NEARBY_REACH + 6          # a layout reaches 4 ahead and 5 to the side
+        box = (px - spread, gy - NEARBY_RISE - 1, pz - spread,
+               px + spread, gy + NEARBY_RISE + 2, pz + spread)
+        try:
+            self.reading()
+            states = self.reader(dim, box)
+        except Exception:  # noqa: BLE001 — unread is the same as nowhere found
+            return None, {}
+        if not isinstance(states, dict) or not states:
+            return None, {}
+        standing = set()
+        for p in self.col.sessions:
+            at = self._pos(p)
+            if at and at[1] == dim:
+                standing.add((math.floor(at[0][0]), math.floor(at[0][2])))
+
+        def open_air(x, y, z):
+            st = states.get((x, y, z))
+            return st is not None and st.split("[", 1)[0] in _AIR
+
+        def ground(x, y, z):
+            st = states.get((x, y, z))
+            return st is not None and bool(_NATURAL_LOOK.match(st.split("[", 1)[0]))
+
+        anchors = sorted(((ax, az) for ax in range(px - NEARBY_REACH, px + NEARBY_REACH + 1)
+                          for az in range(pz - NEARBY_REACH, pz + NEARBY_REACH + 1)),
+                         key=lambda a: (a[0] - px) ** 2 + (a[1] - pz) ** 2)
+        tried = 0
+        for ax, az in anchors:
+            if math.hypot(ax - px, az - pz) > NEARBY_REACH:
+                continue
+            for rise in sorted(range(-NEARBY_RISE, NEARBY_RISE + 1), key=abs):
+                for dx, dz in DIRECTIONS:
+                    cells, layout = self._layout(ax, az, gy + rise, dx, dz, n, dim)
+                    if any((c["x"], c["z"]) in standing for c in cells):
+                        continue
+                    if not all(open_air(c["x"], c["y"], c["z"]) and open_air(c["x"], c["y"] + 1, c["z"])
+                               and (not c.get("ground") or ground(c["x"], c["y"] - 1, c["z"]))
+                               for c in cells if c["role"][0] != "picture"):
+                        continue
+                    if self.footprint_refusal(cells, dim):
+                        continue
+                    tried += 1
+                    if self._fits(cells, dim):
+                        pads = layout["pads"]
+                        cx = (pads[0]["min_x"] + pads[-1]["min_x"]) / 2 + 1
+                        cz = (pads[0]["min_z"] + pads[-1]["min_z"]) / 2 + 1
+                        layout["away"] = {"blocks": max(1, round(math.hypot(cx - px, cz - pz))),
+                                          "toward": compass(cx - px, cz - pz),
+                                          "x": cx, "z": cz}
+                        return cells, layout
+                    if tried >= NEARBY_TRIES:
+                        return None, {}
+        return None, {}
 
     def _pose(self, q: dict[str, Any], now: float) -> None:
         player = q["player"]
@@ -2250,14 +2363,26 @@ class Companion:
                 self._icon(layout["dim"], pic, opt["item"], f"{act['tag']}{ICON_TAG}{i}",
                            act["tag"])
         self._chime(player, pitches=(1.0, 1.5))
-        q.update(status="open", asked_at=int(now), action=act["id"], note="")
+        away = layout.get("away")
+        if away:
+            # Not beside them: pointed to it in words they can follow, under
+            # the companion's name, to them alone, and a trail of sparkles
+            # from where they stand while the question is open.
+            line = (f"No room right here, so your question is a few steps away: "
+                    f"{away['blocks']} blocks {away['toward']}. Follow the sparkles!")
+            self._tell(player, line, name, colour(q.get("colour")))
+            self.said.add(to=[player], text=line, name=name, by="")
+        q.update(status="open", asked_at=int(now), action=act["id"], note="",
+                 away=({"blocks": away["blocks"], "toward": away["toward"]} if away else None))
         self.questions.put(q)
         self.asking = {"qid": q["id"], "player": player, "action": act["id"],
                        "layout": layout, "on": {}, "since": now, "beats": 0,
                        "answered": None, "remove_at": None}
         self.col.record({"kind": "companion", "player": player, "action": act["id"],
-                         "text": f"{name} put {len(opts)} choice pads beside "
-                                 f"{q.get('person') or player}"})
+                         "text": f"{name} put {len(opts)} choice pads "
+                                 + (f"{away['blocks']} blocks {away['toward']} of "
+                                    if away else "beside ")
+                                 + f"{q.get('person') or player}"})
 
     def _icon(self, dim: str, pic: dict[str, int], item: str, tag: str, act_tag: str) -> None:
         """An option's item, floating still above its picture block: an item
@@ -2287,6 +2412,7 @@ class Companion:
         a["beats"] += 1
         p = quote_name(a["player"])
         if a["beats"] % 4 == 1:
+            self._trail(a["player"], lay)
             for pad in lay["pads"]:
                 self._try(f"minecraft:execute in {dim} run minecraft:particle minecraft:happy_villager "
                           f"{pad['min_x'] + 1} {y + 0.3} {pad['min_z'] + 1} 0.6 0.1 0.6 0 4")
@@ -2300,6 +2426,25 @@ class Companion:
                     return
             else:
                 a["on"].pop(i, None)
+
+    def _trail(self, player: str, lay: dict[str, Any]) -> None:
+        """Sparkles from where the player stands toward pads put a few steps
+        away (none once they are there)."""
+        away = lay.get("away")
+        here = self._pos(player) if away else None
+        if not here or here[1] != lay["dim"]:
+            return
+        (x, _y, z), dim = here[0], lay["dim"]
+        gx, gz = away["x"], away["z"]
+        dist = math.hypot(gx - x, gz - z)
+        if dist < 3:
+            return
+        steps = min(8, int(dist // 1.5))
+        for k in range(1, steps + 1):
+            f = k / (steps + 1)
+            self._try(f"minecraft:execute in {dim} run minecraft:particle minecraft:happy_villager "
+                      f"{x + (gx - x) * f:.1f} {lay['y'] + 0.5} {z + (gz - z) * f:.1f} "
+                      f"0.1 0.1 0.1 0 2")
 
     def _answer(self, i: int, now: float) -> None:
         a = self.asking
