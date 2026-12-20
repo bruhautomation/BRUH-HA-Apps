@@ -1,5 +1,18 @@
 # Changelog
 
+## 0.2.29
+
+### Changed
+
+- Today's dormant-spray reminders say what you have on hand and what is missing, for example "Copper in stock · no dormant oil" (#2423).
+- The Inventory level bars show a handle you can drag, and the instruction is above the first product (#2424).
+- The Harvest card's unit box starts on the unit you last used for that crop, or for any crop (#2426).
+- Garden legend names start with a capital, and trellises, cages and spacers are listed under "Supports" (#2427).
+
+### Fixed
+
+- A Today reminder to start seeds no longer also calls the same crop finished for the year (#2425).
+
 ## 0.2.28
 
 ### Changed
