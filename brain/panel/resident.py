@@ -2406,12 +2406,10 @@ def set_aside_broken(batch: list[dict], verdicts: dict[int, dict],
             device_class=device_class(subject) if device_class else "",
             protected=protected, note=note)
         if said:
-            # A typed answer's sentence says what was said (no longer in
-            # use, left out); a reason in the owner's words is "broken".
-            why = (said if corrections.is_typed_reason(said)
-                   else f"You said this sensor is broken ({said}).")
             out[idx] = {"verdict": "ignore", "forced": True,
-                        "why": textclip.shorten(why, MAX_WHY)}
+                        "why": textclip.shorten(
+                            f"You said this sensor is broken ({said}).",
+                            MAX_WHY)}
     return out
 
 

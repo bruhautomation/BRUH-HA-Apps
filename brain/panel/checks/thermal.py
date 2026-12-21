@@ -1556,10 +1556,7 @@ CHECKS = [
     {"id": "climate.window", "area": "devices",
      "title": "Losing heat faster than it can",
      "needs": ("states", "registry", "thermal"), "run": window},
-    # `house_advice`: its rows are advice about the whole house, so "stop
-    # telling me" on one is a rule for the check, not for what one night
-    # named (`server._stops_advice`, #2485).
-    {"id": FROST_CHECK, "area": "devices", "house_advice": True,
+    {"id": FROST_CHECK, "area": "devices",
      "title": "Near-freezing night for outdoor water",
      "needs": ("states", "registry", "forecast"), "run": frost_ahead},
 ]

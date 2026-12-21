@@ -210,9 +210,7 @@ def outside_cause(house: House, eid: str, st: dict, unit: str) -> str:
 # morning after every shower. A soil reading is decided from structure: a
 # `sensor` of class `moisture` reading a percentage (a leak detector is a
 # `binary_sensor`), in an area named as outdoors (`thermal.
-# OUTDOOR_AREA_WORDS`) or labelled weather or outdoors — or, anywhere but
-# a room something heats, one `base.unusual` already reads as outside (a
-# weather integration's, or named for the soil). Rain is read off the
+# OUTDOOR_AREA_WORDS`) or labelled weather or outdoors. Rain is read off the
 # house's own weather: a weather entity's condition (Home Assistant's fixed
 # vocabulary, never free text) or a precipitation sensor rising. With no
 # weather to read, nothing changes.
@@ -237,21 +235,7 @@ def soil_moisture(house: House, eid: str) -> bool:
         if set(re.split(r"[^a-z0-9]+", str(label).lower())) & OUTSIDE_LABEL_WORDS:
             return True
     import thermal  # noqa: PLC0415 — panel-local, like checks/thermal.py
-    if thermal._area_is_outdoors(house.area_of(eid)):  # noqa: SLF001
-        return True
-    # An orchard, a lawn, a vegetable bed: an area the house names some
-    # other way (#2488). Never a room something heats — a plant pot in the
-    # living room is watered, not rained on — and otherwise only where the
-    # reading says what it is the way `base.unusual` reads it: a weather
-    # integration's, or named for the soil or the outdoors.
-    from . import thermal as climate  # noqa: PLC0415 — read lazily
-    if house.area_id_of(eid) in climate.heated_areas(house):
-        return False
-    if str(reg.get("platform") or "") in OUTSIDE_PLATFORMS:
-        return True
-    st = house.states.get(eid) or {}
-    return any(set(words) & OUTSIDE_WORDS
-               for words in _name_words(house, eid, st))
+    return thermal._area_is_outdoors(house.area_of(eid))  # noqa: SLF001
 
 
 def rain_sources(states: dict) -> list[str]:

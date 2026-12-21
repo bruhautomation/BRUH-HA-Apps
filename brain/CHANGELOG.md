@@ -2,15 +2,6 @@
 
 All notable changes to **brAIn**, newest first. This project adheres to [Semantic Versioning](https://semver.org).
 
-## 5.5.175
-
-### Fixed
-
-- Template helpers that stopped because the sensor they read was removed or went unavailable are no longer hidden as "already reported" when nothing named them: brAIn now raises one finding per missing source, naming it and listing the helpers that depend on it (#2491).
-- "Stop reminding me about freezing" on a frost card now stops that advice for the whole house until you turn it back on in Knowledge › Rules you set, rather than only for the taps and rooms on that night's card; the measured freeze warning is unchanged. A sensor you said sits inside a box or cabinet is no longer offered as a room's own reading when brAIn looks at how fast rooms lose heat (#2485).
-- A wetter-than-usual soil sensor in an outdoor bed whose area name does not say "outdoors" (an orchard, vegetable beds) is now explained by recent rain like any other garden sensor (#2488).
-- Answering a finding with "ignore this sensor", "not worth tracking", "not in use" or "broken, ignore" now leaves that thing out of every check, brAIn's own looks and the activity summary until you remove the rule, as Stop watching does. "Not in use at night" or "in summer" is no longer taken as finished with for good (#2484).
-
 ## 5.5.174
 
 ### Fixed

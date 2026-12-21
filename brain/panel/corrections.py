@@ -526,20 +526,13 @@ def temporary(note: str) -> bool:
 # Two halves: the device is out of use (nobody uses it, it went), and the
 # device is broken. Both finish it for the checks; only the first is a
 # reason to offer taking it out of the automations (`asks_cleanup`).
-# "Not in use at night", "not in use in summer": a span of the day or the
-# year after the words narrows them to it, so the device is not finished
-# with (#2484). A preposition straight after them is that span.
-_QUALIFIED = (r"\s+(?:at|during|in|on|over|overnight|when|whenever|while|"
-              r"until|till|after|before|between|from|except|outside|unless|"
-              r"if)\b")
 _UNUSED_WORDS = (
     r"(?:no longer|never)\s+(?:use|using|used|need|needed)\b|"
     r"(?:don'?t|do not|doesn'?t|did not|didn'?t|not)\s+(?:use|using|need)\s+"
     r"(?:it|them|(?:this|that|these|those|the)(?:\s+\w+)?)\s+any ?more|"
     r"(?:don'?t|do not|doesn'?t|not)\s+(?:use|using)\s+(?:it|them|"
     r"(?:this|that|these|those|the)(?:\s+\w+)?)\b|"
-    r"(?:not|no longer) in use(?!" + _QUALIFIED + r")|"
-    r"not used(?! to)\b(?!" + _QUALIFIED + r")|(?<!not )(?<!n't )unused\b|retired|"
+    r"(?:not|no longer) in use|not used(?! to)\b|(?<!not )(?<!n't )unused\b|retired|"
     r"decommission(?:ed)?|thrown (?:out|away)|got rid of|gave (?:it|them) "
     r"away|binned|scrapped")
 _BROKEN_WORDS = (
@@ -557,14 +550,8 @@ _GONE_RE = re.compile(r"\b(?:" + _UNUSED_WORDS + r"|" + _BROKEN_WORDS + r")",
 # words: the record is the answer, whatever they typed beside it.
 TYPED_RETIRED = "You said it is no longer in use"
 TYPED_BROKEN = "You said this sensor is broken"
-# And the owner's rule leaving the thing out of everything (`exception:*`:
-# Stop watching, a Wrong read as "anything about it", "ignore this
-# sensor"; #2484), said the same way so the readers that only read this
-# map — the Resident's first look, the activity summary — leave it out too.
-TYPED_LEFT_OUT = "You asked brAIn to leave it out"
 _TYPED_LEAD_RE = re.compile(
-    "^(?:" + re.escape(TYPED_RETIRED) + "|" + re.escape(TYPED_BROKEN)
-    + "|" + re.escape(TYPED_LEFT_OUT) + ")\\b")
+    "^(?:" + re.escape(TYPED_RETIRED) + "|" + re.escape(TYPED_BROKEN) + ")\\b")
 
 
 def typed_reason(kind: str, words: str = "") -> str:
@@ -718,25 +705,6 @@ def known_faulty(now: float | None = None) -> dict[str, str]:
                     break
     except Exception as exc:  # noqa: BLE001 — unread holds nothing back
         log.debug("known_faulty: %s", exc)
-    try:
-        # The owner's rule about everything on the thing (`exception:*`),
-        # on the entity it was written about: a structure, no words read.
-        now_ = time.time() if now is None else float(now)
-        for row in facts_store.export_rows():
-            if (str(row.get("predicate") or "")
-                    != facts_store.EXCEPTION_PREFIX + "*"
-                    or facts_store._expired(row, now_)):  # noqa: SLF001
-                continue
-            eid = str(row.get("subject") or "")
-            if facts_store.subject_kind(eid) != "entity" or eid in out:
-                continue
-            words = " ".join(str(row.get("text") or "").split())
-            if is_report_echo(words) or words.startswith("Stop watching "):
-                words = ""
-            out[eid] = (f"{TYPED_LEFT_OUT}: “{textclip.clip(words, 200)}”"
-                        if words else TYPED_LEFT_OUT + ".")
-    except Exception as exc:  # noqa: BLE001 — unread holds nothing back
-        log.debug("known_faulty left out: %s", exc)
     return out
 
 
@@ -847,49 +815,6 @@ def says_sensor_broken(note: str, *, bare: bool = True) -> bool:
             continue
         if _NAMED_BROKEN_RE.fullmatch(clause) or (
                 bare and _BARE_BROKEN_RE.fullmatch(clause)):
-            said = True
-        elif not _SENSOR_FILLER_RE.fullmatch(clause):
-            return False
-    return said
-
-
-# "Ignore this sensor", "it isn't worth tracking", "not in use", "broken,
-# ignore" (#2484): the owner asking brAIn to leave the THING out, read the
-# way `says_sensor_broken` reads "broken" — every clause one of these
-# shapes, at least one of them naming the thing or saying it is not used or
-# not worth watching, and nothing else in the reason. "Ignore the noise,
-# it's fine now" and "not in use at night" are not it.
-_THING = (r"(?:it|this|that|this\s+one|that\s+one|(?:the|this|that)\s+"
-          r"(?:" + _SENSOR_HEAD + r"|device|entity|thing))")
-_IGNORE_THING_RE = re.compile(
-    r"(?:please\s+)?(?:just\s+)?(?:ignore|disregard)\s+(?:the|this|that)\s+"
-    r"(?:" + _SENSOR_HEAD + r"|device|entity)(?:\s+please)?", re.I)
-_NOT_WORTH_RE = re.compile(
-    r"(?:" + _THING + r"(?:\s+is|'s)?\s+|is\s+)?not\s+worth\s+(?:tracking|"
-    r"watching|monitoring|checking|following)(?:\s+any\s?more)?", re.I)
-_NOT_IN_USE_RE = re.compile(
-    r"(?:" + _THING + _COPULA + r"\s+)?(?:(?:not|no\s+longer)\s+in\s+use|"
-    r"no\s+longer\s+used|not\s+used)(?:\s+any\s?more)?", re.I)
-
-
-def leaves_out(note: str) -> bool:
-    """Whether a reason asks brAIn to leave the thing out altogether, and
-    says nothing else. Strict on purpose: in doubt it is not, and the
-    answer stays the rule on the one check it was given on."""
-    text = str(note or "").replace("’", "'").strip().lower()
-    text = re.sub(r"\bisn't\b", "is not", text)
-    if not text or _REPORT_ECHO_RE.match(text) or temporary(text):
-        return False
-    said = False
-    for clause in _CLAUSE_SPLIT_RE.split(text):
-        clause = clause.strip()
-        if not clause:
-            continue
-        if (_IGNORE_THING_RE.fullmatch(clause)
-                or _NOT_WORTH_RE.fullmatch(clause)
-                or _NOT_IN_USE_RE.fullmatch(clause)
-                or _NAMED_BROKEN_RE.fullmatch(clause)
-                or _BARE_BROKEN_RE.fullmatch(clause)):
             said = True
         elif not _SENSOR_FILLER_RE.fullmatch(clause):
             return False
@@ -1014,10 +939,7 @@ def broken_answer(entity_id: str, check_id: str = "", *, faulty,
                          protected=protected):
             return ""
     row = {"kind": "exception", "subject": eid, "check": check,
-           "reason": reason,
-           "text": ("you asked brAIn to leave it out"
-                    if reason.startswith(TYPED_LEFT_OUT)
-                    else "you said this sensor is broken")}
+           "reason": reason, "text": "you said this sensor is broken"}
     try:
         if note is not None:
             note(row)
