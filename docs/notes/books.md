@@ -98,6 +98,9 @@ The Blocktown Christmas videos are the model: 14 spreads, each a painting with a
 
 `panel/style.css` carries the shared token block and uses the spacing, radius and control tokens. Its headline sizes are three tokens of its own (`--fs-show-1..3`, `style.css:45`): a reading app is read from across a room by a four-year-old.
 
+- **No screen is wider than a 390px phone.** A title is a child's or a file's name and may be one long word, so `body` has `overflow-wrap: anywhere` (a hero title of one word made the shelf 839px wide). `BB.cover` gives a cover a width and an `aspect-ratio`, not a fixed height, and `.cover` has `max-width: 100%`, so a wide cover given less room shrinks whole; the opening screen's grid column is `minmax(0, 1fr)` and `.start`/`.finish` scroll down only (their blurred backdrop reaches 48px past the edges). `.start` is absolutely placed inside the fixed `#reader`, so an over-wide opening screen never shows in `document.scrollWidth`: measure its element boxes.
+- **Touch targets are 44px on a touch screen and under 640px** (`@media (pointer: coarse), (max-width: 639.98px)`): Add books' small buttons, and each video page dot, which stays a 12px dot inside a 44×44 target. Under 640 an Add books row puts its buttons on a line of their own under the title, and the video bar puts its dots on a line above its buttons.
+
 ## Untested
 
 - No real iPad, iPhone or Android device has run it: the walk was headless Chromium at tablet and phone sizes. Safari's video, speech, haptic and Home Screen behaviour are written from their documentation; the Home Screen viewport fix and full screen (above) in particular were not seen on a device.

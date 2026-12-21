@@ -85,6 +85,10 @@ body {
   -webkit-font-smoothing: antialiased;
   -webkit-tap-highlight-color: transparent;
   overscroll-behavior: none;
+  /* A title is a child's or a file's: one long word must break rather than
+     push the page wider than the window. `anywhere` (not `break-word`) also
+     lets a flex item holding it shrink to its box. */
+  overflow-wrap: anywhere;
 }
 body.reading { overflow: hidden; }
 h1, h2, h3, p { margin: 0; }
@@ -178,7 +182,9 @@ body.reading #sky { display: none; }
    fore-edge, a hinge pressed into the cover beside the spine, the block of
    pages showing along the right and the bottom, and a shadow under it. */
 .cover {
-  position: relative; flex: none; border-radius: 0 var(--sp-2) var(--sp-2) 0;
+  /* Its width and ratio come from BB.cover; the height follows, so a cover
+     given less room than its width stays a cover, only smaller. */
+  position: relative; flex: none; max-width: 100%; min-height: 0; border-radius: 0 var(--sp-2) var(--sp-2) 0;
   background: #2a2f63;
   box-shadow:
     1px 1px 0 #fbf8f0, 2px 2px 0 #d9d3c4, 3px 3px 0 #fbf8f0, 4px 4px 0 #cfc8b8, 5px 5px 0 #8b8577,
@@ -333,10 +339,14 @@ select.field option { color: #111; }
 .rtitle { flex: 1; min-width: 0; font-size: var(--fs-card); font-weight: 800; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; text-shadow: 0 1px 4px rgba(0, 0, 0, 0.6); }
 .counter { font-size: var(--fs-control); font-weight: 700; color: rgba(255, 255, 255, 0.85); white-space: nowrap; font-variant-numeric: tabular-nums; }
 
-.start, .finish { position: absolute; inset: 0; display: grid; place-items: center; padding: var(--sp-6); overflow: auto; }
+/* Scrolls down when the screen is short, never sideways: the blurred
+   backdrop reaches 48px past each edge so its blur has no faded rim, and
+   that reach is not a page to scroll to. */
+.start, .finish { position: absolute; inset: 0; display: grid; grid-template-columns: minmax(0, 1fr); place-items: center; padding: var(--sp-6); overflow: hidden auto; }
 .start-back { position: absolute; inset: -48px; background: var(--night-2) center / cover no-repeat; filter: blur(40px) brightness(0.45) saturate(1.2); }
 .close-corner { position: absolute; top: calc(var(--sp-4) + var(--safe-top)); left: var(--sp-4); z-index: 2; }
-.start-card { position: relative; display: flex; align-items: center; gap: var(--sp-12); max-width: var(--page); animation: rise 0.35s cubic-bezier(0.2, 0.9, 0.3, 1.1); }
+.start-card { position: relative; display: flex; align-items: center; gap: var(--sp-12); max-width: min(var(--page), 100%); animation: rise 0.35s cubic-bezier(0.2, 0.9, 0.3, 1.1); }
+.start-cover { max-width: 100%; }
 .start-cover .cover { box-shadow: 0 24px 48px rgba(0, 0, 0, 0.6); }
 .start-words { display: flex; flex-direction: column; gap: var(--sp-3); align-items: flex-start; min-width: 0; }
 .start-words h1 { font-size: var(--fs-show-2); text-wrap: balance; }
@@ -356,6 +366,12 @@ select.field option { color: #111; }
 .vstage video { width: 100%; height: 100%; object-fit: contain; display: block; }
 .pips { display: flex; align-items: center; justify-content: center; gap: var(--sp-1); flex: 1; min-width: 0; flex-wrap: wrap; }
 .pip { width: 24px; height: 32px; display: grid; place-items: center; }
+/* A finger's worth of target round each dot; the dot itself stays small.
+   On a phone too, whatever its pointer says. */
+@media (pointer: coarse), (max-width: 639.98px) {
+  .pips { gap: 0; }
+  .pip { width: 44px; height: 44px; }
+}
 .pip::before { content: ""; width: 12px; height: 12px; border-radius: 50%; background: rgba(255, 255, 255, 0.35); transition: transform 0.2s, background 0.2s; }
 .pip.done::before { background: #fff; }
 .pip.here::before { background: var(--gold); transform: scale(1.5); }
@@ -482,8 +498,11 @@ select.field option { color: #111; }
 .job.done .dim { color: #9be7a8; }
 .manage-row { display: flex; align-items: center; gap: var(--sp-4); padding-top: var(--card-gap); border-top: 1px solid var(--glass-line); }
 .manage-words { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 2px; }
-.manage-words strong { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.manage-words strong { overflow-wrap: anywhere; }
 .manage-actions { display: flex; gap: var(--sp-2); flex-wrap: wrap; justify-content: flex-end; }
+@media (pointer: coarse), (max-width: 639.98px) {
+  .manage-actions .btn.small { min-height: 44px; min-width: 44px; }
+}
 .editor-grid { display: grid; grid-template-columns: minmax(0, 3fr) minmax(0, 2fr); gap: var(--sp-4); }
 .editor-video { display: flex; flex-direction: column; gap: var(--sp-3); }
 .editor-video video { width: 100%; border-radius: var(--control-radius); background: #000; }
@@ -513,7 +532,14 @@ select.field option { color: #111; }
   .turn { font-size: var(--fs-title); right: var(--sp-4); }
   .turn-icon { width: 48px; height: 48px; }
   .nframe, .nfoot { padding-left: var(--sp-6); padding-right: var(--sp-6); }
+  /* The name beside the cover, the buttons on a line of their own under both. */
   .manage-row { flex-wrap: wrap; }
+  .manage-actions { flex-basis: 100%; justify-content: flex-start; }
+  /* The page dots on a line of their own above the buttons, so each keeps
+     its full target instead of wrapping in the gap between them. */
+  .rbar.bottom.vbar { flex-wrap: wrap; }
+  .vbar .pips { order: -1; flex: 1 0 100%; }
+  .vbar > .round:last-child { margin-left: auto; }   /* the buttons stay where they were */
   .finish-card h1 { font-size: var(--fs-show-2); }
   .rtitle { font-size: var(--fs-control); }
 }
