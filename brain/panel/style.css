@@ -2994,7 +2994,8 @@ body.kb-lift:not(.term-classic) #viewTerminal.active {
   font-size: var(--fs-body);
 }
 .crempty p { margin: 0; }
-@media (pointer: coarse) { .crfailed .btn { min-height: 44px; } }
+/* Try again is a finger target on a phone whatever the pointer says. */
+@media (pointer: coarse), (max-width: 639.98px) { .crfailed .btn { min-height: 44px; } }
 /* "Show older chats" under the last row: the list's own width, so a thumb
    finds it where the rows were. */
 .crolder { display: block; width: 100%; margin-top: var(--sp-2); }

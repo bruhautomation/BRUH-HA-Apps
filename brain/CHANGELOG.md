@@ -2,6 +2,13 @@
 
 All notable changes to **brAIn**, newest first. This project adheres to [Semantic Versioning](https://semver.org).
 
+## 5.5.173
+
+### Fixed
+
+- Needs you no longer repeats "brAIn needs an answer." or "This needs you." under every card: the page's heading already says it. A card whose line says something more, such as brAIn being able to fix it, keeps that line (#2474).
+- When Ask cannot load the list of earlier chats, it now says so in one plain sentence above the suggestions, and its Try again button is a full finger's height on a phone and never sits under the message box (#2473).
+
 ## 5.5.172
 
 ### Fixed
