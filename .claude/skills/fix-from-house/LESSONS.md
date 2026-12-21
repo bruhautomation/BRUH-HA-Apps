@@ -3,8 +3,8 @@
 <!-- Rendered from lessons.json by scripts/lessons.py. Do not edit:
      change lessons.json, then run `python3 scripts/lessons.py render --write`. -->
 
-Last retro: 2026-12-14
-Last UX audit: 2026-12-14
+Last retro: 2026-12-21
+Last UX audit: 2026-12-21
 Last notes consolidation: 2026-12-18
 Last ablation: 2026-12-02
 
@@ -19,7 +19,6 @@ repository (`scripts/runs_record.py render`), not this file.
 - `2026-10-07-display-beats-hidden` (prose): A `display` set on a class beats the `[hidden]` attribute: when a container is toggled with `hidden`, check its class does not set `display`.
 - `2026-10-07-notes-are-the-record` (prose): Most fixes are an existing bullet in `docs/notes/` applied in a new place: search the notes for the area before writing a fix.
 - `2026-10-09-addcleanup-order` (prose): Register `addCleanup` with the original BEFORE replacing a module function, or the cleanup restores the fake and leaks into a later class.
-- `2026-10-09-producer-ignored-reads-all-time` (prose): A `[Producer …] ignored N of M` fault drops out once nobody marked the rule Wrong for 14 days (`reports.SCORE_RECENT_S`); only a Wrong count above what the fixed cause explains is new evidence.
 - `2026-10-10-local-only-failure` (prose): Check a local-only failure against `main` (and run the file alone) before chasing it: stray files under `/config/.brain` or `/data` from an earlier test break later ones.
 - `2026-10-12-pkill-kills-the-shell` (prose): Never `pkill -f <pattern>` in the same Bash command as anything else, and never kill a process you did not start.
 - `2026-10-13-guard-after-commit` (prose): Run `devloop_guard.py` after committing: it reads committed changes only, so a dirty tree reads as ok.
@@ -28,8 +27,6 @@ repository (`scripts/runs_record.py render`), not this file.
 - `2026-10-18-older-release-reports` (prose): Read the release a report was filed against (the block's `release`) before fixing: a report a later release already fixed is closed as a duplicate of the fixing issue.
 - `2026-10-18-squash-commit-message` (prose): Always pass `commit_title` and `commit_message` to `merge_pull_request`: without them the squash message carries every commit, including dropped ones.
 - `2026-10-18-tests-changed-to-pass` (guard:grader): Never make a fix pass by changing an existing test: `tests/*.py` is a grader path the guard refuses on a devloop branch; when a pinned assertion contradicts the fix, decline the issue naming the test's path:line.
-- `2026-10-20-live-image-swap` (prose): A live picture needs a second element swapped in once decoded; a measure that samples an image waits for `complete && naturalWidth > 0`.
-- `2026-10-20-read-before-the-signoff` (prose): Read the lines before a log's sign-off before naming a cause, and say in the PR when the cause is still unproven.
 - `2026-10-23-codeql-after-merge` (prose): CodeQL comments land after a PR merged: check the last merged PR's threads at the start of each batch, and grep new tests for import styles CodeQL flags.
 - `2026-10-23-fingerprint-split` (prose): Check whether one fault filed as two issues is a fingerprint split by moving wording, and say so to the house half.
 - `2026-10-23-merge-after-squash` (prose): After a squash merge, merging `main` into a follow-up branch conflicts on its own earlier changes: take the branch's side and confirm `git diff origin/main` shows only new work.
@@ -75,5 +72,7 @@ repository (`scripts/runs_record.py render`), not this file.
 - `2026-12-02-rewrite-whitelist` (prose): A rewrite of free text shown to the household (durations, clock times, restated sentences) whitelists the one shape it means to change and leaves everything else as written; probe it with rates, ratios, durations and one-word verdicts before review.
 - `2026-12-14-dev-deps-first` (prose): If check.py's tests stage fails at collection with a missing module, install tests/requirements-dev.txt first: a scheduled session may start without the SessionStart hook having run.
 - `2026-12-14-revert-newest-first` (prose): Revert an unattributed release's PRs newest first: in merge order the first revert conflicts on files the later PRs changed, newest first each applies cleanly.
+- `2026-12-21-decline-waits-on-another` (prose): A decline whose plan waits on another issue being fixed is re-read when that issue ends another way: if the precondition can no longer happen, the report is drained again rather than left parked.
+- `2026-12-21-scratch-outside-repo` (prose): A fixer's brief says where scratch goes: probes, screenshot helpers and repro scripts only in the session scratchpad, never in the repository, under tests/ or named *test*, and pytest runs with no -p/-k/--deselect flag.
 
-13 retired lesson(s) are kept in `lessons.json`.
+16 retired lesson(s) are kept in `lessons.json`.

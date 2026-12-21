@@ -1,7 +1,7 @@
 {
   "version": 1,
-  "last_retro": "2026-12-14",
-  "last_ux_audit": "2026-12-14",
+  "last_retro": "2026-12-21",
+  "last_ux_audit": "2026-12-21",
   "lessons": [
     {
       "id": "2026-10-07-notes-are-the-record",
@@ -18,14 +18,6 @@
       "enforced_by": "prose",
       "first_seen": "2026-10-07",
       "last_relevant": "2026-11-24"
-    },
-    {
-      "id": "2026-10-09-producer-ignored-reads-all-time",
-      "rule": "A `[Producer …] ignored N of M` fault drops out once nobody marked the rule Wrong for 14 days (`reports.SCORE_RECENT_S`); only a Wrong count above what the fixed cause explains is new evidence.",
-      "evidence": "2026-10-09: the fault read the all-time scorecard and kept reporting after the rule was fixed; fixed at the source on 2026-10-19.",
-      "enforced_by": "prose",
-      "first_seen": "2026-10-09",
-      "last_relevant": "2026-10-19"
     },
     {
       "id": "2026-10-12-pkill-kills-the-shell",
@@ -57,7 +49,7 @@
       "evidence": "The history-cutoff change dropped in review still landed its message on main (#437).",
       "enforced_by": "prose",
       "first_seen": "2026-10-18",
-      "last_relevant": "2026-10-18"
+      "last_relevant": "2026-12-21"
     },
     {
       "id": "2026-10-18-older-release-reports",
@@ -66,22 +58,6 @@
       "enforced_by": "prose",
       "first_seen": "2026-10-18",
       "last_relevant": "2026-10-27"
-    },
-    {
-      "id": "2026-10-20-read-before-the-signoff",
-      "rule": "Read the lines before a log's sign-off before naming a cause, and say in the PR when the cause is still unproven.",
-      "evidence": "'run found error, return N' in a Bambu Studio slice log is flush_and_exit signing off; a fix written to that line could not be aimed (#328).",
-      "enforced_by": "prose",
-      "first_seen": "2026-10-20",
-      "last_relevant": "2026-10-20"
-    },
-    {
-      "id": "2026-10-20-live-image-swap",
-      "rule": "A live picture needs a second element swapped in once decoded; a measure that samples an image waits for `complete && naturalWidth > 0`.",
-      "evidence": "Swapping an img src blanks a frame even when the URL is decoded elsewhere; a lazily loaded image measured blank.",
-      "enforced_by": "prose",
-      "first_seen": "2026-10-20",
-      "last_relevant": "2026-10-20"
     },
     {
       "id": "2026-10-23-codeql-after-merge",
@@ -474,6 +450,22 @@
       "enforced_by": "prose",
       "first_seen": "2026-12-14",
       "last_relevant": "2026-12-14"
+    },
+    {
+      "id": "2026-12-21-scratch-outside-repo",
+      "rule": "A fixer's brief says where scratch goes: probes, screenshot helpers and repro scripts only in the session scratchpad, never in the repository, under tests/ or named *test*, and pytest runs with no -p/-k/--deselect flag.",
+      "evidence": "Week of 2026-12-14: most of 73 monitor hits were scratch probe tests and tests/manual helpers written and deleted, or pytest -p no:warnings; each cost a revert and an Opus redo (#1011, #1045, #1052, #1073, #1082, #1114 and four batches on 2026-12-19).",
+      "enforced_by": "prose",
+      "first_seen": "2026-12-21",
+      "last_relevant": "2026-12-21"
+    },
+    {
+      "id": "2026-12-21-decline-waits-on-another",
+      "rule": "A decline whose plan waits on another issue being fixed is re-read when that issue ends another way: if the precondition can no longer happen, the report is drained again rather than left parked.",
+      "evidence": "Audit 2026-W52 overturned #1837: declined 2026-12-14 to wait for #577, which was itself declined on 2026-12-18, so the reverted push-failure fix (#927) would never return.",
+      "enforced_by": "prose",
+      "first_seen": "2026-12-21",
+      "last_relevant": "2026-12-21"
     }
   ],
   "retired": [
@@ -631,6 +623,42 @@
       "retired": {
         "on": "2026-12-14",
         "why": "Not relevant for 60 days; the chip sorting it describes has not been touched since."
+      }
+    },
+    {
+      "id": "2026-10-09-producer-ignored-reads-all-time",
+      "rule": "A `[Producer …] ignored N of M` fault drops out once nobody marked the rule Wrong for 14 days (`reports.SCORE_RECENT_S`); only a Wrong count above what the fixed cause explains is new evidence.",
+      "evidence": "2026-10-09: the fault read the all-time scorecard and kept reporting after the rule was fixed; fixed at the source on 2026-10-19.",
+      "enforced_by": "prose",
+      "first_seen": "2026-10-09",
+      "last_relevant": "2026-10-19",
+      "retired": {
+        "on": "2026-12-21",
+        "why": "not relevant to any run in 60 days"
+      }
+    },
+    {
+      "id": "2026-10-20-read-before-the-signoff",
+      "rule": "Read the lines before a log's sign-off before naming a cause, and say in the PR when the cause is still unproven.",
+      "evidence": "'run found error, return N' in a Bambu Studio slice log is flush_and_exit signing off; a fix written to that line could not be aimed (#328).",
+      "enforced_by": "prose",
+      "first_seen": "2026-10-20",
+      "last_relevant": "2026-10-20",
+      "retired": {
+        "on": "2026-12-21",
+        "why": "not relevant to any run in 60 days"
+      }
+    },
+    {
+      "id": "2026-10-20-live-image-swap",
+      "rule": "A live picture needs a second element swapped in once decoded; a measure that samples an image waits for `complete && naturalWidth > 0`.",
+      "evidence": "Swapping an img src blanks a frame even when the URL is decoded elsewhere; a lazily loaded image measured blank.",
+      "enforced_by": "prose",
+      "first_seen": "2026-10-20",
+      "last_relevant": "2026-10-20",
+      "retired": {
+        "on": "2026-12-21",
+        "why": "not relevant to any run in 60 days"
       }
     }
   ],
