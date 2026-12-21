@@ -237,5 +237,34 @@ def test_the_real_server_offers_its_tools_but_not_the_chats_buttons(bridge_mod):
         names = {t["name"] for t in listed["result"]["tools"]}
         assert status == 200 and "get_entity_state" in names
         assert "offer_resolutions" not in names
+        # The person ends a finding in words here, and only here.
+        assert "end_finding" in names
     finally:
         made.close_all()
+
+
+def _mcp_module():
+    spec = importlib.util.spec_from_file_location("ha_mcp_server_connector_t", MCP_SERVER)
+    mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mod)
+    return mod
+
+
+def test_no_other_run_ends_a_finding_for_a_person(monkeypatch):
+    mcp = _mcp_module()
+    posted = []
+    monkeypatch.setattr(mcp, "_panel_post", lambda path, body, timeout=60:
+                        posted.append((path, body)) or {"ok": True})
+    for channel in ("chat", "terminal", "voice", "insight", ""):
+        monkeypatch.setenv("BRAIN_CHANNEL", channel)
+        names = {t["name"] for t in mcp.tools_for_channel()}
+        assert "end_finding" not in names, channel
+        assert "error" in mcp.handle_tool_call(
+            "end_finding", {"ts": 1, "ending": "done"}), channel
+    assert posted == []
+    monkeypatch.setenv("BRAIN_CHANNEL", "connector")
+    out = mcp.handle_tool_call("end_finding", {"ts": 17, "ending": "not_a_problem",
+                                               "note": "the pump runs at night"})
+    assert out.get("ended") is True
+    assert posted == [("/api/finding/17/wrong", {"note": "the pump runs at night"})]
+    assert "error" in mcp.handle_tool_call("end_finding", {"ts": 17, "ending": "delete"})

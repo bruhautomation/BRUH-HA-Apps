@@ -22315,6 +22315,7 @@ function paintQuiet(quiet) {
 }
 
 async function loadFeatures() {
+  loadConnectorSwitch();
   try {
     featState = await api("api/features");
   } catch (e) {
@@ -22323,6 +22324,81 @@ async function loadFeatures() {
   }
   paintFeatures();
 }
+
+// ⚙ › Features › Claude connector: brAIn's own MCP server at
+// /api/brain/mcp for Claude and Claude Duet. The box is the integration's
+// switch (`switch.brain_system_claude_connector`), read and pressed through
+// `api/claude-connector`, so an automation that drives the entity shows
+// here. Under it: the address and how to add it, or what is missing.
+async function loadConnectorSwitch() {
+  const inp = $("#featConnector");
+  const box = $("#featConnectorBox");
+  if (!inp || !box) return;
+  let out;
+  try {
+    out = await api("api/claude-connector");
+  } catch (e) {
+    inp.disabled = true;
+    box.textContent = "Home Assistant did not answer. Try again in a moment.";
+    return;
+  }
+  paintConnector(out);
+}
+
+function paintConnector(out) {
+  const inp = $("#featConnector");
+  const box = $("#featConnectorBox");
+  const known = out.brain_switch === "on" || out.brain_switch === "off";
+  inp.checked = out.brain_switch === "on";
+  inp.disabled = !known;
+  box.textContent = "";
+  const steps = el("ol", "srcsteps");
+  const step = (text) => { steps.appendChild(el("li", null, text)); };
+  if (!known) {
+    step("Restart Home Assistant once (Settings › System › Restart) to finish updating brAIn. "
+      + "This switch works after that.");
+  }
+  if (out.brain_url) {
+    step("In Claude, Settings › Connectors › Add custom connector (in Claude Duet, Plugins or "
+      + "Connections). Paste this address.");
+    step("For the OAuth client, use Claude's published identity. Sign in to Home Assistant as "
+      + "an administrator.");
+  } else {
+    step("Claude connects from the internet over https, so Home Assistant needs an https "
+      + "address from outside: Settings › System › Network, or Home Assistant Cloud.");
+  }
+  step("Ask Claude to check on something in your home.");
+  box.appendChild(steps);
+  if (out.brain_url) {
+    const row = el("div", "srcaddr");
+    row.appendChild(el("code", null, out.brain_url));
+    const copy = el("button", "btn small", "Copy");
+    copy.type = "button";
+    copy.addEventListener("click", async () => {
+      toast(await copyText(out.brain_url) ? "Address copied" : out.brain_url);
+    });
+    row.appendChild(copy);
+    box.appendChild(row);
+  }
+  box.appendChild(el("p", "tight", "Off, Claude is refused and its open conversations end. "
+    + "An automation can switch it too: " + out.brain_switch_entity + "."));
+}
+
+$("#featConnector").addEventListener("change", async () => {
+  const inp = $("#featConnector");
+  const want = inp.checked;
+  inp.disabled = true;
+  try {
+    const out = await api("api/claude-connector", { method: "POST", body: JSON.stringify({ on: want }) });
+    paintConnector(out);
+    toast(want ? "The Claude connector is on. Claude can use brAIn's tools."
+      : "The Claude connector is off. Claude is refused.");
+  } catch (e) {
+    inp.checked = !want;
+    inp.disabled = false;
+    toast(e.message);
+  }
+});
 
 const FEATURE_SAID = {
   morph: ["The Morph UI tab is on. brAIn builds the first dashboard from your floors and rooms.",
@@ -23122,47 +23198,6 @@ async function loadClaudeConnector() {
     copy.type = "button";
     copy.addEventListener("click", async () => {
       toast(await copyText(out.url) ? "Address copied" : out.url);
-    });
-    row.appendChild(copy);
-    box.appendChild(row);
-  }
-  renderBrainConnector(out);
-}
-
-// ⚙ › Sources › brAIn's tools in Claude and Claude Duet: brAIn's own MCP
-// server at /api/brain/mcp, open only while the integration's Claude
-// connector switch is on. Same address rules as above.
-function renderBrainConnector(out) {
-  const box = $("#srcBrainConnector");
-  if (!box) return;
-  box.textContent = "";
-  const steps = el("ol", "srcsteps");
-  const step = (text) => { steps.appendChild(el("li", null, text)); };
-  if (out.brain_switch === "on") {
-    step("The Claude connector switch is on.");
-  } else if (out.brain_switch === "off") {
-    step("Turn on the Claude connector switch on the brAIn System device in Home Assistant "
-      + "(" + out.brain_switch_entity + "), or let an automation turn it on.");
-  } else {
-    step("Restart Home Assistant once after updating brAIn, so the Claude connector switch "
-      + "appears on the brAIn System device, then turn it on.");
-  }
-  if (out.brain_url) {
-    step("In Claude or Claude Duet, Settings › Connectors (Plugins or Connections in Duet) › "
-      + "Add custom connector, with this address. Sign in to Home Assistant as an administrator.");
-  } else {
-    step("Claude connects from the internet over https, so Home Assistant needs an https "
-      + "address from outside: Settings › System › Network, or Home Assistant Cloud.");
-  }
-  step("Ask Claude to check on something in your home.");
-  box.appendChild(steps);
-  if (out.brain_url) {
-    const row = el("div", "srcaddr");
-    row.appendChild(el("code", null, out.brain_url));
-    const copy = el("button", "btn small", "Copy");
-    copy.type = "button";
-    copy.addEventListener("click", async () => {
-      toast(await copyText(out.brain_url) ? "Address copied" : out.brain_url);
     });
     row.appendChild(copy);
     box.appendChild(row);

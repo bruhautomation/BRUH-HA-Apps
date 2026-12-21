@@ -858,6 +858,7 @@ ANALYST_TOOLS = [
     # tool refuses anywhere else), so a card or a task never reads a
     # person's conversations; listed here because every tool is in one list.
     f"{MCP}search_conversations",
+    f"{MCP}task_manager_status",  # BRUH Task Manager's CPU and memory, read
     f"{MCP}get_findings",      # what is on the Findings tab, so a run can
                                # answer "what needs attention" without guessing
     f"{MCP}get_health",        # whether brAIn itself is working, in its own words
@@ -958,6 +959,10 @@ ANALYST_DENIED = [
     # which from a card reads as a broken tool rather than as the policy it
     # is — so this says which, the way every other name here does.
     f"{MCP}offer_resolutions",
+    # The connector's way to end a finding on a person's word: refused on
+    # every other channel by the tool itself, and denied here by name so a
+    # card never reaches for it.
+    f"{MCP}end_finding",
     # ESPHome, the acting half: every one writes a file, spends minutes of
     # somebody's CPU on a build, or replaces the firmware a device runs.
     f"{MCP}esphome_write_config", f"{MCP}esphome_create_device",

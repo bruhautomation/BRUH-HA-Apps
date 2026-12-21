@@ -1220,8 +1220,8 @@
           <h2 class="setsecname">Features</h2>
         </header>
         <div class="setsecbody">
-          <p class="hint">Each switch takes effect at once. Only the development loop sends
-            anything out of this house.</p>
+          <p class="hint">Each switch takes effect at once. Only the development loop and the
+            Claude connector send anything out of this house.</p>
 
           <div class="setgroup featlist">
             <div class="setrow top">
@@ -1262,6 +1262,20 @@
             <p class="hint setgroupnote featout">Leaves this house, with names, rooms and
               entity ids replaced by aliases. Set the repository in
               <a class="linkish" href="#" data-open-sec="developer">Developer</a>.</p>
+
+            <!-- brAIn's own MCP server for Claude and Claude Duet
+                 (custom_components/brain/connector.py). This box IS the
+                 integration's switch.brain_system_claude_connector, pressed
+                 through Core (POST /api/claude-connector), so an automation
+                 that drives the entity and this box never disagree. -->
+            <div class="setrow top">
+              <label class="check bigcheck"><input id="featConnector" class="tog" type="checkbox">
+                <span><b>Claude connector</b>
+                <span class="subtext">Claude on your phone or computer uses the same tools as the
+                  brAIn chat: it can read and change your home. Home Assistant administrators
+                  only.</span></span></label>
+            </div>
+            <div id="featConnectorBox" class="hint setgroupnote srcconnector featout"></div>
           </div>
 
           <p class="hint">What brAIn learns about your home — facts, memory — is not
@@ -1639,16 +1653,11 @@
             find. It changes nothing in your home.</p>
           <div id="srcConnector" class="srcconnector">Open this section to find your address.</div>
 
-          <!-- brAIn's own MCP server: every tool the chat and terminal
-               have, for Claude and Claude Duet, behind Home Assistant's
-               sign-in and the integration's Claude connector switch. -->
-          <h4 class="sethead">brAIn's tools in Claude and Claude Duet</h4>
-          <p class="hint tight">The same tools the brAIn chat uses, from Claude on your phone or
-            computer: it can read and change your home. Home Assistant administrators only, and
-            only while the <b>Claude connector</b> switch on the brAIn System device is on, so an
-            automation can keep it on just while you are away. Claude asks you before each tool
-            that changes something; brAIn's protected list and tripwire still apply.</p>
-          <div id="srcBrainConnector" class="srcconnector"></div>
+          <!-- brAIn's own tools for Claude (its MCP server) are switched in
+               Features, where the other switches are. -->
+          <p class="hint tight">To let Claude use brAIn's tools and change things in your home,
+            switch on the <b>Claude connector</b> in
+            <a class="linkish" href="#" data-open-sec="features">Features</a>.</p>
         </div>
       </section>
 

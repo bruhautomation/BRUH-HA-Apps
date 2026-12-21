@@ -119,14 +119,14 @@ _GROUPS: tuple[tuple[str, re.Pattern], ...] = (
     ("Other add-ons and devices", re.compile(
         r"^(esphome_\w+|music_assistant_\w+|minecraft_\w+|label_printer_\w+|"
         r"print_label|bright_\w+|bambu_\w+|garden_\w+|cooking_\w+|browser_\w+|"
-        r"bruh_addon_status)$")),
+        r"task_manager_\w+|bruh_addon_status)$")),
     ("What brAIn has measured", re.compile(
         r"^(get_baseline|get_house_model|what_is_normal|room_physics|"
         r"appliance_status|house_rhythm|door_habits|habits|"
         r"simulate_automation|replay_automation)$")),
     ("brAIn's own findings and health", re.compile(
         r"^(get_findings|get_health|explain_decision|notification_history|"
-        r"offer_resolutions|report_bug|note_personality_change|"
+        r"offer_resolutions|end_finding|report_bug|note_personality_change|"
         r"screenshot_panel)$")),
     ("Device states and history", re.compile(
         r"^(get_all_states|get_entity_state|get_history|get_statistics|"
