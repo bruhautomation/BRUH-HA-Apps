@@ -6482,6 +6482,9 @@ input[type="range"]:focus-visible { outline: 2px solid var(--accent); outline-of
 .qwaiting {
   margin: 0; font-size: var(--fs-meta); line-height: var(--lh-meta); color: var(--ink-3);
 }
+/* Where a house-book answer goes, said once over the questions (#2496). */
+.qgroupnote { margin: 0 0 var(--sp-3); font-size: var(--fs-body);
+  line-height: var(--lh-body); color: var(--ink-2); max-width: 62ch; }
 /* "brAIn has 2 questions for you" and the press that opens them (#2283). */
 .qpersq { display: flex; flex-wrap: wrap; align-items: center; gap: var(--sp-2);
   margin: 0 0 var(--sp-3); }

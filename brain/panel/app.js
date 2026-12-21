@@ -7903,7 +7903,8 @@ function makeCase(row) {
   shown.forEach((answer) => {
     if (gap && answer.verb === "answer") {
       card.appendChild(gapAnswerBox(row.id, answer.route, {
-        hint: answer.ask, placeholder: answer.placeholder, done: answer.done }, btns));
+        hint: answer.ask, placeholder: answer.placeholder, prefill: answer.prefill,
+        done: answer.done }, btns));
       return;
     }
     const btn = qButton(answer.label, answer.primary);
@@ -8414,17 +8415,19 @@ const gapDrafts = {};
 
 function gapAnswerBox(id, route, opts, btns) {
   const form = el("div", "findnote gapanswer");
+  // What to type, from the question's own hint; what the house book is
+  // is said once, over the questions (`bookNote`, #2496).
   form.appendChild(el("p", "findnotehint", opts.hint
-    || "The house book is brAIn's plain-language guide to this house, for a "
-    + "partner or a house-sitter. Your answer goes into it and into memory "
-    + "exactly as you write it."));
+    || "Reply in a few words with what you know. Never type a code or a password here."));
   const ta = document.createElement("textarea");
   ta.className = "findnotebox";
   ta.rows = 2;
   ta.maxLength = 400;
   ta.placeholder = opts.placeholder || "Behind the boiler, the red lever.";
   ta.setAttribute("aria-label", "Your answer");
-  ta.value = gapDrafts[id] || "";
+  // A draft somebody started wins; else what brAIn already holds for it,
+  // to confirm or change.
+  ta.value = gapDrafts[id] || opts.prefill || "";
   form.appendChild(ta);
   const row = el("div", "findnoteactions");
   const send = el("button", "btn small primary", "Send");
@@ -8480,6 +8483,15 @@ const ASKED_ANSWER = {
   done: "Filed into memory",
 };
 
+// A house-book question's box off its own typed hint and prefill, the
+// way the server words it for a case (`answers.book_step`, #2496).
+function bookAnswer(f) {
+  const hint = String(f.answer_hint || "");
+  if (!hint) return { prefill: f.answer_prefill || "" };
+  return { hint: `Reply with ${hint}. Never type a code or a password here.`,
+    placeholder: hint[0].toUpperCase() + hint.slice(1), prefill: f.answer_prefill || "" };
+}
+
 function makeLooseFinding(f) {
   // A house-book gap is a question, never a Tidy-up (#502).
   // So is a question brAIn asked about the house (`findings_store.as_asked`).
@@ -8518,7 +8530,7 @@ function makeLooseFinding(f) {
     // still a question: the box, not the to-do list.
     card.insertBefore(gapAnswerBox(`f:${f.ts}`, asked
       ? `api/question/${f.ts}/answer` : `api/house_book/question/${f.ts}/answer`,
-      asked ? ASKED_ANSWER : {}, btns), more.nextSibling);
+      asked ? ASKED_ANSWER : bookAnswer(f), btns), more.nextSibling);
   } else {
     press("Add to To Do", true, () => looseAction(`api/finding/${f.ts}/todo`, null,
       "Added to To Do", btns));
@@ -9245,7 +9257,8 @@ function todayCards() {
     change: c.kind === "change" || c.finding_status === "fixed", severity: c.severity,
     unchecked: !!(c.unchecked || c.waiting_look),
     // A house-book question is asked, not a fault: shown, never counted (1586).
-    counted: isBookRow(c) ? false : undefined, make: () => makeCase(c) }));
+    counted: isBookRow(c) ? false : undefined, book: isBookRow(c),
+    make: () => makeCase(c) }));
   looseClaims.forEach((h) => out.push({ id: `h:${h.ts}`, group: "questions",
     make: () => makeLooseQuestion(h) }));
   loose.forEach((f) => {
@@ -9255,7 +9268,7 @@ function todayCards() {
       group: f.source === "house_book" ? "questions"
         : f.asked === true && f.kind === "question" ? "questions"
         : f.severity === "info" && !security && !looseAtStake(f) ? "tidy" : "problems",
-      counted: isBookRow(f) ? false : undefined,
+      counted: isBookRow(f) ? false : undefined, book: isBookRow(f),
       urgent: f.severity === "critical", act: f.act, importance: f.importance,
       severity: f.severity, security,
       unchecked: !!(f.waiting_look || !t.verdict || t.verdict === "untriaged"),
@@ -9337,6 +9350,12 @@ function groupIsOpen(g) {
   return remembered === undefined ? true : remembered;
 }
 
+function bookNote() {
+  return el("p", "qgroupnote", "Answers to house-book questions go into the "
+    + "house book: the plain-language guide brAIn writes for anyone looking "
+    + "after this house.");
+}
+
 // One group: a heading with its count, and all of its cards while it is open.
 function todayGroup(g, items) {
   const sec = el("section", "qgroup");
@@ -9360,6 +9379,9 @@ function todayGroup(g, items) {
   if (!open) return sec;
   const body = el("div", "qgroupbody");
   sec.appendChild(body);
+  // Where a house-book answer goes, said once over the questions rather
+  // than on every one of them (#2496).
+  if (g === "questions" && items.some((c) => c.book)) body.appendChild(bookNote());
   items.forEach((c) => body.appendChild(c.make()));
   return sec;
 }
