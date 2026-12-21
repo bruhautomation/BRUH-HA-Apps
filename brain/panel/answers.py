@@ -886,6 +886,21 @@ WHO_SPECIAL = {
     "chore_done": "You finished this.",
 }
 DEFAULT_NAME = "brAIn"
+# The stock lines that say only that the card waits on the person. Needs
+# you's own heading ("3 things need you") and its section titles
+# ("Questions for you") already say that, so the panel does not draw them
+# there: three question cards each saying "brAIn needs an answer." under
+# "Questions for you" is one sentence shown four times. Every other line
+# (brAIn can fix it, a reply, a change made) says something the headings
+# do not, and stays. Repairs and Morph have no such heading and keep it.
+RESTATES_HEADING = ("you", "answer")
+
+
+def restates_heading(who: str, situation_: str = "") -> bool:
+    """Whether `who_line(who, …, situation_)` is a stock line that only
+    repeats Needs you's heading."""
+    return who in RESTATES_HEADING and not (
+        situation_ and situation_ in WHO_SPECIAL)
 
 
 def who_line(who: str, name: str = DEFAULT_NAME, situation_: str = "") -> str:
@@ -926,7 +941,8 @@ def who_acts(case: dict, name: str = DEFAULT_NAME,
         return None
     sit = situation(case)
     return {"who": who, "line": who_line(who, name, sit),
-            "press": str(lead.get("label") or "")}
+            "press": str(lead.get("label") or ""),
+            "restates": restates_heading(who, sit)}
 
 
 # The one status chip on a card (docs/design/ui-redesign-2026-10.md,
@@ -1316,7 +1332,7 @@ def request_view(row: dict, name: str = DEFAULT_NAME) -> dict:
 __all__ = ["AUTOMATION_PREFIX", "CHECK_SITUATIONS", "CHIPS", "CHIP_WORDS",
            "CHORE_SITUATIONS", "GROUPS", "GROUP_WORDS", "HANDS", "LEGACY_PLAN_MARK",
            "GO_AHEAD", "MAX_MORE", "MAX_VISIBLE", "MORPH_ASK", "MORPH_SOURCE", "PREFILL", "REASON_CHIPS", "REQUEST_ACTIONS", "RESIDENT_SOURCE", "SEVERITY_RANK",
-           "ANSWER_WITH", "SITUATIONS", "WHO", "asks_for_hands", "WHO_LINES", "WHO_OF_VERB", "REQUEST_LABELS",
+           "ANSWER_WITH", "SITUATIONS", "WHO", "asks_for_hands", "WHO_LINES", "WHO_OF_VERB", "REQUEST_LABELS", "restates_heading",
            "answers", "can_stop_watching", "request_view", "who_acts", "who_line", "as_morph_question", "chip", "is_security", "feed_key", "group", "more",
            "morph_question", "plan_is_legacy", "plan_refused", "reason_chips", "request_answers",
            "replied", "situation"]
