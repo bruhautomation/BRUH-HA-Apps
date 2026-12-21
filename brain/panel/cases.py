@@ -531,6 +531,9 @@ def _from_finding(row: dict, snoozes: dict[str, int]) -> dict:
         # How a question is answered (`answers.asks_for_hands`): a step a
         # person goes and does is Done, a yes/no question is Yes or No.
         "answer_with": row.get("answer_with") or "",
+        # A house-book question's typed hint and prefill (#2496).
+        "answer_hint": row.get("answer_hint") or "",
+        "answer_prefill": row.get("answer_prefill") or "",
         "todo_text": row.get("todo_text") or "",
         # The store's own status word, beside the case's four. `planned`,
         # `planning` and `fixing` are three different screens — a plan

@@ -339,8 +339,12 @@ _CLOCK_12_RE = re.compile(
 # end of a range ("07:00–09:30", "from 07:00 to 09:30") is one when its
 # first end was. Anything else is left as written (#1589).
 _MONTHS_RX = r"(?:jan|feb|mar|apr|may|jun|jul|aug|sep|sept|oct|nov|dec)[a-z]*"
+# A hedge between the word and the time keeps it one ("at about 01:00",
+# "until roughly 22:00", #2497); a hedge alone ("about 10:30") does not.
 _CLOCK_BEFORE = re.compile(
     r"(?:\b(?:at|since|until|till|by|from|before|after|around|between)"
+    r"(?:\s+(?:about|around|roughly|approximately|nearly|almost"
+    r"|just (?:after|before)))?"
     r"|\b(?:mon|tue|wed|thu|fri|sat|sun)[a-z]*\.?"
     r"|\b\d{1,2}\s+" + _MONTHS_RX + r"\.?,?"
     r"|\b" + _MONTHS_RX + r"\s+\d{1,2},?"

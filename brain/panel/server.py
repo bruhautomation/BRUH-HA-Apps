@@ -319,7 +319,7 @@ import typed_fix
 # beside it — one module imported two ways is a CodeQL alert and, more to
 # the point, two spellings of one dependency.
 from categories import (ANALYST_SYSTEM, CARD_SCHEMA, CATEGORIES, HOUSE_CHARS, SYSTEM_PROMPT,
-                        _CARD_CONTRACT, _previous_block,
+                        CLOCK_LINES, _CARD_CONTRACT, _previous_block,
                         build_orientation_prompt, build_prompt,
                         document_lines, get_category, house_block,
                         inject_styles, memory_excerpt, refresh_styles,
@@ -1415,13 +1415,16 @@ OTHER_CARD_SUMMARY_CHARS = 140
 
 
 def _card_made(stamp) -> str:
-    """`Tue 13 Oct 13:11`, the window a card's figures were read in."""
+    """`Tue 13 Oct 1:11 PM`, the window a card's figures were read in."""
     try:
         made = time.strptime(str(stamp or "")[:19], "%Y-%m-%dT%H:%M:%S")
     except ValueError:
         return ""
+    # The time in the house's clock: a run is handed times already in the
+    # style it is asked to write (#2497).
     return (time.strftime("%a ", made) + str(made.tm_mday)
-            + time.strftime(" %b %H:%M", made))
+            + time.strftime(" %b ", made) + numfmt.house_clock(
+                made.tm_hour, made.tm_min))
 
 
 def _shares_subject(card: dict, covers: dict | None) -> bool:
@@ -2216,7 +2219,18 @@ def _now_line(now: float) -> str:
     """
     local = _local_now(now)
     _tz, name = baselines.house_timezone()
-    return f"{local:%A} {local.day} {local:%B %Y}, {local:%H:%M} ({name})"
+    # In the house's own clock, with the rule for every time the run
+    # writes: a run handed "23:05" in a 12-hour house wrote one finding in
+    # both clocks (#2497).
+    style = numfmt.house_clock_style()
+    said = (f"{local:%A} {local.day} {local:%B %Y}, "
+            f"{numfmt.clock_time(local.hour, local.minute, style or '24h')}"
+            f" ({name})")
+    rule = CLOCK_LINES.get(style)
+    if not rule:
+        return said
+    return (f"{said}. {rule} A time on another day says which day "
+            f"(\"Mon {numfmt.clock_time(18, 42, style)}\").")
 
 
 def _brief_enabled() -> tuple[bool, int]:
@@ -8029,6 +8043,10 @@ async def _generate(insight_id: str) -> None:
             # Nothing of the house was read (or the run asked back): no
             # judgement about the house, "all fine" least of all.
             card_judgement = None
+        elif card_judgement == card_verdict.FINE and reads_house is not True:
+            # "All fine" says a check ran. A run whose reads nobody can
+            # tell (its transcript not found) has not shown one did (#2495).
+            card_judgement = None
         quiet_card = card_verdict.quiet_now(
             {**obj, "highlights": highlights}, previous, card_judgement) \
             and not from_chat
@@ -12387,9 +12405,8 @@ async def _card_device_faults(obj: dict, filed: list[dict]) -> list[dict]:
         out.append({
             "text": (f"{name} has been unavailable for more than a day" if day
                      else f"{name} is unavailable"),
-            "detail": ("Unavailable since "
-                       + time.strftime("%a %d %b %H:%M", time.localtime(since))
-                       + "."),
+            # The house's one clock, with the day (`numfmt.moment`, #2497).
+            "detail": f"Unavailable since {_house_clock(since)}.",
             "fix": CARD_FAULT_FIX, "severity": "serious", "fixable": False,
             "entity_id": eid})
     return out
@@ -12639,16 +12656,21 @@ def _insights_listing() -> list[dict]:
         # existed read the same way (its verdict sentence taken off
         # the prose it was written into). The file is not touched.
         ins["quiet"] = card_verdict.folds_quiet(ins, verdict_rows)
-        if ins["quiet"] and ins.get("category") == "custom" \
-                and _card_run_reads(ins) is not True:
-            # The folded line is "checked, nothing new": an asked card is
-            # one of those only when its run is known to have read the
-            # house (#2238). One kept because its answer could not reach
-            # Ask, or whose reads nobody can tell, is drawn as the card it
-            # is — its title was a routing note ("no data needed for this
-            # reply") named under that line.
-            ins["quiet"] = False
         ins.update(card_verdict.legacy(ins, verdict_rows))
+        if (ins.get("category") == "custom" or ins.get("gather")) \
+                and _card_run_reads(ins) is not True:
+            # The folded line and "all fine" both say "checked, nothing
+            # new": a card is one of those only when its run is known to
+            # have read the house (#2238). One kept because its answer
+            # could not reach Ask, or whose reads nobody can tell, is drawn
+            # as the card it is, with no verdict read off its words — its
+            # title was a routing note ("no data needed for this reply")
+            # under a green chip (#2495). A look or an action is backed by
+            # what the card filed or offered, and stays.
+            ins["quiet"] = False
+            if ins.get("verdict") == card_verdict.FINE:
+                ins.pop("verdict", None)
+                ins.pop("next", None)
         if ins.get("from_chat") is True:
             # A chat answer kept as a report: no house verdict, never
             # folded into "All quiet" (#1941).
