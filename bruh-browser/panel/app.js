@@ -6,7 +6,8 @@
 
 const $ = (sel) => document.querySelector(sel);
 const state = { data: null, setupOpen: null, busy: false, drafts: {}, confirmBuy: null, sending: false,
-  logOpen: {}, logFree: {}, openHistory: null, openTask: null, oldOpen: null, screenFor: null, screenSet: false };
+  logOpen: {}, logFree: {}, openHistory: null, openTask: null, oldOpen: null, screenFor: null, screenSet: false,
+  stepsOpen: false, wasSet: false };
 const ACTIVE = ["queued", "running", "needs_you"];
 
 const STATE_WORDS = {
@@ -157,6 +158,26 @@ function renderSetup(data) {
         }, label)))));
   };
   const steps = data.setup || [];
+  // Every step done: a line that says so and when it was last tested, with
+  // the steps folded. A Test started from there keeps the line while it
+  // runs; a step that is not done opens the steps, as before.
+  const directOk = ["done", "optional"].includes(direct.test.status);
+  const allDone = steps.length > 0 && steps.every((s) => s.status === "done") && directOk;
+  const testing = steps.some((s) => s.status === "running") || direct.test.status === "running";
+  if (allDone) state.wasSet = true;
+  else if (!testing) state.wasSet = false;
+  const settled = allDone || (testing && state.wasSet);
+  const tested = Math.max(0, ...steps.map((s) => Number(s.at) || 0), Number(direct.test.at) || 0);
+  $("#setupDone").hidden = !settled;
+  $("#setupTitle").textContent = settled ? "Setup" : "Set up, once";
+  $("#setupDoneText").textContent = testing ? "All set. Testing again now…"
+    : `All set${tested ? `, last tested ${ago(tested)}` : ""}.`;
+  $("#setupTestAgain").disabled = testing;
+  $("#setupTestAgain").textContent = testing ? "Testing…" : "Test again";
+  const listOpen = !settled || state.stepsOpen;
+  $("#setupList").hidden = !listOpen;
+  $("#setupListToggle").setAttribute("aria-expanded", String(listOpen));
+  $("#setupListToggle").textContent = listOpen ? "Hide the steps" : "Show the steps";
   $("#sharedSteps").replaceChildren(...steps.filter((s) => s.n === 1).map((s) => stepRow(s)));
   $("#directSteps").replaceChildren(stepRow({ title: "Test", ...direct.test },
     [["Test like a person", "test-direct", null, direct.test.status !== "not_yet"]], testDetail(direct.test)));
@@ -183,6 +204,7 @@ async function errandAction(kind, id, body, said) {
 
 function showStep(n) {
   state.setupOpen = true;
+  state.stepsOpen = true;
   refresh();
   setTimeout(() => $(`#step${n}`)?.scrollIntoView({ behavior: "smooth" }), 50);
 }
@@ -293,6 +315,29 @@ function cartChoice(task) {
         } }, "Don't buy")));
 }
 
+// How old a cart's prices are, when that matters: an errand that failed or
+// was stopped, or one finished long ago (`STALE_S`). Read from when the
+// errand ended, which is when it last saw them.
+function priceAge(task) {
+  if (!task) return "";
+  const ended = task.finished_at || task.created_at || 0;
+  const now = state.data?.now || Date.now() / 1000;
+  const unfinished = task.state === "failed" || task.state === "stopped";
+  return ended && (unfinished || now - ended > STALE_S) ? `seen ${ago(ended)}` : "";
+}
+
+// The delivery or pickup promise, greyed and said to have passed once its
+// day (the cart's typed `delivery_date`, in this device's calendar) is over.
+function deliveryLine(cart) {
+  if (!cart.delivery) return null;
+  const now = new Date((state.data?.now || Date.now() / 1000) * 1000);
+  const today = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, "0")}-${String(now.getDate()).padStart(2, "0")}`;
+  if (cart.delivery_date && cart.delivery_date < today) {
+    return el("p", { class: "muted", text: `Delivery it was offered: ${cart.delivery}. That day has passed.` });
+  }
+  return el("p", { text: `Delivery: ${cart.delivery}` });
+}
+
 // Whether the items are in the store's cart is read from the cart itself:
 // only a cart read back from the store's cart page is called in the cart.
 function cartTable(cart, task) {
@@ -306,11 +351,13 @@ function cartTable(cart, task) {
   // An errand that failed or was stopped never reached a checkout it
   // finished reading, so its total is what it last saw, not a confirmed one.
   const unfinished = task && (task.state === "failed" || task.state === "stopped");
+  const seen = priceAge(task);
   const total = cart.total === null || cart.total === undefined
-    ? el("td", { class: "n unconfirmed", colspan: "2", text: "Not confirmed at checkout" })
+    ? el("td", { class: "n unconfirmed", colspan: "2", text: seen ? `Not confirmed at checkout; prices ${seen}` : "Not confirmed at checkout" })
     : unfinished ? el("td", { class: "n unconfirmed", colspan: "2",
-      text: `${money(cart.total, cur)}, not confirmed at checkout` })
-      : el("td", { class: "n", colspan: "2", text: money(cart.total, cur) });
+      text: `${money(cart.total, cur)}, ${seen}, not confirmed at checkout` })
+      : el("td", { class: seen ? "n unconfirmed" : "n", colspan: "2",
+        text: seen ? `${money(cart.total, cur)}, ${seen}` : money(cart.total, cur) });
   const rows = cart.items.map((it) => el("tr", {},
     el("td", { text: it.name }), el("td", { class: "n", text: `× ${it.quantity}` }),
     el("td", { class: "n", text: money(it.price, cur) })));
@@ -319,7 +366,7 @@ function cartTable(cart, task) {
   return el("div", {},
     cart.store ? el("p", { class: "muted", text: `At ${cart.store}` }) : null,
     where ? el("p", { text: where }) : null,
-    cart.delivery ? el("p", { text: `Delivery: ${cart.delivery}` }) : null,
+    deliveryLine(cart),
     el("table", { class: "cart" },
       el("thead", {}, el("tr", {}, el("th", { text: "Item" }), el("th", { class: "n", text: "Qty" }),
         el("th", { class: "n", text: "Price" }))),
@@ -515,7 +562,7 @@ const STALE_S = 12 * 3600;
 // them (the first few, then how many more), and that the prices were never
 // confirmed at checkout. An ordinary errand never buys, so nothing was.
 const PARTIAL_SHOWN = 3;
-function partialCart(cart) {
+function partialCart(cart, task) {
   const items = cart.items;
   const cur = cart.currency || "";
   const shown = items.length > PARTIAL_SHOWN + 1 ? items.slice(0, PARTIAL_SHOWN) : items;
@@ -528,7 +575,7 @@ function partialCart(cart) {
   return el("div", { class: "stale-found" },
     el("p", { text: `Before it stopped it had found ${n === 1 ? "this" : `these ${n} items`}${cart.store ? ` at ${cart.store}` : ""}:` }),
     el("ul", { class: "partial" }, rows),
-    el("p", { class: "muted", text: `${n === 1 ? "The price is" : "Prices are"} as it last saw ${n === 1 ? "it" : "them"}, not confirmed at checkout. Nothing was bought.` }));
+    el("p", { class: "muted", text: `${n === 1 ? "The price was" : "Prices were"} ${priceAge(task)}, not confirmed at checkout. Nothing was bought.` }));
 }
 
 function staleEnding(task) {
@@ -545,7 +592,7 @@ function staleEnding(task) {
   let found = "";
   let partial = null;
   if (ordinary && n && task.order_placed !== true) {
-    partial = partialCart(cart);
+    partial = partialCart(cart, task);
   } else if (task.kind === "errand" && task.purchase) {
     found = task.order_placed ? " The order was placed before it stopped."
       : ` It may have placed the order before it stopped: check your orders${cart && cart.store ? ` at ${cart.store}` : " at the shop"} before buying again.`;
@@ -1108,6 +1155,26 @@ $("#screenCard").addEventListener("toggle", () => {
   if (state.data) renderScreen(state.data);
 });
 
+// Test again: each way's Test that has been run before (the extension's
+// always), one after the other in the queue.
+$("#setupTestAgain").addEventListener("click", async () => {
+  if (state.busy) return;
+  state.busy = true;
+  try {
+    await api("api/setup/test", {});
+    if (state.data?.direct?.test?.status === "done") await api("api/setup/test", { control: "direct" });
+    toast("Testing…");
+  } catch (err) {
+    toast(err.message);
+  } finally {
+    state.busy = false;
+    refresh();
+  }
+});
+$("#setupListToggle").addEventListener("click", () => {
+  state.stepsOpen = $("#setupList").hidden;
+  if (state.data) renderSetup(state.data);
+});
 $("#setupToggle").addEventListener("click", () => {
   state.setupOpen = !state.setupOpen;
   if (state.data) renderSetup(state.data);

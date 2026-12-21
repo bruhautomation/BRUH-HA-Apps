@@ -187,6 +187,8 @@ button:disabled { opacity: .55; cursor: default; }
 .is-running, .is-queued { background: var(--run-bg); color: var(--run); }
 
 /* The setup steps: a number that turns into the step's state. */
+.setup-done, .setup-list { display: grid; gap: var(--sp-3); min-width: 0; }
+.setup-done[hidden], .setup-list[hidden] { display: none; }
 .steps { list-style: none; margin: 0; padding: 0; display: grid; gap: var(--card-gap); }
 .step {
   display: grid; grid-template-columns: 40px 1fr; gap: var(--sp-3);
