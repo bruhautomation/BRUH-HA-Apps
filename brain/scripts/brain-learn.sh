@@ -277,7 +277,7 @@ Then output ONE JSON object and nothing else — no prose, no code fences:
   "topic": "what you studied, in two to five words",
   "report": "2-4 sentences a person would actually want to read",
   "facts": ["durable, specific, one sentence each"],
-  "findings": [{"text": "what is broken", "detail": "the entity, the number, when it started", "fix": "the specific change that would resolve it", "severity": "info|warning|serious|critical", "fixable": true, "entity_id": "sensor.example"}],
+  "findings": [{"text": "what is broken", "detail": "the entity, the number, when it started", "fix": "the specific change that would resolve it", "severity": "info|warning|serious|critical", "fixable": true, "entity_id": "sensor.example", "seen": [{"entity": "sensor.example", "what": "what history, the logbook, a trace or its state showed", "when": "when"}], "change": {"automation": "the automation to change, by its name", "condition": "the condition to add to it, in words"}}],
   "hypotheses": ["a guess you are fairly confident of, phrased so it can be answered yes or no"]
 }
 
@@ -307,6 +307,26 @@ Rules for "findings":
   step that follows. It leads with the change that resolves the finding;
   a side step (a reload, a restart, a check afterwards) comes after that
   change, never in its place.
+- "seen" is what you READ that shows it happening, one row per occurrence:
+  a reading with its time, a stretch of history, a logbook line or an
+  automation's trace. For something that HAPPENS (two automations fighting,
+  a light switched back, a sensor flipping) it is a time it happened; an
+  automation's configuration shows what could happen, never what did. A
+  finding you did not see happen has an empty "seen": it is filed as a
+  guess for the homeowner to confirm, not as a problem.
+- A count ("flipped 150 times in 8 hours") is a finding only beside the
+  same entity's usual count over the week before it, and "detail" gives
+  both figures.
+- Two automations fighting: "change" names the ONE automation to change,
+  by the name Home Assistant shows for it, and the condition to add to it
+  in words ("only when the Movie night scene is not active"); "fix" says the
+  same. Leave "change" out of every other finding.
+- Name automations, entities and devices by the names Home Assistant shows
+  for them, never by an id, a file or a tool: the household reads these.
+  Call a device what its device registry entry (model and maker) says it
+  is, never what its name or the sensors behind it suggest; a device other
+  devices report through is a hub or gateway, and a finding about it says
+  what stopped working with it.
 - Omit rather than pad. Most study sessions find nothing broken.
 
 Rules for "hypotheses":
@@ -516,8 +536,22 @@ mapfile -t facts < <(printf '%s' "$json" | jq -r '(.facts // [])[]' 2>/dev/null)
 mapfile -t hypotheses < <(printf '%s' "$json" | jq -r '(.hypotheses // [])[]' 2>/dev/null)
 # Findings stay JSON per line: unlike a fact, a finding is a record with a
 # severity and a proposed fix, and flattening it to a sentence loses both.
+# A finding is raised only on what the run SAW happen (#2493): one with no
+# "seen" row is a guess, put to the homeowner as a hypothesis — never a
+# problem filed on a reading of configuration ("these two automations could
+# fight"). Decided from the field, never from the words.
 mapfile -t findings < <(printf '%s' "$json" \
-    | jq -c '(.findings // [])[] | select((.text // "") != "")' 2>/dev/null)
+    | jq -c '(.findings // [])[] | select((.text // "") != "")
+        | select([(.seen // [])[]? | objects
+                  | select(((.what // "") | tostring) != "")] | length > 0)' \
+    2>/dev/null)
+mapfile -t unseen < <(printf '%s' "$json" \
+    | jq -r '(.findings // [])[] | select((.text // "") != "")
+        | select([(.seen // [])[]? | objects
+                  | select(((.what // "") | tostring) != "")] | length == 0)
+        | (.text | tostring | gsub("\\s+"; " ") | rtrimstr(" ")
+           | rtrimstr(".")) + " — right?"' 2>/dev/null)
+hypotheses+=("${unseen[@]}")
 
 # ---------------------------------------------------------------------------
 # File the results. Facts go to the inbox — never straight to memory.md.
@@ -547,13 +581,29 @@ if [ "${#findings[@]}" -gt 0 ]; then
     findings_file="$FINDINGS_INBOX/${now}-study-${topic_id:-adhoc}.jsonl"
     for f in "${findings[@]}"; do
         [ -n "${f//[[:space:]]/}" ] || continue
+        # The step for two automations fighting is the condition on the
+        # one to change, by its name (#2493): composed from "change" when
+        # the run gave both halves, so it is never a file or an id that
+        # the card cannot show. What the run saw is the row's evidence.
         printf '%s' "$f" | jq -c --arg source "study:${topic_id:-adhoc}" \
             --arg title "$study_title" --argjson ts "$now" \
-            '{ts: $ts, source: $source, source_title: $title,
-              text: (.text // ""), detail: (.detail // ""), fix: (.fix // ""),
+            '((.change // {}) | if type == "object" then . else {} end) as $c
+             | (($c.automation // "") | tostring | gsub("^\\s+|\\s+$"; "")) as $auto
+             | (($c.condition // "") | tostring | gsub("^\\s+|\\s+$"; "")
+                | rtrimstr(".")) as $cond
+             | {ts: $ts, source: $source, source_title: $title,
+              text: (.text // ""), detail: (.detail // ""),
+              fix: (if $auto != "" and $cond != ""
+                    then "Add a condition to the “\($auto)” automation: \($cond)."
+                    else (.fix // "") end),
               severity: (.severity // "warning"),
               fixable: (if .fixable == false then false else true end),
-              entity_id: (.entity_id // "")}' \
+              entity_id: (.entity_id // ""),
+              evidence: [(.seen // [])[]? | objects
+                         | select(((.entity // "") | tostring) != "")
+                         | {entity: (.entity | tostring),
+                            value: ((.what // "") | tostring),
+                            when: ((.when // "") | tostring)}]}' \
             >> "$findings_file" 2>/dev/null && found=$((found + 1))
     done
 fi

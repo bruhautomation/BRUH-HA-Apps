@@ -16755,10 +16755,15 @@ async def _asked_steps(states: dict, now: float) -> int:
     return sent
 
 
-async def _resident_history_gates(case: dict, now: float) -> tuple[str, dict]:
+async def _resident_history_gates(case: dict, now: float,
+                                  floor: bool = False) -> tuple[str, dict]:
     """``(why, case)``: why the history refuses a case, or "" with the case
     as it may be filed — its stated open duration corrected when the door
-    is still open for a different time than it said (#580)."""
+    is still open for a different time than it said (#580), and a stated
+    count of changes read against that entity's own week (#2487): refused
+    at its usual rate, else filed with the usual beside it. A signal the
+    never-ignore floors hold (``floor``) is never refused by the count,
+    only given its week."""
     stated = resident.stated_open(case, _device_class)
     if stated:
         history = await _recent_history(stated[1], stated[0] / 60.0 + 3, now)
@@ -16769,7 +16774,17 @@ async def _resident_history_gates(case: dict, now: float) -> tuple[str, dict]:
         if verdict == "correct":
             log.info("a case's open duration was corrected from the "
                      "history: %s", why)
-            return "", fixed
+            case = fixed
+    changes = resident.stated_changes(case)
+    if changes:
+        history = await _recent_history(
+            changes[2], (resident.FLIP_WEEK_S + changes[1]) / 3600.0, now)
+        verdict, fixed, why = resident.changes_against_week(
+            case, history, now,
+            name=lambda e: str((_NAMES.get(e) or {}).get("name") or ""))
+        if verdict == "refuse" and not floor:
+            return why, case
+        case = fixed
     return "", case
 
 
@@ -18924,7 +18939,8 @@ async def _resident_investigate(signal: dict, now: float, thinking: str,
     # "Open for 70 minutes" is read against the door's own last open and
     # close (#580).
     if not waits:
-        waits, case = await _resident_history_gates(case, now)
+        waits, case = await _resident_history_gates(
+            case, now, floor=bool(resident.never_ignore(signal)[0]))
     if waits:
         RESIDENT_STATE["refused"] = RESIDENT_STATE.get("refused", 0) + 1
         log.info("an investigation of %s claimed what the house already "
