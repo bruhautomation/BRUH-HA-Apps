@@ -7547,9 +7547,13 @@ function caseItemsNodes(row) {
 // "This needs you." or "brAIn needs an answer." Decided on the server off
 // the card's own primary press (`answers.who_acts`), so the line and the
 // button under it cannot disagree — the owner's "it's kind of unclear when
-// I need to do something vs it". A card with no press carries none.
+// I need to do something vs it". A card with no press carries none, and
+// neither does one whose line only says it waits on the person
+// (`answers.restates_heading`): Needs you's heading and its section titles
+// already say that, and three question cards each saying "brAIn needs an
+// answer." under "Questions for you" was one sentence four times.
 function qWho(who) {
-  if (!who || !who.line) return null;
+  if (!who || !who.line || who.restates) return null;
   const p = el("p", "qwho", who.line);
   p.dataset.who = who.who || "";
   return p;
@@ -9057,7 +9061,7 @@ function makeRestartCard() {
   const card = qCard({ id: "restart:integration", chip: "tidy",
     meta: ["Update"],
     title: "Restart Home Assistant to finish updating brAIn",
-    body, who: { who: "you", line: "This needs you." } });
+    body, who: { who: "you", line: "This needs you.", restates: true } });
   // The steps whole, never behind a clamp: they are what the press opens.
   card.appendChild(qFix("In Settings › System, press Restart in the top corner. "
     + "Lights and automations come back by themselves within a minute or two."));
@@ -15604,7 +15608,6 @@ const chatState = {
   defaultModelLabel: "",  // …written out, for the picker's Default row
   convs: [],       // past conversations, for the wide-screen sidebar
   convLoad: "",    // "" until the list first lands, "ok", or "failed"
-  convWhy: "",     // why the list could not be read, in plain words
   convRetries: 0,  // the automatic asks since it last landed
   convRetryTimer: 0,
   liveSessions: {},  // session id -> {live, busy, needs_ok} for the rail's marks
@@ -17834,13 +17837,12 @@ async function refreshChatRail() {
     chatState.convMore = data.more === true;
     chatState.termWindows = data.terminal || [];
     chatState.convSources = data.sources || [];
-  } catch (e) {
+  } catch {
     // Transient: the rail keeps whatever it last showed. A list that has
     // never landed says so under the welcome rather than nothing at all,
-    // with why and a Try again, and asks again by itself a few times.
+    // with a Try again, and asks again by itself a few times.
     if (chatState.convLoad !== "ok") {
       chatState.convLoad = "failed";
-      chatState.convWhy = convFailWords(e);
       renderChatRail();
       convRetryLater();
     }
@@ -17937,24 +17939,12 @@ function renderConvKinds() {
 }
 
 // The chats are files on the house (Claude Code's own conversation store);
-// only the listing of them failed. Said that way, with the reason in plain
-// words and a Try again, and asked again by itself on a growing wait: a
-// line with neither a reason nor a way forward read as chats lost.
+// only the listing of them failed. Said in one plain sentence with a Try
+// again, and asked again by itself on a growing wait: a line with no way
+// forward read as chats lost. The reason is never pasted in — the server's
+// words are written for whoever reads its log (one named which callers may
+// read past conversations), not for the person at the page.
 const CONV_RETRY_MS = [4000, 15000, 60000];
-function convFailWords(e) {
-  if (e && (e.name === "TypeError" || e.name === "AbortError")) {
-    return "the add-on did not answer";
-  }
-  let text = String((e && e.message) || "").trim();
-  if (text.startsWith("{")) {
-    try { text = String(JSON.parse(text).error || ""); } catch (x) { text = ""; }
-  }
-  if (/^HTTP 5\d\d$/.test(text) || /<[a-z!]/i.test(text) || !text) {
-    return "the add-on could not read the list";
-  }
-  return text.length > 140 ? "the add-on could not read the list" : text.replace(/\.$/, "");
-}
-
 function convRetryLater() {
   const n = chatState.convRetries || 0;
   if (n >= CONV_RETRY_MS.length) return;
@@ -17967,8 +17957,8 @@ function convRetryLater() {
 
 function convLoadFailed() {
   const box = el("div", "crempty crfailed");
-  box.appendChild(el("p", null, "Your earlier chats are safe on the house; only the list "
-    + `could not be read just now (${chatState.convWhy || "the add-on did not answer"}).`));
+  box.appendChild(el("p", null,
+    "Your earlier chats could not be loaded just now, but they are safe."));
   const again = el("button", "btn small", "Try again");
   again.type = "button";
   again.addEventListener("click", async () => {
@@ -18056,16 +18046,18 @@ function renderChatRail() {
   const list = $("#chatRailList");
   if (!list) return;
   list.textContent = "";
+  // The list could not be read: said first, over the welcome, so its Try
+  // again is on screen above the message box on a phone rather than under
+  // it at the foot of the starters.
+  const failed = !chatState.convs.length && chatState.convLoad === "failed";
+  if (failed) list.appendChild(convLoadFailed());
   const welcome = chatState.convSource === "you" ? railWelcome() : null;
   if (welcome) list.appendChild(welcome);
   // The list has not landed yet (a large house takes a while to list), or
   // could not be read: the welcome and its starters are the page (#2077),
   // never a heading over an empty screen, and never "No chats yet" before
   // anybody knows that.
-  if (!chatState.convs.length && chatState.convLoad !== "ok") {
-    if (chatState.convLoad === "failed") list.appendChild(convLoadFailed());
-    return;
-  }
+  if (!chatState.convs.length && chatState.convLoad !== "ok") return;
   if (!chatState.convs.length && chatState.convSource !== "you") {
     list.appendChild(el("div", "crempty", "None kept."));
     return;

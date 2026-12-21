@@ -26491,7 +26491,8 @@ def _who_for(verb: str, situation: str = "", name: str = "") -> dict:
     who = answers_mod.WHO_OF_VERB.get(verb, "")
     return {"who": who, "press": "",
             "line": answers_mod.who_line(
-                who, name or personality.assistant_name(), situation)}
+                who, name or personality.assistant_name(), situation),
+            "restates": answers_mod.restates_heading(who, situation)}
 
 
 def _installable(update: dict) -> bool:
