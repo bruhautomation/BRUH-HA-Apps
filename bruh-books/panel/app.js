@@ -247,7 +247,11 @@ BB.cover = function (book, size) {
   const height = size || 220;
   let ratio = book.cover && book.cover_w && book.cover_h ? book.cover_w / book.cover_h : 0.68;
   ratio = Math.min(1.5, Math.max(0.62, ratio));
-  const face = BB.el('div', { class: 'cover', style: { height: height + 'px', width: Math.round(height * ratio) + 'px' } });
+  // Sized by its height, but never wider than the room it is given: the
+  // width is a most, and the height follows it through the ratio. A wide
+  // cover at its full height was wider than a phone (#/look/…/cover).
+  const width = Math.round(height * ratio);
+  const face = BB.el('div', { class: 'cover', style: { width: width + 'px', aspectRatio: width + ' / ' + height } });
   if (book.cover) {
     face.append(BB.el('img', { src: BB.fileUrl(book, book.cover) + `?a=${book.added}-${book.cover_w}x${book.cover_h}`, alt: '', decoding: 'async', draggable: 'false' }));
   } else {
