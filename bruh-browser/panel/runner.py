@@ -162,6 +162,12 @@ SCHEMA = {
                     "properties": {"name": {"type": "string"},
                                    "amount": {"type": "number"}}}},
                 "delivery": {"type": "string"},
+                # The day the delivery or pickup promise ends on, so a card
+                # read days later can tell a promise that has passed
+                # (`dated_delivery`).
+                "delivery_date": {"type": "string", "description": (
+                    "YYYY-MM-DD: the last day the delivery or pickup promise "
+                    "names, when it names one")},
                 "total": {"type": "number"},
                 "currency": {"type": "string"},
                 "on_review_page": {"type": "boolean"},
@@ -595,10 +601,78 @@ def clean_cart(raw) -> dict | None:
             "left_out": [str(s)[:200] for s in raw.get("left_out") or []][:50],
             "fees": fees[:20],
             "delivery": str(raw.get("delivery") or "")[:200],
+            "delivery_date": iso_day(raw.get("delivery_date")),
             "total": _number(raw.get("total")),
             "currency": str(raw.get("currency") or "")[:8],
             "on_review_page": bool(raw.get("on_review_page")),
             "signed_in": raw["signed_in"] if isinstance(raw.get("signed_in"), bool) else None}
+
+
+def iso_day(value) -> str | None:
+    """A YYYY-MM-DD day as written, else None."""
+    import datetime as dt
+    text = str(value or "").strip()
+    if not re.fullmatch(r"\d{4}-\d{2}-\d{2}", text):
+        return None
+    try:
+        return dt.date.fromisoformat(text).isoformat()
+    except ValueError:
+        return None
+
+
+# The one shape a delivery promise's day is read from when the cart carries
+# no `delivery_date` (a cart stored before it was asked for): a weekday, then a month
+# and a day, as shops write it ("Friday, December 18", "Fri, Dec 18th").
+# The weekday must agree with the day in the year chosen, so nothing that
+# merely looks like a date is taken. Any other wording gives no date.
+_MONTHS = ("january", "february", "march", "april", "may", "june", "july",
+           "august", "september", "october", "november", "december")
+_WEEKDAYS = ("monday", "tuesday", "wednesday", "thursday", "friday",
+             "saturday", "sunday")
+_DELIVERY_DAY = re.compile(r"\b([a-z]+)\.?,?\s+([a-z]+)\.?\s+(\d{1,2})(?:st|nd|rd|th)?\b", re.I)
+
+
+def _named(word: str, names: tuple) -> int | None:
+    """The index of a full name or its three-letter short form."""
+    word = word.lower()
+    for i, name in enumerate(names):
+        if word in (name, name[:3]):
+            return i
+    return None
+
+
+def delivery_day(text, seen_at) -> str | None:
+    """The last day a delivery promise's text names in the one shape above,
+    as YYYY-MM-DD, in the year that puts it from a week before to four
+    months after the errand saw it; None when no day reads that way."""
+    import datetime as dt
+    try:
+        seen = dt.date.fromtimestamp(float(seen_at))
+    except (TypeError, ValueError, OverflowError, OSError):
+        return None
+    days = []
+    for m in _DELIVERY_DAY.finditer(str(text or "")):
+        weekday, month = _named(m.group(1), _WEEKDAYS), _named(m.group(2), _MONTHS)
+        if weekday is None or month is None:
+            continue
+        for year in (seen.year - 1, seen.year, seen.year + 1):
+            try:
+                day = dt.date(year, month + 1, int(m.group(3)))
+            except ValueError:
+                continue
+            if day.weekday() == weekday and \
+                    seen - dt.timedelta(days=7) <= day <= seen + dt.timedelta(days=120):
+                days.append(day)
+    return max(days).isoformat() if days else None
+
+
+def dated_delivery(cart, seen_at) -> None:
+    """Give a cart its `delivery_date` from its delivery text when the
+    errand did not report one, as of when it was seen."""
+    if isinstance(cart, dict) and cart.get("delivery") and not iso_day(cart.get("delivery_date")):
+        day = delivery_day(cart["delivery"], seen_at)
+        if day:
+            cart["delivery_date"] = day
 
 
 def clean_question(raw, fallback: str = "") -> dict:
@@ -930,6 +1004,7 @@ def _run(task: dict, cfg: RunConfig, on_progress, stop) -> dict:
                                              out["needs_you"] or out["answer"])
             out["needs_you"] = out["question"]["text"]
         out["cart"] = clean_cart(data.get("cart"))
+        dated_delivery(out["cart"], time.time())
         if outcome == "done":
             out["profile"] = profiles.clean_profile(data.get("profile"))
         out["order_placed"] = bool(data.get("order_placed"))
