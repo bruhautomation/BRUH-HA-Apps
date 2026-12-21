@@ -423,7 +423,7 @@
     const top = el('div', { class: 'rbar top' },
       el('span', { class: 'home-gap' }),
       el('span', { class: 'rtitle' }, book.title), counter, fullscreenButton(root));
-    const bottom = el('div', { class: 'rbar bottom' },
+    const bottom = el('div', { class: 'rbar bottom vbar' },
       el('button', { class: 'round', 'aria-label': 'Page before', onclick: (event) => { event.stopPropagation(); back(); } }, icon('back')),
       el('button', { class: 'round', 'aria-label': 'Read this page again', onclick: (event) => { event.stopPropagation(); go(page); } }, icon('again')),
       playButton, pips, autoButton);
