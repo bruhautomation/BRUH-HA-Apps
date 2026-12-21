@@ -830,13 +830,15 @@ def unavailable(snap: dict, now: float) -> list[dict]:
         behind = [e for e in house.served_by(dev_id)
                   if _down(house.states.get(e))
                   and _device_says_down(house, e)]
+        # And what stopped on the device itself: a gateway whose soil
+        # sensors are its own entities (not devices of their own) said only
+        # "4 of its entities are affected", which names nothing that stopped.
         out.append({
             "text": f"{name} has been unavailable for more than a day",
-            "detail": f"Since {when(_since(house, history, first))}"
-                      + (f"; {len(rows)} of its entities are affected"
-                         if len(rows) > 1 else "")
-                      + "."
-                      + _what_it_is(house, dev, behind)
+            "detail": f"Since {when(_since(house, history, first))}."
+                      + _what_it_is(house, dev, behind,
+                                    on=[r[0] for r in rows]
+                                    if len(rows) > 1 else ())
                       + house.placed(first, name)
                       + _restart_note(snap, {"last_changed": _since(house, history, first)}),
             "fix": "Check its power and its connection (batteries, Wi-Fi, "
@@ -876,12 +878,14 @@ def _device_says_down(house: House, eid: str) -> bool:
     return not dev or not _device_answers(house, dev["id"])
 
 
-def _what_it_is(house: House, dev: dict, behind: list[str]) -> str:
+def _what_it_is(house: House, dev: dict, behind: list[str],
+                on=()) -> str:
     """The sentences an offline row says about the device itself: its model
-    and maker off the device registry, the device it reports through, and
-    the entities that report through it (``behind``) — never a guessed
-    kind of thing (a gateway for soil sensors was called a weather
-    station). "" when the registry says none of it."""
+    and maker off the device registry, the device it reports through, what
+    stopped on it (``on``, its own entities that are down) and the entities
+    that report through it (``behind``) — never a guessed kind of thing (a
+    gateway for soil sensors was called a weather station). "" when the
+    registry says none of it."""
     said = house.device_said(dev)
     out = ""
     if said:
@@ -892,6 +896,9 @@ def _what_it_is(house: House, dev: dict, behind: list[str]) -> str:
         how = house.device_said(parent)
         out += (f" It reports through {house.device_name(parent)}"
                 + (f" ({how})" if how else "") + ".")
+    if on:
+        out += (f" {house.dependents_said(list(on))} on it "
+                f"{'is' if len(on) == 1 else 'are'} unavailable with it.")
     if behind:
         verb = "reports" if len(behind) == 1 else "report"
         out += (f" {house.dependents_said(behind)} {verb} through it, so "
