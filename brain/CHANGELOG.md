@@ -2,6 +2,12 @@
 
 All notable changes to **brAIn**, newest first. This project adheres to [Semantic Versioning](https://semver.org).
 
+## 5.5.172
+
+### Fixed
+
+- When alerts to the phone fail three times in a row, brAIn now says so where the phone is not needed: a case on Today, a banner at the top of Today and Home Assistant's own notification, each naming the phone by its name and listing what did not arrive. All three clear by themselves once an alert gets through (#1837).
+
 ## 5.5.171
 
 ### Fixed

@@ -164,12 +164,18 @@ def _ints(values) -> list[int]:
 def record(kind: str, *, delivery_id: str, service: str, title: str,
            body: str, rows: list[dict] | None = None, ok: bool = True,
            error: str = "", dispatched: bool = False,
+           about: list[str] | None = None,
            when: float | None = None, path: Path | None = None) -> dict:
     """Write down one message. Returns the line. Never raises.
 
     `rows` are the findings it was about (a brief and a report have none),
     carried as ids, producers, entities and the worst severity — what the
     learned suggestions count by — and never as a copy of the store.
+
+    `about` is what a FAILED message was about, by title (each finding's
+    card title, else the message's own), kept only on a failed line: it is
+    what `failing` lists as not arrived, and a finding settled since has
+    no store row left to name it by.
     """
     rows = [r for r in (rows or []) if isinstance(r, dict)]
     sevs = [str(r.get("severity") or "") for r in rows]
@@ -193,6 +199,12 @@ def record(kind: str, *, delivery_id: str, service: str, title: str,
     }
     if error:
         line["error"] = str(error)[:200]
+    if not ok:
+        said = [str(t or "").strip()[:TITLE_CHARS] for t in (about or ())]
+        said = [t for t in said if t] or (
+            [line["title"]] if line["title"] else [])
+        if said:
+            line["about"] = said[:MAX_ROWS]
     if dispatched:
         line["dispatched"] = True
     try:
@@ -357,8 +369,64 @@ def summary(now: float | None = None, path: Path | None = None) -> dict:
     }
 
 
+# Sends to one notify target that failed in a row before brAIn says so
+# somewhere that does not depend on that target (#1837): one failure is a
+# blip, three in a row is a phone nothing reaches.
+FAIL_STREAK = 3
+# How many of the alerts that did not arrive a failing run names, newest
+# kept; the rest are counted ("and 4 more").
+MISSED_MAX = 8
+
+
+def failing(path: Path | None = None) -> dict | None:
+    """The run of failed sends to the newest target since its last one that
+    worked, or None.
+
+    Any notify target, read off the ledger so a restart keeps it. Only the
+    newest line's `service` counts, so a target changed to one that works
+    ends the run with its first good send, and two phones' failures are
+    never one list. Home Assistant's own persistent notification
+    (`notice`) is a different route and never counts.
+    ``{"service", "count", "since", "last_at", "error", "missed": [titles,
+    oldest first, deduped, the newest MISSED_MAX], "missed_more"}`` when
+    the run is `FAIL_STREAK` long or longer; None while the newest send
+    worked, or the ledger is empty or unreadable."""
+    lines = _load(path)
+    if not lines:
+        return None
+    service = None
+    run: list[dict] = []
+    for line in reversed(lines):
+        if "ev" in line or line.get("kind") == "notice" or "ok" not in line:
+            continue
+        svc = str(line.get("service") or "")
+        if service is None:
+            service = svc
+        elif svc != service:
+            continue
+        if line.get("ok"):
+            break
+        run.append(line)
+    if len(run) < FAIL_STREAK:
+        return None
+    run.reverse()
+    titles: list[str] = []
+    for line in run:
+        for title in line.get("about") or [line.get("title")]:
+            title = str(title or "").strip()
+            if title and title not in titles:
+                titles.append(title)
+    return {"service": service or "", "count": len(run),
+            "since": int(run[0].get("at") or 0),
+            "last_at": int(run[-1].get("at") or 0),
+            "error": str(run[-1].get("error") or ""),
+            "missed": titles[-MISSED_MAX:],
+            "missed_more": max(0, len(titles) - MISSED_MAX)}
+
+
 __all__ = [
-    "DELIVERIES_FILE", "IGNORED_AFTER_S", "KINDS", "MAX_LINES", "OUTCOMES",
+    "DELIVERIES_FILE", "FAIL_STREAK", "IGNORED_AFTER_S", "KINDS", "MAX_LINES",
+    "MISSED_MAX", "OUTCOMES", "failing",
     "TAG_PREFIX", "fold", "new_id", "note_answer", "note_cleared", "recent",
     "record", "summary", "tag_for", "tag_of",
 ]
