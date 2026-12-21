@@ -95,7 +95,10 @@ class _Measured(TaskManagerEntity, SensorEntity):
 
 
 class MachineCpuSensor(_Measured):
-    _attr_name = "CPU"
+    # Named for the whole machine: under the "BRUH Task Manager" device a bare
+    # "CPU" read as the add-on's own usage. The entity id is const.ENTITY_IDS'
+    # and does not follow the name, so this rename moves no automation.
+    _attr_name = "Machine CPU"
     _attr_icon = "mdi:cpu-64-bit"
     _attr_native_unit_of_measurement = PERCENTAGE
     _attr_state_class = SensorStateClass.MEASUREMENT
@@ -115,7 +118,7 @@ class MachineCpuSensor(_Measured):
 
 
 class MachineMemorySensor(_Measured):
-    _attr_name = "Memory used"
+    _attr_name = "Machine memory used"
     _attr_icon = "mdi:memory"
     _attr_native_unit_of_measurement = PERCENTAGE
     _attr_state_class = SensorStateClass.MEASUREMENT
@@ -258,7 +261,7 @@ def _most_memory(data: dict) -> dict:
 
 
 class MostMemorySensor(_Measured):
-    """The app using the most memory, with its size; Memory used says how
+    """The app using the most memory, with its size; Machine memory used says how
     full the machine is, this says who is filling it."""
 
     _attr_name = "Most memory"

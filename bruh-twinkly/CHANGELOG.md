@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.1.14
+
+### Fixed
+
+- On Create, "Save" and "Save and put on my tree" stay at the bottom of the screen while you change the look, on a phone and on a laptop, instead of sitting below the whole form; Delete has its own button at the end of the form (#2504).
+- Tapping a look says "Trying" it at the top straight away and switches the tree on, instead of waiting for the next check; the Looks intro now says where Send to my tree and Stop appear (#2505).
+
 ## 0.1.13
 
 ### Changed

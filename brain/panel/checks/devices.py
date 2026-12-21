@@ -16,7 +16,8 @@ from ._registry_facts import (FEATURE_PLATFORMS,
                               entry_not_loaded as _entry_not_loaded,
                               is_node_status)
 from ._util import (MEASURED_UNAVAILABLE_DAYS, SOFTWARE_DOMAINS, House,
-                    after_restart, age_days, counted_names, domain_of, evidence_for,
+                    after_restart, age_days, counted_names, domain_of,
+                    entity_list, evidence_for,
                     explained_range, join_names, num, parse_ts,
                     spell_integration, when)
 
@@ -718,6 +719,12 @@ def unavailable(snap: dict, now: float) -> list[dict]:
     by_device: dict[str, list[tuple[str, float]]] = {}
     loose: list[tuple[str, float]] = []
     derived: list[tuple[str, float]] = []
+    # Every entity a finding names this pass — a row filed below, or
+    # another check's row about it (a dead node, a dropped client, an
+    # integration that did not set up, a leftover). A helper built on one
+    # of these is that fault said again; on anything else it is not
+    # (`_derived_rows`).
+    covered: set[str] = set()
     # While the household's record stands this check down (#1078), a device
     # is filed only when the stretch itself is the measurement: at least
     # `MEASURED_UNAVAILABLE_DAYS` offline. A remote that sleeps, a lamp
@@ -741,6 +748,7 @@ def unavailable(snap: dict, now: float) -> list[dict]:
             continue
         # An entity whose integration is gone is the `restored` check's.
         if (st.get("attributes") or {}).get("restored"):
+            covered.add(eid)
             continue
         reg = house.registry.get(eid) or {}
         # Somebody hid it: they have decided it is not something they
@@ -749,6 +757,7 @@ def unavailable(snap: dict, now: float) -> list[dict]:
             continue
         # The integration did not set up: `sys.entry_failed`'s row.
         if _entry_not_loaded(snap, reg):
+            covered.add(eid)
             continue
         if (reg.get("platform") in DERIVED_PLATFORMS
                 or (_members(house, eid) and not house.device_of(eid))):
@@ -757,6 +766,7 @@ def unavailable(snap: dict, now: float) -> list[dict]:
         dev = house.device_of(eid)
         if dev:
             if dev["id"] in dead_devices or dev["id"] in claimed:
+                covered.add(eid)
                 continue
             by_device.setdefault(dev["id"], []).append((eid, age))
         else:
@@ -775,6 +785,7 @@ def unavailable(snap: dict, now: float) -> list[dict]:
         answers = _device_answers(house, dev_id)
         via = str(dev.get("via_device_id") or "")
         if not answers and via in filed_hubs and via != dev_id:
+            covered.update(r[0] for r in rows)
             house._note({"kind": "dedupe", "subject": rows[0][0],
                          "check": "dev.unavailable",
                          "reason": f"it reports through {filed_hubs[via]}, "
@@ -803,6 +814,7 @@ def unavailable(snap: dict, now: float) -> list[dict]:
         rows.sort(key=lambda r: r[1], reverse=True)
         first, longest = rows[0]
         name = house.device_name(dev)
+        covered.update(r[0] for r in rows)
         if answers:
             out.append({
                 "text": f"{house.name(first)} on {name} has been unavailable "
@@ -852,9 +864,12 @@ def unavailable(snap: dict, now: float) -> list[dict]:
         })
         if behind:
             filed_hubs[dev_id] = name
+        covered.update(behind)
+        covered.update(r[0] for r in by_device[dev_id])
     for eid, age in loose:
         if not house.should_report(eid, "dev.unavailable"):
             continue
+        covered.add(eid)
         out.append({
             "text": f"{house.name(eid)} has been unavailable for more than "
                     "a day",
@@ -867,7 +882,7 @@ def unavailable(snap: dict, now: float) -> list[dict]:
             "fixable": False,
             "entity_id": eid,
         })
-    out.extend(_derived_rows(snap, house, derived, now))
+    out.extend(_derived_rows(snap, house, derived, now, covered))
     return out
 
 
@@ -916,22 +931,67 @@ def _since(house: House, history: dict, eid: str):
     return earlier if a is not None and (b is None or a < b) else live
 
 
-def _derived_rows(snap: dict, house: House, derived: list, now: float) -> list:
+def _template_sources(house: House) -> dict[str, set[str]] | None:
+    """``{template entity: the entity ids its definition reads}`` off the
+    snapshot's `templates` (`snapshot.load_templates`), matched to the
+    registry's own template rows by config entry or unique id. None when
+    the definitions were not read, which is "could not tell"."""
+    defs = house.snap.get("templates")
+    if not isinstance(defs, list):
+        return None
+    by_entry: dict[str, str] = {}
+    by_uid: dict[tuple[str, str], str] = {}
+    for eid, reg in house.registry.items():
+        if reg.get("platform") != "template":
+            continue
+        if reg.get("config_entry_id"):
+            by_entry[str(reg["config_entry_id"])] = eid
+        if reg.get("unique_id"):
+            by_uid[(domain_of(eid), str(reg["unique_id"]))] = eid
+    out: dict[str, set[str]] = {}
+    for d in defs:
+        if not isinstance(d, dict):
+            continue
+        eid = by_entry.get(str(d.get("entry_id") or "")) if d.get(
+            "entry_id") else ""
+        if not eid and d.get("unique_id"):
+            eid = next((by_uid[(dom, str(d["unique_id"]))]
+                        for dom in d.get("domains") or ()
+                        if (dom, str(d["unique_id"])) in by_uid), "")
+        if not eid:
+            continue
+        out.setdefault(eid, set()).update(
+            house.entity_refs(d.get("config")) - {eid})
+    return out
+
+
+def _source_down(house: House, eid: str) -> bool:
+    """Whether a helper's input gives it nothing to read: gone from Home
+    Assistant, or unavailable."""
+    return not house.exists(eid) or _down(house.states.get(eid))
+
+
+def _derived_rows(snap: dict, house: House, derived: list, now: float,
+                  covered: set[str] | None = None) -> list:
     """A group or helper that is down, said only where it is the fault.
 
     A helper's state is made of other entities, so one that is unavailable
-    is almost always its inputs being unavailable — and those are reported
-    by name above, under the fix that can reach them. Said here only when
-    the inputs are known and some of them are fine (a member renamed or
-    removed, a helper pointing at nothing), with that as the fix. A helper
-    whose inputs cannot be read is one row only while no hardware of its
-    kind is down beside it, because then there is nothing else that could
-    be the cause.
+    is almost always its inputs being unavailable. Left unsaid only when a
+    row this pass files names what it is built from (``covered``: a row
+    above, or another check's about that entity) — "reported by name" has
+    to be true, or a whole set of helpers is said nowhere (#2491).
+    Otherwise: a group says which members are missing or down; template
+    helpers that read the same input that is gone or down are ONE row
+    naming that input and listing them; any other helper is its own row,
+    told to check its inputs or its configuration. A helper whose inputs
+    cannot be read is stood down only beside a row about hardware of its
+    kind, as before.
     """
+    covered = covered or set()
     out = []
-    down_domains = {domain_of(e) for e, st in _live_hardware(house)
-                    if _down(st) and (house.registry.get(e) or {}).get(
-                        "platform") not in DERIVED_PLATFORMS}
+    covered_domains = {domain_of(e) for e in covered}
+    sources = _template_sources(house)
+    by_source: dict[str, list[tuple[str, float]]] = {}
     for eid, _age in derived:
         members = _members(house, eid)
         reg = house.registry.get(eid) or {}
@@ -941,7 +1001,8 @@ def _derived_rows(snap: dict, house: House, derived: list, now: float) -> list:
         if members:
             missing = [m for m in members if not house.exists(m)]
             down = [m for m in members if _down(house.states.get(m))]
-            if not missing and len(down) == len(members):
+            if (not missing and len(down) == len(members)
+                    and set(down) & covered):
                 house._note({"kind": "dedupe", "subject": eid,
                              "check": "dev.unavailable",
                              "reason": "every member of this group is "
@@ -971,7 +1032,25 @@ def _derived_rows(snap: dict, house: House, derived: list, now: float) -> list:
                        "goes unavailable when its members do, so check "
                        "those rather than the group.")
         else:
-            if domain_of(eid) in down_domains:
+            reads = (sources or {}).get(eid)
+            if reads:
+                if reads & covered:
+                    house._note({"kind": "dedupe", "subject": eid,
+                                 "check": "dev.unavailable",
+                                 "reason": "it reads " + join_names(sorted(
+                                     house.label(r) for r in reads & covered))
+                                 + ", which is unavailable and reported by "
+                                   "name",
+                                 "text": ""})
+                    continue
+                gone = sorted(r for r in reads if _source_down(house, r))
+                if gone:
+                    if house.should_report(eid, "dev.unavailable"):
+                        by_source.setdefault(gone[0], []).append((eid, _age))
+                    continue
+            elif domain_of(eid) in covered_domains:
+                # What it reads could not be told: stood down only beside a
+                # row filed about hardware of its kind.
                 house._note({"kind": "dedupe", "subject": eid,
                              "check": "dev.unavailable",
                              "reason": f"a {kind} goes unavailable with what "
@@ -994,7 +1073,52 @@ def _derived_rows(snap: dict, house: House, derived: list, now: float) -> list:
             "fixable": False,
             "entity_id": eid,
         })
+    for source, rows in sorted(by_source.items()):
+        out.append(_source_row(snap, house, source, rows))
     return out
+
+
+def _source_row(snap: dict, house: House, source: str,
+                rows: list[tuple[str, float]]) -> dict:
+    """One row for the helpers that all read ``source``, which is gone or
+    unavailable and named by no other row (#2491). Filed on no entity, its
+    helpers as `items`, so a Wrong answers about each and a new one is
+    news; the text names the input and is the key."""
+    history = snap.get("unavailable_since") or {}
+    eids = sorted(e for e, _age in rows)
+    first = min(eids, key=lambda e: parse_ts(_since(house, history, e)) or 0)
+    one = len(eids) == 1
+    name = house.label(source)
+    exists = house.exists(source)
+    detail = (f"{entity_list(house, eids)} "
+              + ("has" if one else "have")
+              + f" been unavailable since {when(_since(house, history, first))}"
+              + f", and {'it reads' if one else 'each reads'} {name}, which "
+              + ("is unavailable too." if exists else
+                 "Home Assistant no longer has."))
+    fix = (f"Bring {name} back and {'it comes' if one else 'they come'} "
+           "back with it; if it is gone for good, point "
+           + ("it" if one else "them") + " at what replaced it or delete "
+           + ("it" if one else "them") + " in Settings > Devices & services > "
+           "Helpers (or the YAML they are written in)."
+           if exists else
+           "Point " + ("it" if one else "them") + " at the entity that "
+           f"replaced {name}, or delete " + ("it" if one else "them")
+           + " in Settings > Devices & services > Helpers (or the YAML they "
+           "are written in).")
+    return {
+        "text": f"Helpers that read {name} have been unavailable for more "
+                "than a day",
+        "detail": detail,
+        "fix": fix,
+        "severity": "warning",
+        "fixable": False,
+        "entity_id": "",
+        "items": eids,
+        "item_names": [house.label(e) for e in eids],
+        "evidence": [{"entity": source, "value": "what they read",
+                      "when": ""}, *evidence_for(eids, "unavailable")],
+    }
 
 
 # ---------------------------------------------------------------------------
