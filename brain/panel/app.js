@@ -9420,6 +9420,7 @@ function renderFindings() {
 // nothing in them holds a half-typed reason the way a card can.
 function renderTodayChrome() {
   renderTodayBanner();
+  renderPushBanner();
   renderTodayStatus();
   renderTodaySetup();
   // The restart card comes and goes with the status poll, not the lists'.
@@ -9456,6 +9457,31 @@ function renderTodayBanner() {
     todayState.groupOpen.problems = true;
     renderFindings();
     const node = document.querySelector(`[data-case-id="${CSS.escape(first.id)}"]`);
+    if (node) node.scrollIntoView({ block: "center", behavior: "smooth" });
+  });
+  box.appendChild(go);
+}
+
+// Alerts that stopped reaching the notify target (#1837): `push_failing` on
+// the status poll, null once a send works again. The card it opens carries
+// what did not arrive; this says it where nobody has to scroll for it.
+function renderPushBanner() {
+  const box = $("#todayPushBanner");
+  if (!box) return;
+  const pf = (state.status || {}).push_failing;
+  box.textContent = "";
+  box.hidden = !(pf && pf.sentence);
+  if (box.hidden) return;
+  box.appendChild(statusChip("problem"));
+  box.appendChild(el("span", "pushsaid", pf.sentence));
+  const card = (state.cases || []).find((c) => c.source === "notify_failing");
+  if (!card) return;
+  const go = el("button", "btn small ghost", "Show what did not arrive");
+  go.type = "button";
+  go.addEventListener("click", () => {
+    todayState.groupOpen.problems = true;
+    renderFindings();
+    const node = document.querySelector(`[data-case-id="${CSS.escape(card.id)}"]`);
     if (node) node.scrollIntoView({ block: "center", behavior: "smooth" });
   });
   box.appendChild(go);
