@@ -6421,6 +6421,14 @@ input[type="range"]:focus-visible { outline: 2px solid var(--accent); outline-of
   background: color-mix(in srgb, var(--status-urgent) 10%, var(--surface));
   font-size: var(--fs-body); line-height: var(--lh-body); color: var(--ink);
 }
+/* Alerts not reaching the phone (#1837): the same banner, in the colour a
+   serious finding wears rather than an urgent one. */
+.todaybanner-push {
+  border-color: var(--serious);
+  background: color-mix(in srgb, var(--serious) 10%, var(--surface));
+}
+.todaybanner-push .pushsaid { flex: 1 1 16rem; min-width: 0; }
+@media (pointer: coarse) { .todaybanner-push .btn { min-height: 44px; } }
 .todaystatus { display: flex; align-items: center; gap: var(--sp-2); min-height: var(--btn-h); }
 .todaystatusline {
   display: inline-flex; align-items: center; gap: var(--sp-2);

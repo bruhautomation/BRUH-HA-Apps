@@ -1861,8 +1861,8 @@ async def _send_notification(rows: list[dict], held: bool = False,
     # otherwise rides this path unchanged: the buttons, the panel link and
     # the failure reporting are the same three questions either way.
     # In the card's plain words, never an id or a code name (#774, #791).
-    title, body = message or notify_router.compose(
-        await asyncio.to_thread(findings_store.outbound, rows), held=held)
+    said = await asyncio.to_thread(findings_store.outbound, rows)
+    title, body = message or notify_router.compose(said, held=held)
     # Buttons, but only where they can be answered and only when the
     # message is about one finding — see `notify_router.actions_for`.
     # A caller with its own (a confirmation's Undo) replaces them: the
@@ -1895,18 +1895,20 @@ async def _send_notification(rows: list[dict], held: bool = False,
         await asyncio.to_thread(
             deliveries.record, kind, delivery_id=delivery, service=service,
             title=title, body=body, rows=rows, ok=False, error=str(exc),
-            dispatched=dispatched)
+            dispatched=dispatched, about=_missed_titles(said, title))
         log.warning("findings notification via %s failed: %s", service, exc)
         NOTIFY_LAST.update(error=str(exc)[:200], at=int(time.time()),
                            service=service)
         _report_async(reports.notify_failure, service, str(exc),
                       context=f"{len(rows)} finding(s)"
                       + (", held overnight" if held else ""))
+        await _push_failing_after_send()
         return False
     NOTIFY_LAST.update(error="", at=int(time.time()), service=service)
     await asyncio.to_thread(
         deliveries.record, kind, delivery_id=delivery, service=service,
         title=title, body=body, rows=rows, dispatched=dispatched)
+    await _push_failing_after_send()
     log.info("notified %s of %d finding(s)%s", service, len(rows),
              " held overnight" if held else "")
     return True
@@ -1977,6 +1979,159 @@ async def _flush_held_findings() -> int:
 # error beside a working notifier is the "a reading nothing can correct"
 # failure the usage sensors already paid for.
 NOTIFY_LAST: dict = {"error": "", "at": 0, "service": ""}
+
+
+# Alerts that stopped reaching the notify target (#1837). It is the one
+# route brAIn's alerts have, so when `deliveries.FAIL_STREAK` sends to it
+# fail in a row (counted off the delivery ledger, so a restart keeps it)
+# brAIn says so where nobody needs that target to see it: a finding that is
+# never sent to it (`notify_router.tier_of` keeps the source quiet), Home
+# Assistant's own persistent notification, and `push_failing` on
+# `/api/status`, drawn at the top of Today. All three list what did not
+# arrive, by title; the next send that works clears all three.
+PUSH_FAILING_SOURCE = notify_router.PUSH_FAILING_SOURCE
+PUSH_FAILING_NOTICE_ID = "brain_alerts_not_arriving"
+_PUSH_FAILING_CACHE: list = [None, None]   # [(mtime, size, names), answer]
+
+
+def _missed_titles(said: list[dict], title: str) -> list[str]:
+    """What a message was about, by title: each finding's card title (in
+    `findings_store.outbound`'s plain words), else the message's own title
+    (a brief, a note). Never a body."""
+    out = [str(r.get("text") or "").strip() for r in said or ()
+           if isinstance(r, dict) and r.get("ts")]
+    return [t for t in out if t] or [str(title or "").strip()]
+
+
+def _target_name(service: str) -> str:
+    """A notify target by the name the household gave it: the companion
+    app's device ("Sam's iPhone") or its tracker's friendly name, never
+    the service id. Something plain where the house has no name for it."""
+    name = str(service or "").strip().removeprefix("notify.")
+    if not name.startswith("mobile_app_"):
+        return "the notification service"
+    slug = name[len("mobile_app_"):]
+    row = _NAMES.get(f"device_tracker.{slug}") or {}
+    said = str(row.get("device_name") or row.get("name") or "").strip()
+    if said:
+        return said
+    # A tracker renamed away from the app's slug: the app's device whose
+    # name Core slugged into this service's name.
+    for other in _NAMES.values():
+        if not isinstance(other, dict) or other.get("platform") != "mobile_app":
+            continue
+        dev = str(other.get("device_name") or "").strip()
+        if dev and re.sub(r"[^a-z0-9]+", "_", dev.lower()).strip("_") == slug:
+            return dev
+    return "your phone"
+
+
+def _push_failing_now() -> dict | None:
+    """`deliveries.failing`, worded, read again only when the ledger (or
+    the house's names) changed: `/api/status` asks on every poll."""
+    try:
+        st = deliveries.DELIVERIES_FILE.stat()
+    except OSError:
+        return None
+    key = (st.st_mtime_ns, st.st_size, len(_NAMES))
+    if _PUSH_FAILING_CACHE[0] == key:
+        return _PUSH_FAILING_CACHE[1]
+    found = deliveries.failing()
+    out = None
+    if found:
+        phone = _target_name(found["service"])
+        out = {"count": found["count"], "since": found["since"],
+               "last_at": found["last_at"], "phone": phone,
+               "missed": found["missed"],
+               "missed_more": found["missed_more"],
+               "sentence": (f"brAIn's alerts are not reaching {phone}: the "
+                            f"last {found['count']} did not go through, "
+                            f"since {_house_clock(found['since'])}.")}
+    _PUSH_FAILING_CACHE[:] = [key, out]
+    return out
+
+
+def _push_failing_safe() -> dict | None:
+    try:
+        return _push_failing_now()
+    except Exception as exc:  # noqa: BLE001 — a status line, never the poll
+        log.debug("could not read the delivery ledger: %s", exc)
+        return None
+
+
+def _push_failing_row(state: dict) -> dict:
+    """The finding: stable text per target, the run and what did not
+    arrive in its detail."""
+    phone = state["phone"]
+    listed = "; ".join(f"“{t}”" for t in state["missed"])
+    if state.get("missed_more"):
+        listed += f"; and {state['missed_more']} more"
+    text = f"brAIn's alerts are not reaching {phone}"
+    return {
+        "text": text,
+        "claim": text,
+        "detail": (f"The last {state['count']} alerts brAIn sent to {phone} "
+                   "did not go through, the first at "
+                   f"{_house_clock(state['since'])}. What did not arrive: "
+                   f"{listed}. This goes away by itself once an alert gets "
+                   "through."),
+        "fix": (f"Check that the Home Assistant app on {phone} is signed in "
+                "and allowed to show notifications, that the phone is "
+                "online, and that ⚙ › Notifications names the right "
+                "target."),
+        "kind": "problem",
+        "severity": "serious",
+        "confidence": 1.0,
+        "fixable": False,
+        "source": PUSH_FAILING_SOURCE,
+        "source_title": "Alerts to your phone",
+    }
+
+
+def _push_failing_sync() -> dict:
+    """After a send: file or refresh the finding while the run lasts, clear
+    it once a send works. Returns what to do in Home Assistant:
+    ``{"notify": row}`` or ``{"dismiss": True}`` or ``{}``."""
+    state = _push_failing_now()
+    live = [f for f in findings_store.list_all("live")
+            if f.get("source") == PUSH_FAILING_SOURCE]
+    if state is None:
+        if not live:
+            return {}
+        findings_store.clear_resolved({PUSH_FAILING_SOURCE}, set())
+        return {"dismiss": True}
+    row = _push_failing_row(state)
+    # Filed open, as the safety lane files: it is read off the ledger by
+    # rule, and a look has nothing to judge. A row already there takes the
+    # longer list (`refresh_details`).
+    if findings_store.add_case(row) is None:
+        findings_store.refresh_details([row])
+    # A different target's row is over.
+    findings_store.clear_resolved({PUSH_FAILING_SOURCE},
+                                  {findings_store.normalize(row["text"])})
+    return {"notify": row}
+
+
+async def _push_failing_after_send() -> None:
+    """`_push_failing_sync`, and Home Assistant's own notification, which
+    does not go through the failing target. Never raises: this runs on
+    the send path."""
+    import ha_data  # noqa: PLC0415 — deferred, as `_send_notification`
+    try:
+        todo = await asyncio.to_thread(_push_failing_sync)
+        if todo.get("notify"):
+            row = todo["notify"]
+            await ha_data.call_core_service(
+                "persistent_notification", "create",
+                {"title": row["text"],
+                 "message": row["detail"] + "\n\n" + row["fix"],
+                 "notification_id": PUSH_FAILING_NOTICE_ID}, timeout=15)
+        elif todo.get("dismiss"):
+            await ha_data.call_core_service(
+                "persistent_notification", "dismiss",
+                {"notification_id": PUSH_FAILING_NOTICE_ID}, timeout=15)
+    except Exception as exc:  # noqa: BLE001
+        log.info("could not say that alerts are failing: %s", exc)
 
 
 def _notify_diagnostics() -> dict:
@@ -11825,6 +11980,7 @@ def _status_payload() -> tuple[dict | None, dict]:
         # beside Needs you and never says "All quiet" over it (#2238).
         "faults_open": _faults_open(),
         "brief": _brief_link(),
+        "push_failing": _push_failing_safe(),
         "first_look_done": _first_look_done(counts),
         # The version chip in the top bar: the integration Home Assistant
         # has loaded, and whether a restart is owed to load this release.
@@ -12092,6 +12248,9 @@ async def h_status(request: web.Request) -> web.Response:
         # "Read this morning's brief" on Today's status line, and whether
         # the first-run card may give way to the queue.
         "brief": read["brief"],
+        # Alerts that stopped reaching the notify target (#1837), drawn at
+        # the top of Today; null while the last send worked.
+        "push_failing": read.get("push_failing"),
         "first_look_done": read["first_look_done"],
         # The version chip: `{loaded, required, restart_pending}`, read
         # off disk rather than off `status`, which a signed-out house
@@ -28778,10 +28937,12 @@ async def _announce_accepted(row: dict, applied: dict) -> None:
                     service, exc)
         _report_async(reports.notify_failure, service, str(exc),
                       context="accepted-change announcement")
+        await _push_failing_after_send()
         return
     await asyncio.to_thread(
         deliveries.record, "accepted", delivery_id=delivery,
         service=service, title=title, body=body)
+    await _push_failing_after_send()
 
 
 async def h_proposal_decide(request: web.Request) -> web.Response:
