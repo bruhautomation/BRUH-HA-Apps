@@ -154,6 +154,11 @@ and so cannot clear anything):
                     the logbook, with every state change filed under what
                     caused it. Unavailable when the logbook integration is
                     not installed, which is not the same as a quiet house
+    templates      [{domains, config, entry_id | unique_id | object_id}] —
+                    every template entity's definition, from the UI
+                    helpers (`.storage/core.config_entries`) and the YAML
+                    (`load_templates`); None when /config could not be
+                    read. Not a key a check needs
     blueprints_dir /config/blueprints
     available      {key: bool} — which of the above were actually fetched
     errors         {key: "why not"}
@@ -561,6 +566,126 @@ def load_custom_components(config_dir: str = CONFIG_DIR) -> dict | None:
                 referenced.add(dom)
     return {"integrations": found, "referenced": sorted(referenced)}
 
+
+# The domains a template entity can be written under, in the `template:`
+# integration and in the legacy `platform: template` form.
+TEMPLATE_DOMAINS = frozenset({
+    "sensor", "binary_sensor", "switch", "light", "cover", "fan", "lock",
+    "number", "select", "button", "image", "weather", "vacuum",
+    "alarm_control_panel", "event", "update"})
+_LEGACY_TEMPLATE_KEYS = {"sensors": ("sensor", "binary_sensor"),
+                         "switches": ("switch",), "lights": ("light",),
+                         "covers": ("cover",), "fans": ("fan",),
+                         "vacuums": ("vacuum",)}
+
+
+def _template_blocks(node, out: list, depth: int = 0,
+                     block: bool = True) -> None:
+    """Every template entity definition in one parsed YAML tree, appended
+    to ``out`` as `load_templates` describes. Read by shape, never by file
+    name: a `template:` block (a list of dicts keyed by domain), a file
+    that IS such a list (`template: !include templates.yaml`), and the
+    legacy `platform: template` entry with its `sensors:` mapping.
+    ``block`` is whether a dict here may be a `template:` block: under that
+    key, or an item of a file that is one list — never under another
+    integration's key (`mqtt: sensor:` has the same shape)."""
+    if depth > 8:
+        return
+    if isinstance(node, list):
+        for item in node:
+            _template_blocks(item, out, depth + 1, block)
+        return
+    if not isinstance(node, dict):
+        return
+    if str(node.get("platform") or "") == "template":
+        for key, domains in _LEGACY_TEMPLATE_KEYS.items():
+            confs = node.get(key)
+            if not isinstance(confs, dict):
+                continue
+            for object_id, conf in confs.items():
+                if isinstance(conf, dict):
+                    out.append({"domains": list(domains),
+                                "object_id": str(object_id),
+                                "unique_id": str(conf.get("unique_id") or ""),
+                                "config": conf})
+        return
+    entity_keys = [k for k in node if block and k in TEMPLATE_DOMAINS
+                   and isinstance(node[k], list)
+                   and any(isinstance(c, dict) and "platform" not in c
+                           for c in node[k])]
+    if entity_keys:
+        prefix = str(node.get("unique_id") or "")
+        for key in entity_keys:
+            for conf in node[key]:
+                if not isinstance(conf, dict) or "platform" in conf:
+                    continue
+                uid = str(conf.get("unique_id") or "")
+                out.append({"domains": [key], "name": str(conf.get("name")
+                                                          or ""),
+                            "unique_id": f"{prefix}-{uid}" if prefix and uid
+                            else uid,
+                            "config": conf})
+    for key, value in node.items():
+        if key not in entity_keys and isinstance(value, (dict, list)):
+            _template_blocks(value, out, depth + 1, key == "template")
+
+
+def load_templates(config_dir: str = CONFIG_DIR) -> list[dict] | None:
+    """The template entities the owner wrote, and what each one's
+    definition says, so `dev.unavailable` can name what they READ.
+
+    ``[{"domains", "config", and one or more of "entry_id" (a helper made
+    in the UI, from `.storage/core.config_entries`), "unique_id", "name",
+    "object_id" (the legacy form's key)}]``. Files only, no call: the YAML
+    under /config the way `load_custom_components` walks it (never
+    `secrets.yaml`, never a hidden or skipped folder), each parsed only
+    when its text mentions a template. None when the folder cannot be
+    read; which entity each definition is, is the check's to say from the
+    registry."""
+    import json as _json
+    if not os.path.isdir(config_dir):
+        return None
+    out: list[dict] = []
+    try:
+        with open(os.path.join(config_dir, ".storage", "core.config_entries"),
+                  "r", encoding="utf-8") as fh:
+            entries = (_json.load(fh).get("data") or {}).get("entries") or []
+        for entry in entries:
+            if isinstance(entry, dict) and entry.get("domain") == "template":
+                options = entry.get("options") or {}
+                out.append({"entry_id": str(entry.get("entry_id") or ""),
+                            "domains": [str(options.get("template_type")
+                                            or "")],
+                            "config": options})
+    except (OSError, ValueError, AttributeError):
+        # The UI helpers are one place a template lives; the YAML is read
+        # below whatever happened here.
+        pass
+    budget, count = YAML_SCAN_MAX_BYTES, 0
+    for dirpath, dirnames, filenames in os.walk(config_dir):
+        rel = os.path.relpath(dirpath, config_dir)
+        dirnames[:] = sorted(d for d in dirnames if not d.startswith(".")
+                             and not (rel == "." and d in _YAML_SKIP_DIRS))
+        for fn in sorted(filenames):
+            if not fn.endswith((".yaml", ".yml")) or fn == "secrets.yaml":
+                continue
+            if count >= YAML_SCAN_MAX_FILES or budget <= 0:
+                break
+            path = os.path.join(dirpath, fn)
+            try:
+                with open(path, "r", encoding="utf-8", errors="replace") as fh:
+                    text = fh.read(budget)
+            except OSError:
+                continue
+            count += 1
+            budget -= len(text)
+            if "template" not in text and "{{" not in text:
+                continue
+            data = load_yaml_file(path)
+            # A file that is one list may be a `template: !include`d one.
+            _template_blocks(data, out, 0, isinstance(data, list))
+    return out
+
 async def collect_rooms(now: float | None = None) -> dict:
     """The four keys a `House` needs to answer "what is in this room".
 
@@ -650,6 +775,15 @@ async def collect(now: float | None = None) -> dict:
     # When brAIn last saw each automation's definition change (#1939): a
     # run on the definition before it says nothing about the one now.
     snap["definition_changed"] = definition_changes(cfg, now)
+
+    # What each template helper reads, so an unavailable one is said with
+    # what it is built from (`devices._template_sources`). Best effort and
+    # never marked: unread is "could not tell", which reads as before.
+    try:
+        snap["templates"] = load_templates()
+    except Exception as exc:  # noqa: BLE001
+        snap["templates"] = None
+        log.debug("could not read the template definitions: %s", exc)
 
     custom = load_custom_components()
     snap["custom_components"] = custom or {}
