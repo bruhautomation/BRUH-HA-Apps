@@ -34924,9 +34924,10 @@ CONNECTOR_SWITCH = "switch.brain_system_claude_connector"
 
 
 async def h_claude_connector(request: web.Request) -> web.Response:
-    """⚙ › Account: the address Claude desktop and claude.ai add as a custom
+    """⚙ › Sources: the address Claude desktop and claude.ai add as a custom
     connector to reach brAIn's memory (#1917), and whether Home Assistant's
-    Model Context Protocol Server, which serves it, is set up.
+    Model Context Protocol Server, which serves it, is set up. ⚙ › Features
+    reads it too, for brAIn's own connector: its address and its switch.
 
     The connector is Home Assistant's own `/api/mcp` behind Home Assistant's
     own sign-in, on Home Assistant's address from outside — never this
@@ -34981,6 +34982,54 @@ async def h_claude_connector(request: web.Request) -> web.Response:
         "mcp_server": set_up,
         "brain_url": f"{base}/api/brain/mcp" if https else None,
         "brain_switch": switch, "brain_switch_entity": CONNECTOR_SWITCH})
+
+
+CONNECTOR_PANEL_ONLY = ("the Claude connector is switched on and off only "
+                        "from the brAIn panel, or by its switch in Home "
+                        "Assistant")
+
+
+async def h_claude_connector_set(request: web.Request) -> web.Response:
+    """POST {on: bool}: ⚙ › Features › Claude connector.
+
+    The panel's switch IS the integration's switch: this turns
+    `switch.brain_system_claude_connector` on or off through Core, so there
+    is one state (the entity's, restored over a restart) and an automation
+    that drives the entity and a person at the panel never disagree. Only a
+    person at the panel may press it (through ingress, `ownership.
+    from_ingress`): it opens the house to Claude from outside, so a run that
+    reached this port on loopback must not be able to open it for itself.
+    A switch Home Assistant has not set up yet (no restart since the
+    update that added it) is said, not pretended."""
+    import ha_data  # noqa: PLC0415
+
+    if not ownership.from_ingress(request):
+        raise web.HTTPForbidden(text=CONNECTOR_PANEL_ONLY)
+    body = await _json_body(request)
+    on = body.get("on")
+    if not isinstance(on, bool):
+        raise web.HTTPBadRequest(text="send {on: true} or {on: false}")
+    try:
+        exists = await ha_data.entity_exists(CONNECTOR_SWITCH)
+    except Exception as exc:  # noqa: BLE001 — said, not raised
+        log.info("connector: Home Assistant did not answer: %s", exc)
+        raise web.HTTPServiceUnavailable(
+            text="Home Assistant did not answer. Try again in a moment.") from None
+    if not exists:
+        raise web.HTTPConflict(
+            text="Restart Home Assistant once (Settings › System › Restart) "
+                 "to finish updating brAIn, then switch the connector on.")
+    try:
+        await ha_data.call_core_service(
+            "switch", "turn_on" if on else "turn_off",
+            {"entity_id": CONNECTOR_SWITCH})
+    except Exception as exc:  # noqa: BLE001
+        log.warning("connector: could not switch it %s: %s",
+                    "on" if on else "off", exc)
+        raise web.HTTPBadGateway(
+            text="Home Assistant did not switch the connector. Try again in a moment.") from None
+    log.info("Claude connector switched %s from the panel", "on" if on else "off")
+    return await h_claude_connector(request)
 
 
 async def h_conversations_file(request: web.Request) -> web.Response:
@@ -37139,6 +37188,7 @@ def make_app() -> web.Application:
     app.router.add_get("/api/conversations/search", h_conversations_search)
     app.router.add_post("/api/conversations/file", h_conversations_file)
     app.router.add_get("/api/claude-connector", h_claude_connector)
+    app.router.add_post("/api/claude-connector", h_claude_connector_set)
     app.router.add_post("/api/terminal/holds", h_terminal_holds)
     app.router.add_post("/api/own", h_own)
     app.router.add_post("/api/chat/resume", h_chat_resume)

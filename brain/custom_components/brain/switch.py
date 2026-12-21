@@ -5,7 +5,9 @@ One switch on the brAIn System device, off until someone turns it on. On,
 Claude Duet, Claude Desktop) use brAIn's tools through a custom connector;
 off, that door refuses every request and the sessions already open are
 ended. It is an ordinary switch, so an automation can keep it on only while
-nobody is home, and the logbook shows when it changed.
+nobody is home, and the logbook shows when it changed. brAIn's ⚙ › Features
+shows it as **Claude connector** and presses this same entity through Core
+(the panel's `POST /api/claude-connector`), so there is one state.
 
 It remembers its state over a restart (the person's choice outlives the
 process), and a house that never turns it on never has the door open.

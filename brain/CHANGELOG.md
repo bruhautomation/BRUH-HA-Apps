@@ -2,6 +2,12 @@
 
 All notable changes to **brAIn**, newest first. This project adheres to [Semantic Versioning](https://semver.org).
 
+## 5.5.180
+
+### Changed
+
+- The Claude connector is switched on and off in brAIn's own ⚙ Settings › Features › **Claude connector**, with this home's address, a Copy button and the steps to add it in Claude, all in one place. It is the same switch as `switch.brain_system_claude_connector` in Home Assistant, so an automation can still drive it. Settings › Sources now points there. If Home Assistant has not restarted since the update that added the connector, Features says so.
+
 ## 5.5.179
 
 ### Fixed

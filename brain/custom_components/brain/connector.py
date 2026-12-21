@@ -43,8 +43,8 @@ TIMEOUT_S = 300
 # What Claude reads when the door says no. The JSON-RPC shape so a client
 # shows the sentence; the HTTP status so it does not retry as if it were a
 # lost session.
-OFF = (503, "brAIn's Claude connector is switched off in Home Assistant "
-            "(switch: Claude connector on the brAIn System device).")
+OFF = (503, "brAIn's Claude connector is switched off. Switch it on in "
+            "brAIn › Settings › Features › Claude connector.")
 NOT_ADMIN = (403, "brAIn's Claude connector is for Home Assistant "
                   "administrators: sign in to Home Assistant as one.")
 NO_BRIDGE = (503, "brAIn's add-on is not running its connector bridge "

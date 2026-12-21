@@ -1554,13 +1554,16 @@ same tools the brAIn chat and terminal use, so Claude on your phone or
 computer (claude.ai, Claude Desktop, Claude Duet) can read and change your
 home through brAIn. It is brAIn's own MCP server, served by the brAIn
 integration at `/api/brain/mcp` on Home Assistant's own address and behind
-Home Assistant's own sign-in. ⚙ Settings › Sources › **brAIn's tools in
-Claude and Claude Duet** shows this home's address and the switch's state.
+Home Assistant's own sign-in. Switch it on in ⚙ Settings › Features ›
+**Claude connector**, which also shows this home's address and how to add
+it in Claude.
 
-It is closed until you open it, with an ordinary switch:
+It is closed until you open it:
 
-- **Claude connector** (`switch.brain_system_claude_connector`, on the
-  brAIn System device). Off by default. Off, `/api/brain/mcp` refuses every
+- **Claude connector** in ⚙ Settings › Features. It is the same switch as
+  `switch.brain_system_claude_connector` on the brAIn System device in Home
+  Assistant, so either one turns it on and off, and an automation can drive
+  it. Off by default. Off, `/api/brain/mcp` refuses every
   request, and turning it off ends the conversations already connected. It
   remembers its state over a restart, and the logbook shows each change.
 - Only Home Assistant **administrators** get through, even with the switch
@@ -1569,17 +1572,17 @@ It is closed until you open it, with an ordinary switch:
 Setting it up:
 
 1. Update brAIn, then restart Home Assistant once so the integration adds
-   the switch.
+   the switch. Until then, Features says to restart.
 2. Home Assistant needs an https address from outside, because Claude
    connects from Anthropic's side, even from the desktop app: Home Assistant
    Cloud (nothing else to set up), or your own domain in Settings → System →
    Network. No port of the add-on is opened or forwarded; the connector
    uses the address Home Assistant already has.
-3. Turn on **Claude connector**.
+3. In ⚙ Settings › Features, switch on **Claude connector**.
 4. In Claude Duet, Settings › **Plugins** (or **Connections**) › **Add custom
    connector**; on claude.ai or Claude Desktop, Settings › **Connectors** ›
    **Add custom connector**. Paste `https://<your Home Assistant>/api/brain/mcp`
-   (the panel shows yours). For the OAuth client, use Claude's published
+   (Features shows yours, with a Copy button). For the OAuth client, use Claude's published
    identity, then sign in to Home Assistant as an administrator.
 5. Ask Claude something about your home ("is the garage door shut?").
 
