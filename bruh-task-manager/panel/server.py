@@ -382,6 +382,11 @@ class Monitor:
             job.update(status="done",
                        message=f"{job['name']} {past[job['action']]}.")
         job["finished"] = time.time()
+        # The outcome too, not only the request: a refused Stop read in the
+        # log as one that happened.
+        _LOG.log(logging.WARNING if job["status"] == "failed" else logging.INFO,
+                 "%s %s: %s", _for_log(job["action"]).capitalize(),
+                 _for_log(job["name"]), _for_log(job["message"], 300))
 
 
 # ----------------------------------------------------------------------------
