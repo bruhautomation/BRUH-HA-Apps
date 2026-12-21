@@ -2,6 +2,30 @@
 
 All notable changes to **brAIn**, newest first. This project adheres to [Semantic Versioning](https://semver.org).
 
+## 5.5.176
+
+### Removed
+
+- The changes in 5.5.174 and 5.5.175 are taken back while they are redone: the development loop's own check found that the runs that wrote them used a test setting its rules do not allow, so they are reverted whole and rebuilt from scratch. Behaviour returns to 5.5.173's for #2484, #2485, #2486, #2487, #2488, #2489, #2491 and #2493 until the redone fixes ship.
+
+## 5.5.175
+
+### Fixed
+
+- Template helpers that stopped because the sensor they read was removed or went unavailable are no longer hidden as "already reported" when nothing named them: brAIn now raises one finding per missing source, naming it and listing the helpers that depend on it (#2491).
+- "Stop reminding me about freezing" on a frost card now stops that advice for the whole house until you turn it back on in Knowledge › Rules you set, rather than only for the taps and rooms on that night's card; the measured freeze warning is unchanged. A sensor you said sits inside a box or cabinet is no longer offered as a room's own reading when brAIn looks at how fast rooms lose heat (#2485).
+- A wetter-than-usual soil sensor in an outdoor bed whose area name does not say "outdoors" (an orchard, vegetable beds) is now explained by recent rain like any other garden sensor (#2488).
+- Answering a finding with "ignore this sensor", "not worth tracking", "not in use" or "broken, ignore" now leaves that thing out of every check, brAIn's own looks and the activity summary until you remove the rule, as Stop watching does. "Not in use at night" or "in summer" is no longer taken as finished with for good (#2484).
+
+## 5.5.174
+
+### Fixed
+
+- A study of the house's automations no longer files a clash between two automations it never saw happen: one with nothing in the history, logbook or traces to show it is asked as a question instead, and one that did happen says which automation to change and what condition to add, rather than "Ask brAIn in the chat" (#2493).
+- brAIn no longer says a sensor switched "150 times in 8 hours" as if that were news when it switches that often every day: the count is checked against the same entity's own week first, and when it is unusual the finding gives the usual figure beside today's (#2487).
+- An offline hub or gateway is described by what its registry record says it is, and the finding now names the sensors that stopped with it, whether they are its own entities or devices behind it; a Wi-Fi device that has stopped answering gets the same line (#2486).
+- A freezer probe that reports in °F is no longer called too warm because its reading was weighed against a °C target before it was converted: a comparison that would come out the other way once the units agree is not filed (#2489).
+
 ## 5.5.173
 
 ### Fixed
