@@ -1101,6 +1101,62 @@
     grid-template-columns: repeat(auto-fill, minmax(248px, 1fr));
     gap: var(--card-gap);
   }
+  /* Resting crops, one folded group per state ("Dormant 12"). */
+  .rest-groups {
+    display: flex;
+    flex-direction: column;
+    gap: var(--sp-2);
+  }
+  .rest-group > summary {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: var(--sp-1) var(--sp-3);
+    min-height: var(--btn-h);
+    padding: var(--sp-2) var(--card-pad);
+    background: var(--card);
+    border: 1px solid var(--line);
+    border-radius: var(--card-radius);
+    cursor: pointer;
+    list-style: none;
+    user-select: none;
+    font-size: var(--fs-body);
+    color: var(--ink-2);
+  }
+  .rest-group > summary::-webkit-details-marker {
+    display: none;
+  }
+  .rest-group .rg-chev {
+    flex: none;
+    color: var(--ink-3);
+    transition: transform var(--motion-hover);
+  }
+  .rest-group[open] .rg-chev {
+    transform: rotate(90deg);
+  }
+  .rest-group .rg-word {
+    font-weight: 600;
+    color: var(--ink);
+  }
+  .rest-group .rg-count {
+    font-family: var(--font-mono);
+    color: var(--ink-3);
+  }
+  .rest-group .rg-next {
+    flex-basis: 100%;
+    padding-left: calc(16px + var(--sp-3));
+    color: var(--ink-3);
+  }
+  @media (min-width: 640px) {
+    .rest-group .rg-next {
+      flex-basis: auto;
+      margin-left: auto;
+      padding-left: 0;
+    }
+  }
+  .rest-group[open] > .crop-grid {
+    margin-top: var(--sp-2);
+  }
   .crop-card {
     background: var(--card);
     border: 1px solid var(--line);
@@ -1560,6 +1616,9 @@
     display: grid;
     grid-template-columns: 1fr 1fr;
     gap: var(--card-gap);
+  }
+  .wx-hero.is-single {
+    grid-template-columns: minmax(0, 1fr);
   }
   .forecast-strip {
     display: grid;
@@ -2063,6 +2122,22 @@
     display: flex;
     flex-direction: column;
     gap: var(--sp-2);
+  }
+  /* No spray due: the next sprayer job in place of the hours. */
+  .sw3-rest {
+    display: flex;
+    flex-direction: column;
+    gap: var(--sp-1);
+    font-size: var(--fs-body);
+    line-height: var(--lh-body);
+    color: var(--ink-2);
+  }
+  .sw3-rest-head {
+    font-family: var(--font-display);
+    font-size: var(--fs-card);
+    line-height: var(--lh-card);
+    font-weight: 600;
+    color: var(--ink);
   }
   .sw3-legend {
     display: flex;

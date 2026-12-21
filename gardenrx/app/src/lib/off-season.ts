@@ -1,7 +1,7 @@
 import type { PhenologicalStage } from '@/lib/database.types';
 import { FREEZE_ACTION, type FreezeNight } from '@/lib/weather';
 import { nextWake } from '@/lib/phenology';
-import { STAGES_BY_GROUP, DEFAULT_STAGES, type JobNeed } from '@/lib/growth-stages';
+import { STAGES_BY_GROUP, DEFAULT_STAGES, type JobNeed, type StageInfo } from '@/lib/growth-stages';
 import type { LastPickDay } from '@/lib/last-pick';
 import { LOCATION } from '@/config/thresholds';
 import { stageLabel } from '@/lib/stage-color';
@@ -93,6 +93,85 @@ function stockText(needs: JobNeed[] | undefined, onHand: StockIngredient[][] | n
   return text[0].toUpperCase() + text.slice(1) + '.';
 }
 
+/** A resting stage's guide entry, the spring it waits for ("Bud Break",
+ *  "Feb 3") and its dated job said against that spring: open in the weeks
+ *  before it, otherwise the day it starts. With no spring date to count
+ *  from, the job is left out rather than said undated. Null when the stage
+ *  is not in the group's guide. Today's rows, the Weather page and the Crops
+ *  list all read it, so they cannot date one spring two ways. */
+export function restingPlan(
+  groupName: string | null,
+  stage: PhenologicalStage,
+  now: Date
+): {
+  info: StageInfo;
+  wake: { label: string; on: string; daysAway: number } | null;
+  job: (Omit<SeasonJob, 'names'> & { spray: boolean }) | null;
+} | null {
+  const stages = (groupName && STAGES_BY_GROUP[groupName]) || DEFAULT_STAGES;
+  const info = stages.find((s) => s.stage === stage);
+  if (!info) return null;
+  const next = nextWake(groupName, now);
+  const nextInfo = next ? stages.find((s) => s.stage === next.stage) : null;
+  const wake =
+    next && nextInfo
+      ? {
+          label: nextInfo.label,
+          on: MONTH_DAY.format(new Date(now.getTime() + next.daysAway * 86400000)),
+          daysAway: next.daysAway,
+        }
+      : null;
+  let job: (Omit<SeasonJob, 'names'> & { spray: boolean }) | null = null;
+  if (info.job && wake) {
+    const lead = info.job.weeksBeforeWake * 7;
+    const spray = info.job.spray === true;
+    if (lead > 0 && wake.daysAway <= lead) {
+      job = { does: info.job.does, open: true, from: '', daysAway: 0, spray };
+    } else {
+      const daysAway = wake.daysAway - lead;
+      const from = MONTH_DAY.format(new Date(now.getTime() + daysAway * 86400000));
+      job = { does: info.job.does, open: false, from, daysAway, spray };
+    }
+  }
+  return { info, wake, job };
+}
+
+/**
+ * The next sprayer job among the resting crops: one already open, else the
+ * one that starts soonest, with the crops it is for ("Apples and Pears").
+ * The Weather page names it in place of a spray window while nothing needs
+ * a spray. Null when no resting crop has a dated spray job.
+ */
+export function nextSprayJob(
+  crops: Array<{ name: string; groupName: string | null; stage: PhenologicalStage }>,
+  now: Date
+): SeasonJob | null {
+  const byJob = new Map<string, SeasonJob & { crops: string[] }>();
+  for (const c of crops) {
+    const job = restingPlan(c.groupName, c.stage, now)?.job;
+    if (!job?.spray) continue;
+    const key = `${job.does}|${job.open ? 'open' : job.from}`;
+    const e = byJob.get(key) ?? {
+      names: '',
+      does: job.does,
+      open: job.open,
+      from: job.from,
+      daysAway: job.daysAway,
+      crops: [],
+    };
+    e.crops.push(c.name);
+    byJob.set(key, e);
+  }
+  // Every crop named: the Weather card has the room Today's rows do not.
+  const all = (names: string[]) =>
+    names.length < 2 ? names.join('') : `${names.slice(0, -1).join(', ')} and ${names.at(-1)}`;
+  const jobs = [...byJob.values()].map(({ crops: names, ...j }) => ({
+    ...j,
+    names: all(names),
+  }));
+  return jobs.find((j) => j.open) ?? jobs.sort((a, b) => a.daysAway - b.daysAway)[0] ?? null;
+}
+
 function list(names: string[]): string {
   const uniq = [...new Set(names)];
   if (uniq.length <= 2) return uniq.join(' and ');
@@ -158,37 +237,18 @@ export function offSeasonLines(input: {
     groups.set(key, g);
   }
   for (const [key, g] of [...groups].slice(0, 2)) {
-    const stages = (g.groupName && STAGES_BY_GROUP[g.groupName]) || DEFAULT_STAGES;
-    const info = stages.find((s) => s.stage === g.stage);
-    if (!info) continue;
-    const wake = nextWake(g.groupName, now);
-    const wakeInfo = wake ? stages.find((s) => s.stage === wake.stage) : null;
-    const wakeOn =
-      wake && wakeInfo
-        ? MONTH_DAY.format(new Date(now.getTime() + wake.daysAway * 86400000))
-        : null;
-    // The stage's dated job, said against this group's own spring: open now
-    // in the weeks before it, otherwise the day it starts. With no spring
-    // date to count from, the job is left out rather than said undated. It
-    // leads the row ("Jan 23: spray dormant oil and copper"), because it is
-    // what the row is for.
-    const doesText = info.job ? info.job.does[0].toLowerCase() + info.job.does.slice(1) : '';
-    let jobText = '';
-    let jobOpen = false;
-    let job: Omit<SeasonJob, 'names'> | null = null;
-    if (info.job && wake && wakeInfo && wakeOn) {
-      const lead = info.job.weeksBeforeWake * 7;
-      if (lead > 0 && wake.daysAway <= lead) {
-        jobOpen = true;
-        jobText = `Now: ${doesText}, before ${wakeInfo.label} around ${wakeOn}.`;
-        job = { does: info.job.does, open: true, from: '', daysAway: 0 };
-      } else {
-        const daysAway = wake.daysAway - lead;
-        const from = MONTH_DAY.format(new Date(now.getTime() + daysAway * 86400000));
-        jobText = `${from}: ${doesText}.`;
-        job = { does: info.job.does, open: false, from, daysAway };
-      }
-    }
+    const plan = restingPlan(g.groupName, g.stage, now);
+    if (!plan) continue;
+    const { info, wake, job } = plan;
+    // The stage's dated job leads the row ("Jan 23: spray dormant oil and
+    // copper"), because it is what the row is for.
+    const doesText = job ? job.does[0].toLowerCase() + job.does.slice(1) : '';
+    const jobOpen = job?.open ?? false;
+    const jobText = !job
+      ? ''
+      : job.open
+        ? `Now: ${doesText}, before ${wake!.label} around ${wake!.on}.`
+        : `${job.from}: ${doesText}.`;
     const stock = job ? stockText(info.job?.needs, onHand) : '';
     // Then each crop's state, said once, in the Crops list's word for it: the
     // resting ones with the spring they wait for (unless the job just named
@@ -200,7 +260,7 @@ export function offSeasonLines(input: {
     // resting stage of an annual group is its pre-plant), so under a job it
     // is not also called finished: "start basil" beside "basil: finished".
     const finished = job ? [] : g.finished;
-    const until = wakeInfo && wakeOn && !jobOpen ? ` until ${wakeInfo.label} around ${wakeOn}` : '';
+    const until = wake && !jobOpen ? ` until ${wake.label} around ${wake.on}` : '';
     const mixed = g.resting.length > 0 && g.finished.length > 0;
     const state = (names: string[], word: string) =>
       mixed ? `${list(names)}: ${word[0].toLowerCase()}${word.slice(1)}.` : `${word}.`;
@@ -216,7 +276,9 @@ export function offSeasonLines(input: {
       title: names,
       detail: detail.filter(Boolean).join(' '),
       href: '/crops',
-      ...(job ? { job: { names, ...job } } : {}),
+      ...(job
+        ? { job: { names, does: job.does, open: job.open, from: job.from, daysAway: job.daysAway } }
+        : {}),
     });
   }
 

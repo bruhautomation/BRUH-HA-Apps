@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.2.32
+
+### Fixed
+
+- Weather no longer shows green "Good to spray" hours under "No spraying due": while nothing needs cover the spray window says when the next one opens and for which crops, and the hour-by-hour grid comes back when a crop needs spraying (#2506).
+- The Harvest card's Log harvest form opens on the unit last used for that crop, or lb, instead of grams because some other crop was once weighed in grams; Crop and Amount no longer look focused before they are tapped (#2507).
+- Out of season, Crops folds resting crops into one group per state ("Finished for the year 10", "Dormant 11"), each saying which crop wakes next and when, instead of a long column of near-identical rows; each group opens with a tap (#2508).
+
 ## 0.2.31
 
 ### Changed

@@ -48,8 +48,10 @@ export interface StageInfo {
    * spring (`offSeasonLines`) and the stage guide says it relative to the
    * next stage (`stageGuideText`). A December that read "start basil indoors"
    * or "ideal window for dormant oil" was the job without its date.
+   * `spray`: the job is done with the sprayer, so the Weather page's spray
+   * window can name it while nothing else needs a spray.
    */
-  job?: { does: string; weeksBeforeWake: number; needs?: JobNeed[] };
+  job?: { does: string; weeksBeforeWake: number; needs?: JobNeed[]; spray?: boolean };
 }
 
 /**
@@ -90,6 +92,7 @@ export const POME_FRUIT_STAGES: StageInfo[] = [
       does: 'Spray dormant oil and copper',
       weeksBeforeWake: 4,
       needs: [COPPER, DORMANT_OIL],
+      spray: true,
     },
   },
   {
@@ -174,6 +177,7 @@ export const STONE_FRUIT_STAGES: StageInfo[] = [
       does: 'Apply dormant sprays for scale, peach leaf curl and bacterial diseases',
       weeksBeforeWake: 6,
       needs: [COPPER, DORMANT_OIL],
+      spray: true,
     },
   },
   {
@@ -246,7 +250,7 @@ export const SMALL_FRUIT_STAGES: StageInfo[] = [
     label: 'Dormant',
     emoji: '🌑',
     description: 'Plants dormant, no active growth. Prune canes and bushes.',
-    job: { does: 'Apply dormant sprays if needed', weeksBeforeWake: 3 },
+    job: { does: 'Apply dormant sprays if needed', weeksBeforeWake: 3, spray: true },
   },
   {
     stage: 'bud_break',
@@ -436,6 +440,7 @@ export const ORNAMENTAL_STAGES: StageInfo[] = [
       does: 'Prune hybrid teas and floribundas and spray dormant oil on roses',
       weeksBeforeWake: 3,
       needs: [DORMANT_OIL],
+      spray: true,
     },
   },
   {
@@ -524,6 +529,7 @@ export const ORCHARD_FLOOR_STAGES: StageInfo[] = [
     job: {
       does: 'Apply pre-emergent herbicides (Chateau, Prowl H2O, Surflan) to clean ground before weeds germinate',
       weeksBeforeWake: 4,
+      spray: true,
     },
   },
   {
