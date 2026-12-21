@@ -51,6 +51,7 @@ import time
 from pathlib import Path
 from typing import Any
 
+import answers
 import atomic_write
 import numfmt
 import prompt_kit
@@ -589,7 +590,12 @@ SYSTEM = prompt_kit.assemble(
 - A question's "why" stands on its own: say what a reader would need the
   answer for (a house-sitter when the alarm sounds, a leak at night).
   Never refer to notes, facts or sources by name ("the notes say…"): the
-  homeowner has not seen them.""",
+  homeowner has not seen them.
+- Give each question an "answer_hint": the kind of answer wanted, as a
+  few words, not a sentence ("a company or person and a phone number",
+  "a room and where in it"). If a fact you were given already suggests
+  the answer without settling it, put it in "known" in a few words with
+  that fact as its source; otherwise leave "known" out.""",
 )
 
 SCHEMA = {
@@ -632,6 +638,20 @@ SCHEMA = {
                 "subject": {"type": "object", "properties": {
                     "kind": {"type": "string", "enum": list(SOURCE_KINDS)},
                     "id": {"type": "string"}}},
+                "answer_hint": {"type": "string", "description":
+                                "The kind of answer wanted, in a few "
+                                "words: \"a company or person and a phone "
+                                "number\"."},
+                "known": {"type": "object", "description":
+                          "An answer a given fact already suggests, to "
+                          "offer for the homeowner to confirm.",
+                          "properties": {
+                              "text": {"type": "string"},
+                              "source": {"type": "object", "properties": {
+                                  "kind": {"type": "string",
+                                           "enum": ["fact"]},
+                                  "id": {"type": "string"}}}},
+                          "required": ["text", "source"]},
             },
             "required": ["question", "subject"]}},
     },
@@ -1120,7 +1140,10 @@ def parse(answer: dict | None, dig: dict, request: str = "",
         questions.append({"question": textclip.clip(text, MAX_QUESTION),
                           "why": textclip.clip(redact_text(str(q.get("why") or "")), 300),
                           "subject": key,
-                          "label": textclip.clip(index[key], MAX_LABEL)})
+                          "label": textclip.clip(index[key], MAX_LABEL),
+                          "hint": answers.clean_book_hint(
+                              redact_text(str(q.get("answer_hint") or ""))),
+                          "known": _known_answer(q.get("known"), index)})
     sections = [{"key": k, "title": SECTIONS[k], "entries": out_sections[k]}
                 for k in SECTIONS if out_sections.get(k)]
     stamp_times(sections, dig.get("times") or {})
@@ -1129,11 +1152,17 @@ def parse(answer: dict | None, dig: dict, request: str = "",
             "uncited": uncited, "redacted": redacted}
 
 
-# What a gap question's card says to do. The old sentence, "Answer it here
-# and the house book will say so.", is read as this one on rows filed
-# before it changed (`findings_store.shown_fix`).
-FIX = ("Your answer goes into the house book: the plain-language guide brAIn "
-       "writes for anyone looking after this house.")
+def _known_answer(raw, index: dict) -> str:
+    """The answer a question's run says a fact already suggests, offered in
+    the box to confirm (#2496): kept only when it cites a fact the run was
+    handed, redacted like every line of the book, and short."""
+    if not isinstance(raw, dict):
+        return ""
+    key = _source_key(raw.get("source"))
+    if not key or not key.startswith("fact:") or key not in index:
+        return ""
+    text = redact_text(" ".join(str(raw.get("text") or "").split()))
+    return textclip.clip(text, answers.BOOK_PREFILL_MAX) if text else ""
 
 
 def _why_now(q: dict) -> str:
@@ -1161,11 +1190,14 @@ def question_rows(questions: list[dict], asked: list[str],
             # could not answer it, and the narration made a question read as
             # a fault report.
             "detail": _why_now(q),
-            # Says what the house book is and never "answer it here": this
-            # sentence reaches surfaces with no box to answer in (the
-            # mirror, a development-loop review), and Needs you draws the
-            # box itself (#502).
-            "fix": FIX,
+            # What is asked, from the run's typed hint, and never "answer
+            # it here": this sentence reaches surfaces with no box to
+            # answer in (the mirror, a development-loop review), and Needs
+            # you draws the box itself (#502). What the house book is is
+            # said once, over the questions (#2496).
+            "fix": answers.book_step(q.get("hint")),
+            **({"answer_hint": q["hint"]} if q.get("hint") else {}),
+            **({"answer_prefill": q["known"]} if q.get("known") else {}),
             "severity": "info",
             "fixable": False,
             "entity_id": entity,
