@@ -2,6 +2,14 @@
 
 All notable changes to **brAIn**, newest first. This project adheres to [Semantic Versioning](https://semver.org).
 
+## 5.5.177
+
+### Fixed
+
+- An insight card no longer says "all fine" when brAIn cannot show that its run read the house: such a card is listed with no verdict and no next step, and is never folded into "All quiet" (#2495).
+- House-book questions now say what to reply with ("a company or person and a phone number") and start the answer box with what brAIn already knows, when a fact it holds says so. What the house book is is said once above the questions, not on every one (#2496).
+- Times in findings follow the house's clock: "at about 01:00" beside "12:00 AM" now reads "at about 1:00 AM", and the times brAIn's own lines and its runs are given are written in the house's style, with the day when it is another day (#2497).
+
 ## 5.5.176
 
 ### Removed

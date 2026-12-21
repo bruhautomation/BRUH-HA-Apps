@@ -109,6 +109,34 @@ SITUATIONS = (
 # step's words.
 ANSWER_WITH = ("yes_no", "done")
 
+# A house-book question's answer, as the run that asked it typed it
+# (#2496): `answer_hint`, what kind of answer is wanted ("a company or
+# person and a phone number"), and `answer_prefill`, an answer brAIn
+# already holds from a fact it cited, offered in the box to confirm or
+# change. Both are the run's typed fields, never a reading of the question.
+BOOK_HINT_MAX = 80
+BOOK_PREFILL_MAX = 160
+# The step a house-book question shows where it has no hint.
+BOOK_STEP = "Reply in a few words with what you know."
+
+
+def clean_book_hint(raw) -> str:
+    """A hint as the box shows it: one short phrase, no sentence of its
+    own ("a room and where in it"), or "" for anything else."""
+    hint = " ".join(str(raw or "").split()).strip(" .;:")
+    if not hint or len(hint) > BOOK_HINT_MAX or re.search(r"[?!]", hint):
+        return ""
+    return hint[0].lower() + hint[1:]
+
+
+def book_step(hint) -> str:
+    """What a house-book question asks the person to do, in one line: the
+    hint when there is one ("Reply with a company or person and a phone
+    number."), else the plain request. Where the answer goes is said once,
+    over the questions, never on every one."""
+    hint = clean_book_hint(hint)
+    return f"Reply with {hint}." if hint else BOOK_STEP
+
 # Which check ids read as which situation. Keyed on the id and never on
 # the sentence, for the reason given in the module docstring; a new check
 # lands in `generic` until somebody adds it here on purpose.
@@ -678,16 +706,21 @@ def answers(case: dict) -> list[dict]:
         return [answer, _snooze(cid), _not_applicable(cid)]
 
     if sit == "gap":
+        # What to type, from the question's own typed hint, and what brAIn
+        # already holds as the box's first text (#2496). What the house
+        # book is is said once over the questions (Needs you), not here.
+        hint = clean_book_hint(case.get("answer_hint"))
         answer = _answer(
-            "answer", "Send", "Say where it is or what it does. It goes "
-            "into memory, and the house book uses it next time.",
+            "answer", "Send", "Say what you know. It goes into memory, and "
+            "the house book uses it next time.",
             route=f"/api/house_book/question/{key}/answer", primary=True,
-            note=True, done="Filed into memory for the house book")
-        answer["ask"] = ("The house book is brAIn's plain-language guide to "
-                         "this house, for a partner or a house-sitter. Your "
-                         "answer goes into it and into memory exactly as you "
-                         "write it — never type a code or a password here.")
-        answer["placeholder"] = "Behind the boiler, the red lever."
+            note=True, done="Filed into memory for the house book",
+            prefill=" ".join(str(case.get("answer_prefill") or "").split())
+            [:BOOK_PREFILL_MAX])
+        answer["ask"] = (book_step(hint)
+                         + " Never type a code or a password here.")
+        answer["placeholder"] = (hint[0].upper() + hint[1:] if hint
+                                 else "Behind the boiler, the red lever.")
         # "Doesn't apply" rather than Ignore: Ignore is a Wrong, and a Wrong
         # files "Not a problem in this home: House book: where is…" into
         # memory and a mark against the house book on the scorecard, for a

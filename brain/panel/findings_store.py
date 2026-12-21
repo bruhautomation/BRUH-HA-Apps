@@ -1299,8 +1299,9 @@ def shown_look(record: dict, entry: dict) -> dict:
     return {**record, "reason": said}
 
 
-# Spelled here as well as in `house_book` because the store may not import
-# it (house_book files through the store); a test holds the two equal.
+# The two sentences house-book questions were filed with before each
+# question carried its own step (`answers.book_step`, #2496): read as that
+# step on the rows that still hold them.
 _HOUSE_BOOK_OLD_FIX = "Answer it here and the house book will say so."
 _HOUSE_BOOK_FIX = ("Your answer goes into the house book: the plain-language "
                    "guide brAIn writes for anyone looking after this house.")
@@ -1370,8 +1371,11 @@ def shown_fix(entry: dict) -> str:
     # A house-book question filed before its sentence changed said "Answer
     # it here", which reads as a promise of a box on every surface without
     # one (#502). Read as today's sentence; the row itself is untouched.
-    if entry.get("source") == "house_book" and fix == _HOUSE_BOOK_OLD_FIX:
-        return _HOUSE_BOOK_FIX
+    if entry.get("source") == "house_book" and fix in (
+            _HOUSE_BOOK_OLD_FIX, _HOUSE_BOOK_FIX):
+        # …and the sentence after it only said where the answer goes, on
+        # every question (#2496): what is asked, from the row's own hint.
+        return answers.book_step(entry.get("answer_hint"))
     if not check:
         return fix
     # A change brAIn can make is not an errand the look answered: it is the
@@ -2195,6 +2199,17 @@ def _case_fields(entry: dict) -> dict:
     # word, exactly, or nothing.
     if kind == "question" and entry.get("answer_with") in answers.ANSWER_WITH:
         out["answer_with"] = entry["answer_with"]
+    # A house-book question's typed hint and the answer brAIn already
+    # holds for it (`answers.book_step`, #2496).
+    if kind == "question":
+        hint = answers.clean_book_hint(entry.get("answer_hint"))
+        if hint:
+            out["answer_hint"] = hint
+        prefill = textclip.clip(" ".join(str(
+            entry.get("answer_prefill") or "").split()),
+            answers.BOOK_PREFILL_MAX)
+        if prefill:
+            out["answer_prefill"] = prefill
     # A note (`triage.is_note`): news to read, answered with Got it. Only a
     # literal True, so nothing on the wire can set it by being truthy.
     if entry.get("informational") is True:

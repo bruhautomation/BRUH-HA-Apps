@@ -65,6 +65,7 @@ import atomic_write
 from answers import ANSWER_WITH  # a leaf: how a question is answered
 import house_words
 import model_plan
+import numfmt
 import prompt_kit
 import textclip
 import triage
@@ -2238,7 +2239,8 @@ def against_usual(case: dict, judged: list[dict], tz, now: float
             mean, start = (h or {}).get("mean"), (h or {}).get("start")
             if isinstance(mean, (int, float)) and isinstance(start, (int, float)) \
                     and now - start <= USUAL_HOURS * 3600 + 3600:
-                at = dt.datetime.fromtimestamp(start, tz).strftime("%H:00")
+                hour = dt.datetime.fromtimestamp(start, tz).hour
+                at = numfmt.house_clock(hour, 0)
                 readings.append((float(mean), baselines.hour_of_week(start, tz),
                                  f"the hour from {at}"))
         if isinstance(live, (int, float)):
@@ -2541,7 +2543,9 @@ def stated_open(case: dict, device_class=None) -> tuple[float, list[str]] | None
 
 
 def _clock(ts: float) -> str:
-    return time.strftime("%H:%M", time.localtime(ts))
+    """A moment in the house's one clock, with its day when not today
+    (`numfmt.moment`, #2497)."""
+    return numfmt.moment(ts) or time.strftime("%H:%M", time.localtime(ts))
 
 
 def _minutes_words(minutes: float) -> str:
