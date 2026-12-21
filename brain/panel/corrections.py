@@ -526,12 +526,13 @@ def temporary(note: str) -> bool:
 # Two halves: the device is out of use (nobody uses it, it went), and the
 # device is broken. Both finish it for the checks; only the first is a
 # reason to offer taking it out of the automations (`asks_cleanup`).
-# "Not in use at night", "not in use in summer": a span of the day or the
-# year after the words narrows them to it, so the device is not finished
-# with (#2484). A preposition straight after them is that span.
+# "Not in use at night", "not in use in summer", "not in use this week":
+# a span of the day or the year after the words narrows them to it, so the
+# device is not finished with (#2484). A preposition or a "this", "today",
+# "right now" straight after them is that span.
 _QUALIFIED = (r"\s+(?:at|during|in|on|over|overnight|when|whenever|while|"
               r"until|till|after|before|between|from|except|outside|unless|"
-              r"if)\b")
+              r"if|this|today|tonight|right\s+now|currently|yet)\b")
 _UNUSED_WORDS = (
     r"(?:no longer|never)\s+(?:use|using|used|need|needed)\b|"
     r"(?:don'?t|do not|doesn'?t|did not|didn'?t|not)\s+(?:use|using|need)\s+"
@@ -878,7 +879,9 @@ def leaves_out(note: str) -> bool:
     answer stays the rule on the one check it was given on."""
     text = str(note or "").replace("’", "'").strip().lower()
     text = re.sub(r"\bisn't\b", "is not", text)
-    if not text or _REPORT_ECHO_RE.match(text) or temporary(text):
+    # A question ("broken?") or a condition is not the owner deciding.
+    if (not text or "?" in text or _REPORT_ECHO_RE.match(text)
+            or temporary(text) or conditional(text)):
         return False
     said = False
     for clause in _CLAUSE_SPLIT_RE.split(text):
