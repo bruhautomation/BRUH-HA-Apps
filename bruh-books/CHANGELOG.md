@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.1.9
+
+### Fixed
+
+- On a phone, no page is wider than the screen any more: a title that is one long word breaks onto the next line, and a wide cover shrinks to fit a book's opening screen (#2475).
+- On Add books, a book's full name shows, wrapping if it is long, and its buttons sit on their own line under it on a phone (#2475).
+- The Page turns, Details and Remove buttons and a video book's page dots are now a full finger's size on a touch screen. The dots get a line of their own above the reader's buttons on a phone (#2476).
+
 ## 0.1.8
 
 ### Changed
