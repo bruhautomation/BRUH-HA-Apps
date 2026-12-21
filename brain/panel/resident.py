@@ -1814,6 +1814,16 @@ _BARE_FIGURE_RE = re.compile(
     r"(?<![\w.:/−-])[-−+]?\d+(?:\.\d+)?(?![\w.:/]|\s?(?:°|℃|℉|%))")
 
 
+def _a_change(text: str, m: re.Match) -> bool:
+    """Whether a written temperature is a change, a rate or a difference
+    ("3 °C above", "a 3 °C rise", "2 °C/h") by what follows it: never a
+    line a reading is compared with. A figure paired with its other unit
+    ("-15 °C (5 °F)") is still a level."""
+    after = text[m.end():]
+    return (bool(_CHANGE_AFTER_RE.match(after))
+            and not after.lstrip().startswith("("))
+
+
 def _compared_across_units(text: str, foreign, house: str) -> str:
     """Why a field is refused for setting a sensor's own figure beside a
     figure in the house's unit when the comparison comes out the other way
@@ -1825,8 +1835,9 @@ def _compared_across_units(text: str, foreign, house: str) -> str:
     from -4. Decided by arithmetic, never by the words between: a recorded
     reading in the reading shape (`_absolute_reading`), in its sensor's own
     unit or with none, and every figure in the house's unit that is neither
-    that reading converted nor itself in the reading shape (a line, a
-    target, a limit, never "was at -18 °C yesterday"). When the raw figure and the converted one
+    that reading converted nor itself in the reading shape nor a change
+    (`_a_change`: a line, a target, a limit, never "was at -18 °C
+    yesterday" or "3 °C above"). When the raw figure and the converted one
     fall on opposite sides of such a figure, no wording of the comparison
     is right in both units."""
     import numfmt  # noqa: PLC0415
@@ -1851,7 +1862,7 @@ def _compared_across_units(text: str, foreign, house: str) -> str:
     for said, n, conv in raw:
         for m, t, unit in figures:
             if (unit != house or abs(t - conv) <= 0.6
-                    or _absolute_reading(text, m)):
+                    or _absolute_reading(text, m) or _a_change(text, m)):
                 continue
             if (n - t) * (conv - t) < 0:
                 return (f"It set {said} beside {m.group(0).strip()}, but "
@@ -2704,29 +2715,37 @@ def _span_words(seconds: float, last: bool = False) -> str:
     return f"{n:g} {one[0]}s"
 
 
-def _flip_times(pts: list) -> list[float]:
-    """When the state changed, off raw history points. Going unavailable
-    and coming back are changes too: a claim's count may be of those, and
-    the week is counted the same way whatever the claim counted."""
+# The states a device is in when it has stopped answering.
+_GONE = ("unavailable", "unknown")
+
+
+def _flip_times(pts: list, gone: bool = False) -> list[float]:
+    """When the state changed, off raw history points; with ``gone``, only
+    when it stopped answering. Going unavailable and coming back are
+    changes too, but "went unavailable 4 times" is not a rate of changes:
+    a sensor that flips all day and dropped out four times is inside its
+    week by the one and far outside it by the other."""
     out, last = [], None
     for ts, state in pts:
         state = str(state or "").strip().lower()
         if not state:
             continue
-        if last is not None and state != last:
+        if (last is not None and state != last
+                and (not gone or (state in _GONE and last not in _GONE))):
             out.append(ts)
         last = state
     return out
 
 
-def _week_of_changes(pts: list, span: float, now: float):
+def _week_of_changes(pts: list, span: float, now: float,
+                     gone: bool = False):
     """``(count in the last span, [count in each earlier span of the week
-    before])`` off raw history, or None when the record does not cover
-    `FLIP_MIN_WINDOWS` earlier spans."""
+    before])`` off raw history (`_flip_times`), or None when the record
+    does not cover `FLIP_MIN_WINDOWS` earlier spans."""
     if not pts:
         return None
     first = pts[0][0]
-    flips = _flip_times(pts)
+    flips = _flip_times(pts, gone)
     current = sum(1 for t in flips if now - span < t <= now)
     windows = []
     k = 1
@@ -2741,6 +2760,18 @@ def _week_of_changes(pts: list, span: float, now: float):
     return current, windows
 
 
+def _usual(windows: list[int]) -> int:
+    return int(round(sorted(windows)[len(windows) // 2]))
+
+
+def _inside_week(current: int, windows: list[int]) -> bool:
+    """Whether a count is inside its week's quietest-to-busiest range. A
+    count a little past it is still its range: a stretch of exactly the
+    same length is never counted twice alike."""
+    slack = max(FLIP_SLACK_MIN, math.ceil(FLIP_SLACK_SHARE * _usual(windows)))
+    return min(windows) - slack <= current <= max(windows) + slack
+
+
 def changes_against_week(case: dict, history: dict | None, now: float,
                          name=None) -> tuple[str, dict, str]:
     """``(verdict, case, why)`` for a case that says how often something
@@ -2751,11 +2782,13 @@ def changes_against_week(case: dict, history: dict | None, now: float,
     earlier span of the same length in the week before: between its
     quietest and its busiest one is that entity's usual (``refuse``, with
     the figures), so neither "too often" nor "too seldom" is said of a
-    rate it keeps every week. Outside it is ``ok``. Either way the case comes back with a sentence that
-    sets the usual beside the current count and an evidence row saying
+    rate it keeps every week. Outside it is ``ok``. Either way the case
+    comes back with a sentence that sets the usual beside the current count and an evidence row saying
     the same (a refused one is filed only over a never-ignore floor).
-    Of several entities the case names, the one whose recorded count is
-    nearest the stated one is the one the claim is about. No such claim,
+    Of several entities the case names, and of every change or only the
+    times it stopped answering (`_flip_times`), it is refused only when
+    every count read is inside its week; otherwise the one outside nearest
+    the stated count is the one said. No such claim,
     no history, or a record shorter than `FLIP_MIN_WINDOWS` spans:
     ``ok`` with the case as it was — nothing read refuses nothing."""
     stated = stated_changes(case)
@@ -2764,37 +2797,42 @@ def changes_against_week(case: dict, history: dict | None, now: float,
     count, span, ents = stated
     read = []
     for eid in ents:
-        week = _week_of_changes(_points(history.get(eid)), span, now)
-        if week is not None:
-            read.append((abs(week[0] - count), eid, week))
+        pts = _points(history.get(eid))
+        for gone in (False, True):
+            week = _week_of_changes(pts, span, now, gone)
+            if week is not None:
+                read.append((not _inside_week(*week), abs(week[0] - count),
+                             gone, eid, week))
     if not read:
         return "ok", case, ""
-    read.sort(key=lambda r: r[0])
-    _gap, eid, (current, windows) = read[0]
-    usual = int(round(sorted(windows)[len(windows) // 2]))
+    # Refused only when nothing read is outside its week: a measure that
+    # is outside is the one said, nearest the stated count first.
+    read.sort(key=lambda r: (not r[0], r[1], r[2]))
+    outside, _gap, gone, eid, (current, windows) = read[0]
+    usual = _usual(windows)
     least, most = min(windows), max(windows)
-    label = (name(eid) if callable(name) else "") or eid
+    label = (name(eid) if callable(name) else "") or "it"
+    did = "stopped answering" if gone else "changed"
     each, last = _span_words(span), _span_words(span, last=True)
-    said = (f"In the last {last} it changed {current} times; over the week "
-            + (f"before it usually changed about {usual} times in {each}, "
-               f"never fewer than {least} or more than {most}."
+    said = (f"In the last {last} {label} {did} {current} times; over the "
+            + (f"week before it usually {did} about {usual} times in "
+               f"{each}, never fewer than {least} or more than {most}."
                if least != most else
-               f"before it changed {most} times in each {last}."))
+               f"week before it {did} {most} times in each {last}."))
     out = dict(case)
     detail = str(out.get("detail") or "").strip()
     out["detail"] = f"{detail} {said}".strip() if detail else said
     out["evidence"] = list(out.get("evidence") or []) + [{
         "entity": eid,
-        "value": f"{current} changes in {each}; usually {usual}"
+        "value": f"{current} {'times stopped answering' if gone else 'changes'}"
+                 f" in {each}; usually {usual}"
                  + (f" ({least} to {most})" if least != most else ""),
         "when": "the past week"}]
-    # A count a little past the week's own range is still its range: a
-    # stretch of exactly the same length is never counted twice alike.
-    slack = max(FLIP_SLACK_MIN, math.ceil(FLIP_SLACK_SHARE * usual))
-    if least - slack <= current <= most + slack:
+    if not outside:
         return "refuse", out, textclip.clip(
-            f"{label} changed {current} times in the last {last}; in the "
-            f"week before it changed "
+            f"{label[:1].upper()}{label[1:]} {did} {current} times in the "
+            f"last {last}; in the "
+            f"week before it {did} "
             f"{f'{least} to {most}' if least != most else most} times in {each} "
             f"(usually {usual}), so this is its usual rate", MAX_WHY)
     return "ok", out, ""
