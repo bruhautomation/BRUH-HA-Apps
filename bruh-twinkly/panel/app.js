@@ -210,7 +210,7 @@ function renderNow() {
     what.replaceChildren(`Not answering at ${tree.host}. Check it is plugged in and on Wi-Fi.`);
   } else if (tree.mode === "off") {
     what.replaceChildren("Off");
-  } else if (S.liveLook && tree.mode === "rt" && lookById(S.liveLook)) {
+  } else if (S.liveLook && (tree.mode === "rt" || liveBusy) && lookById(S.liveLook)) {
     what.replaceChildren("Trying ", el("b", { text: lookById(S.liveLook).name }));
   } else if (tree.playing) {
     what.replaceChildren("Playing ", el("b", { text: tree.playing.name }));
@@ -835,7 +835,9 @@ function tryLook(lookId) {
     S.liveBefore = tree.mode === "off" ? "off" : tree.playing ? tree.playing.name : "";
   }
   setLive(true, lookId);
-  pushLive({ look: lookId });
+  // The header says what the tree is doing from the tree's own answer, so ask
+  // for it as soon as the preview has started instead of at the next poll.
+  pushLive({ look: lookId }).then(() => { if (S.liveLook === lookId) refresh(true); });
 }
 
 function renderTrying() {
