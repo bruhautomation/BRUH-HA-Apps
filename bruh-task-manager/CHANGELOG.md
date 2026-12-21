@@ -1,5 +1,15 @@
 # Changelog
 
+## 0.2.5
+
+### Changed
+
+- The CPU and memory sensors are now named "Machine CPU" and "Machine memory used", so under the BRUH Task Manager device they no longer read as the add-on's own usage. Entity ids are unchanged (#2500).
+
+### Fixed
+
+- The log now says how each Restart, Stop or Start ended, not only that it was asked for, so a refused Stop no longer reads like one that happened (#2501).
+
 ## 0.2.4
 
 ### Fixed
