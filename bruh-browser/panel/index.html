@@ -22,6 +22,14 @@
 <main>
   <section id="setup" class="card" hidden aria-labelledby="setupTitle">
     <h2 id="setupTitle">Set up, once</h2>
+    <div id="setupDone" class="setup-done" hidden>
+      <p id="setupDoneText"></p>
+      <div class="actions">
+        <button type="button" id="setupTestAgain">Test again</button>
+        <button type="button" id="setupListToggle" class="ghost" aria-expanded="false" aria-controls="setupList">Show the steps</button>
+      </div>
+    </div>
+    <div id="setupList" class="setup-list">
     <h3>Both ways: Claude Code</h3>
     <p class="muted">Claude Code signs in once for both ways of driving the browser. When brAIn is signed in with your Claude account, this happens by itself.</p>
     <ol id="sharedSteps" class="steps"></ol>
@@ -33,6 +41,7 @@
       extension's, here, and Claude Code's, above. A paid Claude plan (Pro, Max,
       Team or Enterprise) is needed; an API key does not work here.</p>
     <ol id="steps" class="steps"></ol>
+    </div>
   </section>
 
   <section id="compose" class="card" aria-labelledby="composeTitle">

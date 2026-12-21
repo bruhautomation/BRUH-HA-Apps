@@ -473,6 +473,10 @@ class Errands:
             row.update(error=runner.LIMIT_SENTENCE, failure="usage_limit", setup_step=None,
                        limit_resets_at=runner.limit_resets_at(error, ended) or None)
             self._ended(row, "usage_limit")
+        # A cart stored before `delivery_date` was asked for gets it from
+        # its delivery text, as of when the errand saw it.
+        for key in ("cart", "found_cart"):
+            runner.dated_delivery(row.get(key), row.get("finished_at") or row.get("created_at"))
         renumbered = False
         if row.get("setup_order") != SETUP_ORDER:
             step = row.get("setup_step")
