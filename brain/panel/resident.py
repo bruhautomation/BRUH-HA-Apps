@@ -1809,6 +1809,70 @@ def _absolute_reading(text: str, m: re.Match) -> bool:
                 and not _CHANGE_AFTER_RE.match(text[m.end():]))
 
 
+# A figure with no unit after it, read only where it is in the reading shape
+# and IS a sensor's recorded reading ("reads -4 and is warmer than …").
+_BARE_FIGURE_RE = re.compile(
+    r"(?<![\w.:/−-])[-−+]?\d+(?:\.\d+)?(?![\w.:/]|\s?(?:°|℃|℉|%))")
+
+
+def _a_change(text: str, m: re.Match) -> bool:
+    """Whether a written temperature is a change, a rate or a difference
+    ("3 °C above", "a 3 °C rise", "2 °C/h") by what follows it: never a
+    line a reading is compared with. A figure paired with its other unit
+    ("-15 °C (5 °F)") is still a level."""
+    after = text[m.end():]
+    return (bool(_CHANGE_AFTER_RE.match(after))
+            and not after.lstrip().startswith("("))
+
+
+def _compared_across_units(text: str, foreign, house: str) -> str:
+    """Why a field is refused for setting a sensor's own figure beside a
+    figure in the house's unit when the comparison comes out the other way
+    round once the reading is converted, or "".
+
+    A °F freezer probe's "reads -4 °F" (or a bare "reads -4") beside a
+    "-15 °C" target was filed as a warm freezer: the reading is −20 °C, and
+    putting it in the house's unit afterwards left the conclusion drawn
+    from -4. Decided by arithmetic, never by the words between: a recorded
+    reading in the reading shape (`_absolute_reading`), in its sensor's own
+    unit or with none, and every figure in the house's unit that is neither
+    that reading converted nor itself in the reading shape nor a change
+    (`_a_change`: a line, a target, a limit, never "was at -18 °C
+    yesterday" or "3 °C above"). When the raw figure and the converted one
+    fall on opposite sides of such a figure, no wording of the comparison
+    is right in both units."""
+    import numfmt  # noqa: PLC0415
+    if not text:
+        return ""
+    figures = _temperatures(text)
+    raw: list[tuple[str, float, float]] = []
+    spans = [(m.start(), m.end()) for m, _n, _u in figures]
+    bare = [(m, float(m.group(0).replace("−", "-")), "")
+            for m in _BARE_FIGURE_RE.finditer(text)
+            if not any(a <= m.start() < b for a, b in spans)]
+    for m, n, unit in figures + bare:
+        if not _absolute_reading(text, m):
+            continue
+        for value, own in foreign:
+            if unit in ("", own) and abs(n - value) <= _READING_SLACK:
+                raw.append((m.group(0).strip(), n,
+                            float(numfmt.in_unit(value, own, house)[0])))
+                break
+    if not raw:
+        return ""
+    for said, n, conv in raw:
+        for m, t, unit in figures:
+            if (unit != house or abs(t - conv) <= 0.6
+                    or _absolute_reading(text, m) or _a_change(text, m)):
+                continue
+            if (n - t) * (conv - t) < 0:
+                return (f"It set {said} beside {m.group(0).strip()}, but "
+                        f"that reading is {numfmt.number(conv)}"
+                        f"{numfmt.unit_text(house)}, so the comparison it "
+                        "drew is the other way round.")
+    return ""
+
+
 def settle_readings(case: dict, readings: dict, house: str) -> tuple[dict, str]:
     """A case whose temperatures a person reads are put in the house's unit
     by code, from each sensor's own declared unit (#2410), and why it is
@@ -1831,6 +1895,10 @@ def settle_readings(case: dict, readings: dict, house: str) -> tuple[dict, str]:
                if numfmt.temperature_unit(u) != house]
     if not foreign:
         return case, ""
+    for key in _SHOWN_FIELDS:
+        why = _compared_across_units(str(case.get(key) or ""), foreign, house)
+        if why:
+            return case, why
     out = dict(case)
     for key in _SHOWN_FIELDS:
         text = out.get(key)
@@ -2576,6 +2644,202 @@ def open_duration(case: dict, history: dict | None, now: float,
             if read[0] == verdict:
                 return read
     return readings[0] if readings else ("ok", case, "")
+
+
+# A stated count of changes over a span: "flipped about 150 times in 8
+# hours", "40 state changes in the last hour" (#2487). The count with a
+# span is the shape; whether that is a lot is the entity's own week's to
+# say (`changes_against_week`), never the run's.
+_CHANGES_RE = re.compile(
+    r"\b(?:about\s+|around\s+|roughly\s+|over\s+|nearly\s+|almost\s+|"
+    r"more\s+than\s+|at\s+least\s+|some\s+)?(?P<n>\d[\d,]*)\s+"
+    r"(?:times|(?:state\s+)?changes|flips|toggles|switches)\s+"
+    r"(?:in|over|during|within)\s+(?:the\s+(?:last|past)\s+)?"
+    r"(?:(?P<span>\d+(?:\.\d+)?|an?|one)\s+)?"
+    r"(?P<unit>minutes?|mins?|hours?|hrs?|days?)\b", re.I)
+# What can flip: an entity with a few states, whose history is a list of
+# switches rather than a stream of readings.
+FLIP_DOMAINS = ("binary_sensor", "switch", "light", "input_boolean", "fan",
+                "cover", "lock", "siren", "valve")
+# The week a stated rate is read against, and the fewest stretches of the
+# same length in it that make a usual.
+FLIP_WEEK_S = 7 * 86400
+FLIP_MIN_WINDOWS = 3
+# How far past the week's quietest and busiest stretch a count must be to
+# be outside it: a share of its usual, and never fewer than two changes.
+FLIP_SLACK_SHARE = 0.2
+FLIP_SLACK_MIN = 2
+
+
+def stated_changes(case: dict) -> tuple[int, float, list[str]] | None:
+    """``(count, span in seconds, [entities])`` for a case that says how
+    many times something changed over a span, or None. The entities are
+    the case's own, its evidence's and those its words name, of a domain
+    that flips (`FLIP_DOMAINS`)."""
+    if not isinstance(case, dict):
+        return None
+    words = " ".join(str(case.get(k) or "") for k in ("claim", "text",
+                                                       "detail"))
+    m = _CHANGES_RE.search(words)
+    if not m:
+        return None
+    try:
+        count = int(m.group("n").replace(",", ""))
+    except ValueError:
+        return None
+    raw = (m.group("span") or "1").lower()
+    span = 1.0 if raw in ("a", "an", "one") else float(raw)
+    unit = m.group("unit").lower()
+    span *= (86400.0 if unit.startswith("d") else
+             3600.0 if unit.startswith("h") else 60.0)
+    if span <= 0 or span * FLIP_MIN_WINDOWS > FLIP_WEEK_S:
+        return None
+    ents: list[str] = []
+    for eid in ([str(case.get("entity_id") or "")]
+                + [str(r.get("entity") or "") for r in case.get("evidence") or ()
+                   if isinstance(r, dict)]
+                + [e.group(0) for e in _ENTITY_IN_WORDS_RE.finditer(words)]):
+        if eid.split(".", 1)[0] in FLIP_DOMAINS and eid not in ents:
+            ents.append(eid)
+    return (count, span, ents) if ents else None
+
+
+def _span_words(seconds: float, last: bool = False) -> str:
+    """A span as "8 hours" / "an hour", or after "the last" as "hour"."""
+    if seconds >= 86400 and seconds % 86400 == 0:
+        n, one = int(seconds // 86400), ("day", "a day")
+    elif seconds >= 3600:
+        n, one = round(seconds / 3600.0, 1), ("hour", "an hour")
+        if n != 1:
+            return f"{n:g} hours"
+    else:
+        n, one = max(1, int(round(seconds / 60.0))), ("minute", "a minute")
+    if n == 1:
+        return one[0] if last else one[1]
+    return f"{n:g} {one[0]}s"
+
+
+# The states a device is in when it has stopped answering.
+_GONE = ("unavailable", "unknown")
+
+
+def _flip_times(pts: list, gone: bool = False) -> list[float]:
+    """When the state changed, off raw history points; with ``gone``, only
+    when it stopped answering. Going unavailable and coming back are
+    changes too, but "went unavailable 4 times" is not a rate of changes:
+    a sensor that flips all day and dropped out four times is inside its
+    week by the one and far outside it by the other."""
+    out, last = [], None
+    for ts, state in pts:
+        state = str(state or "").strip().lower()
+        if not state:
+            continue
+        if (last is not None and state != last
+                and (not gone or (state in _GONE and last not in _GONE))):
+            out.append(ts)
+        last = state
+    return out
+
+
+def _week_of_changes(pts: list, span: float, now: float,
+                     gone: bool = False):
+    """``(count in the last span, [count in each earlier span of the week
+    before])`` off raw history (`_flip_times`), or None when the record
+    does not cover `FLIP_MIN_WINDOWS` earlier spans."""
+    if not pts:
+        return None
+    first = pts[0][0]
+    flips = _flip_times(pts, gone)
+    current = sum(1 for t in flips if now - span < t <= now)
+    windows = []
+    k = 1
+    while k * span <= FLIP_WEEK_S:
+        start, end = now - (k + 1) * span, now - k * span
+        if start < first:
+            break
+        windows.append(sum(1 for t in flips if start < t <= end))
+        k += 1
+    if len(windows) < FLIP_MIN_WINDOWS:
+        return None
+    return current, windows
+
+
+def _usual(windows: list[int]) -> int:
+    return int(round(sorted(windows)[len(windows) // 2]))
+
+
+def _inside_week(current: int, windows: list[int]) -> bool:
+    """Whether a count is inside its week's quietest-to-busiest range. A
+    count a little past it is still its range: a stretch of exactly the
+    same length is never counted twice alike."""
+    slack = max(FLIP_SLACK_MIN, math.ceil(FLIP_SLACK_SHARE * _usual(windows)))
+    return min(windows) - slack <= current <= max(windows) + slack
+
+
+def changes_against_week(case: dict, history: dict | None, now: float,
+                         name=None) -> tuple[str, dict, str]:
+    """``(verdict, case, why)`` for a case that says how often something
+    changed, read against that entity's own week (#2487).
+
+    The count that is judged is the one the house recorded over the stated
+    span up to now, never the case's figure, and it is read against every
+    earlier span of the same length in the week before: between its
+    quietest and its busiest one is that entity's usual (``refuse``, with
+    the figures), so neither "too often" nor "too seldom" is said of a
+    rate it keeps every week. Outside it is ``ok``. Either way the case
+    comes back with a sentence that sets the usual beside the current count and an evidence row saying
+    the same (a refused one is filed only over a never-ignore floor).
+    Of several entities the case names, and of every change or only the
+    times it stopped answering (`_flip_times`), it is refused only when
+    every count read is inside its week; otherwise the one outside nearest
+    the stated count is the one said. No such claim,
+    no history, or a record shorter than `FLIP_MIN_WINDOWS` spans:
+    ``ok`` with the case as it was — nothing read refuses nothing."""
+    stated = stated_changes(case)
+    if stated is None or not isinstance(history, dict):
+        return "ok", case, ""
+    count, span, ents = stated
+    read = []
+    for eid in ents:
+        pts = _points(history.get(eid))
+        for gone in (False, True):
+            week = _week_of_changes(pts, span, now, gone)
+            if week is not None:
+                read.append((not _inside_week(*week), abs(week[0] - count),
+                             gone, eid, week))
+    if not read:
+        return "ok", case, ""
+    # Refused only when nothing read is outside its week: a measure that
+    # is outside is the one said, nearest the stated count first.
+    read.sort(key=lambda r: (not r[0], r[1], r[2]))
+    outside, _gap, gone, eid, (current, windows) = read[0]
+    usual = _usual(windows)
+    least, most = min(windows), max(windows)
+    label = (name(eid) if callable(name) else "") or "it"
+    did = "stopped answering" if gone else "changed"
+    each, last = _span_words(span), _span_words(span, last=True)
+    said = (f"In the last {last} {label} {did} {current} times; over the "
+            + (f"week before it usually {did} about {usual} times in "
+               f"{each}, never fewer than {least} or more than {most}."
+               if least != most else
+               f"week before it {did} {most} times in each {last}."))
+    out = dict(case)
+    detail = str(out.get("detail") or "").strip()
+    out["detail"] = f"{detail} {said}".strip() if detail else said
+    out["evidence"] = list(out.get("evidence") or []) + [{
+        "entity": eid,
+        "value": f"{current} {'times stopped answering' if gone else 'changes'}"
+                 f" in {each}; usually {usual}"
+                 + (f" ({least} to {most})" if least != most else ""),
+        "when": "the past week"}]
+    if not outside:
+        return "refuse", out, textclip.clip(
+            f"{label[:1].upper()}{label[1:]} {did} {current} times in the "
+            f"last {last}; in the "
+            f"week before it {did} "
+            f"{f'{least} to {most}' if least != most else most} times in {each} "
+            f"(usually {usual}), so this is its usual rate", MAX_WHY)
+    return "ok", out, ""
 
 
 def _no_placeholder(value) -> str:

@@ -2,6 +2,15 @@
 
 All notable changes to **brAIn**, newest first. This project adheres to [Semantic Versioning](https://semver.org).
 
+## 5.5.178
+
+### Fixed
+
+- A study of the house's automations no longer files a clash between two automations it never saw happen: one with nothing in the history, logbook or traces to show it is asked as a question instead, and one that did happen says which automation to change and what condition to add, rather than "Ask brAIn in the chat" (#2493).
+- brAIn no longer says a sensor switched "150 times in 8 hours" as if that were news when it switches that often every day: the count is checked against the same entity's own week, both its changes and the times it stopped answering, and when it is unusual the finding gives the usual figure beside today's (#2487).
+- An offline hub or gateway is described by what its registry record says it is, and the finding now names the sensors that stopped with it, whether they are its own entities or devices behind it; a Wi-Fi device that has stopped answering gets the same line (#2486).
+- A freezer probe that reports in °F is no longer called too warm because its reading was weighed against a °C target before it was converted: a comparison that would come out the other way once the units agree is not filed. A rise or a rate written beside the reading is not taken for the target (#2489).
+
 ## 5.5.177
 
 ### Fixed
