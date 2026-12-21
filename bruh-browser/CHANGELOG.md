@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.4.14
+
+### Fixed
+
+- A failed, stopped or old errand's card says how old its price is ("seen 6 days ago") beside the total, and greys a delivery promise whose day has passed, saying so (#2502).
+- With every setup step done, Setup is one short "All set, last tested …" line with Test again and Show the steps, instead of two Test cards and the whole list; a step that is not done still opens the list (#2503).
+
 ## 0.4.13
 
 ### Changed
