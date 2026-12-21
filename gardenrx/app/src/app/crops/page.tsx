@@ -21,6 +21,7 @@ import { cropStatusWord, topStage } from '@/lib/crop-season-state';
 import { CropsBoard, type CropCardModel, type CovCell } from '@/components/crops/crops-board';
 import { needsCoverageNow, dueTypes, cropStages, groupStages } from '@/lib/coverage-season';
 import { isAnnualCrop } from '@/lib/crop-catalog';
+import { restingPlan } from '@/lib/off-season';
 
 export const dynamic = 'force-dynamic';
 
@@ -142,6 +143,9 @@ export default async function CropsPage() {
     const annual = isAnnualCrop(crop.name, gName);
     const category =
       (gName && GROUP_CATEGORY[gName]) ?? (ORCHARD_NONGROUP.has(crop.name) ? 'Orchard' : 'Garden');
+    // A resting crop's next stage and its day, on the calendar Today dates
+    // the garden's spring by, so the Crops list can put the next to wake first.
+    const wake = resting && top ? (restingPlan(gName, top, now)?.wake ?? null) : null;
 
     return {
       id: crop.id,
@@ -161,6 +165,7 @@ export default async function CropsPage() {
       protection,
       resting,
       annual,
+      wake: wake ? { text: `${wake.label} around ${wake.on}`, daysAway: wake.daysAway } : null,
       due: due.length > 0,
     };
   });

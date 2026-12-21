@@ -14,6 +14,7 @@ import { fetchCrops, fetchVarieties, fetchVarietyStages, fetchCropGroups } from 
 import { applyPhenology } from '@/lib/phenology';
 import { mostlyResting, cropStages, groupStages, needsCoverageNow } from '@/lib/coverage-season';
 import { dailyRainfall, rainfallSummary } from '@/lib/rainfall';
+import { nextSprayJob } from '@/lib/off-season';
 import { RatingPill } from '@/components/status';
 import { SprayWindow3Day } from '@/components/today/spray-window-3day';
 import { RainTracker } from '@/components/rain-tracker';
@@ -89,6 +90,27 @@ export default async function WeatherPage() {
   const dormant = mostlyResting(stagesByCrop);
   // No crop growing: no watering advice, as on Today.
   const growing = stagesByCrop.some((s) => needsCoverageNow(s));
+  // With nothing due, the spray window draws no hours (green cells would
+  // offer a spray no crop needs) and names the next sprayer job instead, from
+  // the resting crops' own calendar, as Today's off-season rows date it.
+  const groupName = new Map(cropGroups.map((g) => [g.id, g.name]));
+  const nextSpray = sprayDue
+    ? null
+    : nextSprayJob(
+        crops.flatMap((c, i) =>
+          stagesByCrop[i].length && !needsCoverageNow(stagesByCrop[i])
+            ? [
+                {
+                  name: c.name,
+                  groupName: c.crop_group_id ? (groupName.get(c.crop_group_id) ?? null) : null,
+                  stage: stagesByCrop[i][0].stage,
+                },
+              ]
+            : []
+        ),
+        new Date()
+      );
+  const showWindow = sprayDue || nextSpray != null;
   const rainSummary = rainDaily.length ? rainfallSummary(rainDaily, { dormant }) : null;
 
   // Good now by the grid's own rule: a good rating in daylight (the grid greys dark hours).
@@ -142,7 +164,7 @@ export default async function WeatherPage() {
         </div>
       )}
 
-      <div className="wx-hero">
+      <div className={`wx-hero${showWindow ? '' : ' is-single'}`}>
         {/* conditions now */}
         <div className="card panel">
           <div className="mb-3 flex items-center gap-3">
@@ -181,15 +203,37 @@ export default async function WeatherPage() {
           </div>
         </div>
 
-        {/* 3-day spray window */}
-        <div className="card panel">
-          <SectionHeader
-            inCard
-            icon={<Sprout className="size-4 text-leaf" />}
-            title="3-day spray window"
-          />
-          <SprayWindow3Day hourly={hourly} daily={daily} />
-        </div>
+        {/* 3-day spray window: the hours while a spray is due; otherwise the
+            next sprayer job and its date, and no hours. */}
+        {showWindow && (
+          <div className="card panel">
+            <SectionHeader
+              inCard
+              icon={<Sprout className="size-4 text-leaf" />}
+              title="3-day spray window"
+            />
+            {sprayDue ? (
+              <SprayWindow3Day hourly={hourly} daily={daily} />
+            ) : (
+              nextSpray && (
+                <div className="sw3-rest">
+                  <div className="sw3-rest-head">
+                    {nextSpray.open
+                      ? 'Spray window open now, if you want it'
+                      : `Next spray window from ${nextSpray.from}`}
+                  </div>
+                  <div>
+                    {nextSpray.names}: {nextSpray.does[0].toLowerCase()}
+                    {nextSpray.does.slice(1)}.
+                  </div>
+                  <div className="text-ink-3">
+                    Hour-by-hour spray conditions show here while a crop needs cover.
+                  </div>
+                </div>
+              )
+            )}
+          </div>
+        )}
       </div>
 
       {/* forecast strip */}

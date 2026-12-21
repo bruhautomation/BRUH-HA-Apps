@@ -14,6 +14,7 @@ import {
   Sprout,
   Map as MapIcon,
   TriangleAlert,
+  Moon,
 } from 'lucide-react';
 import { Dialog, DialogContent, DialogHeader, DialogTitle } from '@/components/ui/dialog';
 import { Input } from '@/components/ui/input';
@@ -53,6 +54,9 @@ export type CropCardModel = {
   resting: boolean;
   /** The catalog says it is planted each year: at rest it is finished, not dormant. */
   annual: boolean;
+  /** A resting crop's next stage and its day ("Bud Break around Feb 5"), and
+   *  how many days away that is; null when its calendar has no date. */
+  wake: { text: string; daysAway: number } | null;
   /** Fungicide or insecticide lapsed (the same rule Today's attention list uses). */
   due: boolean;
 };
@@ -82,6 +86,21 @@ function restingNote(resting: number, finished: number): string {
 
 function listNames(names: string[]): string {
   return names.length < 2 ? names.join('') : `${names.slice(0, -1).join(', ')} and ${names.at(-1)}`;
+}
+
+/** Resting crops in one group per state word the cards use ("Dormant",
+ *  "Finished for the year"), each next-to-wake first, and the group whose
+ *  first crop wakes soonest first. */
+function restingGroups(list: CropCardModel[]): Array<{ word: string; crops: CropCardModel[] }> {
+  const away = (c: CropCardModel) => c.wake?.daysAway ?? Infinity;
+  const byWord = new Map<string, CropCardModel[]>();
+  for (const c of [...list].sort((a, b) => away(a) - away(b) || a.name.localeCompare(b.name))) {
+    const word = c.stageLabel ?? 'Resting';
+    byWord.set(word, [...(byWord.get(word) ?? []), c]);
+  }
+  return [...byWord]
+    .map(([word, crops]) => ({ word, crops }))
+    .sort((a, b) => away(a.crops[0]) - away(b.crops[0]) || a.word.localeCompare(b.word));
 }
 
 function urgency(c: CropCardModel): number {
@@ -128,6 +147,12 @@ export function CropsBoard({
   }, [cards, cat, q, sort]);
 
   const grouped = cat === 'all' && sort === 'priority';
+  // In priority order with no search, resting crops fold into one group per
+  // state below the growing ones: off season they are most of the list and
+  // ask nothing. A search or another order lists every card.
+  const foldResting = sort === 'priority' && q.trim() === '';
+  const resting = foldResting ? restingGroups(filtered.filter((c) => c.resting)) : [];
+  const shown = foldResting ? filtered.filter((c) => !c.resting) : filtered;
   const restingCount = filtered.filter((c) => c.resting).length;
   const finishedCount = filtered.filter((c) => c.resting && c.annual).length;
   const growing = filtered.filter((c) => !c.resting).map((c) => c.name);
@@ -182,7 +207,7 @@ export function CropsBoard({
         <AddCropButton cropGroups={cropGroups} existing={cards.map((c) => c.name)} />
       </div>
 
-      {restingCount > 0 && (
+      {restingCount > 0 && !foldResting && (
         <p className="text-sm text-ink-3">
           {restingNote(restingCount, finishedCount)}
           {growing.length > 0 && growing.length <= 3 && ` Still growing: ${listNames(growing)}.`}
@@ -191,7 +216,7 @@ export function CropsBoard({
 
       {grouped ? (
         categories.map((category) => {
-          const list = filtered.filter((c) => c.category === category);
+          const list = shown.filter((c) => c.category === category);
           if (!list.length) return null;
           const Icon = CATEGORY_ICON[category] ?? Leaf;
           const due = list.filter((c) => c.due).length;
@@ -214,18 +239,54 @@ export function CropsBoard({
             </section>
           );
         })
-      ) : (
+      ) : shown.length > 0 ? (
         <div className="crop-grid">
-          {filtered.map((c) => (
+          {shown.map((c) => (
             <CropCard key={c.id} c={c} />
           ))}
         </div>
+      ) : null}
+
+      {resting.length > 0 && (
+        <section className="sec">
+          <SectionHeader
+            icon={<Moon className="size-4" />}
+            title="Resting"
+            meta={`${restingCount} ${restingCount === 1 ? 'crop' : 'crops'} · no spray cover needed now`}
+          />
+          <div className="rest-groups">
+            {resting.map((g) => {
+              const first = g.crops[0];
+              return (
+                <details key={g.word} className="rest-group">
+                  <summary>
+                    <ChevronRight className="rg-chev size-4" />
+                    <span className="rg-word">{g.word}</span>
+                    <span className="rg-count">{g.crops.length}</span>
+                    {first.wake && (
+                      <span className="rg-next">
+                        Next: {first.name}, {first.wake.text}
+                      </span>
+                    )}
+                  </summary>
+                  <div className="crop-grid">
+                    {g.crops.map((c) => (
+                      <CropCard key={c.id} c={c} wakeLine />
+                    ))}
+                  </div>
+                </details>
+              );
+            })}
+          </div>
+        </section>
       )}
     </PageShell>
   );
 }
 
-function CropCard({ c }: { c: CropCardModel }) {
+/** `wakeLine`: in a resting group, which already names the state, the card
+ *  says when the crop wakes instead. */
+function CropCard({ c, wakeLine = false }: { c: CropCardModel; wakeLine?: boolean }) {
   const accent =
     c.phiActive || c.protection === 'red'
       ? 'var(--danger)'
@@ -263,11 +324,13 @@ function CropCard({ c }: { c: CropCardModel }) {
         <div className="min-w-0 flex-1">
           <div className="cc-name">{c.name}</div>
           <div className="cc-var">
-            {c.stageLabel && (
-              <span className="cc-stage" style={{ ['--stg' as string]: c.stageColor }}>
-                <span className="dot" /> {c.stageLabel}
-              </span>
-            )}
+            {wakeLine
+              ? c.wake && <span className="cc-stage">{c.wake.text}</span>
+              : c.stageLabel && (
+                  <span className="cc-stage" style={{ ['--stg' as string]: c.stageColor }}>
+                    <span className="dot" /> {c.stageLabel}
+                  </span>
+                )}
             <span>
               {c.varietyCount
                 ? `${c.varietyCount} ${c.varietyCount === 1 ? 'variety' : 'varieties'}`

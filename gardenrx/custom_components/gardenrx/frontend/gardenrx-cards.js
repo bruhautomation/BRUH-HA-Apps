@@ -144,8 +144,6 @@ const css = (morph) => `
   .field.pick::after { content: ''; position: absolute; right: 16px; top: 50%; width: 7px; height: 7px;
     border-right: 2px solid var(--g-muted); border-bottom: 2px solid var(--g-muted);
     transform: translateY(-70%) rotate(45deg); pointer-events: none; }
-  /* A field Log harvest still needs, marked while the button is off. */
-  .field.need > select, .field.need > input { border-color: var(--g-accent); }
   @media (pointer: coarse) { select, input { font-size: 16px; } }
   .form { display: grid; grid-template-columns: repeat(auto-fit, minmax(120px, 1fr)); gap: 8px; }
   .form .wide { grid-column: 1 / -1; }
@@ -268,20 +266,22 @@ class GardenHarvestCard extends GardenCard {
   setConfig(config) {
     super.setConfig({ show_form: true, crops: 6, recent: 5, ...(config || {}) });
     // `unit` stays empty until the person picks one: until then the box shows
-    // the unit last used (`_unit`).
+    // the unit last used for the chosen crop, else the house's (`_unit`).
     this._form = { crop: '', variety: '', weight: '', unit: '', date: todayLocal() };
   }
 
   /** The unit the form logs in: the one picked, else the one last used for
-   *  the chosen crop, else the one last used for any pick, else lb. */
+   *  the chosen crop, else the house's: lb, the unit every figure on the card
+   *  and in the app is said in. Another crop's last unit is not borrowed: one
+   *  pick weighed in grams opened every crop's form on "g". */
   _unit(a) {
     const units = a.units || ['lb'];
     const f = this._form;
     if (f.unit && units.includes(f.unit)) return f.unit;
-    const recent = (a.recent || []).filter((h) => units.includes(h.unit));
-    const forCrop = f.crop ? recent.find((h) => String(h.crop_id) === String(f.crop)) : null;
-    const last = forCrop || recent[0];
-    return last ? last.unit : units.includes('lb') ? 'lb' : units[0];
+    const forCrop = f.crop
+      ? (a.recent || []).find((h) => String(h.crop_id) === String(f.crop) && units.includes(h.unit))
+      : null;
+    return forCrop ? forCrop.unit : units.includes('lb') ? 'lb' : units[0];
   }
 
   getCardSize() { return 6; }
@@ -321,11 +321,11 @@ class GardenHarvestCard extends GardenCard {
 
     const form = cfg.show_form && crops.length ? `<div class="section"><div class="label">Log a harvest</div>
       <div class="form">
-        <span class="field pick${needCrop ? ' need' : ''}" data-need="crop"><select data-f="crop" aria-label="Crop"><option value="">Crop…</option>
+        <span class="field pick"><select data-f="crop" aria-label="Crop"><option value="">Crop…</option>
           ${crops.map((c) => `<option value="${c.id}" ${String(c.id) === String(f.crop) ? 'selected' : ''}>${esc(c.name)}</option>`).join('')}</select></span>
         ${varieties.length ? `<span class="field pick"><select data-f="variety" aria-label="Variety"><option value="">Any variety</option>
           ${varieties.map((v) => `<option value="${v.id}" ${String(v.id) === String(f.variety) ? 'selected' : ''}>${esc(v.name)}</option>`).join('')}</select></span>` : ''}
-        <span class="field${needWeight ? ' need' : ''}" data-need="weight"><input data-f="weight" type="number" inputmode="decimal" min="0" step="any" placeholder="Amount" aria-label="Amount" value="${esc(f.weight)}"></span>
+        <span class="field"><input data-f="weight" type="number" inputmode="decimal" min="0" step="any" placeholder="Amount" aria-label="Amount" value="${esc(f.weight)}"></span>
         <span class="field pick"><select data-f="unit" aria-label="Unit">${(a.units || ['lb']).map((u) => `<option ${u === unit ? 'selected' : ''}>${esc(u)}</option>`).join('')}</select></span>
         <span class="field"><input data-f="date" type="date" aria-label="Date" value="${esc(f.date)}"></span>
         <div class="actions log wide"><button class="primary" data-act="log" ${this._busy || needCrop || needWeight ? 'disabled' : ''}>Log harvest</button>
@@ -369,8 +369,6 @@ class GardenHarvestCard extends GardenCard {
           const btn = root.querySelector('[data-act="log"]');
           const needWeight = !(Number(this._form.weight) > 0);
           if (btn) btn.disabled = this._busy || !this._form.crop || needWeight;
-          const box = root.querySelector('[data-need="weight"]');
-          if (box) box.classList.toggle('need', needWeight);
           const hint = root.querySelector('[data-hint]');
           if (hint) hint.textContent = this._logHint();
           return;
