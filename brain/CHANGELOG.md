@@ -8,6 +8,12 @@ All notable changes to **brAIn**, newest first. This project adheres to [Semanti
 
 - The Claude connector is switched on and off in brAIn's own ⚙ Settings › Features › **Claude connector**, with this home's address, a Copy button and the steps to add it in Claude, all in one place. It is the same switch as `switch.brain_system_claude_connector` in Home Assistant, so an automation can still drive it. Settings › Sources now points there. If Home Assistant has not restarted since the update that added the connector, Features says so.
 
+### Added
+
+- Through the Claude connector, tell Claude how a finding ended ("I replaced that battery", "that's normal here", "put it on my to-do list") and it ends it on the Findings tab as your own answer, as the tab's buttons do. Only Claude through the connector can do this; the brAIn chat keeps its buttons.
+- A new tool, `task_manager_status`, tells Claude, the chat and the terminal what BRUH Task Manager measures: the machine's CPU and memory, the busiest apps and any app running away. It is offered only where BRUH Task Manager is installed.
+- Claude through the connector is told there is no brAIn screen or approval card beside it, so it says what it is about to change before it changes it.
+
 ## 5.5.179
 
 ### Fixed

@@ -37,7 +37,8 @@ MCP_PREFIX = "mcp__home-assistant__"
 # The MCP tools the gate stands in front of: every acting tool on
 # `engine.ANALYST_DENIED`, less the ones that change nothing in a house
 # (`offer_resolutions` puts buttons on a screen; `send_notification` sends a
-# message; `render_template` and `get_camera_snapshot` read). The hook keeps
+# message; `render_template` and `get_camera_snapshot` read; `end_finding`
+# ends one of brAIn's own reports, and only on the connector). The hook keeps
 # its own copy of this set because it must answer without the panel, and a
 # test holds the two equal.
 GATED_MCP = frozenset({

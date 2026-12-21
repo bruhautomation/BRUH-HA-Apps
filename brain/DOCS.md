@@ -1597,6 +1597,16 @@ What Claude can and cannot do there:
   through the connector", and can be put back from there like any other.
 - Claude can search what was said in the brAIn chat and terminal
   (`search_conversations`), as you can there.
+- Ask what needs attention, then tell Claude how a finding ended: "I
+  replaced that battery" (done), "that's normal here" (not a problem; your
+  reason is what brAIn learns), or "put it on my to-do list". Claude ends it
+  on the Findings tab as your own answer (`end_finding`), and you can put it
+  back from History. Only Claude through the connector has this tool.
+- With BRUH Task Manager installed, Claude can say what is using the
+  machine's CPU and memory (`task_manager_status`). Restarting or stopping
+  an app stays in Task Manager.
+- The connector has no shell and no file access: it reaches your house from
+  the internet, so it gets brAIn's tools and nothing else.
 - To stop a Claude account for good, remove the connector in Claude and
   delete its refresh token in your Home Assistant profile › Security. The
   switch alone closes the door while it is off, whatever token Claude holds.
