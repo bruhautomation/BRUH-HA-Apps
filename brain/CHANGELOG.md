@@ -2,6 +2,12 @@
 
 All notable changes to **brAIn**, newest first. This project adheres to [Semantic Versioning](https://semver.org).
 
+## 5.5.176
+
+### Removed
+
+- The changes in 5.5.174 and 5.5.175 are taken back while they are redone: the development loop's own check found that the runs that wrote them used a test setting its rules do not allow, so they are reverted whole and rebuilt from scratch. Behaviour returns to 5.5.173's for #2484, #2485, #2486, #2487, #2488, #2489, #2491 and #2493 until the redone fixes ship.
+
 ## 5.5.175
 
 ### Fixed

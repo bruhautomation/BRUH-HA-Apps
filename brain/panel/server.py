@@ -16777,15 +16777,10 @@ async def _asked_steps(states: dict, now: float) -> int:
     return sent
 
 
-async def _resident_history_gates(case: dict, now: float,
-                                  floor: bool = False) -> tuple[str, dict]:
+async def _resident_history_gates(case: dict, now: float) -> tuple[str, dict]:
     """``(why, case)``: why the history refuses a case, or "" with the case
     as it may be filed — its stated open duration corrected when the door
-    is still open for a different time than it said (#580), and a stated
-    count of changes read against that entity's own week (#2487): refused
-    at its usual rate, else filed with the usual beside it. A signal the
-    never-ignore floors hold (``floor``) is never refused by the count,
-    only given its week."""
+    is still open for a different time than it said (#580)."""
     stated = resident.stated_open(case, _device_class)
     if stated:
         history = await _recent_history(stated[1], stated[0] / 60.0 + 3, now)
@@ -16796,17 +16791,7 @@ async def _resident_history_gates(case: dict, now: float,
         if verdict == "correct":
             log.info("a case's open duration was corrected from the "
                      "history: %s", why)
-            case = fixed
-    changes = resident.stated_changes(case)
-    if changes:
-        history = await _recent_history(
-            changes[2], (resident.FLIP_WEEK_S + changes[1]) / 3600.0, now)
-        verdict, fixed, why = resident.changes_against_week(
-            case, history, now,
-            name=lambda e: str((_NAMES.get(e) or {}).get("name") or ""))
-        if verdict == "refuse" and not floor:
-            return why, case
-        case = fixed
+            return "", fixed
     return "", case
 
 
@@ -18961,8 +18946,7 @@ async def _resident_investigate(signal: dict, now: float, thinking: str,
     # "Open for 70 minutes" is read against the door's own last open and
     # close (#580).
     if not waits:
-        waits, case = await _resident_history_gates(
-            case, now, floor=bool(resident.never_ignore(signal)[0]))
+        waits, case = await _resident_history_gates(case, now)
     if waits:
         RESIDENT_STATE["refused"] = RESIDENT_STATE.get("refused", 0) + 1
         log.info("an investigation of %s claimed what the house already "
@@ -22607,18 +22591,6 @@ def _closure_rows(store: dict) -> list[dict]:
     return rows
 
 
-def _placed_not_air() -> set[str]:
-    """The sensors whose place the owner described in a Wrong's words
-    (`ROOM_AIR_SAID_RULE`, read by the correction's second look). Unread
-    is none: the checks read the same rule live."""
-    try:
-        return {eid for eid, rules in facts_store.exception_map().items()
-                if checks._util.ROOM_AIR_SAID_RULE in rules}
-    except Exception as exc:  # noqa: BLE001 — unread settles nothing
-        log.debug("could not read where sensors sit: %s", exc)
-        return set()
-
-
 def _broken_thermometers(rooms: dict) -> set[str]:
     """The modelled thermometers the owner has said are broken since the
     nightly pass (#1202): their answer about that sensor alone
@@ -22691,11 +22663,6 @@ def _thermal_payload(store: dict) -> dict:
     # A sensor the owner marked as not reading the room's air since the
     # nightly pass is shown as the pass will file it, not as a room (#1082).
     marked = thermal.marked_not_air()
-    # And one whose place the owner described (in a box, a cabinet; the
-    # correction's second look, `ROOM_AIR_SAID_RULE`): the room-heat checks
-    # leave it out (`checks.thermal._room_air`), and a look reading this
-    # must not find the box "losing heat" either (#2485).
-    placed = _placed_not_air() - marked
     # And one the owner called broken since (#1202): not measured, never
     # a room with numbers that look fine.
     broken = _broken_thermometers(store.get("rooms") or {})
@@ -22714,8 +22681,7 @@ def _thermal_payload(store: dict) -> dict:
                 "area_aliases": [str(a) for a in area_aliases.get(area_id) or []]}
 
     for eid, entry in sorted((store.get("rooms") or {}).items()):
-        if (not isinstance(entry, dict) or eid in marked or eid in broken
-                or eid in placed):
+        if not isinstance(entry, dict) or eid in marked or eid in broken:
             continue
         ends = (entry.get("coolest"), entry.get("warmest"))
         warm = None
@@ -22765,13 +22731,6 @@ def _thermal_payload(store: dict) -> dict:
                                "area": entry.get("area"),
                                "reason": "you said it does not measure the "
                                          "room's air"}
-    for eid in placed - broken:
-        entry = (store.get("rooms") or {}).get(eid)
-        if isinstance(entry, dict):
-            unmeasured[eid] = {"name": entry.get("name"),
-                               "area": entry.get("area"),
-                               "reason": "you said where it sits, so it does "
-                                         "not measure the room's air"}
     for eid in broken:
         entry = (store.get("rooms") or {}).get(eid)
         if isinstance(entry, dict) and eid not in marked:
@@ -27122,7 +27081,7 @@ async def _end_finding(finding: dict, spec: dict, note: str, *,
                             or not _exception_rule(finding, note)[0]):
             # What the press wrote, said back in one line (#1479) — a rule,
             # never the reason kept alone (`_record_reason`).
-            payload["said"] = _said_back(finding, note)
+            payload["said"] = _said_back(finding)
         if written:
             # Private to the press that made it: the route turns it into
             # the undo token and takes it off the payload (`_ending_undo`).
@@ -27208,21 +27167,6 @@ def _asks_to_stop(finding: dict, note: str) -> bool:
     return not any(_floor_covers(e, check_id) for e in [eid, *items] if e)
 
 
-def _stops_advice(finding: dict, note: str) -> bool:
-    """A "stop telling me" answer (`_asks_to_stop`) on a row of a check
-    whose rows are advice about the whole house (its catalog's
-    `house_advice`: the frost warning), filed on no entity of its own: the
-    things it names are what one night put at risk, and the answer is
-    about the advice. Decided from the row and the catalog; the words only
-    say it is "stop telling me" (`corrections.stops_telling`)."""
-    if str(finding.get("entity_id") or ""):
-        return False
-    check_id = corrections.check_of(finding)
-    if not (checks.get_check(check_id) or {}).get("house_advice"):
-        return False
-    return _asks_to_stop(finding, note)
-
-
 def _floor_covers(eid: str, check_id: str) -> bool:
     """Whether no correction may be written on this entity for this check
     (`corrections.never_covered`: a lock, an alarm, a safety class on it or
@@ -27240,7 +27184,7 @@ def _floor_covers(eid: str, check_id: str) -> bool:
         return True
 
 
-def _said_back(finding: dict, note: str = "") -> str:
+def _said_back(finding: dict) -> str:
     """The one line a Wrong that wrote a rule is answered with (#1479):
     what was understood, by the thing's name — "Got it — brAIn won't raise
     this about the hall remote again". Built by code from the rule's own reach (this
@@ -27251,10 +27195,6 @@ def _said_back(finding: dict, note: str = "") -> str:
     eid = str(finding.get("entity_id") or "")
     name = str((_NAMES.get(eid) or {}).get("name") or "").strip()
     items = findings_store.clean_items(finding.get("items"))
-    if note and _stops_advice(finding, note):
-        # The rule `_stops_advice` wrote: the advice, for the house.
-        return (f"Got it — {who} won't give this advice again until you "
-                "turn it back on in Knowledge › Rules you set")
     if name:
         about = f" about {name}"
     elif len(items) > 1:
@@ -27490,12 +27430,6 @@ def _exception_rule(finding: dict, note: str = "") -> tuple[str, list[str]]:
         for item in findings_store.clean_items(finding.get("items")):
             if item not in subjects and not _floor_covers(item, check_id):
                 subjects.append(item)
-        if note and _stops_advice(finding, note):
-            # "Stop reminding me about freezing" on advice about the whole
-            # house (#2485): the answer is about the advice, not about the
-            # things one night named, so the rule is the check's, for the
-            # house, until it is taken back in Knowledge.
-            return (check_id, [f"check:{check_id}"])
         return (check_id, subjects)
     if source == findings_store.RESIDENT_SOURCE:
         return "resident", _finding_subjects(finding)
@@ -27653,27 +27587,6 @@ def _record_exception(finding: dict, note: str) -> list[str]:
     """
     if _unwatchable_condition(finding, note):
         return _ask_about_condition(finding, note)
-    return _record_rule(finding, note) + _record_leave_out(finding, note)
-
-
-def _record_leave_out(finding: dict, note: str) -> list[str]:
-    """"Ignore this sensor", "it isn't worth tracking", "not in use",
-    "broken, ignore" typed with a Wrong on a report about one thing
-    (#2484): the owner asking for the thing to be left out, so the rule is
-    the one Stop watching writes (`exception:*`), which every check, the
-    Resident and the summaries read (`corrections.known_faulty`). Read off
-    the whole reason by `corrections.leaves_out`, which takes nothing else
-    in it; under Stop watching's floors (`_cannot_stop_watching`: never a
-    safety, security or protected device). Returns its id, or []."""
-    if (not str(finding.get("entity_id") or "")
-            or not corrections.leaves_out(note)):
-        return []
-    got = _stop_watching(finding, note)
-    return [got["id"]] if got.get("ok") else []
-
-
-def _record_rule(finding: dict, note: str) -> list[str]:
-    """`_record_exception`'s rule on the check (or the reason kept alone)."""
     rule, subjects = _exception_rule(finding, note)
     if not rule or not subjects:
         return _record_reason(finding, note)
@@ -27758,23 +27671,18 @@ def _cannot_stop_watching(finding: dict) -> str:
     return ""
 
 
-def _stop_watching(finding: dict, words: str = "") -> dict:
-    """Write the rule. ``{"ok", "id", "name"}`` or ``{"error"}``.
-
-    ``words`` is the owner's reason when it asked for this in so many words
-    (`corrections.leaves_out`, #2484) rather than by the press: the rule
-    keeps them as its text, so Knowledge and recall show what they said."""
+def _stop_watching(finding: dict) -> dict:
+    """Write the rule. ``{"ok", "id", "name"}`` or ``{"error"}``."""
     why = _cannot_stop_watching(finding)
     if why:
         return {"error": why}
     eid = str(finding.get("entity_id") or "")
     name = str((_NAMES.get(eid) or {}).get("name") or "") or eid
     report = str(finding.get("claim") or finding.get("text") or "")
-    words = " ".join(str(words or "").split())[:corrections.MAX_REASON]
     try:
         row, _created = facts_store.add(
-            words or f"Stop watching {name}: you asked brAIn not to check "
-            "it or its device any more", subject=eid, source="correction",
+            f"Stop watching {name}: you asked brAIn not to check it or its "
+            "device any more", subject=eid, source="correction",
             predicate=facts_store.EXCEPTION_PREFIX + "*", confidence=0.95,
             about=report,
             finding_key=findings_store.normalize(finding.get("text") or ""))
@@ -27786,9 +27694,8 @@ def _stop_watching(finding: dict, words: str = "") -> dict:
     log.info("stopped watching %s at the owner's request: every house "
              "check skips it and its device", log_safe(eid))
     decision_trail.note(
-        "exception", eid, ("you asked brAIn to leave it out" if words else
-                           "you chose Stop watching")
-        + ": no house check reports on it or its device", check="*",
+        "exception", eid, "you chose Stop watching: no house check reports "
+        "on it or its device", check="*",
         source=str(finding.get("source") or ""),
         text=str(finding.get("text") or ""))
     return {"ok": True, "id": row["id"], "name": name}
