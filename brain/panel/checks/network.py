@@ -846,11 +846,12 @@ def _wifi_entries(house: House, snap: dict, now: float) -> tuple[list, list, str
         by_ap.setdefault(c["ap_mac"], []).append(c)
         ap, _e = ap_name(house, c["ap_mac"])
         radio = f" on its {c['band']} radio" if c["band"] else ""
+        said = (f"connected to {ap}{radio} but not answering "
+                f"since {when(c['since'])}")
         out.append({"entity": c["own"][0], "devices": c["devices"],
                     "name": c["name"], "network": "Wi-Fi",
                     "old": ("net.wifi_hung", c["tracker"]),
-                    "said": f"connected to {ap}{radio} but not answering "
-                            f"since {when(c['since'])}",
+                    "said": said, "about": said + _hung_about(house, c),
                     "value": "connected but unavailable", "fix": "hung"})
     for mac, clients in by_ap.items():
         if len(clients) > 1:
@@ -890,6 +891,30 @@ def _wifi_entries(house: House, snap: dict, now: float) -> tuple[list, list, str
                 f"{when(counted[-1])}: {_UNIFI_KEY_WORDS}, and those minutes "
                 "are not counted against any device.")
     return out, aps, said
+
+
+def _hung_about(house: House, client: dict) -> str:
+    """What a hung client IS and what stopped with it, off the device
+    registry: its model and maker, and its own entities (all unavailable,
+    or it would not be hung) and those of the devices that report through
+    it. A gateway for soil sensors was called a weather station and said
+    to be offline with nothing about the sensors that went with it. "" when
+    the registry says neither."""
+    devs = [house.devices[d] for d in client.get("devices") or ()
+            if d in house.devices]
+    said = house.device_said(devs[0]) if devs else ""
+    stopped = list(client.get("own") or ())
+    for dev in devs:
+        stopped += [e for e in house.served_by(str(dev.get("id") or ""))
+                    if (house.states.get(e) or {}).get("state")
+                    == "unavailable" and e not in stopped]
+    out = ""
+    if said:
+        out += f" ({said if said.startswith('made by') else 'a ' + said})"
+    if len(stopped) > 1:
+        out += (f", and {house.dependents_said(stopped)} stopped "
+                "with it")
+    return out
 
 
 def _zwave_entries(house: House, now: float) -> tuple[list, int]:
@@ -1214,7 +1239,12 @@ def connectivity(snap: dict, now: float) -> list[dict]:
     phrases = [f"{e['name']} ({e['network']}), {e['said']}" for e in listed]
     # Every device while the list fits the card's detail, and a count only
     # past that (#1334): "and 2 more" under a list that had room is a list
-    # cut for nothing.
+    # cut for nothing. What a device is and what stopped with it
+    # (`_hung_about`) is said only while every device still fits with it.
+    about = [f"{e['name']} ({e['network']}), {e.get('about') or e['said']}"
+             for e in listed]
+    if len("; ".join(about)) <= DETAIL_LIST_BUDGET:
+        phrases = about
     shown = (phrases if len("; ".join(phrases)) <= DETAIL_LIST_BUDGET
              else phrases[:DETAIL_NAMES])
     rest = len(phrases) - len(shown)
