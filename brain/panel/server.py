@@ -2283,6 +2283,37 @@ async def _brief_overnight(now: float) -> dict:
     return out
 
 
+async def _brief_causes(now: float, state: dict, night: dict) -> list[dict]:
+    """`brief.cause_names` for the things the brief is about. A thing that
+    changed before the night's logbook read has its own change read too
+    (two minutes round it, one per thing, `explain_change`'s fetch), so a
+    cause on record for an older change is not refused for want of the
+    record."""
+    subjects = _brief_subjects(state)
+    rows = list(night.get("actions") or [])
+    start = now - BRIEF_NIGHT_HOURS * 3600
+    changed = {str(st.get("entity_id") or ""): actions.parse_when(
+        st.get("last_changed")) for st in night.get("states") or ()
+        if isinstance(st, dict)}
+    for eid in subjects:
+        when = changed.get(eid)
+        if when is None or when >= start:
+            continue
+        try:
+            mined = await _activity(when - 60, when + 60, eid)
+        except Exception as exc:  # noqa: BLE001 — no record is no cause
+            log.info("brief could not read what changed %s: %s", eid, exc)
+            continue
+        if mined.get("available"):
+            rows += mined.get("actions") or []
+    try:
+        return brief.cause_names(night.get("states"), rows,
+                                 dict(_SWITCHED_ON_BY), subjects)
+    except Exception as exc:  # noqa: BLE001 — no causes, never no brief
+        log.info("brief could not read the causes: %s", exc)
+        return []
+
+
 def _house_clock(ts: float, style: str | None = None) -> str:
     """A time on the house's clock, in the house's style: "11:20 PM", and
     "Tue 9:00 AM" when it is not today (a weekly limit's reset): the one
@@ -2424,10 +2455,9 @@ async def _send_brief(now: float) -> str:
     reasons = brief.worth_saying(state)
     BRIEF_STATE["last_reasons"] = reasons
     state["routine_names"] = brief.routine_names(night.get("states"))
-    # The ones the reply may give as a cause: a run on record at the time
-    # of a change, never a name some reason's text carries (#2532).
-    state["cause_names"] = brief.cause_names(
-        state, reasons, night.get("states"), night.get("actions"))
+    # What the reply may give as a cause, each for the one change it is on
+    # record for (#2532): never a name some reason's text carries.
+    state["cause_names"] = await _brief_causes(now, state, night)
     # The held rows in brAIn's own lines, under the paragraph: never left
     # to a model that has eighty words for everything else (#2045).
     held_rows = await asyncio.to_thread(
@@ -2538,7 +2568,7 @@ async def _brief_paragraph(now: float, state: dict,
                 continue
             message = brief.without_causes(message, blamed)
             if len(brief.tidy(message)) < brief.MIN_CHARS:
-                return brief.plain_reasons(reasons) or None
+                return brief.plain_reasons(reasons, blamed) or None
         body, strays = brief.fill(brief.tidy(message), times, style)
         if strays:
             why = ("the reply wrote a time of day itself instead of the "

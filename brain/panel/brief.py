@@ -391,12 +391,9 @@ def _ran_then_said(names) -> str:
 CAUSE_WINDOW_S = 60
 # A run stamped a little after the change it caused: clocks round.
 CAUSE_SLACK_S = 2
-# How far before the earliest change the brief's reasons are about (the
-# last brief, a finding's filing, a light's switch-on) a run named in a
-# reason may lie and still be offered as a cause: a finding is filed some
-# hours after the change it is about. A run older than that, or none, is
-# not any of those changes' cause (`cause_names`, #2532).
-CAUSE_LOOKBACK_S = 24 * 3600
+# A logbook row is the change a state is in when it is stamped this close
+# to the state's own `last_changed` (the two are written a moment apart).
+CHANGE_MATCH_S = 5
 
 
 def _runs(states) -> dict[tuple[str, str], float]:
@@ -907,88 +904,101 @@ def causes_of(data) -> list[dict] | None:
             if isinstance(c, dict) and str(c.get("cause") or "").strip()]
 
 
-def cause_names(state: dict, reasons: list[str], states,
-                night_actions=None) -> list[str]:
-    """The automations and scripts the brief may give as a cause (#2532):
-    each the night's logbook recorded as the cause of a change (`by`, off
-    the change's own context), each `ran_then` found running as a light
-    left on came on, each a finding in the reasons is about, and each a
-    reason names that ran since the earliest change the reasons are about.
+def cause_names(states, night_actions=None, drivers: dict | None = None,
+                subjects=()) -> list[dict]:
+    """What the brief may give as a cause, each anchored to the one change
+    it is offered for (#2532): ``[{entity_id, name, causes}]``, the thing's
+    current state and the automations or scripts behind that change.
 
-    Being named in a reason is not enough on its own: a finding's prose
-    listing what CAN switch a light named two automations, one months
-    since it last ran and one switched off, and the brief repeated them
-    as what "may have done it". One whose last run is older than every
-    change the reasons are about, or that never ran, did not do any of
-    them, whatever text names it."""
+    A cause is behind a change only on a record of that change: the
+    logbook row of it (its own context, `by`, stamped at the state's
+    `last_changed`), or, for the automations and scripts that can switch
+    it on (`drivers`, `actions.switched_on_by`), a run started as it
+    happened (`ran_then`'s window). Nothing else is evidence: a reason's
+    text naming an automation, a finding being about one, a run hours
+    before, or a logbook row about another thing or an earlier change.
+    ``subjects`` are the entity ids the reasons are about; ``night_actions``
+    the miner's rows (the night's, and any fetched for an older change)."""
     by_entity: dict[str, str] = {}
-    last: dict[str, float | None] = {}
+    changed: dict[str, float] = {}
     for st in states or ():
         if not isinstance(st, dict):
             continue
         eid = str(st.get("entity_id") or "")
-        if not eid.startswith(("automation.", "script.")):
-            continue
         attrs = st.get("attributes") or {}
-        name = " ".join(str(attrs.get("friendly_name") or "").split())
-        if not name:
-            continue
-        by_entity[eid] = name
-        ran = _parse_iso(attrs.get("last_triggered"))
-        if name not in last or (ran or 0) > (last[name] or 0):
-            last[name] = ran
-    out: list[str] = []
+        if eid.startswith(("automation.", "script.")):
+            name = " ".join(str(attrs.get("friendly_name") or "").split())
+            if name:
+                by_entity[eid] = name
+        when = _parse_iso(st.get("last_changed"))
+        if when is not None:
+            changed[eid] = when
+    names = {eid: " ".join(str(((st.get("attributes") or {}).get(
+        "friendly_name")) or eid).split()) for st in states or ()
+        if isinstance(st, dict) for eid in [str(st.get("entity_id") or "")]}
+    found: dict[str, list[str]] = {}
 
-    def add(name) -> None:
-        name = str(name or "").strip()
-        if name and name not in out:
-            out.append(name)
+    def add(eid: str, cause) -> None:
+        cause = str(cause or "").strip()
+        if cause:
+            rows = found.setdefault(eid, [])
+            if cause not in rows:
+                rows.append(cause)
 
     for a in night_actions or ():
-        if isinstance(a, dict) and str(a.get("cause") or "") in (
+        if not isinstance(a, dict) or str(a.get("cause") or "") not in (
                 "automation", "script"):
-            add(by_entity.get(str(a.get("by") or "")))
-    morning = state.get("morning") or {}
-    for row in morning.get("left_on") or ():
-        for name in row.get("ran") or ():
-            add(name)
-    found = list(state.get("new_findings") or []) + list(
-        state.get("still_open") or [])
-    for f in found:
-        add(by_entity.get(str(f.get("entity_id") or "")))
-    # The earliest change any reason is about: the last brief, a finding
-    # filed before it that is still read out, a light on since before it.
-    stamps = [float(state.get("since") or state.get("now") or time.time())]
-    stamps += [float(f.get("ts") or 0) for f in found if f.get("ts")]
-    stamps += [float(r.get("ts") or 0) for r in morning.get("left_on") or ()
-               if r.get("ts")]
-    start = min(stamps) - CAUSE_LOOKBACK_S
-    said = "\n".join(str(r) for r in reasons or ())
-    for name, ran in last.items():
-        if ran is not None and ran >= start and _says(said, name):
-            add(name)
-    return out
+            continue
+        eid = str(a.get("entity_id") or "")
+        ts = a.get("ts")
+        if eid not in changed or ts is None:
+            continue
+        # The row of the change the state is in, never an earlier one.
+        if abs(float(ts) - changed[eid]) <= CHANGE_MATCH_S:
+            add(eid, by_entity.get(str(a.get("by") or "")))
+    runs = _runs(states)
+    for eid in dict.fromkeys(str(e) for e in subjects or ()):
+        if eid in changed:
+            for name in ran_then((drivers or {}).get(eid), runs, changed[eid]):
+                add(eid, name)
+    return [{"entity_id": eid, "name": names.get(eid, eid), "causes": causes}
+            for eid, causes in found.items()]
 
 
-def unrun_causes(causes, allowed: list[str], names: list[str]) -> list[dict]:
+def _is_thing(thing: str, row: dict) -> bool:
+    """Whether the reply's ``thing`` is ``row``'s entity: its name or its
+    id, as a whole phrase either way round ("the hall lamp" is "Hall
+    lamp")."""
+    thing = " ".join(str(thing or "").split())
+    if not thing:
+        return False
+    name = str(row.get("name") or "")
+    return bool(name) and (_says(thing, name) or _says(name, thing)) \
+        or _says(thing, str(row.get("entity_id") or ""))
+
+
+def unrun_causes(causes, allowed: list[dict], names: list[str]) -> list[dict]:
     """The causes the reply CLAIMS (its typed `causes`, #2405) that are an
-    automation or a script `cause_names` does not allow:
-    ``[{thing, cause, name}]``.
+    automation or a script with no record behind THAT thing's change
+    (`cause_names`): ``[{thing, cause, name}]``.
 
     Judged from what the reply says is a cause, never by finding a name
     in its prose: "the front door was left unlocked" names no cause,
-    whatever an automation is called. A cause is allowed only on evidence
-    that it ran when the change happened (#2532): any other one blamed has
-    no run behind it, whatever can do it or whatever text names it."""
-    ok = {" ".join(str(n).split()).casefold() for n in allowed or ()}
+    whatever an automation is called. A cause recorded for one thing is
+    no cause of another, and a thing the reply names so that it is none
+    of the recorded ones has no recorded cause (#2532)."""
     out: list[dict] = []
     for row in causes or ():
         cause = str(row.get("cause") or "")
+        thing = str(row.get("thing") or "")
         for name in names or ():
-            if _says(cause, name) and " ".join(
-                    name.split()).casefold() not in ok:
-                out.append({"thing": str(row.get("thing") or ""),
-                            "cause": cause, "name": name})
+            if not _says(cause, name):
+                continue
+            key = " ".join(name.split()).casefold()
+            if not any(_is_thing(thing, ok) and key in {
+                    " ".join(c.split()).casefold() for c in ok.get("causes") or ()}
+                    for ok in allowed or ()):
+                out.append({"thing": thing, "cause": cause, "name": name})
     return out
 
 
@@ -1019,14 +1029,24 @@ def without_causes(message: str, blamed: list[dict]) -> str:
     return " ".join(k for k in kept if k)
 
 
-def plain_reasons(reasons: list[str]) -> str:
+def plain_reasons(reasons: list[str], blamed=()) -> str:
     """The reasons in their own words, for a morning whose paragraph could
-    not be kept: whole reasons, under `MAX_WORDS`, the first always."""
+    not be kept: whole reasons, under `MAX_WORDS`, the first always. A
+    sentence of a reason naming a cause the reply was refused for
+    (``blamed``, `unrun_causes`) is left out: a finding's detail that
+    lists what can switch a light would say it again."""
     out: list[str] = []
     words = 0
     for reason in reasons or ():
         line = re.sub(r"^\[\w+\]\s*", "", str(reason or "").strip())
         line = re.sub(r"(:\s*)\[\w+\]\s*", r"\1", line)
+        if blamed:
+            # By sentence, and by the dash between a finding's text and
+            # its detail (`_finding_line`), so the news itself stays.
+            gone = [{"thing": "", "name": b["name"]} for b in blamed]
+            line = " \u2014 ".join(
+                kept for kept in (without_causes(part, gone).strip()
+                                  for part in line.split(" \u2014 ")) if kept)
         if not line:
             continue
         n = len(line.split())
