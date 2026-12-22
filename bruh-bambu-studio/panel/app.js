@@ -1142,7 +1142,11 @@ function watchTimeline(p, w) {
   // next look and why (the watcher's sentence): this line waits for a dot
   // to be pressed rather than say it a second time.
   const said = ["watching", "looking"].includes(w.status);
-  if (next && !said) { say(next); reason.prepend("Next: "); }
+  // While the camera cannot be used, no look is coming: the status line
+  // says nothing is being checked and why, and a "Next" would promise one.
+  const blocked = ["covered", "dark", "frozen", "no_camera"].includes(w.status);
+  if (next && !said && !blocked) { say(next); reason.prepend("Next: "); }
+  else if (blocked) reason.textContent = "";
   // A plan whose looks mostly could not see was not done in any sense a
   // person means: the notice up front says so, and this line says nothing.
   else if (!next) reason.textContent = done && blinds * 2 <= done ? "Every planned look is done." : "";
