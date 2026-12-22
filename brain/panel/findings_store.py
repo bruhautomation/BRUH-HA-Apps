@@ -3064,6 +3064,30 @@ def answered_wrong_about(entity_id: str, source: str) -> dict | None:
     return max(hits, key=lambda e: int(e.get("ts") or 0)) if hits else None
 
 
+def wrong_answers_about(entities) -> dict[str, dict]:
+    """``{entity: the newest Wrong a person gave a report about it, with
+    their reason}`` for these entities, whichever producer wrote the report
+    (#2534): "the lens is closed on purpose" typed under a check's row or a
+    Resident case is the household saying what that thing is like, and the
+    next report about it from anybody is read against it. Only a Wrong that
+    carries the owner's own words (`note`); a bare Wrong is the per-producer
+    fold's (`answered_wrong_about`). An entity a report named among its
+    `items` counts as well as its `entity_id`."""
+    wanted = {str(e) for e in entities or () if e}
+    if not wanted:
+        return {}
+    out: dict[str, dict] = {}
+    for e in _load_settled():
+        if e.get("kind") != "ignored" or not str(e.get("note") or "").strip():
+            continue
+        named = {str(e.get("entity_id") or "").strip(),
+                 *clean_items(e.get("items"))} & wanted
+        for eid in named:
+            if _wrong_at(e) > _wrong_at(out.get(eid)):
+                out[eid] = e
+    return out
+
+
 def wrongs_about(source: str) -> list[dict]:
     """Every Wrong a person gave a ``source`` report about an entity,
     newest first: what a producer's record is scoped to

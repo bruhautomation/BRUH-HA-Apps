@@ -2943,13 +2943,39 @@ WATCH_FILE = Path(os.environ.get("BRAIN_RESIDENT_WATCH_FILE",
 # happen again has not, and re-judging the next occurrence from scratch
 # costs one cheap look.
 WATCH_TTL_S = 14 * 86400
-# What re-opens a watched subject. Occurrences and never days, for
-# `curiosity.RETRY_EVENTS`' reason: what makes the second look different
-# from the first is that there is more to look at, and a week in which
-# nothing happened has added nothing.
+# What re-opens a watched subject, besides the fortnight (#2531). A watch
+# holds the SHAPE the look judged — the states it moved between, the range
+# its numbers stayed in, the pace it kept — and counts every further move
+# of that shape without a look, until one of three things is true:
+#
+# * a different shape: a state the watch has not seen it move to, or a
+#   number outside the range it kept (`_off_shape`);
+# * a faster pace: more moves in the last hour than `WATCH_RATE_FACTOR`
+#   times the hourly pace it kept before that hour, and at least
+#   `WATCH_RATE_MIN` (`_faster`);
+# * `WATCH_RETRY_REPEATS` separate runs of it: moves less than
+#   `WATCH_EPISODE_GAP_S` apart are one run, so three nights of a door at
+#   03:00 are three, and an evening of a sensor flapping in bursts is one.
+#
+# Occurrences and never days, for `curiosity.RETRY_EVENTS`' reason: what
+# makes the second look different from the first is that there is more to
+# look at. It counted bare moves until #2531, and a sensor that flaps in
+# bursts reached three within one look's window, so a watch on it was a
+# fresh look every ten minutes reaching the same conclusion.
 WATCH_RETRY_REPEATS = 3
+WATCH_EPISODE_GAP_S = 3600
+WATCH_RATE_FACTOR = 2.0
+WATCH_RATE_MIN = 6
+# How long after a watch its shape is still learnt from the run it judged.
+WATCH_LEARN_S = 3600
+# The moves kept by time, for the pace (the last day's, newest last).
+MAX_WATCH_MOVES = 400
+MAX_WATCH_STATES = 12
 MAX_WATCHED = 500
 MAX_WATCH_WHY = 240
+# A state a device gives when it stops answering is never learnt as part of
+# the pattern a look watched: dropping out is a different thing to look at.
+_GONE_STATES = frozenset({"unavailable", "unknown"})
 
 
 def _load_watch() -> dict[str, dict]:
@@ -2975,28 +3001,122 @@ def _save_watch(rows: dict[str, dict]) -> None:
     atomic_write.write_json(WATCH_FILE, {"watching": rows})
 
 
+def _move_of(signal: dict) -> tuple[str, float | None]:
+    """``(state, number)`` a signal moved its subject to, off its own
+    evidence row for its subject: ``("", n)`` for a number, ``(s, None)``
+    for a state that is not one, ``("", None)`` when it says neither."""
+    subject = str((signal or {}).get("subject") or "")
+    for ev in (signal or {}).get("evidence") or ():
+        if not isinstance(ev, dict) or ev.get("entity") != subject:
+            continue
+        value = str(ev.get("value") or "").strip()
+        head = value.split(" ", 1)[0]
+        try:
+            number = float(head)
+        except ValueError:
+            return value.lower()[:40], None
+        return ("", number) if math.isfinite(number) else ("", None)
+    return "", None
+
+
+def _repeats(signal: dict) -> int:
+    try:
+        return max(1, int((signal or {}).get("repeats") or 1))
+    except (TypeError, ValueError):
+        return 1
+
+
+def _learn(entry: dict, signal: dict) -> None:
+    """Widen the shape a watch holds with this signal's move."""
+    state, number = _move_of(signal)
+    if state and state not in _GONE_STATES:
+        states = [str(s) for s in entry.get("states") or ()]
+        if state not in states:
+            entry["states"] = (states + [state])[-MAX_WATCH_STATES:]
+    if number is not None:
+        lo, hi = entry.get("lo"), entry.get("hi")
+        entry["lo"] = number if lo is None else min(float(lo), number)
+        entry["hi"] = number if hi is None else max(float(hi), number)
+
+
+def _off_shape(entry: dict, signal: dict) -> bool:
+    """A move the watch has not seen this subject make: a state outside
+    the ones it learnt, or a number outside the range it kept by more than
+    half that range's width. A watch that learnt nothing of the kind
+    holds every move of it."""
+    state, number = _move_of(signal)
+    if state:
+        states = entry.get("states") or ()
+        if state in states:
+            return False
+        return bool(states) or state in _GONE_STATES
+    if number is not None and entry.get("lo") is not None:
+        lo = float(entry["lo"])
+        hi = float(entry.get("hi", lo))
+        slack = (hi - lo) / 2
+        return number < lo - slack or number > hi + slack
+    return False
+
+
+def _learning(entry: dict, now: float) -> bool:
+    """Still inside the run of moves the look watched, and within its first
+    hour: the shape is learnt from it, because the look judged the burst
+    and not only its last move. A sensor that never goes quiet for an hour
+    is one run all evening, so the hour bounds what is learnt."""
+    at = float(entry.get("at") or 0)
+    last = float(entry.get("last_seen") or at)
+    return (not int(entry.get("seen") or 0) and now - at <= WATCH_LEARN_S
+            and now - last <= WATCH_EPISODE_GAP_S)
+
+
+def _faster(entry: dict, signal: dict, now: float) -> bool:
+    """More moves in the last hour than `WATCH_RATE_FACTOR` times the pace
+    the watch kept before that hour (and at least `WATCH_RATE_MIN`). Needs
+    an hour of record before the last one: a pace read off one look's
+    window is a guess."""
+    at = float(entry.get("at") or now)
+    before = (now - 3600) - at
+    if before < 3600:
+        return False
+    times = [float(t) for t in entry.get("moves_at") or ()]
+    recent = sum(1 for t in times if t > now - 3600) + _repeats(signal)
+    earlier = (int(entry.get("moves") or 0) + int(entry.get("first") or 1)
+               - (recent - _repeats(signal)))
+    pace = max(0, earlier) * 3600 / before
+    return recent >= WATCH_RATE_MIN and recent > WATCH_RATE_FACTOR * pace
+
+
 def watch(signal: dict, why: str = "", now: float | None = None) -> dict:
     """Keep an eye on this subject. Returns the entry as it now stands.
 
-    `seen` starts at zero and counts what is WITHHELD afterwards
-    (`note_withheld`). It used to record the signal's own `repeats` and
-    re-admit when a later signal's `repeats` exceeded it by three — but
-    `repeats` is a count within one burst, almost always 1, so separate
-    recurrences on later nights never added up to anything and a watch
-    was a fourteen-day mute that called itself a follow-up.
+    `seen` starts at zero and counts the separate runs WITHHELD afterwards
+    (`note_withheld`), `moves` every move in them. The entry learns the
+    shape of what the look watched — the states, the range — from this
+    signal and the rest of its run, and keeps what an earlier watch on the
+    same subject learnt: the look that watches it again has seen that too.
     """
     now = time.time() if now is None else now
     subject = str((signal or {}).get("subject") or "")
     if not subject:
         return {}
     rows = _load_watch()
-    rows[subject] = {
+    old = rows.get(subject) or {}
+    if (now - float(old.get("at") or 0)) > WATCH_TTL_S:
+        old = {}
+    entry = {
         "subject": subject,
         "kind": str((signal or {}).get("kind") or ""),
         "why": textclip.shorten(str(why or "").strip(), MAX_WATCH_WHY),
         "at": int(now),
         "seen": 0,
+        "moves": 0,
+        "first": _repeats(signal),
     }
+    for key in ("states", "lo", "hi"):
+        if old.get(key) is not None:
+            entry[key] = old[key]
+    _learn(entry, signal)
+    rows[subject] = entry
     _save_watch(rows)
     return rows[subject]
 
@@ -3005,32 +3125,64 @@ def note_withheld(signals_held, now: float | None = None) -> int:
     """Count what a watch held back. Returns how many entries moved.
 
     One write for the whole batch, because a look withholds several at
-    once and this is a file. Each signal counts its own `repeats` (a burst
-    of five is five occurrences), so three nights of a door at 03:00 is
-    three — which is what `rejudge_due` is waiting for.
+    once and this is a file. Each signal counts its own `repeats` as moves
+    (a burst of five is five), and starts a new run when it comes more
+    than `WATCH_EPISODE_GAP_S` after the last thing the watch saw, so
+    three nights of a door at 03:00 are three runs — which is what
+    `rejudge_due` is waiting for.
     """
+    now = time.time() if now is None else now
     rows = _load_watch()
     moved = 0
     for signal in signals_held or []:
         entry = rows.get(str((signal or {}).get("subject") or ""))
         if entry is None:
             continue
-        entry["seen"] = int(entry.get("seen") or 0) + max(
-            1, int((signal or {}).get("repeats") or 1))
-        entry["last_seen"] = int(time.time() if now is None else now)
+        if _learning(entry, now):
+            _learn(entry, signal)
+        elif now - float(entry.get("last_seen") or entry.get("at") or 0) \
+                > WATCH_EPISODE_GAP_S:
+            entry["seen"] = int(entry.get("seen") or 0) + 1
+        count = _repeats(signal)
+        entry["moves"] = int(entry.get("moves") or 0) + count
+        times = [float(t) for t in entry.get("moves_at") or ()
+                 if now - float(t) <= 86400]
+        entry["moves_at"] = (times + [int(now)] * min(count, MAX_WATCH_MOVES)
+                             )[-MAX_WATCH_MOVES:]
+        entry["last_seen"] = int(now)
         moved += 1
     if moved:
         _save_watch(rows)
     return moved
 
 
+def _shape_words(entry: dict) -> str:
+    states = [str(s) for s in entry.get("states") or ()]
+    if states:
+        return "moving to " + ", ".join(states)
+    if entry.get("lo") is not None:
+        lo, hi = float(entry["lo"]), float(entry.get("hi", entry["lo"]))
+        return (f"reading {numfmt.number(lo)}" if lo == hi else
+                f"reading {numfmt.number(lo)} to {numfmt.number(hi)}")
+    return ""
+
+
 def watch_note(subject: str) -> str:
-    """One line about why a subject was watched, for the next look, or ""."""
+    """One line about why a subject was watched, for the next look, or "":
+    the look's reason, how much of the same it held back since, and what
+    the watch holds it until."""
     entry = _load_watch().get(str(subject or ""))
     if not entry or not entry.get("why"):
         return ""
-    return (f"{subject}: watched because \"{entry['why']}\"; "
-            f"{int(entry.get('seen') or 0)} more since")
+    moves = int(entry.get("moves") or 0)
+    shape = _shape_words(entry)
+    held = f"{moves} more {'move' if moves == 1 else 'moves'} like it since"
+    if shape:
+        held += f" ({shape})"
+    return (f"{subject}: watched because \"{entry['why']}\"; {held}. "
+            f"Held without a look until it moves a way it has not, moves "
+            f"more than twice as often, or comes back "
+            f"{WATCH_RETRY_REPEATS} separate times")
 
 
 def watched() -> dict[str, dict]:
@@ -3055,11 +3207,12 @@ def rejudge_due(signal: dict, now: float | None = None,
     """May this signal go into the next look?
 
     True for a subject nothing is watching, for one whose watch has aged
-    out, and for one that has happened `WATCH_RETRY_REPEATS` times since,
-    counting what the watch withheld — **never** simply because time has
-    passed. A signal the guard
-    will not let anybody ignore always passes, because a watch must not be
-    able to hold a leak back.
+    out, and for a move the watch was not holding: a different shape, a
+    faster pace, or the `WATCH_RETRY_REPEATS`th separate run since
+    (`WATCH_RETRY_REPEATS`' comment) — **never** simply because time has
+    passed, and never for more of the same run the look watched. A signal
+    the guard will not let anybody ignore always passes, because a watch
+    must not be able to hold a leak back.
 
     ``watching`` is `_load_watch()` read once by a caller asking about a
     whole pending list, which otherwise re-read the file once per signal.
@@ -3073,11 +3226,21 @@ def rejudge_due(signal: dict, now: float | None = None,
         return True
     if (now - float(entry.get("at") or 0)) > WATCH_TTL_S:
         return True
-    # What has been withheld since, plus this one. Cumulative, so three
-    # separate nights reach the bar the way one burst of three always did.
-    seen = int(entry.get("seen") or 0)
-    return seen + max(1, int((signal or {}).get("repeats") or 1)) \
-        >= WATCH_RETRY_REPEATS
+    if str((signal or {}).get("kind") or "") != str(entry.get("kind") or ""):
+        return True
+    if _learning(entry, now):
+        state, _number = _move_of(signal)
+        # Inside the run the look watched, only dropping out is news.
+        return state in _GONE_STATES and state not in (
+            entry.get("states") or ())
+    if _off_shape(entry, signal) or _faster(entry, signal, now):
+        return True
+    # Separate runs, cumulative, so three nights reach the bar the way one
+    # burst of three used to.
+    last = float(entry.get("last_seen") or entry.get("at") or 0)
+    runs = int(entry.get("seen") or 0) + (
+        1 if now - last > WATCH_EPISODE_GAP_S else 0)
+    return runs >= WATCH_RETRY_REPEATS
 
 
 # How many earlier looks must have let a move at least this far from usual

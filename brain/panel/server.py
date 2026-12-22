@@ -17086,13 +17086,34 @@ def _mark_stale_settings(states: dict) -> int:
             "value": value, "unit": unit,
             "reads": numfmt.reading(value, unit, house=False),
             "name": str(attrs.get("friendly_name") or "")}
-    if not readings:
+    # And a fact filed under the device an automation switches (#2533):
+    # the helper that automation holds it to is its set point, and the
+    # sensor it compares is the one it uses. The sensors' units and names
+    # come from a whole pass; the bus hands over one helper and reuses them.
+    sensors = {str(eid): {
+        "unit": str(((st or {}).get("attributes") or {})
+                    .get("unit_of_measurement") or ""),
+        "name": str(((st or {}).get("attributes") or {})
+                    .get("friendly_name") or "")}
+        for eid, st in (states or {}).items()
+        if str(eid).startswith("sensor.")}
+    if sensors:
+        _SETTING_SENSORS.clear()
+        _SETTING_SENSORS.update(sensors)
+    devices = facts_store.settings_of_devices(_DRIVEN_BY)
+    if not readings and not devices:
         return 0
     try:
-        return facts_store.mark_stale_settings(readings)
+        return facts_store.mark_stale_settings(
+            readings, devices=devices, sensors=dict(_SETTING_SENSORS))
     except Exception as exc:  # noqa: BLE001 — a mark, never the caller
         log.debug("could not mark remembered settings: %s", exc)
         return 0
+
+
+# The sensors' units and names as the last checks pass read them, for a
+# setting the bus saw change (`_mark_stale_settings`).
+_SETTING_SENSORS: dict[str, dict] = {}
 
 
 def _note_live_reading(entity: str, new_state) -> None:
@@ -17241,10 +17262,10 @@ def _controlled_by_rows(entities) -> list[str]:
         label = f"{eid} ({name})" if name and name != eid else eid
         for how in _CONTROLLED_BY.get(eid) or []:
             rows.append(f"{label}: {how}")
-        now = sorted({b["entity"] for r in _DRIVEN_BY.get(eid) or ()
-                      if r.get("starts")
-                      for b in ((r.get("trigger_bounds") or [])
-                                + (r.get("condition_bounds") or []))
+        bounds = [b for r in _DRIVEN_BY.get(eid) or () if r.get("starts")
+                  for b in ((r.get("trigger_bounds") or [])
+                            + (r.get("condition_bounds") or []))]
+        now = sorted({b["entity"] for b in bounds
                       if _LIVE_READINGS.get(b["entity"]) is not None})
         if now:
             # In the sensor's own unit, and the house's for a temperature
@@ -17252,6 +17273,16 @@ def _controlled_by_rows(entities) -> list[str]:
             rows.append(f"{label}: what starts it reads now — " + ", ".join(
                 f"{e} " + numfmt.reading(_LIVE_READINGS[e], (
                     _NAMES.get(e) or {}).get("unit")) for e in now[:4]))
+        # The helper a bound holds that reading to IS the device's set
+        # point (#2533): a remembered figure for it is what it was when
+        # somebody said it, and this is what it is.
+        held_to = sorted({b[key] for b in bounds for key in ("above", "below")
+                          if isinstance(b.get(key), str) and "." in b[key]
+                          and _LIVE_READINGS.get(b[key]) is not None})
+        if held_to:
+            rows.append(f"{label}: its set point now — " + ", ".join(
+                f"{e} " + numfmt.reading(_LIVE_READINGS[e], (
+                    _NAMES.get(e) or {}).get("unit")) for e in held_to[:3]))
     return rows
 
 
@@ -18978,6 +19009,32 @@ async def _resident_investigate(signal: dict, now: float, thinking: str,
                 "text": "left out of a report about "
                         + str(signal.get("subject") or "something else")}
                 for eid in left], now)
+    # The owner already said what this thing is like (#2534): a Wrong with
+    # their words on any earlier report about the same entity ("the lens is
+    # closed on purpose", "it is always busy") settles that trait, and a
+    # reworded or neighbouring complaint about it is not raised again. The
+    # trail and the verdict log quote the answer it rested on. Never over
+    # a floor, high stakes, or a case that says the thing stopped
+    # answering, which no such answer was about.
+    trait = await _owner_settled_trait(signal, case, refining)
+    if trait:
+        RESIDENT_STATE["refused"] = RESIDENT_STATE.get("refused", 0) + 1
+        log.info("an investigation of %s repeats what the owner already "
+                 "answered; not raised", signal.get("subject"))
+        await asyncio.to_thread(decision_trail.note_many, [{
+            "kind": "explained",
+            "subject": str(signal.get("subject") or ""),
+            "check": "resident", "reason": trait,
+            "text": str(case.get("claim") or "")}], now)
+        if refining is not None:
+            held = await asyncio.to_thread(findings_store.hold_after_look,
+                                           refines, trait, run_id, now)
+            await _outcome(signal, "held" if held else "moved_on", run_id,
+                           now, why, refines, row=held, said=trait)
+        else:
+            await _outcome(signal, "refused", run_id, now, why, refines,
+                           said=trait)
+        return False
     # "It is idle" about a machine whose every starting automation waits on
     # a reading that is not past its threshold now is the rule working
     # (#558); "where is it?" or "how is it disarmed?" put to the owner while
@@ -19144,6 +19201,52 @@ async def _resident_investigate(signal: dict, now: float, thinking: str,
     await _outcome(signal, "filed", case_run, now, why, refines, row=filed,
                    case=case, escalated=case_run != run_id)
     return True
+
+
+async def _owner_settled_trait(signal: dict, case: dict,
+                               refining: dict | None) -> str:
+    """The sentence a case is set aside with because the owner already
+    answered a report about the same entity Wrong, in their own words
+    (`findings_store.wrong_answers_about`, any producer), or "" (#2534).
+
+    The entities are the case's own, the signal's subject and the row it
+    refines — the same thing, never what its evidence merely mentions. Not
+    for high stakes, a row the not-news floor keeps (a lock, an alarm, a
+    leak or smoke sensor, security, critical), a protected entity, a signal
+    `_never_dropped` keeps (a safety trip, a reading past the freezing
+    limit), or a case whose evidence says that entity stopped answering:
+    dropping out is not the trait anybody described. Never raises."""
+    try:
+        if str(case.get("stakes") or "") == "high":
+            return ""
+        row = {**(refining or {}), **case,
+               "source": str((refining or {}).get("source")
+                             or findings_store.RESIDENT_SOURCE)}
+        if (findings_store.not_news_floor(row)
+                or rule_record.never_held(row)):
+            return ""
+        subject = str(signal.get("subject") or "")
+        ids = [e for e in dict.fromkeys((
+            findings_store.case_subject(case, subject), subject,
+            str((refining or {}).get("entity_id") or "")))
+            if "." in e and " " not in e]
+        answers = await asyncio.to_thread(
+            findings_store.wrong_answers_about, ids) if ids else {}
+        gone = {str(ev.get("entity") or "") for ev in case.get("evidence")
+                or () if isinstance(ev, dict)
+                and str(ev.get("value") or "").strip().lower()
+                in ("unavailable", "unknown", "offline")}
+        eid = next((e for e in ids if e in answers and e not in gone), "")
+        if not eid or await _never_dropped(signal, case):
+            return ""
+        name = str((_NAMES.get(eid) or {}).get("name") or "") or "it"
+        said = textclip.shorten(" ".join(str(
+            answers[eid].get("note") or "").split()), 160)
+        return (f"You marked an earlier report about {name} wrong and said "
+                f"“{said}”, so brAIn did not raise this about it again.")
+    except Exception as exc:  # noqa: BLE001 — an unread answer holds nothing
+        log.debug("could not read the owner's answers for a case: %s", exc)
+        return ""
 
 
 def _resident_answered_wrong(signal: dict, now: float) -> bool:

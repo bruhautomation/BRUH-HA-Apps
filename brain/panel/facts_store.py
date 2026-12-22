@@ -2028,6 +2028,11 @@ def _line(row: dict) -> str:
         text = (f"{text} [out of date: "
                 f"{stale.get('name') or stale.get('entity')} reads "
                 f"{stale['reads']} now]")
+    if isinstance(stale, dict) and stale.get("uses"):
+        # And the sensor its automation reads is another one now (#2533).
+        by = f"“{stale['by']}”" if stale.get("by") else "its automation"
+        text = (f"{text} [out of date: {by} reads {stale['uses']} now, "
+                f"not {stale.get('was') or stale.get('entity')}]")
     return f"- ({stamp}) {text}" if stamp else f"- {text}"
 
 
@@ -2067,57 +2072,146 @@ def stated_figures(text: str, unit: str) -> list[float]:
     return [float(m.group(1)) for m in pattern.finditer(text)]
 
 
-def setting_disagrees(row: dict, readings: dict) -> dict | None:
+def settings_of_devices(drivers: dict) -> dict[str, dict]:
+    """``{device: {"settings": [...], "reads": [...], "by": alias}}`` from
+    `resident.drivers_of`'s map (#2533): for each entity an automation
+    switches, the helpers its numeric triggers and conditions hold a
+    reading to (its set point, a subject in `SETTING_DOMAINS`) and the
+    readings they compare (the sensor it uses). Only an automation that
+    starts the device, and only its numeric bounds: what the house is set
+    to now, decided from the configuration and never from a name."""
+    out: dict[str, dict] = {}
+    for device, rules in (drivers or {}).items():
+        settings: list[str] = []
+        reads: list[str] = []
+        by = ""
+        for rule in rules or ():
+            if not isinstance(rule, dict) or not rule.get("starts"):
+                continue
+            for bound in ((rule.get("trigger_bounds") or [])
+                          + (rule.get("condition_bounds") or [])):
+                eid = str(bound.get("entity") or "")
+                if eid and eid.split(".", 1)[0] not in SETTING_DOMAINS \
+                        and eid not in reads:
+                    reads.append(eid)
+                for key in ("above", "below"):
+                    limit = bound.get(key)
+                    if (isinstance(limit, str) and limit.split(".", 1)[0]
+                            in SETTING_DOMAINS and limit not in settings):
+                        settings.append(limit)
+                by = by or str(rule.get("alias") or "")
+        if settings or reads:
+            out[str(device)] = {"settings": settings, "reads": reads,
+                                "by": by}
+    return out
+
+
+def _figure_disagrees(row: dict, entity: str, readings: dict) -> dict | None:
+    live = (readings or {}).get(entity)
+    if not isinstance(live, dict):
+        return None
+    try:
+        value = float(live.get("value"))
+    except (TypeError, ValueError):
+        return None
+    figures = stated_figures(str(row.get("text") or ""),
+                             str(live.get("unit") or ""))
+    tolerance = 0.05 + abs(value) * 0.005
+    if figures and all(abs(f - value) > tolerance for f in figures):
+        return {"entity": entity,
+                "reads": str(live.get("reads") or f"{value:g}"),
+                "name": str(live.get("name") or "")}
+    return None
+
+
+def setting_disagrees(row: dict, readings: dict, devices=None,
+                      sensors=None) -> dict | None:
     """``{"entity", "reads", "name"}`` when this fact gives a setting it
     names (a subject in `SETTING_DOMAINS`) a figure and the setting reads
     none of them now; else None. ``readings`` is ``{entity: {"value":
     float, "unit": str, "reads": str, "name": str}}``, the live states.
     Decided from the row's own subjects and the figures it states in the
     entity's unit, never from what the words around them say; a rule (an
-    exception's reason) is not a statement of a setting."""
+    exception's reason) is not a statement of a setting.
+
+    ``devices`` (`settings_of_devices`) reaches a fact filed under the
+    device an automation switches rather than under its helper (#2533):
+    "the heater holds near 60 °F" while the helper the automation holds it
+    to reads 45 is the same stale figure. And a fact naming, beside that
+    device, a sensor (``sensors``: ``{sensor: {"unit", "name"}}``) its
+    automations no longer read, while they read another in the same unit,
+    is out of date too: ``"uses"`` names the one they read now, ``"was"``
+    the one the fact names, ``"by"`` the automation.
+    """
     if not isinstance(row, dict) or _is_exception_predicate(
             str(row.get("predicate") or "")):
         return None
-    for subject in _subjects_of(row):
+    subjects = _subjects_of(row)
+    for subject in subjects:
         if subject.split(".", 1)[0] not in SETTING_DOMAINS:
             continue
-        live = (readings or {}).get(subject)
-        if not isinstance(live, dict):
+        found = _figure_disagrees(row, subject, readings)
+        if found:
+            return found
+    sensors = sensors or {}
+
+    def unit(eid: str) -> str:
+        return str((sensors.get(eid) or {}).get("unit") or "")
+
+    def said(eid: str) -> str:
+        name = str((sensors.get(eid) or {}).get("name") or "")
+        return f"{name} ({eid})" if name and name != eid else eid
+    for subject in subjects:
+        info = (devices or {}).get(subject)
+        if not isinstance(info, dict):
             continue
-        try:
-            value = float(live.get("value"))
-        except (TypeError, ValueError):
-            continue
-        figures = stated_figures(str(row.get("text") or ""),
-                                 str(live.get("unit") or ""))
-        tolerance = 0.05 + abs(value) * 0.005
-        if figures and all(abs(f - value) > tolerance for f in figures):
-            return {"entity": subject,
-                    "reads": str(live.get("reads") or f"{value:g}"),
-                    "name": str(live.get("name") or "")}
+        found: dict = {}
+        for helper in info.get("settings") or ():
+            if helper in subjects:
+                continue
+            found = _figure_disagrees(row, helper, readings) or {}
+            if found:
+                break
+        reads = [str(e) for e in info.get("reads") or ()]
+        named = [e for e in subjects if e != subject and e not in reads
+                 and e.split(".", 1)[0] == "sensor" and unit(e)]
+        now_reads = [e for e in reads if named and unit(e) == unit(named[0])]
+        if named and now_reads:
+            found = {**found, "entity": found.get("entity") or named[0],
+                     "name": found.get("name") or "",
+                     "uses": said(now_reads[0]), "was": said(named[0]),
+                     "by": str(info.get("by") or "")}
+        if found:
+            return found
     return None
 
 
-def mark_stale_settings(readings: dict, now: float | None = None) -> int:
+def mark_stale_settings(readings: dict, now: float | None = None,
+                        devices=None, sensors=None) -> int:
     """Mark every fact that gives a setting a figure it no longer reads
     (`setting_disagrees`), and take the mark off one that agrees again.
-    Only facts naming an entity in ``readings`` are read: a setting nobody
-    read now keeps whatever it had. Returns how many rows changed."""
-    if not readings or not writable():
+    Only facts naming an entity in ``readings`` are read, or a device in
+    ``devices`` whose every helper is among them: a setting nobody read
+    now keeps whatever it had. Returns how many rows changed."""
+    if not (readings or devices) or not writable():
         return 0
     now = time.time() if now is None else float(now)
-    wanted = set(readings)
+    readings = readings or {}
+    wanted = set(readings) | {
+        d for d, info in (devices or {}).items()
+        if all(h in readings for h in (info or {}).get("settings") or ())}
     changed = 0
     with _locked():
         rows = _load()
         for row in rows:
             if not wanted & set(_subjects_of(row)):
                 continue
-            found = setting_disagrees(row, readings)
+            found = setting_disagrees(row, readings, devices, sensors)
             had = row.get("stale")
             if found:
                 same = isinstance(had, dict) and all(
-                    had.get(k) == found[k] for k in found)
+                    had.get(k) == found[k] for k in found) and all(
+                    k in found for k in had if k != "at")
                 if not same:
                     row["stale"] = {**found, "at": int(now)}
                     changed += 1
