@@ -105,7 +105,12 @@ SCHEMA = {
                            "description": "What it rests on: what a card shows is gone from Home "
                                           "Assistant, or unavailable for a long time; the household "
                                           "asked for it; a design rule (layout); or how often things "
-                                          "were used (use)."},
+                                          "were tapped (use), which is never a ground for taking "
+                                          "anything away or lowering it."},
+                "lowers": {"type": "array", "items": {"type": "string"},
+                           "description": "The id of every card or section this makes less "
+                                          "prominent: moved lower, folded, shrunk, hidden, trimmed "
+                                          "or taken off the page. Empty when it lowers nothing."},
                 "moves": {"type": "array", "items": {"type": "string"},
                           "description": "For a move: the id of every section whose place it changes."},
                 "rule": {"type": "integer",
@@ -465,7 +470,7 @@ def retract_unfounded(data: dict) -> bool:
     return changed
 
 
-def proposals(rows: list, d: dict, dash: dict) -> list[dict]:
+def proposals(rows: list, d: dict, dash: dict, data: dict | None = None) -> list[dict]:
     """The pass's suggestions that may be made: not a move or removal whose
     only ground is how little something was pressed, not the removal of a
     control, and not a removal of anything that still works. A removal
@@ -478,10 +483,22 @@ def proposals(rows: list, d: dict, dash: dict) -> list[dict]:
     and says which (`control_change_why`, #1753)."""
     out = []
     rules = design_rule_texts()
+    # After a No to taking away or lowering something rarely tapped, that
+    # kind is not offered again on any ground but theirs or its being gone.
+    wide = declined_low_use(_load() if data is None else data, d)
     for r in rows or []:
         if (not isinstance(r, dict) or rests_on_disuse(r, d) or removes_control(r, dash, d)
                 or trims_control(r, dash)):
             continue
+        # Rarely tapped is not rarely used (#2535): only the household's
+        # words or what it shows being gone lowers it.
+        if lowers_rarely_tapped(r, d, wide):
+            continue
+        if (r.get("ground") not in _NOT_TAPS and _action(r) in ("remove", "move", "change")
+                and _rare(_touched(r)[:1], d)):
+            # A change to something rarely tapped that says it lowers
+            # nothing: a No to it is the household refusing that kind.
+            r = {**r, "low_use": True}
         if _action(r) in ("remove", "move"):
             why = removal_why(r, d) if _action(r) == "remove" else move_why(r, d, rules)
             if not why:
@@ -687,6 +704,100 @@ def rests_on_disuse(row: dict, d: dict) -> bool:
     return bool(sec) and not sec.get("uses") and not broken
 
 
+# Fewer taps than this in the 30-day window (about one a week) is "rarely
+# tapped" (#2535). A tap count is not a measure of use: a card is read at a
+# glance as the page scrolls by, and a control is kept there for the time
+# it is needed. So something rarely tapped is not moved lower, taken away
+# or made smaller on a design rule either: a rule cited over the thing
+# nobody taps is how the tap argument was put once `use` was refused as a
+# ground. Only the household's own words (`asked`) or what it shows being
+# gone may.
+LOW_TAPS = 4
+# The grounds that may still lower something rarely tapped.
+_NOT_TAPS = ("asked", "gone", "unavailable")
+
+
+def _counted(d: dict) -> bool:
+    """Whether the digest's tap counts say anything: the same bar as
+    `never_used` (a week of days with use, and a log that is writing)."""
+    return int(d.get("days_with_use") or 0) >= 7 and (d.get("log") or {}).get("state") == "ok"
+
+
+def _rare(ids, d: dict) -> bool:
+    """Any of these card or section ids was tapped fewer than `LOW_TAPS`
+    times in the window. Off the digest's counts, never a proposal's
+    words; a log too short to count is no evidence, so nothing is rare."""
+    if not _counted(d):
+        return False
+    taps = {c["id"]: c.get("uses") for c in d.get("cards") or []}
+    taps.update({s["section"]: s.get("uses") for s in d.get("sections") or []})
+    return any(i in taps and int(taps[i] or 0) < LOW_TAPS for i in ids)
+
+
+def _ids(value) -> list[str]:
+    return [str(x) for x in value if str(x)] if isinstance(value, list) else []
+
+
+def _touched(row: dict) -> list[str]:
+    """Every card and section a proposal is about: its card, else its
+    section, and every section a reorder moves."""
+    cid, sid = str(row.get("card") or ""), str(row.get("section") or "")
+    return ([cid] if cid else [sid] if sid else []) + _ids(row.get("moves"))
+
+
+def lowered(row: dict) -> list[str]:
+    """What a proposal makes less prominent, from its typed `lowers`; a
+    reorder that does not say is read as lowering everything it moves,
+    because every reorder puts something lower."""
+    said = _ids(row.get("lowers"))
+    if said or _action(row) != "move" or "lowers" in row:
+        return said
+    return _touched(row)
+
+
+def lowers_rarely_tapped(row: dict, d: dict, wide: bool = False) -> bool:
+    """A proposal that would move lower, shrink, fold, hide or take away
+    something rarely tapped, on a ground that is not the household's words
+    or its being gone (#2535). ``wide``, once the household said No to one
+    (`declined_low_use`): any removal, reorder or change in place that
+    touches something rarely tapped, whatever it says it lowers."""
+    if row.get("ground") in _NOT_TAPS:
+        return False
+    if wide and _action(row) in ("remove", "move", "change"):
+        return _rare(_touched(row), d)
+    return _rare(lowered(row), d)
+
+
+def declined_low_use(data: dict, d: dict | None = None) -> bool:
+    """Whether the household said No to lowering something rarely tapped
+    (#2535): a declined suggestion marked `low_use` when it was made, one
+    whose ground was `use`, or, declined before the mark existed, a
+    removal, a reorder or a change to a control that touches something
+    rarely tapped now. Read from the declined answers a No already writes
+    (`data["declined"]`, the items); after one, that kind is not offered."""
+    if any(isinstance(v, dict) and v.get("low_use") for v in (data.get("declined") or {}).values()):
+        return True
+    for it in data.get("items") or []:
+        if it.get("status") != "declined" or it.get("kind") == "code":
+            continue
+        if it.get("low_use") or (it.get("ground") == "use" and _action(it) in ACTIONS):
+            return True
+        if (d is not None and "low_use" not in it and it.get("ground") not in _NOT_TAPS
+                and (_action(it) in ("remove", "move") or it.get("founded"))
+                and _rare(_touched(it), d)):
+            return True
+    return False
+
+
+def _declined_entry(item: dict, note: str, now: float) -> dict:
+    """What `data["declined"]` keeps of a No: its title and reason, and
+    whether it was the low-use kind (`declined_low_use`)."""
+    row = {"title": item["title"], "note": note, "at": now}
+    if item.get("low_use"):
+        row["low_use"] = True
+    return row
+
+
 # ------------------------------------------------------------------ the log
 
 USAGE_KINDS = ("open", "toggle", "slide", "scene", "history", "tell", "undo", "ask", "edit")
@@ -880,6 +991,10 @@ def add_suggestions(rows: list[dict], dash: dict) -> int:
             item["ground"] = row["ground"]
         if row.get("founded"):
             item["founded"] = True
+        if row.get("low_use"):
+            item["low_use"] = True
+        if isinstance(row.get("lowers"), list):
+            item["lowers"] = _ids(row["lowers"])[:20]
         if moves:
             item["moves"] = moves
         if row.get("section") in sections:
@@ -1230,7 +1345,7 @@ def decide(sid: str, verb: str, note: str = "") -> dict:
         item["status"] = "declined"
         item["note"] = note
         item["decided"] = time.time()
-        data["declined"][item["key"]] = {"title": item["title"], "note": note, "at": time.time()}
+        data["declined"][item["key"]] = _declined_entry(item, note, time.time())
         _keep(data, item, store.read()[0], "declined", time.time())
         # The reason is not written down as a lesson here. "We watch it at
         # night" under "Hide the camera" is evidence, not a rule; it reaches
@@ -1530,7 +1645,7 @@ def sync_brain(start_tell=None) -> dict:
             record_outcome({"kind": "suggestion", "id": key, "verb": "kept", "title": it["title"], "at": now})
         elif how == "declined":
             it.update(status="declined", note=note, decided=now, withdrawn=now)
-            data["declined"][it["key"]] = {"title": it["title"], "note": note, "at": now}
+            data["declined"][it["key"]] = _declined_entry(it, note, now)
             _keep(data, it, store.read()[0], "declined", now)
             record_outcome({"kind": "suggestion", "id": key, "verb": "no", "title": it["title"], "note": note, "at": now})
         else:
@@ -2131,7 +2246,7 @@ def outline(dash: dict, d: dict, kept: set | frozenset = frozenset()) -> list[st
             bits += [f"{k} {_compact(sec[k]) if not isinstance(sec[k], str) else sec[k]}"
                      for k in sec if k not in ("id", "title", "groups") and _scalar(sec[k])]
             if "uses" in info:
-                bits.append(f"uses {info['uses']}" + (f" {_compact(info['when'])}" if info.get("when") else ""))
+                bits.append(f"taps {info['uses']}" + (f" {_compact(info['when'])}" if info.get("when") else ""))
             out.append(f"  section {sec.get('id', '')} {_q(sec.get('title'))} · " + ", ".join(bits))
             for g in sec.get("groups") or []:
                 head = "    group " + (_q(g["label"]) if g.get("label") else "(no label)")
@@ -2161,7 +2276,7 @@ def outline(dash: dict, d: dict, kept: set | frozenset = frozenset()) -> list[st
                     if c.get("id") in kept:
                         parts.append("kept as it is")
                     elif row:
-                        st = [f"uses {row['uses']}"]
+                        st = [f"taps {row['uses']}"]
                         if row.get("missing"):
                             st.append("gone from Home Assistant")
                         elif row.get("unavailable"):
@@ -2192,14 +2307,21 @@ def build_prompt(d: dict, dash_text: str, lessons, declined: dict,
         "an ordinary request.",
         "",
         *design_rules(),
-        "Usage over the last 30 days (counts only):",
+        "Presses over the last 30 days (counts only):",
         json.dumps({k: d[k] for k in ("days_with_use", "events", "by_kind")}),
         *([(d.get("log") or {}).get("sentence")] if (d.get("log") or {}).get("sentence") else []),
-        "Never suggest moving, hiding, removing, folding, shrinking or demoting a card, group or",
-        "section, or moving it lower, because it was pressed rarely or never: a card or a status",
-        "group is read at a glance without a tap, and a control (a lock, an alarm) is wanted for",
-        "standby however rarely it is used. Tap counts are not a ground for any change that takes",
-        "something away or makes it less prominent. Never suggest removing or hiding a card that",
+        "These count taps and nothing else. Glancing at a card as the page scrolls by, and keeping a",
+        "control available on the page for when it is needed, are uses too, and no count records",
+        "them: a card tapped rarely or never is not a card used rarely or never. Never suggest",
+        "moving, hiding, removing, folding, shrinking or demoting a card, group or section, or",
+        "moving it lower, because it was tapped rarely or never, and never cite a design rule for a",
+        "change whose real reason is that: something rarely tapped is moved, taken away or made",
+        "smaller only because the household asked for it or what it shows is gone. Tap counts are",
+        "not a ground for any change that takes something away or makes it less prominent.",
+        *(["The household has already said No to taking away or lowering something they rarely tap:",
+           "do not offer that kind of change again, reworded or on another card or section."]
+          if declined_low_use({"declined": declined, "items": items or []}, d) else []),
+        "Never suggest removing or hiding a card that",
         "holds a control (lights, a lights group, switches, locks, covers, fans, a thermostat, media,",
         "scenes), nor a group or section with one in it, even while it is unavailable. The only",
         "cards that may be removed are those listed below as gone or long unavailable; the",
@@ -2215,16 +2337,17 @@ def build_prompt(d: dict, dash_text: str, lessons, declined: dict,
         "writes the reason the household sees from what it checked. A change to a control also says",
         "what the control looks like and does now in `before` and after the change in `after`, in",
         "plain words to the household; one without both is not shown. Say what each suggestion does",
-        "in `action`, what it rests on in `ground`, and for a move list every section it reorders in",
-        "`moves`.",
+        "in `action`, what it rests on in `ground`, for a move every section it reorders in `moves`,",
+        "and in `lowers` every card or section it moves lower, folds, shrinks, hides or takes away.",
         "",
         "The dashboard, every floor, section, group and card in order, one line each (a card: id,",
-        "type, the entities it shows, its name, the keys it sets, then its uses in 30 days and",
+        "type, the entities it shows, its name, the keys it sets, then its taps in 30 days and",
         "whether what it shows is unavailable, gone, or may be removed: whole days every entity",
         "it shows has been unavailable, or Home Assistant no longer has them):",
         *outline(dash or {}, d, kept),
         "",
-        *([f"{len(d['never_used'])} cards nobody has touched in a month (uses 0 above)."] if d["never_used"] else []),
+        *([f"{len(d['never_used'])} cards nobody has tapped in a month (taps 0 above); they may still "
+           "be read at a glance every day."] if d["never_used"] else []),
         f"Only a card marked \"may be removed\" may be proposed for removal (Home Assistant no longer "
         f"has what it shows, or it has been unavailable for {DEAD_AFTER_S // 86400} days or more).",
         "",
@@ -2367,7 +2490,7 @@ async def run_pass(states: dict | None = None, *, pressed: bool = False,
                                    rtext[:800])
             return {"error": err or "unreadable"}
         rows = [r for r in (obj.get("suggestions") or []) if isinstance(r, dict)]
-        rows = proposals(rows, d, dash)
+        rows = proposals(rows, d, dash, data)
         added = add_suggestions(rows + code_suggestions(obj.get("code_reports")), dash)
         # Morph's own code problems go with the pass (plan 3.5).
         send_code_reports()
