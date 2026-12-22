@@ -576,10 +576,16 @@
     return `<li><span>${esc(who)}: ${esc(q.text)}</span>
         <span class="muted">Choices: ${choicesOf(q)} · ${q.answer ? `answered <strong>${esc(q.answer)}</strong>` : esc(Q_STATUS[q.status] || q.status)}${awayOf(q, who)}${q.note ? ` · ${esc(q.note)}` : ''}</span></li>`;
   }
-  // Who asked for an entry, from the `by` the add-on recorded with it: a
-  // player, a parent or brAIn, the same name the server's feed gives it
-  // ("… (asked by brAIn)"). "On its own" is only an entry nobody asked for.
-  const byLine = (by) => (by ? `asked by ${esc(by)}` : 'on its own');
+  // Who asked for an entry, from the `by` and `kind` the add-on recorded
+  // with it, said as the server's feed says it. A change to the world (a
+  // build or an edit) names whoever asked, brAIn included: its feed line
+  // reads "… (asked by brAIn)". Anything else brAIn signs (the greeting when
+  // someone joins, pads, an unprompted line such as goodnight) is brAIn
+  // deciding by itself, and its feed line names nobody: "on its own". A
+  // player or a parent is always named.
+  const ASKED_KINDS = new Set(['build', 'edit']);
+  const byLine = (by, kind) => (by && (by !== 'brAIn' || ASKED_KINDS.has(kind))
+    ? `asked by ${esc(by)}` : 'on its own');
   const ACT_STATUS = { active: 'still there', failed: 'did not work', undone: 'undone' };
   // What an action did, in plain words. A build or a change says what was
   // built or changed (its title); an older one without a title keeps the
@@ -599,11 +605,11 @@
     const a = run[0];
     if (run.length > 1 && a.kind === 'greet') {
       const who = namesIn(run, 'player');
-      return `<li><span>${esc(fmtWhen(a.t))} · ${esc(a.name || companionName())} said hello${who ? ` to ${esc(who)}` : ''}${times(run.length)} <span class="muted">· ${byLine(a.by)}</span></span></li>`;
+      return `<li><span>${esc(fmtWhen(a.t))} · ${esc(a.name || companionName())} said hello${who ? ` to ${esc(who)}` : ''}${times(run.length)} <span class="muted">· ${byLine(a.by, a.kind)}</span></span></li>`;
     }
     const status = ACT_STATUS[a.status];
     const why = a.status === 'failed' && a.note ? `: ${a.note}` : '';
-    return `<li><span>${esc(fmtWhen(a.t))} · ${esc(actionWhat(a))} <span class="muted">· ${byLine(a.by)}${status ? ` · ${esc(status + why)}` : ''}${times(run.length)}</span>
+    return `<li><span>${esc(fmtWhen(a.t))} · ${esc(actionWhat(a))} <span class="muted">· ${byLine(a.by, a.kind)}${status ? ` · ${esc(status + why)}` : ''}${times(run.length)}</span>
         ${a.undo_note ? `<span class="muted">${esc(a.undo_note)}</span>` : ''}</span>
         ${a.undoable ? `<button type="button" class="btn btn-ghost" data-companion-undo="${esc(a.id)}">Undo</button>` : ''}</li>`;
   }
