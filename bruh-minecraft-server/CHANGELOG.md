@@ -5,6 +5,18 @@ All notable changes to the **BRUH Minecraft Server** add-on are documented here.
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and this
 project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## 1.21.7
+
+### Changed
+
+- Backups begins with what Restore does (the world goes back to that time, and the world as it is now is saved first so later changes can be brought back), without the talk of git and folding, so the first day's snapshots sit higher on a phone (#2550).
+
+### Fixed
+
+- Every editable row in Properties says when its change takes effect: Game mode, Difficulty and Whitelist now say they apply straight away, and Save says "Saved ✓" only when the running server took the change (#2548).
+- The Add-ons tab names the active world and its software ("Fun_world, on Paper 26.3") instead of "the active world on paper" (#2549).
+- The companion's "What it did" says "asked by brAIn" for a change brAIn asked for, matching the server's feed; "on its own" is only for what nobody asked for (#2551).
+
 ## 1.21.6
 
 ### Changed
