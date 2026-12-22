@@ -1,0 +1,66 @@
+---
+name: "Boxes"
+description: "Plan the projects around your house: what to do, when, how long and how much, with a calendar, totals, a to-do list and dashboard cards, all kept in Home Assistant"
+version: "0.1.0"
+slug: "boxes"
+init: false
+
+# Pull the prebuilt image. The image name follows the FOLDER (build.yml
+# names it after the matrix entry).
+image: "ghcr.io/bruhautomation/{arch}-boxes"
+
+arch:
+  - aarch64
+  - amd64
+
+url: "https://www.bruhautomation.com/boxes/"
+
+apparmor: true
+
+boot: auto
+startup: services
+stage: experimental
+
+watchdog: "http://[HOST]:[PORT:8111]/api/health"
+
+homeassistant: "2024.7.0"
+
+ingress: true
+ingress_port: 8111
+panel_icon: mdi:package-variant-closed-check
+panel_title: "Boxes"
+# The list is the household's, so everybody signed in to Home Assistant
+# gets it, not only administrators.
+panel_admin: false
+
+# The backup is taken with the app stopped, so the database in it is whole.
+backup: cold
+
+hassio_api: true
+# Read-only questions to Home Assistant: its time zone, currency and rooms.
+homeassistant_api: true
+auth_api: false
+
+options:
+  # enable_ha_integration: deploy the companion `boxes` integration: the
+  # to-do list, calendar, sensors, actions and cards.
+  enable_ha_integration: true
+  # install_morph_cards: copy the cards to /config/morph/cards when Morph is
+  # there.
+  install_morph_cards: true
+  log_level: info
+schema:
+  enable_ha_integration: bool
+  install_morph_cards: bool
+  log_level: "list(trace|debug|info|notice|warning|error|fatal)"
+
+# /config carries the custom integration deploy and the token the
+# integration sends. The boxes themselves are in the app's own /data.
+map:
+  - type: homeassistant_config
+    read_only: false
+    path: /config
+
+# Auto-discovery: a one-click setup tile for the companion integration.
+discovery:
+  - boxes

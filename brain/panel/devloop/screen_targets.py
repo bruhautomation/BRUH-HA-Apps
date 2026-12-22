@@ -153,6 +153,9 @@ PANELS: dict[str, dict] = {
             ("novel", "A novel", ("path", "/#/look/novel")),
         ],
     },
+    # Boxes has no entry on purpose: its page is the household's own plans and
+    # what they cost, and it answers only the ingress proxy
+    # (boxes/panel/server.py `guard`).
     # One page with no tabs (bruh-browser/panel/index.html): the errands,
     # and what Setup and How this works open. The live screen draws
     # nothing here, because its socket is held back like every other.

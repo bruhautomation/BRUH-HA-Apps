@@ -47,7 +47,8 @@ jobs:
               'GardenRX':              ['gardenrx'],
               'BRUH Cooking':          ['cooking'],
               'BRUH Browser':          ['browser'],
-              'Multiple add-ons':      ['brain', 'minecraft', 'bright', 'print', 'bambu', 'gardenrx', 'cooking', 'browser'],
+              'Boxes':                 ['boxes'],
+              'Multiple add-ons':      ['brain', 'minecraft', 'bright', 'print', 'bambu', 'gardenrx', 'cooking', 'browser', 'boxes'],
               'The repository / docs': ['repo'],
             };
             const COLORS = {
@@ -59,6 +60,7 @@ jobs:
               gardenrx:  { color: '2e9e5b', description: 'The GardenRX add-on' },
               cooking:   { color: 'e8553a', description: 'The BRUH Cooking add-on' },
               browser:   { color: '4b5cc4', description: 'The BRUH Browser add-on' },
+              boxes:     { color: '0ea5e9', description: 'The Boxes app' },
               repo:      { color: '6e7781', description: 'Repository, CI or docs' },
             };
 

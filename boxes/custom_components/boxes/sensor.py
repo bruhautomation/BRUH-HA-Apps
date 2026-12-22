@@ -1,0 +1,108 @@
+"""Boxes' numbers, and the lists its cards draw.
+
+The lists are kept out of the recorder: a database row for every edit of
+every open box would be history nobody asked for.
+"""
+
+from __future__ import annotations
+
+from collections.abc import Callable
+from dataclasses import dataclass
+from typing import Any
+
+from homeassistant.components.sensor import (
+    SensorDeviceClass,
+    SensorEntity,
+    SensorEntityDescription,
+    SensorStateClass,
+)
+from homeassistant.config_entries import ConfigEntry
+from homeassistant.const import UnitOfTime
+from homeassistant.core import HomeAssistant
+from homeassistant.helpers.entity_platform import AddEntitiesCallback
+
+from .const import ATTR_KIND, DOMAIN
+from .entity import BoxesEntity
+
+# As many boxes as a card would show, and no more than a state should carry.
+MAX_LISTED = 30
+
+
+def _row(box: dict) -> dict[str, Any]:
+    keys = ("id", "text", "date", "progress", "hours", "cost", "label", "color", "overdue")
+    row = {k: box[k] for k in keys}
+    if box.get("steps"):
+        row["steps"] = [sum(s["done"] for s in box["steps"]), len(box["steps"])]
+    return row
+
+
+@dataclass(frozen=True, kw_only=True)
+class BoxesSensorDescription(SensorEntityDescription):
+    listed: Callable[[dict], list[dict]] | None = None
+
+
+SENSORS = (
+    BoxesSensorDescription(
+        key="open",
+        state_class=SensorStateClass.MEASUREMENT,
+        listed=lambda d: [b for b in d["open"] if not b["active"]],
+    ),
+    BoxesSensorDescription(
+        key="active", state_class=SensorStateClass.MEASUREMENT, listed=lambda d: d["active"]
+    ),
+    BoxesSensorDescription(
+        key="due_today",
+        state_class=SensorStateClass.MEASUREMENT,
+        listed=lambda d: [b for b in d["open"] if b["date"] == d["today"]],
+    ),
+    BoxesSensorDescription(
+        key="overdue",
+        state_class=SensorStateClass.MEASUREMENT,
+        listed=lambda d: [b for b in d["open"] if b["overdue"]],
+    ),
+    BoxesSensorDescription(key="done_this_month", state_class=SensorStateClass.MEASUREMENT),
+    BoxesSensorDescription(
+        key="hours_to_go",
+        native_unit_of_measurement=UnitOfTime.HOURS,
+        state_class=SensorStateClass.MEASUREMENT,
+        suggested_display_precision=0,
+    ),
+    BoxesSensorDescription(key="cost_to_go", device_class=SensorDeviceClass.MONETARY),
+)
+
+
+async def async_setup_entry(
+    hass: HomeAssistant, entry: ConfigEntry, async_add_entities: AddEntitiesCallback
+) -> None:
+    coordinator = hass.data[DOMAIN][entry.entry_id]
+    async_add_entities(BoxesSensor(coordinator, description) for description in SENSORS)
+
+
+class BoxesSensor(BoxesEntity, SensorEntity):
+    entity_description: BoxesSensorDescription
+    _unrecorded_attributes = frozenset({"items", "labels"})
+
+    def __init__(self, coordinator, description: BoxesSensorDescription) -> None:
+        super().__init__(coordinator, description.key)
+        self.entity_description = description
+        self._attr_translation_key = description.key
+
+    @property
+    def native_value(self) -> float | int | None:
+        return (self.coordinator.data or {}).get("counts", {}).get(self.entity_description.key)
+
+    @property
+    def native_unit_of_measurement(self) -> str | None:
+        if self.entity_description.device_class == SensorDeviceClass.MONETARY:
+            return (self.coordinator.data or {}).get("currency") or self.hass.config.currency
+        return self.entity_description.native_unit_of_measurement
+
+    @property
+    def extra_state_attributes(self) -> dict[str, Any]:
+        data, listed = self.coordinator.data, self.entity_description.listed
+        out: dict[str, Any] = {ATTR_KIND: self.entity_description.key}
+        if data and listed:
+            out["items"] = [_row(b) for b in listed(data)[:MAX_LISTED]]
+        if data and self.entity_description.key == "open":
+            out["labels"] = data["labels"]
+        return out

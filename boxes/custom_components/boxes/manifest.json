@@ -1,0 +1,14 @@
+{
+  "domain": "boxes",
+  "name": "Boxes",
+  "codeowners": ["@bruhautomation"],
+  "config_flow": true,
+  "dependencies": ["http", "frontend"],
+  "documentation": "https://www.bruhautomation.com/boxes/",
+  "integration_type": "service",
+  "iot_class": "local_polling",
+  "issue_tracker": "https://github.com/bruhautomation/BRUH-HA-Apps/issues",
+  "requirements": [],
+  "single_config_entry": true,
+  "version": "0.1.0"
+}
