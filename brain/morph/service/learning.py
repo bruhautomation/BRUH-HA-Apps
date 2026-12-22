@@ -94,7 +94,8 @@ SCHEMA = {
     "required": ["suggestions", "lessons"],
     "properties": {
         "suggestions": {"type": "array", "maxItems": MAX_SUGGESTIONS, "items": {
-            "type": "object", "required": ["title", "why", "change", "action", "ground"], "additionalProperties": False,
+            "type": "object", "required": ["title", "why", "change", "action", "ground", "lowers"],
+            "additionalProperties": False,
             "properties": {
                 "title": {"type": "string", "description": "Under 60 characters, said as the change."},
                 "action": {"type": "string", "enum": list(ACTIONS),
@@ -109,10 +110,12 @@ SCHEMA = {
                                           "anything away or lowering it."},
                 "lowers": {"type": "array", "items": {"type": "string"},
                            "description": "The id of every card or section this makes less "
-                                          "prominent: moved lower, folded, shrunk, hidden, trimmed "
-                                          "or taken off the page. Empty when it lowers nothing."},
+                                          "prominent: folded, shrunk, hidden, trimmed or taken off "
+                                          "the page. Empty when it lowers nothing. For a move, Morph "
+                                          "reads what goes lower from `moves` itself."},
                 "moves": {"type": "array", "items": {"type": "string"},
-                          "description": "For a move: the id of every section whose place it changes."},
+                          "description": "For a move: the id of every section whose place it changes, "
+                                         "in their new order, top first."},
                 "rule": {"type": "integer",
                          "description": "For a move whose ground is layout: the number of the design "
                                         "rule it follows."},
@@ -483,21 +486,20 @@ def proposals(rows: list, d: dict, dash: dict, data: dict | None = None) -> list
     and says which (`control_change_why`, #1753)."""
     out = []
     rules = design_rule_texts()
-    # After a No to taking away or lowering something rarely tapped, that
-    # kind is not offered again on any ground but theirs or its being gone.
-    wide = declined_low_use(_load() if data is None else data, d)
+    # After a No to the low-use kind (`demotes_rare`), none is offered
+    # again on any ground but the household's words or its being gone.
+    wide = declined_low_use(_load() if data is None else data, d, dash)
     for r in rows or []:
         if (not isinstance(r, dict) or rests_on_disuse(r, d) or removes_control(r, dash, d)
                 or trims_control(r, dash)):
             continue
         # Rarely tapped is not rarely used (#2535): only the household's
         # words or what it shows being gone lowers it.
-        if lowers_rarely_tapped(r, d, wide):
+        if lowers_rarely_tapped(r, d, dash) or (wide and demotes_rare(r, d, dash)):
             continue
-        if (r.get("ground") not in _NOT_TAPS and _action(r) in ("remove", "move", "change")
-                and _rare(_touched(r)[:1], d)):
-            # A change to something rarely tapped that says it lowers
-            # nothing: a No to it is the household refusing that kind.
+        if demotes_rare(r, d, dash):
+            # Lowers something about a card or section rarely tapped: a No
+            # to it is the household refusing that kind.
             r = {**r, "low_use": True}
         if _action(r) in ("remove", "move"):
             why = removal_why(r, d) if _action(r) == "remove" else move_why(r, d, rules)
@@ -745,46 +747,67 @@ def _touched(row: dict) -> list[str]:
     return ([cid] if cid else [sid] if sid else []) + _ids(row.get("moves"))
 
 
-def lowered(row: dict) -> list[str]:
-    """What a proposal makes less prominent, from its typed `lowers`; a
-    reorder that does not say is read as lowering everything it moves,
-    because every reorder puts something lower."""
-    said = _ids(row.get("lowers"))
-    if said or _action(row) != "move" or "lowers" in row:
-        return said
-    return _touched(row)
+def _order(dash: dict) -> list[str]:
+    """Every section id, top of the page first."""
+    return [str(sec.get("id")) for fl in dash.get("floors") or []
+            for sec in fl.get("sections") or []]
 
 
-def lowers_rarely_tapped(row: dict, d: dict, wide: bool = False) -> bool:
+def lowered(row: dict, dash: dict) -> list[str]:
+    """What a proposal makes less prominent. A reorder's is read off its
+    `moves` (the sections it reorders, in their new order) against where
+    they are now: each that ends lower among them than it is now. A
+    reorder that names fewer than two sections on the page cannot be read
+    that way and is taken as lowering all it touches. A removal lowers
+    what it removes; a change in place says in its typed `lowers`."""
+    act = _action(row)
+    if act == "move":
+        now = _order(dash)
+        moved = [m for m in dict.fromkeys(_ids(row.get("moves"))) if m in now]
+        if len(moved) < 2:
+            return _touched(row)
+        before = sorted(moved, key=now.index)
+        return [m for m in moved if moved.index(m) > before.index(m)]
+    if act == "remove":
+        return list(dict.fromkeys(_touched(row) + _ids(row.get("lowers"))))
+    return _ids(row.get("lowers"))
+
+
+def lowers_rarely_tapped(row: dict, d: dict, dash: dict) -> bool:
     """A proposal that would move lower, shrink, fold, hide or take away
     something rarely tapped, on a ground that is not the household's words
-    or its being gone (#2535). ``wide``, once the household said No to one
-    (`declined_low_use`): any removal, reorder or change in place that
-    touches something rarely tapped, whatever it says it lowers."""
-    if row.get("ground") in _NOT_TAPS:
+    or its being gone (#2535). A raise of something rarely tapped lowers
+    only what it passes, and is not this."""
+    return row.get("ground") not in _NOT_TAPS and _rare(lowered(row, dash), d)
+
+
+def demotes_rare(row: dict, d: dict, dash: dict) -> bool:
+    """The low-use kind (#2535): a removal, a reorder or a change in place
+    that lowers something, where what it lowers, or the card or section a
+    change or removal is about, is rarely tapped. A change that lowers
+    nothing (a trend line, a better name) and a raise are not it."""
+    if row.get("ground") in _NOT_TAPS or _action(row) not in ("remove", "move", "change"):
         return False
-    if wide and _action(row) in ("remove", "move", "change"):
-        return _rare(_touched(row), d)
-    return _rare(lowered(row), d)
+    low = lowered(row, dash)
+    if not low:
+        return False
+    return _rare(low + (_touched(row)[:1] if _action(row) != "move" else []), d)
 
 
-def declined_low_use(data: dict, d: dict | None = None) -> bool:
-    """Whether the household said No to lowering something rarely tapped
-    (#2535): a declined suggestion marked `low_use` when it was made, one
-    whose ground was `use`, or, declined before the mark existed, a
-    removal, a reorder or a change to a control that touches something
-    rarely tapped now. Read from the declined answers a No already writes
-    (`data["declined"]`, the items); after one, that kind is not offered."""
+def declined_low_use(data: dict, d: dict, dash: dict) -> bool:
+    """Whether the household said No to the low-use kind (`demotes_rare`):
+    a declined suggestion marked `low_use` when it was made, one whose
+    ground was `use`, or one declined before the mark existed that is that
+    kind against today's counts. Read from the declined answers a No
+    already writes (`data["declined"]`, the items)."""
     if any(isinstance(v, dict) and v.get("low_use") for v in (data.get("declined") or {}).values()):
         return True
     for it in data.get("items") or []:
         if it.get("status") != "declined" or it.get("kind") == "code":
             continue
-        if it.get("low_use") or (it.get("ground") == "use" and _action(it) in ACTIONS):
+        if it.get("low_use") or (it.get("ground") == "use" and _action(it) in ("remove", "move", "change")):
             return True
-        if (d is not None and "low_use" not in it and it.get("ground") not in _NOT_TAPS
-                and (_action(it) in ("remove", "move") or it.get("founded"))
-                and _rare(_touched(it), d)):
+        if "low_use" not in it and demotes_rare(it, d, dash):
             return True
     return False
 
@@ -2320,7 +2343,7 @@ def build_prompt(d: dict, dash_text: str, lessons, declined: dict,
         "not a ground for any change that takes something away or makes it less prominent.",
         *(["The household has already said No to taking away or lowering something they rarely tap:",
            "do not offer that kind of change again, reworded or on another card or section."]
-          if declined_low_use({"declined": declined, "items": items or []}, d) else []),
+          if declined_low_use({"declined": declined, "items": items or []}, d, dash or {}) else []),
         "Never suggest removing or hiding a card that",
         "holds a control (lights, a lights group, switches, locks, covers, fans, a thermostat, media,",
         "scenes), nor a group or section with one in it, even while it is unavailable. The only",
@@ -2337,8 +2360,9 @@ def build_prompt(d: dict, dash_text: str, lessons, declined: dict,
         "writes the reason the household sees from what it checked. A change to a control also says",
         "what the control looks like and does now in `before` and after the change in `after`, in",
         "plain words to the household; one without both is not shown. Say what each suggestion does",
-        "in `action`, what it rests on in `ground`, for a move every section it reorders in `moves`,",
-        "and in `lowers` every card or section it moves lower, folds, shrinks, hides or takes away.",
+        "in `action`, what it rests on in `ground`, for a move every section it reorders in `moves`",
+        "in their new order (top first), and in `lowers` every card or section it folds, shrinks,",
+        "hides or takes away (empty when it lowers nothing).",
         "",
         "The dashboard, every floor, section, group and card in order, one line each (a card: id,",
         "type, the entities it shows, its name, the keys it sets, then its taps in 30 days and",
