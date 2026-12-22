@@ -2,6 +2,12 @@
 
 All notable changes to **brAIn**, newest first. This project adheres to [Semantic Versioning](https://semver.org).
 
+## 5.5.182
+
+### Fixed
+
+- When Update now has not heard back from Home Assistant (the install is still going after half a minute, or Home Assistant restarted during its own update), brAIn now says it has not heard back yet and that the install may still be running. Before, it said Home Assistant did not install it. A real refusal still shows Home Assistant's own reason. (#2527)
+
 ## 5.5.181
 
 ### Fixed

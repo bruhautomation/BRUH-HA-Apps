@@ -14190,6 +14190,22 @@ async def h_upgrades_install(request: web.Request) -> web.Response:
                                     f", not the {latest or 'one'} on the card — "
                                     "nothing was installed")
     hooks = _typed_hooks()
+    # A call Home Assistant never answered (the timeout, or the socket gone
+    # while Core restarts for its own update) is not a refusal: the install
+    # may still be running. Told apart by the hook's exception type, and
+    # only noted here; typed_fix still fails, rolls back and writes no row.
+    unanswered: list[str] = []
+    call = hooks.call
+
+    async def noted_call(domain: str, service: str, payload: dict):
+        import ha_data  # noqa: PLC0415 — deferred, as `_typed_hooks` does
+        try:
+            return await call(domain, service, payload)
+        except ha_data.NoAnswer:
+            unanswered.append(entity_id)
+            raise
+
+    hooks.call = noted_call
     data: dict = {}
     try:
         state = await hooks.state(entity_id)
@@ -14211,6 +14227,11 @@ async def h_upgrades_install(request: web.Request) -> web.Response:
         # update that needs something done in Home Assistant first (a
         # warning accepted) says so, and the press stays the person's.
         name = update.get("title") or "this update"
+        if unanswered:
+            raise web.HTTPConflict(
+                text=f"{personality.assistant_name()} has not heard back from "
+                     f"Home Assistant about {name} yet. The install may still "
+                     "be running; this card updates when Home Assistant does.")
         raise web.HTTPConflict(
             text=f"Home Assistant did not install {name}: {done['why']}"
             if done.get("why") else done["error"] or "it did not install")
