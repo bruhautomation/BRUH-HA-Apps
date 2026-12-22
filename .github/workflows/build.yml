@@ -38,6 +38,11 @@ on:
       - "bruh-twinkly/**"
       - "bruh-books/**"
       - ".github/workflows/build.yml"
+  # A change to this file is tried before it is merged: the two images that
+  # have broken it are built for both architectures and nothing is pushed.
+  pull_request:
+    paths:
+      - ".github/workflows/build.yml"
   workflow_dispatch:
     inputs:
       addon:
@@ -51,7 +56,10 @@ permissions:
 jobs:
   build:
     name: ${{ matrix.addon }} (${{ matrix.arch }})
-    runs-on: ubuntu-latest
+    # Each architecture builds on its own kind of machine. Emulating arm64 on
+    # an x86 runner crashed Claude Code's npm install with "Illegal
+    # instruction" in one brain build after another.
+    runs-on: ${{ matrix.arch == 'aarch64' && 'ubuntu-24.04-arm' || 'ubuntu-latest' }}
     timeout-minutes: 60
     permissions:
       contents: read
@@ -74,11 +82,41 @@ jobs:
     steps:
       - uses: actions/checkout@v7
 
-      # Skip an add-on whose files this push didn't touch, and honour the
-      # manual-dispatch filter.
+      # Skip an add-on whose version is already on the registry, and honour the
+      # manual-dispatch filter. Every change to an add-on bumps its version (CI
+      # insists), so a published version has nothing new to build; and one whose
+      # build failed is not published, so the next push builds it again. When
+      # the registry does not answer, build.
       - name: Decide whether to build
         id: decide
+        env:
+          EVENT: ${{ github.event_name }}
+          IMAGE: ${{ github.repository_owner }}/${{ matrix.arch }}-${{ matrix.addon }}
         run: |
+          if [ "$EVENT" = "pull_request" ]; then
+            case "${{ matrix.addon }}" in
+              brain|bruh-minecraft-server) echo "build=true" >> "$GITHUB_OUTPUT" ;;
+              *) echo "build=false" >> "$GITHUB_OUTPUT" ;;
+            esac
+            exit 0
+          fi
+          if [ "$EVENT" = "push" ]; then
+            version=$(grep -E '^version:' "${{ matrix.addon }}/config.yaml" \
+              | head -1 | sed 's/.*"\([^"]*\)".*/\1/')
+            token=$(curl -sSL --max-time 30 \
+              "https://ghcr.io/token?scope=repository:${IMAGE}:pull&service=ghcr.io" \
+              | python3 -c 'import json,sys; print(json.load(sys.stdin).get("token",""))' \
+              2>/dev/null || true)
+            code=$(curl -sSL --max-time 30 -o /dev/null -w "%{http_code}" \
+              -H "Authorization: Bearer ${token}" \
+              -H "Accept: application/vnd.oci.image.index.v1+json,application/vnd.oci.image.manifest.v1+json,application/vnd.docker.distribution.manifest.list.v2+json,application/vnd.docker.distribution.manifest.v2+json" \
+              "https://ghcr.io/v2/${IMAGE}/manifests/${version}" || true)
+            if [ -n "$version" ] && [ "$code" = "200" ]; then
+              echo "build=false" >> "$GITHUB_OUTPUT"
+              echo "${IMAGE}:${version} is already published; nothing to build."
+              exit 0
+            fi
+          fi
           requested="${{ github.event.inputs.addon }}"
           if [ -n "$requested" ] && [ "$requested" != "${{ matrix.addon }}" ]; then
             echo "build=false" >> "$GITHUB_OUTPUT"
@@ -101,7 +139,7 @@ jobs:
           echo "Building ${{ matrix.addon }} $version for ${{ matrix.arch }}"
 
       - name: Log in to GHCR
-        if: steps.decide.outputs.build == 'true'
+        if: steps.decide.outputs.build == 'true' && github.event_name != 'pull_request'
         uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550  # v4.8.0
         with:
           registry: ghcr.io
@@ -128,8 +166,11 @@ jobs:
       - name: Build and publish
         if: steps.decide.outputs.build == 'true'
         env:
-          BUILDER: ghcr.io/home-assistant/amd64-builder:2026.02.1
+          BUILDER: ghcr.io/home-assistant/${{ matrix.arch }}-builder:2026.02.1
+          # --test builds without pushing.
+          TEST_FLAG: ${{ github.event_name == 'pull_request' && '--test' || '' }}
         run: |
+          mkdir -p ~/.docker
           docker pull "$BUILDER"
           cosign verify \
             --certificate-oidc-issuer https://token.actions.githubusercontent.com \
@@ -138,17 +179,26 @@ jobs:
           env_file="$RUNNER_TEMP/builder.env"
           env > "$env_file"
           sed -i "/\(HOME\|TERM\|PWD\|HOSTNAME\|PATH\|SHLVL\|USER\|GOROOT\)/d" "$env_file"
-          docker run --rm --privileged \
-            -v /var/run/docker.sock:/var/run/docker.sock:ro \
-            -v ~/.docker:/root/.docker \
-            -v "$GITHUB_WORKSPACE":/data \
-            --env-file "$env_file" \
-            "$BUILDER" \
-            --${{ matrix.arch }} \
-            --target /data/${{ matrix.addon }} \
-            --image ${{ matrix.arch }}-${{ matrix.addon }} \
-            --docker-hub ghcr.io/${{ github.repository_owner }} \
-            --addon
+          # Package registries refuse a request now and then (Maven Central
+          # answered 429 to five Minecraft builds). Layers already built are
+          # cached on the runner, so another try picks up where this one stopped.
+          for wait in 60 180 0; do
+            docker run --rm --privileged \
+              -v /var/run/docker.sock:/var/run/docker.sock:ro \
+              -v ~/.docker:/root/.docker \
+              -v "$GITHUB_WORKSPACE":/data \
+              --env-file "$env_file" \
+              "$BUILDER" \
+              --${{ matrix.arch }} \
+              --target /data/${{ matrix.addon }} \
+              --image ${{ matrix.arch }}-${{ matrix.addon }} \
+              --docker-hub ghcr.io/${{ github.repository_owner }} \
+              --addon $TEST_FLAG && exit 0
+            [ "$wait" = 0 ] && break
+            echo "::warning::build failed; trying again in ${wait}s"
+            sleep "$wait"
+          done
+          exit 1
 
       # A private package looks exactly like a working one from in here: the
       # push succeeds, the tag exists, the job is green. It only fails on a
@@ -160,7 +210,7 @@ jobs:
       # locally and never touches the registry, so visibility is nobody's
       # problem yet and this should not invent a failure.
       - name: Verify the image is publicly pullable
-        if: steps.decide.outputs.build == 'true'
+        if: steps.decide.outputs.build == 'true' && github.event_name != 'pull_request'
         env:
           OWNER: ${{ github.repository_owner }}
           IMAGE: ${{ matrix.arch }}-${{ matrix.addon }}
@@ -199,7 +249,7 @@ jobs:
       # waiting for its Supervisor to poll the store. Only the brain/amd64
       # leg, and only after the image is published and verified pullable.
       - name: Tell Home Assistant to update brAIn
-        if: steps.decide.outputs.build == 'true' && matrix.addon == 'brain' && matrix.arch == 'amd64'
+        if: steps.decide.outputs.build == 'true' && matrix.addon == 'brain' && matrix.arch == 'amd64' && github.event_name != 'pull_request'
         env:
           WEBHOOK: ${{ secrets.BRAIN_UPDATE_WEBHOOK }}
         run: |

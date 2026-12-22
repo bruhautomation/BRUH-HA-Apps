@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.2.33
+
+### Security
+
+- Three packages the app is built with (parse5, hono and postcss-selector-parser) move to versions that close published security holes. Nothing on screen changes.
+
 ## 0.2.32
 
 ### Fixed
