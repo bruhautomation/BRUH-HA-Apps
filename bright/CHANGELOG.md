@@ -15,7 +15,6 @@ project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 ### Fixed
 
 - Lab › Aux lights: the switch and light picker fills itself when the Lab opens, and Measure latency stays greyed until something is picked (#2543).
-- Light Map: on a phone every name sits on the same side of its light, so each name is plainly attached to one circle (#2545).
 - On Party, Shows and the Lab, the notice for a calibrated speaker that has gone names that speaker and offers Calibrate another speaker beside any likely replacement (#2547).
 
 ## 0.24.20
