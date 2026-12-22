@@ -419,6 +419,7 @@ function openImport() {
         <p class="meta">Starts with: ${esc(p.sample.slice(0, 3).join(', '))}</p>
         ${p.already ? `<p>${p.already} of these are here already and will be replaced by the file's copy.</p>` : ''}
         ${p.skipped ? `<p>${p.skipped} rows have no name and will be left out.</p>` : ''}
+        ${p.undated ? `<p class="bad">${p.undated} due dates could not be read. Those boxes will have no date.</p>` : ''}
         ${S.boxes.length ? '<label class="toggle"><input type="checkbox" name="replace">Delete the boxes here first</label>' : ''}</div>`;
       $('#go').disabled = false;
     } catch (err) { $('#found').innerHTML = `<p class="bad">${esc(err.message)}</p>`; }
