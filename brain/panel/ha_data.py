@@ -378,6 +378,14 @@ class ServiceRefused(RuntimeError):
     Home Assistant's own (the HomeAssistantError a service raised)."""
 
 
+class NoAnswer(TimeoutError):
+    """Home Assistant never answered a service call: the timeout ran out,
+    the connection could not be made, or it dropped before the answer (Core
+    restarting during its own update). Whether the call happened is not
+    known: it may still be running, or it may have succeeded. Its own class,
+    so a caller tells it from a refusal by type, never by the words."""
+
+
 async def call_core_service_answered(domain: str, service: str,
                                      data: dict | None = None,
                                      timeout: int = 30) -> Any:
@@ -390,6 +398,8 @@ async def call_core_service_answered(domain: str, service: str,
     `{"success": false, "error": {"message"}}`, the text Home Assistant's
     own dialogs show. Raises `ServiceRefused` with that text; like the REST
     call, a call still running when `timeout` runs out goes on in Core.
+    A call Home Assistant never answered (the timeout, a connection that
+    failed or dropped) raises `NoAnswer` instead: it may still be running.
     """
     for part in (domain, service):
         if not re.fullmatch(r"[a-z0-9_]+", str(part or "")):
@@ -401,9 +411,15 @@ async def call_core_service_answered(domain: str, service: str,
                 "service": service, "service_data": data or {}}],
                 timeout=timeout)
     except asyncio.TimeoutError:
-        raise TimeoutError(f"Home Assistant had not answered after {timeout} "
-                           "seconds; it may still be working on it") from None
+        raise NoAnswer(f"Home Assistant had not answered after {timeout} "
+                       "seconds; it may still be working on it") from None
+    except aiohttp.ClientError as exc:
+        raise NoAnswer(f"the connection to Home Assistant failed before it "
+                       f"answered ({exc})") from None
     if not answer["ok"]:
+        if not answer.get("answered"):
+            raise NoAnswer("the connection to Home Assistant closed before "
+                           "it answered; it may still be working on it")
         raise ServiceRefused(answer["error"])
     return answer["result"]
 
@@ -568,7 +584,9 @@ async def _ws_calls(session: aiohttp.ClientSession,
                     timeout: float = 90) -> list[dict]:
     """The same round trip, with success reported rather than inferred.
 
-    ``[{"ok": bool, "result": Any, "error": str}, ...]``, in order.
+    ``[{"ok": bool, "result": Any, "error": str, "answered": bool}, ...]``,
+    in order. `answered` is False for a command Core never answered (the
+    socket closed first), so "refused" and "no answer" differ by a field.
 
     `_ws_commands` collapses the two things Core distinguishes: it hands
     back the ``result`` field, and a successful delete's ``result`` is
@@ -599,7 +617,8 @@ async def _ws_commands_inner(session: aiohttp.ClientSession,
                              commands: list[dict], *, url: str | None = None,
                              token: str | None = None) -> list[dict]:
     results: list[dict] = [
-        {"ok": False, "result": None, "error": "no answer from Home Assistant"}
+        {"ok": False, "result": None, "error": "no answer from Home Assistant",
+         "answered": False}
         for _ in commands]
     access_token = SUPERVISOR_TOKEN if token is None else token
     # aiohttp's default frame limit is 4 MB, and an answer over it arrived
@@ -630,11 +649,11 @@ async def _ws_commands_inner(session: aiohttp.ClientSession,
                 if idx is not None:
                     if data.get("success"):
                         results[idx] = {"ok": True, "result": data.get("result"),
-                                        "error": ""}
+                                        "error": "", "answered": True}
                     else:
                         err = data.get("error") or {}
                         results[idx] = {
-                            "ok": False, "result": None,
+                            "ok": False, "result": None, "answered": True,
                             "error": str(err.get("message")
                                          or err.get("code") or "refused")}
                 if not pending:
