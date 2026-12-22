@@ -8953,7 +8953,9 @@ def _typed_hooks() -> typed_fix.Hooks:
                                                   "it could not be put back")
 
     async def call(domain: str, service: str, data: dict):
-        return await ha_data.call_core_service(domain, service, data)
+        # Over the WebSocket, so a call Home Assistant refuses fails with
+        # its own reason rather than a bare 500 (#2522).
+        return await ha_data.call_core_service_answered(domain, service, data)
 
     async def state(entity_id: str):
         return await ha_data.entity_state(entity_id)
@@ -14205,7 +14207,13 @@ async def h_upgrades_install(request: web.Request) -> web.Response:
                                    honeytokens=tokens, channel="panel",
                                    intervention=f"update-{entity_id}")
     if not done["ok"]:
-        raise web.HTTPConflict(text=done["error"] or "it did not install")
+        # Home Assistant's own reason, in its words, where it gave one: an
+        # update that needs something done in Home Assistant first (a
+        # warning accepted) says so, and the press stays the person's.
+        name = update.get("title") or "this update"
+        raise web.HTTPConflict(
+            text=f"Home Assistant did not install {name}: {done['why']}"
+            if done.get("why") else done["error"] or "it did not install")
     log.info("update install pressed: %s %s", log_safe(entity_id),
              log_safe(update.get("latest") or ""))
     payload = await asyncio.to_thread(_today_payload)
@@ -14884,9 +14892,17 @@ async def _maint_tick(now: float) -> list[str]:
         if updates is not None:
             UPGRADES_SEEN.update(updates=list(updates), at=now)
             rows = await asyncio.to_thread(upgrades.listing, updates)
+            # A verdict made without the notes of an update that has them
+            # (`notes_from` empty, `has_notes`) is a read that failed, not
+            # an answer, so it is asked again on the retry clock rather
+            # than kept for the life of the version with nothing on its
+            # card to ask again (#2522).
             waiting = [u for u in updates
                        if not any(r.get("entity_id") == u.get("entity_id")
-                                  and r.get("advice") for r in rows)
+                                  and r.get("advice")
+                                  and (r["advice"].get("notes_from")
+                                       or not u.get("has_notes"))
+                                  for r in rows)
                        and now - UPGRADE_TRIED.get(upgrades.key_for(u), 0)
                        >= UPGRADE_RETRY_S]
             if waiting:

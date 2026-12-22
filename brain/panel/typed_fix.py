@@ -39,8 +39,8 @@ are held to one shape by a test that drives both.
 
 Everything that touches Core arrives as a hook, so the suite drives this
 over fakes that record what was asked for, and the server supplies the
-real calls (`_apply_accepted`, `ha_data.call_core_service`, the registry
-WebSocket).
+real calls (`_apply_accepted`, `ha_data.call_core_service_answered`, the
+registry WebSocket).
 """
 from __future__ import annotations
 
@@ -364,13 +364,15 @@ async def execute(ops: list[dict], hooks: Hooks, *, intervention: str = "",
     ones.
 
     Returns `{"ok", "done": [...], "undo": [...], "calls": [...],
-    "journal_ts": [...], "error", "rolled_back": [...]}`. `undo` is what a
+    "journal_ts": [...], "error", "why", "rolled_back": [...]}`. `why` is
+    the failing hook's own words alone (Home Assistant's reason for a
+    refused call), for a face that names the op its own way. `undo` is what a
     later Undo press reverses; `calls` is what a Restore press can put back.
     `channel` is what the ledger row names as the face that asked: `fix`
     for an applied plan, `timed` for a timed action's step.
     """
     out: dict = {"ok": False, "done": [], "undo": [], "calls": [],
-                 "journal_ts": [], "error": "", "rolled_back": []}
+                 "journal_ts": [], "error": "", "why": "", "rolled_back": []}
     # The floors, asked again now — the list may have grown since the plan.
     refusal = plan_ops.protected_refusal(ops, protected, honeytokens)
     if refusal:
@@ -389,9 +391,11 @@ async def execute(ops: list[dict], hooks: Hooks, *, intervention: str = "",
         except Exception as exc:  # noqa: BLE001 — every way an op fails is
             # the same answer to the person waiting: it did not happen.
             step = {"ok": False, "detail": f"{plan_ops.describe(op)} failed: "
-                                           f"{str(exc)[:300]}"}
+                                           f"{str(exc)[:300]}",
+                    "why": str(exc)[:300]}
         if not step["ok"]:
             out["error"] = step["detail"]
+            out["why"] = step.get("why") or ""
             for item in reversed(out["undo"]):
                 why = await undo_one(item, hooks)
                 out["rolled_back"].append(why or "put back")

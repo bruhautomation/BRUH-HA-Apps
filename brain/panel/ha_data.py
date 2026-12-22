@@ -21,6 +21,7 @@ import numfmt
 SUPERVISOR_TOKEN = os.environ.get("SUPERVISOR_TOKEN", "")
 CORE_API = os.environ.get("BRAIN_CORE_API", "http://supervisor/core/api")
 CORE_WS = os.environ.get("BRAIN_CORE_WS", "ws://supervisor/core/websocket")
+WS_MAX_MSG = 64 * 1024 * 1024
 CONTEXT_FILE = os.environ.get("BRAIN_CONTEXT_FILE", "/config/CLAUDE.md")
 # Learned facts about the home, maintained by the brain integration
 # (memory features). Plain markdown; may not exist.
@@ -372,6 +373,41 @@ async def call_core_service(domain: str, service: str,
             return await resp.json()
 
 
+class ServiceRefused(RuntimeError):
+    """Home Assistant answered a service call with an error; the text is
+    Home Assistant's own (the HomeAssistantError a service raised)."""
+
+
+async def call_core_service_answered(domain: str, service: str,
+                                     data: dict | None = None,
+                                     timeout: int = 30) -> Any:
+    """`call_core_service`, over the WebSocket, so a refusal says why.
+
+    Core's REST call answers a service that raised a HomeAssistantError
+    with a bare 500 "Internal Server Error", and the reason goes only to
+    Core's log (#2522: an update that needed a warning accepted first read
+    "failed: 500"). Its WebSocket `call_service` answers the same call with
+    `{"success": false, "error": {"message"}}`, the text Home Assistant's
+    own dialogs show. Raises `ServiceRefused` with that text; like the REST
+    call, a call still running when `timeout` runs out goes on in Core.
+    """
+    for part in (domain, service):
+        if not re.fullmatch(r"[a-z0-9_]+", str(part or "")):
+            raise ValueError(f"{part!r} is not a service name")
+    try:
+        async with aiohttp.ClientSession() as session:
+            [answer] = await _ws_calls(session, [{
+                "type": "call_service", "domain": domain,
+                "service": service, "service_data": data or {}}],
+                timeout=timeout)
+    except asyncio.TimeoutError:
+        raise TimeoutError(f"Home Assistant had not answered after {timeout} "
+                           "seconds; it may still be working on it") from None
+    if not answer["ok"]:
+        raise ServiceRefused(answer["error"])
+    return answer["result"]
+
+
 async def call_with_response(domain: str, service: str, data: dict | None = None,
                              timeout: int = 30) -> dict:
     """Call `<domain>.<service>` and return its response data (Core's
@@ -528,7 +564,8 @@ async def _ws_commands(session: aiohttp.ClientSession, commands: list[dict]) -> 
 
 async def _ws_calls(session: aiohttp.ClientSession,
                     commands: list[dict], *, url: str | None = None,
-                    token: str | None = None) -> list[dict]:
+                    token: str | None = None,
+                    timeout: float = 90) -> list[dict]:
     """The same round trip, with success reported rather than inferred.
 
     ``[{"ok": bool, "result": Any, "error": str}, ...]``, in order.
@@ -554,7 +591,8 @@ async def _ws_calls(session: aiohttp.ClientSession,
     # outer wait_for instead of ws timeout kwargs: the kwarg's type changed
     # across aiohttp versions and the base image's py3-aiohttp varies
     return await asyncio.wait_for(
-        _ws_commands_inner(session, commands, url=url, token=token), timeout=90)
+        _ws_commands_inner(session, commands, url=url, token=token),
+        timeout=timeout)
 
 
 async def _ws_commands_inner(session: aiohttp.ClientSession,
@@ -564,7 +602,11 @@ async def _ws_commands_inner(session: aiohttp.ClientSession,
         {"ok": False, "result": None, "error": "no answer from Home Assistant"}
         for _ in commands]
     access_token = SUPERVISOR_TOKEN if token is None else token
-    async with session.ws_connect(url or CORE_WS, heartbeat=20) as ws:
+    # aiohttp's default frame limit is 4 MB, and an answer over it arrived
+    # as an ERROR frame that ended the read with every command unanswered:
+    # a long set of release notes read as "no notes" (#2522).
+    async with session.ws_connect(url or CORE_WS, heartbeat=20,
+                                  max_msg_size=WS_MAX_MSG) as ws:
         authed = False
         pending: dict[int, int] = {}
         # auth handshake

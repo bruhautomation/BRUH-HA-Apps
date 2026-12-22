@@ -92,6 +92,7 @@ _SECRET_LINE = re.compile(
 _CODE_SPAN = re.compile(r"`([^`\n]{3,60})`")
 _WS = re.compile(r"\s+")
 TOOL_PREFIX = "mcp__home-assistant__"
+RELEASE_NOTES_FEATURE = 16
 
 
 # ---------------------------------------------------------------------------
@@ -119,9 +120,19 @@ def pending(states: list[dict]) -> list[dict]:
             "latest": latest[:40],
             "summary": str(attrs.get("release_summary") or "")[:1000],
             "release_url": str(attrs.get("release_url") or "")[:300],
+            # UpdateEntityFeature.RELEASE_NOTES: the entity has notes to
+            # give over the WebSocket, whatever its release_summary says.
+            "has_notes": bool(_features(attrs) & RELEASE_NOTES_FEATURE),
             "in_progress": bool(attrs.get("in_progress")),
         })
     return sorted(out, key=lambda u: u["title"].lower())
+
+
+def _features(attrs: dict) -> int:
+    try:
+        return int(attrs.get("supported_features") or 0)
+    except (TypeError, ValueError):
+        return 0
 
 
 def key_for(update: dict) -> str:
@@ -132,27 +143,34 @@ def key_for(update: dict) -> str:
 # What was read
 # ---------------------------------------------------------------------------
 
-async def read_notes(session, update: dict) -> tuple[str, str]:
-    """`(notes, where)` — the notes text and which source gave it.
+async def read_notes(session, update: dict) -> tuple[str, str, str]:
+    """`(notes, where, why)` — the notes text, which source gave it, and,
+    when there is none, Home Assistant's own reason for not giving them.
 
     `update/release_notes` first, because it is what Home Assistant's own
     update dialog shows (for an add-on it is the Supervisor's changelog);
-    the entity's `release_summary` second. An empty string is "could not
-    read", and the caller answers `unknown` without spending a run.
+    it is asked whenever the entity says it has notes, and also when the
+    states did not say (an older shape). The entity's `release_summary`
+    second. An empty string is "could not read", and the caller answers
+    `unknown` without spending a run.
     """
     import ha_data
-    try:
-        [answer] = await ha_data._ws_calls(
-            session, [{"type": "update/release_notes",
-                       "entity_id": update["entity_id"]}])
-    except Exception:  # noqa: BLE001 — a socket that fell over is "no notes"
-        answer = {"ok": False}
-    text = answer.get("result") if answer.get("ok") else None
-    if isinstance(text, str) and text.strip():
-        return text, "release notes"
+    why = ""
+    if update.get("has_notes", True):
+        try:
+            [answer] = await ha_data._ws_calls(
+                session, [{"type": "update/release_notes",
+                           "entity_id": update["entity_id"]}])
+        except Exception as exc:  # noqa: BLE001 — a socket that fell over is "no notes"
+            answer = {"ok": False, "error": str(exc) or type(exc).__name__}
+        text = answer.get("result") if answer.get("ok") else None
+        if isinstance(text, str) and text.strip():
+            return text, "release notes", ""
+        if not answer.get("ok"):
+            why = str(answer.get("error") or "")[:300]
     if update.get("summary"):
-        return update["summary"], "release summary"
-    return "", ""
+        return update["summary"], "release summary", ""
+    return "", "", why
 
 
 def focus_notes(text: str) -> str:
@@ -553,16 +571,25 @@ async def advise(session, update: dict, run: Callable[[str, str, dict], dict],
     config_quote, quote_from, unreached, edit, notes_from, config_lines,
     terms, read_tools, run_id, at}`.
     """
-    notes, where = await read_notes(session, update)
+    notes, where, why = await read_notes(session, update)
     base = {"entity_id": update["entity_id"], "title": update["title"],
             "latest": update["latest"], "installed": update["installed"],
             "at": int(time.time()), "notes_from": where, "run_id": "",
             "config_lines": 0, "terms": [], "read_tools": []}
     if not notes.strip():
+        # Not an answer about the update: the timer asks again
+        # (`server.UPGRADE_RETRY_S`) while `notes_from` is empty.
+        if update.get("has_notes"):
+            said = ("Home Assistant has release notes for this update but did "
+                    "not give them to brAIn"
+                    + (f" (it said: {why.rstrip('.')})" if why else "")
+                    + ", so brAIn cannot say whether it is safe yet. It asks "
+                      "again later.")
+        else:
+            said = ("Home Assistant has no release notes for this update that "
+                    "brAIn can read, so it cannot say whether it is safe.")
         return {**base, "verdict": "unknown", "checked": False,
-                "reason": "Home Assistant has no release notes for this "
-                          "update that brAIn can read, so it cannot say "
-                          "whether it is safe.",
+                "reason": said,
                 "unreached": "the release notes",
                 "note_quote": "", "config_quote": "", "edit": ""}
     notes = focus_notes(notes)
