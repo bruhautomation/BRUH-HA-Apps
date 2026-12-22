@@ -3109,7 +3109,15 @@
       const box = $("libraryFolders");
       box.innerHTML = "";
       const tracks = body.tracks || [];
+      libraryTracks = tracks;
       renderFolders(box, folders, tracks);
+      // An analysis already running (started in another tab, or before a
+      // reload) is waited for, with every Analyze button off.
+      if (body.analyzing && !analyzeJob) {
+        followAnalyze({ id: body.analyzing.job, track: body.analyzing.track,
+          progress: body.analyzing.progress, mine: false }, false);
+      }
+      analyzeLock();
       if (!tracks.length) {
         list.innerHTML = '<p class="muted">No audio files found.</p>';
         return;
@@ -3135,9 +3143,10 @@
         const mark = row.querySelector(".track-copy");
         if (twin) mark.textContent = copyNote(track, twin, folders);
         else mark.remove();
-        if (!track.analyzed) row.appendChild(analyzeOneButton(track, row));
+        if (!track.analyzed) row.appendChild(analyzeOneButton(track));
         list.appendChild(row);
       }
+      analyzeLock();
     } catch (error) {
       list.innerHTML = '<p class="muted">scan failed: ' + error.message + "</p>";
     }
@@ -3145,41 +3154,112 @@
 
   // A track not analyzed yet is analyzed on its own from its row, without
   // waiting for (or starting) the whole library.
-  function analyzeOneButton(track, row) {
+  function analyzeOneButton(track) {
     const actions = document.createElement("div");
     actions.className = "row-actions";
     const button = document.createElement("button");
     button.type = "button";
-    button.className = "btn";
+    button.className = "btn analyze-one";
+    button.dataset.hash = track.hash;
     button.textContent = "Analyze";
     button.setAttribute("aria-label", "Analyze " + displayName(track));
-    button.addEventListener("click", async () => {
-      const said = row.querySelector(".rtt");
-      button.disabled = true;
-      said.textContent = "Analyzing…";
-      try {
-        const started = await post("api/library/analyze", { hash: track.hash });
-        const job = await awaitJob(started.job);
-        if (job.status !== "done") {
-          said.textContent = "Analysis failed: " + job.error;
-          button.disabled = false;
-          return;
-        }
-        const failed = (job.result.failed || [])
-          .find((f) => f.file === track.file);
-        if (failed) {
-          said.textContent = "Could not analyze it: " + failed.error;
-          button.disabled = false;
-          return;
-        }
-        scanLibrary();
-      } catch (error) {
-        said.textContent = "Could not analyze it: " + error.message;
-        button.disabled = false;
-      }
-    });
+    button.addEventListener("click", () => startAnalyze(track));
     actions.appendChild(button);
     return actions;
+  }
+
+  // One analysis runs at a time (the server refuses a second). While one
+  // runs, every Analyze button is off and the status line says what is
+  // running and that the buttons wait for it; a refused start says so and
+  // is never reported with the running job's result.
+  let analyzeJob = null;   // { id, track (hash or null), mine }
+  let libraryTracks = [];
+
+  function analyzeLock() {
+    const busy = Boolean(analyzeJob);
+    $("btnAnalyzeAll").disabled = busy;
+    for (const button of document.querySelectorAll(".analyze-one")) {
+      button.disabled = busy;
+      const said = button.closest(".row").querySelector(".rtt");
+      if (busy && analyzeJob.track === button.dataset.hash) {
+        said.textContent = "Analyzing…";
+      }
+    }
+  }
+
+  function analyzeWhat(job, progress) {
+    const track = job.track &&
+      libraryTracks.find((t) => t.hash === job.track);
+    if (track) return "Analyzing " + displayName(track) + "…";
+    const p = progress || {};
+    return p.total ? "Analyzing " + (p.current || "…") + " (" + p.done + "/" +
+      p.total + (p.failed ? ", " + p.failed + " failed" : "") + ")…"
+      : "Analyzing…";
+  }
+
+  async function followAnalyze(job, refused) {
+    const status = $("analyzeStatus");
+    analyzeJob = job;
+    analyzeLock();
+    const wait = " The Analyze buttons are off until it finishes.";
+    const lead = refused ? "Another analysis is already running, so this " +
+      "one did not start. " : "";
+    status.textContent = lead + analyzeWhat(job, job.progress) + wait;
+    let done;
+    try {
+      done = await awaitJob(job.id, (running) => {
+        status.textContent = lead + analyzeWhat(job, running.progress) + wait;
+      });
+    } catch (error) {
+      analyzeJob = null;
+      status.textContent = "Could not follow the analysis: " + error.message;
+      analyzeLock();
+      return;
+    }
+    analyzeJob = null;
+    if (!job.mine) {
+      // Somebody else's job (another tab, or the one a press was refused
+      // over): its result is not this page's to report.
+      status.textContent = refused
+        ? "The other analysis has finished; press Analyze again for this one."
+        : "";
+    } else if (done.status !== "done") {
+      status.textContent = "Analysis failed: " + done.error;
+    } else if (job.track) {
+      const failed = (done.result.failed || [])[0];
+      const track = libraryTracks.find((t) => t.hash === job.track);
+      const name = track ? displayName(track) : "the track";
+      status.textContent = failed
+        ? "Could not analyze " + name + ": " + failed.error
+        : name + " is analyzed.";
+    } else {
+      const r = done.result;
+      status.textContent = "Done: " + r.analyzed + " analyzed" +
+        (r.refreshed ? " (" + r.refreshed + " re-heard by the current " +
+          "analyzer)" : "") + ", " +
+        r.skipped + " already up to date" +
+        (r.failed.length ? ", " + r.failed.length + " failed (" +
+          r.failed.map((f) => f.file.split("/").pop()).join(", ") + ")" : "");
+    }
+    scanLibrary();
+  }
+
+  async function startAnalyze(track) {
+    if (analyzeJob) return;
+    const status = $("analyzeStatus");
+    try {
+      const started = await post("api/library/analyze",
+        track ? { hash: track.hash } : {});
+      if (started.already) {
+        await followAnalyze({ id: started.job, track: started.track || null,
+          progress: started.progress, mine: false }, true);
+        return;
+      }
+      await followAnalyze({ id: started.job, track: track ? track.hash : null,
+        mine: true }, false);
+    } catch (error) {
+      status.textContent = "Could not start the analysis: " + error.message;
+    }
   }
 
   // The folder browser. /media as the filesystem, because these have to be
@@ -3259,33 +3339,7 @@
 
   $("btnScanLibrary").addEventListener("click", scanLibrary);
 
-  $("btnAnalyzeAll").addEventListener("click", async () => {
-    const status = $("analyzeStatus");
-    try {
-      const started = await post("api/library/analyze", {});
-      const job = await awaitJob(started.job, (running) => {
-        const p = running.progress;
-        if (p) {
-          status.textContent = "Analyzing " + (p.current || "…") + " (" +
-            p.done + "/" + p.total + (p.failed ? ", " + p.failed + " failed" : "") + ")";
-        }
-      });
-      if (job.status === "done") {
-        const r = job.result;
-        status.textContent = "Done: " + r.analyzed + " analyzed" +
-          (r.refreshed ? " (" + r.refreshed + " re-heard by the current " +
-            "analyzer)" : "") + ", " +
-          r.skipped + " already up to date" +
-          (r.failed.length ? ", " + r.failed.length + " failed (" +
-            r.failed.map((f) => f.file.split("/").pop()).join(", ") + ")" : "");
-      } else {
-        status.textContent = "Analysis failed: " + job.error;
-      }
-      scanLibrary();
-    } catch (error) {
-      status.textContent = "failed: " + error.message;
-    }
-  });
+  $("btnAnalyzeAll").addEventListener("click", () => startAnalyze(null));
 
   // ------------------------------------------------------------------
   // Calibrate: the phone is the measurement instrument
@@ -4492,13 +4546,76 @@
     renderFxSelectNote();
   }
 
-  // Run it on the lights says how many it drives, because on a phone it
-  // comes before the card where they are chosen: the ticks (which follow a
-  // role or zone select too), or every light it suits with none ticked.
+  // The lights the effect in the form drives, by the rules the server's
+  // `resolve_fixtures` (director/effects.py) uses, from the data the
+  // catalog serves: a light effect never drives a switch and a switch
+  // effect nothing else; a harsh effect (chase, strobe…) leaves out a role
+  // that does not pulse (candles) unless role manners are off; nothing
+  // ticked is every light that is left. Kept in step with that function.
+  function fxDriven() {
+    const effect = currentEffect();
+    const spec = fxSpec();
+    if (!spec) return null;
+    const rules = fxState.roleRules || {};
+    const key = (text) => String(text || "").trim().toLowerCase();
+    const select = effect.select || {};
+    const ids = new Set(select.ids || []);
+    const roles = new Set((select.roles || []).map(key));
+    const zones = new Set((select.zones || []).map(key));
+    const exclude = new Set(select.exclude || []);
+    const named = ids.size || roles.size || zones.size;
+    const isSwitch = (f) => Boolean((rules[f.role] || {}).switch);
+    return fxState.fixtures.filter((f) => {
+      if (exclude.has(f.id)) return false;
+      if (isSwitch(f) !== (spec.channel === "switch")) return false;
+      if (named && !(ids.has(f.id) || roles.has(key(f.role)) ||
+                     zones.has(key(f.zone)))) return false;
+      if (effect.respect_roles && spec.channel === "light" && spec.harsh &&
+          (rules[f.role] || {}).pulses === false) return false;
+      return true;
+    });
+  }
+
+  // Run it on the lights says how many lights it will drive, because on a
+  // phone it comes before the card where they are chosen; the line under
+  // it says which, and why a ticked light is left out.
   function fxLiveLabel() {
-    const ticked = fxState.selection.size;
-    $("btnFxLive").textContent = "💡 Run it on " + (ticked
-      ? plural(ticked, "light", "lights") : "every light it suits");
+    const driven = fxDriven();
+    if (!driven) return;
+    const lights = fxState.fixtures.length;
+    // A preview of exactly what is in the form counted the lights that got
+    // something to do, and Run sends that same render; before one, a
+    // melody or harmony effect drives the lights its tune reaches, so the
+    // cast is "up to".
+    const counted = fxState.previewDriven &&
+      fxState.previewDriven.key === JSON.stringify(previewBody())
+      ? fxState.previewDriven.count : null;
+    const spec0 = fxSpec();
+    $("btnFxLive").textContent = "💡 Run it on " + (counted !== null
+      ? plural(counted, "light", "lights")
+      : (spec0.needs_music && driven.length > 1 ? "up to " : "") +
+        plural(driven.length, "light", "lights"));
+    $("btnFxLive").disabled = !lights || !driven.length;
+    const chosen = fxState.select || fxState.selection.size;
+    const spec = fxSpec();
+    const which = chosen
+      ? "the lights chosen under Which lights, below"
+      : "every light on the map it suits, since none is ticked under " +
+        "Which lights, below";
+    const left = chosen && fxState.selection.size > driven.length
+      ? " " + plural(fxState.selection.size - driven.length,
+        "ticked light is", "ticked lights are") + " left out: " +
+        (spec.channel === "switch"
+          ? "this effect switches party lights and lasers only."
+          : "this effect does not drive switches" +
+            (spec.harsh && $("fxRespectRoles").checked
+              ? " or lights whose role keeps them calm (candles)." : "."))
+      : "";
+    $("fxLiveNote").textContent = driven.length
+      ? "Plays it on the real lights now — " + which + " — and they go " +
+        "back to how they were when it ends." + left
+      : "Nothing to run: none of " + (chosen ? "the ticked lights" :
+        "the lights on the map") + " is one this effect drives." + left;
   }
 
   function renderFxSelectNote() {
@@ -4611,7 +4728,13 @@
   $("fxType").addEventListener("change", () => {
     fxState.params = {};
     renderFxParams();
+    fxLiveLabel();
   });
+  // Any change in the Adjust fold (role manners, numbers, palette) can
+  // change what Run drives, or make the last preview's count out of date.
+  for (const kind of ["input", "change"]) {
+    $("fxAdjust").addEventListener(kind, fxLiveLabel);
+  }
 
   async function loadEffects() {
     if (fxState.catalog.length) {
@@ -4630,6 +4753,7 @@
       fxState.palettes = body.palettes || [];
       fxState.orders = body.orders || [];
       fxState.roles = body.roles || [];
+      fxState.roleRules = body.role_rules || {};
       fxState.defaultOrder = body.default_order || "x";
       fxState.zones = body.zones || [];
       fxState.alignments = body.alignments || [];
@@ -4698,6 +4822,7 @@
     $("btnFxPlay").hidden = !have;
     $("btnFxPreview").disabled = !lights;
     $("btnFxLive").disabled = !lights;
+    fxLiveLabel();
     $("btnFxToMap").hidden = Boolean(lights);
     $("fxEmptyText").textContent = lights
       ? "Press Preview to see this effect on your " +
@@ -4743,7 +4868,8 @@
     const status = $("fxStatus");
     status.textContent = "rendering…";
     try {
-      const body = await post("api/effects/preview", previewBody());
+      const sent = JSON.stringify(previewBody());
+      const body = await post("api/effects/preview", JSON.parse(sent));
       fxState.preview = body.preview;
       fxState.frame = 0;
       fxEmptyState();
@@ -4759,6 +4885,9 @@
         (body.effects[0] ? " · " + body.effects[0].fixtures + " lights driven"
           : "");
       cost.className = "cal-status" + (body.over_budget ? " warn" : "");
+      fxState.previewDriven = body.effects[0]
+        ? { key: sent, count: body.effects[0].fixtures } : null;
+      fxLiveLabel();
       status.textContent = body.over_budget
         ? "Over the per-bulb message budget — it will not compile into a " +
           "show until it is slowed down or narrowed."
