@@ -1099,7 +1099,8 @@
 
   // Names that would print over each other are not left to. Every name on
   // the floor sits on the same side of its dot — under it, or over it when
-  // that leaves fewer names off — because a map where some names hang under
+  // that leaves fewer names off (only a light lifted out of a pile always
+  // has its name over it) — because a map where some names hang under
   // their dot and others over theirs reads a name against the wrong circle
   // (a name between two dots belongs to either). Each label tries its full
   // name, then its short name (less the words it shares with other lights,
@@ -1131,7 +1132,9 @@
         const label = dot.querySelector(".dot-name");
         if (!label) continue;
         label.hidden = false;
-        label.classList.toggle("above", above);
+        // The light picked out of a pile is drawn lifted over it, so under
+        // its dot is the pile: its name always goes over it.
+        label.classList.toggle("above", above || Boolean(dot.style.transform));
         const ownIndex = dots.indexOf(dot);
         const full = label.dataset.full;
         const short = label.dataset.short;
@@ -4793,7 +4796,10 @@
   async function refreshFxFixtures() {
     try {
       const body = await api("api/effects/catalog");
+      const before = JSON.stringify(fxState.fixtures);
       fxState.fixtures = body.fixtures || [];
+      // A preview counted the lights that were on the map then.
+      if (JSON.stringify(fxState.fixtures) !== before) fxState.previewDriven = null;
       for (const id of Array.from(fxState.selection)) {
         if (!fxState.fixtures.some((f) => f.id === id)) {
           fxState.selection.delete(id);
