@@ -707,6 +707,19 @@ def _folder_source(folder: Path, main: Path) -> str:
     return "picked"
 
 
+# Which track each analyze job was started for (None: the whole library),
+# so the Library can say what is running while its buttons wait.
+_ANALYZE_TRACK: dict[str, str | None] = {}
+
+
+def _analyze_running() -> dict | None:
+    live = jobs.running("analyze-folder")
+    if live is None:
+        return None
+    return {"job": live["id"], "track": _ANALYZE_TRACK.get(live["id"]),
+            "progress": live.get("progress")}
+
+
 async def h_library(request: web.Request) -> web.Response:
     folders = _music_folders()
     tracks = await asyncio.to_thread(library.scan_all, folders)
@@ -723,12 +736,21 @@ async def h_library(request: web.Request) -> web.Response:
                      "source": _folder_source(f, folders[0])}
                     for f in folders],
         "tracks": tracks,
+        # An analysis already running, so the page waits for it instead of
+        # offering buttons a second job would be refused on.
+        "analyzing": _analyze_running(),
     })
 
 
 async def h_library_analyze(request: web.Request) -> web.Response:
     body = await _json_body(request)
     force = bool(body.get("force"))
+    # One track by its hash (a Library row's Analyze), or every track that
+    # needs it.
+    only = body.get("hash")
+    if only is not None and not (isinstance(only, str)
+                                 and re.fullmatch(r"[0-9a-f]{40}", only)):
+        return web.json_response({"error": "not a track hash"}, status=400)
     folders = _music_folders()
     present = [f for f in folders if f.is_dir()]
     if not present:
@@ -741,9 +763,17 @@ async def h_library_analyze(request: web.Request) -> web.Response:
     job = jobs.start(
         "analyze-folder",
         lambda report: pipeline.analyze_folders(present, progress=report,
-                                                force=force))
-    status = 409 if job.get("already") else 202
-    return web.json_response({"job": job["id"]}, status=status)
+                                                force=force, only=only))
+    if job.get("already"):
+        # Refused: one analysis at a time. The running job is named so the
+        # page can wait for it, and never reported as this request's.
+        return web.json_response(
+            {"error": "Another analysis is already running; this one did "
+                      "not start.",
+             "already": True,
+             **(_analyze_running() or {"job": job["id"]})}, status=409)
+    _ANALYZE_TRACK[job["id"]] = only
+    return web.json_response({"job": job["id"]}, status=202)
 
 
 async def h_track_analysis(request: web.Request) -> web.Response:
@@ -1124,6 +1154,9 @@ async def h_effects_catalog(request: web.Request) -> web.Response:
         "alignments": list(fx.ALIGNMENTS),
         "shapes": list(fx.SHAPES),
         "roles": list(light_map.ROLES),
+        # What each role may do (`pulses`, `switch`): the panel counts the
+        # lights an effect drives with the same rules `resolve_fixtures` uses.
+        "role_rules": director_palettes.ROLE_RULES,
         "zones": zones,
         "fixtures": fixtures,
         "palettes": [{"name": name, "colours": [list(p) for p in colours]}
@@ -3417,8 +3450,7 @@ async def h_cal_profiles(request: web.Request) -> web.Response:
             continue
         # A gone speaker is named only by a name it was given. With none
         # kept, the label is its entity id read as words, and that is no
-        # name anybody gave it: the panel then says "the calibrated
-        # speaker".
+        # name anybody gave it: the panel reads the entity id itself.
         if not names.get(eid) and _is_id_label(eid, profile.get("name")):
             profile.pop("name", None)
         identity = dict(profile.get("identity") or {})

@@ -73,15 +73,16 @@
     <div class="card">
       <div class="card-head">
         <h3>Aux lights — through Home Assistant</h3>
-        <button id="btnLoadEntities" class="btn">Load switches &amp; lights</button>
       </div>
       <p class="muted small">Party lights and lasers on smart plugs ride HA
         service calls, which are slower — this measures the real call-to-state
         round trip so their cues can be sent early by exactly that much.
         The probe toggles the device a few times and puts it back.</p>
       <div class="demo-controls">
-        <select id="haEntity"><option value="">— pick an entity —</option></select>
-        <button id="btnHaProbe" class="btn primary">Measure latency</button>
+        <!-- Filled from Home Assistant as the tab opens (`loadHaEntities`);
+             Measure latency is off until a switch or light is chosen. -->
+        <select id="haEntity" aria-label="Switch or light"><option value="">Loading switches and lights…</option></select>
+        <button id="btnHaProbe" class="btn primary" disabled>Measure latency</button>
       </div>
       <div id="haProbeResult"></div>
     </div>
@@ -263,7 +264,7 @@
         <h3>Preview</h3>
         <span>
           <button id="btnFxPreview" class="btn primary">Preview</button>
-          <button id="btnFxPlay" class="btn small" disabled>▶ Play</button>
+          <button id="btnFxPlay" class="btn small" hidden>▶ Play preview</button>
         </span>
       </div>
       <div class="demo-controls fx-keep">
@@ -292,8 +293,8 @@
            the preview-only ones above. -->
       <div class="fx-live">
         <button id="btnFxLive" class="btn live">💡 Run it on the lights</button>
-        <span class="muted small">Plays it on the real bulbs now; they go
-          back to how they were when it ends.</span>
+        <span id="fxLiveNote" class="muted small">Plays it on the real
+          bulbs now; they go back to how they were when it ends.</span>
       </div>
     </div>
 
@@ -362,6 +363,8 @@
       </div>
       <div id="libraryFolders" class="list"></div>
       <div id="analyzeStatus" class="cal-status"></div>
+      <!-- Older analyses, said once here (`olderNote`), never per row. -->
+      <p id="libraryOlder" class="muted small" hidden></p>
       <div id="trackList" class="list"><p class="muted">Not scanned yet.</p></div>
     </div>
 

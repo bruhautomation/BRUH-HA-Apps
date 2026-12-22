@@ -83,7 +83,9 @@ Nothing here changes your lights permanently; it measures.
   waveform demo — one packet that makes a bulb pulse on the beat *by itself*,
   which is how shows stay in sync without a packet per beat.
 - **Aux lights — through Home Assistant.** Party lights and lasers on smart
-  plugs ride HA service calls, which are slower. The probe toggles the device
+  plugs ride HA service calls, which are slower. Choose a switch or light
+  (the list fills in when the Lab opens) and press **Measure latency**: the
+  probe toggles the device
   a few times, measures the real call-to-state round trip, and puts it back.
   Compiled shows send those cues early by exactly that much.
 - **🧪 Test mode — beats & drops.** Pick an analyzed track and a calibrated
@@ -345,8 +347,8 @@ falls on the beat. If you are writing effects by hand you do not have to
 think about this; it is in the compiler.
 
 **If a track was analysed by an older version of BRight it has none of
-this**, and its row in the Library is marked `⟳ older analysis`. Analyzing
-it again is optional: a stale track still plays and its shows still run; it
+this**, and the Library says so once, above its list, naming what analyzing
+again would add for those tracks. Analyzing it again is optional: a stale track still plays and its shows still run; it
 is just answering with less than BRight can now hear. The Analyze button
 says what it will do (**Analyze new tracks**, **Analyze older tracks
 again**, or both), re-hears out-of-date tracks along with the new ones, and
@@ -371,6 +373,8 @@ folders is one track.
   analysed by an older BRight, when the button says so), one at a time
   (analysis is CPU-bound; two at once just thrash), reporting progress per
   track. One bad file is reported and skipped, never the end of the folder.
+  A track not analyzed yet also has its own **Analyze** on its row, which
+  analyzes just that one.
 - Full songs are listed first, then short clips under their own heading: a
   track under 90 seconds in a folder of mostly such tracks, or a cut of a
   longer song in the library. A party with nothing ticked leaves clips out.
