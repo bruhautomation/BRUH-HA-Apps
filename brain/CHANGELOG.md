@@ -2,6 +2,26 @@
 
 All notable changes to **brAIn**, newest first. This project adheres to [Semantic Versioning](https://semver.org).
 
+## 5.5.185
+
+### Added
+
+- ⚙ Settings has a **Scheduled events** section: what brAIn was asked to do once, later, with when each step runs and a **Stop**, and below it how the last ones ended (done, stopped, missed, or failed and why). It refreshes while it is open. (#2560)
+- Voice can do something once on a timer: "in five minutes turn off the lamp" is done by brAIn itself, with no automation, and voice can say what is coming up and cancel it. A voice agent limited to exposed entities can only schedule, hear about and stop what touches exposed entities. (#2560)
+
+### Changed
+
+- Voice, the chat, the terminal, the ask bar, Morph's Ask and the `brain.intent` action all make the same choice: something simple to do once goes on brAIn's timer, and something that repeats, or that waits for something to happen, is an automation. `brain.intent` uses the timer only when a person made the call; a sentence an automation sends is still drafted for you to accept. (#2561)
+- The ask bar says what it did with a request on a timer, or why it will not do it. Before, it said nothing. (#2561)
+
+### Fixed
+
+- A request for a clock time ("at 11 turn off the lamp") is worked out from the time it is now. (#2561)
+
+### Security
+
+- Each step of a scheduled event is checked against the asking agent's own limits before it is taken on, so an agent's Blocked services list and the Minecraft game chat's limits hold for something done later as they do for something done now. (#2560)
+
 ## 5.5.184
 
 ### Fixed
