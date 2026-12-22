@@ -78,10 +78,12 @@ DATA_FENCE = (
 # facts store found disagreeing with the entity carries the reading now
 # (`facts_store.mark_stale_settings`).
 LIVE_SETTINGS = (
-    "A threshold or set point is what its own entity reads now. A figure for "
-    "one in memory is what it was when somebody said it: where the two "
-    "differ, or a remembered fact is marked out of date, the reading now is "
-    "the setting, and you quote that.")
+    "A threshold or set point is what its own entity reads now (a helper an "
+    "automation holds a reading to is that device's set point), and the "
+    "sensor a device's automation reads is the one it uses. A figure or a "
+    "sensor for one in memory is what it was when somebody said it: where "
+    "the two differ, or a remembered fact is marked out of date, the house "
+    "as it is now wins, and you judge and quote that.")
 
 TOOLS_NONE = "You have no tools for this; everything you need is below."
 TOOLS_READ = (

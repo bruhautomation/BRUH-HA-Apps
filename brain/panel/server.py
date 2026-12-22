@@ -17092,13 +17092,34 @@ def _mark_stale_settings(states: dict) -> int:
             "value": value, "unit": unit,
             "reads": numfmt.reading(value, unit, house=False),
             "name": str(attrs.get("friendly_name") or "")}
-    if not readings:
+    # And a fact filed under the device an automation switches (#2533):
+    # the helper that automation holds it to is its set point, and the
+    # sensor it compares is the one it uses. The sensors' units and names
+    # come from a whole pass; the bus hands over one helper and reuses them.
+    sensors = {str(eid): {
+        "unit": str(((st or {}).get("attributes") or {})
+                    .get("unit_of_measurement") or ""),
+        "name": str(((st or {}).get("attributes") or {})
+                    .get("friendly_name") or "")}
+        for eid, st in (states or {}).items()
+        if str(eid).startswith("sensor.")}
+    if sensors:
+        _SETTING_SENSORS.clear()
+        _SETTING_SENSORS.update(sensors)
+    devices = facts_store.settings_of_devices(_DRIVEN_BY)
+    if not readings and not devices:
         return 0
     try:
-        return facts_store.mark_stale_settings(readings)
+        return facts_store.mark_stale_settings(
+            readings, devices=devices, sensors=dict(_SETTING_SENSORS))
     except Exception as exc:  # noqa: BLE001 — a mark, never the caller
         log.debug("could not mark remembered settings: %s", exc)
         return 0
+
+
+# The sensors' units and names as the last checks pass read them, for a
+# setting the bus saw change (`_mark_stale_settings`).
+_SETTING_SENSORS: dict[str, dict] = {}
 
 
 def _note_live_reading(entity: str, new_state) -> None:
@@ -17264,10 +17285,10 @@ def _controlled_by_rows(entities) -> list[str]:
         label = f"{eid} ({name})" if name and name != eid else eid
         for how in _CONTROLLED_BY.get(eid) or []:
             rows.append(f"{label}: {how}")
-        now = sorted({b["entity"] for r in _DRIVEN_BY.get(eid) or ()
-                      if r.get("starts")
-                      for b in ((r.get("trigger_bounds") or [])
-                                + (r.get("condition_bounds") or []))
+        bounds = [b for r in _DRIVEN_BY.get(eid) or () if r.get("starts")
+                  for b in ((r.get("trigger_bounds") or [])
+                            + (r.get("condition_bounds") or []))]
+        now = sorted({b["entity"] for b in bounds
                       if _LIVE_READINGS.get(b["entity"]) is not None})
         if now:
             # In the sensor's own unit, and the house's for a temperature
@@ -17275,6 +17296,16 @@ def _controlled_by_rows(entities) -> list[str]:
             rows.append(f"{label}: what starts it reads now — " + ", ".join(
                 f"{e} " + numfmt.reading(_LIVE_READINGS[e], (
                     _NAMES.get(e) or {}).get("unit")) for e in now[:4]))
+        # The helper a bound holds that reading to IS the device's set
+        # point (#2533): a remembered figure for it is what it was when
+        # somebody said it, and this is what it is.
+        held_to = sorted({b[key] for b in bounds for key in ("above", "below")
+                          if isinstance(b.get(key), str) and "." in b[key]
+                          and _LIVE_READINGS.get(b[key]) is not None})
+        if held_to:
+            rows.append(f"{label}: its set point now — " + ", ".join(
+                f"{e} " + numfmt.reading(_LIVE_READINGS[e], (
+                    _NAMES.get(e) or {}).get("unit")) for e in held_to[:3]))
     return rows
 
 
@@ -18213,6 +18244,9 @@ async def _resident_look(now: float, settings: dict, thinking: str,
     # passed them over — shown to the look AND floored after its reply.
     graded_items = await asyncio.to_thread(_graded_items, now)
     passed_over = outcomes.overruled(graded_items)
+    # The owner's earlier Wrong answers about these subjects, by id (#2534).
+    answer_rows, offered = await asyncio.to_thread(
+        _owner_answers, outcomes.scope_subjects(batch))
     prompt = resident.first_look_prompt(
         # `numbered=False`: `first_look_prompt` lays the rows out in its own
         # numbered list, and two numbers on one row is a reply that means
@@ -18238,6 +18272,7 @@ async def _resident_look(now: float, settings: dict, thinking: str,
         passed_over=outcomes.overruled_lines(batch, passed_over),
         identity=_identity_rows(outcomes.scope_subjects(batch)),
         weather_line=_weather_line(outcomes.scope_subjects(batch), now),
+        owner_answers=answer_rows,
         inputs=look_inputs)
     TRIAGE_STATE["runs"] = _triage_runs_today(now) + 1
     RESIDENT_STATE["last_look_at"] = now
@@ -18287,6 +18322,15 @@ async def _resident_look(now: float, settings: dict, thinking: str,
         _answer(result), len(batch), batch,
         floors=outcomes.overruled_floors(batch, passed_over),
         device_class=_device_class)
+    # The answer a verdict says it rested on is kept, for the look's record,
+    # only when it is one the look was handed about that signal's own
+    # subject; any other id is dropped, never matched by words.
+    for i, signal in enumerate(batch, 1):
+        answer = verdicts.get(i)
+        if isinstance(answer, dict) and answer.get("relied_on") and \
+                offered.get(answer["relied_on"]) != str(
+                    signal.get("subject") or ""):
+            answer.pop("relied_on", None)
     # A sensor the household called broken is not reasoned about (#701):
     # whatever the look said of it, it is let go, with a trail entry; the
     # never-ignore floors keep a leak, a lock or an alarm whatever was said.
@@ -18834,6 +18878,9 @@ async def _resident_investigate(signal: dict, now: float, thinking: str,
     # that offers the camera belongs above the sign-off, not after it.
     grant, trip = await asyncio.to_thread(_camera_grant, signal, now)
     on_device, device_read = _device_rows(about)
+    # The owner's earlier Wrong answers about these things, by id (#2534):
+    # the run judges whether one settles what it found, and says which.
+    answer_rows, offered = await asyncio.to_thread(_owner_answers, about)
     prompt = resident.investigate_prompt(
         signal,
         await asyncio.to_thread(_memory_block, entities=about,
@@ -18850,7 +18897,8 @@ async def _resident_investigate(signal: dict, now: float, thinking: str,
         examples=await asyncio.to_thread(_outcome_examples, [signal], now,
                                          investigating=True),
         situation_line=await asyncio.to_thread(_situation_line, now),
-        camera_line=camera_policy.prompt_line(grant, trip))
+        camera_line=camera_policy.prompt_line(grant, trip),
+        owner_answers=answer_rows)
     result = await _claude(
         engine.run_analyst, prompt,
         # The report's words are read on Today and on a phone: the voice,
@@ -18916,7 +18964,8 @@ async def _resident_investigate(signal: dict, now: float, thinking: str,
 
     if case.get("escalate"):
         case = await _resident_escalate(case, signal, now, thinking, read,
-                                        why=why, refining=refining)
+                                        why=why, refining=refining,
+                                        owner_answers=answer_rows)
         if case is None:
             log.info("a stronger look withdrew the case about %s",
                      signal.get("subject"))
@@ -19001,6 +19050,31 @@ async def _resident_investigate(signal: dict, now: float, thinking: str,
                 "text": "left out of a report about "
                         + str(signal.get("subject") or "something else")}
                 for eid in left], now)
+    # The owner already said what this thing is like (#2534): the run was
+    # handed their earlier Wrong answers about these things and named, by
+    # id, the one that settles what it found (`relied_on`). Whether a new
+    # complaint is that trait is the run's judgement; code only checks the
+    # id names an answer it was handed about the case's OWN entity, and
+    # keeps every floor. The trail and the verdict log quote the answer.
+    trait = await _owner_settled_trait(signal, case, refining, offered)
+    if trait:
+        RESIDENT_STATE["refused"] = RESIDENT_STATE.get("refused", 0) + 1
+        log.info("an investigation of %s repeats what the owner already "
+                 "answered; not raised", signal.get("subject"))
+        await asyncio.to_thread(decision_trail.note_many, [{
+            "kind": "explained",
+            "subject": str(signal.get("subject") or ""),
+            "check": "resident", "reason": trait,
+            "text": str(case.get("claim") or "")}], now)
+        if refining is not None:
+            held = await asyncio.to_thread(findings_store.hold_after_look,
+                                           refines, trait, run_id, now)
+            await _outcome(signal, "held" if held else "moved_on", run_id,
+                           now, why, refines, row=held, said=trait)
+        else:
+            await _outcome(signal, "refused", run_id, now, why, refines,
+                           said=trait)
+        return False
     # "It is idle" about a machine whose every starting automation waits on
     # a reading that is not past its threshold now is the rule working
     # (#558); "where is it?" or "how is it disarmed?" put to the owner while
@@ -19080,6 +19154,7 @@ async def _resident_investigate(signal: dict, now: float, thinking: str,
         return False
     # The word, read: a case that is filed past it does not carry it.
     case.pop("already", None)
+    case.pop("relied_on", None)
     # The signal that started it, folded in — because "what made brAIn look"
     # is evidence about the claim and the run has no way to cite it: it was
     # handed the line rather than reading it off the house.
@@ -19167,6 +19242,134 @@ async def _resident_investigate(signal: dict, now: float, thinking: str,
     await _outcome(signal, "filed", case_run, now, why, refines, row=filed,
                    case=case, escalated=case_run != run_id)
     return True
+
+
+def _owner_answers(entities) -> tuple[list[str], dict[str, str]]:
+    """``(prompt rows, {answer id: entity})``: the owner's earlier Wrong
+    answers about these entities, in their words, with what the report said
+    and when (`findings_store.wrong_answers_about`, any producer, #2534).
+    The ids are stable (`findings_store.owner_answer_id`), so a look names
+    one in `relied_on` and code checks it against this map. Never raises."""
+    try:
+        found = findings_store.wrong_answers_about(
+            [str(e) for e in entities or () if e])
+    except Exception as exc:  # noqa: BLE001 — unread lists nothing
+        log.debug("could not read the owner's answers: %s", exc)
+        return [], {}
+    rows: list[str] = []
+    offered: dict[str, str] = {}
+    for eid, entries in found.items():
+        name = str((_NAMES.get(eid) or {}).get("name") or "")
+        label = f"{eid} ({name})" if name and name != eid else eid
+        for entry in entries:
+            aid = str(entry.get("answer_id") or "")
+            if not aid or aid in offered:
+                continue
+            offered[aid] = eid
+            at = findings_store._wrong_at(entry)  # noqa: SLF001
+            when = _local_now(at).strftime("%-d %b %Y") if at else ""
+            report = textclip.shorten(" ".join(str(
+                findings_store.settled_title(entry)
+                or entry.get("text") or "").split()), 160)
+            note = textclip.shorten(" ".join(str(
+                entry.get("note") or "").split()), 200)
+            rows.append(f"[{aid}] {label}: "
+                        + (f"on {when}, " if when else "")
+                        + f"a report said “{report}”; they marked it wrong "
+                        f"and said “{note}”")
+    return rows, offered
+
+
+# A report this old means the entity has stopped answering (#2534): no
+# answer about what a thing is like covers it dropping out.
+OWNER_ANSWER_STALE_S = 24 * 3600
+
+
+async def _owner_settled_trait(signal: dict, case: dict,
+                               refining: dict | None,
+                               offered: dict[str, str]) -> str:
+    """The sentence a case is set aside with because the run said, by id,
+    that one of the owner's earlier Wrong answers settles it (#2534), or "".
+
+    Only when the case's `relied_on` names an answer the run was handed
+    (``offered``: id → entity, `_owner_answers`) and that answer is about
+    the case's OWN entity: the one its title, fix or evidence is about
+    (`findings_store.case_subject` without the signal's subject), else the
+    row it refines — never the sensor that started the look unless it is
+    that entity. Never for high stakes, the not-news floor, food or water
+    (`corrections.food_floor`, a cold store or water by structure), a
+    protected entity, `_never_dropped`, or a dropout: the case says a
+    reading is out of date (`stale`), or the entity reads unavailable or
+    unknown now, or has not reported for `OWNER_ANSWER_STALE_S`. Never
+    raises; anything unread raises the case."""
+    try:
+        aid = resident.answer_id(case.get("relied_on"))
+        if not aid or aid not in (offered or {}):
+            return ""
+        if str(case.get("stakes") or "") == "high" or case.get("stale"):
+            return ""
+        own = (findings_store.case_subject(case, "")
+               or str((refining or {}).get("entity_id") or ""))
+        if not own or offered[aid] != own:
+            return ""
+        row = {**(refining or {}), **case, "entity_id": own,
+               "source": str((refining or {}).get("source")
+                             or findings_store.RESIDENT_SOURCE)}
+        if (findings_store.not_news_floor(row)
+                or rule_record.never_held(row)):
+            return ""
+        klass = _device_class(own)
+        name = str((_NAMES.get(own) or {}).get("name") or "")
+        if corrections.food_floor(own, device_class=klass, name=name):
+            return ""
+        baseline = await asyncio.to_thread(
+            lambda: (baselines.load().get("entities") or {}).get(own))
+        if budget_lane.kind_of(own, klass, baseline) in (
+                budget_lane.COLD, budget_lane.WATER):
+            return ""
+        if await _owner_answer_dropout(own) or await _never_dropped(
+                signal, case):
+            return ""
+        entry = next((e for e in (await asyncio.to_thread(
+            findings_store.wrong_answers_about, [own])).get(own) or ()
+            if e.get("answer_id") == aid), None)
+        if entry is None:
+            return ""
+        said = textclip.shorten(" ".join(str(
+            entry.get("note") or "").split()), 160)
+        return (f"You marked an earlier report about {name or 'it'} wrong "
+                f"and said “{said}”, so brAIn did not raise this about it "
+                "again.")
+    except Exception as exc:  # noqa: BLE001 — an unread answer holds nothing
+        log.debug("could not read the owner's answers for a case: %s", exc)
+        return ""
+
+
+async def _owner_answer_dropout(entity: str) -> bool:
+    """Whether ``entity`` has stopped answering, read off its state now:
+    unavailable or unknown, or no report for `OWNER_ANSWER_STALE_S`. A
+    state that cannot be read counts as stopped (the case is raised)."""
+    import datetime  # noqa: PLC0415 — the module has no other need of it
+
+    import ha_data  # noqa: PLC0415 — deferred, as every route that needs it
+    try:
+        st = (await ha_data.entity_states([entity])).get(entity)
+    except Exception as exc:  # noqa: BLE001
+        log.debug("could not read %s for a dropout: %s", entity, exc)
+        return True
+    if not isinstance(st, dict):
+        return True
+    if str(st.get("state") or "").strip().lower() in (
+            "", "unavailable", "unknown"):
+        return True
+    stamp = st.get("last_reported") or st.get("last_updated")
+    if not stamp:
+        return False
+    try:
+        at = datetime.datetime.fromisoformat(str(stamp).replace("Z", "+00:00"))
+    except ValueError:
+        return False
+    return time.time() - at.timestamp() > OWNER_ANSWER_STALE_S
 
 
 def _resident_answered_wrong(signal: dict, now: float) -> bool:
@@ -19422,7 +19625,8 @@ def _entities_read(result: dict) -> set[str] | None:
 async def _resident_escalate(case: dict, signal: dict, now: float,
                              thinking: str, read: set[str] | None, *,
                              why: str = "",
-                             refining: dict | None = None) -> dict | None:
+                             refining: dict | None = None,
+                             owner_answers=None) -> dict | None:
     """One stronger run at a case the first one was unsure about.
 
     `parse_case` only ever sets `escalate` where the run said so AND its
@@ -19466,7 +19670,8 @@ async def _resident_escalate(case: dict, signal: dict, now: float,
             prior_case=case, now_line=_now_line(now),
             examples=await asyncio.to_thread(_outcome_examples, [signal], now,
                                              investigating=True),
-            situation_line=await asyncio.to_thread(_situation_line, now)),
+            situation_line=await asyncio.to_thread(_situation_line, now),
+            owner_answers=owner_answers),
         await asyncio.to_thread(_voiced, resident.investigate_system(refining),
                                 plain=bool(signal.get("hot"))),
         eff_model(),

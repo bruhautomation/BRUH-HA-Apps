@@ -332,6 +332,10 @@ def record_look(batch: list[dict], verdicts: dict, run_id: str = "",
                 # And the state a change that is not a number moved to, so
                 # the same move earlier looks let go is too.
                 "to": moved_to(signal),
+                # The owner's earlier Wrong answer the look rested on, by
+                # the id it was handed (#2534); "" when none, or when the
+                # id named no answer about this subject.
+                "relied_on": str(answer.get("relied_on") or ""),
             })
         _append(out)
         return len(out)
@@ -1784,7 +1788,8 @@ def replay_prompt(entry: dict) -> str:
         used_by=inputs.get("used_by") or [],
         rule_records=inputs.get("rule_records") or [],
         identity=inputs.get("identity") or [],
-        weather_line=str(inputs.get("weather_line") or ""))
+        weather_line=str(inputs.get("weather_line") or ""),
+        owner_answers=inputs.get("owner_answers") or [])
 
 
 def replay_look(entry: dict, ask) -> dict:

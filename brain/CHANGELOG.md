@@ -2,6 +2,14 @@
 
 All notable changes to **brAIn**, newest first. This project adheres to [Semantic Versioning](https://semver.org).
 
+## 5.5.183
+
+### Fixed
+
+- When brAIn's Resident has looked at a busy sensor and decided to watch it, further moves of the same kind are counted without a new look. It looks again only when something changes: a state or value it has not seen, twice the earlier pace, a third separate burst, or two weeks. Before, a sensor that flips in bursts got a fresh look every ten minutes that said the same thing. (#2531)
+- A look now sees a device's set point as the house holds it now (the helper the automation compares against) and the sensor that automation reads, and a remembered fact that gives an older figure or an older sensor is marked out of date. The house as it is now wins. (#2533)
+- brAIn's Resident is now shown the owner's earlier Wrong answers about the things it looks at, in their words. When one says a condition is meant to be that way (it is always busy, it is set up like that on purpose), the Resident does not raise that condition again in other words, and the decision trail quotes the answer it relied on. A different fault on the same thing is still raised: a reading out of range, something that stopped answering or runs far longer than usual. So are high stakes, food, water and safety devices. (#2534)
+
 ## 5.5.182
 
 ### Fixed
