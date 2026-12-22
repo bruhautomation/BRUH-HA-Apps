@@ -78,6 +78,7 @@ from pathlib import Path
 
 import atomic_write
 import automation_writer
+import consequence
 import plan_ops
 import prompt_kit
 import textclip
@@ -256,6 +257,14 @@ def _cover_class(row: dict | None) -> str:
     return str((attrs or {}).get("device_class") or "").lower()
 
 
+def _reached(step: dict) -> list[str]:
+    """Every entity a step touches: the ones it acts on, and any its data
+    names (the speakers a `join` groups), which the service reaches too."""
+    named, loose = consequence.payload_entities(step.get("data") or {})
+    return list(dict.fromkeys(str(e).strip().lower() for e in
+                              [*(step.get("entities") or []), *named, *loose]))
+
+
 def check_step(step: dict, states: dict, protected=None,
                honeytokens=()) -> dict:
     """One step, normalised and checked against the house, or `Refused`.
@@ -290,15 +299,17 @@ def check_step(step: dict, states: dict, protected=None,
                 and _cover_class(row) in OPENING_COVER_CLASSES:
             raise Refused(f"{_name_of(row) or _spoken(eid)} is a way into the house, "
                           "and brAIn only ever closes one on a timer")
-    why = plan_ops.protected_refusal([op], protected, honeytokens)
+    reached = _reached(op)
+    why = plan_ops.protected_refusal([{**op, "entities": reached}], protected,
+                                     honeytokens)
     if why:
         # `protected_refusal` is the rule; the sentence is this module's,
         # because a person reads it: the device by its name, and the
         # tripwire by nothing at all.
         tokens = {str(t).lower() for t in honeytokens or ()}
-        if any(e in tokens for e in op["entities"]):
+        if any(e in tokens for e in reached):
             raise Refused("that is a device brAIn never acts on")
-        named = next((e for e in op["entities"]
+        named = next((e for e in reached
                       if automation_writer.is_protected(
                           e, automation_writer.protected_patterns(protected))),
                      "")
@@ -608,8 +619,7 @@ def summary(row: dict, now: float, names: dict | None = None) -> dict:
            "created": row.get("created"), "via": row.get("via") or "",
            # Every entity it touches, so a caller that may only hear about
            # some of the house can tell whether this is one of them.
-           "entities": sorted({str(e) for s in row["steps"]
-                               for e in s.get("entities") or []}),
+           "entities": sorted({e for s in row["steps"] for e in _reached(s)}),
            "ended_at": _ended_at(row),
            "next_at": nxt or None, "ends_at": last or None,
            "left_s": max(0, int(last - now)) if row.get("status") in LIVE
