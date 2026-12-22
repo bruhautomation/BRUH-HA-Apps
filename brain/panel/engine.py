@@ -919,6 +919,12 @@ ANALYST_TOOLS = [
     # BRUH Browser, the reading half: how an errand on the web went.
     f"{MCP}browser_status",
 ]
+# The morning brief's reads (`server._brief_paragraph`): the analyst's,
+# less Home Assistant's reference graph. "Which automations name this
+# light" is what CAN switch it, never what did, and the brief repeated
+# such a lookup as what "may have" switched a light on (#2532); what did
+# is `explain_change` (the change's own recorded context).
+BRIEF_TOOLS = [t for t in ANALYST_TOOLS if t != f"{MCP}search_related"]
 # The upgrade advisor's reading tools (`upgrades`, `server._advise_run`): the
 # device an update is for, its entities, what the house says about them,
 # and the configuration around them. A subset of ANALYST_TOOLS, so every

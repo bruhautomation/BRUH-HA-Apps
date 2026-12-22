@@ -582,6 +582,17 @@ def _identity_block(identity, weather_line: str) -> list[str]:
     return parts
 
 
+# What can switch a device is not what did (#2532): a case that offered
+# two automations as what "may have" turned a light on, one months since
+# it last ran and one switched off, reached the morning brief as a cause.
+SWITCHES_NOT_CAUSE = (
+    "These can switch the device; that is no evidence one did. Give one "
+    "as the cause of a change only where its run at that moment is on "
+    "record (the change's logbook entry, explain_change, its trace); one "
+    "whose last run is before the change, or that never ran, is never "
+    "named as its cause, not even as a maybe:")
+
+
 # The owner's earlier Wrong answers about these entities, in their words
 # (#2534). Whether a new complaint is the trait they described is a
 # judgement about meaning, so it is the model's to make, and its answer is
@@ -690,8 +701,9 @@ def first_look_prompt(batch_rows, memory_excerpt: str = "",
         # compressor "switched off as designed" while the probe its
         # thermostat reads says 47 °F is the reading to judge, and the
         # look could not see it — only an investigation was handed this.
-        parts.append("WHAT SWITCHES THESE DEVICES — the automation, what it "
-                     "watches, and what that reads now:")
+        parts.append("WHAT SWITCHES THESE DEVICES — the automation, when it "
+                     "last ran, what it watches, and what that reads now. "
+                     + SWITCHES_NOT_CAUSE)
         parts += [f"- {row}" for row in controls]
         parts.append("")
     passed = _rows(passed_over)
@@ -1453,10 +1465,10 @@ def investigate_prompt(signal: dict, memory_excerpt: str = "",
     switched = _rows(controlled_by)
     if switched:
         parts.append("WHAT SWITCHES THESE DEVICES — the automations whose "
-                     "actions act on them, with the sensor and threshold "
-                     "each one watches. Judge whether a device should have "
-                     "run against these, not against another sensor in the "
-                     "same room:")
+                     "actions act on them, when each last ran, and the "
+                     "sensor and threshold each one watches. Judge whether "
+                     "a device should have run against these, not against "
+                     "another sensor in the same room. " + SWITCHES_NOT_CAUSE)
         parts += [f"- {row}" for row in switched]
         parts.append("")
     if house_block.strip():

@@ -2,6 +2,13 @@
 
 All notable changes to **brAIn**, newest first. This project adheres to [Semantic Versioning](https://semver.org).
 
+## 5.5.184
+
+### Fixed
+
+- The morning brief names an automation as what may have switched something on only when it ran at the time of the change (the change's own record, or a run just before it). An automation that can switch the thing but had not run for months, or is switched off, is never offered as the cause, and the Resident's notes on what switches a device now say when each automation last ran and whether it is off. (#2532)
+- Morph no longer suggests removing, hiding or moving down a card or a section because it is rarely tapped: glancing at something as the page scrolls, and keeping a control there for when it is needed, are uses no tap count records. After the household says No to one such suggestion, Morph stops offering that kind. Other suggestions are offered as before. (#2535)
+
 ## 5.5.183
 
 ### Fixed
