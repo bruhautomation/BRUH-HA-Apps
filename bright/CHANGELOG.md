@@ -5,6 +5,18 @@ All notable changes to the **BRight** add-on are documented here.
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and this
 project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## 0.24.21
+
+### Changed
+
+- Library: a track not analyzed yet has its own Analyze button, and tracks heard by an older analyzer get one note above the list saying what analyzing them again adds, instead of a marker on every row (#2544).
+- Effects: the Run button says how many lights it will drive and points to Which lights; Play is labelled as playing the preview and shows only once there is one (#2546).
+
+### Fixed
+
+- Lab › Aux lights: the switch and light picker fills itself when the Lab opens, and Measure latency stays greyed until something is picked (#2543).
+- On Party, Shows and the Lab, the notice for a calibrated speaker that has gone names that speaker and offers Calibrate another speaker beside any likely replacement (#2547).
+
 ## 0.24.20
 
 ### Changed

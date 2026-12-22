@@ -95,7 +95,8 @@ async def analyze_folder(folder: Path,
 
 async def analyze_folders(folders,
                           progress: Callable[[dict], None] | None = None,
-                          force: bool = False) -> dict:
+                          force: bool = False,
+                          only: str | None = None) -> dict:
     """The Library tab's job: every unanalyzed track in every folder, one at
     a time (analysis is CPU-bound; two at once just thrash), reporting
     progress after each.
@@ -104,6 +105,9 @@ async def analyze_folders(folders,
     starts, so the count the progress bar counts down from is the number of
     tracks there are — not the number of paths they can be reached by, which
     is what a per-folder loop would have made it.
+
+    `only` (a track's hash) analyzes that one track and nothing else: the
+    Library's Analyze button on a row that has not been analyzed yet.
     """
     tracks = await asyncio.to_thread(library.scan_all, list(folders))
     # An out-of-date analysis is re-run without being asked twice. This is
@@ -111,8 +115,11 @@ async def analyze_folders(folders,
     # their library is exactly the person a new analyzer field can never
     # reach otherwise, and "press Analyze again" is not something anybody
     # knows to do about a feature they were never told they were missing.
-    todo = [t for t in tracks
-            if force or not t["analyzed"] or t.get("stale")]
+    if only is not None:
+        todo = [t for t in tracks if t["hash"] == only][:1]
+    else:
+        todo = [t for t in tracks
+                if force or not t["analyzed"] or t.get("stale")]
     stale = sum(1 for t in todo if t["analyzed"] and t.get("stale"))
     done, failed = 0, []
     for index, track in enumerate(todo):
