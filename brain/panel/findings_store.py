@@ -65,6 +65,7 @@ from __future__ import annotations
 
 import datetime as dt
 import functools
+import hashlib
 import json
 import logging
 import math
@@ -3062,6 +3063,42 @@ def answered_wrong_about(entity_id: str, source: str) -> dict | None:
     hits = [e for e in _load_settled() if e.get("kind") == "ignored"
             and _folds_by_subject(e) == want]
     return max(hits, key=lambda e: int(e.get("ts") or 0)) if hits else None
+
+
+# How many of the owner's Wrong answers about one entity a look is handed.
+OWNER_ANSWERS_PER_ENTITY = 3
+
+
+def owner_answer_id(entry: dict, entity_id: str) -> str:
+    """A short stable id for one Wrong answer about one entity: the same
+    in every prompt that lists it, so a look's `relied_on` names it."""
+    raw = f"{entry.get('key') or entry.get('text') or ''}|{entity_id}"
+    return "w" + hashlib.sha1(raw.encode("utf-8")).hexdigest()[:6]
+
+
+def wrong_answers_about(entities) -> dict[str, list[dict]]:
+    """``{entity: [the Wrongs a person gave reports about it, with their
+    reason]}``, newest first and at most `OWNER_ANSWERS_PER_ENTITY` each,
+    whichever producer wrote the report (#2534). Each is the ledger entry
+    with its `answer_id` (`owner_answer_id`). Only a Wrong that carries the
+    owner's own words (`note`); a bare Wrong is the per-producer fold's
+    (`answered_wrong_about`). An entity a report named among its `items`
+    counts as well as its `entity_id`. What the words MEAN is the look's to
+    judge (`resident.OWNER_ANSWERS_RULE`), never read here."""
+    wanted = {str(e) for e in entities or () if e}
+    if not wanted:
+        return {}
+    out: dict[str, list[dict]] = {}
+    for e in _load_settled():
+        if e.get("kind") != "ignored" or not str(e.get("note") or "").strip():
+            continue
+        named = {str(e.get("entity_id") or "").strip(),
+                 *clean_items(e.get("items"))} & wanted
+        for eid in named:
+            out.setdefault(eid, []).append(
+                {**e, "answer_id": owner_answer_id(e, eid)})
+    return {eid: sorted(rows, key=_wrong_at, reverse=True)[
+        :OWNER_ANSWERS_PER_ENTITY] for eid, rows in out.items()}
 
 
 def wrongs_about(source: str) -> list[dict]:
