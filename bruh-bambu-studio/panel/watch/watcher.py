@@ -471,6 +471,10 @@ class PrinterWatch:
         with self.lock:
             for p in passed:
                 p["state"] = "missed"
+            # The newest one is looked at as soon as a look can be taken again
+            # (`_maybe_look`), as `_due_checkpoint` would have done: a print
+            # is not left unseen until the plan's next layer.
+            rec["catch_up"] = passed[-1]["layer"]
             self._save()
         self.owner.changed()
 
@@ -692,6 +696,13 @@ class PrinterWatch:
             urgent = [t for t in self.triggers if t.get("urgent")]
             due_follow = [t for t in self.triggers if t["kind"] == "follow_up" and t["at"] <= now]
             point = self._due_checkpoint(layer)
+            if point is None and rec.get("catch_up"):
+                # Missed while nothing could look: once the camera is back,
+                # one look straight away, filed against that point.
+                point = next((p for p in (rec.get("plan") or {}).get("checkpoints") or []
+                              if p["layer"] == rec["catch_up"]), None)
+                if point is None:
+                    rec.pop("catch_up", None)
             used = rec["looks"]
             budget = self._budget()
             if urgent and now - last >= URGENT_LOOK_GAP_S and used < budget + plan.TRIGGER_EXTRA:
@@ -705,6 +716,8 @@ class PrinterWatch:
                            "layer": point["layer"], "checkpoint": point["kind"]}
         if trigger is None:
             return
+        if trigger["kind"] == "checkpoint":
+            rec.pop("catch_up", None)
         if trigger in self.triggers:
             self.triggers.remove(trigger)
         if trigger["kind"] in ("change", "printer_camera"):
