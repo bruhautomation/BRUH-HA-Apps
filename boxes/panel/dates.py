@@ -38,6 +38,15 @@ def parse(value) -> date | None:
         return None
 
 
+def say(value) -> str:
+    """A day the way the page writes it: Jan 7, or Mar 22, 2027 in another year."""
+    day = parse(value)
+    if day is None:
+        return "No date"
+    year = "" if day.year == today().year else f", {day.year}"
+    return f"{day:%b} {day.day}{year}"
+
+
 def _months(day: date, count: int, anchor: int) -> date:
     index = day.year * 12 + day.month - 1 + count
     year, month = divmod(index, 12)

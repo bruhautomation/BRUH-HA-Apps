@@ -396,7 +396,7 @@ class Store:
         if following is None:
             return ""
         self._put("box", following)
-        return f" The next one is due {following['date']}."
+        return f" The next one is due {dates.say(following['date'])}."
 
     def _fields(self, box: dict, data: dict) -> None:
         if "text" in data:
@@ -568,7 +568,7 @@ class Store:
         siblings.insert(at, moved)
         for index, row in enumerate(siblings):
             self._put("box", {**row, "sort_order": float(index + 1)})
-        when = f"to {day}" if day else "to No date"
+        when = f"to {dates.say(day)}"
         return {"box": self._row("box", box["id"]),
                 "message": f"Moved {quoted(box['text'])}{'' if day == box['date'] else ' ' + when}."}
 
