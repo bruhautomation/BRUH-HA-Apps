@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.5.22
+
+### Fixed
+
+- While the camera sends nothing, Failure detection marks the planned looks the print has already passed as missed and no longer announces a passed layer as "Next"; when the camera comes back, one look is taken straight away, as before (#2541).
+- The no-camera message says once that nothing is being checked, then what to check on the printer for its kind of camera, and that detection tries again every 10 seconds by itself (#2542).
+
 ## 0.5.21
 
 ### Changed
