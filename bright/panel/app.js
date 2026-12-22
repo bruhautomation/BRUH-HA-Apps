@@ -210,14 +210,6 @@
     return bare ? bare.charAt(0).toUpperCase() + bare.slice(1) : id;
   }
 
-  // A calibrated speaker Home Assistant no longer has, by the name it had
-  // there. The server leaves the name off when it never knew one, and an
-  // entity id read as words is not a name anybody gave it.
-  function goneName(profile) {
-    const name = String(profile.name || "").trim();
-    return name && name !== profile.entity_id ? name : "";
-  }
-
   // The speakers the last picker was filled from, so anywhere else that
   // names a speaker (a saved set's line) says the same name the picker does.
   let knownSpeakers = [];
@@ -241,7 +233,8 @@
   // registry entry, device or name) the banner names it and its button
   // moves the calibration onto it, on that tap only; otherwise it asks
   // for another speaker when there is one and for a new calibration when
-  // there is not.
+  // there is not. Either way it names the gone speaker and offers to
+  // calibrate another one.
   function fillPlayerSelect(select, profiles, previous, withOffset, bestDefault) {
     const all = profiles || [];
     const here = all.filter((p) => p.present !== false);
@@ -271,7 +264,9 @@
     select.disabled = !have;
     const match = gone && gone.replacement ? gone.replacement : null;
     select.dataset.gone = gone ? "1" : "";
-    select.dataset.goneName = gone ? goneName(gone) : "";
+    // The gone speaker is always named: by the name it had there, or by
+    // its Home Assistant id read as words when the server kept no name.
+    select.dataset.goneName = gone ? speakerName(gone) : "";
     select.dataset.match = match ? speakerName(match) : "";
     select.dataset.matchWhy = match ? match.why || "" : "";
     if (bestDefault) {
@@ -339,10 +334,10 @@
     const title = state.have
       ? place.button + " is off until you pick a speaker."
       : place.button + " is off: there is no speaker to play on yet.";
-    // The gone speaker by the name it had, or as the calibrated speaker.
+    // The gone speaker by its name, so a person knows which one went.
     const named = select.dataset.goneName;
-    const missing = (named ? named + ", the calibrated speaker," :
-      "The calibrated speaker") + " is no longer in Home Assistant.";
+    const missing = (named ? named + ", the speaker BRight was calibrated " +
+      "on," : "The calibrated speaker") + " is no longer in Home Assistant.";
     const reason = gone && match
       ? missing + " " + match + " looks like the same speaker" +
         (MATCH_WHY[select.dataset.matchWhy]
@@ -360,22 +355,30 @@
       '<span class="play-blocked-why"></span>';
     banner.querySelector(".play-blocked-title").textContent = title;
     banner.querySelector(".play-blocked-why").textContent = reason;
-    // One action: the move when there is a likely replacement, otherwise
-    // calibrating. Picking another speaker is the picker itself.
-    if (gone && state.have && !match) return;
-    const act = document.createElement("button");
-    act.type = "button";
-    act.className = "btn primary";
+    // The move when there is a likely replacement, and with a gone speaker
+    // always a way to calibrate another one: a guess at the replacement is
+    // never the only way out. Picking another speaker is the picker itself.
+    const button = (words, primary, onClick) => {
+      const act = document.createElement("button");
+      act.type = "button";
+      act.className = primary ? "btn primary" : "btn";
+      act.textContent = words;
+      act.addEventListener("click", () => onClick(act));
+      banner.appendChild(act);
+      return act;
+    };
     if (match && state.match) {
-      act.textContent = "Use its calibration on " + match;
-      act.dataset.from = state.gone.entity_id;
-      act.dataset.to = state.match.entity_id;
-      act.addEventListener("click", () => moveCalibration(banner, act));
-    } else {
-      act.textContent = "Calibrate a speaker →";
-      act.addEventListener("click", openCalibrate);
+      const move = button("Use its calibration on " + match, true,
+        (act) => moveCalibration(banner, act));
+      move.dataset.from = state.gone.entity_id;
+      move.dataset.to = state.match.entity_id;
     }
-    banner.appendChild(act);
+    if (gone) {
+      button("Calibrate another speaker →", !(match && state.match),
+        openCalibrate);
+    } else {
+      button("Calibrate a speaker →", true, openCalibrate);
+    }
   }
 
   // The Play buttons a speaker picker controls, on while it names a speaker.
@@ -716,9 +719,20 @@
   // ------------------------------------------------------------------
   // Lab: HA service-call latency
   // ------------------------------------------------------------------
-  $("btnLoadEntities").addEventListener("click", async () => {
+  // The picker fills itself when the Lab opens: a Load button nothing said
+  // to press first left Measure latency live beside an empty picker. The
+  // choice survives a refill, and Measure latency is on only while a
+  // switch or light is chosen.
+  function haProbeGate() {
+    $("btnHaProbe").disabled = !$("haEntity").value;
+  }
+  async function loadHaEntities() {
     const select = $("haEntity");
-    select.innerHTML = '<option value="">loading…</option>';
+    const out = $("haProbeResult");
+    const previous = select.value;
+    if (!select.value) {
+      select.innerHTML = '<option value="">Loading switches and lights…</option>';
+    }
     try {
       const [switches, lights, booleans] = await Promise.all([
         api("api/ha/entities?domain=switch"),
@@ -727,25 +741,42 @@
       ]);
       const entities = [].concat(
         switches.entities || [], lights.entities || [], booleans.entities || []);
-      select.innerHTML = '<option value="">— pick an entity —</option>';
+      select.innerHTML = "";
+      const blank = document.createElement("option");
+      blank.value = "";
+      blank.textContent = entities.length ? "Choose a switch or light"
+        : "No switches or lights in Home Assistant";
+      select.appendChild(blank);
       for (const entity of entities) {
         const option = document.createElement("option");
         option.value = entity.entity_id;
         option.textContent = entity.name + " (" + entity.entity_id + ")";
         select.appendChild(option);
       }
+      select.value = previous;
+      if (select.value !== previous) select.value = "";
+      if (out.dataset.failed) { out.textContent = ""; out.dataset.failed = ""; }
     } catch (error) {
-      select.innerHTML = '<option value="">failed: ' + error.message + "</option>";
+      select.innerHTML = '<option value="">Could not load the switches and lights</option>';
+      out.dataset.failed = "1";
+      out.textContent = "Home Assistant's switches and lights could not be " +
+        "loaded: " + error.message + " ";
+      const again = document.createElement("button");
+      again.type = "button";
+      again.className = "btn small";
+      again.textContent = "Try again";
+      again.addEventListener("click", loadHaEntities);
+      out.appendChild(again);
     }
-  });
+    haProbeGate();
+  }
+  $("haEntity").addEventListener("change", haProbeGate);
 
   $("btnHaProbe").addEventListener("click", async () => {
     const entityId = $("haEntity").value;
     const out = $("haProbeResult");
-    if (!entityId) {
-      out.textContent = "Pick an entity first.";
-      return;
-    }
+    if (!entityId) return;
+    out.dataset.failed = "";
     out.textContent = "Toggling " + entityId +
       " a few times and measuring (it ends where it started)…";
     try {
@@ -2415,12 +2446,10 @@
   // Library
   // ------------------------------------------------------------------
   function trackSummary(track) {
-    if (!track.analyzed) return "not analyzed";
+    if (!track.analyzed) return "Not analyzed yet";
     const s = track.summary || {};
-    // A stale analysis is marked on its row. It still plays — it has
-    // beats and a duration — but it was heard by an older analyzer, and a
-    // person looking at a show that ignores the melody deserves to see the
-    // reason on the track rather than guess at it.
+    // An older analysis is not marked here: the note above the list says
+    // once which tracks have one and what analyzing them again adds.
     return (s.duration ? clock(s.duration) + " · " : "") +
       (s.bpm ? Math.round(s.bpm) + " BPM" : "?") +
       " · " + plural(s.sections || 0, "section", "sections") +
@@ -2429,10 +2458,7 @@
       " · " + (s.drops ? plural(s.drops, "drop", "drops")
         : "no drops found, so its show marks none") +
       (s.chords ? " · " + plural(s.chords, "chord change", "chord changes") : "") +
-      (s.lyrics ? " · lyrics ✓" : "") +
-      // A short marker only: the line above the list says once what it
-      // means and that analyzing again is optional.
-      (track.stale ? " · ⟳ older analysis" : "");
+      (s.lyrics ? " · lyrics ✓" : "");
   }
 
   // Which of the listed folders a track lives in, and where inside it: the
@@ -2864,6 +2890,42 @@
     return "Analyze new tracks";
   }
 
+  // What hearing a track again with the current analyzer adds, by the
+  // version that heard it (`ANALYSIS_VERSION` in analyzer/library.py): a
+  // track an older BRight analyzed plays as it is, so the note says what
+  // its show would gain, which is the only reason to press the button.
+  const ANALYZER_GAINS = [
+    { before: 6, hears: "drops in songs that build up to them",
+      show: "flash on the drop" },
+    { before: 5, hears: "each kick and snare",
+      show: "give the drums their own lights" },
+    { before: 3, hears: "the melody and the chords",
+      show: "follow the tune" },
+  ];
+  const listWords = (items) => items.length < 2 ? items.join("")
+    : items.slice(0, -1).join(", ") + " and " + items[items.length - 1];
+
+  // The older analyses, said once above the list and never on every row.
+  function olderNote(older) {
+    const note = $("libraryOlder");
+    note.hidden = !older.length;
+    if (!older.length) return;
+    const oldest = Math.min(...older.map((t) => Number(t.version) || 0));
+    const gains = ANALYZER_GAINS.filter((g) => oldest < g.before);
+    const named = older.length <= 3
+      ? " (" + listWords(older.map(displayName)) + ")" : "";
+    note.textContent = (older.length === 1
+      ? "1 track" + named + " was analyzed by an earlier version of " +
+        "BRight. It plays as it is. "
+      : older.length + " tracks" + named + " were analyzed by an earlier " +
+        "version of BRight. They play as they are. ") +
+      (gains.length
+        ? "Analyzing again hears " + listWords(gains.map((g) => g.hears)) +
+          ", so " + (older.length === 1 ? "its show can " : "their shows " +
+          "can ") + listWords(gains.map((g) => g.show)) + ". "
+        : "") + "It is optional.";
+  }
+
   function renderFolders(box, folders, tracks) {
     const waiting = tracks.filter((t) => !t.analyzed).length;
     const older = tracks.filter((t) => t.analyzed && t.stale).length;
@@ -2907,18 +2969,11 @@
           "songs play") + ", " + waitingWords(count).replace(" (Library)", "") +
           " — press " + analyzeLabel(tracks));
       }
-      if (older) {
-        // With nothing waiting, still say how many play, or "older" reads
-        // as "not ready".
-        if (!count.waiting && playing) {
-          bits.push(playing === 1 ? "the song plays"
-            : "all " + playing + " songs play");
-        }
-        bits.push(older === 1
-          ? "1 track has an older analysis (⟳): it plays as it is, and " +
-            "analyzing it again is optional"
-          : older + " tracks have an older analysis (⟳): they play as they " +
-            "are, and analyzing them again is optional");
+      // With nothing waiting, still say how many play, or the older
+      // analyses (said under this line) read as "not ready".
+      if (older && !count.waiting && playing) {
+        bits.push(playing === 1 ? "the song plays"
+          : "all " + playing + " songs play");
       }
       words.textContent = plural(tracks.length, "track", "tracks") + " in " +
         plural(places.size, "folder", "folders") +
@@ -2929,6 +2984,7 @@
     // track is waiting: analyzing an older analysis again is optional.
     $("btnAnalyzeAll").textContent = analyzeLabel(tracks);
     $("btnAnalyzeAll").classList.toggle("primary", waiting > 0);
+    olderNote(tracks.filter((t) => t.analyzed && t.stale));
     $("btnScanLibrary").classList.toggle("primary", !waiting);
     // The fold says what it holds in words; an arrow alone is a control
     // nobody can name.
@@ -3035,7 +3091,15 @@
       const box = $("libraryFolders");
       box.innerHTML = "";
       const tracks = body.tracks || [];
+      libraryTracks = tracks;
       renderFolders(box, folders, tracks);
+      // An analysis already running (started in another tab, or before a
+      // reload) is waited for, with every Analyze button off.
+      if (body.analyzing && !analyzeJob) {
+        followAnalyze({ id: body.analyzing.job, track: body.analyzing.track,
+          progress: body.analyzing.progress, mine: false }, false);
+      }
+      analyzeLock();
       if (!tracks.length) {
         list.innerHTML = '<p class="muted">No audio files found.</p>';
         return;
@@ -3061,10 +3125,122 @@
         const mark = row.querySelector(".track-copy");
         if (twin) mark.textContent = copyNote(track, twin, folders);
         else mark.remove();
+        if (!track.analyzed) row.appendChild(analyzeOneButton(track));
         list.appendChild(row);
       }
+      analyzeLock();
     } catch (error) {
       list.innerHTML = '<p class="muted">scan failed: ' + error.message + "</p>";
+    }
+  }
+
+  // A track not analyzed yet is analyzed on its own from its row, without
+  // waiting for (or starting) the whole library.
+  function analyzeOneButton(track) {
+    const actions = document.createElement("div");
+    actions.className = "row-actions";
+    const button = document.createElement("button");
+    button.type = "button";
+    button.className = "btn analyze-one";
+    button.dataset.hash = track.hash;
+    button.textContent = "Analyze";
+    button.setAttribute("aria-label", "Analyze " + displayName(track));
+    button.addEventListener("click", () => startAnalyze(track));
+    actions.appendChild(button);
+    return actions;
+  }
+
+  // One analysis runs at a time (the server refuses a second). While one
+  // runs, every Analyze button is off and the status line says what is
+  // running and that the buttons wait for it; a refused start says so and
+  // is never reported with the running job's result.
+  let analyzeJob = null;   // { id, track (hash or null), mine }
+  let libraryTracks = [];
+
+  function analyzeLock() {
+    const busy = Boolean(analyzeJob);
+    $("btnAnalyzeAll").disabled = busy;
+    for (const button of document.querySelectorAll(".analyze-one")) {
+      button.disabled = busy;
+      const said = button.closest(".row").querySelector(".rtt");
+      if (busy && analyzeJob.track === button.dataset.hash) {
+        said.textContent = "Analyzing…";
+      }
+    }
+  }
+
+  function analyzeWhat(job, progress) {
+    const track = job.track &&
+      libraryTracks.find((t) => t.hash === job.track);
+    if (track) return "Analyzing " + displayName(track) + "…";
+    const p = progress || {};
+    return p.total ? "Analyzing " + (p.current || "…") + " (" + p.done + "/" +
+      p.total + (p.failed ? ", " + p.failed + " failed" : "") + ")…"
+      : "Analyzing…";
+  }
+
+  async function followAnalyze(job, refused) {
+    const status = $("analyzeStatus");
+    analyzeJob = job;
+    analyzeLock();
+    const wait = " The Analyze buttons are off until it finishes.";
+    const lead = refused ? "Another analysis is already running, so this " +
+      "one did not start. " : "";
+    status.textContent = lead + analyzeWhat(job, job.progress) + wait;
+    let done;
+    try {
+      done = await awaitJob(job.id, (running) => {
+        status.textContent = lead + analyzeWhat(job, running.progress) + wait;
+      });
+    } catch (error) {
+      analyzeJob = null;
+      status.textContent = "Could not follow the analysis: " + error.message;
+      analyzeLock();
+      return;
+    }
+    analyzeJob = null;
+    if (!job.mine) {
+      // Somebody else's job (another tab, or the one a press was refused
+      // over): its result is not this page's to report.
+      status.textContent = refused
+        ? "The other analysis has finished; press Analyze again for this one."
+        : "";
+    } else if (done.status !== "done") {
+      status.textContent = "Analysis failed: " + done.error;
+    } else if (job.track) {
+      const failed = (done.result.failed || [])[0];
+      const track = libraryTracks.find((t) => t.hash === job.track);
+      const name = track ? displayName(track) : "the track";
+      status.textContent = failed
+        ? "Could not analyze " + name + ": " + failed.error
+        : name + " is analyzed.";
+    } else {
+      const r = done.result;
+      status.textContent = "Done: " + r.analyzed + " analyzed" +
+        (r.refreshed ? " (" + r.refreshed + " re-heard by the current " +
+          "analyzer)" : "") + ", " +
+        r.skipped + " already up to date" +
+        (r.failed.length ? ", " + r.failed.length + " failed (" +
+          r.failed.map((f) => f.file.split("/").pop()).join(", ") + ")" : "");
+    }
+    scanLibrary();
+  }
+
+  async function startAnalyze(track) {
+    if (analyzeJob) return;
+    const status = $("analyzeStatus");
+    try {
+      const started = await post("api/library/analyze",
+        track ? { hash: track.hash } : {});
+      if (started.already) {
+        await followAnalyze({ id: started.job, track: started.track || null,
+          progress: started.progress, mine: false }, true);
+        return;
+      }
+      await followAnalyze({ id: started.job, track: track ? track.hash : null,
+        mine: true }, false);
+    } catch (error) {
+      status.textContent = "Could not start the analysis: " + error.message;
     }
   }
 
@@ -3145,33 +3321,7 @@
 
   $("btnScanLibrary").addEventListener("click", scanLibrary);
 
-  $("btnAnalyzeAll").addEventListener("click", async () => {
-    const status = $("analyzeStatus");
-    try {
-      const started = await post("api/library/analyze", {});
-      const job = await awaitJob(started.job, (running) => {
-        const p = running.progress;
-        if (p) {
-          status.textContent = "Analyzing " + (p.current || "…") + " (" +
-            p.done + "/" + p.total + (p.failed ? ", " + p.failed + " failed" : "") + ")";
-        }
-      });
-      if (job.status === "done") {
-        const r = job.result;
-        status.textContent = "Done: " + r.analyzed + " analyzed" +
-          (r.refreshed ? " (" + r.refreshed + " re-heard by the current " +
-            "analyzer)" : "") + ", " +
-          r.skipped + " already up to date" +
-          (r.failed.length ? ", " + r.failed.length + " failed (" +
-            r.failed.map((f) => f.file.split("/").pop()).join(", ") + ")" : "");
-      } else {
-        status.textContent = "Analysis failed: " + job.error;
-      }
-      scanLibrary();
-    } catch (error) {
-      status.textContent = "failed: " + error.message;
-    }
-  });
+  $("btnAnalyzeAll").addEventListener("click", () => startAnalyze(null));
 
   // ------------------------------------------------------------------
   // Calibrate: the phone is the measurement instrument
@@ -4378,7 +4528,80 @@
     renderFxSelectNote();
   }
 
+  // The lights the effect in the form drives, by the rules the server's
+  // `resolve_fixtures` (director/effects.py) uses, from the data the
+  // catalog serves: a light effect never drives a switch and a switch
+  // effect nothing else; a harsh effect (chase, strobe…) leaves out a role
+  // that does not pulse (candles) unless role manners are off; nothing
+  // ticked is every light that is left. Kept in step with that function.
+  function fxDriven() {
+    const effect = currentEffect();
+    const spec = fxSpec();
+    if (!spec) return null;
+    const rules = fxState.roleRules || {};
+    const key = (text) => String(text || "").trim().toLowerCase();
+    const select = effect.select || {};
+    const ids = new Set(select.ids || []);
+    const roles = new Set((select.roles || []).map(key));
+    const zones = new Set((select.zones || []).map(key));
+    const exclude = new Set(select.exclude || []);
+    const named = ids.size || roles.size || zones.size;
+    const isSwitch = (f) => Boolean((rules[f.role] || {}).switch);
+    return fxState.fixtures.filter((f) => {
+      if (exclude.has(f.id)) return false;
+      if (isSwitch(f) !== (spec.channel === "switch")) return false;
+      if (named && !(ids.has(f.id) || roles.has(key(f.role)) ||
+                     zones.has(key(f.zone)))) return false;
+      if (effect.respect_roles && spec.channel === "light" && spec.harsh &&
+          (rules[f.role] || {}).pulses === false) return false;
+      return true;
+    });
+  }
+
+  // Run it on the lights says how many lights it will drive, because on a
+  // phone it comes before the card where they are chosen; the line under
+  // it says which, and why a ticked light is left out.
+  function fxLiveLabel() {
+    const driven = fxDriven();
+    if (!driven) return;
+    const lights = fxState.fixtures.length;
+    // A preview of exactly what is in the form counted the lights that got
+    // something to do, and Run sends that same render; before one, a
+    // melody or harmony effect drives the lights its tune reaches, so the
+    // cast is "up to".
+    const counted = fxState.previewDriven &&
+      fxState.previewDriven.key === JSON.stringify(previewBody())
+      ? fxState.previewDriven.count : null;
+    const spec0 = fxSpec();
+    $("btnFxLive").textContent = "💡 Run it on " + (counted !== null
+      ? plural(counted, "light", "lights")
+      : (spec0.needs_music && driven.length > 1 ? "up to " : "") +
+        plural(driven.length, "light", "lights"));
+    $("btnFxLive").disabled = !lights || !driven.length;
+    const chosen = fxState.select || fxState.selection.size;
+    const spec = fxSpec();
+    const which = chosen
+      ? "the lights chosen under Which lights, below"
+      : "every light on the map it suits, since none is ticked under " +
+        "Which lights, below";
+    const left = chosen && fxState.selection.size > driven.length
+      ? " " + plural(fxState.selection.size - driven.length,
+        "ticked light is", "ticked lights are") + " left out: " +
+        (spec.channel === "switch"
+          ? "this effect switches party lights and lasers only."
+          : "this effect does not drive switches" +
+            (spec.harsh && $("fxRespectRoles").checked
+              ? " or lights whose role keeps them calm (candles)." : "."))
+      : "";
+    $("fxLiveNote").textContent = driven.length
+      ? "Plays it on the real lights now — " + which + " — and they go " +
+        "back to how they were when it ends." + left
+      : "Nothing to run: none of " + (chosen ? "the ticked lights" :
+        "the lights on the map") + " is one this effect drives." + left;
+  }
+
   function renderFxSelectNote() {
+    fxLiveLabel();
     const box = $("fxSelectNote");
     if (!box) return;
     if (!fxState.select) {
@@ -4487,7 +4710,13 @@
   $("fxType").addEventListener("change", () => {
     fxState.params = {};
     renderFxParams();
+    fxLiveLabel();
   });
+  // Any change in the Adjust fold (role manners, numbers, palette) can
+  // change what Run drives, or make the last preview's count out of date.
+  for (const kind of ["input", "change"]) {
+    $("fxAdjust").addEventListener(kind, fxLiveLabel);
+  }
 
   async function loadEffects() {
     if (fxState.catalog.length) {
@@ -4506,6 +4735,7 @@
       fxState.palettes = body.palettes || [];
       fxState.orders = body.orders || [];
       fxState.roles = body.roles || [];
+      fxState.roleRules = body.role_rules || {};
       fxState.defaultOrder = body.default_order || "x";
       fxState.zones = body.zones || [];
       fxState.alignments = body.alignments || [];
@@ -4545,7 +4775,10 @@
   async function refreshFxFixtures() {
     try {
       const body = await api("api/effects/catalog");
+      const before = JSON.stringify(fxState.fixtures);
       fxState.fixtures = body.fixtures || [];
+      // A preview counted the lights that were on the map then.
+      if (JSON.stringify(fxState.fixtures) !== before) fxState.previewDriven = null;
       for (const id of Array.from(fxState.selection)) {
         if (!fxState.fixtures.some((f) => f.id === id)) {
           fxState.selection.delete(id);
@@ -4569,9 +4802,12 @@
     $("fxFloor").hidden = !have;
     $("fxTimeline").hidden = !have;
     $("fxScrubRow").hidden = !have;
-    $("btnFxPlay").disabled = !have;
+    // Play replays the preview on this screen, so it is there only once
+    // there is a preview to replay.
+    $("btnFxPlay").hidden = !have;
     $("btnFxPreview").disabled = !lights;
     $("btnFxLive").disabled = !lights;
+    fxLiveLabel();
     $("btnFxToMap").hidden = Boolean(lights);
     $("fxEmptyText").textContent = lights
       ? "Press Preview to see this effect on your " +
@@ -4617,7 +4853,8 @@
     const status = $("fxStatus");
     status.textContent = "rendering…";
     try {
-      const body = await post("api/effects/preview", previewBody());
+      const sent = JSON.stringify(previewBody());
+      const body = await post("api/effects/preview", JSON.parse(sent));
       fxState.preview = body.preview;
       fxState.frame = 0;
       fxEmptyState();
@@ -4633,6 +4870,9 @@
         (body.effects[0] ? " · " + body.effects[0].fixtures + " lights driven"
           : "");
       cost.className = "cal-status" + (body.over_budget ? " warn" : "");
+      fxState.previewDriven = body.effects[0]
+        ? { key: sent, count: body.effects[0].fixtures } : null;
+      fxLiveLabel();
       status.textContent = body.over_budget
         ? "Over the per-bulb message budget — it will not compile into a " +
           "show until it is slowed down or narrowed."
@@ -4729,7 +4969,8 @@
 
   function playPreview(start) {
     fxState.playing = Boolean(start);
-    $("btnFxPlay").textContent = fxState.playing ? "⏸ Pause" : "▶ Play";
+    $("btnFxPlay").textContent = fxState.playing
+      ? "⏸ Pause preview" : "▶ Play preview";
     if (fxState.raf) cancelAnimationFrame(fxState.raf);
     if (!fxState.playing || !fxState.preview) return;
     const fps = fxState.preview.fps || 15;
@@ -8014,7 +8255,10 @@
       loadCalPlayers();
       loadProfiles();
     }
-    if (button.dataset.tab === "lab") loadSyncChoices();
+    if (button.dataset.tab === "lab") {
+      loadSyncChoices();
+      loadHaEntities();
+    }
     if (button.dataset.tab === "effects") {
       loadEffects();
       loadFxShowTracks();

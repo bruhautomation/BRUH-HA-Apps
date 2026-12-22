@@ -558,6 +558,12 @@ def clean_effect(raw: Any) -> dict:
 def catalog_payload() -> list[dict]:
     """The whole vocabulary, for the builder UI to draw its forms from."""
     return [{"type": name, **{k: v for k, v in spec.items() if k != "params"},
+             # Whether `resolve_fixtures` leaves out lights whose role does
+             # not pulse (candles), so the panel can count what it drives.
+             "harsh": name in _HARSH,
+             # Whether the tune decides which of those lights play, so the
+             # panel says "up to" until a preview has counted them.
+             "needs_music": name in NEEDS_MUSIC,
              "params": [{"name": pname, **prule}
                         for pname, prule in spec["params"].items()]}
             for name, spec in CATALOG.items()]
