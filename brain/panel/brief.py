@@ -132,8 +132,9 @@ SYSTEM = prompt_kit.assemble(
   automation was involved, unless a reason says so. A change with no
   recorded cause is said to have an unknown cause. Name an automation as
   a possible cause only where a reason says it ran when the change
-  happened, and then say it may be that automation's, never that it
-  was. Never name one because it can do it, mentions the thing or is
+  happened, or explain_change records it as that change's cause, and
+  then say it may be that automation's, never that it was. Never name one
+  because it can do it, mentions the thing, is listed as able to, or is
   found by a lookup.
 - Settle every reading before you write the message: look it up, then
   put its final value in `figures`. The message gives each reading once,
@@ -390,6 +391,12 @@ def _ran_then_said(names) -> str:
 CAUSE_WINDOW_S = 60
 # A run stamped a little after the change it caused: clocks round.
 CAUSE_SLACK_S = 2
+# How far before the earliest change the brief's reasons are about (the
+# last brief, a finding's filing, a light's switch-on) a run named in a
+# reason may lie and still be offered as a cause: a finding is filed some
+# hours after the change it is about. A run older than that, or none, is
+# not any of those changes' cause (`cause_names`, #2532).
+CAUSE_LOOKBACK_S = 24 * 3600
 
 
 def _runs(states) -> dict[tuple[str, str], float]:
@@ -900,24 +907,88 @@ def causes_of(data) -> list[dict] | None:
             if isinstance(c, dict) and str(c.get("cause") or "").strip()]
 
 
-def unrun_causes(causes, reasons: list[str], names: list[str]) -> list[dict]:
+def cause_names(state: dict, reasons: list[str], states,
+                night_actions=None) -> list[str]:
+    """The automations and scripts the brief may give as a cause (#2532):
+    each the night's logbook recorded as the cause of a change (`by`, off
+    the change's own context), each `ran_then` found running as a light
+    left on came on, each a finding in the reasons is about, and each a
+    reason names that ran since the earliest change the reasons are about.
+
+    Being named in a reason is not enough on its own: a finding's prose
+    listing what CAN switch a light named two automations, one months
+    since it last ran and one switched off, and the brief repeated them
+    as what "may have done it". One whose last run is older than every
+    change the reasons are about, or that never ran, did not do any of
+    them, whatever text names it."""
+    by_entity: dict[str, str] = {}
+    last: dict[str, float | None] = {}
+    for st in states or ():
+        if not isinstance(st, dict):
+            continue
+        eid = str(st.get("entity_id") or "")
+        if not eid.startswith(("automation.", "script.")):
+            continue
+        attrs = st.get("attributes") or {}
+        name = " ".join(str(attrs.get("friendly_name") or "").split())
+        if not name:
+            continue
+        by_entity[eid] = name
+        ran = _parse_iso(attrs.get("last_triggered"))
+        if name not in last or (ran or 0) > (last[name] or 0):
+            last[name] = ran
+    out: list[str] = []
+
+    def add(name) -> None:
+        name = str(name or "").strip()
+        if name and name not in out:
+            out.append(name)
+
+    for a in night_actions or ():
+        if isinstance(a, dict) and str(a.get("cause") or "") in (
+                "automation", "script"):
+            add(by_entity.get(str(a.get("by") or "")))
+    morning = state.get("morning") or {}
+    for row in morning.get("left_on") or ():
+        for name in row.get("ran") or ():
+            add(name)
+    found = list(state.get("new_findings") or []) + list(
+        state.get("still_open") or [])
+    for f in found:
+        add(by_entity.get(str(f.get("entity_id") or "")))
+    # The earliest change any reason is about: the last brief, a finding
+    # filed before it that is still read out, a light on since before it.
+    stamps = [float(state.get("since") or state.get("now") or time.time())]
+    stamps += [float(f.get("ts") or 0) for f in found if f.get("ts")]
+    stamps += [float(r.get("ts") or 0) for r in morning.get("left_on") or ()
+               if r.get("ts")]
+    start = min(stamps) - CAUSE_LOOKBACK_S
+    said = "\n".join(str(r) for r in reasons or ())
+    for name, ran in last.items():
+        if ran is not None and ran >= start and _says(said, name):
+            add(name)
+    return out
+
+
+def unrun_causes(causes, allowed: list[str], names: list[str]) -> list[dict]:
     """The causes the reply CLAIMS (its typed `causes`, #2405) that are an
-    automation or a script no reason names: ``[{thing, cause, name}]``.
+    automation or a script `cause_names` does not allow:
+    ``[{thing, cause, name}]``.
 
     Judged from what the reply says is a cause, never by finding a name
     in its prose: "the front door was left unlocked" names no cause,
-    whatever an automation is called. A reason names an automation only as
-    a recorded cause (`ran_then`, off its own run) or as a finding's
-    subject; any other one blamed has no run behind it."""
-    said = "\n".join(str(r) for r in reasons or ())
+    whatever an automation is called. A cause is allowed only on evidence
+    that it ran when the change happened (#2532): any other one blamed has
+    no run behind it, whatever can do it or whatever text names it."""
+    ok = {" ".join(str(n).split()).casefold() for n in allowed or ()}
     out: list[dict] = []
     for row in causes or ():
         cause = str(row.get("cause") or "")
         for name in names or ():
-            if _says(cause, name) and not _says(said, name):
+            if _says(cause, name) and " ".join(
+                    name.split()).casefold() not in ok:
                 out.append({"thing": str(row.get("thing") or ""),
                             "cause": cause, "name": name})
-                break
     return out
 
 
@@ -925,8 +996,8 @@ def unrun_note(blamed: list[dict]) -> str:
     """The retry note for a reply that blamed an automation no reason
     names."""
     said = ", ".join(f"\u201c{b['name']}\u201d" for b in blamed[:4])
-    return ("Your last message gave " + said + " as a cause, and no reason "
-            "names it. Say why something is on only as a reason gives it; "
+    return ("Your last message gave " + said + " as a cause, and nothing "
+            "shows it ran when that happened. Say why something is on only as a reason gives it; "
             "where no reason gives a cause, say the cause is not known. Do "
             "not name an automation or a script because it can do it.")
 

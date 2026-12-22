@@ -2424,6 +2424,10 @@ async def _send_brief(now: float) -> str:
     reasons = brief.worth_saying(state)
     BRIEF_STATE["last_reasons"] = reasons
     state["routine_names"] = brief.routine_names(night.get("states"))
+    # The ones the reply may give as a cause: a run on record at the time
+    # of a change, never a name some reason's text carries (#2532).
+    state["cause_names"] = brief.cause_names(
+        state, reasons, night.get("states"), night.get("actions"))
     # The held rows in brAIn's own lines, under the paragraph: never left
     # to a model that has eighty words for everything else (#2045).
     held_rows = await asyncio.to_thread(
@@ -2505,6 +2509,7 @@ async def _brief_paragraph(now: float, state: dict,
     found: list[dict] = []
     blamed: list[dict] = []
     names = list(state.get("routine_names") or [])
+    allowed = list(state.get("cause_names") or [])
     why = ""
     for attempt in range(2):
         notes = ([brief.retry_note(strays)] if strays else []) + (
@@ -2515,7 +2520,8 @@ async def _brief_paragraph(now: float, state: dict,
         result = await _claude(
             engine.run_analyst, asked, system,
             eff_model(), brief.TIMEOUT_S, brief.MAX_TURNS,
-            "brief", job="brief", schema=brief.SCHEMA)
+            "brief", job="brief", schema=brief.SCHEMA,
+            allow=engine.BRIEF_TOOLS)
         if not result.get("ok"):
             why = str(result.get("error") or "no reply")
             log.warning("morning brief failed: %s", why)
@@ -2523,7 +2529,7 @@ async def _brief_paragraph(now: float, state: dict,
         message, figures = brief.reply_of(
             result.get("text") or result.get("raw") or "", _answer(result))
         blamed = brief.unrun_causes(brief.causes_of(_answer(result)),
-                                    reasons, names)
+                                    allowed, names)
         if blamed:
             log.warning("morning brief: the reply gave %s as a cause",
                         ", ".join(b["name"] for b in blamed[:4]))
@@ -17197,6 +17203,21 @@ def _trigger_words(house: House, trig: dict) -> str:
 def _controlled_by_map(snapshot: dict) -> dict[str, list[str]]:
     house = House(snapshot)
     out: dict[str, list[str]] = {}
+    # Each automation's own state by its config id: when it last ran, and
+    # whether it is switched off. Being able to switch a device is not
+    # having switched it, and a row with no run on it read as a cause: an
+    # automation months since its last run, and one switched off, were
+    # offered as what "may have" turned a light on (#2532).
+    ran: dict[str, str] = {}
+    for eid, st in (house.states or {}).items():
+        attrs = (st or {}).get("attributes") or {}
+        if not str(eid).startswith("automation.") or not attrs.get("id"):
+            continue
+        when = actions.parse_when(attrs.get("last_triggered"))
+        said = f"last ran {numfmt.day(when)}" if when else "has never run"
+        if str((st or {}).get("state") or "") == "off":
+            said += ", switched off"
+        ran[str(attrs["id"])] = said
     for cfg in snapshot.get("automations") or []:
         if not isinstance(cfg, dict):
             continue
@@ -17217,6 +17238,8 @@ def _controlled_by_map(snapshot: dict) -> dict[str, list[str]]:
         when = "; ".join(t for t in triggers if t)[:240]
         for eid, verbs in acts.items():
             row = f"automation “{name}” ({', '.join(sorted(verbs))})"
+            if ran.get(str(cfg.get("id") or "")):
+                row += f" — {ran[str(cfg.get('id'))]}"
             if when:
                 row += f" — triggered by {when}"
             if watched:
