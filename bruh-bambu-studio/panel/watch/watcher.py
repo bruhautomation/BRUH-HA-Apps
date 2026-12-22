@@ -102,8 +102,22 @@ STATUS_WORDS = {
     "covered": "The camera lens is covered, so nothing is being checked.",
     "dark": "The chamber is too dark to see the print, so nothing is being checked.",
     "frozen": "The camera picture has stopped changing, so nothing is being checked.",
-    "no_camera": "The camera is not sending pictures, so nothing is being checked.",
+    "no_camera": "Nothing is being checked: the camera is not sending pictures.",
 }
+
+# What to check when the camera sends nothing, by the kind of camera the
+# printer has (`protocol.camera_kind`), then what detection does meanwhile.
+# The camera's own error is not repeated: it is mostly "no picture" again,
+# and the camera box on the card shows it.
+NO_CAMERA_ADVICE = {
+    "disabled": "Turn on LAN mode live view in the printer's own settings (Settings, "
+                "LAN Only Liveview).",
+    "rtsp": "Check that LAN mode live view is on in the printer's own settings (Settings, "
+            "LAN Only Liveview).",
+    "jpeg": "Check that LAN mode is on in the printer's own settings.",
+}
+NO_CAMERA_RETRY = (f"Detection tries the camera again every {SAMPLE_PRINTING_S} seconds and "
+                   "starts checking by itself once a picture arrives.")
 
 # What a person is told after a look that could not see, by brAIn's own
 # `blind_cause` (judge.BLIND_CAUSES): (while printing, after the print). The
@@ -244,6 +258,7 @@ class PrinterWatch:
         self.light_off = False
         self.frozen = False
         self.camera_error = ""
+        self.camera_kind = ""
         self.last_state: str | None = None
         self.last_sample = 0.0
         self.last_grid: vision.Grid | None = None
@@ -433,7 +448,31 @@ class PrinterWatch:
             self.last_sample = now
             self._sample(summary, settings, now)
         if state == "running":
+            if self._cannot_look():
+                self._pass_unseen(summary.get("layer") or 0)
             self._maybe_look(summary, settings, now)
+
+    def _cannot_look(self) -> bool:
+        """No scheduled look can be taken now: the camera sends nothing, or
+        nothing usable, or the light is off after a blind look."""
+        return self.view not in ("ok", "unknown") or self.frozen or self._dark()
+
+    def _pass_unseen(self, layer: int) -> None:
+        """A planned look whose layer the print has left while nothing could
+        be looked at is missed, not still planned: otherwise the plan's
+        "next" stays a layer long gone ("Next: layer 2" at layer 8). The
+        look at the layer it is on stays planned, for a picture that
+        arrives in time."""
+        rec = self.record
+        points = ((rec or {}).get("plan") or {}).get("checkpoints") or []
+        passed = [p for p in points if p.get("state") == "planned" and p["layer"] < layer]
+        if not passed:
+            return
+        with self.lock:
+            for p in passed:
+                p["state"] = "missed"
+            self._save()
+        self.owner.changed()
 
     def _plate_only_step(self, settings: dict, now: float) -> None:
         """Detection off, the plate watch on: nothing is looked at while a
@@ -541,6 +580,8 @@ class PrinterWatch:
         jpeg, error = self.owner.frame(self.pid)
         if jpeg is None:
             self.camera_error = error or "The camera is not sending pictures."
+            row = self.owner.row(self.pid) or {}
+            self.camera_kind = protocol.camera_kind(row.get("model"), summary.get("rtsp_url"))
             self.view = "no_camera"
             return
         self.camera_error = ""
@@ -1073,8 +1114,9 @@ class PrinterWatch:
             sentence = STATUS_WORDS[status]
             if status == "basic":
                 sentence = f"{STATUS_WORDS['basic']} {brain.get('sentence') or ''}".strip()
-            if status == "no_camera" and self.camera_error:
-                sentence = f"{STATUS_WORDS['no_camera']} {self.camera_error}"
+            if status == "no_camera":
+                advice = NO_CAMERA_ADVICE.get(self.camera_kind, NO_CAMERA_ADVICE["jpeg"])
+                sentence = f"{STATUS_WORDS['no_camera']} {advice} {NO_CAMERA_RETRY}"
             if status == "idle" and printer_state in ("finish", "failed") \
                     and self.plate.get("state") != "clear":
                 # The panel's job banner reads the same plate: both say the
