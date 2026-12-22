@@ -48,6 +48,17 @@ SHOWS_DIR = Path(os.environ.get("BRIGHT_STATE", "/data")) / "shows"
 ANALYSIS_VERSION = 6
 
 
+def analysis_version(analysis: dict | None) -> int | None:
+    """The analyzer version an analysis was made by; 0 when it does not
+    say, None when there is no analysis."""
+    if not analysis:
+        return None
+    try:
+        return int(analysis.get("version") or 0)
+    except (TypeError, ValueError):
+        return 0
+
+
 def is_stale(analysis: dict | None) -> bool:
     """Was this analysis made by an older analyzer than the one running?
 
@@ -56,12 +67,9 @@ def is_stale(analysis: dict | None) -> bool:
     library is answering a question the current analyzer would answer
     better, which is a thing to re-run and never a thing to refuse.
     """
-    if not analysis:
-        return False
-    try:
-        return int(analysis.get("version") or 0) < ANALYSIS_VERSION
-    except (TypeError, ValueError):
-        return True
+    version = analysis_version(analysis)
+    return version is not None and version < ANALYSIS_VERSION
+
 
 # Where a show script is mirrored so a person can open it.
 #
@@ -802,6 +810,9 @@ def scan(folder: Path, cache: "_HashCache | None" = None) -> list[dict]:
             # running again — and it is what the Analyze pass picks up.
             "analyzed": analysis is not None,
             "stale": is_stale(analysis),
+            # Which analyzer heard it, so the Library can say what hearing
+            # an older one again would add (see ANALYSIS_VERSION).
+            "version": analysis_version(analysis),
         }
         if analysis:
             entry["summary"] = {

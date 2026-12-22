@@ -210,14 +210,6 @@
     return bare ? bare.charAt(0).toUpperCase() + bare.slice(1) : id;
   }
 
-  // A calibrated speaker Home Assistant no longer has, by the name it had
-  // there. The server leaves the name off when it never knew one, and an
-  // entity id read as words is not a name anybody gave it.
-  function goneName(profile) {
-    const name = String(profile.name || "").trim();
-    return name && name !== profile.entity_id ? name : "";
-  }
-
   // The speakers the last picker was filled from, so anywhere else that
   // names a speaker (a saved set's line) says the same name the picker does.
   let knownSpeakers = [];
@@ -241,7 +233,8 @@
   // registry entry, device or name) the banner names it and its button
   // moves the calibration onto it, on that tap only; otherwise it asks
   // for another speaker when there is one and for a new calibration when
-  // there is not.
+  // there is not. Either way it names the gone speaker and offers to
+  // calibrate another one.
   function fillPlayerSelect(select, profiles, previous, withOffset, bestDefault) {
     const all = profiles || [];
     const here = all.filter((p) => p.present !== false);
@@ -271,7 +264,9 @@
     select.disabled = !have;
     const match = gone && gone.replacement ? gone.replacement : null;
     select.dataset.gone = gone ? "1" : "";
-    select.dataset.goneName = gone ? goneName(gone) : "";
+    // The gone speaker is always named: by the name it had there, or by
+    // its Home Assistant id read as words when the server kept no name.
+    select.dataset.goneName = gone ? speakerName(gone) : "";
     select.dataset.match = match ? speakerName(match) : "";
     select.dataset.matchWhy = match ? match.why || "" : "";
     if (bestDefault) {
@@ -339,10 +334,10 @@
     const title = state.have
       ? place.button + " is off until you pick a speaker."
       : place.button + " is off: there is no speaker to play on yet.";
-    // The gone speaker by the name it had, or as the calibrated speaker.
+    // The gone speaker by its name, so a person knows which one went.
     const named = select.dataset.goneName;
-    const missing = (named ? named + ", the calibrated speaker," :
-      "The calibrated speaker") + " is no longer in Home Assistant.";
+    const missing = (named ? named + ", the speaker BRight was calibrated " +
+      "on," : "The calibrated speaker") + " is no longer in Home Assistant.";
     const reason = gone && match
       ? missing + " " + match + " looks like the same speaker" +
         (MATCH_WHY[select.dataset.matchWhy]
@@ -360,22 +355,30 @@
       '<span class="play-blocked-why"></span>';
     banner.querySelector(".play-blocked-title").textContent = title;
     banner.querySelector(".play-blocked-why").textContent = reason;
-    // One action: the move when there is a likely replacement, otherwise
-    // calibrating. Picking another speaker is the picker itself.
-    if (gone && state.have && !match) return;
-    const act = document.createElement("button");
-    act.type = "button";
-    act.className = "btn primary";
+    // The move when there is a likely replacement, and with a gone speaker
+    // always a way to calibrate another one: a guess at the replacement is
+    // never the only way out. Picking another speaker is the picker itself.
+    const button = (words, primary, onClick) => {
+      const act = document.createElement("button");
+      act.type = "button";
+      act.className = primary ? "btn primary" : "btn";
+      act.textContent = words;
+      act.addEventListener("click", () => onClick(act));
+      banner.appendChild(act);
+      return act;
+    };
     if (match && state.match) {
-      act.textContent = "Use its calibration on " + match;
-      act.dataset.from = state.gone.entity_id;
-      act.dataset.to = state.match.entity_id;
-      act.addEventListener("click", () => moveCalibration(banner, act));
-    } else {
-      act.textContent = "Calibrate a speaker →";
-      act.addEventListener("click", openCalibrate);
+      const move = button("Use its calibration on " + match, true,
+        (act) => moveCalibration(banner, act));
+      move.dataset.from = state.gone.entity_id;
+      move.dataset.to = state.match.entity_id;
     }
-    banner.appendChild(act);
+    if (gone) {
+      button("Calibrate another speaker →", !(match && state.match),
+        openCalibrate);
+    } else {
+      button("Calibrate a speaker →", true, openCalibrate);
+    }
   }
 
   // The Play buttons a speaker picker controls, on while it names a speaker.
@@ -716,9 +719,20 @@
   // ------------------------------------------------------------------
   // Lab: HA service-call latency
   // ------------------------------------------------------------------
-  $("btnLoadEntities").addEventListener("click", async () => {
+  // The picker fills itself when the Lab opens: a Load button nothing said
+  // to press first left Measure latency live beside an empty picker. The
+  // choice survives a refill, and Measure latency is on only while a
+  // switch or light is chosen.
+  function haProbeGate() {
+    $("btnHaProbe").disabled = !$("haEntity").value;
+  }
+  async function loadHaEntities() {
     const select = $("haEntity");
-    select.innerHTML = '<option value="">loading…</option>';
+    const out = $("haProbeResult");
+    const previous = select.value;
+    if (!select.value) {
+      select.innerHTML = '<option value="">Loading switches and lights…</option>';
+    }
     try {
       const [switches, lights, booleans] = await Promise.all([
         api("api/ha/entities?domain=switch"),
@@ -727,25 +741,42 @@
       ]);
       const entities = [].concat(
         switches.entities || [], lights.entities || [], booleans.entities || []);
-      select.innerHTML = '<option value="">— pick an entity —</option>';
+      select.innerHTML = "";
+      const blank = document.createElement("option");
+      blank.value = "";
+      blank.textContent = entities.length ? "Choose a switch or light"
+        : "No switches or lights in Home Assistant";
+      select.appendChild(blank);
       for (const entity of entities) {
         const option = document.createElement("option");
         option.value = entity.entity_id;
         option.textContent = entity.name + " (" + entity.entity_id + ")";
         select.appendChild(option);
       }
+      select.value = previous;
+      if (select.value !== previous) select.value = "";
+      if (out.dataset.failed) { out.textContent = ""; out.dataset.failed = ""; }
     } catch (error) {
-      select.innerHTML = '<option value="">failed: ' + error.message + "</option>";
+      select.innerHTML = '<option value="">Could not load the switches and lights</option>';
+      out.dataset.failed = "1";
+      out.textContent = "Home Assistant's switches and lights could not be " +
+        "loaded: " + error.message + " ";
+      const again = document.createElement("button");
+      again.type = "button";
+      again.className = "btn small";
+      again.textContent = "Try again";
+      again.addEventListener("click", loadHaEntities);
+      out.appendChild(again);
     }
-  });
+    haProbeGate();
+  }
+  $("haEntity").addEventListener("change", haProbeGate);
 
   $("btnHaProbe").addEventListener("click", async () => {
     const entityId = $("haEntity").value;
     const out = $("haProbeResult");
-    if (!entityId) {
-      out.textContent = "Pick an entity first.";
-      return;
-    }
+    if (!entityId) return;
+    out.dataset.failed = "";
     out.textContent = "Toggling " + entityId +
       " a few times and measuring (it ends where it started)…";
     try {
@@ -1066,14 +1097,20 @@
     return groups;
   }
 
-  // Names that would print over each other are not left to. Each label tries
-  // its full name under its dot, then over it, then its short name (less
-  // the words it shares with other lights, "Kitchen Pendant" read as
-  // "Pendant", "Living Room Kit 10" as "Kit 10") the same two ways. A name that fits none of those is not drawn: the light
-  // keeps its own dot, a tap names it on the bar above (a pile keeps its
-  // count and a tap lists its lights), and its row names it in the list. Folding such a light into a pile instead made a room's
-  // fourteen lights four numbered dots on a phone, none of them tappable
-  // as a light. Answers how many names were left off.
+  // Names that would print over each other are not left to. Every name on
+  // the floor sits on the same side of its dot — under it, or over it when
+  // that leaves fewer names off — because a map where some names hang under
+  // their dot and others over theirs reads a name against the wrong circle
+  // (a name between two dots belongs to either). Each label tries its full
+  // name, then its short name (less the words it shares with other lights,
+  // "Kitchen Pendant" read as "Pendant", "Living Room Kit 10" as "Kit 10"),
+  // first whole and only then cut short with "…": eight "Living Room …"
+  // tags are eight names that say nothing. A name that fits none of those
+  // is not drawn: the light keeps its own dot, a tap names it on the bar
+  // above (a pile keeps its count and a tap lists its lights), and its row
+  // names it in the list. Folding such a light into a pile instead made a
+  // room's fourteen lights four numbered dots on a phone, none of them
+  // tappable as a light. Answers how many names were left off.
   // Lights read beside each other ("Kit 1" … "Kit 8") are named the same
   // way: once one of them needs its short name, all of them are drawn
   // short, so a full "Living Room Kit 2" never sits beside a bare "Kit 3".
@@ -1087,13 +1124,14 @@
     // The selected light's name first: it is the one being looked at.
     const order = dots.slice().sort((x, y) =>
       y.classList.contains("selected") - x.classList.contains("selected"));
-    const place = (shortFamilies) => {
+    const place = (shortFamilies, above) => {
       const placed = [];
       let hidden = 0;
       for (const dot of order) {
         const label = dot.querySelector(".dot-name");
         if (!label) continue;
         label.hidden = false;
+        label.classList.toggle("above", above);
         const ownIndex = dots.indexOf(dot);
         const full = label.dataset.full;
         const short = label.dataset.short;
@@ -1103,10 +1141,12 @@
           names.push(short);
         }
         let fit = false;
-        for (const name of names) {
-          if (full !== undefined) label.textContent = name;
-          for (const above of [false, true]) {
-            label.classList.toggle("above", above);
+        for (const whole of [true, false]) {
+          for (const name of names) {
+            if (full !== undefined) label.textContent = name;
+            const cut = full !== undefined &&
+              label.scrollWidth > label.clientWidth + 1;
+            if (whole && cut) continue;
             const box = label.getBoundingClientRect();
             const inside = box.left >= area.left && box.right <= area.right &&
               box.top >= area.top && box.bottom <= area.bottom;
@@ -1117,7 +1157,6 @@
           if (fit || full === undefined) break;
         }
         if (!fit) {
-          label.classList.remove("above");
           if (full !== undefined) label.textContent = full;
           // A pile keeps its count, and a tap lists its lights.
           label.hidden = true;
@@ -1126,21 +1165,30 @@
       }
       return hidden;
     };
-    const hidden = place(new Set());
-    const shortened = new Set();
-    for (const label of floor.querySelectorAll(".dot-name[data-short]")) {
-      if (!label.hidden && label.textContent !== label.dataset.full) {
-        shortened.add(label.dataset.family);
+    const placeOn = (above) => {
+      // A pile led by a light is named the way that light is.
+      for (const first of floor.querySelectorAll(".pile-first")) {
+        first.textContent = first.dataset.full;
       }
-    }
-    if (!shortened.size) return hidden;
-    // A pile led by one of those lights names it the same way.
-    for (const first of floor.querySelectorAll(".pile-first")) {
-      if (shortened.has(first.dataset.family)) {
-        first.textContent = first.dataset.short;
+      const hidden = place(new Set(), above);
+      const shortened = new Set();
+      for (const label of floor.querySelectorAll(".dot-name[data-short]")) {
+        if (!label.hidden && label.textContent !== label.dataset.full) {
+          shortened.add(label.dataset.family);
+        }
       }
-    }
-    return place(shortened);
+      if (!shortened.size) return hidden;
+      for (const first of floor.querySelectorAll(".pile-first")) {
+        if (shortened.has(first.dataset.family)) {
+          first.textContent = first.dataset.short;
+        }
+      }
+      return place(shortened, above);
+    };
+    const under = placeOn(false);
+    if (!under) return 0;
+    const over = placeOn(true);
+    return over < under ? over : placeOn(false);
   }
 
   // A light's name less the leading words another light's name also
@@ -1185,6 +1233,7 @@
     first.className = "pile-first";
     first.textContent = group[0].label;
     const short = shortName(group[0], mapData.fixtures);
+    first.dataset.full = group[0].label;
     first.dataset.short = short.short;
     first.dataset.family = short.family;
     const more = document.createElement("span");
@@ -2415,12 +2464,10 @@
   // Library
   // ------------------------------------------------------------------
   function trackSummary(track) {
-    if (!track.analyzed) return "not analyzed";
+    if (!track.analyzed) return "Not analyzed yet";
     const s = track.summary || {};
-    // A stale analysis is marked on its row. It still plays — it has
-    // beats and a duration — but it was heard by an older analyzer, and a
-    // person looking at a show that ignores the melody deserves to see the
-    // reason on the track rather than guess at it.
+    // An older analysis is not marked here: the note above the list says
+    // once which tracks have one and what analyzing them again adds.
     return (s.duration ? clock(s.duration) + " · " : "") +
       (s.bpm ? Math.round(s.bpm) + " BPM" : "?") +
       " · " + plural(s.sections || 0, "section", "sections") +
@@ -2429,10 +2476,7 @@
       " · " + (s.drops ? plural(s.drops, "drop", "drops")
         : "no drops found, so its show marks none") +
       (s.chords ? " · " + plural(s.chords, "chord change", "chord changes") : "") +
-      (s.lyrics ? " · lyrics ✓" : "") +
-      // A short marker only: the line above the list says once what it
-      // means and that analyzing again is optional.
-      (track.stale ? " · ⟳ older analysis" : "");
+      (s.lyrics ? " · lyrics ✓" : "");
   }
 
   // Which of the listed folders a track lives in, and where inside it: the
@@ -2864,6 +2908,42 @@
     return "Analyze new tracks";
   }
 
+  // What hearing a track again with the current analyzer adds, by the
+  // version that heard it (`ANALYSIS_VERSION` in analyzer/library.py): a
+  // track an older BRight analyzed plays as it is, so the note says what
+  // its show would gain, which is the only reason to press the button.
+  const ANALYZER_GAINS = [
+    { before: 6, hears: "drops in songs that build up to them",
+      show: "flash on the drop" },
+    { before: 5, hears: "each kick and snare",
+      show: "give the drums their own lights" },
+    { before: 3, hears: "the melody and the chords",
+      show: "follow the tune" },
+  ];
+  const listWords = (items) => items.length < 2 ? items.join("")
+    : items.slice(0, -1).join(", ") + " and " + items[items.length - 1];
+
+  // The older analyses, said once above the list and never on every row.
+  function olderNote(older) {
+    const note = $("libraryOlder");
+    note.hidden = !older.length;
+    if (!older.length) return;
+    const oldest = Math.min(...older.map((t) => Number(t.version) || 0));
+    const gains = ANALYZER_GAINS.filter((g) => oldest < g.before);
+    const named = older.length <= 3
+      ? " (" + listWords(older.map(displayName)) + ")" : "";
+    note.textContent = (older.length === 1
+      ? "1 track" + named + " was analyzed by an earlier version of " +
+        "BRight. It plays as it is. "
+      : older.length + " tracks" + named + " were analyzed by an earlier " +
+        "version of BRight. They play as they are. ") +
+      (gains.length
+        ? "Analyzing again hears " + listWords(gains.map((g) => g.hears)) +
+          ", so " + (older.length === 1 ? "its show can " : "their shows " +
+          "can ") + listWords(gains.map((g) => g.show)) + ". "
+        : "") + "It is optional.";
+  }
+
   function renderFolders(box, folders, tracks) {
     const waiting = tracks.filter((t) => !t.analyzed).length;
     const older = tracks.filter((t) => t.analyzed && t.stale).length;
@@ -2907,18 +2987,11 @@
           "songs play") + ", " + waitingWords(count).replace(" (Library)", "") +
           " — press " + analyzeLabel(tracks));
       }
-      if (older) {
-        // With nothing waiting, still say how many play, or "older" reads
-        // as "not ready".
-        if (!count.waiting && playing) {
-          bits.push(playing === 1 ? "the song plays"
-            : "all " + playing + " songs play");
-        }
-        bits.push(older === 1
-          ? "1 track has an older analysis (⟳): it plays as it is, and " +
-            "analyzing it again is optional"
-          : older + " tracks have an older analysis (⟳): they play as they " +
-            "are, and analyzing them again is optional");
+      // With nothing waiting, still say how many play, or the older
+      // analyses (said under this line) read as "not ready".
+      if (older && !count.waiting && playing) {
+        bits.push(playing === 1 ? "the song plays"
+          : "all " + playing + " songs play");
       }
       words.textContent = plural(tracks.length, "track", "tracks") + " in " +
         plural(places.size, "folder", "folders") +
@@ -2929,6 +3002,7 @@
     // track is waiting: analyzing an older analysis again is optional.
     $("btnAnalyzeAll").textContent = analyzeLabel(tracks);
     $("btnAnalyzeAll").classList.toggle("primary", waiting > 0);
+    olderNote(tracks.filter((t) => t.analyzed && t.stale));
     $("btnScanLibrary").classList.toggle("primary", !waiting);
     // The fold says what it holds in words; an arrow alone is a control
     // nobody can name.
@@ -3061,11 +3135,51 @@
         const mark = row.querySelector(".track-copy");
         if (twin) mark.textContent = copyNote(track, twin, folders);
         else mark.remove();
+        if (!track.analyzed) row.appendChild(analyzeOneButton(track, row));
         list.appendChild(row);
       }
     } catch (error) {
       list.innerHTML = '<p class="muted">scan failed: ' + error.message + "</p>";
     }
+  }
+
+  // A track not analyzed yet is analyzed on its own from its row, without
+  // waiting for (or starting) the whole library.
+  function analyzeOneButton(track, row) {
+    const actions = document.createElement("div");
+    actions.className = "row-actions";
+    const button = document.createElement("button");
+    button.type = "button";
+    button.className = "btn";
+    button.textContent = "Analyze";
+    button.setAttribute("aria-label", "Analyze " + displayName(track));
+    button.addEventListener("click", async () => {
+      const said = row.querySelector(".rtt");
+      button.disabled = true;
+      said.textContent = "Analyzing…";
+      try {
+        const started = await post("api/library/analyze", { hash: track.hash });
+        const job = await awaitJob(started.job);
+        if (job.status !== "done") {
+          said.textContent = "Analysis failed: " + job.error;
+          button.disabled = false;
+          return;
+        }
+        const failed = (job.result.failed || [])
+          .find((f) => f.file === track.file);
+        if (failed) {
+          said.textContent = "Could not analyze it: " + failed.error;
+          button.disabled = false;
+          return;
+        }
+        scanLibrary();
+      } catch (error) {
+        said.textContent = "Could not analyze it: " + error.message;
+        button.disabled = false;
+      }
+    });
+    actions.appendChild(button);
+    return actions;
   }
 
   // The folder browser. /media as the filesystem, because these have to be
@@ -4378,7 +4492,17 @@
     renderFxSelectNote();
   }
 
+  // Run it on the lights says how many it drives, because on a phone it
+  // comes before the card where they are chosen: the ticks (which follow a
+  // role or zone select too), or every light it suits with none ticked.
+  function fxLiveLabel() {
+    const ticked = fxState.selection.size;
+    $("btnFxLive").textContent = "💡 Run it on " + (ticked
+      ? plural(ticked, "light", "lights") : "every light it suits");
+  }
+
   function renderFxSelectNote() {
+    fxLiveLabel();
     const box = $("fxSelectNote");
     if (!box) return;
     if (!fxState.select) {
@@ -4569,7 +4693,9 @@
     $("fxFloor").hidden = !have;
     $("fxTimeline").hidden = !have;
     $("fxScrubRow").hidden = !have;
-    $("btnFxPlay").disabled = !have;
+    // Play replays the preview on this screen, so it is there only once
+    // there is a preview to replay.
+    $("btnFxPlay").hidden = !have;
     $("btnFxPreview").disabled = !lights;
     $("btnFxLive").disabled = !lights;
     $("btnFxToMap").hidden = Boolean(lights);
@@ -4729,7 +4855,8 @@
 
   function playPreview(start) {
     fxState.playing = Boolean(start);
-    $("btnFxPlay").textContent = fxState.playing ? "⏸ Pause" : "▶ Play";
+    $("btnFxPlay").textContent = fxState.playing
+      ? "⏸ Pause preview" : "▶ Play preview";
     if (fxState.raf) cancelAnimationFrame(fxState.raf);
     if (!fxState.playing || !fxState.preview) return;
     const fps = fxState.preview.fps || 15;
@@ -8014,7 +8141,10 @@
       loadCalPlayers();
       loadProfiles();
     }
-    if (button.dataset.tab === "lab") loadSyncChoices();
+    if (button.dataset.tab === "lab") {
+      loadSyncChoices();
+      loadHaEntities();
+    }
     if (button.dataset.tab === "effects") {
       loadEffects();
       loadFxShowTracks();

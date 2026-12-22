@@ -729,6 +729,12 @@ async def h_library(request: web.Request) -> web.Response:
 async def h_library_analyze(request: web.Request) -> web.Response:
     body = await _json_body(request)
     force = bool(body.get("force"))
+    # One track by its hash (a Library row's Analyze), or every track that
+    # needs it.
+    only = body.get("hash")
+    if only is not None and not (isinstance(only, str)
+                                 and re.fullmatch(r"[0-9a-f]{40}", only)):
+        return web.json_response({"error": "not a track hash"}, status=400)
     folders = _music_folders()
     present = [f for f in folders if f.is_dir()]
     if not present:
@@ -741,7 +747,7 @@ async def h_library_analyze(request: web.Request) -> web.Response:
     job = jobs.start(
         "analyze-folder",
         lambda report: pipeline.analyze_folders(present, progress=report,
-                                                force=force))
+                                                force=force, only=only))
     status = 409 if job.get("already") else 202
     return web.json_response({"job": job["id"]}, status=status)
 
@@ -3417,8 +3423,7 @@ async def h_cal_profiles(request: web.Request) -> web.Response:
             continue
         # A gone speaker is named only by a name it was given. With none
         # kept, the label is its entity id read as words, and that is no
-        # name anybody gave it: the panel then says "the calibrated
-        # speaker".
+        # name anybody gave it: the panel reads the entity id itself.
         if not names.get(eid) and _is_id_label(eid, profile.get("name")):
             profile.pop("name", None)
         identity = dict(profile.get("identity") or {})
