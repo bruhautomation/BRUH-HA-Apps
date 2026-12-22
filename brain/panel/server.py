@@ -19010,8 +19010,8 @@ async def _resident_investigate(signal: dict, now: float, thinking: str,
                         + str(signal.get("subject") or "something else")}
                 for eid in left], now)
     # The owner already said what this thing is like (#2534): a Wrong with
-    # their words on any earlier report about the same entity ("the lens is
-    # closed on purpose", "it is always busy") settles that trait, and a
+    # their words on any earlier report about the same entity ("it is meant to
+    # run all night", "it is always busy") settles that trait, and a
     # reworded or neighbouring complaint about it is not raised again. The
     # trail and the verdict log quote the answer it rested on. Never over
     # a floor, high stakes, or a case that says the thing stopped

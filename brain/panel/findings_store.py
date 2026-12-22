@@ -3067,7 +3067,7 @@ def answered_wrong_about(entity_id: str, source: str) -> dict | None:
 def wrong_answers_about(entities) -> dict[str, dict]:
     """``{entity: the newest Wrong a person gave a report about it, with
     their reason}`` for these entities, whichever producer wrote the report
-    (#2534): "the lens is closed on purpose" typed under a check's row or a
+    (#2534): "it is meant to run all night" typed under a check's row or a
     Resident case is the household saying what that thing is like, and the
     next report about it from anybody is read against it. Only a Wrong that
     carries the owner's own words (`note`); a bare Wrong is the per-producer
