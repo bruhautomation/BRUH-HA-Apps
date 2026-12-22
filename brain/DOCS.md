@@ -1366,7 +1366,7 @@ the add-on restarts. **Stop asking…** on a card takes you to the switch.
   tools, `brain.send_prompt` asks it a question, `brain.run_insight` regenerates a
   card, `brain.study` sends it off to research something, `brain.add_memory` teaches
   it a fact, `brain.intent` turns one sentence into an automation that runs
-  once and switches itself off — which is how a voice command reaches it — and
+  once and switches itself off, and
   `brain.check` runs the house checks now instead of waiting for the next
   scheduled pass (`checks_interval_hours`). It returns immediately: a pass
   collects a snapshot of the whole house, runs every check against it and
@@ -2477,6 +2477,31 @@ nothing it could act on, and a protected entity. Whether a sentence is a
 standing rule or a one-off is the model's call, and it says which it decided
 on the card.
 
+### Something on a timer, once
+
+*"In five minutes turn off the lamp."* *"Water the garden for 90 minutes."*
+*"Turn the fan off at 11."* Say it to voice, type it into the ask bar, the chat,
+the terminal or Morph's Ask line, and brAIn does it itself: no automation is
+written and nothing is left behind. A sentence that says for how long is put back
+at the end. It has to happen within the next day.
+
+**⚙ › Scheduled events** lists what is waiting, when each step runs, and a
+**Stop**. Stopping one that is under way does its last step at once, so the water
+is turned off. Below that is how the last ones ended: done, stopped, missed because
+brAIn was not running at the time, or failed and why. A failure is also sent to your
+phone. By voice you can ask what is coming up, or say to cancel it.
+
+Every step is checked when you ask and again as it runs. brAIn never unlocks,
+disarms or opens a garage, door or gate on a timer, never acts on a protected
+entity, and does not run scripts or scenes this way. A voice agent set to *Voice
+assistant* can only schedule what it could do right now, on entities exposed to
+Assist, and does not hear about or stop anything else.
+
+Something that repeats (*"every evening"*) or that waits for something to happen
+(*"when the guests leave"*) is an automation instead, as below. `brain.intent`
+starts a timer only when a person makes the call; the same sentence sent by an
+automation is drafted for you to accept.
+
 ### Something that happens once
 
 *"Turn the porch light off when the guests leave."* *"Tell me when the tumble
@@ -2485,8 +2510,7 @@ house, and no automation fits them: an automation is a standing rule, and this
 is a thing to do next time.
 
 Type one into the ask bar — anything beginning *when…*, *once…*, *the next
-time…*, *tell me when…* — or call `brain.intent` with a `sentence`, which is
-how a voice command reaches it. Claude reads your house (searching only; it
+time…*, *tell me when…* — or call `brain.intent` with a `sentence`. Claude reads your house (searching only; it
 cannot act) and works out the automation, and it arrives on **Proposals** with
 your sentence, what brAIn understood, and a replay saying how often that
 trigger would have fired over the last month. That replay is a sanity check on
@@ -3371,6 +3395,9 @@ section is one press away and nothing inside one is folded away.
   shows and how many conversations keep a live Claude Code process.
 * **Notifications** — what deserves a notification, in your own words, and
   whether urgent problems are said aloud.
+* **Scheduled events** — what brAIn was asked to do once, later: what is waiting,
+  with a **Stop** on each, and how the last ones ended
+  ([Something on a timer, once](#something-on-a-timer-once)).
 * **Sources** — which cameras brAIn may look at on its own (and
   how many looks it has used today), and which calendars it may read. A robot
   vacuum's floor map is published as a camera too; those are left out unless

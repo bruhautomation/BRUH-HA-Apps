@@ -1355,7 +1355,7 @@ def _register_services(hass: HomeAssistant) -> None:
         _LOGGER.info("Queued study session: %s", call.data.get("topic") or "(stalest topic)")
 
     async def handle_intent(call: ServiceCall):
-        """Turn one sentence into an automation that runs once.
+        """Turn one sentence into something that happens once.
 
         Fire-and-forget, exactly as `study` is and for the same reason:
         Claude has to search the house for what the sentence names, which
@@ -1363,7 +1363,10 @@ def _register_services(hass: HomeAssistant) -> None:
         command that waited would be a voice command that timed out. What
         comes back is a card on the Proposals tab, because **nothing brAIn
         writes is enabled on its own**; a sentence it will not arm gets a
-        card there too, with the reason on it.
+        card there too, with the reason on it. A simple thing on a timer
+        ("in ten minutes turn the fan off") brAIn does itself, and only when
+        a person made the call: an automation's, a script an automation ran
+        and brAIn's own (Home Assistant's system user) are drafted instead.
         """
         from .requests import write_intent  # noqa: PLC0415 — that module
         # imports homeassistant.core and nothing else on purpose
@@ -1372,8 +1375,11 @@ def _register_services(hass: HomeAssistant) -> None:
         # an admin's to do in Home Assistant itself.
         await async_require_admin(hass, call.context)
         sentence = call.data["sentence"]
+        user = await hass.auth.async_get_user(call.context.user_id) \
+            if call.context.user_id else None
+        person = user is not None and not user.system_generated
         await hass.async_add_executor_job(
-            write_intent, hass, sentence, "service")
+            write_intent, hass, sentence, "service", person)
         _LOGGER.info("Queued a one-off intent: %s", sentence)
 
     async def handle_add_todo(call: ServiceCall):

@@ -201,6 +201,10 @@ def parse_request(obj) -> dict | None:
         out["trial"] = True
     if obj.get("typed") is True:
         out["typed"] = True
+    # A signed-in person made the service call, not an automation: what a
+    # timer is taken on for (`server._service_routes`). It accepts nothing.
+    if obj.get("person") is True:
+        out["person"] = True
     return out
 
 

@@ -73,7 +73,7 @@ WHERE = {
     "fix": "from a fix you approved",
     "restore": "putting a change back",
     "healing": "overnight repair",
-    "timed": "a timed action",
+    "timed": "a scheduled event",
     "task": "an automation task",
     "card": "from a card",
     # The nightly step working the assistant's own list (`backlog.py`),

@@ -698,6 +698,13 @@ a sentence rather than inventing a number.
 - \`simulate_automation\` - replay an automation over the recorder's history: how often it
   would have fired, and whether that agreed with what people actually did
 
+**Once, or every time.** Something to do once — after a delay, at a time in
+the next day, or for a while ("in five minutes turn off the lamp", "water the
+garden for 90 minutes") — is \`timed_action\`: brAIn runs it and lists it in
+⚙ › Scheduled events. Never write an automation, make a helper or \`sleep\` in
+a shell for one. Something that repeats, or that waits for something to
+happen, is an automation.
+
 **Automations.** When the person asks for one, write it. Run
 \`simulate_automation\` on the config first when it helps to know how often
 it would have fired. For a new standing rule you may also offer brAIn's

@@ -280,7 +280,8 @@ TOOLS_HA = (
 # could reach "open findings" and "activity", which every voice-level call
 # then refused.
 TOOLS_VOICE = (
-    "WHAT YOU CAN DO: control and read what is exposed to you, its history "
+    "WHAT YOU CAN DO: control what is exposed to you, now or once on a "
+    "timer (timed_action), and read it, its history "
     "and statistics, the forecast, and what brAIn remembers. You have no "
     "shell and cannot edit files: for a change to automations or "
     "configuration, say it needs the brAIn chat.")

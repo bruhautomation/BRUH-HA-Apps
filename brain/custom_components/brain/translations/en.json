@@ -1315,7 +1315,7 @@
     },
     "intent": {
       "name": "Do this once",
-      "description": "Say one thing you want to happen next time. brAIn works out the automation and offers it in Needs you; it runs once and disarms itself.",
+      "description": "Say one thing you want to happen. Something simple on a timer brAIn does itself when you make the call; anything else, or a sentence an automation sent, it offers in Needs you as an automation that runs once.",
       "fields": {
         "sentence": {
           "name": "Sentence",
