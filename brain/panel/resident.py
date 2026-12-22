@@ -306,6 +306,7 @@ FIRST_LOOK_SCHEMA = {
                     "already": {"type": "string",
                                 "enum": ["", *ALREADY]},
                     "same_as": {"type": "string"},
+                    "relied_on": {"type": "string"},
                 },
                 "required": ["id", "verdict", "why"],
                 "additionalProperties": False,
@@ -465,6 +466,9 @@ Rules:
   beside a card that stays on the list contradicts the card. A row you give one of these is set aside whatever verdict
   you write (one of those never-ignored rows above is shown anyway), so never use it to dismiss something you would investigate
   for any other reason — and your "why" names what already answers it.
+- "relied_on" is the id in front of an answer under WHAT THE OWNER SAID
+  WAS WRONG BEFORE ("w1a2b3c") when your verdict rests on it — the id only;
+  leave it out otherwise.
 - Judge each signal on what you were given. You cannot look anything up
   here: if you need to, that is what "investigate" means.
 - """ + prompt_kit.LIVE_SETTINGS + """
@@ -578,6 +582,39 @@ def _identity_block(identity, weather_line: str) -> list[str]:
     return parts
 
 
+# The owner's earlier Wrong answers about these entities, in their words
+# (#2534). Whether a new complaint is the trait they described is a
+# judgement about meaning, so it is the model's to make, and its answer is
+# an id from this list (`relied_on`) that code checks, never words.
+OWNER_ANSWERS_RULE = (
+    "WHAT THE OWNER SAID WAS WRONG BEFORE — earlier reports about these "
+    "things the household marked wrong, with what they said. An answer that "
+    "says a condition is intended or normal for that thing (it is set up "
+    "that way on purpose, it is always busy, it just is what it is) settles "
+    "that condition and its neighbouring versions on the same thing: do not "
+    "raise it again in other words, and give the answer's id as "
+    "\"relied_on\". It never covers a different fault on the same device: "
+    "a reading outside its range, a device that stopped reporting or went "
+    "unavailable, something running far longer than it usually does, a "
+    "battery or a safety problem. Each answer is about the thing it names "
+    "and nothing else:")
+_ANSWER_ID_RE = re.compile(r"^w[0-9a-f]{6}$")
+
+
+def answer_id(value) -> str:
+    """An owner-answer id a reply gave (`relied_on`), or "" when it is not
+    shaped like one. Whether it names an answer is the caller's to check."""
+    text = str(value or "").strip().lower()
+    return text if _ANSWER_ID_RE.match(text) else ""
+
+
+def _owner_answers_block(rows) -> list[str]:
+    answers = _rows(rows)
+    if not answers:
+        return []
+    return [OWNER_ANSWERS_RULE] + [f"- {row}" for row in answers] + [""]
+
+
 def first_look_prompt(batch_rows, memory_excerpt: str = "",
                       open_cases_rows=None, *, now_line: str = "",
                       watch_notes=None, examples=None,
@@ -585,7 +622,7 @@ def first_look_prompt(batch_rows, memory_excerpt: str = "",
                       situation_line: str = "", used_by=None,
                       rule_records=None, controlled_by=None,
                       passed_over=None, identity=None,
-                      weather_line: str = "") -> str:
+                      weather_line: str = "", owner_answers=None) -> str:
     """The prompt for one batch.
 
     ``batch_rows`` is what `signals.prompt_rows` returned — or the raw
@@ -620,6 +657,7 @@ def first_look_prompt(batch_rows, memory_excerpt: str = "",
             "passed_over": _rows(passed_over),
             "identity": _rows(identity),
             "weather_line": str(weather_line or ""),
+            "owner_answers": _rows(owner_answers),
         })
     parts = ["Decide what each of these signals is worth.\n"]
     # The clock, in the house's own time. A door at 03:00 and a door at
@@ -664,6 +702,7 @@ def first_look_prompt(batch_rows, memory_excerpt: str = "",
                      "— raise these; do not set them aside again:")
         parts += [f"- {row}" for row in passed]
         parts.append("")
+    parts += _owner_answers_block(owner_answers)
     notes = _rows(watch_notes)
     if notes:
         # What an earlier look said about a subject it decided to watch.
@@ -798,6 +837,9 @@ def parse_first_look(obj, count: int, rows=None,
                          "why": textclip.shorten(strip_signal_refs(
                              str(row.get("why") or "").strip()), MAX_WHY),
                          "forced": False}
+            relied = answer_id(row.get("relied_on"))
+            if relied:
+                said[idx]["relied_on"] = relied
             already = str(row.get("already") or "").strip().lower()
             if (already not in ALREADY and verdict == "watch"
                     and triage.says_nothing_to_do(said[idx]["why"])):
@@ -971,6 +1013,11 @@ CASE_SCHEMA = {
         # a sentence that mentions what the house knows is just as often
         # the problem ("the automation already locks it, yet…"), #697.
         "already": {"type": "string", "enum": ["", CASE_ANSWERED]},
+        # The id of the owner's earlier Wrong answer the reply rests on
+        # (#2534), from the list it was handed (`OWNER_ANSWERS_RULE`): an
+        # id, never words, so code checks it names an answer that exists
+        # and is about the case's own entity before anything is held.
+        "relied_on": {"type": "string"},
         # True when the claim is that ONE sensor's reading is out of date
         # (it stopped reporting, or reports a value that cannot be current).
         # Typed, so the row ends itself when that sensor next reports
@@ -1158,6 +1205,9 @@ Answer with ONE JSON object and nothing else. What it means:
   say something is important.
 - "dismiss" — leave it false unless you were sent a row brAIn filed;
   what it means then is said below, when it applies.
+- "relied_on" — when an answer under WHAT THE OWNER SAID WAS WRONG BEFORE
+  settles what you looked into, its id ("w1a2b3c"), the id only; leave it
+  out otherwise. Only an answer about the very thing your claim is about.
 - "already" — the one word "answered" when, having looked, you found the
   house already holds what the card would ask for: the registry says which
   room the thing is in, an automation already does what the card would ask
@@ -1302,7 +1352,7 @@ def investigate_prompt(signal: dict, memory_excerpt: str = "",
                        situation_line: str = "", used_by=None,
                        camera_line: str = "", controlled_by=None,
                        on_device=None, identity=None,
-                       weather_line: str = "") -> str:
+                       weather_line: str = "", owner_answers=None) -> str:
     """The prompt for one investigation.
 
     One signal, not a batch: the whole point of the tier is that this run
@@ -1411,6 +1461,7 @@ def investigate_prompt(signal: dict, memory_excerpt: str = "",
         parts.append("")
     if house_block.strip():
         parts.append("WHAT BRAIN HAS MEASURED:\n" + house_block.strip() + "\n")
+    parts += _owner_answers_block(owner_answers)
     cases = _rows(open_cases_rows)
     if cases:
         parts.append("ALREADY IN FRONT OF THE HOMEOWNER — do not claim any "
@@ -1542,6 +1593,8 @@ def parse_case(obj, *, read_entities=None) -> dict | None:
         **already,
         **answer_with,
         **({"stale": True} if obj.get("stale") is True else {}),
+        **({"relied_on": answer_id(obj.get("relied_on"))}
+           if answer_id(obj.get("relied_on")) else {}),
         **typed_endings(obj, read_entities),
     }
 
@@ -3585,6 +3638,7 @@ __all__ = [
     "first_look_prompt", "investigate_prompt", "never_ignore",
     "CASE_ANSWERED", "CLAIM_RULE", "DISMISS_RULE", "REFINE_SYSTEM",
     "investigate_system",
+    "OWNER_ANSWERS_RULE", "answer_id",
     "note_withheld", "parse_case", "parse_dismissal", "parse_first_look",
     "rejudge_due", "tier_for", "watch", "watch_note", "watched",
     "DOOR_CLASSES", "READING_DOMAINS", "drivers_of", "leave_out_settled",

@@ -18221,6 +18221,9 @@ async def _resident_look(now: float, settings: dict, thinking: str,
     # passed them over — shown to the look AND floored after its reply.
     graded_items = await asyncio.to_thread(_graded_items, now)
     passed_over = outcomes.overruled(graded_items)
+    # The owner's earlier Wrong answers about these subjects, by id (#2534).
+    answer_rows, offered = await asyncio.to_thread(
+        _owner_answers, outcomes.scope_subjects(batch))
     prompt = resident.first_look_prompt(
         # `numbered=False`: `first_look_prompt` lays the rows out in its own
         # numbered list, and two numbers on one row is a reply that means
@@ -18246,6 +18249,7 @@ async def _resident_look(now: float, settings: dict, thinking: str,
         passed_over=outcomes.overruled_lines(batch, passed_over),
         identity=_identity_rows(outcomes.scope_subjects(batch)),
         weather_line=_weather_line(outcomes.scope_subjects(batch), now),
+        owner_answers=answer_rows,
         inputs=look_inputs)
     TRIAGE_STATE["runs"] = _triage_runs_today(now) + 1
     RESIDENT_STATE["last_look_at"] = now
@@ -18295,6 +18299,15 @@ async def _resident_look(now: float, settings: dict, thinking: str,
         _answer(result), len(batch), batch,
         floors=outcomes.overruled_floors(batch, passed_over),
         device_class=_device_class)
+    # The answer a verdict says it rested on is kept, for the look's record,
+    # only when it is one the look was handed about that signal's own
+    # subject; any other id is dropped, never matched by words.
+    for i, signal in enumerate(batch, 1):
+        answer = verdicts.get(i)
+        if isinstance(answer, dict) and answer.get("relied_on") and \
+                offered.get(answer["relied_on"]) != str(
+                    signal.get("subject") or ""):
+            answer.pop("relied_on", None)
     # A sensor the household called broken is not reasoned about (#701):
     # whatever the look said of it, it is let go, with a trail entry; the
     # never-ignore floors keep a leak, a lock or an alarm whatever was said.
@@ -18842,6 +18855,9 @@ async def _resident_investigate(signal: dict, now: float, thinking: str,
     # that offers the camera belongs above the sign-off, not after it.
     grant, trip = await asyncio.to_thread(_camera_grant, signal, now)
     on_device, device_read = _device_rows(about)
+    # The owner's earlier Wrong answers about these things, by id (#2534):
+    # the run judges whether one settles what it found, and says which.
+    answer_rows, offered = await asyncio.to_thread(_owner_answers, about)
     prompt = resident.investigate_prompt(
         signal,
         await asyncio.to_thread(_memory_block, entities=about,
@@ -18858,7 +18874,8 @@ async def _resident_investigate(signal: dict, now: float, thinking: str,
         examples=await asyncio.to_thread(_outcome_examples, [signal], now,
                                          investigating=True),
         situation_line=await asyncio.to_thread(_situation_line, now),
-        camera_line=camera_policy.prompt_line(grant, trip))
+        camera_line=camera_policy.prompt_line(grant, trip),
+        owner_answers=answer_rows)
     result = await _claude(
         engine.run_analyst, prompt,
         # The report's words are read on Today and on a phone: the voice,
@@ -18924,7 +18941,8 @@ async def _resident_investigate(signal: dict, now: float, thinking: str,
 
     if case.get("escalate"):
         case = await _resident_escalate(case, signal, now, thinking, read,
-                                        why=why, refining=refining)
+                                        why=why, refining=refining,
+                                        owner_answers=answer_rows)
         if case is None:
             log.info("a stronger look withdrew the case about %s",
                      signal.get("subject"))
@@ -19009,14 +19027,13 @@ async def _resident_investigate(signal: dict, now: float, thinking: str,
                 "text": "left out of a report about "
                         + str(signal.get("subject") or "something else")}
                 for eid in left], now)
-    # The owner already said what this thing is like (#2534): a Wrong with
-    # their words on any earlier report about the same entity ("it is meant to
-    # run all night", "it is always busy") settles that trait, and a
-    # reworded or neighbouring complaint about it is not raised again. The
-    # trail and the verdict log quote the answer it rested on. Never over
-    # a floor, high stakes, or a case that says the thing stopped
-    # answering, which no such answer was about.
-    trait = await _owner_settled_trait(signal, case, refining)
+    # The owner already said what this thing is like (#2534): the run was
+    # handed their earlier Wrong answers about these things and named, by
+    # id, the one that settles what it found (`relied_on`). Whether a new
+    # complaint is that trait is the run's judgement; code only checks the
+    # id names an answer it was handed about the case's OWN entity, and
+    # keeps every floor. The trail and the verdict log quote the answer.
+    trait = await _owner_settled_trait(signal, case, refining, offered)
     if trait:
         RESIDENT_STATE["refused"] = RESIDENT_STATE.get("refused", 0) + 1
         log.info("an investigation of %s repeats what the owner already "
@@ -19114,6 +19131,7 @@ async def _resident_investigate(signal: dict, now: float, thinking: str,
         return False
     # The word, read: a case that is filed past it does not carry it.
     case.pop("already", None)
+    case.pop("relied_on", None)
     # The signal that started it, folded in — because "what made brAIn look"
     # is evidence about the claim and the run has no way to cite it: it was
     # handed the line rather than reading it off the house.
@@ -19203,50 +19221,132 @@ async def _resident_investigate(signal: dict, now: float, thinking: str,
     return True
 
 
-async def _owner_settled_trait(signal: dict, case: dict,
-                               refining: dict | None) -> str:
-    """The sentence a case is set aside with because the owner already
-    answered a report about the same entity Wrong, in their own words
-    (`findings_store.wrong_answers_about`, any producer), or "" (#2534).
-
-    The entities are the case's own, the signal's subject and the row it
-    refines — the same thing, never what its evidence merely mentions. Not
-    for high stakes, a row the not-news floor keeps (a lock, an alarm, a
-    leak or smoke sensor, security, critical), a protected entity, a signal
-    `_never_dropped` keeps (a safety trip, a reading past the freezing
-    limit), or a case whose evidence says that entity stopped answering:
-    dropping out is not the trait anybody described. Never raises."""
+def _owner_answers(entities) -> tuple[list[str], dict[str, str]]:
+    """``(prompt rows, {answer id: entity})``: the owner's earlier Wrong
+    answers about these entities, in their words, with what the report said
+    and when (`findings_store.wrong_answers_about`, any producer, #2534).
+    The ids are stable (`findings_store.owner_answer_id`), so a look names
+    one in `relied_on` and code checks it against this map. Never raises."""
     try:
-        if str(case.get("stakes") or "") == "high":
+        found = findings_store.wrong_answers_about(
+            [str(e) for e in entities or () if e])
+    except Exception as exc:  # noqa: BLE001 — unread lists nothing
+        log.debug("could not read the owner's answers: %s", exc)
+        return [], {}
+    rows: list[str] = []
+    offered: dict[str, str] = {}
+    for eid, entries in found.items():
+        name = str((_NAMES.get(eid) or {}).get("name") or "")
+        label = f"{eid} ({name})" if name and name != eid else eid
+        for entry in entries:
+            aid = str(entry.get("answer_id") or "")
+            if not aid or aid in offered:
+                continue
+            offered[aid] = eid
+            at = findings_store._wrong_at(entry)  # noqa: SLF001
+            when = _local_now(at).strftime("%-d %b %Y") if at else ""
+            report = textclip.shorten(" ".join(str(
+                findings_store.settled_title(entry)
+                or entry.get("text") or "").split()), 160)
+            note = textclip.shorten(" ".join(str(
+                entry.get("note") or "").split()), 200)
+            rows.append(f"[{aid}] {label}: "
+                        + (f"on {when}, " if when else "")
+                        + f"a report said “{report}”; they marked it wrong "
+                        f"and said “{note}”")
+    return rows, offered
+
+
+# A report this old means the entity has stopped answering (#2534): no
+# answer about what a thing is like covers it dropping out.
+OWNER_ANSWER_STALE_S = 24 * 3600
+
+
+async def _owner_settled_trait(signal: dict, case: dict,
+                               refining: dict | None,
+                               offered: dict[str, str]) -> str:
+    """The sentence a case is set aside with because the run said, by id,
+    that one of the owner's earlier Wrong answers settles it (#2534), or "".
+
+    Only when the case's `relied_on` names an answer the run was handed
+    (``offered``: id → entity, `_owner_answers`) and that answer is about
+    the case's OWN entity: the one its title, fix or evidence is about
+    (`findings_store.case_subject` without the signal's subject), else the
+    row it refines — never the sensor that started the look unless it is
+    that entity. Never for high stakes, the not-news floor, food or water
+    (`corrections.food_floor`, a cold store or water by structure), a
+    protected entity, `_never_dropped`, or a dropout: the case says a
+    reading is out of date (`stale`), or the entity reads unavailable or
+    unknown now, or has not reported for `OWNER_ANSWER_STALE_S`. Never
+    raises; anything unread raises the case."""
+    try:
+        aid = resident.answer_id(case.get("relied_on"))
+        if not aid or aid not in (offered or {}):
             return ""
-        row = {**(refining or {}), **case,
+        if str(case.get("stakes") or "") == "high" or case.get("stale"):
+            return ""
+        own = (findings_store.case_subject(case, "")
+               or str((refining or {}).get("entity_id") or ""))
+        if not own or offered[aid] != own:
+            return ""
+        row = {**(refining or {}), **case, "entity_id": own,
                "source": str((refining or {}).get("source")
                              or findings_store.RESIDENT_SOURCE)}
         if (findings_store.not_news_floor(row)
                 or rule_record.never_held(row)):
             return ""
-        subject = str(signal.get("subject") or "")
-        ids = [e for e in dict.fromkeys((
-            findings_store.case_subject(case, subject), subject,
-            str((refining or {}).get("entity_id") or "")))
-            if "." in e and " " not in e]
-        answers = await asyncio.to_thread(
-            findings_store.wrong_answers_about, ids) if ids else {}
-        gone = {str(ev.get("entity") or "") for ev in case.get("evidence")
-                or () if isinstance(ev, dict)
-                and str(ev.get("value") or "").strip().lower()
-                in ("unavailable", "unknown", "offline")}
-        eid = next((e for e in ids if e in answers and e not in gone), "")
-        if not eid or await _never_dropped(signal, case):
+        klass = _device_class(own)
+        name = str((_NAMES.get(own) or {}).get("name") or "")
+        if corrections.food_floor(own, device_class=klass, name=name):
             return ""
-        name = str((_NAMES.get(eid) or {}).get("name") or "") or "it"
+        baseline = await asyncio.to_thread(
+            lambda: (baselines.load().get("entities") or {}).get(own))
+        if budget_lane.kind_of(own, klass, baseline) in (
+                budget_lane.COLD, budget_lane.WATER):
+            return ""
+        if await _owner_answer_dropout(own) or await _never_dropped(
+                signal, case):
+            return ""
+        entry = next((e for e in (await asyncio.to_thread(
+            findings_store.wrong_answers_about, [own])).get(own) or ()
+            if e.get("answer_id") == aid), None)
+        if entry is None:
+            return ""
         said = textclip.shorten(" ".join(str(
-            answers[eid].get("note") or "").split()), 160)
-        return (f"You marked an earlier report about {name} wrong and said "
-                f"“{said}”, so brAIn did not raise this about it again.")
+            entry.get("note") or "").split()), 160)
+        return (f"You marked an earlier report about {name or 'it'} wrong "
+                f"and said “{said}”, so brAIn did not raise this about it "
+                "again.")
     except Exception as exc:  # noqa: BLE001 — an unread answer holds nothing
         log.debug("could not read the owner's answers for a case: %s", exc)
         return ""
+
+
+async def _owner_answer_dropout(entity: str) -> bool:
+    """Whether ``entity`` has stopped answering, read off its state now:
+    unavailable or unknown, or no report for `OWNER_ANSWER_STALE_S`. A
+    state that cannot be read counts as stopped (the case is raised)."""
+    import datetime  # noqa: PLC0415 — the module has no other need of it
+
+    import ha_data  # noqa: PLC0415 — deferred, as every route that needs it
+    try:
+        st = (await ha_data.entity_states([entity])).get(entity)
+    except Exception as exc:  # noqa: BLE001
+        log.debug("could not read %s for a dropout: %s", entity, exc)
+        return True
+    if not isinstance(st, dict):
+        return True
+    if str(st.get("state") or "").strip().lower() in (
+            "", "unavailable", "unknown"):
+        return True
+    stamp = st.get("last_reported") or st.get("last_updated")
+    if not stamp:
+        return False
+    try:
+        at = datetime.datetime.fromisoformat(str(stamp).replace("Z", "+00:00"))
+    except ValueError:
+        return False
+    return time.time() - at.timestamp() > OWNER_ANSWER_STALE_S
 
 
 def _resident_answered_wrong(signal: dict, now: float) -> bool:
@@ -19502,7 +19602,8 @@ def _entities_read(result: dict) -> set[str] | None:
 async def _resident_escalate(case: dict, signal: dict, now: float,
                              thinking: str, read: set[str] | None, *,
                              why: str = "",
-                             refining: dict | None = None) -> dict | None:
+                             refining: dict | None = None,
+                             owner_answers=None) -> dict | None:
     """One stronger run at a case the first one was unsure about.
 
     `parse_case` only ever sets `escalate` where the run said so AND its
@@ -19546,7 +19647,8 @@ async def _resident_escalate(case: dict, signal: dict, now: float,
             prior_case=case, now_line=_now_line(now),
             examples=await asyncio.to_thread(_outcome_examples, [signal], now,
                                              investigating=True),
-            situation_line=await asyncio.to_thread(_situation_line, now)),
+            situation_line=await asyncio.to_thread(_situation_line, now),
+            owner_answers=owner_answers),
         await asyncio.to_thread(_voiced, resident.investigate_system(refining),
                                 plain=bool(signal.get("hot"))),
         eff_model(),
