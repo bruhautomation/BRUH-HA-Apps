@@ -2,6 +2,13 @@
 
 All notable changes to **brAIn**, newest first. This project adheres to [Semantic Versioning](https://semver.org).
 
+## 5.5.181
+
+### Fixed
+
+- When Home Assistant refuses to install an update (a Marketplace app whose warning has not been accepted yet, say), Update now says Home Assistant's own reason instead of "failed: 500". brAIn never accepts that warning itself: that stays the owner's. The same goes for every change brAIn makes on a press: a refused call says why. (#2522)
+- The update advice reads an update's release notes whenever Home Assistant has them, long ones included, and a read that failed is asked again later instead of standing as "no release notes" for the life of that version. (#2522)
+
 ## 5.5.180
 
 ### Changed
