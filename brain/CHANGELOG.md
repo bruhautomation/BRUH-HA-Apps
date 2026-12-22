@@ -2,6 +2,12 @@
 
 All notable changes to **brAIn**, newest first. This project adheres to [Semantic Versioning](https://semver.org).
 
+## 5.5.185
+
+### Added
+
+- brAIn reads and changes [Boxes](https://www.bruhautomation.com/boxes/), the new app for the projects around your house. Ask what is overdue, how many hours the yard still needs or what a finished project cost, and have it add, change, finish or undo a box. Voice can do all of that except delete, which is typed. The tools are listed only when Boxes' integration is in Home Assistant, and nothing brAIn runs on its own can change your list.
+
 ## 5.5.184
 
 ### Fixed

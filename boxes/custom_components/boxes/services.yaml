@@ -1,0 +1,286 @@
+# Names and descriptions are in strings.json.
+add_box:
+  fields:
+    text:
+      required: true
+      selector:
+        text:
+    notes:
+      selector:
+        text:
+          multiline: true
+    label:
+      selector:
+        text:
+    area:
+      selector:
+        text:
+    date:
+      selector:
+        date:
+    hours:
+      selector:
+        number:
+          min: 0
+          max: 10000
+          step: 0.25
+          mode: box
+          unit_of_measurement: h
+    cost:
+      selector:
+        number:
+          min: 0
+          max: 10000000
+          step: 0.01
+          mode: box
+    hours_spent:
+      selector:
+        number:
+          min: 0
+          max: 10000
+          step: 0.25
+          mode: box
+          unit_of_measurement: h
+    cost_spent:
+      selector:
+        number:
+          min: 0
+          max: 10000000
+          step: 0.01
+          mode: box
+    progress:
+      selector:
+        number:
+          min: 0
+          max: 100
+          step: 5
+          unit_of_measurement: '%'
+    active:
+      selector:
+        boolean:
+    steps:
+      selector:
+        object:
+    repeat_every:
+      selector:
+        number:
+          min: 1
+          max: 365
+          mode: box
+    repeat_unit:
+      selector:
+        select:
+          options:
+          - never
+          - day
+          - week
+          - month
+          - year
+    repeat_from:
+      selector:
+        select:
+          options:
+          - due
+          - done
+    by:
+      selector:
+        text:
+update_box:
+  fields:
+    box:
+      required: true
+      selector:
+        text:
+    text:
+      selector:
+        text:
+    notes:
+      selector:
+        text:
+          multiline: true
+    label:
+      selector:
+        text:
+    area:
+      selector:
+        text:
+    date:
+      selector:
+        date:
+    hours:
+      selector:
+        number:
+          min: 0
+          max: 10000
+          step: 0.25
+          mode: box
+          unit_of_measurement: h
+    cost:
+      selector:
+        number:
+          min: 0
+          max: 10000000
+          step: 0.01
+          mode: box
+    hours_spent:
+      selector:
+        number:
+          min: 0
+          max: 10000
+          step: 0.25
+          mode: box
+          unit_of_measurement: h
+    cost_spent:
+      selector:
+        number:
+          min: 0
+          max: 10000000
+          step: 0.01
+          mode: box
+    progress:
+      selector:
+        number:
+          min: 0
+          max: 100
+          step: 5
+          unit_of_measurement: '%'
+    active:
+      selector:
+        boolean:
+    steps:
+      selector:
+        object:
+    repeat_every:
+      selector:
+        number:
+          min: 1
+          max: 365
+          mode: box
+    repeat_unit:
+      selector:
+        select:
+          options:
+          - never
+          - day
+          - week
+          - month
+          - year
+    repeat_from:
+      selector:
+        select:
+          options:
+          - due
+          - done
+    by:
+      selector:
+        text:
+complete_box:
+  fields:
+    box:
+      required: true
+      selector:
+        text:
+    by:
+      selector:
+        text:
+reopen_box:
+  fields:
+    box:
+      required: true
+      selector:
+        text:
+    by:
+      selector:
+        text:
+set_progress:
+  fields:
+    box:
+      required: true
+      selector:
+        text:
+    progress:
+      required: true
+      selector:
+        number:
+          min: 0
+          max: 100
+          step: 5
+          unit_of_measurement: '%'
+    by:
+      selector:
+        text:
+check_step:
+  fields:
+    box:
+      required: true
+      selector:
+        text:
+    step:
+      required: true
+      selector:
+        text:
+    done:
+      selector:
+        boolean:
+    by:
+      selector:
+        text:
+set_active:
+  fields:
+    box:
+      required: true
+      selector:
+        text:
+    active:
+      selector:
+        boolean:
+    by:
+      selector:
+        text:
+delete_box:
+  fields:
+    box:
+      required: true
+      selector:
+        text:
+    by:
+      selector:
+        text:
+undo:
+  fields:
+    by:
+      selector:
+        text:
+get_boxes:
+  fields:
+    status:
+      selector:
+        select:
+          options:
+          - open
+          - active
+          - overdue
+          - done
+          - all
+    query:
+      selector:
+        text:
+    label:
+      selector:
+        text:
+    area:
+      selector:
+        text:
+    after:
+      selector:
+        date:
+    before:
+      selector:
+        date:
+    limit:
+      selector:
+        number:
+          min: 1
+          max: 500
+          mode: box
+refresh:

@@ -261,6 +261,12 @@ BRUH-HA-Apps/
 │                                #   library (one folder per book, progress), ingest (file -> book),
 │                                #   pagebreaks (a video's page turns, numpy), texts (EPUB/Markdown,
 │                                #   cleaned), app.js (shelf), readers.js (video/pages/novel), manage.js
+├── boxes/                       # The household's projects and to-dos, in a SQLite file in /data
+│   ├── config.yaml              # ingress for every user (panel_admin: false); backup: cold
+│   ├── panel/                   # store (every rule and the undo journal), dates (the house's day,
+│   │                            #   repeats), importer (CSV/JSON in and out), server (routes, guard),
+│   │                            #   app.js (list, calendar, totals, dialogs, dragging)
+│   └── custom_components/boxes/ # todo, calendar, sensors, actions, events; frontend/boxes-cards.js
 ├── tests/                       # Only what must never break (~240 tests); run by check.py
 │   ├── test_*.py                # Action gate, protected entities, tripwire, house rules, camera
 │   │                            #   policy, service gates, redaction, Minecraft hashes, devloop gates

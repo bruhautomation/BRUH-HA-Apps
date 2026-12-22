@@ -1,0 +1,44 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Boxes</title>
+<!-- Relative URLs only: the Supervisor serves this page under
+     /api/hassio_ingress/<token>/ and absolute paths would escape it. -->
+<link rel="icon" href="favicon.svg" type="image/svg+xml">
+<link rel="stylesheet" href="style.css?v={{VERSION}}">
+</head>
+<body>
+<header class="topbar">
+  <div class="bar-in">
+    <div class="brand"><img src="favicon.svg" alt="" width="32" height="32"><h1>Boxes</h1></div>
+    <nav class="tabs" role="tablist" aria-label="Views">
+      <button class="tab" role="tab" data-tab="list">List</button>
+      <button class="tab" role="tab" data-tab="calendar">Calendar</button>
+      <button class="tab" role="tab" data-tab="totals">Totals</button>
+    </nav>
+    <div class="tools">
+      <button class="icon edit" id="undo" aria-label="Undo" title="Undo (Ctrl+Z)">↶</button>
+      <button class="icon edit" id="redo" aria-label="Redo" title="Redo (Ctrl+Y)">↷</button>
+      <button class="icon" id="menuBtn" aria-label="More" title="More" aria-haspopup="menu" aria-expanded="false">⋯</button>
+      <div class="menu" id="menu" role="menu" hidden>
+        <button role="menuitem" class="edit" data-menu="labels">Labels</button>
+        <button role="menuitem" data-menu="history">History</button>
+        <button role="menuitem" class="edit" data-menu="import">Import a file</button>
+        <button role="menuitem" data-menu="export">Export</button>
+        <button role="menuitem" data-menu="view" id="viewItem">View only on this device</button>
+        <label class="menu-row">Theme
+          <select id="theme"><option value="auto">Auto</option><option value="light">Light</option><option value="dark">Dark</option></select>
+        </label>
+      </div>
+    </div>
+  </div>
+</header>
+<main class="wrap" id="main"><p class="empty" id="loading">Opening your boxes…</p></main>
+<div class="dropbar" id="dropbar" hidden></div>
+<div class="toasts" id="toasts" role="status" aria-live="polite"></div>
+<dialog id="dialog"></dialog>
+<script src="app.js?v={{VERSION}}"></script>
+</body>
+</html>
