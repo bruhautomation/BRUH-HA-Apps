@@ -1036,6 +1036,9 @@ async def api_properties_post(request: web.Request) -> web.Response:
     # Live-apply a handful of keys via RCON where possible (others need a
     # restart, which the frontend tells the user).
     live_reply = None
+    # Whether the running server took the change now, which is what the
+    # row's Save says ("Saved ✓" or "Saved — restart to apply").
+    applied = False
     try:
         if key == "difficulty":
             live_reply = await _rcon_command(f"difficulty {value}")
@@ -1047,6 +1050,7 @@ async def api_properties_post(request: web.Request) -> web.Response:
             live_reply = await _rcon_command(f"gamemode {value} @a")
         elif key == "white-list":
             live_reply = await _rcon_command(f"whitelist {'on' if value == 'true' else 'off'}")
+        applied = key in LIVE_PROPS
     except Exception as exc:  # noqa: BLE001
         live_reply = f"live-apply failed: {exc}"
 
@@ -1058,7 +1062,7 @@ async def api_properties_post(request: web.Request) -> web.Response:
         )
         live_reply = note if not live_reply else f"{live_reply}\n{note}"
 
-    return web.json_response({"ok": True, "live": live_reply})
+    return web.json_response({"ok": True, "live": live_reply, "applied": applied})
 
 
 # ---------------------------------------------------------------------------
@@ -2658,6 +2662,9 @@ async def api_addons(_: web.Request) -> web.Response:
     return web.json_response({
         "server_type": ctx.server_type,
         "game_version": ctx.version,
+        # The active world's name as the Worlds tab shows it, for the tab's
+        # first line.
+        "world_name": os.environ.get("ACTIVE_WORLD", "").strip() or ctx.level_name,
         "kinds": [{"kind": k, "label": addons.KIND_LABELS[k], "reach": addons.REACH[k]}
                   for k in kinds],
         "installed": addons.installed(ctx),

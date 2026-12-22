@@ -576,9 +576,10 @@
     return `<li><span>${esc(who)}: ${esc(q.text)}</span>
         <span class="muted">Choices: ${choicesOf(q)} · ${q.answer ? `answered <strong>${esc(q.answer)}</strong>` : esc(Q_STATUS[q.status] || q.status)}${awayOf(q, who)}${q.note ? ` · ${esc(q.note)}` : ''}</span></li>`;
   }
-  // Who an entry was for: the person named as asking, or the companion on
-  // its own (brAIn signs what it decides itself as "brAIn") (#2436).
-  const byLine = (by) => (by && by !== 'brAIn' ? `asked by ${esc(by)}` : 'on its own');
+  // Who asked for an entry, from the `by` the add-on recorded with it: a
+  // player, a parent or brAIn, the same name the server's feed gives it
+  // ("… (asked by brAIn)"). "On its own" is only an entry nobody asked for.
+  const byLine = (by) => (by ? `asked by ${esc(by)}` : 'on its own');
   const ACT_STATUS = { active: 'still there', failed: 'did not work', undone: 'undone' };
   // What an action did, in plain words. A build or a change says what was
   // built or changed (its title); an older one without a title keeps the
@@ -598,7 +599,7 @@
     const a = run[0];
     if (run.length > 1 && a.kind === 'greet') {
       const who = namesIn(run, 'player');
-      return `<li><span>${esc(fmtWhen(a.t))} · ${esc(a.name || companionName())} said hello${who ? ` to ${esc(who)}` : ''}${times(run.length)} <span class="muted">· on its own</span></span></li>`;
+      return `<li><span>${esc(fmtWhen(a.t))} · ${esc(a.name || companionName())} said hello${who ? ` to ${esc(who)}` : ''}${times(run.length)} <span class="muted">· ${byLine(a.by)}</span></span></li>`;
     }
     const status = ACT_STATUS[a.status];
     const why = a.status === 'failed' && a.note ? `: ${a.note}` : '';
@@ -608,7 +609,7 @@
   }
   function renderLog(c) {
     const acts = foldRuns(c.actions || [], (a) => (a.undoable ? null
-      : a.kind === 'greet' ? 'greet' : `${a.kind}|${a.status}|${a.text}`));
+      : a.kind === 'greet' ? `greet|${a.by || ''}` : `${a.kind}|${a.status}|${a.text}|${a.by || ''}`));
     $('#companion-actions').innerHTML = withEarlier('actions', acts.map(actionLine),
       `<li class="muted">Nothing yet — ${esc(companionName())} will say hello here the next time someone from the family joins the game.</li>`);
     const qs = foldRuns(c.questions || [], (q) => (notAsked(q) ? `${q.person || q.player}|${q.note || ''}` : null));
@@ -1116,11 +1117,13 @@
     // A plain name over the key; a key the server names nothing is said as
     // its words ("server-port" reads "Server port").
     const labelOf = (k) => labels[k] || (k.charAt(0).toUpperCase() + k.slice(1)).replace(/[-_.]/g, ' ');
-    // When a change takes effect, in words on the row (#1455). A key read
-    // only when a world is generated does nothing to this one.
+    // When a change takes effect, in words on every editable row (#1455):
+    // straight away for the keys the server applies over RCON on Save, after
+    // a restart for the rest. A key read only when a world is generated does
+    // nothing to this one.
     const whenOf = (k) => (worldGenOnly.has(k)
       ? 'Used only when a new world is created; changing it does not change this world.'
-      : live.has(k) ? '' : 'Takes effect after a restart.');
+      : live.has(k) ? 'Applies straight away while the server is running.' : 'Takes effect after a restart.');
     sortedEntries.forEach(([k, v]) => {
       const isEditable = editable.has(k);
       const tr = document.createElement('tr');
@@ -1167,7 +1170,7 @@
           // Saved to this world's server.properties (the source of truth).
           // Some keys apply live via RCON; the rest take effect on restart.
           input.dataset.saved = input.value;
-          b.textContent = resp.live ? 'Saved ✓' : 'Saved — restart to apply';
+          b.textContent = resp.applied ? 'Saved ✓' : 'Saved — restart to apply';
           setTimeout(() => { if (input.value === input.dataset.saved) b.hidden = true; b.textContent = 'Save'; }, 2500);
         }
       });
@@ -1590,7 +1593,7 @@
       ? `<p class="muted snap-count">${esc(`${capped ? `The newest ${plural(items.length, word)}` : plural(items.length, word)} · oldest ${shortDay(items[items.length - 1].ts)}`)}</p>`
       : '');
     const renderGit = () => {
-      if (!git.length) return '<p class="muted">No git snapshots yet.</p>';
+      if (!git.length) return '<p class="muted">No snapshots yet.</p>';
       // Grouped by day, newest first: the newest day is open, older days are
       // folded, and a day somebody played names who.
       const days = new Map();
@@ -1601,7 +1604,7 @@
       });
       const total = data.git_total || git.length;
       const oldest = data.git_oldest || git[git.length - 1].ts;
-      const head = `<p class="muted snap-count">${esc(`${data.git_capped ? `The newest ${plural(total, 'snapshot')}` : plural(total, 'snapshot')} back to ${shortDay(oldest)}. Hours in a row with nobody on are one row; folding only shortens this list.`)}</p>`;
+      const head = `<p class="muted snap-count">${esc(`${data.git_capped ? `The newest ${plural(total, 'snapshot')}` : plural(total, 'snapshot')} back to ${shortDay(oldest)}.`)}</p>`;
       // Who played: the names snapshots recorded, and every join or leave
       // the world's journal recorded that day (#2361), which an hourly
       // snapshot can miss.
@@ -1652,7 +1655,7 @@
     };
 
     host.innerHTML = `
-      <section class="sec"><h2>Git snapshots</h2>${renderGit()}</section>
+      <section class="sec"><h2>Snapshots</h2>${renderGit()}</section>
       <section class="sec"><h2>Archives</h2>${renderArchives()}</section>
     `;
     host.querySelectorAll('button[data-restore]').forEach((b) => {
@@ -2613,7 +2616,11 @@
     const kinds = addonState.info.kinds || [];
     if (addonState.kind !== 'all' && !kinds.find((k) => k.kind === addonState.kind)) addonState.kind = 'all';
     const v = addonState.info.game_version;
-    $('#addons-lede').textContent = `Everything here runs on the server, so every player gets it — iPads, phones and consoles through Geyser included. This is the active world on ${addonState.info.server_type}${v ? ` ${v}` : ''}.`;
+    // The world by its name and the software as it is called ("Fun_world,
+    // on Paper 26.3"), never "the active world on paper".
+    const software = `${typeName(addonState.info.server_type)}${v ? ` ${v}` : ''}`;
+    const world = addonState.info.world_name;
+    $('#addons-lede').textContent = `${world ? `${world}, on ${software}` : `On ${software}`}. Everything here runs on the server, so every player gets it — iPads, phones and consoles through Geyser included.`;
     renderAddonKinds();
     searchAddons(false);
     loadSoftware(false);
