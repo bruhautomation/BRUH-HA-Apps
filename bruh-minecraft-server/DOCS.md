@@ -14,7 +14,7 @@ A bird's-eye view so you can skim to the sections that matter to you:
 - **Ingress panel** at the add-on's sidebar entry with:
   - Live dashboard — status dot, TPS health badge, *Tune for my hardware* recommender, players, latency.
   - Streaming console over SSE with INFO / WARN / ERROR colouring and a command input.
-  - Players tab with one-click op / deop / kick / ban / pardon / whitelist.
+  - Players tab with one-click op / deop / kick / ban / pardon / whitelist, and what waits for a player's next join.
   - Per-world **Properties** tab (the `server.properties` keys, checked before they are saved).
   - **Add-ons** tab — one screen for everything in the world: plugins, data packs, server mods and resource packs (browser-added or not), whether each is working or waiting on a restart, a **Restart now** banner when one is owed, the server software and crossplay plugins with their versions and updates, and a Modrinth browser to add more.
   - Backups tab with every git snapshot and tar.gz archive and a **Restore** on each.
@@ -557,10 +557,10 @@ All entities live under a single device, **BRUH Minecraft Server**, so an entity
 | binary_sensor | `online` | Minecraft status ping succeeds |
 | binary_sensor | `rcon_reachable` | RCON handshake succeeds (disabled by default) |
 | button | `backup_world`, `restart_server`, `stop_server`, `save_world` | |
-| notify | `broadcast` | says a `message` in the game's chat, with an optional `title` above it, through `notify.send_message`; needs `announce_ha_events`, and is unavailable while the server is off. Without a title it is one line of at most 256 characters |
-| sensor | `world_time` | sunrise / day / sunset / night; `hour`, `clock`, `day` in attributes |
+| notify | `broadcast` | says a `message` in the game's chat, with an optional `title` above it, through `notify.send_message`; needs `announce_ha_events`, and fails with the reason while the server is off. Without a title it is one line of at most 256 characters |
+| sensor | `world_time` | sunrise / day / sunset / night; `hour`, `clock`, `day` in attributes. When it cannot be read it keeps the last value, and `problem` says why (`time.note` in `get_world`) |
 | sensor | `world_day` | the world's day count |
-| sensor | `world_weather` | clear / rain / thunder (`source`: the server, or the last save on servers older than 1.20.5) |
+| sensor | `world_weather` | clear / rain / thunder (`source`: the server, or the last save); it keeps the last value when neither says |
 | sensor | `world_feed` | the latest thing that happened; the last 15 events and who was last seen in attributes |
 | sensor | `last_save` / `last_backup` | timestamps |
 | sensor | `building` | what is being built now, or `idle`; progress, the part of the build and recent builds in attributes |
@@ -577,7 +577,7 @@ three minutes, so a stopped add-on never reads as a world with people in it.
 |---------|--------|
 | `bruh_minecraft.rcon_command` | `command` |
 | `bruh_minecraft.say` | `message` |
-| `bruh_minecraft.give` | `player`, `item`, optional `amount` |
+| `bruh_minecraft.give` | `player`, `item`, optional `amount`, `next_join` |
 | `bruh_minecraft.set_weather` | `weather` (clear/rain/thunder) |
 | `bruh_minecraft.set_time` | `time` (day/night/noon/midnight or ticks) |
 | `bruh_minecraft.backup_now` | — |
@@ -585,7 +585,7 @@ three minutes, so a stopped add-on never reads as a world with people in it.
 | `bruh_minecraft.stop_server` | — |
 | `bruh_minecraft.op_player` / `deop_player` / `kick_player` / `ban_player` / `pardon_player` / `whitelist_add` / `whitelist_remove` | `player` |
 | `bruh_minecraft.teleport` | `player`, then `to_player` **or** `x`, `y`, `z` (numbers or `~`-relative) |
-| `bruh_minecraft.set_gamemode` | `player`, `gamemode` (survival/creative/adventure/spectator) |
+| `bruh_minecraft.set_gamemode` | `player`, `gamemode` (survival/creative/adventure/spectator), optional `next_join` |
 | `bruh_minecraft.get_status` | — (response only: who is online now, plus the last stats) |
 | `bruh_minecraft.list_addons` | — (response only: what the browser can offer and what the world has) |
 | `bruh_minecraft.search_addons` | `query`, optional `kind`, `offset` to go on where a page of results ended (response only) |
@@ -596,7 +596,7 @@ three minutes, so a stopped add-on never reads as a world with people in it.
 | `bruh_minecraft.save_build` | `title` to add a job, or `id` to change one; `part`, `status`, `progress`, `bounds`, `notes`, `image`, `by` |
 | `bruh_minecraft.delete_build` | `id` |
 | `bruh_minecraft.rename_world` | `name` (as said; the folder takes a safe form of it) |
-| `bruh_minecraft.set_skin` | `player`, `skin` (a Java Edition player's name, an https link to a skin picture such as a PNG, or `clear`): through SkinsRestorer, answering whether it went on |
+| `bruh_minecraft.set_skin` | `player`, `skin` (a Java Edition player's name, an https link to a skin picture such as a PNG, or `clear`), optional `next_join`: through SkinsRestorer, answering whether it went on |
 | `bruh_minecraft.list_scripts` | — (response only: the scripts written through `write_script`, and whether Skript is installed) |
 | `bruh_minecraft.write_script` | `kind` (`skript` or `datapack_function`), `name`, `content`, optional `by` |
 | `bruh_minecraft.remove_script` | `kind`, `name` |
@@ -607,6 +607,19 @@ something to say returns the server's reply as response data (`response_variable
 in a script), and a refusal — or an add-on that did not answer — fails the call
 with the reason, so it shows in the automation trace.
 
+**Wait until they join.** `give`, `set_gamemode`, `set_skin` and
+`companion_say` take `next_join: true`. For a player who is not playing, the
+add-on then keeps the change and answers with what is `waiting` and a `note`,
+instead of failing; a few seconds after they next join it is done once, and the
+world's feed says so. If they are playing it is done at once, as without the
+field. The Players tab lists what waits, with a **Cancel** on each. A change is
+dropped after 30 days, and one the server refuses is tried at three joins, with
+its reason shown. A newer game mode or skin replaces the one waiting for the
+same player. What waits belongs to the world it was asked in and is kept over a
+restart (`.bruh-world/next_join.json`; a backup leaves it out, so a restore
+gives nothing twice). Nothing else can wait: no command, and nothing about operators, the
+whitelist or bans.
+
 **Plugins that answer the console.** Many plugins (SkinsRestorer's `skin set`
 and `sr status`, Skript) send their message to the server console instead of
 back over RCON. When RCON's reply is empty, `rcon_command` (and the panel's
@@ -616,6 +629,9 @@ reply. SkinsRestorer answers a skin only after fetching it, seconds later, so
 `set_skin` — and a `skin set`/`skin clear` through `rcon_command` — waits up
 to 30 seconds for its last word (or for its record of the player to change)
 and answers with it; a failure fails the call with SkinsRestorer's reason.
+
+A command that neither RCON nor the console answers comes back with an empty
+reply, `silent: true` and a note that the server said nothing about it.
 
 **A check is not chat.** `execute if block … run say ok` puts "[Rcon] ok" in
 every player's chat. `rcon_command` sends a check that ends in `run say` and
@@ -653,13 +669,14 @@ five. Each player also comes with the block and creature under their
 crosshair, what they hold and carry, what is near them, and the blocks they
 just placed or broke. Looking at blocks, an edit's undo snapshot and the
 spyglass read the world as it is now, unsaved builds included. The plugin
-changes no block. What it adds to the game is the companion's thoughts:
+changes no block. What it adds to the game is the companion's thoughts and questions:
 `companion_thought` shows one step of its work in a small bubble over the
 companion's allay, which hovers by what it is building. Everybody in the game
 sees it. A short "thinking" never
 shows, and a finished line goes after a few seconds. `give_journal` hands
-out a book that opens the whole stream of thought. Neither is saved with the
-world. On vanilla, Fabric, Forge and Folia the panel reads RCON and the saved
+out a book that opens the whole stream of thought. A question asked where there
+is no room for pads opens as a page of pictures to pick from. None of these is
+saved with the world. On vanilla, Fabric, Forge and Folia the panel reads RCON and the saved
 world as it always did, and a step of work shows on the action bar.
 
 **Chat in other shapes.** A plugin or a Skript script that rewrites the chat
@@ -713,7 +730,7 @@ anything listens; `t` is Unix seconds, `time` the same as ISO 8601 UTC,
 | `bruh_minecraft_death` | `player`, `text` (the death message) |
 | `bruh_minecraft_advancement` | `player`, `what`, `text` |
 | `bruh_minecraft_place` | `player`, `place` (a named place they walked into), `dimension` |
-| `bruh_minecraft_answer` | `player`, `question_id`, `question`, `answer`, `index`, `other` (the first option not chosen), `others`, `options`, `by` (a choice pad was answered) |
+| `bruh_minecraft_answer` | `player`, `question_id`, `question`, `answer`, `index`, `other` (the first option not chosen), `others`, `options`, `by` (a question was answered, on the pads, on the player's screen or in chat) |
 | `bruh_minecraft_point` | `player`, `name`, `verified`, `dimension`, `target` (`{x, y, z, block}` — the first block that is not air or a fluid within 96 blocks, or null), `building` and `room` (the atlas's `{id, name}` there, or null), `eye`, `yaw`, `pitch` (somebody looked through a spyglass) |
 | `bruh_minecraft_signal` | `name` (a word: letters, digits, `_`; lower-cased), `data` (the rest of the line, or empty) — a command block ran `say bruh:signal <name> [data]` (below) |
 
@@ -782,9 +799,9 @@ toggle is not used, and brAIn's ⚙ row says so.
 
 | Service | Fields | What it does |
 |---------|--------|--------------|
-| `bruh_minecraft.companion_say` | `to` (a player, a list, or `everyone`), `message`, optional `name`, `colour`, `chime`, `by` | `<name> message` in chat to those players, split over a few lines |
+| `bruh_minecraft.companion_say` | `to` (a player, a list, or `everyone`), `message`, optional `name`, `colour`, `chime`, `next_join` (not with `everyone`), `by` | `<name> message` in chat to those players, split over a few lines |
 | `bruh_minecraft.companion_appear` | `player`, optional `seconds` (3–120), `kind` (greet/visit), `name`, `colour`, `chime` (full/short/none), `text`, `by` | a named, invulnerable, silent allay beside them with a chime, sparkles and a wave, then gone; logged and undoable |
-| `bruh_minecraft.ask_choice` | `player`, `question`, optional `options` (two or three labels, or label, picture, item, gift and gift_count), `person`, `name`, `by` | two or three pads beside them on natural ground, an option's `item` floating over its pad (nobody can pick it up; Bedrock players see it too); standing on one for two seconds answers (`bruh_minecraft_answer`) |
+| `bruh_minecraft.ask_choice` | `player`, `question`, optional `options` (two or three labels, or label, picture, item, gift and gift_count), `person`, `name`, `by` | two or three pads beside them on natural ground, an option's `item` floating over its pad (nobody can pick it up; Bedrock players see it too); standing on one for two seconds answers (`bruh_minecraft_answer`). With no room for pads within reach — indoors, on a path, in a protected place — the same pictures open on their screen as items to pick from, which cannot be taken and change nothing they carry; on a server without BRUH Sight the question comes in chat, answered by typing its number |
 | `bruh_minecraft.companion_build` | `blocks` (x, y, z and a block each, at most 64), optional `player` (offsets from their feet), `dimension`, `title`, `name`, `by` | into empty space over natural ground, never in a protected place or on or next to a build; snapshotted first when large; logged and undoable |
 | `bruh_minecraft.companion_edit` | `blocks` (x, y, z, any block state such as `red_bed[facing=east,part=head]`, optional `mode: remove`) and/or `fills` (boxes x1, y1, z1, x2, y2, z2 and a block; `air` clears), `shapes` (`line` from/to/radius/radius_end, `ellipsoid` center/radii/hollow, `blob` center/radius/density/seed, `cylinder` base/height/radius/radius_top/hollow, `box` from/to/hollow, each with a `block`), optional `player` (offsets from their feet), `dimension`, `title`, `name`, `by`, `job` | a **trusted** edit, for a person the caller trusts to ask for anything (brAIn's "Can ask for anything"): any block anywhere — over what is there, inside or next to a build, in a protected place. Every cell's saved state is read first (and the other half of a bed or door beside one), so Undo puts it all back; an edit whose before cannot be read is not made. 64 blocks or more is backed up first; a backup that fails is said in the answer, never a refusal. Written as `fill` runs along x. At most 131,072 blocks in one edit (one `fills` box at most 32,768); `job` is recorded so `undo_action` can take back every edit of it |
 | `bruh_minecraft.look_blocks` | `player` (around them) or `x`, `y`, `z`; optional `size` ([x, y, z], at most 32 × 16 × 32), `dimension` (response only) | every block in the box that is not air, by block state, as runs `[x, y, z, length]` along x — walls, doors, beds, furniture — read from the saved world after a save |
@@ -829,7 +846,8 @@ chokepoint: only an allay (and a pad's icon) is ever summoned and each carries t
 player; only the companion's own entities are removed or moved; words go to
 named players; blocks change only through the guarded placement or an undo;
 gifts are a few safe items, with at most a name; a choice pad's icon is an
-item nobody can pick up; what a player carries is only ever counted. A **trusted edit** (`companion_edit`) is not the
+item nobody can pick up, and the page of pictures that stands in for pads holds
+nothing that can be taken or put in; what a player carries is only ever counted. A **trusted edit** (`companion_edit`) is not the
 companion's own act and does not pass that chokepoint — it is the caller's
 promise that a person it trusts asked (brAIn sends one only for a grown-up
 with "Can ask for anything" whose name the server checks, below) — and what
@@ -849,7 +867,7 @@ engine's tag is swept too).
 
 **The panel.** With brAIn installed, the Dashboard's **Companion** card is
 named as brAIn names it and shows what it is doing, the protected places, a
-question to put on the pads, and everything it did with **Undo**. Without
+question to ask, and everything it did with **Undo**. Without
 brAIn it says, in one line, "Install brAIn to have a companion play in the
 world." Panel API: `GET /api/companion` (with `brain`, `listening` and
 `headline`), `POST /api/companion/identity`, `/say`, `/appear`, `/ask`,

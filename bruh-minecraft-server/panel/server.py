@@ -114,6 +114,7 @@ for _candidate in (_SCRIPTS_DIR, str(Path(__file__).resolve().parent.parent / "s
 from rcon_client import Rcon, save_and_stop  # noqa: E402
 import console_reply  # noqa: E402
 import memory_check  # noqa: E402
+import skins  # noqa: E402
 import world_extras  # noqa: E402
 
 # panel/addons.py sits beside this file. It is loaded by path under its own
@@ -159,6 +160,9 @@ sight_mod = _load_beside("bruh_mc_sight", "sight.py")
 # Skript scripts and data pack functions written into the running world
 # (the `write_script` / `remove_script` services).
 worldscripts = _load_beside("bruh_mc_worldscripts", "worldscripts.py")
+# What was asked for somebody who is not playing, kept until they join
+# (`next_join` on set_gamemode, give, companion_say and set_skin).
+nextjoin = _load_beside("bruh_mc_nextjoin", "nextjoin.py")
 # Finished maps drawn from the region files and handed to a player
 # (the `render_maps` service).
 maps_mod = _load_beside("bruh_mc_maps", "maps.py")
@@ -903,6 +907,7 @@ async def api_players(_: web.Request) -> web.Response:
         data["known"] = await asyncio.to_thread(_known_players, data.get("players") or [])
         # With the whitelist on, a name on no list cannot join; the row says so.
         data["whitelist_on"] = _read_properties().get("white-list", "").lower() == "true"
+        data["waiting"] = _next_join().list()
     return web.json_response(data)
 
 
@@ -1421,7 +1426,7 @@ async def api_say(request: web.Request) -> web.Response:
     try:
         reply = await _rcon_command(f"say {message}")
     except Exception as exc:  # noqa: BLE001
-        return web.json_response({"error": f"the server did not answer ({exc})"}, status=500)
+        return web.json_response({"error": str(exc)}, status=500)
     return web.json_response({"reply": reply})
 
 
@@ -1463,8 +1468,7 @@ async def api_restart(_: web.Request) -> web.Response:
         return web.json_response({"ok": True, "note": "server stopping; run.sh will restart"})
     except Exception as exc:  # noqa: BLE001
         flag.unlink(missing_ok=True)
-        return web.json_response({"error": f"The server did not answer ({exc}), so it was "
-                                           "not restarted. It may still be starting."}, status=500)
+        return web.json_response({"error": f"{exc} It was not restarted."}, status=500)
 
 
 async def api_stop(_: web.Request) -> web.Response:
@@ -1477,8 +1481,7 @@ async def api_stop(_: web.Request) -> web.Response:
         return web.json_response({"ok": True})
     except Exception as exc:  # noqa: BLE001
         flag.unlink(missing_ok=True)
-        return web.json_response({"error": f"The server did not answer ({exc}), so it was "
-                                           "not stopped. It may still be starting."}, status=500)
+        return web.json_response({"error": f"{exc} It was not stopped."}, status=500)
 
 
 async def api_backup(_: web.Request) -> web.Response:
@@ -3915,6 +3918,7 @@ def _world() -> "mcworld.WorldCollector":
             log_paths=[MC_SERVER_DIR / "logs" / "latest.log", MC_CONSOLE_LOG],
             backup_dir=MC_BACKUP_DIR, level_name=_level_name, read_nbt=mcmap.read_nbt_file)
         col.live = _live_players
+        col.live_world = lambda: _sight().overworld()
         _WORLD["collector"] = col
     return col
 
@@ -3935,6 +3939,10 @@ def _world_loop(stop) -> None:
         except Exception as exc:  # noqa: BLE001 — nor is one bad beat of the companion's
             logging.warning("companion: %s", _for_log(str(exc)))
         try:
+            _next_join_step(col)
+        except Exception as exc:  # noqa: BLE001 — nor of what waits for a join
+            logging.warning("next join: %s", _for_log(str(exc)))
+        try:
             pointer.step()
         except Exception as exc:  # noqa: BLE001 — nor the spyglass's
             logging.warning("spyglass: %s", _for_log(str(exc)))
@@ -3943,6 +3951,125 @@ def _world_loop(stop) -> None:
         except Exception as exc:  # noqa: BLE001 — nor the atlas's
             logging.warning("atlas: %s", _for_log(str(exc)))
     col.close()
+
+
+_NEXT_JOIN: dict = {}
+# How the server says a waiting game mode or item went through; it says
+# nothing at all when nothing had to change.
+_WENT_THROUGH = {"gamemode": re.compile(r"set\b|$", re.I), "give": re.compile(r"gave\b|$", re.I)}
+
+
+def _next_join() -> "nextjoin.NextJoin":
+    # One for the world thread and the requests alike: `setdefault` keeps the
+    # first when both ask at once.
+    return _NEXT_JOIN.get("waiting") or _NEXT_JOIN.setdefault(
+        "waiting", nextjoin.NextJoin(_world().data_dir))
+
+
+def _next_join_step(col) -> None:
+    """Carries out what waited for whoever is on now, beside the world
+    thread: a skin alone can take half a minute."""
+    import threading
+    waiting = _next_join()
+    for item in waiting.expired():
+        col.record({"kind": "next_join", "player": item["player"], "text":
+                    f"{item['player']} did not join for {nextjoin.KEEP_S // 86400} days, so what "
+                    f"was waiting was dropped: {nextjoin.describe(item)}."})
+    if not col.reachable:
+        return
+    due = waiting.due(dict(col.sessions))
+    if due:
+        threading.Thread(target=_next_join_deliver, args=(col, waiting, due),
+                         name="next-join", daemon=True).start()
+
+
+def _next_join_deliver(col, waiting, due: list) -> None:
+    for player, item in due:
+        what = nextjoin.describe(item) + (f" (asked by {item['by']})" if item.get("by") else "")
+        try:
+            note = _next_join_do(player, item)
+            text = f"{player} is on, so what was waiting was done: {what}.{note}"
+        except Exception as exc:  # noqa: BLE001 — whatever stopped it is what is said
+            why = (str(exc).strip() or "The server did not answer").splitlines()[0][:200]
+            again = waiting.refused(item, why)
+            text = (f"{player} is on, but what was waiting did not go through: {what}. "
+                    f"{why.rstrip('.')}. "
+                    + ("It is tried again the next time they join." if again else
+                       "It is not tried again."))
+        col.record({"kind": "next_join", "player": player, "text": text[:400]})
+    col.write()
+
+
+def _next_join_do(player: str, item: dict) -> str:
+    """One waiting change, carried out; raises with the reason when the
+    server did not take it. Answers what is not certain about it, or ''."""
+    kind = item["kind"]
+    if kind == "message":
+        out = _companion().say(player, item["message"], item.get("name"), item.get("colour"),
+                               bool(item.get("chime")), item.get("by") or "")
+        if not out["sent"]:
+            raise RuntimeError("They left before it could be said.")
+        return ""
+    if kind == "skin":
+        if skins.installed(MC_SERVER_DIR) is False:
+            raise RuntimeError(skins.NOT_INSTALLED)
+        out = skins.apply(_rcon_sync, item["skin"], player, MC_CONSOLE_LOG, MC_SERVER_DIR)
+        if out["worked"] is False:
+            raise RuntimeError(out["reply"])
+        return "" if out["worked"] else \
+            f" {skins.unsure(MC_SERVER_DIR, player, skins.SKIN_WAIT_S)}"
+    who = companion.quote_name(player)
+    reply = console_reply.plain(_rcon_sync(
+        f"minecraft:gamemode {item['gamemode']} {who}" if kind == "gamemode" else
+        f"minecraft:give {who} {item['item']} {item['amount']}") or "").strip()
+    if not _WENT_THROUGH[kind].match(reply):
+        raise RuntimeError(reply)
+    return ""
+
+
+def _wait_for_join(player: str, kind: str, asked: dict, by: str = "") -> tuple[dict, str]:
+    """Keeps one change for a player's next join: it, and what to say of it."""
+    if kind == "skin" and skins.installed(MC_SERVER_DIR) is False:
+        raise nextjoin.NextJoinError(skins.NOT_INSTALLED)
+    name = nextjoin.same_player(player, [p["name"] for p in _known_players([])])
+    known, name = name is not None, name or player
+    item = _next_join().add(name, kind, asked, by)
+    _world().write()
+    return item, (f"{name} is not playing, so this waits for the next time they join, for up to "
+                  f"{nextjoin.KEEP_S // 86400} days. The panel's Players tab shows it, and can "
+                  "cancel it."
+                  + ("" if known else
+                     f" Nobody called {name} has played here yet, so check the name."))
+
+
+def _playing(player) -> bool:
+    return nextjoin.same_player(player, list(_world().sessions)) is not None
+
+
+async def api_next_join_add(request: web.Request) -> web.Response:
+    """Keep a change until its player joins; `{on: true}`, and nothing kept,
+    when they are playing: whoever asks then does it the ordinary way."""
+    body = await _json_body(request)
+    player = str(body.get("player") or "").strip()
+    if _playing(player):
+        return web.json_response({"on": True})
+    try:
+        item, note = await asyncio.to_thread(_wait_for_join, player, str(body.get("kind") or ""),
+                                             body, str(body.get("by") or ""))
+    except nextjoin.NextJoinError as exc:
+        return web.json_response({"error": str(exc)}, status=400)
+    return web.json_response({"waiting": item, "note": note}, status=201)
+
+
+async def api_next_join_cancel(request: web.Request) -> web.Response:
+    item = await asyncio.to_thread(_next_join().cancel, request.match_info["id"])
+    if item is None:
+        return web.json_response({"error": "That is not waiting any more."}, status=404)
+    col = _world()
+    col.record({"kind": "next_join", "player": item["player"], "text":
+                f"Cancelled before {item['player']} joined: {nextjoin.describe(item)}."})
+    await asyncio.to_thread(col.write)
+    return web.json_response({"cancelled": item["id"]})
 
 
 async def _start_world_watch(_app: web.Application) -> None:
@@ -4257,13 +4384,17 @@ def _parts_thought(hands, player: str, state: str, text: str) -> None:
         pass
 
 
+def _said(ev: dict) -> str:
+    """What a chat line says, without the name in front of it."""
+    return str((ev.get("said") if ev.get("said") is not None
+                else str(ev.get("text") or "").split(": ", 1)[-1]) or "")
+
+
 def _hear_parts(ev: dict, hands) -> dict | None:
     """A chat line through the player's message in parts (companion.ChatParts):
     the line as it was, the whole message on "end", or None while it is held."""
     player = str(ev.get("player") or "")
-    said = ev.get("said") if ev.get("said") is not None \
-        else str(ev.get("text") or "").split(": ", 1)[-1]
-    what, got = hands.parts.hear(player, str(said or ""))
+    what, got = hands.parts.hear(player, _said(ev))
     if what == "held":
         _parts_thought(hands, player, "working",
                        f"Got part {got}. Say end when you're done, or cancel.")
@@ -4278,9 +4409,12 @@ def _hear_parts(ev: dict, hands) -> dict | None:
 
 
 def _on_world_event(ev: dict) -> None:
+    hands = _COMPANION["hands"]
+    if (ev.get("kind") == "chat" and ev.get("player") and hands is not None
+            and hands.hear_number(ev["player"], _said(ev))):
+        return      # an answer to its question, not something said to anybody
     if not _ha_events_on():
         return
-    hands = _COMPANION["hands"]
     if (ev.get("kind") == "chat" and ev.get("player") and hands is not None
             and hands.identity().get("active")):
         ev = _hear_parts(ev, hands)
@@ -4445,10 +4579,10 @@ def _companion() -> "companion.Companion":
     if hands is None or hands.col is not col:
         hands = companion.Companion(col, emit=_companion_emit, snapshot=_companion_snapshot,
                                     modern=_companion_modern, reader=_companion_reader,
-                                    reading=fresh_read,
+                                    reading=fresh_read, menu=lambda p: _sight().choice(p),
                                     item_syntax=_companion_item_syntax)
         col.on_event = _on_world_event
-        col.extra = lambda: {"companion": hands.brief()}
+        col.extra = lambda: {"companion": hands.brief(), "next_join": _next_join().list()}
         _COMPANION["hands"] = hands
     return hands
 
@@ -4511,8 +4645,10 @@ def companion_headline(status: dict, brain: bool | None, listening: dict) -> dic
     if state == "asking":
         q = status.get("open_question") or {}
         return {"code": "asking", "show": True, "text": (
-            f"{name} is asking {q.get('person') or 'someone'} a question — they answer by "
-            "standing on a picture.")}
+            f"{name} is asking {q.get('person') or 'someone'} a question. They answer by "
+            + {"menu": "tapping an item on their screen.",
+               "chat": "typing its number in chat."}.get(q.get("shown"),
+                                                         "standing on a picture."))}
     if state == "acting":
         return {"code": "acting", "show": True, "text": f"{name} is in the world now."}
     online = status.get("online") or []
@@ -4552,13 +4688,26 @@ async def api_companion_identity(request: web.Request) -> web.Response:
 
 async def api_companion_say(request: web.Request) -> web.Response:
     body = await _json_body(request)
+    to = body.get("to") or "everyone"
+    by = str(body.get("by") or "")
+    later: dict = {}
     try:
+        if body.get("next_join"):
+            names = [nextjoin.player_name(n) for n in (to if isinstance(to, list) else [to])]
+            to = [n for n in names if _playing(n)]
+            kept = [await asyncio.to_thread(_wait_for_join, n, "message", body, by)
+                    for n in names if n not in to]
+            if kept:
+                later = {"waiting": [item for item, _ in kept],
+                         "note": " ".join(note for _, note in kept)}
+            if not to:
+                return web.json_response({"sent": [], "missing": [], **later})
         result = await asyncio.to_thread(
-            _companion().say, body.get("to") or "everyone", body.get("message"),
-            body.get("name"), body.get("colour"), bool(body.get("chime")), str(body.get("by") or ""))
-    except companion.CompanionError as exc:
+            _companion().say, to, body.get("message"),
+            body.get("name"), body.get("colour"), bool(body.get("chime")), by)
+    except (companion.CompanionError, nextjoin.NextJoinError) as exc:
         return _companion_error(exc)
-    return web.json_response(result)
+    return web.json_response({**result, **later})
 
 
 async def api_companion_appear(request: web.Request) -> web.Response:
@@ -4586,7 +4735,7 @@ async def api_companion_ask(request: web.Request) -> web.Response:
     online = q["player"] in _world().sessions
     who = q.get("person") or q["player"]
     return web.json_response({"question": q, "note": (
-        f"Two pads go beside {who} now." if online else
+        f"{who} is being asked now." if online else
         f"{who} is not on; the question waits for the next time they play.")}, status=201)
 
 
@@ -5090,6 +5239,8 @@ def build_app() -> web.Application:
     # API
     app.router.add_get("/api/status", api_status)
     app.router.add_get("/api/players", api_players)
+    app.router.add_post("/api/next-join", api_next_join_add)
+    app.router.add_delete("/api/next-join/{id}", api_next_join_cancel)
     app.router.add_get("/api/properties", api_properties_get)
     app.router.add_post("/api/properties", api_properties_post)
     app.router.add_get("/api/recommend", api_recommend_get)

@@ -404,7 +404,7 @@
     ['minecraft:red_wool', 'No (red wool)'],
   ];
   const Q_STATUS = {
-    queued: 'waiting to be asked', open: 'the pads are out now', answered: 'answered',
+    queued: 'waiting to be asked', open: 'being asked now', answered: 'answered',
     expired: 'no answer', cancelled: 'cancelled',
   };
   const cs = { c: null, world: null };
@@ -564,7 +564,7 @@
     if (!id) return;
     if (e.target.open) openFolds.add(id); else openFolds.delete(id);
   }, true);
-  // A question whose pads could not be put down was never seen, so it is
+  // A question that could not be put to them was never seen, so it is
   // "Not asked" with why, never "no answer" (#2072): it ran out of tries
   // without ever being put to them (no asked_at). The same refusal for the
   // same person is one short line with a count that opens to each question
@@ -586,7 +586,7 @@
         <span class="muted">Choices: ${choicesOf(x)}${x.created_at ? ` · ${esc(fmtWhen(x.created_at))}` : ''}</span></li>`).join('');
       return `<li class="companion-group"><details>
         <summary>${esc(who)}: ${plural(run.length, 'question')} not asked
-          <span class="muted">${esc(companionName())} found no safe place for the pads near ${esc(who)}.${why}</span></summary>
+          <span class="muted">${esc(companionName())} could not ask ${esc(who)}.${why}</span></summary>
         <ul class="companion-list">${each}</ul></details></li>`;
     }
     return `<li><span>${esc(who)}: ${esc(q.text)}</span>
@@ -959,8 +959,35 @@
     return `Last on ${d.toLocaleDateString([], { month: 'short', day: 'numeric', ...(d.getFullYear() !== today.getFullYear() ? { year: 'numeric' } : {}) })}`;
   };
 
+  // What was asked for a player who was off (the services' "Wait until they
+  // join"), kept by the add-on until they join. Redrawn only when it
+  // changed, so a button is never replaced under a finger.
+  let waitingShown = '';
+  function renderWaiting(waiting) {
+    const rows = waiting || [];
+    $('#waiting-sec').hidden = rows.length === 0;
+    const now = JSON.stringify(rows);
+    if (now === waitingShown) return;
+    waitingShown = now;
+    $('#waiting-list').innerHTML = rows.map((w) => `<li class="player-row">
+        <div class="player-who"><strong>${esc(w.player)}</strong><span>${esc(w.what)}</span>
+          <span class="pstate">Asked ${w.by ? `by ${esc(w.by)} · ` : ''}${esc(fmtWhen(w.created_at))}</span></div>
+        <div class="player-actions"><button type="button" class="btn btn-ghost" data-waiting="${esc(w.id)}" aria-label="Cancel ${esc(w.what)} for ${esc(w.player)}">Cancel</button></div>
+        ${w.note ? `<p class="player-said bad">The last time they joined: ${esc(w.note)}</p>` : ''}</li>`).join('');
+  }
+  $('#waiting-list').addEventListener('click', async (e) => {
+    const b = e.target.closest('button[data-waiting]');
+    if (!b) return;
+    b.disabled = true;
+    const r = await cSend(`api/next-join/${encodeURIComponent(b.dataset.waiting)}`, 'DELETE');
+    $('#waiting-msg').textContent = r.error || '';
+    waitingShown = '';
+    refreshPlayersTab();
+  });
+
   async function refreshPlayersTab() {
     const data = await api('api/players');
+    renderWaiting(data.waiting);
     const list = $('#players-list');
     // Don't rebuild under a finger that has a menu open or a confirm up.
     if (list.querySelector('details[open]') || $('#confirm-dialog')?.open) return;

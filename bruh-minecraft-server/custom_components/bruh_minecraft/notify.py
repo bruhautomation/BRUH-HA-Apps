@@ -6,9 +6,10 @@ use for phone pushes, Slack, etc.
 
 Delegates to the add-on via the file-IPC bridge — which in turn issues
 `/tellraw` (for structured title + message) or `/say` (plain broadcast).
-With the server off the entity is unavailable, so Home Assistant leaves it out
-and the automation goes on; a message the running server did not take is an
-error, as it is for the services.
+A message that did not reach the game is an error with the reason, as it is for
+the services, and so is one sent while the server is off: the entity stays
+available for that, because Home Assistant leaves an unavailable one out
+without a word and the automation believes it was said.
 """
 from __future__ import annotations
 
@@ -43,11 +44,6 @@ class BruhMinecraftNotify(BruhMinecraftEntity, NotifyEntity):
 
     def __init__(self, coordinator: BruhMinecraftCoordinator) -> None:
         super().__init__(coordinator, "notify")
-
-    @property
-    def available(self) -> bool:
-        return super().available and bool(
-            self.stats.get("reachable") or self.stats.get("rcon_ok"))
 
     async def async_send_message(
         self,

@@ -641,14 +641,14 @@
             <details class="companion-fold" id="companion-ask-fold">
               <summary id="companion-ask-h">Ask a question</summary>
               <div class="companion-fold-body">
-              <p class="muted">Mainly for children who cannot read yet: the companion builds two pads beside them (or a few steps away, and shows them the way, when there is no room beside them), a green one and a red one, each with a picture. They answer by standing on one, and the answer shows up under Questions &amp; answers.</p>
+              <p class="muted">Mainly for children who cannot read yet: the companion builds two pads beside them, a green one and a red one, each with a picture, and they answer by standing on one. With no room for pads near them, the same pictures open on their screen to tap. The answer shows up under Questions &amp; answers.</p>
             <form id="f-companion-ask" class="companion-form">
               <div class="companion-field">
                 <label for="companion-ask-who">Who to ask</label>
                 <select id="companion-ask-who"></select>
               </div>
               <div class="companion-field companion-field-wide">
-                <label for="companion-ask-text">Your question (for your records; they see only the pictures)</label>
+                <label for="companion-ask-text">Your question (kept with the answer; on pads they see only the pictures)</label>
                 <input id="companion-ask-text" type="text" maxlength="200" placeholder="Do you want a castle or a farm?" />
               </div>
               <fieldset class="companion-choice">
@@ -704,6 +704,12 @@
         <p id="players-empty" class="muted" hidden>No one has joined yet. Add a name below to let someone in.</p>
         <ul class="player-list" id="players-list" hidden></ul>
         <p class="muted" id="players-bedrock" hidden>A name starting with “.” is a Bedrock player (iPad, phone, console) joining through Geyser.</p>
+      </div>
+      <div class="sec" id="waiting-sec" hidden>
+        <h2>Waiting for their next join</h2>
+        <p class="muted">Asked for in Home Assistant while the player was off. Each is done once, a few seconds after they join, and dropped if they do not join within 30 days.</p>
+        <ul class="player-list" id="waiting-list"></ul>
+        <p id="waiting-msg" class="player-said bad" role="status" aria-live="polite"></p>
       </div>
       <div class="sec">
       <h2>Add or manage by name</h2>

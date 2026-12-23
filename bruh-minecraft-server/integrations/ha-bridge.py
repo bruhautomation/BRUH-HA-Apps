@@ -20,6 +20,7 @@ import time
 import urllib.error
 import urllib.parse
 import urllib.request
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from typing import Any
 
@@ -195,27 +196,34 @@ async def skinsrestorer(command: str, received: float | None = None) -> dict[str
     return answer
 
 
-# Requests that can take longer than the 15 s the integration gives a plain
-# one, so none of them holds up the others. Those that change the same thing
-# still take turns, in the order they came.
-_LIFE, _HANDS, _ADDONS, _SCRIPTS = (asyncio.Lock() for _ in range(4))
+# Every request runs beside the loop, so none holds up another: a status sent
+# behind thirty commands answers at once. Those that change the same thing, or
+# say one thing after another, still take turns in the order they came, and
+# only so many console commands are sent to the server at a time (BRUH Sight
+# takes a few more than this and refuses the rest).
+COMMANDS_AT_ONCE = 4
+_COMMANDS = asyncio.Semaphore(COMMANDS_AT_ONCE)
+_LIFE, _HANDS, _ADDONS, _SCRIPTS, _BUILDS, _WORDS = (asyncio.Lock() for _ in range(6))
 _TURNS = {"backup": _LIFE, "restart": _LIFE, "stop": _LIFE, "rename_world": _LIFE,
           "companion_build": _HANDS, "companion_edit": _HANDS, "companion_undo": _HANDS,
           "addon_install": _ADDONS, "addon_remove": _ADDONS,
-          "script_write": _SCRIPTS, "script_remove": _SCRIPTS}
-_SLOW = {"skin", "addon_search", "render_maps", "atlas", "atlas_room", "companion_look", *_TURNS}
+          "script_write": _SCRIPTS, "script_remove": _SCRIPTS,
+          "build_save": _BUILDS, "build_delete": _BUILDS,
+          "companion_say": _WORDS, "companion_progress": _WORDS, "companion_bar": _WORDS,
+          "companion_thought": _WORDS,
+          "command": _COMMANDS, "say": _COMMANDS, "player_action": _COMMANDS}
 
 
-def slow(request: dict[str, Any]) -> bool:
-    """A request that may take long, and so runs beside the loop."""
-    kind = request.get("kind")
-    if kind in _SLOW:
-        return True
+def turn(request: dict[str, Any]) -> contextlib.AbstractAsyncContextManager:
+    """What a request waits for before it runs. A save, and a skin (which has
+    a queue of its own), can take half a minute: neither uses up one of the
+    few places the quick commands have."""
     payload = request.get("payload") or {}
     command = str(payload.get("command", "") if isinstance(payload, dict) else "")
     command = command.strip().lstrip("/")
-    return kind == "command" and (command.startswith("save-all")
-                                  or bool(skins.SR_COMMAND.match(command)))
+    if command.startswith("save-all") or skins.SR_COMMAND.match(command):
+        return contextlib.nullcontext()
+    return _TURNS.get(request.get("kind")) or contextlib.nullcontext()
 
 
 _LIST_RE = re.compile(
@@ -263,7 +271,7 @@ async def status() -> dict[str, Any]:
         parsed = parse_list(await _rcon("minecraft:list"))
     except Exception as exc:  # noqa: BLE001 — offline is a state, not a failure
         parsed = None
-        out["note"] = f"The server did not answer RCON: {exc}"
+        out["note"] = str(exc)
     out["reachable"] = parsed is not None
     out.update(parsed or {"online": 0, "max": 0, "players": []})
     return out
@@ -378,7 +386,7 @@ async def companion(kind: str, payload: dict[str, Any]) -> dict[str, Any]:
             payload, ("name", "colour", "active", "by", "model")), 15)
     if kind == "companion_say":
         return await asyncio.to_thread(_panel, "POST", "/api/companion/say", _pick(
-            payload, ("to", "message", "name", "colour", "chime", "by")), 15)
+            payload, ("to", "message", "name", "colour", "chime", "by", "next_join")), 15)
     if kind == "companion_appear":
         return await asyncio.to_thread(_panel, "POST", "/api/companion/appear", _pick(
             payload, ("player", "seconds", "kind", "name", "colour", "chime", "text", "by")), 15)
@@ -478,6 +486,10 @@ async def handle(request: dict[str, Any], received: float | None = None) -> dict
                 return await skinsrestorer(command.replace("\n", " "), received)
             # A check's `run say ok` would be in every player's chat (#761).
             reply = await _rcon_answer(console_reply.quiet_probe(command.replace("\n", " ")))
+            if not reply.strip():
+                return {"ok": True, "reply": "", "silent": True,
+                        "note": "The server took the command and said nothing. A command that "
+                                "matched nobody says nothing either."}
             return {"ok": True, "reply": reply}
 
         if kind == "skin":
@@ -494,6 +506,11 @@ async def handle(request: dict[str, Any], received: float | None = None) -> dict
 
         if kind in ("world", "builds_list", "build_save", "build_delete"):
             return await world(kind, payload)
+
+        if kind == "next_join":
+            return await asyncio.to_thread(_panel, "POST", "/api/next-join", _pick(
+                {**payload, "kind": payload.get("change")},
+                ("player", "kind", "gamemode", "item", "amount", "skin", "by")), 15)
 
         if kind in COMPANION_KINDS:
             return await companion(kind, payload)
@@ -572,7 +589,7 @@ async def handle(request: dict[str, Any], received: float | None = None) -> dict
 
 
 async def _answer(path: Path, data: dict[str, Any], req_id: str, received: float) -> None:
-    async with _TURNS.get(data.get("kind")) or contextlib.nullcontext():
+    async with turn(data):
         # The integration takes its request back when it has waited too long.
         # Gone before it runs, so a restart in the middle never runs it twice.
         try:
@@ -605,8 +622,8 @@ async def request_loop() -> None:
     SHARED.mkdir(parents=True, exist_ok=True)
     REQ_DIR.mkdir(parents=True, exist_ok=True)
     RES_DIR.mkdir(parents=True, exist_ok=True)
-    # Requests answered beside the loop (`slow`), by file, so the loop does
-    # not take one up twice while it is still being waited on.
+    # Requests being answered, by file, so the loop does not take one up
+    # twice while it is still waiting its turn.
     waiting: dict[Path, asyncio.Task] = {}
     tidied = 0.0
 
@@ -637,11 +654,8 @@ async def request_loop() -> None:
                 continue
             req_id = str(data.get("id", path.stem))
             _log(f"request {data.get('kind')} id={req_id[:8]}")
-            received = time.monotonic()
-            if slow(data):
-                waiting[path] = asyncio.create_task(_answer(path, data, req_id, received))
-                continue
-            await _answer(path, data, req_id, received)
+            waiting[path] = asyncio.create_task(
+                _answer(path, data, req_id, time.monotonic()))
         await asyncio.sleep(POLL_INTERVAL)
 
 
@@ -670,6 +684,9 @@ def _install_signal_handlers(loop: asyncio.AbstractEventLoop) -> None:
 async def main() -> None:
     loop = asyncio.get_running_loop()
     _install_signal_handlers(loop)
+    # Python's own pool is a handful of threads on a small machine, which a
+    # few slow requests would fill.
+    loop.set_default_executor(ThreadPoolExecutor(32, thread_name_prefix="bridge"))
     _log("starting request + mirror loops")
     await asyncio.gather(request_loop(), mirror_loop())
 

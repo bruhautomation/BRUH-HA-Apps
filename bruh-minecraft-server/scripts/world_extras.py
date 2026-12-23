@@ -45,8 +45,10 @@ SKIP_SUFFIXES = {".jar", ".disabled", ".log", ".lock", ".pid", ".tmp", ".pem", "
 SKIP_PATHS = {("plugins", "BruhSight"), ("plugins", "Geyser-Spigot", "config.yml"),
               ("config", "Geyser-Fabric", "config.yml"), ("config", "paper-global.yml")}
 # Who was last on, and the number of the last map made: true whichever world
-# is in place, and the first is written each time somebody comes or goes.
-PANEL_SKIP = {"state.json", "maps.json"}
+# is in place, and the first is written each time somebody comes or goes. What
+# waits for a player's next join: put back by a restore, what they already got
+# would be given again.
+PANEL_SKIP = {"state.json", "maps.json", "next_join.json"}
 
 
 def belongs(rel: Path) -> bool:
