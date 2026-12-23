@@ -59,7 +59,7 @@ Forty looks come with it:
   winter frost, silver and blue, frosted pine
 - **Something different**: snowfall, snow on evergreen, starlight, gold
   stars, northern lights, ember glow
-- **My looks**: the looks you saved
+- **My looks**: the looks you saved, the newest first
 
 ## Making a look
 
@@ -89,6 +89,9 @@ plays the look on your real lights straight from Home Assistant while you
 change it, then puts back what was playing when you stop or leave the page.
 **Save and put on my tree** keeps it and writes it to the lights.
 
+With brAIn installed you can also describe a look in words: see
+[brAIn](#brain).
+
 Below the preview, BRUH Twinkly says how long the look's loop is and how much
 of the lights' memory it will use.
 
@@ -105,14 +108,20 @@ the Twinkly app. The **My lights** tab shows what is stored and how full the
 memory is:
 
 - **Play** puts any stored effect on, including ones from the Twinkly app.
-- Each stored look has a **Keep** switch. A kept look is written back after the memory is cleared to make
-  room; a look that is not kept is gone once the memory is cleared. Each row
-  also says whether it is your look, a built-in look or one from the Twinkly
-  app (those cannot be kept).
+- Clearing the memory only takes looks off the lights. Yours stay in
+  **Looks**, to send again any time.
+- Each stored look has a **Keep** switch. A kept look is written back when the
+  memory is cleared to make room. Each row also says whether it is your look, a
+  built-in look or one from the Twinkly app. Those from the Twinkly app are not
+  saved in BRUH Twinkly, so they cannot be kept, and once cleared they do not
+  come back.
 - Under **Memory**, you can keep a look that is not stored now. **Write the
   kept looks to my lights** clears the memory and writes them, sharing the
   space between them.
-- **Clear memory** empties it.
+- **Clear memory** empties it. Nothing is written back.
+
+In the Twinkly app a look you sent has a short name, such as *Candlelig*,
+because some lights refuse a longer one. Here it keeps its full name.
 
 Rename and Remove are under **More** on each set of lights; Remove asks
 first. Rename is there until you name the lights in Home Assistant: that name
@@ -123,7 +132,7 @@ look does not fit, BRUH Twinkly asks before it clears anything. Switch on
 **Manage the memory for me** and it stops asking: it clears the memory,
 writes the new look, then writes back the looks you chose to keep, sharing
 what space is left between them. If some do not fit, it says how many came
-back. This also removes effects you added with the Twinkly app.
+back. This also removes effects you added with the Twinkly app, for good.
 
 Older firmware keeps only one effect. Then every look you play replaces it,
 and nothing needs managing.
@@ -189,8 +198,12 @@ part of the name when only one look matches.
 
 With brAIn installed, everything here can be asked for: *"put the tree on
 classic multicolor"*, *"make a look like warm white but with a few slow gold
-sparkles"*, *"dim the tree to 30%"*. brAIn uses the same services, so what it
-does shows in the panel. A voice assistant agent set to **Voice assistant**
+sparkles"*, *"dim the tree to 30%"*. You can also describe a look that no
+style makes: *"make red and white stripes climb the tree slowly, with a few
+gold glints"*. brAIn can show it on the lights before it is saved. No look may
+flash, so one described too quick is shown in its nearest calm version, and
+brAIn is told what was slowed. brAIn uses the same services, so what it does
+shows in the panel. A voice assistant agent set to **Voice assistant**
 can do everything here except delete a look.
 
 ## Options

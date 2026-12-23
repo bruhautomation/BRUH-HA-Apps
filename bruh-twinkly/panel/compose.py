@@ -26,15 +26,17 @@ twice a second (`MAX_REVERSALS_PER_S`: one whole swing a second, far below
 the three flashes a second where flashing light becomes a hazard). It is
 held twice. `_reversals` bounds each layer from its settings: the fastest
 part of its waveform, counted the way it is drawn (every colour of a moving
-palette, twinkle's quicker bulbs, flicker's quickest part), so a refusal
-names the layer and the setting to lower; and the layers' sum is held to
-the same cap. Then `_measured` draws the whole look on a test tree and
-counts the reversals on the frames, so whatever the bound misses (two
+palette, twinkle's quicker bulbs, flicker's quickest part), and the layers'
+sum is held to the cap, so a refusal names the quickest layer and the
+setting to lower. Then `check_measured` draws the whole look on a test tree
+and counts the reversals on the frames, so whatever the bound misses (two
 layers multiplied, a palette that goes dark and light again) is still
-refused before it reaches a tree.
+refused before it reaches a tree. A look refused for being too quick
+(`TooFast`) has a nearest calmer version that is not: `soften` finds it.
 """
 from __future__ import annotations
 
+import json
 import math
 
 import numpy as np
@@ -123,28 +125,52 @@ LAYER_TYPES: dict[str, dict] = {
     },
 }
 
-# What the page calls a described look's motion, the tag on its card where a
-# built-in look names its style, and the words that open its one plain line.
-# Picked from the layer that moves (`motion_layer`).
+# What the page calls a described look's motion: the tag on its card, where a
+# built-in look names its style. Picked from the layer that moves
+# (`motion_layer`).
 _MOTION = {
-    "gradient": ("Color roll", "Colors rolling"),
-    "wave": ("Chase", "Bands of light moving"),
-    "noise": ("Color flow", "Color flowing"),
-    "twinkle": ("Twinkle", "Bulbs twinkling"),
-    "sparkle": ("Sparkle", "Soft glints"),
-    "pulse": ("Breathe", "Swelling and settling"),
-    "flicker": ("Flicker", "Flickering"),
+    "gradient": "Color roll", "wave": "Chase", "noise": "Color flow", "twinkle": "Twinkle",
+    "sparkle": "Sparkle", "pulse": "Breathe", "flicker": "Flicker",
 }
-_STILL = ("Steady", "Steady")
+_STILL = "Steady"
 
-# The plain line described looks were given before they said their colours
-# and motion (BRUH Twinkly 0.1.12 and earlier), so a saved look still
-# carrying it can be told from a line somebody wrote (`Looks` reads it).
+# How a layer goes along each axis, for the plain line: the verb, the way it
+# goes with positive cycles, the way with negative ones, and how it lies when
+# it does not move.
+_WAYS = {
+    "height": ("rolling", "up the tree", "down the tree", "from bottom to top"),
+    "angle": ("rolling", "around the tree", "around the tree the other way", "around the tree"),
+    "spiral": ("winding", "up the tree", "down the tree", "winding around the tree"),
+    "radius": ("rolling", "outward", "inward", "from the middle out"),
+    "index": ("running", "along the string", "back along the string", "along the string"),
+    "none": ("changing", "all together", "all together", ""),
+}
+# What each kind of layer is called where one of its settings is named.
+_NOUNS = {
+    "solid": "the color", "gradient": "the rolling colors", "wave": "the bands",
+    "noise": "the flowing color", "twinkle": "the twinkle", "sparkle": "the glints",
+    "pulse": "the breathing", "flicker": "the flicker",
+}
+LINE_MAX = 140  # as long as a look's line may be
+
+# The words of the plain lines earlier versions gave, so a saved look still
+# carrying one can be told from a line somebody wrote (`old_lines`): 0.1.12
+# and earlier listed the layers, 0.1.13 to 0.1.16 said one motion.
 _OLD_WORDS = {
     "solid": "a solid color", "gradient": "a gradient", "wave": "moving bands",
     "noise": "flowing color", "twinkle": "twinkling bulbs", "sparkle": "soft glints",
     "pulse": "a slow pulse", "flicker": "a flicker",
 }
+_OLD_MOTION = {
+    "gradient": "Colors rolling", "wave": "Bands of light moving", "noise": "Color flowing",
+    "twinkle": "Bulbs twinkling", "sparkle": "Soft glints", "pulse": "Swelling and settling",
+    "flicker": "Flickering",
+}
+
+
+class TooFast(ValueError):
+    """Everything about the look is in order except that a bulb would turn too
+    often, so a calmer version of it (`soften`) may play."""
 
 
 # -- checking -----------------------------------------------------------------
@@ -246,14 +272,16 @@ def normalize(look: dict, come_round: bool = True) -> dict:
     if come_round:
         for layer in out * 2:  # twice: a wave slowed down can leave room for another
             _come_round(layer, out, loop)
-    total = 0.0
-    for i, layer in enumerate(out):
-        rate = _reversals(layer) / loop
-        total += rate
-        if rate > MAX_REVERSALS_PER_S:
-            raise ValueError(_too_fast(f"layers[{i}]", rate, f"its {_rate_hint(layer)}"))
-    if total > MAX_REVERSALS_PER_S:
-        raise ValueError(_too_fast("These layers together", total, "a layer's cycles"))
+    rates = [_reversals(layer) / loop for layer in out]
+    if sum(rates) > MAX_REVERSALS_PER_S:
+        # Always the sum, with the quickest layer named: slowing any layer, or
+        # a longer loop, then lowers the figure of the next refusal.
+        top = max(range(len(out)), key=rates.__getitem__)
+        who, whose = f"layers[{top}]", "its"
+        if sum(map(bool, rates)) > 1:
+            who, whose = "These layers together", f"the quickest one's (layers[{top}])"
+        raise TooFast(_too_fast(who, f"{sum(rates) / 2:.2f} times a second",
+                                f"Lower {whose} {_rate_hint(out[top])}, or lengthen loop."))
     return {"layers": out, "loop": loop}
 
 
@@ -275,10 +303,9 @@ def _come_round(layer: dict, layers: list[dict], loop: int) -> None:
     layer["cycles"] = asked
 
 
-def _too_fast(who: str, rate: float, what: str) -> str:
-    return (f"{who} would make a bulb brighten and dim about {rate / 2:.1f} times a second; "
-            f"the most is {MAX_REVERSALS_PER_S / 2:g}, to stay calm and never flash. "
-            f"Lower {what}, or lengthen loop.")
+def _too_fast(who: str, rate: str, advice: str) -> str:
+    return (f"{who} would make a bulb brighten and dim {rate}; the most is "
+            f"{MAX_REVERSALS_PER_S / 2:g} in any second, to stay calm and never flash. {advice}")
 
 
 def _reversals(layer: dict) -> float:
@@ -333,18 +360,6 @@ def colors_of(layers: list[dict]) -> list[str]:
     return seen[:MAX_COLORS] or ["#FFA055"]
 
 
-def old_describe(look: dict) -> str:
-    """The line a described look was given by 0.1.12 and earlier."""
-    words = [_OLD_WORDS.get(str(layer.get("type")), "") for layer in look.get("layers") or []
-             if isinstance(layer, dict)]
-    words = list(dict.fromkeys(words))
-    if len(words) == 1:
-        text = words[0]
-    else:
-        text = ", ".join(words[:-1]) + " and " + words[-1]
-    return f"Described look: {text}."
-
-
 def _layer_moves(layer: dict) -> bool:
     kind = layer["type"]
     if kind in ("twinkle", "sparkle", "pulse", "flicker"):
@@ -373,7 +388,7 @@ def motion_layer(look: dict) -> dict | None:
 def motion(look: dict) -> str:
     """The tag a described look's card carries, as a built-in look's style."""
     layer = motion_layer(look)
-    return _MOTION[layer["type"]][0] if layer else _STILL[0]
+    return _MOTION[layer["type"]] if layer else _STILL
 
 
 def _pace(look: dict, layer: dict) -> str:
@@ -416,7 +431,7 @@ def color_name(value: str) -> str:
     return f"deep {name}" if hi < 0.45 else name
 
 
-def color_words(colors: list[str]) -> str:
+def color_words(colors: list[str], most: int = 3) -> str:
     """"deep blue, teal and violet": a look's colours by name, three at most."""
     names: list[str] = []
     for c in colors:
@@ -427,23 +442,136 @@ def color_words(colors: list[str]) -> str:
             names = [base if n.removeprefix("deep ") == base else n for n in names]
             continue
         names.append(name)
-    shown = names[:3]
-    if len(names) > 3:
+    shown = names[:most]
+    if len(names) > most:
         return ", ".join(shown) + " and more"
     return shown[0] if len(shown) == 1 else ", ".join(shown[:-1]) + " and " + shown[-1]
 
 
-def describe(look: dict) -> str:
-    """One plain line for a described look: how it moves, its colours, its pace.
+def old_lines(look: dict) -> set[str]:
+    """The lines earlier versions gave a described look (see `_OLD_WORDS`)."""
+    words = list(dict.fromkeys(_OLD_WORDS[layer["type"]] for layer in look["layers"]))
+    listed = words[0] if len(words) == 1 else ", ".join(words[:-1]) + " and " + words[-1]
+    colours, layer = color_words(colors_of(look["layers"])), motion_layer(look)
+    return {f"Described look: {listed}.",
+            f"{_OLD_MOTION[layer['type']]} in {colours}, {_pace(look, layer)}." if layer
+            else f"Steady in {colours}."}
 
-    "Soft glints in deep blue, lime and gold, slow." The same shape as a
-    built-in look's line, so no card reads as a different kind of thing.
+
+def _in_words(look: dict, layer: dict, most: int) -> str:
+    """One layer as a person would see it: "6 stripes of red and white winding
+    slowly up the tree". `most` is how many of its colours are named."""
+    kind = layer["type"]
+    if kind == "solid":
+        return color_words(layer["colors"][:1]) + _where(layer)
+    pace = {"very slow": " very slowly", "slow": " slowly", "medium": "", "lively": " quickly"}[
+        _pace(look, layer)] if _layer_moves(layer) else ""
+    if kind == "flicker":
+        return "flickering" + pace + _where(layer)
+    going = ""
+    if "axis" in layer:
+        verb, on, back, still = _WAYS[layer["axis"]]
+        forward = layer["cycles"] * (layer.get("turns", 1) if layer["axis"] == "spiral" else 1) >= 0
+        going = f" {verb}{pace} {on if forward else back}" if layer["cycles"] else f" {still}" if still else ""
+    if kind == "pulse":
+        return ("breathing" + pace if layer["axis"] == "none" or not layer["repeat"]
+                else "with a swell" + going) + _where(layer)
+    colours = color_words(layer["colors"], most)
+    some = {"twinkle": "bulbs", "sparkle": "glints"}.get(kind)
+    if some:
+        if kind == "sparkle":
+            some = ("quick " if layer["fade"] < 15 else "long " if layer["fade"] >= 40 else "soft ") + some
+        some = ("a few " if layer["density"] <= 25 else "many " if layer["density"] >= 65 else "") + some
+        text = f"{some} twinkling{pace} in {colours}" if kind == "twinkle" else f"{some} of {colours}"
+    elif kind == "gradient":
+        if len(layer["colors"]) == 1:
+            return colours + _where(layer)
+        many = layer["repeat"] * len(layer["colors"])
+        text = (f"{many} stripes of {colours}" if layer["sharpness"] >= 50
+                else f"{layer['repeat']} blends of {colours}" if layer["repeat"] > 1
+                else f"a blend of {colours}") + going
+    elif kind == "wave":
+        size = "thin " if layer["width"] <= 15 else "wide " if layer["width"] >= 60 else ""
+        text = (f"{layer['repeat']} {size}bands" if layer["repeat"] > 1 else f"a {size}band") + f" of {colours}{going}"
+    else:  # noise
+        text = f"{'patches' if layer['coverage'] < 100 else 'a wash'} of {colours}"
+        if layer["axis"] != "none" and layer["cycles"]:
+            text += going.replace(" rolling", " drifting", 1)
+        elif layer["flow"]:
+            text += f" flowing{pace}"
+    return text + _where(layer)
+
+
+def _where(layer: dict) -> str:
+    """The part of the tree a layer keeps to, or nothing for all of it."""
+    region = layer.get("region")
+    if not region or (region["from"], region["to"]) == (0, 100):
+        return ""
+    if region["axis"] != "height" or region["from"] > region["to"]:
+        return " on part of the tree"
+    middle = (region["from"] + region["to"]) / 2
+    return " at the bottom" if middle < 40 else " at the top" if middle > 60 else " in the middle"
+
+
+def _covers(layer: dict) -> bool:
+    """Whether nothing under this layer can be seen."""
+    return (layer["type"] in ("solid", "gradient", "noise") and layer.get("coverage", 100) == 100
+            and layer["blend"] == "normal" and layer["opacity"] == 100 and not layer.get("region"))
+
+
+def describe(look: dict, others: list[dict] = ()) -> str:
+    """One plain line for a described look: its layers from the top down, as
+    they are seen, and what they do.
+
+    "Soft glints of gold over 6 stripes of red and white winding slowly up the
+    tree, breathing slowly." A layer hidden by the one above it is left out.
+    `others` are the looks it stands beside: where one of them already says
+    the same, one setting that differs is added, so no two cards read alike.
     """
-    colours = color_words(colors_of(look["layers"]))
-    layer = motion_layer(look)
-    if layer is None:
-        return f"{_STILL[1]} in {colours}."
-    return f"{_MOTION[layer['type']][1]} in {colours}, {_pace(look, layer)}."
+    layers = look["layers"]
+    seen = []
+    for index in range(len(layers) - 1, -1, -1):
+        layer = layers[index]
+        paints = "colors" in layer
+        if layer["opacity"] and (paints or any("colors" in below for below in layers[:index])):
+            seen.append(layer)
+        if paints and _covers(layer):
+            break
+    line = ""
+    for most, keep in ((3, 6), (2, 6), (1, 6), (1, 3), (1, 2), (1, 1)):
+        paint = list(dict.fromkeys(_in_words(look, layer, most) for layer in seen if "colors" in layer))
+        change = list(dict.fromkeys(_in_words(look, layer, most) for layer in seen if "colors" not in layer))
+        parts = [" over ".join(paint[:keep]) + (", and other layers" if len(paint) > keep else ""), *change]
+        if not moves(look):
+            parts.append("steady")
+        line = ", ".join(parts) + "."
+        line = line[0].upper() + line[1:]
+        if len(line) <= LINE_MAX:
+            break
+    return _told_apart(look, line, others)
+
+
+def _told_apart(look: dict, line: str, others: list[dict]) -> str:
+    """`line`, with a setting added when another look already says the same."""
+    same = [o for o in others if o.get("blurb") == line]
+    taken = {o.get("blurb") for o in others}
+    best = ""
+    for index in range(len(look["layers"]) - 1 if same else -1, -1, -1):
+        layer = look["layers"][index]
+        for key, value in layer.items():
+            theirs = [(o["layers"][index] if index < len(o["layers"]) else {}).get(key) for o in same]
+            if all(value == other for other in theirs):
+                continue
+            if key == "colors":
+                key, value = "color", next((c for c in value if any(c not in (o or []) for o in theirs)), value[0])
+            elif key == "region":
+                value = f"{value['from']} to {value['to']}"
+            told = f"{line[:-1]}, with {key} {value} for {_NOUNS[layer['type']]}."
+            if key != "type" and len(told) <= LINE_MAX:
+                if told not in taken:
+                    return told
+                best = best or told
+    return best or line
 
 
 def moves(look: dict) -> bool:
@@ -690,12 +818,13 @@ def render(look: dict, shape, frames: int, seconds: float, seed: int) -> np.ndar
 
 PROBE_LEDS = 64
 PROBE_FPS = 15  # the most frames a second a described look is ever drawn at
-_MEASURED: dict[str, float] = {}
+_MEASURED: dict[str, tuple[int, int]] = {}
 
 
-def reversals_per_window(lum: np.ndarray, window: int) -> int:
+def count_reversals(lum: np.ndarray, window: int) -> tuple[int, int]:
     """The most times any bulb turns (brightening to dimming or back, by more
-    than `REVERSAL_DELTA`) within `window` frames, the loop read round its seam.
+    than `REVERSAL_DELTA`) within `window` frames, the loop read round its
+    seam, and the most any bulb turns in the whole loop.
     `lum` is (frames, bulbs) of light as seen, 0..1."""
     frames, n = lum.shape
     seq = np.concatenate([lum, lum, lum[:window]], axis=0)
@@ -720,28 +849,108 @@ def reversals_per_window(lum: np.ndarray, window: int) -> int:
     # Windows that start in the second pass, so the first turn is settled.
     starts = np.arange(frames, 2 * frames)
     inside = counts[starts + window - 1] - counts[starts - 1]
-    return int(inside.max()) if inside.size else 0
+    return int(inside.max()), int((counts[2 * frames - 1] - counts[frames - 1]).max())
 
 
 def check_measured(look: dict) -> None:
     """Draw the look on a test tree and refuse it if any bulb turns more than
-    `MAX_REVERSALS_PER_S` times in any one second. Remembered per look."""
+    `MAX_REVERSALS_PER_S` times in any one second. Remembered per look.
+
+    The worst second alone hardly moves as a look is slowed: one glint that
+    meets one turn of the colours under it is three turns, however seldom it
+    happens. So the refusal gives the rate over the whole loop as well, which
+    falls with every step in the right direction."""
     if not moves(look):
         return
-    import json
-
     key = json.dumps([look["layers"], look["loop"], look["seed"]], sort_keys=True)
-    turns = _MEASURED.get(key)
-    if turns is None:
+    counted = _MEASURED.get(key)
+    if counted is None:
         import effects  # here, not at the top: effects imports this module
 
         shape = effects.Shape(PROBE_LEDS)
         frames = int(PROBE_FPS * look["loop"])
         out = render(look, shape, frames, float(look["loop"]), look["seed"])
         lum = 0.2126 * out[..., 0] + 0.7152 * out[..., 1] + 0.0722 * out[..., 2]
-        turns = float(reversals_per_window(lum, PROBE_FPS))
+        counted = count_reversals(lum, PROBE_FPS)
         if len(_MEASURED) > 256:
             _MEASURED.clear()
-        _MEASURED[key] = turns
-    if turns > MAX_REVERSALS_PER_S:
-        raise ValueError(_too_fast("These layers together", turns, "a layer's cycles or flow"))
+        _MEASURED[key] = counted
+    second, whole = counted
+    if second > MAX_REVERSALS_PER_S:
+        raise TooFast(_too_fast(
+            "These layers together",
+            f"{second / 2:g} times in its quickest second "
+            f"({whole / 2 / look['loop']:.2f} times a second over the whole loop)",
+            "Lower a layer's cycles, flow or density, or lengthen loop."))
+
+
+# -- the nearest look that plays ----------------------------------------------
+
+# The settings that make a layer calmer as they go down, and how low they may
+# go: what moved still moves, and what glinted still glints.
+_CALMER = {
+    "gradient": {"cycles": 1},
+    "wave": {"cycles": 1},
+    "noise": {"cycles": 1, "flow": 1, "scale": 1},
+    "twinkle": {"cycles": 1},
+    "sparkle": {"density": 5},
+    "pulse": {"cycles": 1},
+    "flicker": {"cycles": 1},
+}
+
+
+def _lower(layer: dict, key: str) -> list[int]:
+    """The calmer values of one setting, the nearest first."""
+    now, floor = abs(layer[key]), _CALMER[layer["type"]][key]
+    step = 1
+    if key == "density":
+        step = 5
+    elif layer["type"] == "wave" and len(layer["colors"]) > 1:
+        floor = step = len(layer["colors"])  # whole rounds only (`_come_round`)
+    first = (now - 1) // step * step
+    return [int(math.copysign(v, layer[key])) for v in range(first, floor - 1, -step)]
+
+
+def soften(look: dict) -> tuple[dict, str] | None:
+    """The nearest version of a look refused as `TooFast` that plays, and what
+    was changed: `({"layers", "loop"}, "density 20 instead of 30 for the
+    glints (layers[1])")`. None when nothing calm enough is left of it.
+
+    Nearest is the smallest change that passes both checks: one setting of one
+    layer, a longer loop, which slows every layer alike, or where those would
+    have to go far, all of them by the same share."""
+    import effects  # here, not at the top: effects imports this module
+
+    layers = [normalize_layer(layer, i) for i, layer in enumerate(look["layers"])]
+    loop = LOOP_DEFAULT if look.get("loop") in (None, "") else _int(look["loop"], LOOP_MIN, LOOP_MAX, "loop")
+    lower = {(i, key): _lower(layer, key) for i, layer in enumerate(layers)
+             for key in _CALMER.get(layer["type"], ()) if layer[key]}
+    tries = [(abs(layers[i][key] / value), {(i, key): value})
+             for (i, key), values in lower.items() for value in values]
+    tries += [(longer / loop, {"loop": longer}) for longer in range(loop + 1, LOOP_MAX + 1)]
+    for share in (1.25, 1.5, 2, 2.5, 3, 4, 6, 8, 12, 20, 30):
+        longer = min(LOOP_MAX, math.ceil(loop * share))
+        together = {"loop": longer} if longer != loop else {}
+        for (i, key), values in lower.items():
+            # The longer loop slows the layers already; glints are timed in seconds.
+            most = abs(layers[i][key]) / share * (1 if key == "density" else longer / loop)
+            calm = [v for v in values if abs(v) <= most] or values[-1:]
+            if calm and most < abs(layers[i][key]):
+                together[i, key] = calm[0]
+        tries.append((share * 1.5, together))  # one change is nearer than several
+    tries.sort(key=lambda one: one[0])
+    for _, change in tries:
+        calmer = {"layers": [{**layer, **{key: change[i, key] for key in layer if (i, key) in change}}
+                             for i, layer in enumerate(layers)],
+                  "loop": change.get("loop", loop)}
+        try:
+            effects.normalize({**look, "style": STYLE, **calmer})
+        except TooFast:
+            continue
+        said = [f"{where[1]} {value} instead of {layers[where[0]][where[1]]} for "
+                f"{_NOUNS[layers[where[0]]['type']]} (layers[{where[0]}])"
+                for where, value in change.items() if where != "loop"]
+        if calmer["loop"] != loop:
+            said.append(f"a loop of {calmer['loop']} seconds instead of {loop}")
+        return calmer, said[0] if len(said) == 1 else ", ".join(said[:-1]) + " and " + said[-1]
+    return None

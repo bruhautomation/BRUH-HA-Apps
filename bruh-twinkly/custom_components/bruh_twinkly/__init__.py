@@ -23,6 +23,7 @@ from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers import config_validation as cv
 from homeassistant.helpers.aiohttp_client import async_get_clientsession
 from homeassistant.helpers.device_registry import DeviceEntry
+from homeassistant.loader import async_get_integration
 
 from .api import TwinklyAddonClient, TwinklyAddonError
 from .const import (
@@ -47,7 +48,6 @@ from .const import (
     SERVICE_TURN_ON,
     STYLES,
     TOKEN_PATH,
-    VERSION,
 )
 from .coordinator import TwinklyCoordinator
 from .fingerprint import record_loaded
@@ -128,7 +128,8 @@ SCHEMAS = {
 
 async def async_setup(hass: HomeAssistant, config: dict) -> bool:
     hass.data.setdefault(DOMAIN, {})
-    await hass.async_add_executor_job(record_loaded, hass.config.path(LOADED_FILE), VERSION)
+    version = str((await async_get_integration(hass, DOMAIN)).version)
+    await hass.async_add_executor_job(record_loaded, hass.config.path(LOADED_FILE), version)
     return True
 
 
