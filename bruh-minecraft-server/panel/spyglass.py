@@ -235,7 +235,7 @@ class Pointer:
         if not self.col.sessions:
             self.seen.clear()
             return
-        if now - self.last_poll < POLL_S * 0.9:
+        if not self.col.reachable or now - self.last_poll < POLL_S * 0.9:
             return
         self.last_poll = now
         test = mcworld.parse_test

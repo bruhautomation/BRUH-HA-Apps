@@ -1,14 +1,12 @@
 #!/usr/bin/env python3
-"""Thin the world backup repository's history without losing a snapshot that matters.
+"""Thin the world backup repository's history, the older the thinner.
 
     prune_snapshots.py --repo DIR --keep N [--dry-run]
 
-Which snapshots stay is `panel/snapshots.prune_plan`, the rule the Backups
-tab's list agrees with: the newest N, every one taken while somebody was on
-and the one either side of each stretch of play, every manual one, every one
-taken before a restore or a world change, every one whose players were
-not recorded, and the newest of any day none of those keeps (in the house's
-time zone). Only quiet scheduled snapshots older than that go.
+Which snapshots stay is `panel/snapshots.prune_plan`: the newest N, everything
+of the last two days, the newest of each day for 30 days and of each week
+before that (in the house's time zone), every manual one, and for 90 days
+every one taken before a restore or a world change.
 
 How it changes history, and why it is safe (#2002: the old prune moved
 `refs/heads/main` to the very first snapshot, and did nothing on `master`):
@@ -22,8 +20,14 @@ How it changes history, and why it is safe (#2002: the old prune moved
 * The branch moves only when the new newest commit's tree is identical to
   the old one's, and only if the branch has not moved meanwhile.
 * The old branch tip is kept as `refs/bruh-minecraft/before-prune` until
-  the next run, and git's reflog keeps it too, for a day. Nothing is garbage
-  collected here: tidy-backups.sh does that, and leaves what either names.
+  the next run, and git's reflog keeps it too, for a day. Every run that
+  drops over `BIG` snapshots also keeps its own for a week, under
+  `refs/bruh-minecraft/before-big-prune/`: the first run after an update, a
+  much lower keep count or a clock that was wrong takes out what a person
+  could still restore the day before. The week is counted from run to run, a
+  day at most at a time (`age_copies`), so a wrong clock cannot end it early.
+  Nothing is garbage collected here: tidy-backups.sh does that, and leaves
+  what any of them names.
 * The working tree and the index are never touched: the tree HEAD names is
   the same before and after.
 
@@ -35,13 +39,19 @@ from __future__ import annotations
 import argparse
 import datetime as dt
 import importlib.util
+import json
 import os
 import subprocess
 import sys
+import time
 from pathlib import Path
 
 PRUNED_REF = "refs/bruh-minecraft/pruned"
 BACKUP_REF = "refs/bruh-minecraft/before-prune"
+WEEK_REF = "refs/bruh-minecraft/before-big-prune"
+BIG = 48                 # more dropped at once than an ordinary run ever does
+WEEK_S = 7 * 86400
+AGES = "bruh-minecraft-copies.json"    # in the .git folder: how old each copy is
 
 
 def _load_snapshots():
@@ -112,6 +122,33 @@ def show(commits: list[dict], why: list[str | None], branch: str) -> None:
         print(f"  {c['sha'][:10]}  {when}  {c['kind'] or '-':<22} players={who:<3} {state}")
 
 
+def age_copies(repo: str) -> None:
+    """Let go of the week-long copies that have had their week.
+
+    Each run adds the time since the last one to every copy's age, never less
+    than nothing and never more than a day. A clock that jumps costs a copy a
+    day of its week at most, and a house that backs up rarely keeps it longer."""
+    refs = git(repo, "for-each-ref", "--format=%(refname)", WEEK_REF, check=False).split()
+    book = Path(git(repo, "rev-parse", "--absolute-git-dir").strip()) / AGES
+    now = int(time.time())
+    try:
+        old = json.loads(book.read_text())
+        step = max(0, min(86400, now - int(old["seen"])))
+        ages = {str(k): int(v) + step for k, v in old["ages"].items()}
+    except (OSError, ValueError, KeyError, TypeError, AttributeError):
+        ages = {}       # nobody knows: every copy's week starts now
+    kept = {ref: ages.get(ref, 0) for ref in refs if ages.get(ref, 0) < WEEK_S}
+    for ref in refs:
+        if ref not in kept:
+            git(repo, "update-ref", "-d", ref, check=False)
+    if not kept:
+        book.unlink(missing_ok=True)
+        return
+    part = book.with_suffix(".part")
+    part.write_text(json.dumps({"seen": now, "ages": kept}))
+    part.replace(book)
+
+
 def rewrite(repo: str, branch: str, tip: str, commits: list[dict],
             why: list[str | None]) -> str:
     oldest_first = list(zip(reversed(commits), reversed(why)))
@@ -144,8 +181,10 @@ def rewrite(repo: str, branch: str, tip: str, commits: list[dict],
         if git(repo, "rev-list", "--count", new_tip).strip() != str(kept):
             raise Refused("the rewritten history does not hold every kept snapshot; nothing was changed")
         git(repo, "update-ref", "-m", "bruh-minecraft: before pruning", BACKUP_REF, tip)
+        if len(commits) - kept > BIG:
+            git(repo, "update-ref", f"{WEEK_REF}/{tip[:12]}", tip)
         # Compare-and-swap: refused if a snapshot landed on the branch meanwhile.
-        git(repo, "update-ref", "-m", "bruh-minecraft: pruned old quiet snapshots",
+        git(repo, "update-ref", "-m", "bruh-minecraft: pruned old snapshots",
             branch, new_tip, tip)
     finally:
         git(repo, "update-ref", "-d", PRUNED_REF, check=False)
@@ -165,12 +204,17 @@ def main() -> int:
             return 0
         # The previous run's backup has served its time: one run's worth.
         git(a.repo, "update-ref", "-d", BACKUP_REF, check=False)
+        try:
+            age_copies(a.repo)
+        except OSError as e:
+            print(f"Could not note how old the copies of the history are: {e}", file=sys.stderr)
         dropped = sum(1 for w in why if w is None)
         if not dropped:
             return 0
         rewrite(a.repo, branch, tip, commits, why)
-        print(f"Pruned {dropped} quiet snapshot{'' if dropped == 1 else 's'} from {branch[len('refs/heads/'):]}; "
-              f"kept {len(commits) - dropped}. The history before pruning is {BACKUP_REF} until the next prune.")
+        print(f"Pruned {dropped} old snapshot{'' if dropped == 1 else 's'} from {branch[len('refs/heads/'):]}; "
+              f"kept {len(commits) - dropped}. The history before pruning is "
+              + (f"{WEEK_REF}/{tip[:12]} for a week." if dropped > BIG else f"{BACKUP_REF} until the next prune."))
         return 0
     except Refused as e:
         print(f"Pruning skipped: {e}", file=sys.stderr)

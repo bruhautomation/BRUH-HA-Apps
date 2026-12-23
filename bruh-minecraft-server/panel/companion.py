@@ -27,6 +27,11 @@ and it only ever does what it is asked through the integration's services:
   room beside the child (a wall, water, a protected place around them) the
   nearest safe spot within `NEARBY_REACH` takes them, held to the same
   rules, and the child is told the way in chat and shown it in sparkles.
+  With no such spot, or with the pads out for somebody else, the same
+  question is a page of items to tap (BRUH Sight's, `menu`), which touches
+  no block and nothing they carry; and on a server without the plugin it is
+  numbered in chat and answered by typing the number (`hear_number`). All
+  three end in `_chosen`, so an answer is the same whichever way it came.
 * **Blocks** — `build` and `place_blocks`, the one path that changes
   blocks: it refuses a footprint inside a protected place or on or next to
   a build in the build log, checks every cell is air over natural ground,
@@ -91,6 +96,8 @@ shapes = _beside("bruh_mc_shapes", "shapes.py")
 QUESTION_TIMEOUT = 180        # seconds a pad question waits for an answer
 QUESTION_RETRY = 30           # seconds before trying a site again
 QUESTION_ATTEMPTS = 4
+QUESTION_PATIENCE = 10        # seconds it waits to learn where they are, or for the plugin
+QUESTION_AGAIN = 2            # seconds before asking somebody busy again
 PAD_HOLD = 2.0                # seconds on a pad that make an answer
 RESULT_LINGER = 6             # seconds the answer is shown before the pads go
 LARGE_CHANGE = 64             # blocks: a change this big is snapshotted first
@@ -155,8 +162,13 @@ GENTLE_SOUNDS = frozenset({
 MAX_VOLUME = 0.8
 GIFT_MAX = 16
 # Ground the companion may build on: terrain, never something somebody placed.
-NATURAL_GROUND = ("#minecraft:dirt", "#minecraft:sand", "#minecraft:base_stone_overworld",
-                  "minecraft:gravel", "minecraft:snow_block")
+# Grass is named, not left to `#minecraft:dirt`: from 26.1 that tag holds only
+# dirt, and no pad or build could go on a lawn. Newest blocks last: a server
+# that does not know one gives no answer, and the test ends there.
+NATURAL_GROUND = ("minecraft:grass_block", "#minecraft:dirt", "#minecraft:sand",
+                  "#minecraft:base_stone_overworld", "minecraft:gravel", "minecraft:snow_block",
+                  "minecraft:podzol", "minecraft:mycelium", "minecraft:moss_block",
+                  "minecraft:mud")
 # Blocks and items the companion never uses, whoever asks.
 _FORBIDDEN = re.compile(
     r"tnt|lava|fire|magma|command|structure|jigsaw|spawner|portal|skull|head|cactus|"
@@ -660,6 +672,8 @@ class Zones:
     built inside a protected one. A companion sets them (`set_zone`); the
     rule is held here, next to the blocks."""
 
+    _lock = threading.Lock()        # one for all: the file is the same one
+
     def __init__(self, path: Path):
         self.path = Path(path)
 
@@ -687,17 +701,19 @@ class Zones:
         kind = kind if kind in ("family", "companion") else "family"
         clean = {"name": name, "x": x, "z": z, "radius": radius, "dimension": dim,
                  "protect": bool(zone.get("protect", kind != "companion")), "kind": kind}
-        places = [p for p in self.list() if p.get("name") != name]
-        places.append(clean)
-        _atomic_write_json(self.path, places)
+        with self._lock:        # two at once would lose one, a protected one too
+            places = [p for p in self.list() if p.get("name") != name]
+            places.append(clean)
+            _atomic_write_json(self.path, places)
         return clean
 
     def delete(self, name: str) -> bool:
-        places = self.list()
-        kept = [p for p in places if p.get("name") != name]
-        if len(kept) == len(places):
-            return False
-        _atomic_write_json(self.path, kept)
+        with self._lock:
+            places = self.list()
+            kept = [p for p in places if p.get("name") != name]
+            if len(kept) == len(places):
+                return False
+            _atomic_write_json(self.path, kept)
         return True
 
     def protected_at(self, x: float, z: float, dim: str) -> str | None:
@@ -818,6 +834,7 @@ class SaidLog:
 PARTS_IDLE = 300              # seconds without a part before a message is let go
 PARTS_MAX = 20                # numbered parts one message may have
 PARTS_CAP = 4000              # characters of the whole message
+_NUMBER = re.compile(r"\s*(\d)\s*[.)!]?\s*")
 _PART = re.compile(r"\s*(\d{1,2})[.):]?\s+(\S.*)", re.S)
 
 
@@ -1007,8 +1024,11 @@ class Companion:
                  accounts: Callable[[], dict] | None = None,
                  reader: Callable[[str, tuple], Any] | None = None,
                  reading: Callable[[], Any] | None = None,
+                 menu: Callable[[dict], dict | None] | None = None,
                  clock: Callable[[], float] = time.time):
         self.col = collector
+        # A question as a page of items on the player's screen (`Sight.choice`).
+        self.menu = menu or (lambda payload: None)
         # The world's blocks as saved (the panel's: `save-all flush`, then
         # mcmap's region reader): `reader(dimension, (x1, y1, z1, x2, y2, z2))`
         # → {(x, y, z): block state}, or why not (mcmap.Unread, or None).
@@ -1043,6 +1063,10 @@ class Companion:
         self._lock = threading.RLock()
         self.live: dict[str, dict[str, Any]] = {}     # action id -> its live state
         self.asking: dict[str, Any] | None = None     # the open pad question
+        # The open questions that are not on pads, by question id, and the
+        # waiting ones being tried: {since, pads: whether pads are worth it}.
+        self.pages: dict[str, dict[str, Any]] = {}
+        self.trying: dict[str, dict[str, Any]] = {}
         self.swept = False
         self.state = "idle"
         self.last_note = ""
@@ -1077,7 +1101,7 @@ class Companion:
                 cur["model"] = str(model)[:60]
             cur["at"] = int(self.clock())
             _atomic_write_json(self.identity_path, cur)
-            if not cur["active"] and (self.live or self.asking) and self.col.sessions:
+            if not cur["active"] and self._busy() and self.col.sessions:
                 self._wind_down("The companion was switched off.")
             return cur
 
@@ -1123,6 +1147,8 @@ class Companion:
 
     def _online(self, player: str) -> str | None:
         """The online player a name means (case and Bedrock prefix ignored)."""
+        if player in self.col.sessions:
+            return player
         want = bare(player)
         return next((p for p in sorted(self.col.sessions) if bare(p) == want), None)
 
@@ -1156,8 +1182,12 @@ class Companion:
             self._sparkle_at_tag(tag, 10, "minecraft:poof")
         self._try(f"minecraft:kill @e[tag={tag}]")
 
+    def _busy(self) -> bool:
+        """Whether something of the companion's is in the world, or on a screen."""
+        return bool(self.live or self.asking or self.pages)
+
     def interval(self, default: float) -> float:
-        return FAST_INTERVAL if (self.asking or self.live) else default
+        return FAST_INTERVAL if self._busy() or self.trying else default
 
     # -- one beat ------------------------------------------------------------
     def step(self) -> None:
@@ -1169,23 +1199,28 @@ class Companion:
         online = list(self.col.sessions)
         self._let_go_parts()
         if not online:
-            if self.live or self.asking:
+            if self._busy():
                 self._wind_down("Everyone left.")
+            self.trying.clear()
             self.swept = False
             self.state = "idle"
             return
+        if not self.col.reachable:
+            return      # nothing said to it now arrives: what is going on waits
         if not self.swept:
             # Anything an earlier run of this panel (or the old engine) left.
             self._try(f"minecraft:kill @e[tag={TAG},tag=!{self.epoch}]")
             for selector in legacy.kill_selectors():
                 self._try(f"minecraft:kill {selector}")
             self._sweep_bars(now, saved=self._saved_bars())
+            self._pick_up_questions()
             self.swept = True
         elif now - self._bars_tried >= BAR_RETRY:
             self._sweep_bars(now)
         self._run_live(now)
         self._run_questions(online, now)
-        self.state = "asking" if self.asking else "acting" if self.live else "idle"
+        self.state = ("asking" if self.asking or self.pages else
+                      "acting" if self.live else "idle")
 
     def _let_go_parts(self) -> None:
         """A message in parts nobody finished is dropped, and its player told
@@ -1488,6 +1523,8 @@ class Companion:
             self._end_live(aid, "done")
         if self.asking:
             self._close_question(requeue=True, note=why)
+        for qid in list(self.pages):
+            self._close_page(qid, requeue=True, note=why)
         self.last_note = why
         if not self.col.sessions:
             # Nobody to watch: give the connection back, as the collector does.
@@ -2214,13 +2251,36 @@ class Companion:
             self.questions.put(q)
             return q
 
+    def _pick_up_questions(self) -> None:
+        """Questions an earlier run of this panel was asking when it stopped:
+        nobody is listening for their answers any more, so what is left of
+        their pads or page goes and they are asked again."""
+        for q in self.questions.list("open"):
+            if q.get("shown") == "menu":
+                self.menu({"id": f"{q['id']}.{q['attempts']}", "close": True})
+            act = self.actions.get(q.get("action") or "")
+            if act and undoable(act):
+                self._restore(act)
+                act.update(status="done", ended_at=int(self.clock()))
+                self.actions.put(act)
+            self._put_back(q, requeue=True)
+
     def _run_questions(self, online: list[str], now: float) -> None:
         if self.asking:
             self._watch_pads(now)
-            return
-        for q in sorted(self.questions.list("queued"), key=lambda q: q.get("created_at") or 0):
-            if q["player"] not in online or now < (q.get("next_try") or 0):
+        for qid in list(self.pages):
+            self._watch_page(qid, now)
+        asked = {p["player"] for p in self.pages.values()}
+        if self.asking:
+            asked.add(self.asking["player"])
+        waiting = self.questions.list("queued")
+        self.trying = {q["id"]: self.trying[q["id"]] for q in waiting
+                       if q["id"] in self.trying and self._online(q["player"])}
+        for q in sorted(waiting, key=lambda q: q.get("created_at") or 0):
+            who = self._online(q["player"])
+            if who is None or who in asked or now < (q.get("next_try") or 0):
                 continue
+            q["player"] = who
             self._pose(q, now)
             return
 
@@ -2344,17 +2404,23 @@ class Companion:
         return None, {}
 
     def _pose(self, q: dict[str, Any], now: float) -> None:
+        """Put a question to its player: on pads, else on a page."""
+        tried = self.trying.setdefault(q["id"], {"since": now, "pads": True})
+        if self.asking is None and tried["pads"]:
+            if self._pos(q["player"]) is None and now - tried["since"] < QUESTION_PATIENCE:
+                return      # they have only just joined
+            if self._put_pads(q, now):
+                return
+            tried["pads"] = False
+        self._put_page(q, now, tried["since"])
+
+    def _put_pads(self, q: dict[str, Any], now: float) -> bool:
+        """Two or three pads beside the player; False when none can go there."""
         player = q["player"]
         opts = q["options"]
-        cells, layout, why = self._site(player, len(opts))
-        q["attempts"] = int(q.get("attempts") or 0) + 1
+        cells, layout, _why = self._site(player, len(opts))
         if cells is None:
-            q["note"] = why
-            q["next_try"] = int(now + QUESTION_RETRY)
-            if q["attempts"] >= QUESTION_ATTEMPTS:
-                q["status"] = "expired"
-            self.questions.put(q)
-            return
+            return False
         name = speaker_name(q.get("name"), self.identity()["name"])
         act = self.actions.start(
             "pads", player, f"{name} asked {q.get('person') or player}: {q['text']} "
@@ -2369,11 +2435,7 @@ class Companion:
         if why:
             act.update(status="failed", ended_at=int(now), note=why[:200])
             self.actions.put(act)
-            q.update(note=why, next_try=int(now + QUESTION_RETRY))
-            if q["attempts"] >= QUESTION_ATTEMPTS:
-                q["status"] = "expired"
-            self.questions.put(q)
-            return
+            return False
         mid = layout["pads"]
         cx = (mid[0]["min_x"] + mid[-1]["min_x"]) / 2 + 1
         cz = (mid[0]["min_z"] + mid[-1]["min_z"]) / 2 + 1
@@ -2395,9 +2457,8 @@ class Companion:
                     f"{away['blocks']} blocks {away['toward']}. Follow the sparkles!")
             self._tell(player, line, name, colour(q.get("colour")))
             self.said.add(to=[player], text=line, name=name, by="")
-        q.update(status="open", asked_at=int(now), action=act["id"], note="",
-                 away=({"blocks": away["blocks"], "toward": away["toward"]} if away else None))
-        self.questions.put(q)
+        self._opened(q, now, "pads", action=act["id"],
+                     away=({"blocks": away["blocks"], "toward": away["toward"]} if away else None))
         self.asking = {"qid": q["id"], "player": player, "action": act["id"],
                        "layout": layout, "on": {}, "since": now, "beats": 0,
                        "answered": None, "remove_at": None}
@@ -2406,6 +2467,100 @@ class Companion:
                                  + (f"{away['blocks']} blocks {away['toward']} of "
                                     if away else "beside ")
                                  + f"{q.get('person') or player}"})
+        return True
+
+    def _opened(self, q: dict[str, Any], now: float, shown: str, action: str | None = None,
+                away: dict[str, Any] | None = None) -> None:
+        self.trying.pop(q["id"], None)
+        q.update(status="open", asked_at=int(now), shown=shown, action=action, away=away,
+                 note="", attempts=int(q.get("attempts") or 0) + 1)
+        self.questions.put(q)
+
+    def _put_page(self, q: dict[str, Any], now: float, since: float) -> None:
+        """The question without pads: a page of items on their screen, or
+        numbered in chat where the plugin that draws the page is not."""
+        player, opts = q["player"], q["options"]
+        name = speaker_name(q.get("name"), self.identity()["name"])
+        # One id a showing (the question's and which try it is): a page that
+        # was shut is never opened again by it.
+        page = {"id": f"{q['id']}.{int(q.get('attempts') or 0) + 1}", "player": player,
+                "since": now, "shown": "menu", "choices": len(opts), "typed": None}
+        got = self.menu({"id": page["id"], "player": player, "title": q["text"],
+                         "options": [{"label": o["label"],
+                                      "items": [i for i in (o.get("item"), o["picture"]) if i]}
+                                     for o in opts]})
+        state = (got or {}).get("state")
+        if state != "open" and (got or now - since < QUESTION_PATIENCE):
+            if now - since < QUESTION_TIMEOUT:
+                q["next_try"] = now + QUESTION_AGAIN
+            else:
+                q.update(status="expired", note="They were busy with something else the whole time.")
+            self.questions.put(q)
+            return
+        if state != "open":
+            page["shown"] = "chat"
+            choices = " ".join(f"{i}: {o['label']}." for i, o in enumerate(opts, 1))
+            for line in (q["text"], f"{choices} Type the number to answer."):
+                self._tell(player, line, name, colour(q.get("colour")))
+                self.said.add(to=[player], text=line, name=name, by="")
+        self._chime(player, pitches=(1.0, 1.5))
+        self.pages[q["id"]] = page
+        self._opened(q, now, page["shown"])
+        self.col.record({"kind": "companion", "player": player,
+                         "text": f"{name} asked {q.get('person') or player} "
+                                 + ("with items to pick from" if page["shown"] == "menu"
+                                    else "in chat")
+                                 + f": {q['text']} ({' or '.join(o['label'] for o in opts)})"})
+
+    def hear_number(self, player: str, said: str) -> bool:
+        """A chat line that is the number of a choice put to this player in
+        chat: the next beat answers with it, and nobody else need hear it."""
+        m = _NUMBER.fullmatch(said)
+        for page in list(self.pages.values()) if m else ():
+            if page["shown"] == "chat" and page["player"] == player \
+                    and 1 <= int(m.group(1)) <= page["choices"]:
+                page["typed"] = int(m.group(1)) - 1
+                return True
+        return False
+
+    def _watch_page(self, qid: str, now: float) -> None:
+        page = self.pages[qid]
+        q = self.questions.get(qid)
+        if q is None or q.get("status") != "open":
+            self._close_page(qid, requeue=False)
+            return
+        if page["player"] not in self.col.sessions:
+            self._close_page(qid, requeue=True, note=f"{page['player']} left before answering.")
+            return
+        picked, state = page["typed"], "open"
+        if page["shown"] == "menu":
+            got = self.menu({"id": page["id"]}) or {}
+            state = got.get("state") or "open"
+            picked = got.get("index") if state == "picked" else None
+        if isinstance(picked, int) and 0 <= picked < len(q["options"]):
+            del self.pages[qid]
+            self._chosen(q, picked, page["player"], now)
+        elif state == "closed":
+            self._close_page(qid, requeue=False, note="Closed without choosing.")
+        elif state in ("gone", "unknown"):
+            self._close_page(qid, requeue=True, note="It was closed before they could answer.")
+        elif now - page["since"] > QUESTION_TIMEOUT:
+            self._close_page(qid, requeue=False, note="Nobody answered.")
+
+    def _close_page(self, qid: str, requeue: bool, note: str = "") -> None:
+        page = self.pages.pop(qid)
+        if page["shown"] == "menu":
+            self.menu({"id": page["id"], "close": True})
+        q = self.questions.get(qid)
+        if q and q.get("status") == "open":
+            self._put_back(q, requeue, note)
+
+    def _put_back(self, q: dict[str, Any], requeue: bool, note: str = "") -> None:
+        """A question that ended with no answer: asked again later, or over."""
+        again = requeue and int(q.get("attempts") or 0) < QUESTION_ATTEMPTS
+        q.update(status="queued" if again else "expired", note=note,
+                 next_try=int(self.clock() + QUESTION_RETRY))
+        self.questions.put(q)
 
     def _icon(self, dim: str, pic: dict[str, int], item: str, tag: str, act_tag: str) -> None:
         """An option's item, floating still above its picture block: an item
@@ -2430,7 +2585,7 @@ class Companion:
                 self._close_question(requeue=False)
             return
         if now - a["since"] > QUESTION_TIMEOUT:
-            self._close_question(requeue=False, note="Nobody stood on a pad.", status="expired")
+            self._close_question(requeue=False, note="Nobody stood on a pad.")
             return
         a["beats"] += 1
         p = quote_name(a["player"])
@@ -2475,14 +2630,11 @@ class Companion:
         if q is None:
             self._close_question(requeue=False)
             return
-        chosen = q["options"][i]
-        others = [o for j, o in enumerate(q["options"]) if j != i]
         lay = a["layout"]
         pad = lay["pads"][i]
         gone = [p for j, p in enumerate(lay["pads"]) if j != i]
         dim = lay["dim"]
-        player = a["player"]
-        self._chime(player, pitches=(1.0, 1.26, 1.5, 2.0), volume=0.7)
+        self._chosen(q, i, a["player"], now)
         self._try(f"minecraft:execute in {dim} run minecraft:particle minecraft:happy_villager "
                   f"{pad['min_x'] + 1} {lay['y'] + 1} {pad['min_z'] + 1} 1 1 1 0 40")
         # The result in the world: the other pictures (and their items) go,
@@ -2497,15 +2649,22 @@ class Companion:
             for j in range(len(lay["pads"])):
                 if j != i and q["options"][j].get("item"):
                     self._try(f"minecraft:kill @e[tag={act['tag']}{ICON_TAG}{j}]")
+        if a.get("action"):
+            self._sparkle_at_tag(f"{TAG}_" + a["action"].split("-")[1], 20)
+        a.update(answered=i, remove_at=now + RESULT_LINGER)
+
+    def _chosen(self, q: dict[str, Any], i: int, player: str, now: float) -> None:
+        """An answer, however it was given: the chime, the gift, the record
+        and the event for Home Assistant."""
+        chosen = q["options"][i]
+        others = [o for j, o in enumerate(q["options"]) if j != i]
+        self._chime(player, pitches=(1.0, 1.26, 1.5, 2.0), volume=0.7)
         if chosen.get("gift"):
             self._try(f"minecraft:give {quote_name(player)} {chosen['gift']} "
                       f"{chosen.get('gift_count', 1)}")
-        if a.get("action"):
-            self._sparkle_at_tag(f"{TAG}_" + a["action"].split("-")[1], 20)
         q.update(status="answered", answer=chosen["label"], answered_at=int(now))
         self.questions.put(q)
-        a.update(answered=i, remove_at=now + RESULT_LINGER)
-        self.col.record({"kind": "companion", "player": player, "action": a["action"],
+        self.col.record({"kind": "companion", "player": player, "action": q.get("action"),
                          "text": f"{q.get('person') or player} chose {chosen['label']}"})
         try:
             self.emit_fn("bruh_minecraft_answer", {
@@ -2517,7 +2676,7 @@ class Companion:
         except Exception:  # noqa: BLE001 — Home Assistant away is not the game's problem
             pass
 
-    def _close_question(self, requeue: bool, note: str = "", status: str | None = None) -> None:
+    def _close_question(self, requeue: bool, note: str = "") -> None:
         a, self.asking = self.asking, None
         if not a:
             return
@@ -2530,15 +2689,7 @@ class Companion:
             self.actions.put(act)
         q = self.questions.get(a["qid"])
         if q and q.get("status") == "open":
-            if status:
-                q["status"] = status
-            elif requeue and q.get("attempts", 0) < QUESTION_ATTEMPTS:
-                q["status"] = "queued"
-            else:
-                q["status"] = "expired"
-            q["note"] = note
-            q["next_try"] = int(self.clock() + QUESTION_RETRY)
-            self.questions.put(q)
+            self._put_back(q, requeue, note)
 
     # -- undo -------------------------------------------------------------------
     def undo(self, action_id: str) -> dict[str, Any]:
@@ -2599,12 +2750,13 @@ class Companion:
     def brief(self) -> dict[str, Any]:
         """The small view for world.json and Home Assistant."""
         last = self.actions.list(1)
-        open_q = self.asking and self.questions.get(self.asking["qid"])
+        qid = self.asking["qid"] if self.asking else next(iter(list(self.pages)), None)
+        open_q = self.questions.get(qid) if qid else None
         ident = self.identity()
         return {"active": ident["active"], "name": ident["name"], "colour": ident["colour"],
                 "state": self.state,
                 "queued_questions": len(self.questions.list("queued")),
-                "open_question": ({k: open_q.get(k) for k in ("id", "person", "text")}
+                "open_question": ({k: open_q.get(k) for k in ("id", "person", "text", "shown")}
                                   if open_q else None),
                 "last_action": ({k: last[0].get(k) for k in ("id", "t", "kind", "player",
                                                              "text", "status")}

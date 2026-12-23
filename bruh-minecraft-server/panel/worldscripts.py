@@ -257,7 +257,7 @@ def _reload(kind: str, name: str, run: Run) -> tuple[bool, str, list[str]]:
             run(f'minecraft:datapack enable "file/{PACK}"', False)
         return True, text, errors
     except Exception as exc:  # noqa: BLE001 — a server that is not running loads it at start
-        return False, f"The server did not answer: {exc}", []
+        return False, str(exc), []
 
 
 def write(server_dir: Path, level: str, version: str, kind: str, name: str, content: str,
@@ -340,7 +340,7 @@ def remove(server_dir: Path, level: str, version: str, kind: str, name: str,
             # Skript unloads a script it disables (renaming it `-name.sk`).
             text = run(f"sk disable {name}.sk", True)
     except Exception as exc:  # noqa: BLE001
-        reached, text = False, f"The server did not answer: {exc}"
+        reached, text = False, str(exc)
     path.unlink(missing_ok=True)
     if kind == "skript":
         path.with_name(f"-{name}.sk").unlink(missing_ok=True)
@@ -348,7 +348,7 @@ def remove(server_dir: Path, level: str, version: str, kind: str, name: str,
         try:
             text = run("minecraft:reload", True)
         except Exception as exc:  # noqa: BLE001
-            reached, text = False, f"The server did not answer: {exc}"
+            reached, text = False, str(exc)
     record.pop(key, None)
     write_record(server_dir, record)
     return {"removed": name, "kind": kind, "unloaded": reached, "reply": text.strip()}

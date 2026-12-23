@@ -43,6 +43,7 @@ and does the reload a datapack can take live.
 """
 from __future__ import annotations
 
+import functools
 import hashlib
 import json
 import os
@@ -207,8 +208,32 @@ def published_as(project: dict, kind: str) -> bool:
     return project.get("project_type") == kind
 
 
+# A loader's name as a part of a version number ("2.0-paper", "bukkit-2.6"):
+# the builds of one release differ in it, the release does not.
+_LOADER_PART = re.compile(
+    r"(?:^|(?<=[-+_. ]))(?:"
+    + "|".join(sorted({n for names in (*PLUGIN_LOADERS.values(), *MOD_LOADERS.values())
+                       for n in names}))
+    + r")(?:[-+_. ]|$)")
+
+
+def _release(version: dict) -> str:
+    """The release a build belongs to, or "" when it has no number."""
+    number = str(version.get("version_number") or "").lower()
+    return _LOADER_PART.sub("", number).strip("-+_. ")
+
+
+def _loader_rank(version: dict, loaders: list[str]) -> int:
+    """How far down this server's list the build's best loader is."""
+    has = set(version.get("loaders") or [])
+    return next((i for i, name in enumerate(loaders) if name in has), len(loaders))
+
+
 def pick_version(versions: list[dict], loaders: list[str], version: str) -> dict | None:
-    """The newest release (else newest anything) this server can load."""
+    """The newest release (else newest anything) this server can load, and of
+    that release's builds the one made for this server: `loaders` is in order
+    of preference, and a project may publish a Paper jar and a Spigot jar of
+    one release seconds apart, in either order."""
     fits = []
     for v in versions or []:
         if not isinstance(v, dict):
@@ -223,10 +248,10 @@ def pick_version(versions: list[dict], loaders: list[str], version: str) -> dict
     if not fits:
         return None
     fits.sort(key=lambda v: str(v.get("date_published") or ""), reverse=True)
-    for v in fits:
-        if v.get("version_type") == "release":
-            return v
-    return fits[0]
+    fits = [v for v in fits if v.get("version_type") == "release"] or fits
+    release = _release(fits[0])
+    same = [v for v in fits if release and _release(v) == release] or fits[:1]
+    return min(same, key=lambda v: _loader_rank(v, loaders))
 
 
 def primary_file(version: dict) -> dict:
@@ -624,7 +649,8 @@ def update_state(row: dict, versions: list, loaders: list[str], game_version: st
     same choice `install` makes), so what this says is what the button does.
     The installed build counts as current when it is that build, or when it
     is in the list and was published no earlier (somebody on a beta newer
-    than the newest release is not offered a step back).
+    than the newest release is not offered a step back). Another build of
+    the same release that suits this server less is not current.
     """
     chosen = pick_version(versions, loaders, game_version)
     if chosen is None:
@@ -637,6 +663,9 @@ def update_state(row: dict, versions: list, loaders: list[str], game_version: st
     mine = next((v for v in versions or [] if isinstance(v, dict) and (
         (have_id and v.get("id") == have_id)
         or (not have_id and have_num and v.get("version_number") == have_num))), None)
+    if mine and _loader_rank(mine, loaders) > _loader_rank(chosen, loaders) \
+            and _release(mine) == _release(chosen) != "":
+        return {"state": "available", "version": chosen.get("version_number") or ""}
     if mine and str(mine.get("date_published") or "") >= str(chosen.get("date_published") or ""):
         return {"state": "current", "version": have_num}
     return {"state": "available", "version": chosen.get("version_number") or ""}
@@ -875,14 +904,17 @@ def set_enabled(ctx: Context, kind: str, name: str, on: bool) -> dict:
     return {"kind": kind, "file": target.name, "on": on}
 
 
-# Plugins that break each other when both load, as (remove, keep) by the name
-# each declares, lower case, letters and digits only. The kept one already
-# does the other's job. The panel names both in one notice at the top of the
-# list (turn the first off, or keep both); nothing is changed for the owner,
-# and a pair with one of them turned off is no conflict.
-CONFLICTS: tuple[tuple[str, str], ...] = (
+# Plugins that should not both run, as (remove, keep, what both do) by the name
+# each declares, lower case, letters and digits only. With nothing in the
+# third place they break each other when both load, because the kept one
+# already does the other's job; with something there both work, and the pair
+# is advice. The panel names both in one notice at the top of the list (turn
+# the first off, or keep both); nothing is changed for the owner, and a pair
+# with one of them turned off is no conflict.
+CONFLICTS: tuple[tuple[str, str, str], ...] = (
     # FastAsyncWorldEdit carries WorldEdit's commands and API itself.
-    ("worldedit", "fastasyncworldedit"),
+    ("worldedit", "fastasyncworldedit", ""),
+    ("stellarprotect", "coreprotect", "write down every block that is changed"),
 )
 
 
@@ -894,7 +926,7 @@ def mark_conflicts(items: list[dict]) -> None:
     """Give each row of a known-conflicting pair `conflict`: the other row's
     title and which of the two to remove. Read per kind, so a plugin never
     conflicts with a mod of the same name."""
-    for remove, keep in CONFLICTS:
+    for remove, keep, both in CONFLICTS:
         for kind in ("plugin", "mod"):
             rows = [it for it in items if it["kind"] == kind and it["status"] != "off"]
             gone = [it for it in rows if it.get("name_key") == remove]
@@ -903,10 +935,12 @@ def mark_conflicts(items: list[dict]) -> None:
                 continue
             for it in gone:
                 it["conflict"] = {"with": kept[0]["title"], "remove": it["title"],
-                                  "keep": kept[0]["title"], "remove_this": True}
+                                  "keep": kept[0]["title"], "remove_this": True,
+                                  "both": both}
             for it in kept:
                 it["conflict"] = {"with": gone[0]["title"], "remove": gone[0]["title"],
-                                  "keep": it["title"], "remove_this": False}
+                                  "keep": it["title"], "remove_this": False,
+                                  "both": both}
 
 
 def _bundled(kind: str, name: str) -> bool:
@@ -1030,9 +1064,27 @@ def _title_from_file(name: str) -> str:
     return re.sub(r"[-_]+", " ", stem).strip() or name
 
 
+# A plugin's data is worth a word on its row from this size on.
+DATA_WORTH_SAYING = 100 * 2**20
+
+
+def _plugin_facts(facts: dict, declared: dict, file: str, status: str) -> dict:
+    """How much room this plugin's data takes, once that is a lot, and what it
+    complained about since the server started, if this file is the one that
+    was loaded then."""
+    name = declared.get("name") or ""
+    size = (facts.get("data") or {}).get(_ident(name), 0) if name else 0
+    log = facts.get("log")
+    said = (log.about(name, declared.get("version") or "", file)
+            if log and status in ("active", "next_start") else {})
+    return {"data_bytes": size if size >= DATA_WORTH_SAYING else 0,
+            "log_line": said.get("line", ""), "log_count": said.get("count", 0)}
+
+
 def world_contents(ctx: Context, *, running: bool, started_at: float | None,
                    active_pack: str, changes: list[dict] | None = None,
-                   origins: dict[str, dict] | None = None) -> dict:
+                   origins: dict[str, dict] | None = None,
+                   facts: dict | None = None) -> dict:
     """Every plugin, mod, data pack and resource pack this world has.
 
     Read off the folders rather than the browser's record, because a jar
@@ -1052,7 +1104,14 @@ def world_contents(ctx: Context, *, running: bool, started_at: float | None,
     A data pack says who made it when a record does (`origins`, from
     datapack_origins, and the pack's own pack.mcmeta marker); with no
     record it is one added outside the panel.
+
+    `facts` is what addon_facts.py found out: `packs_off`, the data packs the
+    world itself has switched off (they are in their folder, so the list
+    would call them enabled); `data`, bytes per plugin; and `log`, its
+    LogComplaints. What is missing from it is not known, and nothing is said.
     """
+    facts = facts or {}
+    packs_off = facts.get("packs_off") or set()
     manifest = read_manifest(ctx.server_dir)
     by_file = {(row.get("kind"), row.get("file")): (pid, row) for pid, row in manifest.items()}
     pending = list(changes or [])
@@ -1061,6 +1120,8 @@ def world_contents(ctx: Context, *, running: bool, started_at: float | None,
 
     def status_for(kind: str, path: Path) -> str:
         if kind in ("plugin", "mod", "datapack") and path.name.endswith(OFF_SUFFIX):
+            return "off"
+        if kind == "datapack" and path.name in packs_off:
             return "off"
         if kind == "resourcepack":
             if path.name != active_pack:
@@ -1106,8 +1167,7 @@ def world_contents(ctx: Context, *, running: bool, started_at: float | None,
             pid, row = by_file.get((kind, _on_name(kind, path.name)), ("", {}))
             if not row and _bundled(kind, path.name):
                 continue  # listed under Server software, with its version
-            declared = ({} if row or kind not in ("plugin", "mod")
-                        else plugin_meta(path))
+            declared = plugin_meta(path) if kind in ("plugin", "mod") else {}
             status = status_for(kind, path)
             origin = {}
             if kind == "datapack" and not row:
@@ -1136,6 +1196,10 @@ def world_contents(ctx: Context, *, running: bool, started_at: float | None,
                 "needed_by": needed_by(manifest, pid) if pid else [],
                 "status": status,
                 "status_text": STATUS_TEXT[status],
+                "off_in_world": status == "off" and kind == "datapack"
+                and path.name in packs_off,
+                **(_plugin_facts(facts, declared, path.name, status)
+                   if kind == "plugin" else {}),
                 "removable": not kept and (bool(row) or _removable(ctx, kind, path.name)),
                 "updatable": bool(pid) and status != "off",
                 "can_turn_off": (kind in ("plugin", "mod", "datapack") and not kept
@@ -1202,6 +1266,16 @@ def plugin_meta(jar: Path) -> dict:
     mods carry `fabric.mod.json`. A jar that says nothing gets {} and the
     list falls back to its file name.
     """
+    try:
+        info = Path(jar).stat()
+    except OSError:
+        return {}
+    return dict(_read_plugin_meta(str(jar), info.st_mtime_ns, info.st_size))
+
+
+@functools.lru_cache(maxsize=256)
+def _read_plugin_meta(jar: str, _mtime: int, _size: int) -> dict:
+    """plugin_meta, once per file: the list is asked for every few seconds."""
     import zipfile
     out: dict[str, str] = {}
     try:
@@ -1232,9 +1306,32 @@ def plugin_version(jar: Path) -> str:
     return plugin_meta(jar).get("version", "")
 
 
+CHECKS_NAME = ".bruh-checks.json"  # written by scripts/note-check.py
+CHECK_RESULTS = ("updated", "current", "kept", "failed")
+
+
+def _last_check(checks: dict, jar: str) -> dict:
+    """When a newer build of this jar was last looked for and what came of
+    it, as the installer wrote it down; {} when no installer has looked."""
+    row = checks.get(jar)
+    if not isinstance(row, dict) or row.get("result") not in CHECK_RESULTS:
+        return {}
+    try:
+        return {"at": int(row["checked_at"]), "result": row["result"],
+                "why": str(row.get("why") or "")[:200]}
+    except (KeyError, TypeError, ValueError):
+        return {}
+
+
 def components(server_dir: Path) -> list[dict]:
-    """The crossplay plugins and mods the add-on installs, with their versions."""
+    """The crossplay plugins and mods the add-on installs, with their versions,
+    and when each was last looked up."""
     out = []
+    try:
+        checks = json.loads((Path(server_dir) / CHECKS_NAME).read_text())
+    except (OSError, ValueError):
+        checks = {}
+    checks = checks if isinstance(checks, dict) else {}
     jars = [*(Path(server_dir) / "plugins").glob("*.jar"),
             *(p for p in (Path(server_dir) / "mods").glob("*.jar")
               if p.name.lower() in BUNDLED_MODS)]
@@ -1244,13 +1341,18 @@ def components(server_dir: Path) -> list[dict]:
             (k for k in BUNDLED_PREFIXES if low.startswith(k)), None)
         if not key:
             continue
-        try:
-            updated = int(jar.stat().st_mtime)
-        except OSError:
-            updated = 0
+        check = _last_check(checks, jar.name)
+        built = 0
+        if jar.parent.name == "plugins" and check.get("result") in ("updated", "current"):
+            # Fetched with the date it was published, which is no news of a check.
+            try:
+                built = int(jar.stat().st_mtime)
+            except OSError:
+                built = 0
         out.append({"key": key, "title": COMPONENT_NAMES[key],
                     "file": jar.name, "version": plugin_version(jar),
-                    "updated_at": updated, "note": COMPONENT_NOTES.get(key, "")})
+                    "built_at": built, "check": check or None,
+                    "note": COMPONENT_NOTES.get(key, "")})
     return out
 
 
