@@ -99,24 +99,26 @@ export function rainfallSummary(daily: DailyRain[], opts: { dormant?: boolean } 
   return { week, month, daysSinceRain, wettest, status, monthExpected };
 }
 
+/** The badge's words name the period: beside this week's rain and the days since
+ *  the last, a bare "Wet" read as wet now. */
 export const DROUGHT_META: Record<DroughtStatus, { label: string; badge: string; bar: string }> = {
   drought: {
-    label: 'Drought',
+    label: 'Last 30 days: drought',
     badge: 'bg-rose-100 text-rose-700 ring-rose-300/60',
     bar: 'bg-rose-400',
   },
   dry: {
-    label: 'Dry',
+    label: 'Last 30 days: dry',
     badge: 'bg-amber-100 text-amber-700 ring-amber-300/60',
     bar: 'bg-amber-400',
   },
   adequate: {
-    label: 'Adequate',
+    label: 'Last 30 days: adequate',
     badge: 'bg-emerald-100 text-emerald-700 ring-emerald-300/60',
     bar: 'bg-emerald-400',
   },
   wet: {
-    label: 'Wet',
+    label: 'Last 30 days: wet',
     badge: 'bg-sky-100 text-sky-700 ring-sky-300/60',
     bar: 'bg-sky-400',
   },
