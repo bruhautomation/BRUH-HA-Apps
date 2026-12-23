@@ -90,6 +90,38 @@
 
   function leave() { location.hash = '#/'; }
 
+  /* Safari on an iPhone keeps its own bars up, and only the Home Screen icon
+     is without them. Said on the opening screen, where there is room. */
+  function homeScreenTip() {
+    const iphone = /iPhone|iPod/.test(navigator.userAgent);
+    if (!iphone || window.top !== window || fullScreen.can() || document.documentElement.classList.contains('standalone')) return null;
+    return el('p', { class: 'dim small' }, 'For the whole screen, choose Share › Add to Home Screen and open Books from its icon.');
+  }
+
+  /* What fills the screen where a book of another shape does not reach: the
+     book's own picture, spread out to the edges and dimmed. It is drawn a
+     few dots wide and stretched, which blurs it: a CSS filter over a moving
+     picture is what Safari draws badly. `draw(source, w, h)` once a page, or
+     a few times a second for a video. */
+  function surround() {
+    const canvas = el('canvas', { class: 'surround', width: 24, height: 14, 'aria-hidden': 'true' });
+    const pen = canvas.getContext('2d');
+    return {
+      node: canvas,
+      draw(source, w, h) {
+        if (!w || !h) return;
+        // Cut to the screen's shape, so it is spread evenly both ways.
+        const wide = canvas.clientWidth / Math.max(1, canvas.clientHeight) || 1;
+        const cutW = Math.min(w, h * wide);
+        const cutH = Math.min(h, w / wide);
+        try {
+          pen.imageSmoothingQuality = 'high';
+          pen.drawImage(source, (w - cutW) / 2, (h - cutH) / 2, cutW, cutH, 0, 0, canvas.width, canvas.height);
+        } catch (_) { /* not ready yet: the next draw will do */ }
+      },
+    };
+  }
+
   /* The opening screen: the cover, and one big button. The tap on it is also
      what lets a tablet play sound, which it will not do unasked. */
   function showStart(book, root, progress, begin) {
@@ -105,6 +137,7 @@
           book.series ? el('span', { class: 'eyebrow' }, book.series + (book.number != null ? ' · Book ' + book.number : '')) : null,
           el('h1', {}, book.title),
           book.author ? el('p', { class: 'dim' }, 'by ' + book.author) : null,
+          homeScreenTip(),
           el('div', { class: 'start-actions' },
             progress
               ? [el('button', { class: 'btn big primary', autofocus: true, onclick: () => begin(progress.pos || null) }, icon('play'), 'Keep going' + (where ? ' · ' + where : '')),
@@ -192,7 +225,7 @@
      place of the three zones. Two fingers down are a pinch, never a tap or a
      swipe; and while `zoomed()` says the page is enlarged, a drag moves the
      page and a tap only brings the bars, so neither can turn it. */
-  function gestures(target, { onNext, onPrev, onMiddle, onTap, onHold, zoomed }) {
+  function gestures(target, { onNext, onPrev, onSwipe, onMiddle, onTap, onHold, zoomed }) {
     let down = null;
     let holdTimer = null;
     const fingers = new Set();
@@ -224,7 +257,8 @@
       if (held) return;
       const enlarged = zoomed ? zoomed() : false;
       if (Math.abs(dx) > 45 && Math.abs(dx) > Math.abs(dy) * 1.4) {
-        if (!enlarged) (dx < 0 ? onNext : onPrev)();
+        if (enlarged) return;
+        if (onSwipe) onSwipe(dx < 0 ? 1 : -1); else (dx < 0 ? onNext : onPrev)();
         return;
       }
       if (!quick || Math.abs(dx) > 12 || Math.abs(dy) > 12) return;
@@ -242,8 +276,11 @@
   /* Pinch to enlarge a page, drag to move it, double-tap to put it back.
      The browser's own zoom is not used: it enlarges the whole app, moves
      everything drawn over the page, and springs back on the next tap. This
-     enlarges `sheet` alone and stays until it is put back. */
-  function zoomer(stage, sheet, signal) {
+     enlarges `sheet` alone and stays until it is put back.
+     A page laid out taller than the screen (`tall()` is its height) starts
+     at its top and is dragged, or moved on by `slide`, without being
+     enlarged. */
+  function zoomer(stage, sheet, signal, tall) {
     let scale = 1;
     let x = 0;
     let y = 0;
@@ -256,14 +293,22 @@
       const box = centre();
       scale = Math.min(5, Math.max(1, scale));
       const reachX = (scale - 1) * box.w / 2;
-      const reachY = (scale - 1) * box.h / 2;
+      const reachY = Math.max(0, scale * Math.max(box.h, tall()) - box.h) / 2;
       x = Math.min(reachX, Math.max(-reachX, x));
       y = Math.min(reachY, Math.max(-reachY, y));
       sheet.style.transition = smooth ? 'transform 0.25s ease' : 'none';
-      sheet.style.transform = scale === 1 ? '' : `translate3d(${x}px, ${y}px, 0) scale(${scale})`;
+      sheet.style.transform = scale === 1 && !y ? '' : `translate3d(${x}px, ${y}px, 0) scale(${scale})`;
       stage.classList.toggle('zoomed', scale > 1.01);
     };
-    const reset = (smooth) => { scale = 1; x = 0; y = 0; apply(smooth); };
+    const reset = (smooth) => { scale = 1; x = 0; y = Infinity; apply(smooth); };   // its top, if it is tall
+    /* On by most of a screen; false when that end is already showing. */
+    const slide = (by) => {
+      if (scale > 1.01) return false;
+      const was = y;
+      y -= by * centre().h * 0.8;
+      apply(true);
+      return Math.abs(y - was) > 8;
+    };
     const hold = () => {
       const points = [...touches.values()];
       if (points.length < 2) { grip = points.length ? { one: { ...points[0] }, x, y } : null; return; }
@@ -292,7 +337,7 @@
         x = mid.x - grip.spot.x * scale;
         y = mid.y - grip.spot.y * scale;
         apply(false);
-      } else if (points.length === 1 && grip.one && scale > 1.01) {
+      } else if (points.length === 1 && grip.one && (scale > 1.01 || tall() > stage.clientHeight + 1)) {
         x = grip.x + (points[0].x - grip.one.x);
         y = grip.y + (points[0].y - grip.one.y);
         apply(false);
@@ -302,7 +347,7 @@
       if (!touches.delete(event.pointerId)) return;
       hold();
       if (touches.size) return;
-      if (scale < 1.08) { reset(true); return; }
+      if (scale < 1.08) { if (scale !== 1) { scale = 1; apply(true); } return; }
       if (travelled < 12) {
         const now = Date.now();
         if (now - lastTap < 320) { reset(true); BB.haptic('soft'); lastTap = 0; } else lastTap = now;
@@ -314,7 +359,7 @@
     for (const name of ['gesturestart', 'gesturechange', 'gestureend']) {
       document.addEventListener(name, (event) => event.preventDefault(), { signal });
     }
-    return { zoomed: () => scale > 1.01, reset };
+    return { zoomed: () => scale > 1.01, reset, slide };
   }
 
   /* The score, as its own track. It plays on while the page waits, which
@@ -419,10 +464,34 @@
       } }, icon('loop'));
     const turnButton = el('button', { class: 'turn', hidden: true, onclick: turn },
       el('span', { class: 'turn-icon', html: BB.icons.turn }), el('span', {}, 'Turn the page'));
-    const stage = el('div', { class: 'vstage' }, video, turnButton);
+    // Where the painting is inside the frame the video draws round it, as
+    // keys [seconds, x, y, w, h] (pictureframe.py). None: shown whole.
+    const picture = book.video.picture && book.video.picture.length ? book.video.picture : null;
+    let fill = BB.store.get('video.fill', true);
+    const fillButton = picture ? el('button', { class: 'round', onclick: (event) => {
+      event.stopPropagation();
+      fill = !fill;
+      BB.store.set('video.fill', fill);
+      placed = '';
+      paintFill();
+    } }) : null;
+    function paintFill() {
+      if (!fillButton) return;
+      const says = fill ? 'Show the whole video' : 'Fill the screen';
+      fillButton.replaceChildren(icon(fill ? 'whole' : 'fill'));
+      fillButton.setAttribute('aria-label', says);
+      fillButton.title = says;
+    }
+    paintFill();
+    const around = surround();
+    let placed = '';
+    let covered = false;
+    let spread = 0;
+    let shown = null;                 // the time of the frame on the screen
+    const stage = el('div', { class: 'vstage' }, around.node, video, turnButton);
     const top = el('div', { class: 'rbar top' },
       el('span', { class: 'home-gap' }),
-      el('span', { class: 'rtitle' }, book.title), counter, fullscreenButton(root));
+      el('span', { class: 'rtitle' }, book.title), counter, fillButton, fullscreenButton(root));
     const bottom = el('div', { class: 'rbar bottom vbar' },
       el('button', { class: 'round', 'aria-label': 'Page before', onclick: (event) => { event.stopPropagation(); back(); } }, icon('back')),
       el('button', { class: 'round', 'aria-label': 'Read this page again', onclick: (event) => { event.stopPropagation(); go(page); } }, icon('again')),
@@ -489,10 +558,69 @@
       paint();
     }
 
+    /* How much of the screen's shape is the painting's at a moment: 0 shows
+       the whole video, 1 the painting. It eases in as the book opens and out
+       as it closes, where there is no painting to show. */
+    function painting(time) {
+      const first = picture[0];
+      const end = picture[picture.length - 1];
+      const ease = (part) => { const p = Math.min(1, Math.max(0, part)); return p * p * (3 - 2 * p); };
+      // A book that is open from the first frame to the last has no covers.
+      const opened = first[0] < 1 ? 1 : ease((time - first[0]) / 1.2);
+      const closed = end[0] > video.duration - 1 ? 1 : ease((end[0] - time) / 1.2);
+      let index = picture.findIndex((key) => key[0] > time);
+      if (index < 0) index = picture.length;
+      const a = picture[Math.max(0, index - 1)];
+      const b = picture[Math.min(picture.length - 1, index)];
+      const part = b[0] > a[0] ? Math.min(1, Math.max(0, (time - a[0]) / (b[0] - a[0]))) : 0;
+      return { much: Math.min(opened, closed), box: [1, 2, 3, 4].map((n) => a[n] + (b[n] - a[n]) * part) };
+    }
+
+    /* Put the video so the painting is as large as the screen allows. The
+       video's own frame then runs out past the edges, where the bars were. */
+    function place(now) {
+      const w = stage.clientWidth;
+      const h = stage.clientHeight;
+      const vw = video.videoWidth;
+      const vh = video.videoHeight;
+      if (!w || !h || !vw || !vh) return;
+      let scale = Math.min(w / vw, h / vh);
+      let midX = 0.5;
+      let midY = 0.5;
+      if (picture && fill) {
+        const { much, box } = painting(shown === null ? video.currentTime : shown);
+        const full = Math.min(w / (box[2] * vw), h / (box[3] * vh));
+        scale *= Math.pow(full / scale, much);
+        midX += (box[0] + box[2] / 2 - 0.5) * much;
+        midY += (box[1] + box[3] / 2 - 0.5) * much;
+      }
+      const left = w / 2 - midX * vw * scale;
+      const top = h / 2 - midY * vh * scale;
+      const next = `translate(${left.toFixed(2)}px, ${top.toFixed(2)}px) scale(${(scale * vw / w).toFixed(5)})`;
+      if (next !== placed) {
+        placed = next;
+        video.style.height = (w * vh / vw).toFixed(2) + 'px';
+        video.style.transform = next;
+        covered = left <= 1 && top <= 1 && left + vw * scale >= w - 1 && top + vh * scale >= h - 1;
+        around.node.hidden = covered;
+      }
+      if (!covered && now - spread > 250) { spread = now; around.draw(video, vw, vh); }
+    }
+
+    /* The time of the frame that is on the screen, where the browser tells:
+       `currentTime` runs a frame or so ahead, and the page would shiver as
+       the camera moves. */
+    function follow(_, frameInfo) {
+      shown = frameInfo.mediaTime;
+      video.requestVideoFrameCallback(follow);
+    }
+    if (video.requestVideoFrameCallback) video.requestVideoFrameCallback(follow);
+
     /* Watched every frame while it plays: `timeupdate` comes four times a
        second, which is late enough to show the start of the next page. */
-    function watch() {
+    function watch(clock) {
       frame = requestAnimationFrame(watch);
+      place(clock);
       if (ended) return;
       const now = video.currentTime;
       if (music) music.follow(now);
@@ -673,7 +801,19 @@
     const bookEl = el('div', { class: 'pbook' }, left, right);
     const sheet = el('div', { class: 'pzoom' }, bookEl);
     const stage = el('div', { class: 'pstage' }, sheet);
-    const zoom = zoomer(stage, sheet, life.signal);
+    let bookHeight = 0;
+    const zoom = zoomer(stage, sheet, life.signal, () => bookHeight);
+    const around = surround();
+    // Fill the width and move down the page, or show all of it at once.
+    // Until someone chooses, a phone held sideways fills: a whole page there
+    // is too small to read.
+    let wantFill = BB.store.get('pages.fill', null);
+    let filled = false;
+    const fillButton = el('button', { class: 'round', onclick: () => {
+      wantFill = !filled;
+      BB.store.set('pages.fill', wantFill);
+      refit();
+    } });
     const counter = el('span', { class: 'counter' });
     const slider = el('input', { type: 'range', class: 'scrub', min: 0, step: 1, 'aria-label': 'Page',
       oninput: () => { counter.textContent = label(Number(slider.value)); }, onchange: () => jump(Number(slider.value)) });
@@ -686,21 +826,25 @@
     const layoutButton = book.layout === 'spread' ? el('button', { class: 'round', 'aria-label': 'One page or two', onclick: () => {
       wantSpread = !wantSpread;
       BB.store.set('pages.spread', wantSpread);
-      arrange(firstPageShown());
+      refit();
     } }) : null;
     const top = el('div', { class: 'rbar top' },
       el('span', { class: 'home-gap' }),
-      el('span', { class: 'rtitle' }, book.title), counter, layoutButton, soundButton, fullscreenButton(root));
+      el('span', { class: 'rtitle' }, book.title), counter, layoutButton, fillButton, soundButton, fullscreenButton(root));
     const bottom = el('div', { class: 'rbar bottom' },
       el('button', { class: 'round', 'aria-label': 'Page before', onclick: () => step(-1) }, icon('back')),
       slider,
       el('button', { class: 'round', 'aria-label': 'Next page', onclick: () => step(1) }, icon('next')));
-    root.append(stage, top, bottom, homeButton());
+    root.append(around.node, stage, top, bottom, homeButton());
     const bars = chrome(root, { linger: 3200 });
 
     function paintButtons() {
       soundButton.replaceChildren(icon(sound ? 'sound' : 'mute'));
       if (layoutButton) layoutButton.replaceChildren(icon(spread ? 'one' : 'two'));
+      const says = filled ? 'Show the whole page' : 'Fill the screen';
+      fillButton.replaceChildren(icon(filled ? 'whole' : 'fill'));
+      fillButton.setAttribute('aria-label', says);
+      fillButton.title = says;
     }
 
     function firstPageShown() {
@@ -727,9 +871,15 @@
         for (let index = 0; index < pages.length; index++) views.push([index]);
       }
       const across = spread ? 2 * ratio : ratio;
-      const width = Math.floor(Math.min(box.width, box.height * across));
+      const whole = Math.min(box.width, box.height * across);
+      // Worth offering only where the whole book leaves the sides empty.
+      const room = whole < box.width * 0.92;
+      filled = room && (wantFill === null ? box.height < 500 : wantFill);
+      const width = Math.floor(filled ? box.width : whole);
+      bookHeight = Math.floor(width / across);
       bookEl.style.width = width + 'px';
-      bookEl.style.height = Math.floor(width / across) + 'px';
+      bookEl.style.height = bookHeight + 'px';
+      fillButton.hidden = !room;
       bookEl.classList.toggle('spread', spread);
       bookEl.classList.toggle('single', !spread);
       at = Math.max(0, views.findIndex((view) => view.includes(keepPage)));
@@ -767,9 +917,19 @@
       settle();
       slider.value = at;
       counter.textContent = label(at);
+      spreadOut();
       for (const near of [views[at + 1], views[at - 1]]) {
         for (const index of near || []) if (index !== null) new Image().src = src(index);
       }
+    }
+
+    /* The page on the screen, spread out behind the book. */
+    function spreadOut() {
+      const pictures = [left, right].filter((holder) => !holder.classList.contains('none')).map((holder) => holder.firstChild);
+      const source = pictures[pictures.length - 1];
+      if (!source) return;
+      const draw = () => around.draw(source, source.naturalWidth, source.naturalHeight);
+      if (source.decode) source.decode().then(draw, () => {}); else source.addEventListener('load', draw, { once: true });
     }
 
     function remember() {
@@ -846,7 +1006,8 @@
       speak();
     }
 
-    const step = (by) => { bars.hide(); turnTo(at + by); };
+    /* Down a page that is taller than the screen first, then on to the next. */
+    const step = (by) => { bars.hide(); if (busy || !zoom.slide(by)) turnTo(at + by); };
     const jump = (target) => turnTo(target);
 
     /* A finger held on a word says it. The words' places were read from the
@@ -893,15 +1054,18 @@
       }
     }
 
-    gestures(stage, { onNext: () => step(1), onPrev: () => step(-1), onMiddle: () => bars.toggle(), onHold: sayWordAt, zoomed: zoom.zoomed });
+    const turnBy = (by) => { bars.hide(); turnTo(at + by); };
+    // A swipe always turns the page; a tap at the side goes down it first.
+    gestures(stage, { onNext: () => step(1), onPrev: () => step(-1), onSwipe: turnBy, onMiddle: () => bars.toggle(), onHold: sayWordAt, zoomed: zoom.zoomed });
     keys({ ArrowRight: () => step(1), ' ': () => step(1), PageDown: () => step(1), ArrowLeft: () => step(-1), PageUp: () => step(-1), Escape: leave }, life.signal);
-    const refit = () => { zoom.reset(false); arrange(firstPageShown()); };
+    function refit() { arrange(firstPageShown()); zoom.reset(false); }
     window.addEventListener('resize', refit, { signal: life.signal });
     // A tablet's browser bars sliding away change the room without a `resize`.
     if (window.visualViewport) window.visualViewport.addEventListener('resize', refit, { signal: life.signal });
 
     readyPaperSound();
     arrange(startAt && startAt.page != null ? Math.round(startAt.page) : 0);
+    zoom.reset(false);
     bars.show();
     speak();
     return { close() { life.abort(); bars.stop(); if (voice) voice.pause(); } };

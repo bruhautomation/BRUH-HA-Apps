@@ -72,6 +72,11 @@ over**. That forgets the place (and the star) for the whole house.
 go back a page, read the page again, and pause. The ∞ button keeps reading
 without stopping, like an ordinary video.
 
+When a video draws a decorated frame round its picture, the picture fills
+the screen and the frame runs off the edges. The button beside the page
+count shows the whole video instead. The app looks for the frame when a
+book is added.
+
 The **Home** button at the top left goes back to the shelf. It steps away
 with the other controls while you read; tap the page to bring them back.
 
@@ -80,6 +85,10 @@ side to go back, the middle for the controls. Pinch to enlarge a page, drag
 to move around it, and double-tap to put it back. On a wide screen a book with
 tall pages opens as two pages; the page button at the top switches to one
 big page. Held upright, it is always one page.
+
+On a phone held sideways the book fills the width: drag, or tap the right
+side, to move down the page, and swipe to turn it. The button with a small
+screen on it switches to the whole page and back.
 
 **Novels.** The same taps and swipes. **Aa** changes the theme, the letter
 size and the lettering. The list button shows the chapters.

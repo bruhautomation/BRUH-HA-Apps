@@ -54,6 +54,16 @@ The Blocktown Christmas videos are the model: 14 spreads, each a painting with a
 - The reader pauses at a page's `end`, which is one sample before the turn's motion, and resumes into the turn, so the video's own page-turn animation and sound are what the child sees on the tap.
 - `Page turns` in the manage screen is the correction, because detection has not met the real videos (*Untested*): add, nudge, remove, or detect again at another sensitivity (`pagebreaks.py:43` `SENSITIVITY`; answered, not saved, until Save).
 
+## The painting inside its frame (`panel/pictureframe.py`)
+
+The owner's videos draw the open book itself: a decorated border and a strip of paper round a painting that is about half of the 16:9 picture while a page is read and less than a third when the camera pulls back to turn it. On a phone held sideways the player's bars went round that border, which the owner called double letterboxing.
+
+- **The border is the same on every page and the painting is not**, so the median over time of each spot's distance from its own median separates them (`_painting`).
+- **The camera moves, so one crop is not enough**: the border drawn at 0.6 to 1.25 times its size is matched against each frame by correlation (`_place`). Against the owner's videos it scores 1.0 while a page is read, 0.55 to 0.8 pulled back, and under 0.4 on the closed cover.
+- The answer is `video.picture`, keys `[seconds, x, y, w, h]` in fractions, straight lines between. Resting places are snapped to one value (`_steady`), because a painting that shifts by a pixel while the camera is still reads as a shiver.
+- `[]` means looked at and nothing found; a missing key means not looked at, and `server._find_pictures` does that once in the background, one book at a time and behind any import.
+- The matcher's plans are capped: each is about 115 KB and a glide makes hundreds.
+
 ## The readers (`panel/readers.js`)
 
 ### Opening and leaving a book
@@ -66,11 +76,16 @@ The Blocktown Christmas videos are the model: 14 spreads, each a painting with a
 
 - **Video**: watched every animation frame, not on `timeupdate` (four a second is late enough to show the next page). A time far past the page's end is a jump and is followed, not taken for the end of the page. Volume is eased down for the last 0.35 s (`readers.js:534`) where the browser allows it (iOS ignores `volume`).
 - **A video with its own music** (`video.music`, a package's `music`): `musicBed` plays it through Web Audio on a loop, at 0.5 under the voice and 0.85 while a page waits (`readers.js:329-330`) unless the book says otherwise (`music_under`, `music_waiting`; **Details** has a slider for each, because no one level suits every book). Web Audio and not an `<audio>` element because iOS ignores `volume` on media elements and loops them with a gap. `music_stops_at` fades it out for the video's own ending. A page's `hold` is looped by seeking back to its start while waiting (the video is not paused); Turn seeks to the page's `end`.
+- **The video is placed by `place`, not by `object-fit`**: every animation frame it puts the painting as large as fits, so the video's own border runs out where the bars were. It uses the time of the frame on the screen (`requestVideoFrameCallback`) because `currentTime` runs ahead and the page shivers in a glide. Outside the keys (the closed cover, the credits) the whole video shows, eased over 1.2 s.
 - **Pages**: the turning leaf is a 3D-rotated element whose front is the page leaving and whose back is the page arriving; what it uncovers is put underneath first. In single-page layout the leaf swings to edge-on and fades. Target pictures are decoded before the turn starts, or the leaf shows white.
 - **A turn must not start, or end, on a page that is not painted yet.** Safari shows a cached picture blank for a frame when it is first put on screen, and a `filter` on the parent of 3D-turned children makes it redraw them flat for a frame: both were the flicker on a page turn. The leaf and what is under it are `decode()`d and given two frames before it moves, the leaf is removed only after the page under it is painted, and the book's shadow is each page's own `box-shadow` (clipped at the spine), not a `filter`.
 - **Novel**: CSS columns one screen wide, moved by `translateX`. The column gap is twice the side margin, so the next page starts exactly where the far margin ends and never shows in this one.
 
 ### The screen around the book
+
+- **No empty bars**: `surround` is a 24×14 canvas of the book's own picture stretched over the screen and dimmed. The stretching is the blur; a CSS `filter` over a moving picture is what Safari draws badly.
+- **A picture book fills the width of a phone held sideways** (a stage under 500px high) until someone chooses with the button (`pages.fill`). The page is then taller than the screen: `zoomer` takes its height (`tall`) and pans it unenlarged, a side tap or an arrow slides down before it turns, and a swipe always turns.
+- **`--safe-side` is the larger of the two side insets, used on both sides**, so what is centred stays centred beside a notch.
 
 - **Full screen**: the Start button asks for it (`fullScreen.enter`, with Safari's `webkit` names). **From the Home Screen icon on iOS the layout viewport is one status bar short of the screen** (`black-translucent`), which leaves a bar along the bottom: `html.standalone` is made that much taller (`style.css:74`) and the fixed layers are `height: 100vh`.
 - **The owner's iPad offers no full screen from the Home Screen icon** (`fullScreen.can()` is false there, `readers.js:21`, so there is no button), and nothing removes the status bar in that mode: `.pstage` therefore has no top inset and the page runs under the bar.
@@ -106,4 +121,5 @@ The Blocktown Christmas videos are the model: 14 spreads, each a painting with a
 - No real iPad, iPhone or Android device has run it: the walk was headless Chromium at tablet and phone sizes. Safari's video, speech, haptic and Home Screen behaviour are written from their documentation; the Home Screen viewport fix and full screen (above) in particular were not seen on a device.
 - **Tested only on a synthetic video**: page-turn detection (`tests/test_books.py` builds frames shaped like the brief). The real Blocktown videos were too large to fetch into the session that wrote it; `Page turns` is the correction.
 - The music bed's `hold` loop and Turn were driven in Chromium only; the seek at the loop point may show as a hitch on an iPad.
+- Filling the screen was seen in Chromium at iPhone, iPad and laptop sizes with a 24 second piece of one of the owner's videos and his own pages; Safari's `requestVideoFrameCallback` and a transformed video were not seen on a device.
 - The image has not been built or run under a Supervisor in the session that wrote it; ingress uploads in particular.

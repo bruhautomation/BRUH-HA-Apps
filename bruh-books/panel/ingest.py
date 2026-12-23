@@ -28,6 +28,7 @@ from xml.etree import ElementTree
 from PIL import Image
 
 import pagebreaks
+import pictureframe
 import texts
 from library import Library, clean_text, guess_from_name
 
@@ -168,6 +169,18 @@ async def detect_pages(video_path: str, duration: float, sensitivity: str = "nor
     return pagebreaks.pages_from_breaks(breaks, duration)
 
 
+async def find_picture(video_path: str) -> list[list[float]]:
+    """Where the painting is inside a decorated frame, for the reader to fill
+    the screen with; [] when there is no frame, or it could not be followed."""
+    try:
+        frames = await pictureframe.sample(video_path)
+        loop = asyncio.get_running_loop()
+        return await loop.run_in_executor(None, pictureframe.find_picture, frames)
+    except Exception:  # noqa: BLE001 - the video is shown whole, as it is
+        _LOG.warning("Could not look for a frame in a video", exc_info=True)
+        return []
+
+
 async def _video_cover(video_path: str, duration: float, work: str) -> dict:
     """The most colourful of a few early frames: a book's cover, not a fade-in."""
     best, best_score = None, -1.0
@@ -234,13 +247,15 @@ async def build_video(source: str, work: str, meta: dict, say, given_pages=None)
     if pages is None:
         say("Finding where the pages turn")
         pages = await detect_pages(target, duration)
+    say("Finding the picture inside its frame")
+    picture = await find_picture(target)
     tags = {k.lower(): v for k, v in ((info.get("format") or {}).get("tags") or {}).items()}
     book = {"kind": "video", "shelf": "kids",
             "title": meta.get("title") or clean_text(tags.get("title")) or "Untitled",
             "author": meta.get("author") or clean_text(tags.get("artist")),
             "series": meta.get("series", ""), "number": meta.get("number"),
             "video": {"file": "video.mp4", "duration": round(duration, 2), "pages": pages,
-                      "pages_from": how,
+                      "pages_from": how, "picture": picture,
                       "width": video.get("width"), "height": video.get("height")}}
     say("Making the cover")
     book.update(await _video_cover(target, duration, work))

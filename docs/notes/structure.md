@@ -260,7 +260,8 @@ BRUH-HA-Apps/
 │   ├── config.yaml              # ingress AND a published port (8109); media mapped; no Supervisor API
 │   └── panel/                   # server (routes, who may manage, upload in pieces, the inbox),
 │                                #   library (one folder per book, progress), ingest (file -> book),
-│                                #   pagebreaks (a video's page turns, numpy), texts (EPUB/Markdown,
+│                                #   pagebreaks (a video's page turns, numpy),
+│                                #   pictureframe (the painting inside a video's frame, numpy), texts (EPUB/Markdown,
 │                                #   cleaned), app.js (shelf), readers.js (video/pages/novel), manage.js
 ├── boxes/                       # The household's projects and to-dos, in a SQLite file in /data
 │   ├── config.yaml              # ingress for every user (panel_admin: false); backup: cold
