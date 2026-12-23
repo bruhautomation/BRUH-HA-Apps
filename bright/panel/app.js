@@ -803,7 +803,7 @@
   const ROLE_GLYPH = {
     candle: "🕯", downlight: "▽", lamp: "◉", strip: "▬", party: "✦", laser: "✧",
   };
-  let mapData = { fixtures: [], roles: [], zones: [] };
+  let mapData = { fixtures: [], roles: [], switch_roles: [], zones: [] };
 
   // Which light is selected. A dot used to carry a role glyph and a `title`,
   // which is no name at all on a phone — you dragged an anonymous circle and
@@ -1014,6 +1014,9 @@
     const pick = document.createElement("select");
     pick.className = "role-pick";
     for (const role of mapData.roles) {
+      if (mapData.switch_roles.includes(role) !== (fixture.kind === "ha")) {
+        continue;
+      }
       const option = document.createElement("option");
       option.value = role;
       option.textContent = role;
@@ -1923,6 +1926,7 @@
       const copies = findCopies(tracks);
       showsCount = countSongs(lib.tracks || []);
       const clips = showsCount.clips;
+      showsTracks = tracks;
       $("showSummary").textContent = summarizeShows(tracks, showsCount);
       for (const track of songsThenClips(tracks, clips)) {
         if (clips.has(track.hash) && !list.querySelector(".list-group-head")) {
@@ -2020,6 +2024,7 @@
   const SHOWS_PAGE = 8;
   let showsAll = false;
   let showsCount = null;   // countSongs of the list as last loaded
+  let showsTracks = [];    // the analyzed tracks in it
   function foldShows() {
     const rows = Array.from($("showList").querySelectorAll(".row"));
     let hidden = 0;
@@ -2180,6 +2185,22 @@
           ? who
           : describeShow({ last_played: Number(row.dataset.played) || 0 }) ||
             "Show ready";
+        // The song has a show now, so its button plays it and building
+        // again moves to the menu. Only this row: another song's show may
+        // still be being written.
+        const build = row.querySelector('.row-actions [data-act="compile"]');
+        if (build) {
+          const again = build.cloneNode();
+          again.textContent = "Rebuild show";
+          again.disabled = false;
+          row.querySelector(".more-menu").prepend(again);
+          build.dataset.act = "play";
+          build.textContent = "▶ Play";
+          build.disabled = !speakerChosen($("showPlayer"));
+          const song = showsTracks.find((t) => t.hash === row.dataset.hash);
+          if (song && !song.show) song.show = {};
+          $("showSummary").textContent = summarizeShows(showsTracks, showsCount);
+        }
         openScript(row.dataset.hash, row.querySelector("strong").textContent);
       } else if (button.dataset.act === "play"
                  || button.dataset.act === "sync") {
@@ -2203,7 +2224,8 @@
     } catch (error) {
       out.textContent = "failed: " + error.message;
     } finally {
-      button.disabled = false;
+      button.disabled = button.dataset.act === "play" &&
+        !speakerChosen($("showPlayer"));
     }
   });
 
@@ -2254,6 +2276,7 @@
         media_player: $("partyPlayer").value || undefined,
         end_scene: $("partyScene").value || undefined,
         shuffle: $("partyShuffle").checked,
+        fixtures: partyLights.slice(),
         tracks: partySet.length ? partySet.slice() : partyEverything(),
         versions: partyPinsFor(partySet.length ? partySet : partySongs),
       });
@@ -2917,9 +2940,11 @@
 
   // What hearing a track again with the current analyzer adds, by the
   // version that heard it (`ANALYSIS_VERSION` in analyzer/library.py): a
-  // track an older BRight analyzed plays as it is, so the note says what
-  // its show would gain, which is the only reason to press the button.
+  // track an older BRight analyzed still plays, so the note says what its
+  // show would gain, which is the only reason to press the button.
   const ANALYZER_GAINS = [
+    { before: 7, hears: "the beat right to the end of the song",
+      show: "stay on it" },
     { before: 6, hears: "drops in songs that build up to them",
       show: "flash on the drop" },
     { before: 5, hears: "each kick and snare",
@@ -2941,14 +2966,16 @@
       ? " (" + listWords(older.map(displayName)) + ")" : "";
     note.textContent = (older.length === 1
       ? "1 track" + named + " was analyzed by an earlier version of " +
-        "BRight. It plays as it is. "
+        "BRight. It plays, but its lights can lose the beat partway. "
       : older.length + " tracks" + named + " were analyzed by an earlier " +
-        "version of BRight. They play as they are. ") +
+        "version of BRight. They play, but their lights can lose the beat " +
+        "partway. ") +
       (gains.length
         ? "Analyzing again hears " + listWords(gains.map((g) => g.hears)) +
           ", so " + (older.length === 1 ? "its show can " : "their shows " +
           "can ") + listWords(gains.map((g) => g.show)) + ". "
-        : "") + "It is optional.";
+        : "") + "A show you already have is built again with the same " +
+      "scenes, and the old one stays in its versions.";
   }
 
   function renderFolders(box, folders, tracks) {
@@ -3243,7 +3270,8 @@
       const r = done.result;
       status.textContent = "Done: " + r.analyzed + " analyzed" +
         (r.refreshed ? " (" + r.refreshed + " re-heard by the current " +
-          "analyzer)" : "") + ", " +
+          "analyzer" + (r.rebuilt ? ", " + plural(r.rebuilt, "show", "shows") +
+            " built again" : "") + ")" : "") + ", " +
         r.skipped + " already up to date" +
         (r.failed.length ? ", " + r.failed.length + " failed (" +
           r.failed.map((f) => f.file.split("/").pop()).join(", ") + ")" : "");
@@ -3857,6 +3885,13 @@
       showReadout.textContent = running && trim
         ? "trim " + (trim > 0 ? "+" : "") + trim + "ms" : "";
     }
+    // A run that ended by itself says why, once, where the buttons are.
+    const why = running ? "" : state.error || state.playback_warning || "";
+    if (why && why !== showState.said) {
+      $("partyStatus").textContent = "⚠ " + why;
+      $("showStatus").textContent = "⚠ " + why;
+    }
+    showState.said = why;
     if (!running) {
       partyView.hash = null;
       return;
@@ -5218,13 +5253,16 @@
     const byId = (f) => (select.ids || []).includes(f.id);
     const named = (select.ids || []).length || (select.roles || []).length ||
       (select.zones || []).length;
-    fxState.selection = new Set(
-      fxState.fixtures
-        .filter((f) => (named ? (byId(f) || byRole(f) || byZone(f)) : true))
-        .filter((f) => !(select.exclude || []).includes(f.id))
-        .map((f) => f.id));
     const idsOnly = !(select.roles || []).length &&
       !(select.zones || []).length && !(select.exclude || []).length;
+    // An effect that names no light drives every light it suits, which is
+    // what nothing ticked says. Ticking today's lights would leave out the
+    // one added next month.
+    fxState.selection = new Set(
+      fxState.fixtures
+        .filter((f) => (named ? (byId(f) || byRole(f) || byZone(f)) : !idsOnly))
+        .filter((f) => !(select.exclude || []).includes(f.id))
+        .map((f) => f.id));
     fxState.select = idsOnly ? null : select;
     renderFxFixtures();
     renderFxSelectNote();
@@ -5294,11 +5332,17 @@
       const current = await api("api/show/" + hash + "/script");
       const script = current.script;
       if (!script) throw new Error("that track has no show script yet");
+      // Open in the show editor too, with or without changes not saved yet.
+      const open = hash === scriptTrack;
+      const unsaved = open && $("scriptText").value !== scriptSaved;
       const scene = script.scenes[Number(index)];
       scene.effects = (scene.effects || []).concat([currentEffect()]);
       const saved = await put("api/show/" + hash + "/script", { script });
       status.textContent = "Added — recompiled to " + saved.stats.cues +
-        " cues (peak " + saved.stats.peak_per_device_hz + "/s per bulb).";
+        " cues (peak " + saved.stats.peak_per_device_hz + "/s per bulb)." +
+        (unsaved ? " This song is open on the Shows tab with changes you " +
+          "have not saved, and saving those takes this effect out again." : "");
+      if (open && !unsaved) openScript(hash);
       loadShows();
     } catch (error) {
       status.textContent = "could not add it: " + error.message;
@@ -5321,6 +5365,7 @@
     playing: false, raf: null, lastTick: 0,
     fetching: false, wanted: null, outlineTimer: null,
     selected: null, editing: null, editingSelect: {}, editingOrder: false,
+    editingKept: {},
   };
 
   // How close to the end of the loaded window the playhead may get before
@@ -6109,6 +6154,12 @@
                                 (effect.select || {}).zones || []));
     ed.editingSelect = effect.select || {};
     ed.editingOrder = Boolean(effect.order);
+    // What this form has no control for (when it starts and ends, a palette
+    // of its own, what it locks to) goes back as it came.
+    ed.editingKept = { ...effect };
+    for (const key of ["type", "name", "select", "params", "order"]) {
+      delete ed.editingKept[key];
+    }
 
     const params = document.createElement("div");
     params.className = "fx-params";
@@ -6190,6 +6241,7 @@
     const exclude = (ed.editingSelect || {}).exclude;
     if (exclude && exclude.length) select.exclude = exclude;
     const effect = {
+      ...ed.editingKept,
       type: $("edFxType").value,
       name: $("edFxName").value || $("edFxType").value,
       select,
@@ -6298,7 +6350,7 @@
     if (name === null) return;
     const status = $("scriptStatus");
     try {
-      const body = await post("api/effects/preset", {
+      const body = await post("api/effects/presets", {
         name: name,
         effect: effect,
         note: "kept from " + ($("scriptWhich").textContent || "a show"),
@@ -6348,6 +6400,7 @@
   // Shows: the script editor — the whole show, as the file it is
   // ------------------------------------------------------------------
   let scriptTrack = null;
+  let scriptSaved = "";    // the Code text as it was opened or last saved
 
   // Who wrote the show that is open, and what the writer was told.
   //
@@ -6540,6 +6593,7 @@
       $("scriptText").value = body.script
         ? JSON.stringify(body.script, null, 2)
         : "";
+      scriptSaved = $("scriptText").value;
       edSaveState();
       renderScriptEffects(body);
       renderVersions(body);
@@ -6570,7 +6624,7 @@
       status.textContent = body.compiled
         ? "Compiled: " + body.stats.cues + " cues, peak " +
           body.stats.peak_per_device_hz + "/s per bulb."
-        : "No show compiled for this track yet — press Compile above first.";
+        : "This song has no show yet. Press Build show beside it, above.";
       $("showCues").hidden = true;
     } catch (error) {
       status.textContent = "could not open it: " + error.message;
@@ -6610,9 +6664,10 @@
       status.textContent = "Open a track's show first.";
       return;
     }
+    const text = $("scriptText").value;
     let script;
     try {
-      script = JSON.parse($("scriptText").value);
+      script = JSON.parse(text);
     } catch (error) {
       status.textContent = "That is not valid JSON — " + error.message;
       return;
@@ -6626,7 +6681,9 @@
       const body = await put("api/show/" + scriptTrack + "/script", { script });
       status.textContent = "Saved and compiled: " + body.stats.cues +
         " cues, peak " + body.stats.peak_per_device_hz + "/s per bulb.";
+      scriptSaved = text;
       renderScriptEffects(body);
+      renderVersions(body);
       loadShows();
     } catch (error) {
       status.textContent = error.message;
@@ -6644,8 +6701,10 @@
       const body = await post("api/show/" + scriptTrack + "/script/import", {});
       $("scriptText").value = JSON.stringify(body.script, null, 2);
       renderScriptEffects(body);
+      renderVersions(body);
       ed.script = body.script || null;
       edTouch();
+      scriptSaved = $("scriptText").value;
       status.textContent = "Read from " + body.file + " and compiled: " +
         body.stats.cues + " cues.";
       loadShows();
@@ -6786,6 +6845,69 @@
     // No clips set apart: everything plays, which is what an empty list
     // already means to the server.
     return partyCount && partyCount.clips.size ? partySongs.slice() : [];
+  }
+
+  // -- which lights may join in -----------------------------------------
+  //
+  // Light Map ids, none meaning every light. A set can also name a zone,
+  // a bare serial or a light that has left the map: those are kept as
+  // they are, because dropping the last one would turn "only the lounge"
+  // into the whole house.
+  let partyLights = [];
+  let partyMapLights = [];
+  const partyLightNames = (f) => [f.id, f.serial, f.entity_id, f.zone]
+    .filter(Boolean).map((name) => String(name).toLowerCase());
+
+  function renderPartyLights() {
+    const wanted = new Set(partyLights.map((id) => id.toLowerCase()));
+    const zones = new Map();
+    for (const light of partyMapLights.slice().sort(byZoneThenName)) {
+      const zone = String(light.zone || "").trim();
+      if (!zones.has(zone)) zones.set(zone, []);
+      zones.get(zone).push({ serial: light.id, label: light.label,
+        on: partyLightNames(light).some((name) => wanted.has(name)) });
+    }
+    const on = new Set(Array.from(zones.values()).flat()
+      .filter((light) => light.on).map((light) => light.serial));
+    drawBulbGroups($("partyLights"), Array.from(zones, ([zone, bulbs]) =>
+      ({ key: "zone:" + zone, name: zone || "No zone", bulbs })),
+    (id) => on.has(id), "Every light in ");
+    if (!partyMapLights.length) {
+      $("partyLights").innerHTML =
+        '<p class="muted small">No lights on the Light Map yet.</p>';
+    }
+    partyLightsCount();
+  }
+
+  function partyLightsCount() {
+    const box = $("partyLights");
+    countBulbGroups(box);
+    const ticked = box.querySelectorAll("input[data-serial]:checked").length;
+    $("partyLightsCount").textContent = !partyLights.length
+      ? "every light on the Light Map"
+      : ticked ? "only " + ticked + " of " + partyMapLights.length
+        : "only lights that are not on the Light Map any more";
+  }
+
+  $("partyLights").addEventListener("change", (event) => {
+    tickBulbGroup(event);
+    const known = new Set(partyMapLights.flatMap(partyLightNames));
+    const ticked = Array.from($("partyLights")
+      .querySelectorAll("input[data-serial]:checked"))
+      .map((input) => input.dataset.serial);
+    partyLights = !ticked.length ? [] : ticked.concat(
+      partyLights.filter((id) => !known.has(id.toLowerCase())));
+    partyLightsCount();
+  });
+
+  async function loadPartyLights() {
+    try {
+      partyMapLights = (await api("api/map")).fixtures || [];
+      renderPartyLights();
+    } catch (error) {
+      $("partyLightsCount").textContent =
+        "could not read the Light Map: " + error.message;
+    }
   }
 
   async function loadPartySet() {
@@ -7080,9 +7202,13 @@
     try {
       const body = await post("api/parties", {
         name: $("partySetName").value,
-        media_player: $("partyPlayer").value,
+        // The speaker the page shows, by name. Left as "the best one",
+        // the set would move to whichever is calibrated next.
+        media_player: $("partyPlayer").value ||
+          $("partyPlayer").dataset.best || "",
         end_scene: $("partyScene").value,
         shuffle: $("partyShuffle").checked,
+        fixtures: partyLights.slice(),
         tracks: partySet.slice(),
         versions: partyPinsFor(partySet),
       });
@@ -7103,6 +7229,8 @@
     $("partyShuffle").checked = party.shuffle === true;
     if (party.media_player) pickSpeaker($("partyPlayer"), party.media_player);
     partyScene(party.end_scene || "");
+    partyLights = (party.fixtures || []).slice();
+    renderPartyLights();
     partySet = (party.tracks || []).slice();
     partyPins = { ...(party.versions || {}) };
     for (const check of $("partySet").querySelectorAll("input[data-hash]")) {
@@ -7700,7 +7828,15 @@
     // The grid belongs to the session, and only the session ENDING takes
     // it away — clearing it on every idle state would fight a transport
     // event that arrived first.
-    if (!live && was) { mn.anchor = null; mn.kind = null; mn.bpm = 0; }
+    if (!live && was) {
+      mn.anchor = null; mn.kind = null; mn.bpm = 0;
+      // Stopping put the switches back, so what each chip last sent is no
+      // longer true and the next press is an "on" again.
+      mn.aux = {};
+      for (const chip of $("mnFx").querySelectorAll("[data-aux-role]")) {
+        chip.classList.remove("on");
+      }
+    }
 
     // `/api/live/state` answers with a transport beside the clips; the
     // socket sends it as its own event. One reader either way.
@@ -8293,6 +8429,7 @@
       // the picker does.
       loadPartyPlayers().then(loadParties);
       loadPartySet();
+      loadPartyLights();
     }
     // The live socket is open only while the Manual tab is in front — it
     // is a performance connection, and nothing off that tab has anything

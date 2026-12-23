@@ -21,7 +21,7 @@ AirPlay buffer.
 
 | | |
 |---|---|
-| **Home Assistant** | 2023.6 or newer, with the app store (HA OS or Supervised) |
+| **Home Assistant** | 2024.11 or newer, with the app store (HA OS or Supervised) |
 | **Music** | Audio files under Home Assistant's `/media` folder — mp3, m4a, aac, flac, ogg, opus or wav |
 | **A speaker** | Any `media_player` entity Home Assistant can send media to: Chromecast/Google, AirPlay, Sonos, DLNA, a wired output |
 | **Lights** | LIFX bulbs on the same LAN (driven directly), and/or party lights and lasers on any HA `switch`/`light` entity |
@@ -139,8 +139,9 @@ A **role** is what a light *is*, and it changes how BRight drives it. A
 hard pulses however enthusiastic a show gets; a `lamp` or `downlight`
 carries the beat at full range; a `strip` is the one that reads best for
 motion; `party` and `laser` are switches — on or off, no colour, and sent
-early to cover Home Assistant's latency. Getting a role wrong is how a
-bedside candle ends up strobing.
+early to cover Home Assistant's latency. A light is only offered the roles
+that fit it: `party` and `laser` for a switch, the others for a bulb. Getting
+a role wrong is how a bedside candle ends up strobing.
 
 A **zone** is just a name you give a group of lights, usually a room. Type
 the same word on several lights and they are one zone. There is no list to
@@ -346,13 +347,17 @@ rhythmic cue early by that shape's own peak phase, so the brightest instant
 falls on the beat. If you are writing effects by hand you do not have to
 think about this; it is in the compiler.
 
-**If a track was analysed by an older version of BRight it has none of
+**If a track was analysed by an older version of BRight it has less of
 this**, and the Library says so once, above its list, naming what analyzing
-again would add for those tracks. Analyzing it again is optional: a stale track still plays and its shows still run; it
-is just answering with less than BRight can now hear. The Analyze button
-says what it will do (**Analyze new tracks**, **Analyze older tracks
-again**, or both), re-hears out-of-date tracks along with the new ones, and
-the status line says how many were refreshed.
+again would add for those tracks. A stale track still plays and its shows
+still run, but BRight used to lose the beat partway through many songs, so
+it is worth doing once. The Analyze button says what it will do (**Analyze
+new tracks**, **Analyze older tracks again**, or both) and re-hears
+out-of-date tracks along with the new ones.
+A show such a track already has is built again on the new beats, with the
+same scenes and effects; the old one stays in *Versions of this show*. The
+status line says how many tracks were re-heard and how many shows were built
+again.
 
 ### Library — the music, analyzed ahead of time
 
@@ -361,6 +366,11 @@ beat grid, onsets, energy bands, song sections and drops, and time-synced
 lyrics from LRCLIB when they exist. Tracks are identified by **content**, not
 by path — renaming a file doesn't re-analyze it, and the same track in two
 folders is one track.
+
+The lyrics come from the internet: once per analysis BRight sends the song's
+artist, title, album and length to [lrclib.net](https://lrclib.net). A file
+with no artist in its tags is not looked up. The music itself stays in your
+house.
 
 - **Browse media** lists the folders under Home Assistant's media folder.
   **Open** goes into one; **Scan this** adds it (and **Stop scanning** takes
@@ -377,14 +387,16 @@ folders is one track.
   analyzes just that one.
 - Full songs are listed first, then short clips under their own heading: a
   track under 90 seconds in a folder of mostly such tracks, or a cut of a
-  longer song in the library. A party with nothing ticked leaves clips out.
+  longer song in the library. **Play** on the Party tab with nothing ticked
+  leaves clips out; `bright.party_mode` plays every analyzed track in the
+  folders, clips included.
 
 ### Shows — compiled choreography, and the file it comes from
 
 One show per track, compiled ahead of time so playback is nothing but a clock
 and a cue list. Compile after changing the Light Map — the show is built for
 the lights that existed when it was compiled. Playing needs a calibrated
-speaker.
+speaker, and the bulbs switched on: a show never switches one on.
 
 Pick a speaker at the top of **Songs** (it starts on the best calibrated
 one). Each song's row has one button: **Build show** for a song with no
@@ -431,7 +443,8 @@ revision and hand edit, newest first, with who wrote it and how big it is.
 The one marked *playing* is what a party runs; **Play this one** makes an
 older version live again. **Name it** keeps a version for good — unnamed
 ones are dropped oldest-first past a dozen — so asking Claude to try again
-can never cost you the show you spent an evening on.
+can never cost you the show you spent an evening on. Versions are not in Home
+Assistant's backups (see [Where BRight keeps things](#where-bright-keeps-things)).
 
 **Editing is the picture, not the file.** Press **Edit** on any effect row
 and you get the same form the Effects tab builds — type, travel order, which
@@ -527,7 +540,8 @@ two seconds — and no API reports it. There are three ways to fill it in:
 profile, so one speaker that refuses to play the click track would otherwise
 take the whole add-on with it. The typed profile is stored as *manual* — it
 never claims to have been measured. 0 is right for a wired speaker; around
-2000 ms is a reasonable guess for AirPlay.
+2000 ms is a reasonable guess for AirPlay. It replaces what was measured
+before, trim included, until you measure again.
 
 Run the measurement once per speaker, and again if a show ever feels
 consistently early or late — speakers renegotiate their buffers between
@@ -651,8 +665,15 @@ order you ticked them (each shows its place, `#1`, `#2`), and **Shuffle**
 is off unless you ask for it — an order you just chose is a request, not a
 default to override.
 
+Switch the lights on first. A show sets colours and brightness and never
+switches a LIFX bulb on, so a bulb that is off stays dark for the whole party.
+
 A song with no show yet gets one written while the party runs, so a set can
-mix tracks you have already directed with ones you have not.
+mix tracks you have already directed with ones you have not. Without brAIn, or
+with `director_mode: algorithmic`, the built-in director writes it and it is
+kept like any other show. When Claude is the director, a show takes longer
+than the gap between two songs, so the first song, and any song whose show is
+not ready in time, plays the built-in director's version for that night only.
 
 The Stop button is not there when nothing is running: a button that is
 always present is a button nobody trusts, so it renders only while the
@@ -690,23 +711,36 @@ on the **Shows** tab now, in the mood box under the song list, where it applies
 to the next Claude compile and you can see the show it produced.
 
 The **end scene** is the part that is not obvious. Stopping normally restores
-every light to what it was before the show started, which is right when the
-show interrupted an evening and wrong at 1am — what people want then is
-"everything off" or "night lights", which is a Home Assistant scene they
-already have. Name one and stopping calls it *instead* of restoring. A scene
-that fails to run falls back to restoring, so the room never keeps the party
-colours.
+every light, and every party light or laser on a switch, to what it was
+before the show started, which is right when the show interrupted an evening
+and wrong at 1am — what people want then is "everything off" or "night
+lights", which is a Home Assistant scene they already have. Name one and
+stopping switches the party's switches off and calls it *instead* of
+restoring. A scene that fails to run, or that Home Assistant no longer has,
+falls back to restoring, so the room never keeps the party colours.
 
-A party that names lights uses only those; everything else on the map is left
-alone for the night.
+Stopping, restarting or updating BRight in the middle of a party ends the
+party as well: the lights and switches go back and the music stops, without
+the end scene.
+
+So does pausing or stopping the music at the speaker, from its own app, a
+remote or by voice: within about ten seconds the lights go back, and the party
+does not start its next song over the pause. This needs a speaker that tells
+Home Assistant it is playing. With one that never does, stop from BRight.
+
+**Lights**, under the speaker, is which lights may join in: tick a zone or
+single lights, and everything else on the map is left alone for the night.
+Nothing ticked uses them all. The choice is saved with the set, so
+`bright.start_party` keeps to it too.
 
 Each song plays with its own show and its own clock anchor — playlist sync
 never depends on predicting
 a track boundary through an AirPlay buffer. While one track plays, the next
 one's choreography compiles in the background, so a designed show is ready
-the moment it is needed; a track whose compile fails simply plays its floor
-show, and a track that fails outright skips to the next. One bad file must
-not end the night.
+the moment it is needed; a track whose compile fails plays the built-in
+director's show, and a track that fails outright skips to the next. One bad
+file must not end the night. A speaker that refuses three songs in a row ends
+the party, and the line beside Stop says what it answered.
 
 ---
 
@@ -778,8 +812,9 @@ its own settings.
 ### `enable_ha_integration`
 
 *Default: on.* Deploys the companion `bright` integration and runs the bridge
-that carries service calls: `bright.party_mode`, `bright.start_show`,
-`bright.stop_show`, and the show-status sensor. Turn it off and the panel
+that carries service calls: `bright.party_mode`, `bright.start_party`,
+`bright.start_show`, `bright.stop_show`, `bright.get_status` and
+`bright.import_show`, and the show-status sensor. Turn it off and the panel
 still works; nothing in Home Assistant can drive it.
 
 ### `log_level`
@@ -800,7 +835,6 @@ Every analyzed track, shuffled, each with its own show.
 | `media_player` | no | Defaults to the most recently calibrated speaker |
 | `folder` | no | One folder under `/media` for this party; defaults to every scanned folder |
 | `party` | no | The name of a saved set; its settings fill in anything not given here |
-| `tracks` | no | Exact track hashes, in play order; replaces the folder scan |
 | `end_scene` | no | A scene to call when it stops, instead of restoring the lights |
 | `shuffle` | no | Play the folder in order instead, with `false` |
 
@@ -831,13 +865,15 @@ Stops the show and puts the room back.
 |---|---|---|
 | `scene` | no | Call this scene instead of restoring the lights |
 
-With no `scene`, every light goes back to the state it was in beforehand —
-unless the running party named one, which is then used.
+With no `scene`, every light and switch goes back to the state it was in
+beforehand — unless the running party named a scene, which is then used. The
+answer's `scene` names the one that was called, and is empty when the lights
+were restored.
 
 ### `bright.get_status`
 
-What is playing, the saved sets and the tracks with a show ready, as response
-data. Changes nothing.
+What is playing (`state.title` is the song), the saved sets and the tracks with
+a show ready, as response data. Changes nothing.
 
 | Field | Required | Meaning |
 |---|---|---|
@@ -888,17 +924,27 @@ automation:
 
 ### Entities
 
-The integration adds a show-status sensor reporting what is playing, the
-media player it is on, and the position within the track. A show that failed
-to start reports `error` with the reason in its attributes rather than
-claiming to be running.
+The integration adds a show-status sensor. Its state says what BRight is
+doing:
 
-Its attributes are what a dashboard should key on rather than the state
-string: `active` is the add-on's own answer to "is a run in progress" and
-`lights_busy` to "are cues still going out", so a template button can offer
-Stop exactly when the panel does. `party` names the running party,
-`queue_left` counts the tracks after this one, `cues_sent`/`cues_total`
-track progress, and `parties` lists every saved party's name.
+| State | Meaning |
+|---|---|
+| `idle` | Nothing is running |
+| `starting` | The speaker was told to play and has not said it is playing yet |
+| `playing` | One track's show is running |
+| `party` | A party is running |
+| `preview` | An effect is being tried on the real lights |
+| `manual` | A Manual session is running |
+| `error` | The last start failed; the `error` attribute says why |
+
+Its attributes carry the rest: the track, the media player and the position
+within the track, `party` (the running party's name), `queue_left` (the songs
+still to play, the one playing included), `cues_sent`/`cues_total`, and
+`parties` (every saved party's name). `active` is true while a run is in
+progress and `lights_busy` while cues are still going out, which is what a
+template should read.
+
+This button shows only while something is running:
 
 ```yaml
 type: button
@@ -911,8 +957,12 @@ tap_action:
 visibility:
   - condition: state
     entity: sensor.bright_show_status
-    attribute: active
-    state: true
+    state:
+      - starting
+      - playing
+      - party
+      - preview
+      - manual
 ```
 
 ---
@@ -966,7 +1016,7 @@ something that can be read — only tried.
 
 So on nearly every install this needs nothing from you. Two cases do:
 
-- **You changed `media_dirs` while the add-on was running.** Lab → Test
+- **You changed `media_dirs` while the add-on was running.** Calibrate → Test
   playback picks the new name up on the next try; **Look again** under the
   result forces it immediately. No restart.
 - **None of Core's media directories is the folder BRight writes to.** Then
@@ -1010,6 +1060,13 @@ whole show earlier).
 on the same subnet as Home Assistant, and some managed switches and mesh
 systems drop broadcast traffic between bands or VLANs. BRight sets
 `host_network: true` precisely so the broadcast leaves the machine properly.
+
+**The show plays and a light stays dark.** A show never switches a LIFX bulb
+on, so switch the lights on first. (A Manual session does switch its bulbs
+on.) If one bulb no longer joins in although it is on, it may have a new
+address, which happens after a router restart: press **Discover bulbs** in the
+Lab to find it again. A fixed address for each bulb in the router stops it
+from happening.
 
 **"no reachable fixtures — run Lab discovery, then place your lights on the
 Light Map"**. A compiled show needs to know which lights exist. Press
@@ -1110,9 +1167,14 @@ Starting BRight panel on 0.0.0.0:8124
 | `/data/parties.json` | Saved parties |
 | `/config/.bright/shows/` | Every show script, mirrored where you can edit it |
 
-Everything under `/data/shows` and `/data/cache` is regenerable build output
-and is excluded from Home Assistant backups deliberately — a backup that
-carries them is bigger for nothing.
+`/data/shows` and `/data/cache` are left out of Home Assistant backups, to
+keep them small. The analysis can be made again. Shows you edited, had Claude
+write or named cannot, so know what is where: a backup that includes the Home
+Assistant configuration holds the current script of each show, in
+`/config/.bright/shows/`, and no backup holds the older versions. After a
+restore, analyze the music, then open each of those songs on **Shows** and
+press **Reload from file** before you build or play its show, because building
+one writes over the file.
 
 Nothing BRight does is destructive to your Home Assistant configuration, and
 restarting the add-on is always safe.

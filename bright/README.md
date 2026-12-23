@@ -7,7 +7,7 @@
 > described here may be partial, missing, or broken, and updates may change
 > behavior without ceremony. Install it to follow along and experiment —
 > not (yet) to run the party. If something misbehaves, restarting the
-> add-on is safe: shows and analysis are regenerable, and nothing BRight
+> add-on is safe: your shows and the analysis are kept, and nothing BRight
 > does is destructive to your Home Assistant config.
 
 Point BRight at a folder of your music. It analyzes every track — tempo, the
@@ -58,7 +58,7 @@ warning above still stands.
 
 ## What you need
 
-Home Assistant 2023.6+ with the add-on store, audio files under `/media`, a
+Home Assistant 2024.11+ with the add-on store, audio files under `/media`, a
 `media_player` entity, and LIFX bulbs and/or party lights on HA switches.
 The [brAIn](../brain) add-on is optional and upgrades the choreography from
 the built-in algorithm to Claude.

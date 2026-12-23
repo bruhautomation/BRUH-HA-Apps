@@ -26,6 +26,7 @@ from .const import (
     SERVICE_START_SHOW,
     SERVICE_STATUS,
     SERVICE_STOP_SHOW,
+    SLOW_TIMEOUT_S,
 )
 from .coordinator import BrightCoordinator
 from .fingerprint import record_loaded
@@ -159,13 +160,16 @@ def _register_services(hass: HomeAssistant) -> None:
     # Core refuses outright for a service that returns nothing, before the
     # add-on is ever asked. OPTIONAL keeps a plain automation call working.
     async def handle_party_mode(call: ServiceCall) -> dict:
-        return _answer(await _forward(SERVICE_PARTY_MODE, dict(call.data)))
+        return _answer(await _forward(SERVICE_PARTY_MODE, dict(call.data),
+                                      timeout=SLOW_TIMEOUT_S))
 
     async def handle_start_show(call: ServiceCall) -> dict:
-        return _answer(await _forward(SERVICE_START_SHOW, dict(call.data)))
+        return _answer(await _forward(SERVICE_START_SHOW, dict(call.data),
+                                      timeout=SLOW_TIMEOUT_S))
 
     async def handle_start_party(call: ServiceCall) -> dict:
-        return _answer(await _forward(SERVICE_START_PARTY, dict(call.data)))
+        return _answer(await _forward(SERVICE_START_PARTY, dict(call.data),
+                                      timeout=SLOW_TIMEOUT_S))
 
     async def handle_stop_show(call: ServiceCall) -> dict:
         return _answer(await _forward(SERVICE_STOP_SHOW, dict(call.data)))
@@ -183,7 +187,8 @@ def _register_services(hass: HomeAssistant) -> None:
         # What is playing, which saved sets exist and which tracks have a
         # show — so a caller (brAIn, asked for "the Friday party") names a
         # set or a track that is really there.
-        return _answer(await _forward(SERVICE_STATUS, dict(call.data)))
+        return _answer(await _forward(SERVICE_STATUS, dict(call.data),
+                                      timeout=SLOW_TIMEOUT_S))
 
     hass.services.async_register(
         DOMAIN, SERVICE_STATUS, handle_status, schema=STATUS_SCHEMA,

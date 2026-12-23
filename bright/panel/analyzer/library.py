@@ -45,7 +45,11 @@ SHOWS_DIR = Path(os.environ.get("BRIGHT_STATE", "/data")) / "shows"
 #    to, so a track with a build and a drop had none; it now also hears
 #    the bass arriving, and places each drop on the boundary rather than
 #    a second before it.
-ANALYSIS_VERSION = 6
+# 7: `beats` follow the song to its end. They were a ruler laid over the
+#    whole track with its tempo known to half a percent, so past the
+#    first half minute they were off the beat, and every show is hung on
+#    them.
+ANALYSIS_VERSION = 7
 
 
 def analysis_version(analysis: dict | None) -> int | None:

@@ -96,7 +96,9 @@ async def analyze_folder(folder: Path,
 async def analyze_folders(folders,
                           progress: Callable[[dict], None] | None = None,
                           force: bool = False,
-                          only: str | None = None) -> dict:
+                          only: str | None = None,
+                          rebuild: Callable[[str], bool] | None = None
+                          ) -> dict:
     """The Library tab's job: every unanalyzed track in every folder, one at
     a time (analysis is CPU-bound; two at once just thrash), reporting
     progress after each.
@@ -108,6 +110,9 @@ async def analyze_folders(folders,
 
     `only` (a track's hash) analyzes that one track and nothing else: the
     Library's Analyze button on a row that has not been analyzed yet.
+
+    `rebuild` (given a track's hash) builds the show of a re-heard track
+    again: a compiled show keeps the beat times it was compiled with.
     """
     tracks = await asyncio.to_thread(library.scan_all, list(folders))
     # An out-of-date analysis is re-run without being asked twice. This is
@@ -121,7 +126,7 @@ async def analyze_folders(folders,
         todo = [t for t in tracks
                 if force or not t["analyzed"] or t.get("stale")]
     stale = sum(1 for t in todo if t["analyzed"] and t.get("stale"))
-    done, failed = 0, []
+    done, rebuilt, failed = 0, 0, []
     for index, track in enumerate(todo):
         if progress:
             progress({"total": len(todo), "done": done, "failed": len(failed),
@@ -129,13 +134,15 @@ async def analyze_folders(folders,
         try:
             await asyncio.to_thread(analyze_track, Path(track["file"]))
             done += 1
+            if rebuild and track.get("stale"):
+                rebuilt += await asyncio.to_thread(rebuild, track["hash"])
         except Exception as exc:  # noqa: BLE001 — one bad file must not end the folder
             failed.append({"file": track["file"], "error": str(exc)})
     result = {"analyzed": done, "skipped": len(tracks) - len(todo),
               # Named separately because it is a different sentence: nine
               # new tracks and nine re-read ones are the same number and
               # not the same news.
-              "refreshed": stale, "failed": failed}
+              "refreshed": stale, "rebuilt": rebuilt, "failed": failed}
     if progress:
         progress({"total": len(todo), "done": done, "failed": len(failed),
                   "current": None})

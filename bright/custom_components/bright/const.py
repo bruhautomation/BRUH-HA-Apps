@@ -27,6 +27,11 @@ SERVICE_IMPORT_SHOW = "import_show"
 # An import compiles a whole show, so it is waited for longer than a start
 # or a stop; the add-on's bridge allows the panel a little less than this.
 IMPORT_TIMEOUT_S = 100.0
+# So do a start and the status, which read the music library for new files.
+SLOW_TIMEOUT_S = 50.0
+# The add-on takes a request off the disk within a second of its arrival, so
+# one still there after this long has nobody to read it.
+PICKUP_TIMEOUT_S = 15.0
 
 # The add-on mirrors the names of the saved parties here, because /data is
 # invisible to Core and "which parties exist" is a question a dashboard

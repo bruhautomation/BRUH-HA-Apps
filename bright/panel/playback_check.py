@@ -333,7 +333,14 @@ async def check(entity_id: str, media_content_id: str, *,
         return _verdict(steps)
     steps.append(_step("command", True, "Home Assistant accepted the command"))
 
-    steps.append(await wait_for_playing(entity_id, wait_s=wait_s))
+    step = await wait_for_playing(entity_id, wait_s=wait_s)
+    steps.append(step)
+    if step["ok"]:
+        # The speaker fetched the file, so an address most speakers cannot
+        # use is advice here and not what broke.
+        for earlier in steps:
+            if earlier["ok"] is False:
+                earlier["ok"] = None
     return _verdict(steps)
 
 

@@ -13,7 +13,7 @@ party_mode:
           domain: media_player
     folder:
       name: Music folder
-      description: Folder under /media to play. Defaults to the add-on's music_folder option.
+      description: Folder under /media to play. Defaults to every folder BRight scans.
       selector:
         text: {}
     party:

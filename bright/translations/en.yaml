@@ -38,7 +38,8 @@ configuration:
     name: Home Assistant integration
     description: >-
       Deploy the companion bright integration, which adds the
-      bright.party_mode, bright.start_show and bright.stop_show services and
+      bright.party_mode, bright.start_party, bright.start_show,
+      bright.stop_show, bright.get_status and bright.import_show actions and
       a show-status sensor so automations can run the lights.
   log_level:
     name: Log level

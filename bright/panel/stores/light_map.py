@@ -20,16 +20,27 @@ MAP_FILE = Path(os.environ.get("BRIGHT_STATE", "/data")) / "light-map.json"
 
 ROLES = ("candle", "downlight", "lamp", "strip", "party", "laser")
 KINDS = ("lifx", "ha")
+# These are for switches and the rest are for bulbs. A bulb with one of them,
+# or a switch with a bulb's, failed every show that was built.
+SWITCH_ROLES = ("party", "laser")
 
 _SERIAL_RE = re.compile(r"^[0-9a-f]{12}$")
 _ENTITY_RE = re.compile(r"^[a-z_]+\.[a-z0-9_]+$")
 _ZONE_RE = re.compile(r"^[A-Za-z0-9 _-]{0,32}$")
 
 
+def role_fits(kind: str, role: str) -> bool:
+    return (role in SWITCH_ROLES) == (kind == "ha")
+
+
 def load() -> dict:
     try:
         data = json.loads(MAP_FILE.read_text())
         if isinstance(data.get("fixtures"), list):
+            for fixture in data["fixtures"]:
+                if not role_fits(fixture.get("kind"), fixture.get("role")):
+                    fixture["role"] = ("party" if fixture.get("kind") == "ha"
+                                       else "lamp")
             return data
     except (OSError, ValueError):
         # No map yet, or an unreadable one — either way the empty map
@@ -65,6 +76,9 @@ def clean_fixture(raw: dict) -> dict:
     role = raw.get("role")
     if role not in ROLES:
         raise ValueError(f"role must be one of {ROLES}")
+    if not role_fits(kind, role):
+        raise ValueError(f"{role} is a role for a "
+                         f"{'bulb' if kind == 'ha' else 'switch'}")
     fixture["role"] = role
     zone = str(raw.get("zone", "") or "")
     if not _ZONE_RE.fullmatch(zone):
@@ -106,7 +120,7 @@ def merge_lifx(devices: dict[str, dict], *, zones: dict[str, str] | None = None,
     knows it — discovery must never overwrite a person's placement. `zones`
     gives a bulb its zone by serial; a name the map cannot hold as a zone
     is tidied to one it can, or left off."""
-    if role not in ROLES:
+    if role not in ROLES or not role_fits("lifx", role):
         role = "lamp"
     data = load()
     known = {f.get("serial") for f in data["fixtures"] if f.get("kind") == "lifx"}

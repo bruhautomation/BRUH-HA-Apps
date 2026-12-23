@@ -65,7 +65,7 @@ NOTE_NAMES = ("C", "C#", "D", "D#", "E", "F", "F#", "G", "G#", "A", "A#", "B")
 # Caps. An analysis is a file somebody may open and a prompt somebody
 # pays for, so every list here is bounded and says what it dropped.
 MAX_NOTES = 600
-MAX_CHORDS = 240
+MAX_CHORDS = 400
 MAX_PHRASES = 80
 MAX_REPEATS = 12
 

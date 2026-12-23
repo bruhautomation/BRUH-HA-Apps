@@ -121,7 +121,8 @@ class _Cues:
                  brightness: float, period_ms: int, cycles: float,
                  desc: str, shape: int = packets.WAVEFORM_SINE,
                  skew_ratio: int = 0,
-                 channels: tuple = fx.ALL_CHANNELS) -> None:
+                 channels: tuple = fx.ALL_CHANNELS,
+                 stays: bool = False) -> None:
         """One waveform, on the bulb.
 
         A routine that moves every channel is `SetWaveform`, which is what
@@ -135,14 +136,14 @@ class _Cues:
         target = bytes.fromhex(fixture["serial"])
         if tuple(channels) == tuple(fx.ALL_CHANNELS):
             packet = packets.set_waveform(
-                transient=True, hue=color["hue"],
+                transient=not stays, hue=color["hue"],
                 saturation=color["saturation"],
                 brightness=color["brightness"], kelvin=color["kelvin"],
                 period_ms=period_ms, cycles=cycles, waveform=shape,
                 skew_ratio=skew_ratio, target=target, source=self.source)
         else:
             packet = packets.set_waveform_optional(
-                transient=True, hue=color["hue"],
+                transient=not stays, hue=color["hue"],
                 saturation=color["saturation"],
                 brightness=color["brightness"], kelvin=color["kelvin"],
                 period_ms=period_ms, cycles=cycles, waveform=shape,
@@ -184,7 +185,8 @@ def render_actions(actions: list[dict], out: _Cues) -> None:
                          shape=_SHAPE_CODES.get(action["shape"],
                                                 packets.WAVEFORM_SINE),
                          skew_ratio=max(-32768, min(32767, skew)),
-                         channels=action.get("channels", fx.ALL_CHANNELS))
+                         channels=action.get("channels", fx.ALL_CHANNELS),
+                         stays=action.get("stays", False))
         elif action["kind"] == "aux":
             out.ha(fixture, action["t"],
                    "homeassistant.turn_on" if action["on"]

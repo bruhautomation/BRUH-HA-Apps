@@ -3,7 +3,7 @@
     "step": {
       "user": {
         "title": "Set up BRUH BRight",
-        "description": "This integration talks to the BRUH BRight add-on running on this Home Assistant host. It adds the party_mode, start_party, start_show and stop_show services and a show-status sensor."
+        "description": "This integration talks to the BRUH BRight add-on running on this Home Assistant host. It adds the party_mode, start_party, start_show, stop_show, get_status and import_show actions and a show-status sensor."
       },
       "confirm": {
         "title": "BRUH BRight discovered",
@@ -42,7 +42,7 @@
         },
         "folder": {
           "name": "Music folder",
-          "description": "Folder under /media to play. Defaults to the add-on's music_folder option."
+          "description": "Folder under /media to play. Defaults to every folder BRight scans."
         },
         "party": {
           "name": "Saved set",

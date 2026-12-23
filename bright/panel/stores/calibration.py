@@ -52,11 +52,24 @@ def load(entity_id: str) -> dict:
 
 
 def _derive(profile: dict) -> dict:
-    offsets = sorted(run["offset_ms"] for run in profile["runs"])
-    if offsets:
-        median = offsets[len(offsets) // 2]
-        profile["offset_ms"] = median
-        profile["spread_ms"] = round(offsets[-1] - offsets[0], 1)
+    """The delay the runs add up to: the median of what was measured, or
+    the number somebody typed if that is the newest thing said about it.
+
+    The two never mix. A typed delay used to join the median as one run
+    among many, so on a speaker measured three times it changed nothing
+    while the page said it was saved.
+    """
+    runs = profile["runs"]
+    if runs[-1].get("method") == "manual":
+        runs = runs[-1:]
+    offsets = sorted(run["offset_ms"] for run in runs
+                     if len(runs) == 1 or run.get("method") != "manual")
+    profile["offset_ms"] = offsets[len(offsets) // 2]
+    profile["spread_ms"] = round(offsets[-1] - offsets[0], 1)
+    return _effective(profile)
+
+
+def _effective(profile: dict) -> dict:
     profile["effective_offset_ms"] = round(
         profile.get("offset_ms", 0) + profile.get("adjust_ms", 0), 1)
     return profile
@@ -76,6 +89,9 @@ def add_run(entity_id: str, offset_ms: float, *, method: str,
     profile["runs"] = (profile.get("runs") or [])[-(MAX_RUNS - 1):] + [run]
     if position_attr is not None:
         profile["position_attr"] = position_attr
+    if method == "manual":
+        # The whole delay, not a new base for a trim of the old one.
+        profile["adjust_ms"] = 0
     profile = _derive(profile)
     atomic_write.write_json(_path(entity_id), profile, indent=2)
     return profile
@@ -85,7 +101,7 @@ def set_adjust(entity_id: str, adjust_ms: float) -> dict:
     """The fine-tune slider: a delta on top of the measured offset."""
     profile = load(entity_id)
     profile["adjust_ms"] = round(float(adjust_ms), 1)
-    profile = _derive(profile)
+    profile = _effective(profile)
     atomic_write.write_json(_path(entity_id), profile, indent=2)
     return profile
 
@@ -131,7 +147,7 @@ def move(old_entity: str, new_entity: str) -> dict:
     profile["entity_id"] = new_entity
     profile.pop("identity", None)
     profile["moved_from"] = old_entity
-    profile = _derive(profile)
+    profile = _effective(profile)
     atomic_write.write_json(new_path, profile, indent=2)
     old_path.unlink(missing_ok=True)
     return profile
