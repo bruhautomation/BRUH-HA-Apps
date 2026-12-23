@@ -3650,6 +3650,9 @@ ${st.payload ? `<details class="payload"><summary>What ${esc(this.who())} receiv
       this.track('open', id, hit.sec.id);
       return;
     }
+    // A hosted Lovelace card acts through its own controls, which Morph never
+    // sees: a press on it is counted as a press on that card.
+    if (T.host) { this.track('toggle', id, hit.sec.id); this.noteUse(id); return; }
     if (tap && tap.noop) return; // e.g. "turn all media off" when nothing is on
     if (tap) {
       if (tap.confirm) {
@@ -4081,7 +4084,7 @@ ${st.payload ? `<details class="payload"><summary>What ${esc(this.who())} receiv
         return;
       }
       // A picker in a card (a siren's tone): pick that option (house change, Oct 2026).
-      case 'sel': if (el.dataset.entity && el.value) this.call({ domain: el.dataset.entity.split('.')[0] === 'input_select' ? 'input_select' : 'select', service: 'select_option', data: { entity_id: el.dataset.entity, option: el.value } }); return;
+      case 'sel': if (el.dataset.entity && el.value) { this.call({ domain: el.dataset.entity.split('.')[0] === 'input_select' ? 'input_select' : 'select', service: 'select_option', data: { entity_id: el.dataset.entity, option: el.value } }); const at = this.tileOf(el); this.track('toggle', at.card, at.section, el.dataset.entity); } return;
       case 'sleep-ok': {
         const a = this.s.sleepAsk; if (!a || a.sec !== v) return;
         this._sleepOk = { ...(this._sleepOk || {}), [v]: Date.now() + 90000 };
@@ -4090,7 +4093,8 @@ ${st.payload ? `<details class="payload"><summary>What ${esc(this.who())} receiv
         return;
       }
       case 'scene': {
-        this.call({ domain: 'scene', service: 'turn_on', data: { entity_id: v } }); this.track('scene', null, null, v);
+        this.call({ domain: 'scene', service: 'turn_on', data: { entity_id: v } });
+        { const at = this.tileOf(el); this.track('scene', at.card, at.section, v); }
         // The highlight moves now, and the room's lights ripple outward from the words (house change).
         const grp = el.closest('.secscenes'); if (grp) { grp.querySelectorAll('[aria-pressed]').forEach((b) => b.setAttribute('aria-pressed', String(b === el))); this.placeThumbs(); }
         const secEl = el.closest('[data-sec]');
@@ -4154,7 +4158,7 @@ ${st.payload ? `<details class="payload"><summary>What ${esc(this.who())} receiv
       case 'alarm': {
         const tile = el.closest('[data-tile]'); const hit = tile && this.findCard(tile.getAttribute('data-tile'));
         const code = tile.querySelector('[data-alarm-code]');
-        if (hit) this.call({ domain: 'alarm_control_panel', service: el.dataset.service, data: { entity_id: hit.card.entity, code: code ? code.value : undefined } });
+        if (hit) { this.call({ domain: 'alarm_control_panel', service: el.dataset.service, data: { entity_id: hit.card.entity, code: code ? code.value : undefined } }); this.track('toggle', hit.card.id, hit.sec.id); }
         if (code) code.value = '';
         return;
       }
@@ -4314,7 +4318,7 @@ ${st.payload ? `<details class="payload"><summary>What ${esc(this.who())} receiv
         if (t.kind !== 'code') this.shoot(this.s.tell); // brAIn sees how it looks NOW
         this.schedule(); return;
       }
-      case 'rmk-svc': { const i = v.indexOf('|'); const [d, sv] = v.slice(0, i).split('.'); haptic('light'); this.call({ domain: d, service: sv, data: { entity_id: v.slice(i + 1) } }); return; }
+      case 'rmk-svc': { const i = v.indexOf('|'); const [d, sv] = v.slice(0, i).split('.'); haptic('light'); this.call({ domain: d, service: sv, data: { entity_id: v.slice(i + 1) } }); { const at = this.tileOf(el); this.track('toggle', at.card, at.section, v.slice(i + 1)); } return; }
       case 'more-info': this.dispatchEvent(new CustomEvent('hass-more-info', { detail: { entityId: v }, bubbles: true, composed: true })); return;
       case 'open-device': window.history.pushState(null, '', `/config/devices/device/${encodeURIComponent(v)}`); window.dispatchEvent(new CustomEvent('location-changed', { detail: { replace: false } })); return;
       case 'tell-answer': {
@@ -4684,12 +4688,17 @@ ${st.payload ? `<details class="payload"><summary>What ${esc(this.who())} receiv
       .finally(() => { this._flushing = false; });
   }
 
-  // Which card and section a control inside a tile belongs to, so a press on
-  // a button or a light-group member counts toward the card it is on.
+  // Which card and section a control belongs to, so a press on a button, a
+  // light-group member or a scene counts toward the card it is on: the
+  // nearest tile, or the nearest element that names its card (a scenes card
+  // rides in its room's or floor's title row, never a tile).
   tileOf(el) {
-    const tile = el && el.closest && el.closest('[data-tile]');
-    const hit = tile && this.findCard(tile.getAttribute('data-tile'));
-    return hit ? { card: hit.card.id, section: hit.sec.id } : { card: null, section: null };
+    for (let n = el; n && n.getAttribute; n = n.parentElement) {
+      const id = n.getAttribute('data-card') || n.getAttribute('data-tile');
+      const hit = id && this.findCard(id);
+      if (hit) return { card: hit.card.id, section: hit.sec.id };
+    }
+    return { card: null, section: null };
   }
 
   report(kind, message, detail, cardType) {
