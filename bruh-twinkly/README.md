@@ -19,8 +19,8 @@ memory, so they keep playing with Home Assistant off.
   Speed, Strength and How many bulbs. Every speed is slow by default, and
   the preview turns the look on a 3D tree as you change it
 - **Preview on the real tree** before you save, then put it there for good
-- **Every Twinkly**: trees, strings, curtains and icicles, RGB and RGBW,
-  current and older firmware. The lights are found on your network for you
+- **Color Twinklys of every shape**: trees, strings, curtains and icicles, RGB
+  and RGBW, current and older firmware. The lights are found on your network for you
 - **Home Assistant**: a light and a look picker for each set of lights, and
   services for automations
 - **brAIn**: with brAIn installed, ask *"make the tree a slow warm twinkle"*

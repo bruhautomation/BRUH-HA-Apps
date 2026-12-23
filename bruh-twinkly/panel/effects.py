@@ -148,9 +148,9 @@ def kelvin_to_hex(kelvin: float) -> str:
     """A white of this colour temperature, as it should look on screen.
 
     Tanner Helland's fit of the black-body curve, which is close enough
-    between 1500 K and 6500 K for choosing a white by eye.
+    between 1500 K and 9000 K for choosing a white by eye.
     """
-    t = max(1500.0, min(6500.0, float(kelvin))) / 100.0
+    t = max(1500.0, min(9000.0, float(kelvin))) / 100.0
     r = 255.0
     if t <= 66:
         g = 99.4708025861 * math.log(t) - 161.1195681661
@@ -229,7 +229,13 @@ def _normalize_composed(look: dict, out: dict) -> dict:
     except (TypeError, ValueError, OverflowError) as err:
         raise ValueError("seed is a whole number, such as 7.") from err
     out.update(described)
-    compose.check_measured(out)
+    try:
+        compose.check_measured(out)
+    except ValueError:
+        # Saved before waves came round (compose._come_round) and calm as
+        # written, but not with the cycles that rule gives it.
+        out.update(compose.normalize(look, come_round=False))
+        compose.check_measured(out)
     return out
 
 
@@ -349,10 +355,11 @@ def _points(coordinates, n: int, source: str):
 # -- planning a loop ----------------------------------------------------------
 
 class Plan:
-    def __init__(self, fps: int, frames: int, note: str = ""):
+    def __init__(self, fps: int, frames: int, note: str = "", cycle: float | None = None):
         self.fps = int(fps)
         self.frames = int(frames)
         self.note = note
+        self.cycle = cycle  # seconds one change takes as drawn, where that is a thing
 
     @property
     def seconds(self) -> float:
@@ -399,9 +406,28 @@ def plan(look: dict, budget: int | None = None) -> Plan:
         fps = max(MIN_FPS, int(budget // want))
     if fps * want > budget:
         want = budget / fps
-        note = "Shortened to fit the tree's memory, so it repeats a little sooner."
-    frames = max(2, int(round(fps * want)))
-    return Plan(fps, min(frames, budget), note)
+        note = "Shortened to fit the lights' memory, so it repeats a little sooner."
+    frames = min(max(2, int(round(fps * want))), budget)
+    cycle, asked = _cycle(look, frames / fps)
+    if cycle and cycle < 0.9 * asked:
+        note = "Runs faster than its speed setting, to fit the lights' memory."
+    return Plan(fps, frames, note, cycle)
+
+
+def _cycle(look: dict, seconds: float) -> tuple[float | None, float]:
+    """How long one change takes in a loop this long, and how long the speed
+    asks for. The loop holds a whole number of them, so a loop cut short to
+    fit runs quicker. Counted as `render` counts it; the styles timed in
+    seconds (glints, flakes, a flame) keep their time and have none."""
+    p = period_seconds(look["speed"])
+    if look["style"] in ("twinkle", "breathe"):
+        return seconds / max(1, round(seconds / p)), p
+    if look["style"] == "glow":
+        return seconds / max(1, round(seconds / (p * 2))), p * 2
+    if look["style"] == "drift":
+        k = max(2, len(look["colors"]))
+        return seconds / max(1, round(seconds / (p * k))) / k, p
+    return None, p
 
 
 # -- drawing ------------------------------------------------------------------

@@ -161,6 +161,41 @@ preview_look:
       selector:
         text:
           multiple: true
+    kelvin:
+      example: 2400
+      selector:
+        number:
+          min: 1500
+          max: 9000
+          step: 100
+          unit_of_measurement: K
+    arrange:
+      example: mixed
+      selector:
+        select:
+          options: ["mixed", "sequence", "bands"]
+    speed:
+      example: 3
+      selector:
+        number:
+          min: 1
+          max: 10
+    strength:
+      example: 40
+      selector:
+        number:
+          min: 0
+          max: 100
+    density:
+      example: 30
+      selector:
+        number:
+          min: 0
+          max: 100
+    accent:
+      example: "#FFFFFF"
+      selector:
+        text:
     brightness:
       example: 100
       selector:
@@ -168,6 +203,12 @@ preview_look:
           min: 5
           max: 100
           unit_of_measurement: "%"
+    seed:
+      selector:
+        number:
+          min: 0
+          max: 999999
+          mode: box
     hold:
       example: 120
       selector:

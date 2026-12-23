@@ -38,6 +38,7 @@ def track_new_trees(coordinator: TwinklyCoordinator, add_entities, make) -> None
     """Add entities for every set of lights now, and for any added later in
     the panel, without a reload."""
     known: set[str] = set()
+    coordinator.known.append(known)
 
     def check() -> None:
         new = [

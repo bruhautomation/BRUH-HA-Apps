@@ -324,7 +324,7 @@ async def _render(app: App, request: web.Request) -> web.Response:
         usage = round(100.0 * plan.frames * cost / trees_mod._cap(memory["max_capacity"]), 1)
     return web.json_response({
         "fps": plan.fps, "frames": plan.frames, "leds": shape.n, "seconds": round(plan.seconds, 1),
-        "note": plan.note, "usage": usage,
+        "note": plan.note, "usage": usage, "cycle": plan.cycle and round(plan.cycle, 2),
         "data": base64.b64encode(effects.encode_preview(frames)).decode(),
     })
 
@@ -355,6 +355,8 @@ async def scan(request: web.Request) -> web.Response:
                     tree = app.trees.items[tree_id]
                     if tree.host != item["host"]:
                         await app.trees.add(item["host"])
+                    else:
+                        await app.trees.reread(tree)
                     continue
                 try:
                     tree = await app.trees.add(item["host"])
@@ -641,10 +643,16 @@ async def _do(app: App, action: str, data: dict) -> dict:
             merged["style"] = compose.STYLE
         if "kelvin" in data and data["kelvin"] not in (None, ""):
             merged["colors"] = [effects.kelvin_to_hex(float(data["kelvin"]))]
+        # Which lights first: a caller told to name them asks again, and a look
+        # saved by then would be saved a second time under a new number.
+        tree = trees.get(data.get("tree")) if data.get("play") else None
         saved = app.looks.save(merged)
         out = {"look": _look_row(saved), "message": f"Saved {saved['name']}."}
-        if data.get("play"):
-            out["message"] += " " + await trees.play(trees.get(data.get("tree")), saved)
+        if tree:
+            try:
+                out["message"] += " " + await trees.play(tree, saved)
+            except TwinklyError as err:
+                raise type(err)(f"Saved {saved['name']}, but it is not on the lights. {err}") from err
         return out
     if action == "preview_look":
         # Shown on the lights at once over the live preview, nothing written
@@ -697,11 +705,7 @@ async def _startup(app_web: web.Application) -> None:
 
     async def refresh_all():
         for tree in app.trees.list():
-            try:
-                await tree.refresh_identity()
-            except TwinklyError as err:
-                _LOG.info("%s did not answer at start: %s", tree.name, err)
-        app.trees.save()
+            await app.trees.reread(tree)
 
     asyncio.create_task(refresh_all())
 
@@ -750,9 +754,8 @@ def make_app() -> web.Application:
 
 def main() -> None:
     level = os.environ.get("TWINKLY_LOG_LEVEL", "info").upper()
-    logging.basicConfig(level=getattr(logging, level, logging.INFO),
+    logging.basicConfig(level=logging.DEBUG if level == "TRACE" else getattr(logging, level, logging.INFO),
                         format="%(asctime)s %(levelname)s %(name)s: %(message)s")
-    logging.getLogger("aiohttp.access").setLevel(logging.INFO)
     web.run_app(make_app(), host="0.0.0.0", port=PORT, access_log_class=QuietAccessLogger,
                 print=None)
 

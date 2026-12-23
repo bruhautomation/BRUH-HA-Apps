@@ -1,7 +1,7 @@
 ---
 name: "BRUH Twinkly"
 description: "Calm, beautiful looks for your Twinkly tree and lights: slow twinkles, warm whites and classic colors, made in a simple editor and written into the lights' own memory"
-version: "0.1.15"
+version: "0.1.16"
 slug: "bruh-twinkly"
 init: false
 
@@ -23,7 +23,7 @@ stage: experimental
 
 watchdog: "http://[HOST]:[PORT:8107]/api/health"
 
-homeassistant: "2023.6.0"
+homeassistant: "2024.4.0"
 
 ingress: true
 ingress_port: 8107

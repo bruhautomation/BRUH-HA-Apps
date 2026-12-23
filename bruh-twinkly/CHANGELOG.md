@@ -1,5 +1,37 @@
 # Changelog
 
+## 0.1.16
+
+### Added
+
+- **Preview a look has every setting in Home Assistant's action editor.** Speed, strength, how many bulbs, arrangement, white temperature, sparkle color and seed could only be typed in YAML.
+- **Lights you removed can be deleted from Home Assistant.** They stayed as an unavailable device with nothing to press. Open the device's page and choose **Delete** from its menu.
+- **A set with only white bulbs says so on its card.** Colors come out there as warmer or cooler white, and the page called such a set *Color*.
+
+### Changed
+
+- **The line above Speed in Create says how long one change really takes on your lights.** Slow looks are shortened to fit the lights' memory, which also makes them run faster, but the page went on giving the time for the speed alone. Five colors of Color drift said 24 seconds a color and took 8. A note on the preview says so too.
+- **Needs Home Assistant 2024.4 or newer.** It said 2023.6, where the app installed but its integration could not be added.
+
+### Fixed
+
+- **All the looks you keep come back when BRUH Twinkly makes room.** With **Manage the memory for me** on, the first three or so took all the space and the rest were dropped without a word. They now share it, and if some still do not fit, the message says how many came back.
+- **A look that cannot be written no longer leaves the lights dark.** When the lights refused a new look, they stayed off, and if the memory had just been cleared to make room, the looks you keep were gone. The lights now go back to what they were playing, with the kept looks written back first. If they stopped answering altogether, the kept looks come back with the next look you send.
+- **Lights you turn off stay off.** If you turned the lights off, played something else or stopped a preview while the preview was still starting, the preview came on again a few seconds later, and the page showed nothing to stop.
+- **Moving bands in several colors no longer jump once a loop.** A described look with bands of two or more colors changed every bulb's color at once each time its loop started again, or was refused as flashing. The bands now go round a whole number of times, so some of these looks move a little faster than before.
+- **One set of lights that is put away no longer takes the others with it.** When an address did not answer at all, Home Assistant waited over twenty seconds and marked every Twinkly unavailable, and the page stayed empty as long. Lights that do not answer are now given up on in seconds and left alone for half a minute. A press of a button still asks them at once.
+- **Mapping your tree in the Twinkly app is noticed without restarting BRUH Twinkly.** Press **Find my lights** after mapping it. The bulb map, model and firmware are also read again once a day and when the lights come back after being unplugged. Before, they were read only when the app started.
+- **Choosing another set of lights ends the preview on the first set.** The page asked the newly chosen lights to stop instead, so the first ones went on showing the preview for up to 45 seconds.
+- **The page comes up by itself when you open it while the app is starting.** It asked once, got no answer and stayed empty until you reloaded it.
+- **Enter renames your lights.** In the rename box it pressed **Cancel**. The list at the top also shows the new name straight away.
+- **Remove says when it did not work.** Nothing happened and nothing was said.
+- **Lights that moved to a new address tell you what to do.** The message only said to check the plug and the Wi-Fi. It now also says to press **Find my lights**, which finds them again with their looks.
+- **Saving a look and putting it on the lights no longer leaves copies behind.** When the write failed, the look had been saved without a word, so trying again saved another one. The message now says it is saved but not on the lights.
+- **White temperatures up to 9000 K work.** Anything above 6500 K was drawn as 6500 K.
+- **Home Assistant finds BRUH Twinkly again after you reinstall it from another repository.** Its entities stayed unavailable until you removed the integration and added it again.
+- **Older firmware no longer shows an empty Memory heading** on **My lights**.
+- **Log level also covers the lines about page requests.** They were written at every level, *error* included, and *debug* hid some of them.
+
 ## 0.1.15
 
 ### Fixed

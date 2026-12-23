@@ -13,7 +13,8 @@ refused with a sentence that names the field (`layers[1].width ...`). There
 is nothing to evaluate: no expressions, no formulas, no names looked up.
 
 Everything stays a seamless loop. Time is the loop's phase (0..1); a motion
-is a whole number of `cycles` per loop, a sparkle sits on a circle of time,
+is a whole number of `cycles` per loop (for a wave of several colours, a
+whole round of them: `_come_round`), a sparkle sits on a circle of time,
 and a flowing pattern is a sum of waves whose every term repeats a whole
 number of times. So the last frame flows into the first, however the
 layers are stacked. A described loop is never shortened to fit a tree's
@@ -230,7 +231,7 @@ def normalize_layer(layer, index: int) -> dict:
     return out
 
 
-def normalize(look: dict) -> dict:
+def normalize(look: dict, come_round: bool = True) -> dict:
     """The `layers` and `loop` of a described look, checked and filled in."""
     layers = look.get("layers")
     if not isinstance(layers, list) or not layers:
@@ -242,6 +243,9 @@ def normalize(look: dict) -> dict:
     if not any(layer["type"] not in ("pulse", "flicker") for layer in out):
         raise ValueError("layers needs at least one layer with colours; pulse and flicker "
                          "only change the brightness of what is under them.")
+    if come_round:
+        for layer in out * 2:  # twice: a wave slowed down can leave room for another
+            _come_round(layer, out, loop)
     total = 0.0
     for i, layer in enumerate(out):
         rate = _reversals(layer) / loop
@@ -251,6 +255,24 @@ def normalize(look: dict) -> dict:
     if total > MAX_REVERSALS_PER_S:
         raise ValueError(_too_fast("These layers together", total, "a layer's cycles"))
     return {"layers": out, "loop": loop}
+
+
+def _come_round(layer: dict, layers: list[dict], loop: int) -> None:
+    """Bands of several colours join up at the loop's end only when they have
+    moved on by a whole round of the colours, so a wave's `cycles` go to the
+    next multiple of the number of colours: up, or down where up would be
+    refused as too quick. Where neither is calm enough they stay as written:
+    a look saved before this rule must still be drawn."""
+    k = len(layer.get("colors", []))
+    asked = layer.get("cycles", 0)
+    if layer["type"] != "wave" or k < 2 or asked % k == 0:
+        return
+    most = LAYER_TYPES["wave"]["cycles"][2]
+    for rounds in (abs(asked) // k + 1, abs(asked) // k):
+        layer["cycles"] = int(math.copysign(rounds * k, asked))
+        if 0 < rounds * k <= most and sum(map(_reversals, layers)) / loop <= MAX_REVERSALS_PER_S:
+            return
+    layer["cycles"] = asked
 
 
 def _too_fast(who: str, rate: float, what: str) -> str:

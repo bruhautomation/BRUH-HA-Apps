@@ -1,18 +1,25 @@
 # BRUH Twinkly
 
 BRUH Twinkly makes calm, good-looking effects for Twinkly lights and puts
-them on the lights. It opens in the sidebar as **Twinkly**.
+them on the lights. It opens in the sidebar as **Twinkly**, for
+administrators only.
 
 Twinkly's own app has hundreds of effects, but most are fast and bright and
-few can be slowed down. Every look in BRUH Twinkly is slow by default, and
-the slowest speed takes most of a minute for one change.
+few can be slowed down. Every look in BRUH Twinkly is slow by default. At
+the slowest speed one change takes about 24 seconds, or a little less when
+the lights' memory has no room for a loop that long.
 
 ## Before you start
 
 Set your lights up in the Twinkly app first: plugged in, on your Wi-Fi, and
 (for a tree) mapped with the app's camera if you want effects that know
-where each bulb is. BRUH Twinkly talks to the lights directly over your home
-network and does not need a Twinkly account.
+where each bulb is. If you map them later, press **Find my lights** again so
+BRUH Twinkly reads the new map. It talks to the lights directly over your
+home network and does not need a Twinkly account.
+
+It is made for color Twinklys (RGB and RGBW): trees, strings, curtains and
+icicles. On a set with only white bulbs, colors come out as warmer or cooler
+white, so choose from **Whites** there.
 
 ## Finding your lights
 
@@ -21,6 +28,11 @@ every address on Home Assistant's own network whether it is a Twinkly, which
 takes a few seconds. If your lights are on a different network (a separate
 VLAN for gadgets, say), type their IP address instead. The Twinkly app shows
 it under the device's settings, and your router lists it too.
+
+If your router later gives the lights a new address, they show as *Not
+answering*. Press **Find my lights** on **My lights** and they are found
+again, with their looks. Reserving their address in the router stops it
+happening.
 
 You can add as many sets of lights as you have. The picker at the top
 chooses which one the page is about.
@@ -103,13 +115,15 @@ memory is:
 - **Clear memory** empties it.
 
 Rename and Remove are under **More** on each set of lights; Remove asks
-first.
+first. Rename is there until you name the lights in Home Assistant: that name
+is then used, so change it there.
 
 A Twinkly cannot delete one effect at a time, only all of them. So when a
 look does not fit, BRUH Twinkly asks before it clears anything. Switch on
 **Manage the memory for me** and it stops asking: it clears the memory,
-writes the new look, then writes back the looks you chose to keep. This also
-removes effects you added with the Twinkly app.
+writes the new look, then writes back the looks you chose to keep, sharing
+what space is left between them. If some do not fit, it says how many came
+back. This also removes effects you added with the Twinkly app.
 
 Older firmware keeps only one effect. Then every look you play replaces it,
 and nothing needs managing.
@@ -123,11 +137,15 @@ flashes the lights three times, so you know which set is which.
 ## Home Assistant
 
 With **Home Assistant integration** on (the default), BRUH Twinkly adds the
-`bruh_twinkly` integration. Home Assistant offers it under **Settings ›
-Devices & services › Discovered**. Each set of lights becomes a device with:
+`bruh_twinkly` integration. Restart Home Assistant once so it loads the
+integration, then add it under **Settings › Devices & services ›
+Discovered**. Each set of lights becomes a device with:
 
 - a **light**: on, off and brightness. Turning it on plays what played last.
 - a **Look** select: every look, and choosing one plays it.
+
+Lights you remove in the app show as unavailable here until you delete them
+from their device page.
 
 And these services, each answering with a sentence, and each failing with the
 reason when it cannot do what was asked:

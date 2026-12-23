@@ -203,9 +203,37 @@
           "name": "Colors",
           "description": "Optional, with Style. One to eight hex colors."
         },
+        "kelvin": {
+          "name": "White temperature",
+          "description": "Optional. A single white by color temperature instead of Colors: 2200 is candlelight, 2700 warm, 4000 neutral, 6500 cool."
+        },
+        "arrange": {
+          "name": "Arrangement",
+          "description": "With several colors: mixed, sequence (in order along the string) or bands (stripes up the tree)."
+        },
+        "speed": {
+          "name": "Speed",
+          "description": "1 is very slow, 10 is lively."
+        },
+        "strength": {
+          "name": "Strength",
+          "description": "0 is subtle, 100 is bold."
+        },
+        "density": {
+          "name": "How many bulbs",
+          "description": "0 is a few, 100 is lots."
+        },
+        "accent": {
+          "name": "Sparkle color",
+          "description": "Optional. The color sparkles flash, as hex."
+        },
         "brightness": {
           "name": "Look brightness",
           "description": "Optional. 5 to 100."
+        },
+        "seed": {
+          "name": "Shuffle",
+          "description": "Optional. A different number rearranges which bulb gets which color."
         },
         "hold": {
           "name": "Hold",
