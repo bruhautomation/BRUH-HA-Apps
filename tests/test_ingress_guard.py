@@ -4,21 +4,24 @@ Every panel listens on the apps' internal network, because the ingress proxy
 calls from there, and so does every other app on the machine. Only the proxy
 (172.30.32.2, whose callers Home Assistant signed in) and the container itself
 may change anything. Another app may read, and anybody else gets nothing.
-brAIn is stricter: what it shows is the household's conversations, so another
+brAIn and Boxes are stricter: what they show is the household's own, so another
 app may not read it either.
 """
 
 import asyncio
 import functools
 import json
+import re
 import shutil
 import subprocess
 import sys
+import tempfile
 from pathlib import Path
 from types import ModuleType, SimpleNamespace
 from unittest import mock
 
 import pytest
+import yaml
 from aiohttp import web
 from aiohttp.test_utils import make_mocked_request
 from panel_case import PanelCase
@@ -35,11 +38,16 @@ PANELS = {
     "bruh-task-manager": ("/api/snapshot", ["/api/app/addon_x/stop", "/api/settings"], [], []),
     "bright": ("/api/status", ["/api/show/start_show"], [], ["/api/live/ws"]),
     "bruh-minecraft-server": ("/api/status", ["/api/command", "/api/stop"], [], []),
+    "bruh-twinkly": ("/api/state", ["/api/scan", "/api/looks", "/api/trees/x/power"],
+                     ["/api/render"], []),
 }
+# The other panels, and the only writes another app may send them unasked:
+# Books keeps a tablet's reading position from any address.
+OTHERS = {"boxes": [], "bruh-browser": [], "bruh-books": ["/api/progress/x"]}
 
 
-def gates(app):
-    """The middlewares of the application that panel really builds.
+def built(app):
+    """The application that panel really builds.
 
     Its modules have plain names other panels use too, so none of them is
     left behind for the next import.
@@ -54,10 +62,14 @@ def gates(app):
     sys.path.insert(0, str(folder))
     try:
         import server
-        args = {"bruh-print": (SimpleNamespace(),), "bruh-task-manager": (SimpleNamespace(),),
-                "bruh-bambu-studio": (SimpleNamespace(),)}.get(app, ())
-        extra = {"ticker": False} if app == "bruh-bambu-studio" else {}
-        return list(server.build_app(*args, **extra).middlewares)
+        build = getattr(server, "build_app", None) or server.make_app
+        fake = SimpleNamespace()
+        with tempfile.TemporaryDirectory() as data:
+            args = {"bruh-print": (fake,), "bruh-task-manager": (fake,), "boxes": (fake,),
+                    "bruh-bambu-studio": (fake,), "bruh-browser": (fake, fake),
+                    "bruh-books": (f"{data}/library", data, False)}.get(app, ())
+            extra = {"ticker": False} if app in ("bruh-bambu-studio", "bruh-browser") else {}
+            return build(*args, **extra)
     finally:
         sys.path[:] = path
         for name in set(sys.modules) - set(before):
@@ -66,7 +78,11 @@ def gates(app):
         sys.modules.update(before)
 
 
-def asked(chain):
+def gates(app):
+    return list(built(app).middlewares)
+
+
+def asked(chain, panel=None):
     """answered(peer, method, path): does that request reach its handler?"""
     async def handler(_request):
         return web.Response(text="through")
@@ -76,7 +92,7 @@ def asked(chain):
         transport.get_extra_info.side_effect = (
             lambda key, default=None: (peer, 40000) if key == "peername" else default)
         # A header the caller writes itself is never who they are.
-        request = make_mocked_request(method, path, transport=transport,
+        request = make_mocked_request(method, path, transport=transport, app=panel,
                                       headers={"X-Forwarded-For": PROXY,
                                                "Host": "127.0.0.1:8093", **headers})
         through = handler
@@ -92,7 +108,9 @@ def test_only_ingress_and_the_container_itself_may_change_anything(app):
     answered = asked(gates(app))
     read, writes, draws, controls = PANELS[app]
 
-    for peer in (PROXY, f"::ffff:{PROXY}", "127.0.0.1", "::1"):
+    # Twinkly listens on IPv4 alone, where the proxy never has the other spelling.
+    proxy = (PROXY,) if app == "bruh-twinkly" else (PROXY, f"::ffff:{PROXY}")
+    for peer in (*proxy, "127.0.0.1", "::1"):
         assert all(answered(peer, "POST", p) for p in writes + draws), peer
         assert all(answered(peer, "GET", p) for p in [read, "/", *controls]), peer
     assert answered(OTHER_APP, "GET", read) and answered(OTHER_APP, "GET", "/")
@@ -101,6 +119,55 @@ def test_only_ingress_and_the_container_itself_may_change_anything(app):
     assert not any(answered(OTHER_APP, "GET", p) for p in controls)
     assert not any(answered(LAN, "GET", p) for p in [read, "/", *controls])
     assert not any(answered(LAN, "POST", p) for p in writes + draws)
+
+
+@pytest.mark.parametrize("app", [*PANELS, *OTHERS])
+def test_no_write_a_panel_has_answers_another_app(app):
+    """Every route that writes, read off the panel itself, so one added later
+    is held to this without anybody listing it here."""
+    panel = built(app)
+    answered = asked(panel.middlewares, panel)
+    drawn = PANELS[app][2] if app in PANELS else OTHERS[app]
+    routes = {(route.method, re.sub(r"\{[^}]*\}", "x", route.resource.canonical))
+              for route in panel.router.routes()}
+    writes = {(method, path) for method, path in routes
+              if method not in ("GET", "HEAD", "OPTIONS") and path not in drawn}
+    assert writes
+    assert [ask for ask in sorted(writes) if answered(OTHER_APP, *ask)] == []
+
+
+def test_boxes_shows_another_app_nothing():
+    answered = asked(gates("boxes"))
+    for ask in (("GET", "/"), ("GET", "/api/state"), ("GET", "/api/export"), ("POST", "/api/act")):
+        assert all(answered(peer, *ask) for peer in (PROXY, "127.0.0.1", "::1"))
+        assert not any(answered(peer, *ask) for peer in (OTHER_APP, "172.30.32.1", LAN)), ask
+    assert answered(OTHER_APP, "GET", "/api/health")
+
+
+@pytest.mark.parametrize("app, variable, action", [
+    ("boxes", "BOXES_TOKEN_FILE", "/api/ha/act"),
+    ("bruh-twinkly", "TWINKLY_TOKEN_FILE", "/api/ha/action")])
+def test_home_assistants_own_calls_need_the_token(app, variable, action, tmp_path, monkeypatch):
+    token = tmp_path / "api_token"
+    monkeypatch.setenv(variable, str(token))
+    answered = asked(gates(app))
+    # No token written yet is nobody's token, an empty one included.
+    for kept in (None, "", "right"):
+        if kept is not None:
+            token.write_text(kept)
+        for peer in (OTHER_APP, PROXY, "127.0.0.1"):
+            assert not answered(peer, "POST", action)
+            assert not answered(peer, "POST", action, Authorization="Bearer ")
+            assert not answered(peer, "POST", action, Authorization="Bearer wrong")
+    assert answered(OTHER_APP, "POST", action, Authorization="Bearer right")
+
+
+def test_every_app_with_a_panel_is_held_to_this():
+    """A new app with a panel fails here until its writes are tested too."""
+    panels = {file.parent.name for file in ROOT.glob("*/config.yaml")
+              if yaml.safe_load(file.read_text()).get("ingress")}
+    # brAIn and GardenRX have tests of their own below.
+    assert panels == {*PANELS, *OTHERS, "brain", "gardenrx"}
 
 
 def test_a_website_open_in_bambu_studio_is_not_the_app_itself():
