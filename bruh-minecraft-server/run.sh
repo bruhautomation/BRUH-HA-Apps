@@ -166,6 +166,13 @@ load_config() {
     export HA_BASE_URL="http://supervisor/core/api"
     export SUPERVISOR_API_URL="http://supervisor"
 
+    # This app's own slug, with its repository's prefix: the device page's link.
+    if [ -z "${ADDON_SLUG:-}" ]; then
+        ADDON_SLUG=$(curl -s --max-time 5 -H "Authorization: Bearer ${HA_TOKEN}" \
+            "${SUPERVISOR_API_URL}/addons/self/info" | jq -r '.data.slug // empty' 2>/dev/null) || ADDON_SLUG=""
+        export ADDON_SLUG
+    fi
+
     bashio::log.debug "Config loaded: type=${SERVER_TYPE} version=${MINECRAFT_VERSION} memory=${MEMORY_MB}MB"
 }
 
@@ -288,6 +295,38 @@ ensure_worlds_layout() {
 }
 
 # ----------------------------------------------------------------------------
+# A restore the end of the last run cut off (a power cut, a kill) leaves its
+# working folder in the world. While `old` is in it the folders were not all
+# swapped: what is in `old` goes back, and what came from the snapshot goes.
+# An empty one is a dimension the world did not have. Run before anything
+# makes a new folder of that name.
+# ----------------------------------------------------------------------------
+finish_cut_off_restore() {
+    local stage folder name
+    for stage in "${MC_SERVER_DIR}"/.restore-*/; do
+        [ -d "${stage}" ] || continue
+        for folder in "${stage}old"/*/; do
+            [ -d "${folder}" ] || continue
+            name=$(basename "${folder}")
+            if [ -e "${MC_SERVER_DIR}/${name}" ]; then
+                if ! mkdir -p "${stage}undone" || ! mv "${MC_SERVER_DIR}/${name}" "${stage}undone/"; then
+                    bashio::log.error "A restore was cut off, and '${name}' could not be moved out of the way; what it was is in ${stage}old"
+                    continue 2
+                fi
+            fi
+            rmdir "${folder}" 2>/dev/null && continue
+            if ! mv "${folder}" "${MC_SERVER_DIR}/${name}"; then
+                bashio::log.error "A restore was cut off, and '${name}' could not be moved back from ${stage}old"
+                continue 2
+            fi
+            bashio::log.warning "A restore was cut off: '${name}' is back as it was before it"
+        done
+        bashio::log.info "Removing the working folder of a restore that was cut off"
+        rm -rf "${stage}" || bashio::log.warning "Could not remove ${stage}"
+    done
+}
+
+# ----------------------------------------------------------------------------
 # Ensure directory layout + correct ownership for the 'minecraft' user
 # ----------------------------------------------------------------------------
 prepare_filesystem() {
@@ -303,6 +342,11 @@ prepare_filesystem() {
         "${SERVER_CACHE}"
 
     : > "${MC_CONSOLE_LOG}"
+
+    # /data outlives the container: a stop, a hold or a launcher's pid left by
+    # the last run says nothing about this one. Before the panel starts, which
+    # writes the first two.
+    rm -f "${MC_PANEL_STATE}/no_restart" "${MC_PANEL_STATE}/hold_restart" "${MC_PANEL_STATE}/launcher.pid"
 
     # Ensure FIFOs used for console streaming exist and are owned by minecraft
     [ -p "${MC_LOG_FIFO}" ]   || mkfifo -m 0660 "${MC_LOG_FIFO}"   2>/dev/null || true
@@ -358,6 +402,7 @@ def as_int(v, default):
 
 state = {
     "status": "${status}",
+    "slug": os.environ.get("ADDON_SLUG", ""),
     "active_world": os.environ.get("ACTIVE_WORLD", ""),
     "server_type": os.environ["SERVER_TYPE"],
     "minecraft_version": os.environ["MINECRAFT_VERSION"],
@@ -429,15 +474,14 @@ install_plugins() {
                 # logged individually below.
                 set +o pipefail
                 local failures=0
-                bashio::config 'plugins' | jq -c '.[]' | while IFS= read -r plugin; do
+                # bashio prints the entries of a list one after the other, not
+                # as an array: a `.[]` here walked through the fields of each
+                # entry, took its `name` for a second address and never used it
+                # as the name.
+                # The list goes in at the end of the loop: a pipe into `while`
+                # counts the failures in a shell of its own.
+                while IFS= read -r plugin; do
                     local url name entry_type
-                    # Plugin entries accept two shapes:
-                    #   - { url: "...", name: "..." }  — canonical object form
-                    #   - "https://..."                — shorthand URL string
-                    # The shorthand is common when users paste a URL into the
-                    # HA Configuration tab's YAML editor without wrapping it.
-                    # Before 1.2.7 this raised `jq: Cannot index string with
-                    # string "url"` on every entry.
                     entry_type=$(echo "${plugin}" | jq -r 'type')
                     if [ "${entry_type}" = "string" ]; then
                         url=$(echo "${plugin}" | jq -r '.')
@@ -450,12 +494,17 @@ install_plugins() {
                         bashio::log.warning "Skipping plugin entry with empty URL"
                         continue
                     fi
+                    # A name that cannot be a file name was only ever a label.
+                    if [ -n "${name}" ] && { [[ ! "${name}" =~ ^[A-Za-z0-9_-][A-Za-z0-9._-]*$ ]] || [[ "${name}" == *..* ]]; }; then
+                        bashio::log.warning "Plugin name '${name}' cannot be a file name (letters, digits, dots, dashes and underscores); using the one from the address"
+                        name=""
+                    fi
                     bashio::log.info "Plugin: ${name:-<derived from url>} -> ${url}"
                     if ! "${SCRIPTS_DIR}/install-plugin.sh" "${url}" "${name}"; then
                         bashio::log.warning "Plugin install failed for ${url} — continuing"
                         failures=$((failures + 1))
                     fi
-                done
+                done < <(bashio::config 'plugins' | jq -c 'if type == "array" then .[] else . end')
                 if [ "${failures:-0}" -gt 0 ]; then
                     bashio::log.warning "${failures} plugin(s) failed; see logs above. Server will start anyway."
                 fi
@@ -489,7 +538,7 @@ install_popular_plugins() {
             ;;
     esac
     bashio::log.info "Resolving any enabled popular plugins"
-    "${SCRIPTS_DIR}/popular-plugins.sh" \
+    PLUGIN_LIST="$(bashio::config 'plugins')" "${SCRIPTS_DIR}/popular-plugins.sh" \
         || bashio::log.warning "popular-plugins.sh returned non-zero (continuing)"
     return 0
 }
@@ -498,9 +547,17 @@ install_popular_plugins() {
 # Auto-install Geyser + Floodgate so Bedrock clients (iOS/Android/consoles)
 # can connect. See scripts/install-bedrock-support.sh for the implementation.
 # ----------------------------------------------------------------------------
+# What install-bedrock-support.sh works from.
+bedrock_settings() {
+    printf '%s|%s|%s\n' "${ENABLE_BEDROCK_SUPPORT}" "${BRUH_GEYSER_AUTH_TYPE}" "${BRUH_GEYSER_MTU}"
+    grep -E '^(online-mode|motd)=' "${MC_SERVER_DIR}/server.properties" 2>/dev/null || true
+}
+
 install_bedrock_support() {
     if [ "${ENABLE_BEDROCK_SUPPORT}" != "true" ]; then
-        bashio::log.debug "Bedrock support disabled; skipping Geyser install"
+        PLUGIN_LIST="$(bashio::config 'plugins' 2>/dev/null || true)" \
+            "${SCRIPTS_DIR}/install-bedrock-support.sh" --remove \
+            || bashio::log.warning "Could not remove the Bedrock support of an earlier start (continuing)"
         return 0
     fi
     bashio::log.info "Installing Bedrock support (Geyser + Floodgate)"
@@ -794,13 +851,18 @@ graceful_shutdown() {
         local pid
         pid=$(cat "${MC_PANEL_STATE}/launcher.pid")
         if kill -0 "${pid}" 2>/dev/null; then
-            python3 "${SCRIPTS_DIR}/rcon.py" "save-all" >/dev/null 2>&1 || true
-            python3 "${SCRIPTS_DIR}/rcon.py" "stop" >/dev/null 2>&1 || true
-            # Wait up to 60s for clean exit
-            local waited=0
-            while kill -0 "${pid}" 2>/dev/null && [ "${waited}" -lt 60 ]; do
+            # 100 s in all, inside config.yaml's `timeout: 120`, after which
+            # the Supervisor kills the container whatever it is doing.
+            local deadline=$((SECONDS + 100))
+            export RCON_RETRY_SECONDS=5
+            if ! python3 "${SCRIPTS_DIR}/rcon.py" "save-all" >/dev/null 2>&1 \
+                    || ! python3 "${SCRIPTS_DIR}/rcon.py" "stop" >/dev/null 2>&1; then
+                # Still starting, or not answering: a signal makes the server
+                # save and stop as well.
+                pkill -TERM -P "${pid}" -x java 2>/dev/null || true
+            fi
+            while kill -0 "${pid}" 2>/dev/null && [ "${SECONDS}" -lt "${deadline}" ]; do
                 sleep 1
-                waited=$((waited + 1))
             done
             kill -0 "${pid}" 2>/dev/null && kill "${pid}" 2>/dev/null || true
         fi
@@ -815,6 +877,19 @@ graceful_shutdown() {
     exit 0
 }
 trap graceful_shutdown SIGTERM SIGINT SIGHUP
+
+# ----------------------------------------------------------------------------
+# Run a command, or wait, so that a stop is acted on at once. bash runs a trap
+# only when the command in the foreground has ended, and `wait` is the one
+# thing a signal interrupts: with the server in the foreground the trap above
+# never ran before the server was killed.
+# ----------------------------------------------------------------------------
+interruptible() {
+    "$@" &
+    wait "$!"
+}
+
+nap() { interruptible sleep "$1"; }
 
 # ----------------------------------------------------------------------------
 # Say plainly at start whether world backups can copy the world (#570: an image
@@ -844,6 +919,19 @@ check_memory_headroom() {
 }
 
 # ----------------------------------------------------------------------------
+# Another process is changing the world's folders under the stopped server (a
+# world rename, a restore): do not start it before that is done.
+# ----------------------------------------------------------------------------
+wait_for_hold() {
+    local held=0
+    while [ -f "${MC_PANEL_STATE}/hold_restart" ] && [ "${held}" -lt 600 ]; do
+        nap 1
+        held=$((held + 1))
+    done
+    rm -f "${MC_PANEL_STATE}/hold_restart"
+}
+
+# ----------------------------------------------------------------------------
 # Run the Minecraft server with auto-restart on crash
 # ----------------------------------------------------------------------------
 run_server_loop() {
@@ -867,11 +955,29 @@ run_server_loop() {
         # right before entering the loop.
         if [ "${first_iteration}" -eq 0 ]; then
             bashio::log.info "Reloading add-on configuration for restart"
+            # bashio keeps the options it read first, so they are read again
+            # only when they are dropped here, and only while the Supervisor
+            # answers: without its answer load_config would end this script.
+            if bashio::api.supervisor GET "/addons/self/options/config" false >/dev/null; then
+                bashio::cache.flush_all
+            else
+                bashio::log.warning "Could not read the add-on options again; using the ones from before"
+            fi
+            # Which world runs and on what server is set up in main(), so a
+            # change to these three waits for a restart of the add-on.
+            local world_now="${ACTIVE_WORLD}" type_now="${SERVER_TYPE}" version_now="${MINECRAFT_VERSION}"
             load_config
+            ACTIVE_WORLD="${world_now}" SERVER_TYPE="${type_now}" MINECRAFT_VERSION="${version_now}"
             ensure_rcon_password
             render_server_properties
+            # Only this step hands these to Geyser and takes Floodgate in or out.
+            if [ "$(bedrock_settings)" != "${BEDROCK_APPLIED:-}" ]; then
+                interruptible install_bedrock_support
+                BEDROCK_APPLIED="$(bedrock_settings)"
+            fi
         fi
         first_iteration=0
+        wait_for_hold
 
         # A restart request is only ever written while the server runs.
         rm -f "${MC_PANEL_STATE}/restart_requested"
@@ -883,19 +989,14 @@ run_server_loop() {
         # (a killed JVM is 137) ended run.sh itself, so the loop below never
         # ran and the add-on stayed down (#585).
         local rc=0
-        su-exec minecraft "${SCRIPTS_DIR}/server-launcher.sh" || rc=$?
+        interruptible su-exec minecraft "${SCRIPTS_DIR}/server-launcher.sh" || rc=$?
 
         write_state "stopped"
         bashio::log.warning "Minecraft server exited with code ${rc}"
 
         # A world rename holds the relaunch while it moves folders under the
         # stopped server; the panel then restarts the whole add-on.
-        local held=0
-        while [ -f "${MC_PANEL_STATE}/hold_restart" ] && [ "${held}" -lt 600 ]; do
-            sleep 1
-            held=$((held + 1))
-        done
-        rm -f "${MC_PANEL_STATE}/hold_restart"
+        wait_for_hold
 
         # Honour an explicit "no_restart" request from the panel / HA bridge.
         # The flag is cleared after we act on it so future lifecycle events work.
@@ -912,7 +1013,7 @@ run_server_loop() {
         if [ -f "${MC_PANEL_STATE}/restart_requested" ]; then
             rm -f "${MC_PANEL_STATE}/restart_requested"
             bashio::log.info "Restart requested — restarting in 3s"
-            sleep 3
+            nap 3
             continue
         fi
 
@@ -926,7 +1027,7 @@ run_server_loop() {
         # crash: it restarts too, with a backoff and the hourly cap.
         if [ "${rc}" -eq 0 ]; then
             bashio::log.info "Clean exit — restarting in 3s"
-            sleep 3
+            nap 3
             continue
         fi
 
@@ -954,7 +1055,7 @@ run_server_loop() {
         [ "${idx}" -ge "${#backoff_seconds[@]}" ] && idx=$((${#backoff_seconds[@]} - 1))
         local delay=${backoff_seconds[${idx}]}
         bashio::log.warning "Restarting in ${delay}s (restart ${crash_count} of ${max_crash_restarts} allowed per hour)"
-        sleep "${delay}"
+        nap "${delay}"
     done
 }
 
@@ -1002,6 +1103,7 @@ main() {
 
     load_config
     ensure_worlds_layout
+    finish_cut_off_restore
     prepare_filesystem
     ensure_rcon_password
 
@@ -1024,7 +1126,7 @@ main() {
         bashio::log.warning "================================================================"
         # Idle. The Supervisor will SIGTERM us on restart once EULA is set;
         # graceful_shutdown picks that up.
-        while true; do sleep 3600; done
+        while true; do nap 3600; done
     fi
     bashio::log.info "Minecraft EULA accepted"
 
@@ -1032,15 +1134,16 @@ main() {
     # with auto_update_server off, because somebody just asked for it.
     if [ "${AUTO_UPDATE_SERVER}" = "true" ] || [ ! -s "${MC_SERVER_DIR}/server.jar" ] \
             || [ -s "${MC_SERVER_DIR}/.upgrade-to" ]; then
-        download_server_jar
+        interruptible download_server_jar
     else
         bashio::log.info "Auto-update disabled; reusing existing server.jar"
     fi
 
     render_server_properties
-    install_plugins
-    install_popular_plugins
-    install_bedrock_support
+    interruptible install_plugins
+    interruptible install_popular_plugins
+    interruptible install_bedrock_support
+    BEDROCK_APPLIED="$(bedrock_settings)"
     install_sight
     cleanup_duplicate_plugins
 

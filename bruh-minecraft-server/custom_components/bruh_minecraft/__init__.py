@@ -39,7 +39,7 @@ except ImportError:  # pragma: no cover — the test harness stubs HA
     class HomeAssistantError(Exception):  # type: ignore[no-redef]
         """Stand-in used only where Home Assistant is not installed."""
 
-from .bridge import send_request
+from .bridge import ask as _ask
 from .const import (
     ADDON_KINDS,
     BUILD_STATUSES,
@@ -221,22 +221,6 @@ def teleport_command(data: dict[str, Any]) -> str:
     raise HomeAssistantError("Teleport needs to_player, or all three of x, y and z.")
 
 
-async def _ask(kind: str, payload: dict[str, Any], timeout: float = 15.0) -> dict[str, Any]:
-    """One bridge round trip whose failure is an error, never a silence."""
-    try:
-        answer = await send_request(kind, payload, timeout=timeout)
-    except TimeoutError as exc:
-        raise HomeAssistantError(
-            "The BRUH Minecraft add-on did not answer. Is it running, with "
-            "'Home Assistant integration' switched on?") from exc
-    if not isinstance(answer, dict):
-        raise HomeAssistantError("The BRUH Minecraft add-on sent an answer it could not read.")
-    if not answer.get("ok", False):
-        raise HomeAssistantError(
-            str(answer.get("error") or "The Minecraft server refused the request."))
-    return answer
-
-
 # How the server says no. RCON answers every command with text and no
 # status, so a refused one ("Unknown item 'minecraft:chilli'") came back as
 # a successful call carrying the refusal as its reply, and brAIn told the
@@ -255,6 +239,8 @@ REFUSAL_PATTERNS = tuple(re.compile(p, re.IGNORECASE) for p in (
     r"^incorrect argument for command",
     r"^expected ",
     r"^invalid ",
+    r"^error:",
+    r"\busage is: /",
     r"<--\[here\]",
 ))
 
@@ -306,7 +292,9 @@ def _register_services(hass: HomeAssistant) -> None:
         return await run(" ".join(parts))
 
     async def handle_weather(call: ServiceCall) -> dict[str, Any]:
-        return await run(f"weather {call.data['weather']}")
+        # `minecraft:`, as for tp: EssentialsX's /weather asks the console for
+        # a world, and its /gamemode takes @a for a player's name.
+        return await run(f"minecraft:weather {call.data['weather']}")
 
     async def handle_time(call: ServiceCall) -> dict[str, Any]:
         return await run(f"time set {call.data['time']}")
@@ -315,7 +303,7 @@ def _register_services(hass: HomeAssistant) -> None:
         return await run(teleport_command(call.data))
 
     async def handle_gamemode(call: ServiceCall) -> dict[str, Any]:
-        return await run(f"gamemode {call.data['gamemode']} {call.data['player']}")
+        return await run(f"minecraft:gamemode {call.data['gamemode']} {call.data['player']}")
 
     async def handle_status(_: ServiceCall) -> dict[str, Any]:
         answer = await _ask("status", {})
@@ -510,11 +498,11 @@ def _register_services(hass: HomeAssistant) -> None:
     # with return_response=True, and Core refuses that outright for a
     # service registered without response support.
     async def handle_restart(_: ServiceCall) -> dict[str, Any]:
-        await _ask("restart", {}, timeout=30.0)
+        await _ask("restart", {}, timeout=60.0)
         return {"done": True, "note": "The server saved the world and is restarting."}
 
     async def handle_stop(_: ServiceCall) -> dict[str, Any]:
-        await _ask("stop", {}, timeout=30.0)
+        await _ask("stop", {}, timeout=60.0)
         return {"done": True, "note": "The server saved the world and stopped. "
                 "It stays stopped until it is started from the add-on."}
 

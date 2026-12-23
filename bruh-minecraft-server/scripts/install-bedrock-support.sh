@@ -8,14 +8,17 @@
 # * Geyser     — protocol bridge: Bedrock UDP:19132 <-> Java TCP:25565
 # * Floodgate  — lets Bedrock players join without a Java (Mojang/MSFT) account
 #
-# Downloads the latest build straight from GeyserMC's v2 API. The API always
-# redirects to the newest stable jar for the requested loader + project, so
-# existing installs stay current automatically on every add-on restart.
+# For the Bukkit family it downloads the latest build straight from GeyserMC's
+# v2 API. The API always redirects to the newest stable jar for the requested
+# loader + project, so existing installs stay current automatically on every
+# add-on restart. For Fabric it takes the build for this Minecraft version
+# from Modrinth, with the Fabric API Geyser needs.
 #
 # Behaviour matrix:
-#   server_type=paper|purpur|folia  -> downloads the "paper" variant
-#   server_type=fabric              -> downloads the "fabric" variant
+#   server_type=paper|purpur|folia  -> downloads the "spigot" variant
+#   server_type=fabric              -> downloads Geyser, Floodgate and Fabric API
 #   server_type=vanilla|forge       -> not supported; logs a warning and exits 0
+#   --remove (the option is off)    -> removes what an earlier run installed
 # ============================================================================
 
 set -o pipefail
@@ -33,6 +36,35 @@ SCRIPT_DIR="${SCRIPT_DIR:-/opt/bruh-mc/scripts}"
 
 log()  { printf '[bedrock-support] %s\n' "$*" >&2; }
 warn() { printf '[bedrock-support] WARN: %s\n' "$*" >&2; }
+
+# What this script put into the world: the Minecraft version it was for, then
+# one file per line, from the server folder. `--remove` takes away exactly
+# that; a Geyser somebody put there themselves is not in it.
+RECORD="${MC_SERVER_DIR}/.bedrock-support"
+
+remove_installed() {
+    local f
+    if [ -f "${RECORD}" ]; then
+        tail -n +2 "${RECORD}" | while IFS= read -r f; do
+            case "${f}" in plugins/*.jar|mods/*.jar) ;; *) continue ;; esac
+            [ -f "${MC_SERVER_DIR}/${f}" ] || continue
+            # The owner's `plugins:` list put its own copy in that place.
+            case "${PLUGIN_LIST:-}" in *"${f##*/}"*) continue ;; esac
+            rm -f "${MC_SERVER_DIR:?}/${f}" && log "Removed ${f}: Bedrock support is off"
+        done
+        rm -f "${RECORD}"
+    fi
+    for f in "${PLUGINS_DIR}"/[Gg]eyser*.jar "${MODS_DIR}"/[Gg]eyser*.jar; do
+        [ -f "${f}" ] || continue
+        warn "Bedrock support is off, but ${f#"${MC_SERVER_DIR}/"} is still there, so Bedrock players can join."
+        warn "If you did not put it there: switch enable_bedrock_support on and restart the add-on, then off and restart again, or delete the file."
+    done
+}
+
+if [ "${1:-}" = "--remove" ]; then
+    remove_installed
+    exit 0
+fi
 
 # Read a key from the ACTIVE world's server.properties and undo Java's
 # Properties.store() escaping (Minecraft re-saves the file on shutdown using
@@ -85,8 +117,8 @@ sys.stdout.write(unesc(sys.argv[1]))
 # https://download.geysermc.org/v2/projects/{geyser,floodgate}/versions/latest/builds/latest):
 # * Geyser:    spigot | fabric | bungeecord | velocity | neoforge | standalone | viaproxy
 # * Floodgate: spigot | bungee  | velocity  | neoforge
-#   -> There is NO `floodgate/fabric`. Geyser-Fabric bundles Floodgate support
-#      internally, so we install Geyser only when running Fabric.
+#   -> There is NO `floodgate/fabric`; it is on Modrinth, where all of the
+#      Fabric mods are taken from (install_fabric_mods).
 # Using "paper" was the 1.0.3 bug — it returns HTTP 404.
 INSTALL_FLOODGATE=1
 case "${SERVER_TYPE}" in
@@ -97,8 +129,7 @@ case "${SERVER_TYPE}" in
         ;;
     fabric)
         GEYSER_VARIANT="fabric"
-        FLOODGATE_VARIANT=""
-        INSTALL_FLOODGATE=0
+        FLOODGATE_VARIANT="fabric"
         DEST_DIR="${MODS_DIR}"
         ;;
     *)
@@ -201,6 +232,7 @@ install_jar() {
 # ----------------------------------------------------------------------------
 configure_geyser() {
     local plugin_dir="${PLUGINS_DIR}/Geyser-Spigot"
+    [ "${SERVER_TYPE}" != "fabric" ] || plugin_dir="${MC_SERVER_DIR}/config/Geyser-Fabric"
     local cfg="${plugin_dir}/config.yml"
     local auth_type="${AUTH_TYPE:-$(resolve_auth_type)}"
     local mtu="${BRUH_GEYSER_MTU:-1400}"
@@ -277,19 +309,145 @@ YAML
     chown -R minecraft:minecraft "${plugin_dir}" 2>/dev/null || true
 }
 
-# The jars are named by convention so the server picks them up automatically.
-install_jar geyser "${GEYSER_VARIANT}" "Geyser-${GEYSER_VARIANT^}.jar" \
-    || warn "Geyser install failed; Bedrock clients will not be able to connect"
+# ----------------------------------------------------------------------------
+# Fabric. A Fabric mod is built for one Minecraft version, and a server with a
+# mod for another one, or without the Fabric API a mod needs, does not start at
+# all. GeyserMC's download is only ever the newest build, so these come from
+# Modrinth, which lists them by version. When there is no Geyser for this
+# version the mods go, and the server starts without Bedrock players.
+# ----------------------------------------------------------------------------
+FABRIC_MODS="Geyser-Fabric.jar floodgate-fabric.jar fabric-api-for-geyser.jar"
 
-if [ "${INSTALL_FLOODGATE}" = "1" ]; then
-    install_jar floodgate "${FLOODGATE_VARIANT}" "floodgate-${FLOODGATE_VARIANT}.jar" \
-        || warn "Floodgate install failed; Bedrock players will need a Java account to log in"
-else
-    if [ "${AUTH_TYPE}" = "offline" ]; then
-        log "Floodgate NOT installed (auth-type=offline) — Bedrock clients join without any Xbox sign-in"
-    elif [ "${SERVER_TYPE}" = "fabric" ]; then
-        log "Floodgate skipped — Geyser-${GEYSER_VARIANT^} includes Floodgate support natively"
+remove_fabric_mods() {
+    local f
+    for f in ${FABRIC_MODS}; do rm -f "${MODS_DIR:?}/${f}"; done
+}
+
+# A jar in mods/ that starts with $1 and is not one of ours: the owner's own,
+# and two of one mod do not load.
+own_fabric_mod() {
+    local f
+    for f in "${MODS_DIR}"/*.jar; do
+        f=$(basename "${f}")
+        case " ${FABRIC_MODS} " in *" ${f} "*) continue ;; esac
+        case "${f,,}" in "$1"*) printf '%s' "${f}"; return 0 ;; esac
+    done
+    return 1
+}
+
+# $1 = Modrinth project, $2 = file name in mods/. 0: there, newest build.
+# 1: no build for this Minecraft version. 2: no answer or a bad download.
+install_fabric_mod() {
+    local dest="${MODS_DIR}/$2" listing row url sha512
+    log "Asking Modrinth for $1 for Minecraft ${MC_VERSION}"
+    listing=$(curl -fsSL --retry 3 --retry-delay 2 --max-time 30 -G \
+        --data-urlencode 'loaders=["fabric"]' \
+        --data-urlencode "game_versions=[\"${MC_VERSION}\"]" \
+        "https://api.modrinth.com/v2/project/$1/version") || return 2
+    row=$(printf '%s' "${listing}" | jq -r '
+        (map(select(.version_type == "release"))) as $releases
+        | (if ($releases | length) > 0 then $releases else . end)
+        | .[0] // empty
+        | (first(.files[] | select(.primary)) // .files[0])
+        | "\(.url)\t\(.hashes.sha512)"') || return 2
+    [ -n "${row}" ] || return 1
+    url="${row%%$'\t'*}"
+    sha512="${row##*$'\t'}"
+    if [ -s "${dest}" ] && [ "$(sha512sum "${dest}" | cut -d' ' -f1)" = "${sha512}" ]; then
+        log "$2 already up-to-date"
+        return 0
     fi
+    if ! curl -fsSL --retry 3 --retry-delay 2 --max-time 300 -o "${dest}.tmp" "${url}" \
+            || [ "$(sha512sum "${dest}.tmp" | cut -d' ' -f1)" != "${sha512}" ]; then
+        warn "download failed for ${url}, or it is not the file Modrinth published"
+        rm -f "${dest}.tmp"
+        return 2
+    fi
+    mv -f "${dest}.tmp" "${dest}"
+    chown minecraft:minecraft "${dest}" 2>/dev/null || true
+    log "installed $2 ($(du -h "${dest}" | cut -f1))"
+}
+
+install_fabric_mods() {
+    local own rc=0
+    if own=$(own_fabric_mod geyser); then
+        log "Using the Geyser that is in mods/ already (${own})"
+        remove_fabric_mods
+        return 0
+    fi
+    install_fabric_mod geyser Geyser-Fabric.jar || rc=$?
+    if [ "${rc}" -eq 0 ]; then
+        if own=$(own_fabric_mod fabric-api); then
+            log "Using the Fabric API that is in mods/ already (${own})"
+            rm -f "${MODS_DIR}/fabric-api-for-geyser.jar"
+        else
+            install_fabric_mod fabric-api fabric-api-for-geyser.jar || rc=$?
+        fi
+    fi
+    if [ "${rc}" -eq 2 ] && [ "$(head -n 1 "${RECORD}" 2>/dev/null)" = "${MC_VERSION}" ] \
+            && [ -s "${MODS_DIR}/Geyser-Fabric.jar" ] \
+            && { [ -s "${MODS_DIR}/fabric-api-for-geyser.jar" ] || own_fabric_mod fabric-api >/dev/null; }; then
+        warn "Could not check for a newer Geyser; the one from the last start stays"
+        return 0
+    fi
+    if [ "${rc}" -ne 0 ]; then
+        remove_fabric_mods
+        if [ "${rc}" -eq 1 ]; then
+            warn "Geyser has no build for Fabric on Minecraft ${MC_VERSION} yet, so Bedrock players cannot join this world. The server starts without it, and it is looked for again at every start of the add-on."
+        else
+            warn "Could not fetch Geyser for Fabric, so Bedrock players cannot join. The server starts without it; restart the add-on to try again."
+        fi
+        return 1
+    fi
+    if [ "${INSTALL_FLOODGATE}" = "1" ]; then
+        if own=$(own_fabric_mod floodgate); then
+            log "Using the Floodgate that is in mods/ already (${own})"
+            rm -f "${MODS_DIR}/floodgate-fabric.jar"
+        else
+            rc=0
+            install_fabric_mod floodgate floodgate-fabric.jar || rc=$?
+            if [ "${rc}" -ne 0 ]; then
+                [ "$(head -n 1 "${RECORD}" 2>/dev/null)" = "${MC_VERSION}" ] \
+                    || rm -f "${MODS_DIR}/floodgate-fabric.jar"
+                [ -s "${MODS_DIR}/floodgate-fabric.jar" ] \
+                    || warn "No Floodgate for this server; Bedrock players will need a Java account to log in"
+            fi
+        fi
+    fi
+}
+
+write_record() {
+    local f
+    {
+        printf '%s\n' "${MC_VERSION}"
+        for f in "$@"; do
+            [ ! -f "${DEST_DIR}/${f}" ] || printf '%s/%s\n' "$(basename "${DEST_DIR}")" "${f}"
+        done
+    } > "${RECORD}"
+}
+
+MC_VERSION=$(jq -r '.version // empty' "${MC_SERVER_DIR}/.server-meta.json" 2>/dev/null || true)
+
+if [ "${SERVER_TYPE}" = "fabric" ]; then
+    if ! install_fabric_mods; then
+        write_record
+        exit 0
+    fi
+    # shellcheck disable=SC2086
+    write_record ${FABRIC_MODS}
+else
+    # The jars are named by convention so the server picks them up automatically.
+    install_jar geyser "${GEYSER_VARIANT}" "Geyser-${GEYSER_VARIANT^}.jar" \
+        || warn "Geyser install failed; Bedrock clients will not be able to connect"
+
+    if [ "${INSTALL_FLOODGATE}" = "1" ]; then
+        install_jar floodgate "${FLOODGATE_VARIANT}" "floodgate-${FLOODGATE_VARIANT}.jar" \
+            || warn "Floodgate install failed; Bedrock players will need a Java account to log in"
+    fi
+    write_record "Geyser-${GEYSER_VARIANT^}.jar" "floodgate-${FLOODGATE_VARIANT}.jar"
+fi
+if [ "${AUTH_TYPE}" = "offline" ]; then
+    log "Floodgate NOT installed (auth-type=offline) — Bedrock clients join without any Xbox sign-in"
 fi
 
 # Configure Geyser config on every boot regardless of Floodgate presence —

@@ -30,6 +30,22 @@
     try { return JSON.parse(text); } catch { return { _raw: text }; }
   };
 
+  // What an upload answered, as `{ ok, … }` or `{ error }`. Home Assistant or
+  // a proxy on the way can answer with a plain page of its own, and a
+  // connection cut in the middle gives no answer at all (`resp` is null).
+  const uploadAnswer = async (resp) => {
+    if (!resp) return { error: 'the connection was cut before the file was up.' };
+    const text = await resp.text().catch(() => '');
+    try {
+      const out = JSON.parse(text);
+      return out.ok ? out : { error: out.error || `the answer was ${resp.status}.` };
+    } catch {
+      return { error: resp.status === 413
+        ? 'the file is larger than Home Assistant, or a proxy in front of it, lets through.'
+        : `the answer was ${resp.status}: ${text.slice(0, 200) || resp.statusText}` };
+    }
+  };
+
   // ------------------------------------------------------------------
   // What's new (#594): the header's "Add-on 1.2.3 · changelog" opens the
   // release notes in the panel (/api/changelog, newest first). After an
@@ -296,7 +312,7 @@
       const hint = $('#perf-hint');
       if (cls === 'tps-warn' || cls === 'tps-bad') {
         const tip = (cls === 'tps-bad' ? 'TPS is struggling — ' : 'TPS is degraded — ')
-          + 'try lowering simulation-distance (the biggest TPS lever) on the Server Properties tab. '
+          + 'try lowering simulation-distance (the biggest TPS lever) on the Properties tab. '
           + 'If you have spare RAM, click Tune for my hardware above for a sized recommendation.';
         hint.textContent = tip;
         hint.hidden = false;
@@ -764,14 +780,27 @@
     alert(data.ok ? `${name} build ${build} is downloaded. Restart the server to load it.` : `Update failed:\n${data.output || data.error}`);
   });
 
+  // Saving can take a busy server most of a minute, so the button says what it
+  // is doing until the server answers, and a refusal is said.
+  async function lifecycle(id, path, doing, failed) {
+    const b = $(id);
+    const label = b.textContent;
+    b.disabled = true;
+    b.textContent = doing;
+    const data = await api(path, { method: 'POST' }).catch(() => ({ error: 'The panel did not answer.' }));
+    b.disabled = false;
+    b.textContent = label;
+    if (!data?.ok) alert(`${failed}\n${data?.error || 'The panel did not answer.'}`);
+  }
+
   $('#btn-restart').addEventListener('click', async () => {
     if (!confirmAction('Restart the Minecraft server? Players will be disconnected.')) return;
-    await api('api/restart', { method: 'POST' });
+    await lifecycle('#btn-restart', 'api/restart', 'Restarting…', 'The server was not restarted.');
   });
 
   $('#btn-stop').addEventListener('click', async () => {
     if (!confirmAction('Stop the Minecraft server? The add-on stops with it and this panel closes. To play again, start the add-on in Home Assistant (Settings › Add-ons › BRUH Minecraft › Start).')) return;
-    await api('api/stop', { method: 'POST' });
+    await lifecycle('#btn-stop', 'api/stop', 'Stopping…', 'The server was not stopped.');
   });
 
   // Tune-for-my-hardware. Fetches the recommendation, shows what would be
@@ -1447,7 +1476,7 @@
         hardcore: $('#newworld-hardcore').checked,
         max_players: Number($('#newworld-max-players').value) || 20,
         white_list: $('#newworld-whitelist').checked,
-        spawn_protection: Number($('#newworld-spawn-protection').value) || 16,
+        spawn_protection: Number($('#newworld-spawn-protection').value || 16),
       };
     }
 
@@ -1554,6 +1583,7 @@
     const TAGS = {
       manual: ['Manual', 'manual'],
       'before a world change': ['Before a world change', 'change'],
+      'before a companion change': ['Before a companion change', 'change'],
       'before a restore': ['Before a restore', 'change'],
     };
     const tagOf = (kind) => TAGS[kind] || null;
@@ -1886,7 +1916,7 @@
         hardcore: $('#setup-hardcore').checked,
         max_players: Number($('#setup-max-players').value) || 20,
         white_list: $('#setup-whitelist').checked,
-        spawn_protection: Number($('#setup-spawn-protection').value) || 16,
+        spawn_protection: Number($('#setup-spawn-protection').value || 16),
         backup_interval_minutes: Number($('#setup-backup-interval').value) || 60,
         backup_keep_count: Number($('#setup-backup-keep').value) || 48,
       };
@@ -2019,15 +2049,15 @@
     const fd = new FormData();
     fd.append('name', name);
     fd.append('file', file);
-    const resp = await fetch('api/worlds/import', { method: 'POST', body: fd, credentials: 'same-origin' });
-    let out; try { out = await resp.json(); } catch { out = { error: await resp.text() }; }
+    const resp = await fetch('api/worlds/import', { method: 'POST', body: fd, credentials: 'same-origin' }).catch(() => null);
+    const out = await uploadAnswer(resp);
     if (out.ok) {
       reply.textContent = out.message || `Imported '${name}'.`;
       $('#world-import-name').value = '';
       $('#world-import-file').value = '';
       loadWorlds();
     } else {
-      reply.textContent = `Import failed: ${out.error || resp.status}`;
+      reply.textContent = `Import failed: ${out.error}`;
     }
   });
 
@@ -2289,7 +2319,9 @@
         const ok = await askConfirm({
           title: `Remove ${title}?`,
           body: [b.dataset.stops,
-            `Its file is deleted from this world's ${(KIND_HEADINGS[b.dataset.kind] || 'add-ons').toLowerCase()}.`].filter(Boolean),
+            b.dataset.kind === 'resourcepack'
+              ? 'Its file is deleted from the folder of packs all your worlds share.'
+              : `Its file is deleted from this world's ${(KIND_HEADINGS[b.dataset.kind] || 'add-ons').toLowerCase()}.`].filter(Boolean),
           ok: `Remove ${title}`,
         });
         if (!ok) return;
@@ -2757,15 +2789,15 @@
     const fd = new FormData();
     if (name) fd.append('name', name);
     fd.append('file', file);
-    const resp = await fetch('api/resource-packs', { method: 'POST', body: fd, credentials: 'same-origin' });
-    let out; try { out = await resp.json(); } catch { out = { error: await resp.text() }; }
+    const resp = await fetch('api/resource-packs', { method: 'POST', body: fd, credentials: 'same-origin' }).catch(() => null);
+    const out = await uploadAnswer(resp);
     if (out.ok) {
       reply.textContent = `Uploaded ${out.name}. It is in the list above — press Use in this world to offer it to players.`;
       $('#pack-file').value = '';
       $('#pack-name').value = '';
       loadAddonsInstalled();
     } else {
-      reply.textContent = `Upload failed: ${out.error || resp.status}`;
+      reply.textContent = `Upload failed: ${out.error}`;
     }
   });
 })();

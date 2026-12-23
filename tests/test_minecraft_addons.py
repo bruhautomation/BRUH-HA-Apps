@@ -71,6 +71,12 @@ class FakeModrinth:
                      "project_type": "mod", "client_side": "optional",
                      "loaders": ["bukkit", "datapack", "fabric", "folia", "forge",
                                  "neoforge", "paper", "purpur", "quilt", "spigot"]},
+        "attack01": {"id": "attack01", "slug": "attack", "title": "Attack",
+                     "project_type": "mod", "loaders": ["datapack"]},
+        "attackrp": {"id": "attackrp", "slug": "attack-pack", "title": "Attack Pack",
+                     "project_type": "resourcepack", "loaders": ["minecraft"]},
+        "sneaky01": {"id": "sneaky01", "slug": "sneaky", "title": "Sneaky",
+                     "project_type": "mod", "loaders": ["datapack"]},
         "clientmod": {"id": "clientmod", "slug": "sodium", "title": "Sodium",
                       "project_type": "mod", "client_side": "required",
                       "loaders": ["fabric"]},
@@ -123,12 +129,22 @@ class FakeModrinth:
                  "date_published": "2026-02-01", "loaders": ["paper"],
                  "game_versions": ["1.21.4"], "files": [self.f("veinminer-2.1.jar", JAR)]},
             ])
+        needs = {"attack01": "attackrp", "sneaky01": "libby001"}.get(pid)
+        if needs or pid == "attackrp":
+            return web.json_response([
+                {"id": pid + "-v", "version_number": "1", "version_type": "release",
+                 "date_published": "2026-01-01",
+                 "loaders": ["datapack" if needs else "minecraft"],
+                 "game_versions": ["1.21.4"], "files": [self.f(pid + ".zip", PACK)],
+                 "dependencies": [{"project_id": needs, "dependency_type": "required"}]
+                 if needs else []}])
         return web.json_response([])
 
     async def file(self, request):
         name = request.match_info["name"]
         return web.Response(body={"chairs-1.9.jar": JAR, "libby.jar": LIB,
-                                  "Terralith.zip": PACK,
+                                  "Terralith.zip": PACK, "attack01.zip": PACK,
+                                  "attackrp.zip": PACK, "sneaky01.zip": PACK,
                                   "veinminer-1.3.3.zip": PACK,
                                   "veinminer-2.1.jar": JAR}.get(name, b""))
 
@@ -252,6 +268,18 @@ class TestInstall(Base):
         await addons.install(self.client, self.ctx, "terra001", "datapack")
         self.assertEqual(
             (self.ctx.server_dir / "world" / "datapacks" / "Terralith.zip").read_bytes(), PACK)
+
+    async def test_a_datapack_brings_the_resource_pack_it_needs(self):
+        rows = await addons.install(self.client, self.ctx, "attack01", "datapack")
+        self.assertEqual([(r["title"], r["kind"]) for r in rows],
+                         [("Attack Pack", "resourcepack"), ("Attack", "datapack")])
+        self.assertEqual((self.ctx.packs_dir / "attackrp.zip").read_bytes(), PACK)
+
+    async def test_a_datapack_does_not_bring_a_plugin(self):
+        with self.assertRaises(addons.AddonError):
+            await addons.install(self.client, self.ctx, "sneaky01", "datapack")
+        self.assertEqual(addons.installed(self.ctx), [])
+        self.assertFalse((self.ctx.server_dir / "plugins").exists())
 
     async def test_a_kind_that_does_not_match_the_project_is_refused(self):
         with self.assertRaises(addons.AddonError):

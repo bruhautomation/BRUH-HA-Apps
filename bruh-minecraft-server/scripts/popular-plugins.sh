@@ -31,8 +31,11 @@ warn() { printf '[popular-plugins] WARN: %s\n' "$*" >&2; }
 # ----------------------------------------------------------------------------
 # Curated plugin -> Modrinth slug mapping. Add entries here as the curated
 # list grows. Each `install_<key>: true` add-on option triggers an install
-# of the corresponding slug.
+# of the corresponding slug. PLUGIN_ORDER is the order they are installed in
+# (a plugin before what needs it); an associative array has none.
 # ----------------------------------------------------------------------------
+PLUGIN_ORDER=(essentialsx essentialsx_chat luckperms worldedit coreprotect
+    griefprevention mcmmo chestsort veinminer spark viaversion viabackwards)
 declare -A PLUGIN_SLUGS=(
     [essentialsx]="essentialsx"
     # NOTE: the chat module's Modrinth slug is essentialsx-chat-module —
@@ -42,10 +45,8 @@ declare -A PLUGIN_SLUGS=(
     [worldedit]="worldedit"
     [coreprotect]="coreprotect"
     [griefprevention]="griefprevention"
-    [mcmmo]="mcmmo"
     [chestsort]="chestsort"
     [veinminer]="veinminer"
-    [spark]="spark"
     # ViaVersion bridges newer Java/Bedrock clients (e.g. 26.1) to an
     # older server (e.g. Paper 1.21.11) — the fix for "Outdated server!"
     # / "This server does not support Java Edition X.Y" kicks during
@@ -53,6 +54,13 @@ declare -A PLUGIN_SLUGS=(
     # publishing the matching build. ViaBackwards covers the reverse.
     [viaversion]="viaversion"
     [viabackwards]="viabackwards"
+)
+
+# Two that cannot come from Modrinth: it has no Bukkit build of spark, and its
+# project called "mcmmo" is not mcMMO but somebody else's. What to do instead.
+declare -A PLUGIN_ELSEWHERE=(
+    [mcmmo]="mcMMO is not published on Modrinth. Put the address of its jar in the plugins: list"
+    [spark]="spark comes with Paper and Purpur from Minecraft 1.21 on: run /spark. On an older server, put the address of its Bukkit jar in the plugins: list"
 )
 
 # Dependency map: enabling the key auto-enables the value. The user shouldn't
@@ -76,9 +84,9 @@ for dependent in "${!PLUGIN_DEPS[@]}"; do
     fi
 done
 
-# Slug-pattern map for the "skip if user already added this via plugins: URL
-# list" check. Match jars whose filename starts with any of these patterns
-# (case-insensitive). install_plugin.sh has already run before us, so any
+# The names a plugin's jar can start with (case-insensitive), to find the one
+# that is there. The name has to end there: "essentialsx" is not
+# EssentialsXChat. install_plugin.sh has already run before us, so any
 # user-listed jars are on disk in plugins/.
 declare -A PLUGIN_PATTERNS=(
     [essentialsx]="essentialsx essentials"
@@ -97,18 +105,28 @@ declare -A PLUGIN_PATTERNS=(
 
 PLUGINS_DIR="${PLUGINS_DIR:-${MC_SERVER_DIR:-/config/minecraft}/plugins}"
 
-# Returns 0 if a jar matching any of `$2`-listed patterns already exists in
-# PLUGINS_DIR (so the user supplied this plugin via the `plugins:` URL list), or
-# one the panel turned off (`.jar.disabled`), which stays off.
-user_supplied_already() {
-    local patterns="$1" pat
-    [ -d "${PLUGINS_DIR}" ] || return 1
-    for pat in ${patterns}; do
+# The jars in PLUGINS_DIR that match any of the `$1`-listed patterns, one per
+# line, those the panel turned off (`.jar.disabled`) too.
+present_jars() {
+    local pat
+    [ -d "${PLUGINS_DIR}" ] || return 0
+    for pat in $1; do
         # shellcheck disable=SC2010
-        ls "${PLUGINS_DIR}" 2>/dev/null \
-            | grep -i -E "^${pat}.*\.jar(\.disabled)?$" -q && return 0
-    done
-    return 1
+        ls "${PLUGINS_DIR}" 2>/dev/null | grep -i -E "^${pat}([^a-z].*)?\.jar(\.disabled)?$"
+    done | sort -u
+}
+
+# Whether somebody chose this jar: it comes from the `plugins:` option
+# (PLUGIN_LIST, its JSON) or from the panel's Add-ons tab, which updates it.
+chosen_by_owner() {
+    local names
+    names=$(printf '%s' "${PLUGIN_LIST:-[]}" | jq -r '.[]
+            | if type == "string" then {url: .} else . end
+            | (if (.name // "") != "" then .name else ((.url // "") | split("?")[0] | split("/")[-1]) end)
+            | if endswith(".jar") then . else . + ".jar" end' 2>/dev/null
+        jq -r '.. | objects | .file? // empty | strings' \
+            "${MC_SERVER_DIR:-/config/minecraft}/.bruh-addons.json" 2>/dev/null)
+    grep -Fxq -- "$1" <<< "${names}"
 }
 
 # Loader filter: prefer Paper-family loaders. Modrinth tags vary, so we
@@ -134,9 +152,11 @@ else
     warn "Server version unknown (no ${SERVER_META}); installing latest plugin builds unfiltered"
 fi
 
-resolve_url() {
+VERSIONS=""  # what Modrinth lists for the last plugin asked for, newest first
+resolve_url() {  # sets VERSIONS and URL
     local slug="$1"
     local versions
+    VERSIONS="" URL=""
     versions=$(curl -fsSL --max-time 30 \
         "https://api.modrinth.com/v2/project/${slug}/version" 2>/dev/null) \
         || { warn "Modrinth lookup failed for ${slug}"; return 1; }
@@ -161,7 +181,15 @@ resolve_url() {
         warn "No build of ${slug} supports Minecraft ${MC_GAME_VERSION}; not installing an incompatible jar"
         return 1
     fi
-    printf '%s' "${url}"
+    VERSIONS="${versions}" URL="${url}"
+}
+
+# Whether the jar `$1` is a build that Modrinth lists as older than URL's.
+is_older_build() {
+    printf '%s' "${VERSIONS}" | jq -e --arg old "$1" --arg url "${URL}" '
+        [.[].files[0].url // ""] as $urls
+        | ($urls | map(split("/")[-1]) | index($old)) as $o
+        | $o != null and $o > ($urls | index($url))' >/dev/null 2>&1
 }
 
 # ----------------------------------------------------------------------------
@@ -175,7 +203,7 @@ installed=0
 skipped=0
 failed=0
 
-for name in "${!PLUGIN_SLUGS[@]}"; do
+for name in "${PLUGIN_ORDER[@]}"; do
     var="INSTALL_$(echo "${name}" | tr '[:lower:]' '[:upper:]')"
     enabled="${!var:-false}"
     if [ "${enabled}" != "true" ]; then
@@ -183,29 +211,55 @@ for name in "${!PLUGIN_SLUGS[@]}"; do
         continue
     fi
 
-    # Proactive de-dupe: if the user already supplied this plugin via the
-    # `plugins:` URL list (its jar is on disk by now — install_plugins ran
-    # before us), skip the popular install so we don't download a second
-    # copy that auto_quarantine would just shove into .quarantine/.
-    patterns="${PLUGIN_PATTERNS[${name}]:-${name}}"
-    if user_supplied_already "${patterns}"; then
-        log "Skipping ${name}: already supplied via plugins: URL list"
+    # The jar that is there already. One that somebody chose stays as it is,
+    # and so does one turned off in the panel; one that this script put there
+    # is brought up to date.
+    have=$(present_jars "${PLUGIN_PATTERNS[${name}]:-${name}}")
+    keep=""
+    while IFS= read -r jar; do
+        [ -n "${jar}" ] || continue
+        case "${jar}" in
+            *.disabled) keep="${jar} is turned off in the panel" ;;
+            *) chosen_by_owner "${jar}" && keep="${jar} comes from the plugins: list or the Add-ons tab" ;;
+        esac
+    done <<< "${have}"
+    if [ -z "${keep}" ] && [ "$(printf '%s\n' "${have}" | wc -l)" -gt 1 ]; then
+        keep="there is more than one jar of it in plugins/"
+    fi
+    if [ -n "${keep}" ]; then
+        log "Leaving ${name} as it is: ${keep}"
         skipped=$((skipped + 1))
         continue
     fi
 
-    slug="${PLUGIN_SLUGS[${name}]}"
+    slug="${PLUGIN_SLUGS[${name}]:-}"
+    if [ -z "${slug}" ]; then
+        [ -n "${have}" ] || warn "install_${name}: ${PLUGIN_ELSEWHERE[${name}]}"
+        skipped=$((skipped + 1))
+        continue
+    fi
     log "Resolving ${name} (modrinth: ${slug})"
 
-    url=$(resolve_url "${slug}")
-    if [ -z "${url:-}" ]; then
-        warn "Could not resolve a Paper-compatible jar for ${name}; skipping"
+    resolve_url "${slug}"
+    if [ -z "${URL}" ]; then
+        warn "Could not resolve a Paper-compatible jar for ${name}; ${have:+keeping }${have:-skipping}"
         failed=$((failed + 1))
         continue
     fi
 
-    if "${SCRIPTS_DIR}/install-plugin.sh" "${url}" ""; then
+    newest=$(basename "${URL%%\?*}")
+    if [ -n "${have}" ] && [ "${have}" != "${newest}" ] && ! is_older_build "${have}"; then
+        log "Leaving ${name} as it is: ${have} is not an older build from Modrinth"
+        skipped=$((skipped + 1))
+        continue
+    fi
+
+    if "${SCRIPTS_DIR}/install-plugin.sh" "${URL}" ""; then
         installed=$((installed + 1))
+        if [ -n "${have}" ] && [ "${have}" != "${newest}" ] && [ -s "${PLUGINS_DIR}/${newest}" ]; then
+            rm -f "${PLUGINS_DIR:?}/${have}"
+            log "Updated ${name}: ${have} -> ${newest}"
+        fi
     else
         warn "${name} install failed — continuing"
         failed=$((failed + 1))

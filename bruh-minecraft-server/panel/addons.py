@@ -405,12 +405,39 @@ class Context:
     """What an install needs to know about the server it is installing into."""
 
     def __init__(self, server_type: str, version: str, server_dir: Path,
-                 level_name: str, packs_dir: Path):
+                 level_name: str, packs_dir: Path, worlds_dir: Path | None = None):
         self.server_type = (server_type or "").lower()
         self.version = version
         self.server_dir = Path(server_dir)
         self.level_name = level_name or "world"
         self.packs_dir = Path(packs_dir)
+        self.worlds_dir = worlds_dir
+
+
+def _needed_by_worlds(ctx: Context, kind: str, name: str) -> list[str]:
+    """The other worlds that offer this resource pack. All worlds share one
+    folder of packs, and a world that asks players to take a pack turns away
+    everybody when its file is gone."""
+    if kind != "resourcepack" or not ctx.worlds_dir:
+        return []
+    out = []
+    for props in sorted(Path(ctx.worlds_dir).glob("*/server.properties")):
+        try:
+            if props.parent.resolve() == ctx.server_dir.resolve():
+                continue
+            text = props.read_text(errors="replace").replace("\\:", ":")
+        except OSError:
+            continue
+        if re.search(rf"^resource-pack=.*/pack/{re.escape(name)}\s*$", text, re.M):
+            out.append(props.parent.name)
+    return out
+
+
+def refuse_shared(ctx: Context, kind: str, name: str) -> None:
+    worlds = _needed_by_worlds(ctx, kind, name)
+    if worlds:
+        raise AddonError(f"This pack is needed by {'the world' if len(worlds) == 1 else 'the worlds'} "
+                         f"{', '.join(worlds)}. All worlds share one folder of packs.")
 
 
 async def search(client: Modrinth, ctx: Context, kind: str, query: str,
@@ -483,6 +510,10 @@ async def install(client: Modrinth, ctx: Context, project_id: str, kind: str,
     seen.add(project_id)
 
     project = await client.project(project_id)
+    if _depth and not published_as(project, kind):
+        # A data pack may need a resource pack. Only the kinds that run no code
+        # of their own come along this way.
+        kind = next((k for k in ("datapack", "resourcepack") if published_as(project, k)), kind)
     if not published_as(project, kind):
         raise AddonError(
             f"{project.get('title') or project_id} is not published on Modrinth as "
@@ -525,7 +556,10 @@ async def install(client: Modrinth, ctx: Context, project_id: str, kind: str,
     if old and old.get("file") and old.get("file") != filename:
         # An update with a new file name: the old jar would load beside the
         # new one and Paper would disable one of them at random.
-        (dest_dir / os.path.basename(old["file"])).unlink(missing_ok=True)
+        # A pack another world still offers stays.
+        old_name = os.path.basename(old["file"])
+        if not _needed_by_worlds(ctx, kind, old_name):
+            (dest_dir / old_name).unlink(missing_ok=True)
 
     row = {
         "title": project.get("title") or project_id,
@@ -680,9 +714,11 @@ def _manual_target(ctx: Context, kind: str, name: str) -> Path:
     return path
 
 
-def remove_manual(ctx: Context, kind: str, name: str) -> dict:
+def remove_manual(ctx: Context, kind: str, name: str, force: bool = False) -> dict:
     """Delete one hand-installed add-on and nothing else; the manifest stays as it is."""
     path = _manual_target(ctx, kind, name)
+    if not force:
+        refuse_shared(ctx, kind, name)
     if path.is_dir():
         shutil.rmtree(path)
     else:
@@ -721,7 +757,7 @@ def remove(ctx: Context, ref: str, force: bool = False) -> dict:
         kind, name = _find_manual(ctx, ref)
         project_id = _owned_by_row(items, kind, _on_name(kind, name))
         if not project_id:
-            return remove_manual(ctx, kind, name)
+            return remove_manual(ctx, kind, name, force)
     row = items[project_id]
     users = needed_by(items, project_id)
     if users and not force:
@@ -730,6 +766,8 @@ def remove(ctx: Context, ref: str, force: bool = False) -> dict:
     dest = destination(kind, ctx.server_dir, ctx.level_name, ctx.packs_dir)
     off = off_folder(kind, ctx.server_dir, ctx.level_name, ctx.packs_dir)
     name = os.path.basename(str(row.get("file") or ""))
+    if not force:
+        refuse_shared(ctx, kind, name)
     removed = False
     if name and SAFE_FILE.match(name):
         for path in (dest / name, off / (name + OFF_SUFFIX)):
@@ -762,6 +800,10 @@ def installed(ctx: Context) -> list[dict]:
 # join. Shown, so the list is the whole truth about the world, but never
 # offered for removal: taking one out is how every iPad stops connecting.
 BUNDLED_PREFIXES = ("geyser", "floodgate", "viaversion", "viabackwards")
+# On Fabric they are mods, under the names install-bedrock-support.sh gives
+# them; a Geyser somebody put into mods/ themselves is an add-on like any other.
+BUNDLED_MODS = {"geyser-fabric.jar": "geyser", "floodgate-fabric.jar": "floodgate",
+                "fabric-api-for-geyser.jar": "fabric-api"}
 # Folders the server writes into datapacks/ itself; left off the list.
 BUNDLED_DATAPACKS = {"bukkit", "paper", "vanilla", "file"}
 
@@ -871,6 +913,8 @@ def _bundled(kind: str, name: str) -> bool:
     low = name.lower()
     if kind == "plugin":
         return low.startswith(BUNDLED_PREFIXES)
+    if kind == "mod":
+        return low in BUNDLED_MODS
     if kind == "datapack":
         return low in BUNDLED_DATAPACKS
     return False
@@ -1116,15 +1160,22 @@ def world_contents(ctx: Context, *, running: bool, started_at: float | None,
 RELEASE_RE = re.compile(r"^\d+\.\d+(?:\.\d+)?$")
 PAPER_FILL = os.environ.get("PAPER_FILL_API", "https://fill.papermc.io/v3/projects")
 PURPUR_API = os.environ.get("PURPUR_API", "https://api.purpurmc.org/v2/purpur")
+VANILLA_API = os.environ.get(
+    "VANILLA_API", "https://piston-meta.mojang.com/mc/game/version_manifest_v2.json")
+FABRIC_API = os.environ.get("FABRIC_META_API", "https://meta.fabricmc.net/v2/versions/game")
+FORGE_API = os.environ.get(
+    "FORGE_API", "https://files.minecraftforge.net/net/minecraftforge/forge/promotions_slim.json")
 COMPONENT_NAMES = {
     "geyser": "Geyser", "floodgate": "Floodgate",
     "viaversion": "ViaVersion", "viabackwards": "ViaBackwards",
+    "fabric-api": "Fabric API",
 }
 COMPONENT_NOTES = {
     "geyser": "Lets Bedrock players (iPad, phone, console) join.",
     "floodgate": "Lets Bedrock players join without a Java account.",
     "viaversion": "Lets players on newer Minecraft versions join.",
     "viabackwards": "Lets players on older Minecraft versions join.",
+    "fabric-api": "Geyser needs it.",
 }
 
 
@@ -1182,14 +1233,15 @@ def plugin_version(jar: Path) -> str:
 
 
 def components(server_dir: Path) -> list[dict]:
-    """The crossplay plugins the add-on installs, with their versions."""
+    """The crossplay plugins and mods the add-on installs, with their versions."""
     out = []
-    folder = Path(server_dir) / "plugins"
-    if not folder.is_dir():
-        return out
-    for jar in sorted(folder.glob("*.jar"), key=lambda p: p.name.lower()):
+    jars = [*(Path(server_dir) / "plugins").glob("*.jar"),
+            *(p for p in (Path(server_dir) / "mods").glob("*.jar")
+              if p.name.lower() in BUNDLED_MODS)]
+    for jar in sorted(jars, key=lambda p: p.name.lower()):
         low = jar.name.lower()
-        key = next((k for k in BUNDLED_PREFIXES if low.startswith(k)), None)
+        key = BUNDLED_MODS.get(low) or next(
+            (k for k in BUNDLED_PREFIXES if low.startswith(k)), None)
         if not key:
             continue
         try:
@@ -1208,7 +1260,9 @@ async def newest_server(session, server_type: str, current: str) -> dict:
     Paper and Folia publish a new Minecraft version with only alpha and beta
     builds for a while; "newest" here is the newest that has a STABLE one,
     which is what LATEST installs. Purpur has no channels, so its newest
-    release-shaped version is its answer. Anything else is not checked.
+    release-shaped version is its answer. For Vanilla, Fabric and Forge it is
+    the version download-server.sh takes for LATEST, without a build: a new
+    build of theirs comes at the next start.
     """
     st = (server_type or "").lower()
     headers = {"User-Agent": USER_AGENT}
@@ -1244,5 +1298,17 @@ async def newest_server(session, server_type: str, current: str) -> dict:
         if current and RELEASE_RE.match(current):
             out["newest_build"] = str(((await get(f"{PURPUR_API}/{current}")).get("builds")
                                        or {}).get("latest") or "")
+        out["checked"] = True
+    elif st == "vanilla":
+        out["newest_version"] = str((await get(VANILLA_API))["latest"]["release"])
+        out["checked"] = True
+    elif st == "fabric":
+        out["newest_version"] = next(
+            str(g["version"]) for g in await get(FABRIC_API) if g.get("stable"))
+        out["checked"] = True
+    elif st == "forge":
+        promos = (await get(FORGE_API))["promos"]
+        out["newest_version"] = [k.removesuffix("-recommended") for k in promos
+                                 if k.endswith("-recommended")][-1]
         out["checked"] = True
     return out

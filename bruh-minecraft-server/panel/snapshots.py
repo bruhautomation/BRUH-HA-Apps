@@ -36,7 +36,8 @@ QUIET_KINDS = ("", "scheduled")
 def record(body: str) -> tuple[str, int | None]:
     """The kind and the player count a snapshot's commit body carries.
 
-    "Kind: scheduled | manual | before a restore | before a world change"
+    "Kind: scheduled | manual | before a restore | before a world change |
+    before a companion change"
     (older snapshots have none: ""), and "Players online at backup: N"
     (None when it was not recorded, or the server did not answer)."""
     kind = re.search(r"^Kind: (.{1,40})$", body, re.M)

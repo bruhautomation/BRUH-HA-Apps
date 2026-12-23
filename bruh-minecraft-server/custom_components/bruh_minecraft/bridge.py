@@ -17,6 +17,8 @@ import uuid
 from pathlib import Path
 from typing import Any
 
+from homeassistant.exceptions import HomeAssistantError
+
 from .const import COMMAND_REQ_DIR, COMMAND_RES_DIR
 
 
@@ -51,3 +53,19 @@ async def send_request(kind: str, payload: dict[str, Any], timeout: float = 15.0
     # Timed out — best-effort cleanup of orphan request
     await asyncio.to_thread(req_path.unlink, missing_ok=True)
     raise TimeoutError(f"bruh_minecraft: no response for {kind} within {timeout}s")
+
+
+async def ask(kind: str, payload: dict[str, Any], timeout: float = 15.0) -> dict[str, Any]:
+    """One bridge round trip whose failure is an error, never a silence."""
+    try:
+        answer = await send_request(kind, payload, timeout=timeout)
+    except TimeoutError as exc:
+        raise HomeAssistantError(
+            "The BRUH Minecraft add-on did not answer. Is it running, with "
+            "'Home Assistant integration' switched on?") from exc
+    if not isinstance(answer, dict):
+        raise HomeAssistantError("The BRUH Minecraft add-on sent an answer it could not read.")
+    if not answer.get("ok", False):
+        raise HomeAssistantError(
+            str(answer.get("error") or "The Minecraft server refused the request."))
+    return answer

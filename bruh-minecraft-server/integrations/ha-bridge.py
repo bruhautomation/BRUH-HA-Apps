@@ -9,6 +9,7 @@ every few seconds so HA Core can read them.
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import json
 import os
 import re
@@ -29,7 +30,7 @@ _SCRIPTS_DIR = os.environ.get(
 for _candidate in (_SCRIPTS_DIR, str(Path(__file__).resolve().parent.parent / "scripts")):
     if _candidate and _candidate not in sys.path:
         sys.path.insert(0, _candidate)
-from rcon_client import Rcon  # noqa: E402
+from rcon_client import Rcon, save_and_stop  # noqa: E402
 import console_reply  # noqa: E402
 import skins  # noqa: E402
 
@@ -57,6 +58,10 @@ SERVER_DIR = Path(os.environ.get("MC_SERVER_DIR", "/config/minecraft"))
 MIRROR_FILES = ("stats.json", "state.json", "players.json", "world.json")
 MIRROR_INTERVAL = 5
 POLL_INTERVAL = 0.5
+# Nobody waits this long: a request left behind while the app or Home Assistant
+# was off is dropped, never run days later, and so is an answer not collected.
+REQUEST_MAX_AGE = 300
+RESPONSE_MAX_AGE = 600
 
 
 def _log(msg: str) -> None:
@@ -71,10 +76,20 @@ def _rcon_password() -> str:
 
 
 def _write_response(req_id: str, payload: dict[str, Any]) -> None:
+    RES_DIR.mkdir(parents=True, exist_ok=True)
     tmp = RES_DIR / f"{req_id}.json.tmp"
     dst = RES_DIR / f"{req_id}.json"
     tmp.write_text(json.dumps(payload))
     tmp.replace(dst)
+
+
+def _chat_off() -> dict[str, Any] | None:
+    """announce_ha_events off keeps the sensors and services but not chat."""
+    if os.environ.get("ANNOUNCE_HA_EVENTS", "true") == "true":
+        return None
+    return {"ok": False, "error": "In-game messages from Home Assistant are off: "
+            "switch on 'Let automations chat in-game' (announce_ha_events) "
+            "in the BRUH Minecraft add-on's configuration."}
 
 
 async def _rcon(command: str) -> str:
@@ -96,7 +111,9 @@ async def _rcon_answer(command: str) -> str:
     pw = _rcon_password()
 
     def _exec(cmd: str) -> str:
-        with Rcon(RCON_HOST, pw, port=RCON_PORT, timeout=5) as r:
+        # A save answers when every loaded chunk is on disk.
+        wait = 40 if cmd.startswith("save-all") else 5
+        with Rcon(RCON_HOST, pw, port=RCON_PORT, timeout=wait) as r:
             return r.command(cmd)
 
     return await asyncio.to_thread(console_reply.command, _exec, command, CONSOLE_LOG,
@@ -178,14 +195,27 @@ async def skinsrestorer(command: str, received: float | None = None) -> dict[str
     return answer
 
 
+# Requests that can take longer than the 15 s the integration gives a plain
+# one, so none of them holds up the others. Those that change the same thing
+# still take turns, in the order they came.
+_LIFE, _HANDS, _ADDONS, _SCRIPTS = (asyncio.Lock() for _ in range(4))
+_TURNS = {"backup": _LIFE, "restart": _LIFE, "stop": _LIFE, "rename_world": _LIFE,
+          "companion_build": _HANDS, "companion_edit": _HANDS, "companion_undo": _HANDS,
+          "addon_install": _ADDONS, "addon_remove": _ADDONS,
+          "script_write": _SCRIPTS, "script_remove": _SCRIPTS}
+_SLOW = {"skin", "addon_search", "render_maps", "atlas", "atlas_room", "companion_look", *_TURNS}
+
+
 def slow(request: dict[str, Any]) -> bool:
-    """A request that waits on SkinsRestorer, and so runs beside the loop."""
+    """A request that may take long, and so runs beside the loop."""
     kind = request.get("kind")
-    if kind == "skin":
+    if kind in _SLOW:
         return True
     payload = request.get("payload") or {}
     command = str(payload.get("command", "") if isinstance(payload, dict) else "")
-    return kind == "command" and bool(skins.SR_COMMAND.match(command.strip().lstrip("/")))
+    command = command.strip().lstrip("/")
+    return kind == "command" and (command.startswith("save-all")
+                                  or bool(skins.SR_COMMAND.match(command)))
 
 
 _LIST_RE = re.compile(
@@ -432,6 +462,8 @@ async def handle(request: dict[str, Any], received: float | None = None) -> dict
             command = str(payload.get("command", "")).strip().lstrip("/")
             if not command:
                 return {"ok": False, "error": "No command given."}
+            if payload.get("announce") and (off := _chat_off()):
+                return off
             sr = skins.COMMAND.match(command)
             if sr:
                 # SkinsRestorer answers seconds later: wait for its word (#760).
@@ -467,11 +499,8 @@ async def handle(request: dict[str, Any], received: float | None = None) -> dict
             return await companion(kind, payload)
 
         if kind == "say":
-            # announce_ha_events off keeps the sensors and services but not chat.
-            if os.environ.get("ANNOUNCE_HA_EVENTS", "true") != "true":
-                return {"ok": False, "error": "In-game messages from Home Assistant are off: "
-                        "switch on 'Let automations chat in-game' (announce_ha_events) "
-                        "in the BRUH Minecraft add-on's configuration."}
+            if off := _chat_off():
+                return off
             msg = str(payload.get("message", "")).strip().replace("\n", " ")[:256]
             reply = await _rcon(f"say {msg}")
             return {"ok": True, "reply": reply}
@@ -498,19 +527,21 @@ async def handle(request: dict[str, Any], received: float | None = None) -> dict
             flag = PANEL_STATE / "restart_requested"
             try:
                 flag.write_text("home-assistant")
-                await _rcon("save-all flush")
-                await _rcon("stop")
+                await asyncio.to_thread(save_and_stop, RCON_HOST, _rcon_password(), RCON_PORT)
             except Exception as exc:  # noqa: BLE001
                 flag.unlink(missing_ok=True)
                 return {"ok": False, "error": str(exc)}
             return {"ok": True}
 
         if kind == "stop":
-            (PANEL_STATE / "no_restart").write_text("1")
+            # Keeps run.sh from starting the server again, so it goes when
+            # the server was not asked to stop.
+            flag = PANEL_STATE / "no_restart"
             try:
-                await _rcon("save-all flush")
-                await _rcon("stop")
+                flag.write_text("1")
+                await asyncio.to_thread(save_and_stop, RCON_HOST, _rcon_password(), RCON_PORT)
             except Exception as exc:  # noqa: BLE001
+                flag.unlink(missing_ok=True)
                 return {"ok": False, "error": str(exc)}
             return {"ok": True}
 
@@ -538,12 +569,33 @@ async def handle(request: dict[str, Any], received: float | None = None) -> dict
 
 
 async def _answer(path: Path, data: dict[str, Any], req_id: str, received: float) -> None:
+    async with _TURNS.get(data.get("kind")) or contextlib.nullcontext():
+        # The integration takes its request back when it has waited too long.
+        # Gone before it runs, so a restart in the middle never runs it twice.
+        try:
+            path.unlink()
+        except FileNotFoundError:
+            return
+        except OSError as exc:
+            _log(f"cannot take up {path.name}: {exc}")
+            return
+        try:
+            result = await handle(data, received)
+        except Exception as exc:  # noqa: BLE001
+            result = {"ok": False, "error": str(exc)}
     try:
-        result = await handle(data, received)
-    except Exception as exc:  # noqa: BLE001
-        result = {"ok": False, "error": str(exc)}
-    _write_response(req_id, result)
-    path.unlink(missing_ok=True)
+        _write_response(req_id, result)
+    except OSError as exc:
+        _log(f"could not answer {data.get('kind')}: {exc}")
+
+
+def _drop_old_answers() -> None:
+    """Answers whose caller stopped waiting before they came."""
+    before = time.time() - RESPONSE_MAX_AGE
+    for path in RES_DIR.glob("*.json*"):
+        with contextlib.suppress(OSError):
+            if path.stat().st_mtime < before:
+                path.unlink()
 
 
 async def request_loop() -> None:
@@ -553,8 +605,12 @@ async def request_loop() -> None:
     # Requests answered beside the loop (`slow`), by file, so the loop does
     # not take one up twice while it is still being waited on.
     waiting: dict[Path, asyncio.Task] = {}
+    tidied = 0.0
 
     while True:
+        if not tidied or time.monotonic() - tidied > 3600:
+            tidied = time.monotonic()
+            _drop_old_answers()
         for done in [p for p, t in waiting.items() if t.done()]:
             waiting.pop(done)
         try:
@@ -566,14 +622,20 @@ async def request_loop() -> None:
                 continue
             try:
                 data = json.loads(path.read_text())
+                if not isinstance(data, dict):
+                    raise ValueError("not an object")
+                stamp = data.get("ts")
+                if isinstance(stamp, (int, float)) and time.time() - stamp > REQUEST_MAX_AGE:
+                    raise ValueError("left behind, too old to run")
             except Exception as exc:  # noqa: BLE001
-                _log(f"bad request {path.name}: {exc}")
-                path.unlink(missing_ok=True)
+                _log(f"dropped {path.name}: {exc}")
+                with contextlib.suppress(OSError):
+                    path.unlink(missing_ok=True)
                 continue
             req_id = str(data.get("id", path.stem))
             _log(f"request {data.get('kind')} id={req_id[:8]}")
             received = time.monotonic()
-            if isinstance(data, dict) and slow(data):
+            if slow(data):
                 waiting[path] = asyncio.create_task(_answer(path, data, req_id, received))
                 continue
             await _answer(path, data, req_id, received)

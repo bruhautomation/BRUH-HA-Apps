@@ -45,7 +45,7 @@ J2B_MAP="${J2B_MAP:-${SCRIPT_DIR}/java2bedrock-map.json}"
 CURATED_CACHE="${SERVER_CACHE}/curated"
 
 log()  { printf '[curated] %s\n' "$*" >&2; }
-die()  { log "ERROR: $*"; exit "${2:-1}"; }
+die()  { log "ERROR: $1"; exit "${2:-1}"; }
 
 valid_name() { printf '%s' "$1" | grep -Eq '^[A-Za-z0-9_-]{1,32}$'; }
 
@@ -158,21 +158,35 @@ ARCHIVE="${CURATED_CACHE}/${ID}-world.zip"
 fetch_world_archive "${ID}" "${ARCHIVE}" \
     || die "failed to download the world archive for '${ID}'. If this is a Google Drive link it may be rate-limited; try again later or import the world manually." 1
 
+# The world is made in a hidden folder beside the others and gets its name when
+# it is whole: a full disk, or the app stopped half way, used to leave a world
+# with holes in the list.
 log "Extracting world…"
-EXTRACT_DIR=$(mktemp -d)
-trap 'rm -rf "${EXTRACT_DIR}"' EXIT
-if ! unzip -q "${ARCHIVE}" -d "${EXTRACT_DIR}"; then
-    die "world archive is corrupt; delete ${ARCHIVE} and retry" 1
-fi
+find "${MC_WORLDS_DIR}" -maxdepth 1 -name '.install-*' -mmin +1440 -exec rm -rf {} + 2>/dev/null
+STAGE=$(mktemp -d "${MC_WORLDS_DIR}/.install-XXXXXX") || die "could not write in ${MC_WORLDS_DIR}" 1
+trap 'rm -rf "${STAGE}"' EXIT
+FINAL_DIR="${WORLD_DIR}"
+WORLD_DIR="${STAGE}/profile"
+EXTRACT_DIR="${STAGE}/zip"
+full() { die "could not write the world; the disk is probably full. Nothing was installed." 1; }
+# Without an answer to read, a full disk ends it instead of a question.
+unzip -q "${ARCHIVE}" -d "${EXTRACT_DIR}" </dev/null
+case $? in
+    0|1) ;;  # 1: done, with a warning
+    50) full ;;
+    *)
+        rm -f "${ARCHIVE}"
+        die "the downloaded world is damaged and was removed; install it again to download it anew" 1 ;;
+esac
 
 # The world root is whatever directory holds level.dat.
 LEVEL_DAT=$(find "${EXTRACT_DIR}" -maxdepth 6 -name level.dat -print 2>/dev/null | head -n1)
 [ -n "${LEVEL_DAT}" ] || die "no level.dat found in the archive — not a Minecraft world" 1
 WORLD_SRC=$(dirname "${LEVEL_DAT}")
 
-mkdir -p "${WORLD_DIR}" "${WORLD_DIR}/plugins" "${WORLD_DIR}/mods" "${MC_BACKUPS_ROOT}/${NAME}"
-mv "${WORLD_SRC}" "${WORLD_DIR}/world"
-log "World staged at ${WORLD_DIR}/world ($(du -sh "${WORLD_DIR}/world" 2>/dev/null | cut -f1))"
+mkdir -p "${WORLD_DIR}" "${WORLD_DIR}/plugins" "${WORLD_DIR}/mods" || full
+mv "${WORLD_SRC}" "${WORLD_DIR}/world" || full
+log "World unpacked ($(du -sh "${WORLD_DIR}/world" 2>/dev/null | cut -f1))"
 if [ -d "${WORLD_DIR}/world/datapacks" ]; then
     log "Bundled datapacks: $(find "${WORLD_DIR}/world/datapacks" -maxdepth 1 -mindepth 1 | wc -l | tr -d ' ') (server-side)"
 fi
@@ -185,8 +199,8 @@ PROPS="${WORLD_DIR}/server.properties"
     printf 'level-name=world\n'
     jq -r ".worlds.\"${ID}\".properties // {} | to_entries[] | \"\(.key)=\(.value)\"" \
         "${CURATED_WORLDS_FILE}" 2>/dev/null
-} > "${PROPS}"
-printf 'eula=true\n' > "${WORLD_DIR}/eula.txt"
+} > "${PROPS}" || full
+printf 'eula=true\n' > "${WORLD_DIR}/eula.txt" || full
 
 # --- 3. .curated.json marker (read by the panel's switch handler) -----------
 jq -n \
@@ -197,7 +211,7 @@ jq -n \
       installed_at:(now|floor)}' \
     > "${WORLD_DIR}/.curated.json" 2>/dev/null \
     || printf '{"id":"%s","server_type":"%s","minecraft_version":"%s","requires_bedrock_support":true}\n' \
-        "${ID}" "${SERVER_TYPE}" "${MC_VERSION}" > "${WORLD_DIR}/.curated.json"
+        "${ID}" "${SERVER_TYPE}" "${MC_VERSION}" > "${WORLD_DIR}/.curated.json" || full
 
 # --- 4 & 5. Resource pack: host for Java + convert for Bedrock --------------
 RP_URL=$(cat_field ".worlds.\"${ID}\".resource_pack.url")
@@ -211,8 +225,13 @@ if [ -n "${RP_URL}" ]; then
     if is_zip "${RP_CACHE}" || download_plain "${RP_URL}" "${RP_CACHE}"; then
         if is_zip "${RP_CACHE}"; then
             # Host the Java pack globally (panel sets resource-pack URL on switch/apply).
-            cp -f "${RP_CACHE}" "${MC_RESOURCE_PACKS}/${RP_NAME}"
-            log "Java resource pack hosted at ${MC_RESOURCE_PACKS}/${RP_NAME}"
+            if cp -f "${RP_CACHE}" "${MC_RESOURCE_PACKS}/${RP_NAME}.tmp" \
+                    && mv -f "${MC_RESOURCE_PACKS}/${RP_NAME}.tmp" "${MC_RESOURCE_PACKS}/${RP_NAME}"; then
+                log "Java resource pack hosted at ${MC_RESOURCE_PACKS}/${RP_NAME}"
+            else
+                rm -f "${MC_RESOURCE_PACKS}/${RP_NAME}.tmp"
+                log "WARN: could not write the resource pack; the disk is probably full (the world still installs fine)."
+            fi
             # Convert to a Bedrock pack so Geyser auto-pushes it to iPads/iPhones.
             if [ "${RP_CONVERT}" = "true" ] && [ -r "${J2B_CONVERTER}" ]; then
                 GEYSER_PACKS="${WORLD_DIR}/plugins/Geyser-Spigot/packs"
@@ -220,8 +239,9 @@ if [ -n "${RP_URL}" ]; then
                 MCPACK="${GEYSER_PACKS}/${ID}.mcpack"
                 log "Converting resource pack to Bedrock (.mcpack) for Geyser auto-push…"
                 if python3 "${J2B_CONVERTER}" "${RP_CACHE}" "${MCPACK}" "${DISPLAY_NAME}" "${J2B_MAP}"; then
-                    log "Bedrock pack ready: ${MCPACK} — Geyser sends it to Bedrock clients on join."
+                    log "Bedrock pack ready: ${MCPACK##*/} — Geyser sends it to Bedrock clients on join."
                 else
+                    rm -f "${MCPACK}"
                     log "WARN: Bedrock conversion failed; Bedrock clients will see default textures (map is still fully playable)."
                 fi
             fi
@@ -233,7 +253,10 @@ if [ -n "${RP_URL}" ]; then
     fi
 fi
 
-chown -R minecraft:minecraft "${WORLD_DIR}" "${MC_BACKUPS_ROOT}/${NAME}" "${MC_RESOURCE_PACKS}" 2>/dev/null || true
+[ ! -e "${FINAL_DIR}" ] || die "profile '${NAME}' already exists" 3
+mv "${WORLD_DIR}" "${FINAL_DIR}" || full
+mkdir -p "${MC_BACKUPS_ROOT}/${NAME}"
+chown -R minecraft:minecraft "${FINAL_DIR}" "${MC_BACKUPS_ROOT}/${NAME}" "${MC_RESOURCE_PACKS}" 2>/dev/null || true
 
 log "Done. '${DISPLAY_NAME}' is installed as world '${NAME}'."
 log "Switch to it from the panel's Worlds tab — the add-on will pin ${SERVER_TYPE} ${MC_VERSION}, enable Bedrock, and restart."

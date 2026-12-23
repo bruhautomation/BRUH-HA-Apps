@@ -32,8 +32,10 @@ background, and keeps it.
 
 Work is bounded: `step()` summarises chunks (nearest players first) until
 its time budget is spent, and the rooms of a building are worked out once
-per change of its chunks. Everything is per dimension and read through
-`mcmap`, so every world layout and LZ4 chunks are read.
+per change of its chunks. So is memory: a large world is queued a part at
+a time, and a region nobody is near is dropped and read back from its file.
+Everything is per dimension and read through `mcmap`, so every world layout
+and LZ4 chunks are read.
 """
 from __future__ import annotations
 
@@ -71,6 +73,13 @@ mcworld = _beside("bruh_mc_world", "mcworld.py")
 RESCAN_S = 20            # seconds between looks at the region headers
 FLUSH_S = 30             # seconds a summarised region may wait to be written
 RESORT_S = 10            # seconds between re-ordering the queue by who is near
+QUEUE_MAX = 8192         # chunks queued at once; the regions past them wait their turn
+NEAR = 512               # blocks from a player where the queue goes chunk by chunk
+KEEP_MIN = 8             # regions always kept in memory (one packed with builds is 60 MB)
+KEEP_REGIONS = 48        # regions kept in memory at most
+KEEP_COLUMNS = 400_000   # built columns kept in memory at most, about 100 MB
+KEEP_ROOMS = 64          # buildings whose rooms are kept
+INDEX_V = 2              # of index.json; an older one's finished marks are looked at again
 STEP_BUDGET = 0.06       # seconds of work in one background pass
 ROOM_MAX = 40_000        # cells in one room's flood fill
 ROOM_SCAN_MAX = 300_000  # cells in a building's box that rooms are looked for in
@@ -312,6 +321,7 @@ class Atlas:
         self.queue: deque = deque()
         self.queued: set[tuple[str, int, int]] = set()
         self.waiting: Counter = Counter()        # queued chunks per region
+        self.left: dict[tuple[str, int, int], float] = {}   # changed, not queued yet: mtime
         self.dirty: set[tuple[str, int, int]] = set()
         self.last_scan = -1e12
         self.last_flush = 0.0
@@ -330,6 +340,7 @@ class Atlas:
             self.queue.clear()
             self.queued.clear()
             self.waiting.clear()
+            self.left.clear()
             self.dirty.clear()
             self.last_scan = -1e12
         return self.base / re.sub(r"[^A-Za-z0-9._ -]", "_", world.name)
@@ -339,21 +350,46 @@ class Atlas:
 
     def _region(self, key: str, rx: int, rz: int) -> dict[str, Any]:
         rk = (key, rx, rz)
-        reg = self.regions.get(rk)
+        reg = self.regions.pop(rk, None)
         if reg is None:
             data = mcworld._read_json(self._dim_dir(key) / f"r.{rx}.{rz}.json", {})
             chunks = data.get("chunks") if isinstance(data, dict) else None
             reg = {"chunks": {tuple(int(n) for n in k.split(",")): v
                               for k, v in (chunks or {}).items() if isinstance(v, dict)}}
-            self.regions[rk] = reg
+            self._weigh(reg)
+        self.regions[rk] = reg          # last: the one used most recently
         return reg
+
+    @staticmethod
+    def _weigh(reg: dict[str, Any]) -> None:
+        reg["columns"] = sum(len(s.get("cols") or ()) for s in reg["chunks"].values())
+
+    def _let_go(self) -> None:
+        """Drop the regions used longest ago from memory. Their files hold
+        them; one not written yet stays."""
+        if len(self.regions) <= KEEP_MIN:
+            return
+        kept = columns = 0
+        for rk in reversed(list(self.regions)):
+            kept += 1
+            columns += self.regions[rk]["columns"]
+            if kept > KEEP_MIN and rk not in self.dirty and (
+                    kept > KEEP_REGIONS or columns > KEEP_COLUMNS):
+                del self.regions[rk]
 
     def _index(self, key: str) -> dict[str, Any]:
         idx = self.index.get(key)
         if idx is None:
             data = mcworld._read_json(self._dim_dir(key) / "index.json", {})
             idx = data if isinstance(data, dict) else {}
-            idx.setdefault("regions", {})
+            old = idx.get("v") != INDEX_V
+            idx["v"] = INDEX_V
+            for rec in idx.setdefault("regions", {}).values():
+                # What was queued when the panel stopped is queued no longer,
+                # so it was not read; before INDEX_V 2 it was marked as read.
+                rec.pop("pending_mtime", None)
+                if old:
+                    rec["mtime"] = None
             self.index[key] = idx
         return idx
 
@@ -371,8 +407,10 @@ class Atlas:
 
     # -- indexing ---------------------------------------------------------------
     def pending(self) -> int:
+        """How many chunks are still to be read, about: a region not opened
+        yet counts as full."""
         with self._lock:
-            return len(self.queue)
+            return len(self.queue) + 1024 * len(self.left)
 
     def summary(self, dimension: str, cx: int, cz: int) -> dict[str, Any] | None:
         with self._lock:
@@ -380,9 +418,12 @@ class Atlas:
             return self._region(dim_key(dimension), cx >> 5, cz >> 5)["chunks"].get((cx, cz))
 
     def _scan(self) -> None:
-        """Queue every chunk whose header timestamp is not the one it was read at."""
+        """Queue the chunks whose header timestamp is not the one they were
+        read at. A large world's first look is far more than is worth holding
+        at once, so the regions past QUEUE_MAX chunks wait in `left`."""
         self.last_scan = self.clock()
         world = Path(self.world_dir())
+        self.left.clear()
         for dimension in self.dimensions():
             key = dim_key(dimension)
             idx = self._index(key)
@@ -398,23 +439,44 @@ class Atlas:
                 rec = idx["regions"].setdefault(name, {"mtime": None})
                 if rec.get("mtime") == mtime:
                     continue
-                stamps = mcmap.chunk_timestamps(path)
                 rx, rz = (int(n) for n in name.split(".")[1:3])
-                reg = self._region(key, rx, rz)
-                for (cx, cz), ts in stamps.items():
-                    have = reg["chunks"].get((cx, cz))
-                    if have is None or have.get("ts") != ts:
-                        self._enqueue(key, cx, cz, ts)
-                gone = [c for c in reg["chunks"] if c not in stamps]
-                for c in gone:
-                    reg["chunks"].pop(c, None)
-                if gone:
-                    self.dirty.add((key, rx, rz))
-                rec["pending_mtime"] = mtime
-                self._finish_regions()
+                if rec.get("pending_mtime") == mtime and self.waiting[(key, rx, rz)] > 0:
+                    continue            # queued as it is now
+                self.left[(key, rx, rz)] = mtime
             for name in [n for n in idx["regions"] if n not in seen]:
                 idx["regions"].pop(name, None)
+        self._refill()
         self.last_sort = -1e12
+
+    def _refill(self) -> None:
+        """Queue the chunks of the waiting regions, nearest a player first,
+        until QUEUE_MAX are queued. The ones a player is in never wait."""
+        away = self._away()
+        for rk in sorted(self.left, key=lambda rk: away(rk[0], rk[1] * 512 + 256,
+                                                        rk[2] * 512 + 256)):
+            if len(self.queue) >= QUEUE_MAX and \
+                    away(rk[0], rk[1] * 512 + 256, rk[2] * 512 + 256) > NEAR ** 2:
+                break
+            self._open(*rk, self.left.pop(rk))
+            self._let_go()
+        self._finish_regions()
+
+    def _open(self, key: str, rx: int, rz: int, mtime: float) -> None:
+        """Queue one region's chunks that are not as they were read."""
+        region_dir = mcmap.region_dir(Path(self.world_dir()), dim_id(key))
+        stamps = mcmap.chunk_timestamps(region_dir / f"r.{rx}.{rz}.mca")
+        reg = self._region(key, rx, rz)
+        for (cx, cz), ts in stamps.items():
+            have = reg["chunks"].get((cx, cz))
+            if have is None or have.get("ts") != ts:
+                self._enqueue(key, cx, cz, ts)
+        gone = [c for c in reg["chunks"] if c not in stamps]
+        for c in gone:
+            reg["chunks"].pop(c, None)
+        if gone:
+            self.dirty.add((key, rx, rz))
+        rec = self._index(key)["regions"].setdefault(f"r.{rx}.{rz}", {"mtime": None})
+        rec["pending_mtime"] = mtime
 
     def rescan(self) -> None:
         """Look at the region headers now (a query after a save): the
@@ -436,20 +498,33 @@ class Atlas:
         self.waiting[(key, cx >> 5, cz >> 5)] -= 1
         self._summarise(key, cx, cz, ts)
 
-    def _sort(self) -> None:
-        """Nearest an online player first (spawn's corner of the world otherwise)."""
-        self.last_sort = self.clock()
+    def _away(self) -> Callable[[str, float, float], float]:
+        """How far a place is from the nearest player there (from spawn's
+        corner of the world when there is none), squared."""
         spots: dict[str, list[tuple[float, float]]] = {}
         for p in self.players() or []:
             pos = p.get("pos")
             if pos:
                 spots.setdefault(dim_key(p.get("dimension")), []).append((pos[0], pos[2]))
 
-        def dist(item) -> float:
+        def away(key: str, bx: float, bz: float) -> float:
+            return min((bx - x) ** 2 + (bz - z) ** 2 for x, z in spots.get(key) or [(0.0, 0.0)])
+        return away
+
+    def _sort(self) -> None:
+        """The chunks nearest a player first; further out a region at a time,
+        so the ones being read are few enough to stay in memory."""
+        self.last_sort = self.clock()
+        away = self._away()
+
+        def order(item) -> tuple:
             key, cx, cz, _ = item
-            pts = spots.get(key) or [(0.0, 0.0)]
-            return min((cx * 16 + 8 - x) ** 2 + (cz * 16 + 8 - z) ** 2 for x, z in pts)
-        self.queue = deque(sorted(self.queue, key=dist))
+            d = away(key, cx * 16 + 8, cz * 16 + 8)
+            if d <= NEAR ** 2:
+                return d, key, 0, 0
+            rx, rz = cx >> 5, cz >> 5
+            return max(NEAR ** 2, away(key, rx * 512 + 256, rz * 512 + 256)), key, rx, rz
+        self.queue = deque(sorted(self.queue, key=order))
 
     def _summarise(self, key: str, cx: int, cz: int, ts: int) -> None:
         world = Path(self.world_dir())
@@ -481,16 +556,17 @@ class Atlas:
         self.last_flush = self.clock()
         keys = set()
         for key, rx, rz in sorted(self.dirty):
+            keys.add(key)
             reg = self.regions.get((key, rx, rz))
             if reg is None:
                 continue
+            self._weigh(reg)
             body = {"chunks": {f"{cx},{cz}": v for (cx, cz), v in reg["chunks"].items()}}
             try:
                 mcworld.atomic_write_json(self._dim_dir(key) / f"r.{rx}.{rz}.json", body)
             except OSError:
                 # The summaries stay in memory; the next flush tries again.
                 return
-            keys.add(key)
         for key in keys:
             try:
                 mcworld.atomic_write_json(self._dim_dir(key) / "index.json", self._index(key))
@@ -506,6 +582,9 @@ class Atlas:
             now = self.clock()
             if now - self.last_scan >= RESCAN_S:
                 self._scan()
+            elif self.left and len(self.queue) < QUEUE_MAX // 2:
+                self._refill()
+                self.last_sort = -1e12
             if self.queue and now - self.last_sort >= RESORT_S:
                 self._sort()
             deadline = time.perf_counter() + max(0.0, budget)
@@ -519,6 +598,7 @@ class Atlas:
                 self._finish_regions()
             if self.dirty and (not self.queue or now - self.last_flush >= FLUSH_S):
                 self._flush()
+            self._let_go()
             if not self.queue:
                 self._warm_rooms(deadline)
             return done
@@ -527,6 +607,9 @@ class Atlas:
         """A query's area summarised now, when the index has not got there."""
         if self.last_scan < 0:
             self._scan()
+        for rk in [rk for rk in self.left if rk[0] == key and cx1 >> 5 <= rk[1] <= cx2 >> 5
+                   and cz1 >> 5 <= rk[2] <= cz2 >> 5]:
+            self._open(*rk, self.left.pop(rk))
         want = [(cx, cz) for cx in range(cx1, cx2 + 1) for cz in range(cz1, cz2 + 1)
                 if (key, cx, cz) in self.queued]
         for cx, cz in want[:ENSURE_MAX]:
@@ -630,7 +713,10 @@ class Atlas:
         if cached and cached[0] == stamps:
             return cached[1]
         rooms = find_rooms(mcmap.region_dir(Path(self.world_dir()), dim_id(key)), key, b)
+        self._rooms.pop(b["id"], None)
         self._rooms[b["id"]] = (stamps, rooms)
+        while len(self._rooms) > KEEP_ROOMS:
+            del self._rooms[next(iter(self._rooms))]
         return rooms
 
     # -- labels ---------------------------------------------------------------------
@@ -739,6 +825,7 @@ class Atlas:
                             seen.add(b["id"])
                             out.append({"name": self._named(key, b, None)["name"],
                                         "box": dict(b["box"])})
+                    self._let_go()
                 return out
             marks = [(lab["name"], lab["x"], lab.get("y"), lab["z"])
                      for lab in self.labels() if lab.get("dimension") == dim]
@@ -866,7 +953,7 @@ class Atlas:
                                                                "free_count")}
             out = {"dimension": dim_id(key), "center": {"x": round(fx), "z": round(fz)},
                    "radius": rad, "here": here, "buildings": buildings, "roads": roads,
-                   "indexed": {"pending": len(self.queue)}}
+                   "indexed": {"pending": self.pending()}}
             if query:
                 out["query"] = str(query)[:NAME_MAX]
                 out["matches"] = self._search(key, str(query), buildings, cx1, cz1, cx2, cz2)
@@ -911,8 +998,9 @@ class Atlas:
                     if t["id"] == "sign" and hit(t.get("text")):
                         out.append({"kind": "sign", "name": t["text"], "x": t["x"],
                                     "y": t["y"], "z": t["z"]})
+            self._let_go()
         return {"dimension": dim, "query": text[:NAME_MAX], "matches": out[:40],
-                "places": known[:40], "indexed": {"pending": len(self.queue)}}
+                "places": known[:40], "indexed": {"pending": self.pending()}}
 
     def _search(self, key: str, text: str, buildings: list[dict[str, Any]],
                 cx1: int, cz1: int, cx2: int, cz2: int) -> list[dict[str, Any]]:

@@ -172,8 +172,16 @@ def _probe_mcstatus() -> dict[str, Any]:
     return out
 
 
-def write_stats(started_at: float, reachable: bool, last_rcon_ok: bool,
-                payload: dict[str, Any]) -> None:
+def _uptime() -> int | None:
+    """Seconds since the server was launched: server-launcher.sh writes
+    launcher.pid at every start of Java and removes it when Java ends."""
+    try:
+        return max(0, int(time.time() - (PANEL / "launcher.pid").stat().st_mtime))
+    except OSError:
+        return None
+
+
+def write_stats(reachable: bool, last_rcon_ok: bool, payload: dict[str, Any]) -> None:
     # Player names come from RCON `/list` output when available; if the
     # parser missed the format (Paper tweaks it between versions) we fall
     # back to the mcstatus status-ping sample so the panel stays populated.
@@ -182,7 +190,7 @@ def write_stats(started_at: float, reachable: bool, last_rcon_ok: bool,
         players = payload["players_sample"]
     data: dict[str, Any] = {
         "updated_at": int(time.time()),
-        "uptime_seconds": int(time.time() - started_at),
+        "uptime_seconds": _uptime() if reachable or last_rcon_ok else None,
         "reachable": reachable,
         "rcon_ok": last_rcon_ok,
         "online": payload.get("online", 0),
@@ -211,7 +219,6 @@ def main() -> int:
     signal.signal(signal.SIGINT, lambda *_: sys.exit(0))
 
     PANEL.mkdir(parents=True, exist_ok=True)
-    started_at = time.time()
     version_brand: str | None = None
     link: dict[str, Any] = {}
 
@@ -237,7 +244,7 @@ def main() -> int:
         status_payload = _probe_mcstatus()
         merged = {**status_payload, **rcon_payload}
         reachable = bool(status_payload)
-        write_stats(started_at, reachable, rcon_ok, merged)
+        write_stats(reachable, rcon_ok, merged)
         time.sleep(POLL_INTERVAL)
 
 

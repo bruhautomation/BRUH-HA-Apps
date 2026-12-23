@@ -14,6 +14,7 @@ to detect the end of a fragmented response.
 """
 from __future__ import annotations
 
+import re
 import socket
 import struct
 from types import TracebackType
@@ -32,6 +33,22 @@ class RconError(RuntimeError):
 
 class RconAuthError(RconError):
     """RCON refused the supplied password."""
+
+
+# A command word with the `minecraft:` in front that asks a Bukkit server for
+# the game's own command and not a plugin's of the same name.
+_PREFIXED = re.compile(r"minecraft:([a-z_-]+)")
+
+
+def bare_command(cmd: str) -> str:
+    """`cmd` without that prefix, for `execute … run <command>` too."""
+    out = ""
+    while True:
+        cmd = _PREFIXED.sub(r"\1", cmd, count=1) if _PREFIXED.match(cmd) else cmd
+        head, run, rest = cmd.partition(" run ")
+        if not run or not head.startswith("execute "):
+            return out + cmd
+        out, cmd = out + head + run, rest
 
 
 class Rcon:
@@ -56,6 +73,9 @@ class Rcon:
         self.timeout = timeout
         self._sock: Optional[socket.socket] = None
         self._next_rid = 0
+        # Vanilla, Fabric and Forge have no `minecraft:` in front of their
+        # commands. None until this server has shown whether it does.
+        self._prefixes: Optional[bool] = None
 
     def __enter__(self) -> "Rcon":
         self.connect()
@@ -101,7 +121,28 @@ class Rcon:
     # High-level API
     # ------------------------------------------------------------------
     def command(self, cmd: str) -> str:
-        """Run a single server command and return the concatenated reply."""
+        """Run a single server command and return the concatenated reply.
+
+        A `minecraft:` command on a server that knows no such prefix is sent
+        without it. Only then: on a Paper server the same word without the
+        prefix can be a plugin's command."""
+        if self._prefixes is False:
+            return self._command(bare_command(cmd))
+        reply = self._command(cmd)
+        if self._prefixes is None and _PREFIXED.match(cmd):
+            self._prefixes = not (self._unknown(cmd, reply) and self._unknown(
+                "minecraft:list", self._command("minecraft:list")))
+            if not self._prefixes:
+                return self._command(bare_command(cmd))
+        return reply
+
+    @staticmethod
+    def _unknown(cmd: str, reply: str) -> bool:
+        """Whether the first word itself was refused: the server then quotes
+        the whole command, and a mistake further on only its last letters."""
+        return reply.startswith("Unknown or incomplete command") and f"{cmd}<--[HERE]" in reply
+
+    def _command(self, cmd: str) -> str:
         if self._sock is None:
             raise RconError("not connected")
         cmd_id = self._send(SERVERDATA_EXECCOMMAND, cmd)
@@ -169,3 +210,19 @@ class Rcon:
 
 
 __all__ = ["Rcon", "RconError", "RconAuthError"]
+
+
+def save_and_stop(host: str, password: str, port: int) -> None:
+    """Save the world and ask the server to stop; raises only when it was not asked.
+
+    `save-all flush` answers once every loaded chunk is on disk, which can take
+    a busy server far longer than any other command. `stop` saves as well, so a
+    save that is not answered in time does not hold it up; and a server that
+    was told to stop does so, whether or not it still answers.
+    """
+    for command, wait in (("save-all flush", 40), ("stop", 10)):
+        with Rcon(host, password, port=port, timeout=wait) as rcon:
+            try:
+                rcon.command(command)
+            except (OSError, RconError):
+                pass

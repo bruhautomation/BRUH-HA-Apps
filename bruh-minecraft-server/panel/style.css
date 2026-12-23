@@ -624,6 +624,8 @@ footer {
   .software-row .addon-status, .software-when { justify-self: start; }
   .setup-card { padding: var(--card-pad); }
   .setup-header { flex-direction: column; }
+  /* In a column the 320px it asks for beside the progress is a height. */
+  .setup-card .setup-header > div:first-child { flex: none; }
   .setup-progress { text-align: left; min-width: 0; width: 100%; }
   .companion-buttons .btn { flex: 1 1 auto; }
 }

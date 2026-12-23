@@ -8,7 +8,7 @@
 <p align="center">
   <img src="https://img.shields.io/badge/arch-amd64%20%7C%20aarch64-blue" alt="Architectures" />
   <img src="https://img.shields.io/badge/Java-25-orange" alt="Java 25" />
-  <img src="https://img.shields.io/badge/status-stable-brightgreen" alt="Status" />
+  <img src="https://img.shields.io/badge/status-experimental-yellow" alt="Status" />
   <img src="https://img.shields.io/badge/Bedrock-cross--play-9cf" alt="Bedrock cross-play" />
 </p>
 
@@ -37,7 +37,7 @@
    https://github.com/bruhautomation/BRUH-HA-Apps
    ```
 2. Install **BRUH Minecraft** and **Start** it.
-3. Open the sidebar **Minecraft** entry. The **Welcome wizard** walks you through the EULA, online/offline mode, and server type. Click *Start the server* — that's it.
+3. Open the sidebar **Minecraft** entry. The **Welcome wizard** has nine short steps: accept the EULA in the first, keep or change what is filled in on the others, and click *Start the server* on the last.
 
 > The wizard is the only setup step. After it finishes the server boots and the panel takes over.
 
@@ -63,9 +63,9 @@ The ingress panel is the heart of it:
 - **Dashboard** — live status, TPS, player list, latency, *Tune for my hardware* recommender, health badge (`● healthy / degraded / struggling`).
 - **Console** — live JVM log with colour-coded levels and a command input.
 - **Players** — op/deop/kick/ban/whitelist by click.
-- **Server Properties** — every editable per-world key; difficulty, gamemode, and whitelist apply live via RCON.
+- **Properties** — every editable per-world key; difficulty, gamemode, and whitelist apply live via RCON.
 - **Add-ons** — everything in the world on one screen (plugins, data packs, mods, resource packs), what is working and what needs a restart, server software and Geyser versions with one-press updates, and a Modrinth browser with batch add.
-- **Backups** — browse git snapshots and tar archives; restore by SHA.
+- **Backups** — every git snapshot and tar archive by day, with who was playing, and a **Restore** on each.
 - **Worlds** — switch / create / **import** worlds.
 
 ### 🔌 Home Assistant integration
@@ -73,14 +73,16 @@ An auto-discovered `bruh_minecraft` integration ships sensors and services:
 
 | Surface | What you get |
 |---------|--------------|
-| **Sensors** | online players, max players, TPS (1m/5m/15m), latency, uptime, version, MOTD, difficulty, gamemode, server type |
+| **Sensors** | online players, max players, TPS (1m/5m/15m), latency, uptime, version, MOTD, difficulty, gamemode, server type, the world's time, day and weather, the latest thing that happened, the last save and backup |
 | **Binary sensors** | server online, RCON reachable |
 | **Buttons** | Backup, Restart, Stop, Save |
+| **Notify** | `notify.bruh_minecraft_server_broadcast`: any automation that sends a notification can speak in the game's chat |
+| **Events** | chat, joins, leaves, deaths, advancements, named places, and a command block's `say bruh:signal …` |
 | **Services** | `rcon_command`, `say`, `give`, `teleport`, `set_gamemode`, `set_weather`, `set_time`, `get_status`, `backup_now`, `restart_server`, `stop_server`, `op_player`, `deop_player`, `kick_player`, `ban_player`, `pardon_player`, `whitelist_add`, `whitelist_remove`, and the add-on browser (`list_addons`, `search_addons`, `install_addon`, `remove_addon`) — each returns the server's reply |
 
 ### ♻️ Safety & operations
-- Crash auto-restart with rate limiting (5 restarts per 5 minutes before bailing).
-- Graceful shutdown — `save-all flush` + RCON `stop` + 60s grace before SIGTERM.
+- Crash auto-restart with a growing wait (10 s up to 5 min), and a stop after 10 restarts in an hour.
+- Stopping, updating or restarting the app saves the world first and waits up to 100 seconds for the server to finish.
 - JVM runs as a dedicated unprivileged user (UID 1000).
 - RCON is bound to `127.0.0.1` on Paper, Purpur and Folia; Vanilla, Fabric and Forge cannot bind it to one address, so there it is on your LAN behind its auto-generated 32-character password (mode 0600). Never forward port 25575.
 - Works offline: once a jar is cached, restarts don't need internet.
@@ -134,7 +136,7 @@ The add-on uses `host_network: true` so Bedrock LAN discovery works.
 
 The HA Configuration tab now holds only **install/container-level** options.
 Gameplay settings (gamemode, difficulty, etc.) are per-world — edit them in
-the panel's **Server Properties** tab.
+the panel's **Properties** tab.
 
 ```yaml
 eula: true
@@ -164,13 +166,9 @@ Full option reference with rationale for every default: [`config.yaml`](config.y
 
 ---
 
-## What's new in 1.14
+## What's new
 
-- **Featured worlds.** One-click, fully server-side installs of big community worlds (starting with **Drehmal: APOTHEOSIS**) from the Worlds tab — staged as a switchable world, with the Java resource pack auto-converted for Bedrock/Geyser players.
-- **New-world setup wizard.** Creating a world walks a multi-step wizard (name + seed → gameplay → rules → players & access → review) so every per-world setting is staged in one go.
-- **Unified BRUH branding.** The add-on is now **BRUH Minecraft**, with the "Solid Blocks" icon, logo, and panel favicon from the BRUH Automation brand system.
-
-See [CHANGELOG.md](CHANGELOG.md) for the full release-by-release history, including the 9-step first-run wizard, world import, resource-pack hosting, and performance hints from earlier releases.
+Every release is in [CHANGELOG.md](CHANGELOG.md), newest first. The panel shows the same list behind the **changelog** link beside its version.
 
 ---
 

@@ -10,20 +10,20 @@ A bird's-eye view so you can skim to the sections that matter to you:
 
 - **Rock-solid Paper / Purpur / Folia / Vanilla / Fabric / Forge** server-jar management. `LATEST`, `SNAPSHOT`, or any pinned version; auto-resolves through PaperMC's `fill.papermc.io/v3` API (with v2 fallback), caches to `/data/server-cache`, re-downloads only when upstream changes.
 - **Aikar-flagged Eclipse Temurin 25 JVM** with configurable memory, extra JVM args, and crash auto-restart (rate-limited so a fatal misconfig can't runaway-restart).
-- **First-run wizard** for the EULA + online/offline mode + server type — install, start, three clicks, done.
+- **First-run wizard** in nine short steps: the EULA, server software, who joins (Java, Bedrock, with or without an account), the first world, players and access, performance, plugins, backups, and a review before the server starts. Only the EULA has to be answered; the rest has a sensible answer filled in.
 - **Ingress panel** at the add-on's sidebar entry with:
   - Live dashboard — status dot, TPS health badge, *Tune for my hardware* recommender, players, latency.
   - Streaming console over SSE with INFO / WARN / ERROR colouring and a command input.
   - Players tab with one-click op / deop / kick / ban / pardon / whitelist.
-  - Per-world **Server Properties** editor (everything that's a `server.properties` key, validated server-side).
+  - Per-world **Properties** tab (the `server.properties` keys, checked before they are saved).
   - **Add-ons** tab — one screen for everything in the world: plugins, data packs, server mods and resource packs (browser-added or not), whether each is working or waiting on a restart, a **Restart now** banner when one is owed, the server software and crossplay plugins with their versions and updates, and a Modrinth browser to add more.
-  - Backups tab browsing git snapshots and tar.gz archives with per-entry restore.
+  - Backups tab with every git snapshot and tar.gz archive and a **Restore** on each.
   - Worlds tab — switch / create / **import-from-zip** / delete, plus **Featured worlds** one-click server-side installs (e.g. **Drehmal: APOTHEOSIS**) playable on iPad/iPhone via Geyser with zero installs.
 - **Bedrock cross-play** via Geyser (+ Floodgate when applicable). Auto-installed, auto-configured for your auth-type choice, and MTU / auth-type / validate-bedrock-login patched on every boot so iOS, Android, Switch, Xbox, PS and Windows 10/11 can connect.
-- **Offline mode done right.** Set a world's `online-mode: false` (panel → Server Properties) and the add-on silently forces `enforce-secure-profile: false`, switches Geyser to `auth-type: offline`, uninstalls Floodgate, and sets `validate-bedrock-login: false` — the full chain of changes Microsoft / Mojang's and GeyserMC's defaults gate behind one flag.
+- **Offline mode done right.** Set a world's `online-mode: false` (panel → **Properties**) and the add-on silently forces `enforce-secure-profile: false`, switches Geyser to `auth-type: offline`, uninstalls Floodgate, and sets `validate-bedrock-login: false` — the full chain of changes Microsoft / Mojang's and GeyserMC's defaults gate behind one flag.
 - **Per-world settings.** Each world has its own `server.properties` — one world can be creative, another survival; switching loads each world's own gamemode, difficulty, world-gen, whitelist, etc.
 - **World safety.** Incremental git-backed snapshots or tar.gz archive backups on a configurable schedule, with one-click restore from either format.
-- **Home Assistant integration** — sensors (players, TPS, MOTD, difficulty, gamemode, …), binary sensors (online, RCON), buttons (Backup / Restart / Stop / Save), and the services (`rcon_command`, `say`, `give`, `teleport`, `set_gamemode`, `set_weather`, `set_time`, `get_status`, `backup_now`, lifecycle, player management, the add-on browser, and scripts written into the running world) that answer with the server's reply.
+- **Home Assistant integration** — sensors (players, TPS, MOTD, difficulty, gamemode, …), binary sensors (online, RCON), buttons (Backup / Restart / Stop / Save), a notify entity that speaks in the game's chat, and the services (`rcon_command`, `say`, `give`, `teleport`, `set_gamemode`, `set_weather`, `set_time`, `get_status`, `backup_now`, lifecycle, player management, the add-on browser, and scripts written into the running world) that answer with the server's reply.
 - **Add-on browser** — search Modrinth for plugins, data packs, server-side mods and resource packs this server can run and add them to a world in one press. They run on the server, so every player gets them — iPads and consoles through Geyser included — with nothing to install on a device.
 - **brAIn** — with brAIn installed you can just ask: "teleport Emma to Dad", "make it day", "who's on?", "add a sit-anywhere plugin".
 - **Self-healing.** Ghost-session auto-kicker clears stuck Bedrock handshakes; RCON client is thread-safe; bad plugin URLs log a warning instead of tanking startup; crash banner surfaces the last error lines on the dashboard.
@@ -40,7 +40,7 @@ A bird's-eye view so you can skim to the sections that matter to you:
    https://github.com/bruhautomation/BRUH-HA-Apps
    ```
 2. Install **BRUH Minecraft** and click **Start**.
-3. Open the sidebar **Minecraft** entry. The **welcome wizard** asks for the EULA, the online/offline mode for the first world, and the server type (Paper is the default). Click *Start the server* — the add-on restarts and the panel takes over.
+3. Open the sidebar **Minecraft** entry. The **welcome wizard** has nine steps: accept the EULA in the first, then keep or change what is filled in (Paper, the first world, plugins, backups). Click *Start the server* on the last — the add-on restarts and the panel takes over.
 4. **Connect.** Java Edition → `<your-HA-host>:25565`. Bedrock → `<your-HA-host>:19132` (UDP; on the same LAN the server auto-appears in Minecraft's **Friends** tab).
 5. **OP yourself.** Join once, then on the panel's **Players** tab click *op* next to your name. Ops persist in `ops.json` per world.
 
@@ -62,7 +62,9 @@ How to switch:
 
 - **Panel → Worlds tab** (recommended). Shows every world, its on-disk size, the active one, and a "Switch" button. Clicking Switch writes `active_world` and restarts the add-on so the new world loads — one click, no second step.
 - **Add-on Configuration tab.** Set `active_world: <name>` and restart — same effect.
-- **CLI.** From the terminal: `world-manager.sh list | create <name> [seed] | switch <name> | delete <name> | active`. World names are 1–32 characters, letters/digits/underscore/dash only.
+- **CLI**, for people with a shell inside the add-on's container: `/opt/bruh-mc/scripts/world-manager.sh list | create <name> [seed] | switch <name> | delete <name> | active`. `switch` sets `active_world`; restart the add-on after it.
+
+World names are 1–32 characters, letters/digits/underscore/dash only.
 
 ### What's per-world vs shared (important!)
 
@@ -70,7 +72,7 @@ Since 1.8.0 **gameplay settings are per-world** — each world has its own `serv
 
 | Per-world | Notes |
 |-----------|-------|
-| `server.properties` — gamemode, difficulty, PVP, hardcore, whitelist, view/sim distance, world-gen (level name/seed/type, packs, structures, mobs), online-mode, resource pack, command blocks, op level, connection throttle, idle timeout, MOTD, … | Edited from the panel's **Server Properties** tab. Seeded with sensible defaults the first time a world boots, then yours forever. |
+| `server.properties` — gamemode, difficulty, PVP, hardcore, whitelist, view/sim distance, world-gen (level name/seed/type, packs, structures, mobs), online-mode, resource pack, command blocks, op level, connection throttle, idle timeout, MOTD, … | Edited on the panel's **Properties** tab. Seeded with sensible defaults the first time a world boots, then yours forever. |
 | World save files (`world/`, `world_nether/`, `world_the_end/`) | The actual terrain & player data. |
 | `plugins/` folder on disk | Jars live under each world's `plugins/`. |
 | Backup history | `/config/minecraft-backups/<world>/` — the Backups tab only shows the active world's snapshots. |
@@ -88,7 +90,7 @@ These are **install/container-level** and shared across every world (they're in 
 | RCON password | Single secret per install, stored at `/data/panel/rcon.secret`. |
 | `enable_ha_integration`, `announce_ha_events`, `auto_kick_ghost_sessions`, `auto_quarantine_duplicates`, `log_level` | Add-on-wide behaviour. |
 
-**Implication:** want a peaceful creative world and a hard survival world? Easy now — set each world's difficulty/gamemode in the panel's Server Properties tab; they don't affect each other. Switching worlds loads that world's own settings.
+**Implication:** want a peaceful creative world and a hard survival world? Easy now — set each world's difficulty/gamemode on the panel's Properties tab; they don't affect each other. Switching worlds loads that world's own settings.
 
 ### Switching — how it works (one click, since 1.2.9)
 
@@ -99,13 +101,15 @@ Panel → **Worlds** tab → click **Switch** on the profile you want. The panel
 
 The panel is unreachable for ~30 s while the container restarts — refresh after that. If the Supervisor refuses the restart call (rare; only if the add-on was granted reduced permissions), the panel surfaces the exact failure and you can click **Restart** on the HA add-on page manually.
 
-**Why not use the header's Restart button?** That button only RCON-stops the JVM, which `run_server_loop` then relaunches inside the same container. `ensure_worlds_layout` does NOT re-run, so the symlink stays pointed at the old world. JVM-only restart is faster (~15 s vs ~30 s) and is the right tool for applying a Server-Properties edit that needs a restart, but it can't switch worlds.
+**Why not use the header's Restart button?** That button only RCON-stops the JVM, which `run_server_loop` then relaunches inside the same container. `ensure_worlds_layout` does NOT re-run, so the symlink stays pointed at the old world. JVM-only restart is faster (~15 s vs ~30 s) and is the right tool for applying a change on the Properties tab that needs a restart, but it can't switch worlds.
+
+The header's Restart also reads the add-on's options again, so the memory and JVM options, `auto_restart_on_crash` and the Bedrock options (`enable_bedrock_support`, `geyser_auth_type`, `geyser_mtu`) take effect with it. Every other option needs a restart of the add-on itself.
 
 ### Notes
 
 - The legacy `/config/minecraft/` path is migrated to the `default` profile on first boot of 1.3.0, so existing installs keep their world unchanged.
 - `delete` refuses to remove the currently-active profile. Switch away first.
-- `level-name` is now a **per-world** Server-Properties setting (panel), defaulting to `world`. Changing it makes the server load/generate a different save folder inside that world; the old `world/` stays on disk but isn't loaded.
+- `level-name` is a **per-world** setting on the Properties tab, defaulting to `world`. Changing it makes the server load/generate a different save folder inside that world; the old `world/` stays on disk but isn't loaded.
 
 ---
 
@@ -132,7 +136,8 @@ on Bedrock via Geyser) join and explore with **zero local installs**.
 
 - **Pins the server** to the software + Minecraft version the world requires
   (these are global options — one JVM runs at a time). Switching back to one of
-  your own worlds may need you to re-pick a version on the Configuration tab.
+  your own worlds in the panel puts the options back as they were; one you
+  changed yourself in the meantime stays as you set it.
 - **Enables Bedrock support** so the iPads/iPhones can join.
 - Restarts the add-on so it boots the new world (~30 s).
 
@@ -185,7 +190,7 @@ If a page feels cramped, pull the companion app's **Sidebar → Minecraft** tile
 
 The add-on's **Configuration** tab holds only **install/container-level** options (below). All are validated against the schema in `config.yaml`.
 
-> **Where do gameplay settings live?** Not here. Gamemode, difficulty, PVP, world-gen, whitelist, view distance, resource pack, etc. are **per-world** — edit them in the ingress panel's **Server Properties** tab and they're saved to that world's `server.properties` (see section 1.x "Per-world settings" below).
+> **Where do gameplay settings live?** Not here. Gamemode, difficulty, PVP, world-gen, whitelist, view distance, resource pack, etc. are **per-world** — edit them on the panel's **Properties** tab and they're saved to that world's `server.properties` (see "Per-world settings" below).
 
 ### Required
 
@@ -209,9 +214,9 @@ The add-on's **Configuration** tab holds only **install/container-level** option
 
 Forge uses an installer and may need a few extra minutes on the first boot while it downloads its library tree.
 
-### Per-world settings (panel → Server Properties)
+### Per-world settings (panel → Properties)
 
-These are **not** add-on options. Each world has its own `server.properties`; edit these from the ingress panel's **Server Properties** tab and they save to the active world (so a creative world and a survival world keep their own values). The add-on seeds these defaults the first time a world boots, then never overwrites them. Difficulty, gamemode, and whitelist apply live over RCON; the rest take effect on the next restart.
+These are **not** add-on options. Each world has its own `server.properties`; edit these on the panel's **Properties** tab and they save to the active world (so a creative world and a survival world keep their own values). The add-on seeds these defaults the first time a world boots, then never overwrites them. Difficulty, gamemode, and whitelist apply live over RCON; the rest take effect on the next restart.
 
 | Key | Type / values | Default | Notes |
 |-----|---------------|---------|-------|
@@ -250,7 +255,7 @@ These are **not** add-on options. Each world has its own `server.properties`; ed
 
 If you — or your kids — want to play **without an Xbox/Microsoft sign-in** on either Java **or** Bedrock:
 
-1. Set `online-mode: false` on the world (panel → Server Properties).
+1. Set `online-mode` to `false` on the world (panel → **Properties**).
 2. Leave `enforce-secure-profile: false` (the default; auto-forced off whenever `online-mode` is `false`).
 3. Leave `geyser_auth_type: auto` (add-on option; resolves to `offline` automatically when the active world's `online-mode` is `false`).
 4. Restart. Any Java username now connects, and Bedrock clients join under whatever username is set on their device — **no Xbox sign-in required**.
@@ -268,7 +273,7 @@ Offline mode is **not safe for public/internet-exposed servers** — anyone can 
 
 To use the "cheat" commands (`/gamemode`, `/give`, `/tp`, `/summon`, `/fill`, …):
 
-1. Set that world's `gamemode` (or just OP yourself — OPs can always run them). On the panel's Server Properties tab, set `enable-command-block: true` if you want command blocks.
+1. Set that world's `gamemode` (or just OP yourself — OPs can always run them). On the panel's Properties tab, set `enable-command-block` to `true` if you want command blocks.
 2. Join once, then click **op** next to your name on the panel's **Players** tab. Ops persist per-world in `ops.json`.
 
 ### JVM / performance
@@ -298,8 +303,8 @@ RCON is always enabled on port `25575`. On **Paper, Purpur and Folia** it is bou
 
 Two modes:
 
-- **git** — worlds are rsynced into a git repo at `/config/minecraft-backups/git/` and committed with a timestamped message. The newest `backup_keep_count` snapshots are always kept; older ones are pruned only when nobody was online and nobody asked for them, so every snapshot taken during or just around play, by hand, or before a restore or a world change stays. Pruning works on whatever branch the repository uses, moves the branch only after checking the newest snapshot is unchanged, and leaves the history as it was before at `refs/bruh-minecraft/before-prune` until the next backup. `scripts/prune_snapshots.py --repo /config/minecraft-backups/git --keep 48 --dry-run` lists what would be kept and dropped without changing anything.
-- **tar.gz archives** — timestamped gzip tarballs are written to `/config/minecraft-backups/archives/` and the oldest-past-`backup_keep_count` are removed.
+- **git** — worlds are rsynced into a git repo at `/config/minecraft-backups/<world>/git/` and committed with a timestamped message. The newest `backup_keep_count` snapshots are always kept; older ones are pruned only when nobody was online and nobody asked for them, so every snapshot taken during or just around play, by hand, or before a restore or a world change stays. Pruning works on whatever branch the repository uses, moves the branch only after checking the newest snapshot is unchanged, and leaves the history as it was before at `refs/bruh-minecraft/before-prune` until the next backup. Inside the add-on's container, `/opt/bruh-mc/scripts/prune_snapshots.py --repo /config/minecraft-backups/<world>/git --keep 48 --dry-run` lists what would be kept and dropped without changing anything. The disk space of dropped snapshots comes back over the following days: once a day, after a scheduled backup, what no snapshot uses any more is removed, and once a week the history is packed, so a region file that changed a little takes only the change. Packing needs as much free disk space as the history itself takes, stops as soon as the next backup is due or you ask for a restore, and writes the size before and after to `/data/panel/backup.log`.
+- **tar.gz archives** — timestamped gzip tarballs are written to `/config/minecraft-backups/<world>/archives/`, and the oldest past `backup_keep_count` are removed (never one made before a restore).
 
 You can trigger a one-shot backup at any time:
 
@@ -325,29 +330,20 @@ The **Stop** button in the panel (and the `bruh_minecraft.stop_server` service) 
 |--------|------|---------|-------------|
 | `auto_kick_ghost_sessions` | bool | `true` | When Paper rejects a new login with "You are already connected to this server!" (because a previous connection hung), a background daemon tails the server log and RCON-kicks the stale session so the retry succeeds. No plugin needed. Leave on unless you're debugging a custom auth plugin. |
 
-The related per-IP **connection throttle** and **idle timeout** are now per-world Server-Properties settings (`connection-throttle`, `player-idle-timeout`) — edit them in the panel. Drop `connection-throttle` to `0` (LAN-safe) to avoid the "Slow down, you're connecting too fast!" kick on rapid iOS retries.
+The related per-IP **connection throttle** and **idle timeout** are per-world settings (`connection-throttle`, `player-idle-timeout`) on the panel's **Properties** tab. Drop `connection-throttle` to `0` (LAN-safe) to avoid the "Slow down, you're connecting too fast!" kick on rapid iOS retries.
 
 ### Plugins (Paper / Purpur / Folia)
 
-Two accepted shapes — pick whichever is easier:
+Each entry has a `url`, and a `name` when the jar should be saved under another name than the one the address ends in:
 
 ```yaml
-# Canonical object form — url required, name optional.
 plugins:
-  - url: https://example.com/Essentials.jar
-    name: Essentials.jar           # optional rename on disk
+  - url: https://example.com/Essentials-2.21.2.jar
+    name: Essentials.jar           # optional: the file name in plugins/
   - url: https://example.com/ViaVersion.jar
 ```
 
-```yaml
-# Shorthand — a plain URL string also works (since 1.2.7). Filename
-# is derived from the URL.
-plugins:
-  - "https://example.com/ViaVersion.jar"
-  - "https://example.com/Essentials.jar"
-```
-
-You can mix the two forms in one list. Only `paper`, `purpur`, and `folia` load Bukkit plugins; for `fabric`/`forge` the `plugins:` list is ignored (mods go in `/config/minecraft/mods/` instead). Plugins are fetched with `If-Modified-Since`, so restarts don't re-download unchanged files.
+A `name` has letters, digits, dots, dashes and underscores; with anything else in it, the name from the address is used and the log says so. Home Assistant refuses a plain address without `url:`. Only `paper`, `purpur`, and `folia` load Bukkit plugins; for `fabric`/`forge` the `plugins:` list is ignored (mods go in `/config/minecraft/mods/` instead). Plugins are fetched with `If-Modified-Since`, so restarts don't re-download unchanged files.
 
 **URL gotchas to save you a debug cycle:**
 
@@ -355,38 +351,57 @@ You can mix the two forms in one list. Only `paper`, `purpur`, and `folia` load 
 - GitHub anonymous rate limits occasionally serve an HTML page instead of a jar. The add-on rejects downloads that don't start with `PK` and logs `download isn't a valid jar` — just restart the add-on a few minutes later.
 - Per-plugin failures are isolated since 1.2.5; a single bad URL can't prevent the server from starting (the failing plugin is skipped with a warning).
 
+**One-click plugins.** A switch per popular plugin. One that is on is fetched from Modrinth at every start of the add-on: the newest build for your server's Minecraft version (a release build when there is one), or skipped with a warning when there is none. A plugin another one needs comes with it. Switching one off does **not** remove the jar: remove it on the panel's **Add-ons** tab. Their commands are in [PLUGINS.md](PLUGINS.md).
+
+| Option | Default | What it does |
+|--------|---------|--------------|
+| `install_viaversion` | `true` | ViaVersion: newer clients can join |
+| `install_viabackwards` | `true` | ViaBackwards: older clients can join. Brings ViaVersion |
+| `install_essentialsx` | `false` | EssentialsX: homes, `/tpa`, warps, kits, `/heal` |
+| `install_essentialsx_chat` | `false` | EssentialsX Chat: chat formatting and group prefixes. Brings EssentialsX |
+| `install_luckperms` | `false` | LuckPerms: permissions and groups |
+| `install_worldedit` | `false` | WorldEdit: change many blocks at once, for builders |
+| `install_coreprotect` | `false` | CoreProtect: who placed or broke what, and rollback |
+| `install_griefprevention` | `false` | GriefPrevention: land claims with a golden shovel |
+| `install_chestsort` | `false` | ChestSort: sorted chests and inventories |
+| `install_veinminer` | `false` | VeinMiner: break one ore to mine the whole vein |
+| `install_mcmmo` | `false` | Nothing: mcMMO is not on Modrinth. Put the address of its jar in `plugins:` |
+| `install_spark` | `false` | Nothing: Paper and Purpur have spark built in from Minecraft 1.21 on. Run `/spark` |
+
+**Two copies of one plugin.** With `auto_quarantine_duplicates` (default `true`) the add-on looks through the active world's `plugins/` at every start and moves aside every jar that would stop another one: all but the newest copy of a plugin, and a jar built for a newer Minecraft than the server runs. They go to `plugins/.quarantine/`, with the reason in `QUARANTINE.md` there; nothing is deleted. To use one after all, move it back into `plugins/`, take the other copy out, and restart. With the option off, Paper logs "Ambiguous plugin name" and leaves out one of the two.
+
 ### Settings precedence — who wins when you change a thing
 
 Two clean, separate sources of truth (since 1.8.0):
 
-1. **Gameplay/world settings → the active world's `server.properties`.** Edit them in the panel's **Server Properties** tab. On boot the add-on only enforces infra keys (RCON/query/ports) and **seeds defaults the first time**; after that it never overwrites your values, so panel edits persist and stay per-world. Difficulty/gamemode/whitelist apply live over RCON; the rest take effect on the next restart. (`enforce-whitelist` is derived from `white-list`, and `enforce-secure-profile` is forced off in offline mode — both managed for you.)
+1. **Gameplay/world settings → the active world's `server.properties`.** Edit them on the panel's **Properties** tab. On boot the add-on only enforces infra keys (RCON/query/ports) and **seeds defaults the first time**; after that it never overwrites your values, so panel edits persist and stay per-world. Difficulty/gamemode/whitelist apply live over RCON; the rest take effect on the next restart. (`enforce-whitelist` is derived from `white-list`, and `enforce-secure-profile` is forced off in offline mode — both managed for you.)
 2. **Install/container settings → the add-on Configuration tab.** EULA, RAM, server type/version, backups, Bedrock, plugins, etc. These are global (one JVM, one jar).
 3. **Plugin list (`plugins:`) vs the panel's Add-ons tab.** The add-on downloads every URL in `plugins:` on boot (with `If-Modified-Since`, so it's cheap). Deleting a plugin from the panel removes the jar from disk, but if the URL is still in `plugins:`, it comes back on next restart. Want it gone? Remove the entry from `plugins:` AND delete the jar.
 4. **Ops/whitelist/bans** are per-world JSON files; the Players tab edits them and they persist.
 
-**Rule of thumb:** anything about *how this world plays* → Server Properties tab. Anything about *how the add-on runs* → Configuration tab.
+**Rule of thumb:** anything about *how this world plays* → Properties tab. Anything about *how the add-on runs* → Configuration tab.
 
 ### HA integration
 
 | Option | Type | Default | Description |
 |--------|------|---------|-------------|
 | `enable_ha_integration` | bool | `true` | Deploy the `bruh_minecraft` custom integration and start the file-IPC bridge. |
-| `announce_ha_events` | bool | `true` | Let Home Assistant post in the game's chat through the `bruh_minecraft.say` service (e.g. "front door opened"). Off, the `say` service is refused with an error saying so; the sensors and every other service keep working. |
+| `announce_ha_events` | bool | `true` | Let Home Assistant post in the game's chat through the `bruh_minecraft.say` service and the Broadcast notify entity (e.g. "front door opened"). Off, both are refused with an error saying so; the sensors and every other service keep working. |
 
 ### Bedrock cross-play (iOS / Android / consoles)
 
 | Option | Type | Default | Description |
 |--------|------|---------|-------------|
 | `enable_bedrock_support` | bool | `true` | Auto-install Geyser + Floodgate so Bedrock clients can connect. |
-| `geyser_auth_type` | `auto \| floodgate \| online \| offline` | `auto` | Controls Geyser's Bedrock authentication. `auto` picks `offline` whenever Java `online_mode` is `false` (no Xbox sign-in required on Bedrock either) and `floodgate` otherwise. Set explicitly to override. |
+| `geyser_auth_type` | `auto \| floodgate \| online \| offline` | `auto` | Controls Geyser's Bedrock authentication. `auto` picks `offline` whenever the active world's `online-mode` is `false` (no Xbox sign-in required on Bedrock either) and `floodgate` otherwise. Set explicitly to override. |
 | `geyser_mtu` | 576–1492 | `1400` | Geyser's Bedrock UDP MTU. Drop to `1200` if iOS clients hang on **"Connecting multiplayer server…"** — many home Wi-Fi routers fragment UDP packets above ~1200 bytes mid-handshake, which Bedrock doesn't recover from gracefully. |
 
-With this enabled (the default) the add-on downloads the latest Geyser + Floodgate builds from GeyserMC's v2 API on every boot:
+With this enabled (the default) the add-on brings Geyser and Floodgate up to date on every boot, on Paper, Purpur and Folia from GeyserMC's v2 API:
 
 - **Geyser** bridges the Bedrock protocol (UDP:19132) to your Java server.
 - **Floodgate** lets Bedrock players log in without needing a Java / Mojang / Microsoft account linked to Minecraft Java Edition.
 
-Bedrock clients connect to `your-home-assistant-host` on port `19132` (UDP) — the same port the add-on already exposes. Cross-play "just works" for Paper / Purpur / Folia and Fabric server types. Vanilla and Forge aren't supported by Geyser-as-a-plugin; you'd need to run Geyser-Standalone separately and should set `enable_bedrock_support: false` to avoid the warning log.
+Bedrock clients connect to `your-home-assistant-host` on port `19132` (UDP) — the same port the add-on already exposes. Cross-play works for Paper / Purpur / Folia. **Fabric** gets Geyser, Floodgate and the Fabric API they need as mods, from Modrinth, in the build for the world's Minecraft version. A new Minecraft version often comes out before Geyser is ready for it on Fabric; the server then starts without Bedrock players, the log says so, and Geyser is looked for again at every start of the add-on. Vanilla and Forge aren't supported by Geyser-as-a-plugin; you'd need to run Geyser-Standalone separately and should set `enable_bedrock_support: false` to avoid the warning log.
 
 **LAN auto-discovery:** Because this add-on runs with `host_network: true`, the server appears automatically in Minecraft's **Friends** tab on any phone/tablet/console on the same LAN. If it doesn't show up:
 
@@ -394,7 +409,7 @@ Bedrock clients connect to `your-home-assistant-host` on port `19132` (UDP) — 
 - Manual fallback: **Servers** tab → **Add Server** → enter `<HA host IPv4>` and port `19132`.
 - `homeassistant.local` sometimes fails on iOS — always prefer the raw IPv4 address.
 
-Geyser + Floodgate files land in `/config/minecraft/plugins/` (or `mods/` for Fabric) and are shown under **Server software** on the Add-ons tab with their versions. They are not removable from the panel — turn `enable_bedrock_support` off instead — and they download their newest build every time the add-on starts (**Update everything now** does that on demand).
+Geyser + Floodgate files land in `/config/minecraft/plugins/` (or `mods/` for Fabric) and are shown under **Server software** on the Add-ons tab with their versions. They are not removable from the panel: turn `enable_bedrock_support` off and restart, which removes the files the add-on put there and leaves a Geyser you installed yourself. They download their newest build every time the add-on starts (**Update everything now** does that on demand).
 
 ### Diagnostics
 
@@ -425,13 +440,14 @@ The panel is reachable from the **Minecraft** entry in HA's sidebar (or directly
 
 ### Players
 
-- Table of currently-online players with one-click **op / kick / ban / whitelist-add** actions.
-- Manual form for any player name + action, including `pardon` and whitelist-remove.
+- Everyone who has joined or is on the whitelist, with who is on now. Each row has **Make operator** and, while the whitelist is on, its whitelist button; **Kick** and **Ban** are under **More**.
+- The whitelist's own switch at the top.
+- **Add or manage by name** for a name that is not in the list, including `Pardon`. A Bedrock player's name starts with a dot.
 
-### Server properties
+### Properties
 
 - Shows the active world's `server.properties` keys.
-- Keys marked **editable** (MOTD, difficulty, gamemode, PVP, whitelist, world-gen, …) are written to **this world's** `server.properties` — the per-world source of truth, so the change persists and is scoped to this world. Difficulty/gamemode/whitelist apply live via RCON; the rest take effect on the next restart.
+- A key with a box (MOTD, difficulty, gamemode, PVP, whitelist, world-gen, …) is written to **this world's** `server.properties` — the per-world source of truth, so the change persists and is scoped to this world. Difficulty/gamemode/whitelist apply live via RCON; the rest take effect on the next restart.
 - Infra keys (RCON/query/ports) are read-only — the add-on manages them.
 
 ### Add-ons
@@ -457,7 +473,8 @@ option — grouped by kind, each saying where it stands:
 
 When anything is waiting, a banner at the top says exactly what (*Added
 VeinMiner, removed Chairs*) with a **Restart now** button. Removing something
-another add-on needs asks first.
+another add-on needs asks first, and so does removing a resource pack another
+world offers: all worlds share one folder of packs.
 
 **Server software.** The server (Paper, Purpur, …) with its Minecraft version
 and build, and the crossplay plugins under it — Geyser, Floodgate,
@@ -486,16 +503,18 @@ resource-pack `.zip` (≤ 250 MB, served to players at
   best-effort: flat block and item textures convert, custom 3D models and
   sounds do not.
 
-Anything an add-on requires is installed with it. Downloads come only from
+Anything an add-on requires is installed with it, the resource pack a data
+pack needs included; when the world already offers another pack, the message
+says where to switch. Downloads come only from
 Modrinth's CDN and must match the SHA-512 Modrinth published. Add-ons are per
 world (`.bruh-addons.json` in the world folder), like everything else in
 `plugins/`.
 
 ### Backups
 
-- Git snapshots with short SHA, timestamp, and subject.
-- Archive backups with filename, size, and timestamp.
-- One-click **Restore** on any row — the world as it is now is backed up first (nothing is restored if that backup fails), then the server is stopped, worlds are restored, and the add-on restarts the JVM automatically. Each snapshot row shows its time, the world's size and who was online, where the snapshot recorded them.
+- One row per backup with its time, tagged when it was **Manual**, **Before a world change**, **Before a companion change** (a large change the companion made), **Before a restore**, or during or beside play. Quiet scheduled ones fold into one row per day.
+- Archives (`backup_use_git: false`) with their time and size.
+- One-click **Restore** on any row — the world as it is now is backed up first (nothing is restored if that backup fails), then the server is stopped, the world is put back exactly as it was at that time, and the add-on restarts the JVM automatically. What came later goes, a Nether first visited since included; a backup from before a rename goes into the world under its present name. The backup is unpacked first, so a restore needs free disk space for a second copy of the world, and a backup that cannot be read or a server that does not stop leaves the world as it is and says so. Each snapshot row shows its time, the world's size and who was online, where the snapshot recorded them.
 - Backups shown are scoped to the **currently-active world profile**. Switch worlds from the Worlds tab to browse another profile's history.
 
 ### Worlds
@@ -503,7 +522,8 @@ world (`.bruh-addons.json` in the world folder), like everything else in
 - Lists every world profile under `/config/minecraft-worlds/` with on-disk size and an "Active?" marker.
 - **Switch** sets `active_world` and restarts the add-on so the chosen world boots — one click, no second step.
 - **Create** stages an empty profile (optional fixed seed); name must be 1–32 characters, `[A-Za-z0-9_-]`.
-- **Import** (1.10.0+) accepts a Minecraft world `.zip` (up to 2 GB). The add-on finds the directory containing `level.dat` automatically (works whether it's at the root of the zip, one level deep, or in a re-zipped backup) and stages it as a new switchable world. Then *Switch* into it.
+- **Import** (1.10.0+) accepts a Minecraft world `.zip` (up to 2 GB). The add-on finds the directory containing `level.dat` automatically (works whether it's at the root of the zip, one level deep, or in a re-zipped backup) and stages it as a new switchable world, with the `<world>_nether` and `<world>_the_end` folders beside it and the gameplay settings of the `server.properties` beside it. Then *Switch* into it. A zip with several worlds and nothing to say which one is refused. If a proxy in front of Home Assistant limits upload size, use Home Assistant's own address on your network.
+- **Download** saves a world as a `.zip` that Import takes back: the world, its nether and its end, and `server.properties` without the RCON password and the other keys that belong to this server. Plugins, players' whitelist and backups are not in it.
 - **Delete** removes both the world directory and its backup history; refuses to delete the active profile (switch away first).
 
 ---
@@ -514,20 +534,21 @@ The add-on deploys a companion integration to `/config/custom_components/bruh_mi
 
 ### Device & entities
 
-All entities live under a single device **BRUH Minecraft**. Default entities:
+All entities live under a single device, **BRUH Minecraft Server**, so an entity id is its platform, `bruh_minecraft_server_` and the name below: `sensor.bruh_minecraft_server_players_online`.
 
-| Platform | Key | Notes |
+| Platform | Name | Notes |
 |----------|-----|-------|
 | sensor | `players_online` | with `players` list in attributes |
-| sensor | `players_max` | |
-| sensor | `tps_1m` / `tps_5m` / `tps_15m` | Paper/Purpur only (reads `/tps`) |
-| sensor | `latency_ms` | status ping latency |
-| sensor | `uptime` | seconds since JVM started |
+| sensor | `max_players` | |
+| sensor | `tps_1m` / `tps_5m` / `tps_15m` | Paper, Purpur and Folia only (reads `/tps`) |
+| sensor | `latency` | status ping latency, in ms |
+| sensor | `uptime` | seconds since the server started; empty while it is off |
 | sensor | `version` | with server-brand string in attributes |
-| sensor | `server_type` / `motd` / `difficulty` / `gamemode` | |
-| binary_sensor | `reachable` | Minecraft status ping succeeds |
-| binary_sensor | `rcon_ok` | RCON handshake succeeds (disabled by default) |
-| button | `backup_now`, `restart_server`, `stop_server`, `save_all` | |
+| sensor | `server_type` / `motd` / `difficulty` / `default_gamemode` | |
+| binary_sensor | `online` | Minecraft status ping succeeds |
+| binary_sensor | `rcon_reachable` | RCON handshake succeeds (disabled by default) |
+| button | `backup_world`, `restart_server`, `stop_server`, `save_world` | |
+| notify | `broadcast` | says a `message` in the game's chat, with an optional `title` above it, through `notify.send_message`; needs `announce_ha_events`, and is unavailable while the server is off. Without a title it is one line of at most 256 characters |
 | sensor | `world_time` | sunrise / day / sunset / night; `hour`, `clock`, `day` in attributes |
 | sensor | `world_day` | the world's day count |
 | sensor | `world_weather` | clear / rain / thunder (`source`: the server, or the last save on servers older than 1.20.5) |
@@ -536,7 +557,7 @@ All entities live under a single device **BRUH Minecraft**. Default entities:
 | sensor | `building` | what is being built now, or `idle`; progress, the part of the build and recent builds in attributes |
 | sensor | `companion` | `off` when no companion runs, else `idle`, `acting` or `asking`; its name, the open question and the last action in attributes |
 
-`players_online` also carries `details`: each player's dimension, position,
+`sensor.bruh_minecraft_server_players_online` also carries `details`: each player's dimension, position,
 the place they are near, game mode, health and food. Whoever is on, and
 everything above, goes to unknown/off when the add-on has not written for
 three minutes, so a stopped add-on never reads as a world with people in it.
@@ -557,7 +578,8 @@ three minutes, so a stopped add-on never reads as a world with people in it.
 | `bruh_minecraft.teleport` | `player`, then `to_player` **or** `x`, `y`, `z` (numbers or `~`-relative) |
 | `bruh_minecraft.set_gamemode` | `player`, `gamemode` (survival/creative/adventure/spectator) |
 | `bruh_minecraft.get_status` | — (response only: who is online now, plus the last stats) |
-| `bruh_minecraft.list_addons` / `search_addons` | `kind`, `query` (response only) |
+| `bruh_minecraft.list_addons` | — (response only: what the browser can offer and what the world has) |
+| `bruh_minecraft.search_addons` | `query`, optional `kind`, `offset` to go on where a page of results ended (response only) |
 | `bruh_minecraft.install_addon` | `id`, `kind` from a search |
 | `bruh_minecraft.remove_addon` | `id` |
 | `bruh_minecraft.get_world` | — (response only: players and where they are, time, weather, the feed, saves, builds) |
@@ -623,9 +645,9 @@ crosshair, what they hold and carry, what is near them, and the blocks they
 just placed or broke. Looking at blocks, an edit's undo snapshot and the
 spyglass read the world as it is now, unsaved builds included. The plugin
 changes no block. What it adds to the game is the companion's thoughts:
-`companion_thought` shows one step of its work in a small bubble that only
-the player it is for can see. The bubble floats over the companion's allay
-when it is near, and otherwise up and to the side. A short "thinking" never
+`companion_thought` shows one step of its work in a small bubble over the
+companion's allay, which hovers by what it is building. Everybody in the game
+sees it. A short "thinking" never
 shows, and a finished line goes after a few seconds. `give_journal` hands
 out a book that opens the whole stream of thought. Neither is saved with the
 world. On vanilla, Fabric, Forge and Folia the panel reads RCON and the saved
@@ -759,12 +781,14 @@ toggle is not used, and brAIn's ⚙ row says so.
 | `bruh_minecraft.look_blocks` | `player` (around them) or `x`, `y`, `z`; optional `size` ([x, y, z], at most 32 × 16 × 32), `dimension` (response only) | every block in the box that is not air, by block state, as runs `[x, y, z, length]` along x — walls, doors, beds, furniture — read from the saved world after a save |
 | `bruh_minecraft.undo_action` | optional `id` (the newest undoable one without), or `job` | puts back blocks that still hold what was placed (for an edit, their saved state) and removes the action's entities; with `job`, every edit recorded for it, newest first |
 | `bruh_minecraft.companion_progress` | `to` (a player, a list or `everyone`), `text`, optional `percent`, `colour` | a line on their action bar above the hotbar — a long job's progress; never in chat |
+| `bruh_minecraft.companion_thought` | `player`, optional `text`, `state` (thinking/working/done/failed/clear), `key` (which line: a job's id, or `talk` for an answer), `title`, `percent`, `name`, `colour` | one step of what it is thinking or doing, in the bubble over its allay and in the journal book; never in chat. Without BRUH Sight a step of work shows on that player's action bar |
+| `bruh_minecraft.give_journal` | `player`, `name` (the book's name, at most 32 characters) | a book that opens the companion's whole stream of thought, unless they already have one by that name. Needs BRUH Sight (Paper and Purpur) |
 | `bruh_minecraft.companion_bar` | `player`, `key` (a job's id), `text`, optional `percent`, `end` | a boss bar at the top of that player's screen for a long job — its title, last step and percent; Bedrock players see it through Geyser; `end` takes it away, whatever percent it showed. The add-on also takes away by itself a bar whose end did not reach the server, an update that arrives in the minute after the end, a bar not updated for three hours, and at start every companion bar the world saved that it holds no running job for |
 | `bruh_minecraft.render_maps` | `player`, optional `scale` (0–4, the map level), `builds: true` or an area `x1`, `z1`, `x2`, `z2`, optional `dimension`, `name` | finished maps, drawn from the saved world exactly as a map carried there would show it (the game's map colours and shading), locked, named and given to the player, who does not move. Maps sit on the game's own map grid, so neighbours hang edge to edge in item frames: the answer's `walls` lays them out (rows A, B… north to south; columns 1, 2… west to east). `builds` is every named build — labels, named places and the build log — or, when none is named, every building the atlas has found. At most 36 maps a call (fewer at higher levels); a part never generated or saved is left blank, as it is in the game |
 | `bruh_minecraft.give_spyglass` | `player`, `name` | one spyglass with that name, unless they already have a spyglass by that name |
 | `bruh_minecraft.atlas` | `player`, or `x`, `z` (and `y`), optional `dimension`, `radius` (8–256, 64), `query` (response only) | the buildings near (each with its box, name and rooms) and the roads between them, `here` (the building and room the player or point is in), and `matches` for `query` among names, labels and signs |
 | `bruh_minecraft.room` | `player`, a `room` id, or `x`, `y`, `z` (response only) | one room in full: floor height and area, the free floor cells, doors, windows, light, furniture, the floor, wall and ceiling blocks, and its kind (bedroom, kitchen, storage, workshop, library or room) |
-| `bruh_minecraft.label_place` | `room` or `building` id, or `x`, `y`, `z`; `name`, optional `by` | names it ("Ben's room"); a newer name for the same thing replaces the older |
+| `bruh_minecraft.label_place` | `room` or `building` id, or `x`, `y`, `z`; `name`, optional `dimension`, `by` | names it ("Ben's room"); a newer name for the same thing replaces the older |
 | `bruh_minecraft.set_zone` | `name`, `x`, `z`, `radius`, `dimension`, `protect`, `kind`, or `delete` | a named place; nothing is ever built inside a protected one |
 | `bruh_minecraft.set_companion` | optional `name`, `colour`, `active`, `by`, `model` | who the companion is, for the panel and as the default speaker |
 | `bruh_minecraft.get_companion` | — (response only) | identity, places, questions, the action log, what it said, the account check |
@@ -801,6 +825,8 @@ companion's own act and does not pass that chokepoint — it is the caller's
 promise that a person it trusts asked (brAIn sends one only for a grown-up
 with "Can ask for anything" whose name the server checks, below) — and what
 holds it is the undo: every block it changes is saved before it changes.
+When the server stops answering half way through an edit or an undo, the
+action keeps its **Undo** and says how many blocks were not reached.
 An edit, a look or a build by coordinates without a `dimension` is in its
 job's dimension (where that job's earlier edits were), else in the
 dimension of the player nearest the coordinates, else the Overworld, and
@@ -842,29 +868,46 @@ opened.
 ```yaml
 automation:
   - alias: Minecraft - nightly backup
-    trigger: { platform: time, at: "04:00:00" }
-    action:
-      service: bruh_minecraft.backup_now
+    triggers:
+      - trigger: time
+        at: "04:00:00"
+    actions:
+      - action: bruh_minecraft.backup_now
 ```
 
-**Kick everyone when it's bedtime:**
+**Stop the server at bedtime**, for whoever is still on at 22:30 and whoever joins after it:
 
 ```yaml
 automation:
   - alias: Minecraft - bedtime
-    trigger:
-      platform: numeric_state
-      entity_id: sensor.bruh_minecraft_players_online
-      above: 0
-    condition:
-      condition: time
-      after: "22:30:00"
-      before: "06:00:00"
-    action:
-      - service: bruh_minecraft.say
-        data: { message: "Server going to sleep in 60s — save your work!" }
+    triggers:
+      - trigger: time
+        at: "22:30:00"
+      - trigger: numeric_state
+        entity_id: sensor.bruh_minecraft_server_players_online
+        above: 0
+    conditions:
+      - condition: time
+        after: "22:30:00"
+        before: "06:00:00"
+      - condition: numeric_state
+        entity_id: sensor.bruh_minecraft_server_players_online
+        above: 0
+    actions:
+      - action: bruh_minecraft.say
+        data: { message: "Server going to sleep in 60 seconds. Save your work!" }
       - delay: "00:01:00"
-      - service: bruh_minecraft.stop_server
+      - action: bruh_minecraft.stop_server
+```
+
+**Say something in the game** with the action every other notification uses:
+
+```yaml
+action: notify.send_message
+target:
+  entity_id: notify.bruh_minecraft_server_broadcast
+data:
+  message: "Dinner is ready!"
 ```
 
 ---
@@ -901,9 +944,9 @@ automation:
 └── server-cache/                # downloaded jars (content-addressed)
 ```
 
-## 4.1 Complete service reference
+## 4.1 Service examples
 
-Every HA service the integration exposes, with payload examples. Call from **Developer Tools → Actions** or from an automation.
+The everyday services with payload examples; every service is listed in section 3. Call from **Developer Tools → Actions** or from an automation.
 
 ```yaml
 # Broadcast a message to everyone online.
@@ -964,16 +1007,16 @@ response_variable: server
 ```yaml
 automation:
   - alias: Minecraft - lag alert
-    trigger:
-      - platform: numeric_state
-        entity_id: sensor.bruh_minecraft_tps_1m
+    triggers:
+      - trigger: numeric_state
+        entity_id: sensor.bruh_minecraft_server_tps_1m
         below: 15
         for: "00:01:00"
-    action:
-      - service: notify.mobile_app_pixel
+    actions:
+      - action: notify.mobile_app_pixel
         data:
           title: "Minecraft server lagging"
-          message: "TPS 1m is {{ states('sensor.bruh_minecraft_tps_1m') }}"
+          message: "TPS 1m is {{ states('sensor.bruh_minecraft_server_tps_1m') }}"
 ```
 
 **Auto-stop when idle for 30 min** — saves CPU when the kids are off the server.
@@ -981,26 +1024,26 @@ automation:
 ```yaml
 automation:
   - alias: Minecraft - auto-stop on idle
-    trigger:
-      - platform: numeric_state
-        entity_id: sensor.bruh_minecraft_players_online
+    triggers:
+      - trigger: numeric_state
+        entity_id: sensor.bruh_minecraft_server_players_online
         below: 1
         for: "00:30:00"
-    action:
-      - service: bruh_minecraft.stop_server
+    actions:
+      - action: bruh_minecraft.stop_server
 ```
 
-**Snap a backup right before any destructive command** — use the `rcon_command` service plus the `backup_now` service in sequence.
+**Take a backup right before a command that changes a lot.** `backup_now` answers when the backup is made, and a backup that fails stops the script before the command. A command from Home Assistant has no place of its own: `~` is the world's spawn point, so say whose place is meant with `execute at`.
 
 ```yaml
 script:
   minecraft_safe_fill:
     sequence:
-      - service: bruh_minecraft.backup_now
-      - delay: "00:00:05"
-      - service: bruh_minecraft.rcon_command
+      - action: bruh_minecraft.backup_now
+      # a stone floor of 21 by 21 blocks under Steve's feet
+      - action: bruh_minecraft.rcon_command
         data:
-          command: "fill ~-10 ~ ~-10 ~10 ~ ~10 minecraft:stone"
+          command: "execute at Steve run fill ~-10 ~-1 ~-10 ~10 ~-1 ~10 minecraft:stone"
 ```
 
 **Assist voice control** — the [brAIn](https://github.com/bruhautomation/BRUH-HA-Apps/blob/main/brain/) add-on pairs with this to let you say "tell everyone dinner's ready" and have it hit the `say` service. See the brAIn docs for setup; no config change needed on the Minecraft side.
@@ -1011,7 +1054,8 @@ script:
   - Two paths stay public because they must be: `/pack/<name>`, which Minecraft clients fetch the resource pack from, and `/api/health`, which reports liveness and nothing else.
   - Refusals are logged. If the panel seems dead when you open it by IP, that is why — open it from the Home Assistant sidebar instead.
 - **AppArmor is on** (it was disabled before 1.15.0). The profile denies the container what a host escape needs — mounting, kernel modules, raw sockets, kernel tunables, the Docker socket — while leaving the JVM free to do JVM things. It does not restrain what a plugin can do to your *world*; see the plugin note below.
-- **RCON is loopback-only on Paper, Purpur and Folia, and on the LAN on Vanilla, Fabric and Forge.** Paper and its forks bind it to `127.0.0.1:25575` through `rcon.ip`; the other server types have no such setting, so with `host_network: true` port 25575 answers on every interface of the HA host. Either way it needs the password: 32 random letters and digits (about 190 bits) generated on first boot and stored at `/data/panel/rcon.secret` (mode 0600), excluded from Home Assistant backups. RCON is unencrypted, so **never forward 25575 on your router**; if you set `rcon_password` yourself, make it long and random.
+- **RCON is loopback-only on Paper, Purpur and Folia, and on the LAN on Vanilla, Fabric and Forge.** Paper and its forks bind it to `127.0.0.1:25575` through `rcon.ip`; the other server types have no such setting, so with `host_network: true` port 25575 answers on every interface of the HA host. Either way it needs the password: 32 random letters and digits (about 190 bits) generated on first boot and stored at `/data/panel/rcon.secret` (mode 0600). RCON is unencrypted, so **never forward 25575 on your router**; if you set `rcon_password` yourself, make it long and random.
+- **The RCON password is in your configuration folder.** Minecraft reads it from each world's `server.properties`, so a Home Assistant backup that includes the configuration, and a copy of `/config/minecraft-worlds/`, hold it. Left out are `/data/panel/rcon.secret` and the console log in the add-on's own backup, the world zips from **Download**, and the world snapshots (those taken by version 1.21.7 and earlier do hold it). After giving any of these to somebody, set a new `rcon_password` on the **Configuration** tab and restart the add-on.
 - **Ingress auth** — the panel inherits whatever authentication your Home Assistant instance uses; there's no separate login.
 - **Offline mode on the internet is dangerous.** If you forward port 25565 publicly with `online-mode: false`, anyone who guesses a username can join as that player — including OPs. Keep offline mode LAN-only, or put the server behind a Velocity/Waterfall proxy that handles auth.
 - **Plugin URLs run with full server permissions.** Only add URLs you trust from the `plugins:` option. 1.2.5+ verifies downloads start with the ZIP magic bytes so a rate-limit HTML page can't be saved as a jar, but a malicious signed jar can still compromise the server.
@@ -1021,15 +1065,15 @@ script:
 
 ### `EULA not accepted yet` in the startup log
 
-The add-on is idling on purpose — open the sidebar **Minecraft** panel and the first-run wizard prompts you to accept the EULA + pick your server type. Alternatively, set `eula: true` in the add-on **Configuration** tab.
+The add-on is idling on purpose — open the sidebar **Minecraft** panel and the first-run wizard asks you to accept the EULA and walks you through the rest. Alternatively, set `eula: true` in the add-on **Configuration** tab.
 
 ### `address already in use: bind: 0.0.0.0:25565`
 
-Something else (another server or a duplicate copy of this add-on) is already listening on the Minecraft port. Stop that process or change `25565/tcp` in the Network tab.
+Something else (another server or a duplicate copy of this add-on) is already listening on the Minecraft port. Stop that program. The add-on uses the host's network, so its ports cannot be changed: not on the **Network** tab, and `server-port` is set back at every start.
 
 ### The panel says "Online" but players can't connect from the internet
 
-Port forwarding is your router's job, not Home Assistant's. Forward `25565/tcp` and `25565/udp` from your public IP to your HA host.
+Port forwarding is your router's job, not Home Assistant's. Forward `25565/tcp` (Java Edition) and `19132/udp` (Bedrock) from your public IP to your HA host. Before you do, read about offline mode and port 25575 under *Security considerations* above.
 
 ### TPS sensors stay unavailable
 
@@ -1067,9 +1111,9 @@ Checklist in order of likelihood:
 
 1. **MTU.** Set `geyser_mtu: 1200` in the add-on options and restart — the default 1400 gets fragmented by many home Wi-Fi routers mid-handshake.
 2. **Ghost session from a previous hang.** If you get *"You are already connected to this server!"* on the retry, the add-on's auto-kicker should clear it within a second (enabled by default via `auto_kick_ghost_sessions`). Manual fallback: open the panel → Players tab → type the name → action `Kick`. Or type `kick <name>` in the Console tab.
-3. **Connection-throttle.** If the iOS client retries rapidly and gets *"Slow down, you're connecting too fast!"*, drop `connection-throttle` to `0` (LAN-safe) on the world via the panel's Server Properties tab. It's 4000 ms by default.
+3. **Connection-throttle.** If the iOS client retries rapidly and gets *"Slow down, you're connecting too fast!"*, drop `connection-throttle` to `0` (LAN-safe) on the world, on the panel's Properties tab. It's 4000 ms by default.
 4. **Apple Family Sharing / shared Xbox account.** Two iOS devices signed into the same Microsoft account share a gamertag and the server will only accept one at a time. Give each device its own Microsoft/child account or sign out of Xbox on the second device and set a distinct offline username in Minecraft → Settings → Profile.
-5. **Resource-pack URL.** An unreachable `resource_pack` URL makes iOS hang silently. Clear `resource_pack` / `resource_pack_sha1` or set `require_resource_pack: false`.
+5. **Resource-pack URL.** An unreachable `resource-pack` address makes iOS hang silently. On the panel's **Properties** tab, clear `resource-pack` and `resource-pack-sha1`, or set `require-resource-pack` to `false`.
 
 ### `signal only works in main thread of the main interpreter`
 
