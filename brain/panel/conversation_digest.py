@@ -76,7 +76,8 @@ def _speech(cwd: str, session_id: str) -> list[dict]:
     """What was said in one conversation, oldest first: the person's turns
     (``user``) and brAIn's written answers (``text``), whole. Never tool
     traffic, thinking or what the CLI injected."""
-    return [e for e in conversations.transcript(cwd, session_id, READ_EVENTS)
+    return [e for e in conversations.transcript(cwd, session_id, READ_EVENTS,
+                                                 pictures=False)
             if e.get("type") in ("user", "text")]
 
 

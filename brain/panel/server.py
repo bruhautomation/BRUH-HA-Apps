@@ -179,6 +179,7 @@ import changes
 from checks._util import (ANSWERED_ONCE, STAND_DOWN_MEASURED,
                           STAND_DOWN_SILENT, House, record_stand_down,
                           state_words)
+import chat_pictures
 import chat_session
 import closures
 import checks
@@ -30256,7 +30257,8 @@ def _investigation_said(run_id: str) -> str:
     if not run_id:
         return ""
     try:
-        events = conversations.transcript(engine.CLAUDE_HOME, run_id)
+        events = conversations.transcript(engine.CLAUDE_HOME, run_id,
+                                          pictures=False)
     except Exception:  # noqa: BLE001
         return ""
     said = [str(e.get("text") or "").strip() for e in events
@@ -34572,7 +34574,7 @@ def _presence_exchanges(now: float) -> list[dict]:
             continue
         events = conversations.transcript(
             chat_session.WORK_DIR, str(conv.get("id") or ""),
-            presence.PROMPT_EXCHANGES * 12)
+            presence.PROMPT_EXCHANGES * 12, pictures=False)
         rows += presence.exchanges_from(events)
     return presence.budget_exchanges(rows)
 
@@ -35922,23 +35924,28 @@ SEND_HOLD_S = 3.0
 _SEND_TASKS: set = set()
 
 
-async def _deliver(session: "chat_session.ChatSession", text: str) -> dict:
+async def _deliver(session: "chat_session.ChatSession", text: str,
+                   pictures: list[str]) -> dict:
     """Room for the process, then the message — the whole of a send."""
     await _chat_registry().room_for(session)
-    return await session.send(text)
+    return await session.send(text, pictures)
 
 
-def _send_failed(session, text: str, exc: BaseException) -> None:
+def _send_failed(session, text: str, pictures: list[str],
+                 exc: BaseException) -> None:
     """A send that failed after its request had already answered: the
-    stream says so, and hands the words back so the box can refill."""
+    stream says so, and hands the words and the pictures back so the box
+    can refill."""
     reason = _refusal(exc) if isinstance(exc, Exception) else "stopped"
-    session._emit({"type": "send_failed", "text": text, "reason": reason},
+    session._emit({"type": "send_failed", "text": text,
+                   "pictures": pictures, "reason": reason},
                   keep=False)
     session._emit({"type": "notice",
                    "text": f"That message was not sent: {reason}"})
 
 
-async def _send_promptly(session, text: str) -> dict:
+async def _send_promptly(session, text: str,
+                         pictures: list[str] | None = None) -> dict:
     """Send, answering within ``SEND_HOLD_S`` whatever the spawn does.
 
     The send itself runs as a task. Done in time, its own answer (or its
@@ -35947,7 +35954,8 @@ async def _send_promptly(session, text: str) -> dict:
     task carries on: its user turn, its state and any failure arrive on
     the stream the panel is already reading.
     """
-    task = asyncio.create_task(_deliver(session, text))
+    pictures = pictures or []
+    task = asyncio.create_task(_deliver(session, text, pictures))
     _SEND_TASKS.add(task)
 
     def _settled(t: asyncio.Task) -> None:
@@ -35957,7 +35965,7 @@ async def _send_promptly(session, text: str) -> dict:
         exc = t.exception()
         if exc is not None:
             log.warning("chat: a send failed after it was accepted: %s", exc)
-            _send_failed(session, text, exc)
+            _send_failed(session, text, pictures, exc)
 
     task.add_done_callback(_settled)
     done, _ = await asyncio.wait({task}, timeout=SEND_HOLD_S)
@@ -36143,20 +36151,58 @@ async def h_chat_send(request: web.Request) -> web.Response:
     if speaker:
         session.speaker = speaker
     try:
-        if not text:
+        pictures = chat_pictures.wanted(body.get("pictures"))
+        if not text and not pictures:
             raise ValueError("empty message")
         if len(text) > chat_session.MAX_TEXT_CHARS:
             raise ValueError("message too long")
         # A conversation opened to be read has no process yet; the one this
         # message starts is counted against the cap like any other spawn —
         # and answered within SEND_HOLD_S, whatever the spawn takes.
-        out = await _send_promptly(session, text)
+        out = await _send_promptly(session, text, pictures)
     except ValueError as exc:
         raise web.HTTPBadRequest(reason=_refusal(exc))
     except RuntimeError as exc:
         raise web.HTTPConflict(reason=_refusal(exc))
     return web.json_response(
         {**out, "session_id": session.session_id, "key": session.key})
+
+
+async def h_chat_picture_add(request: web.Request) -> web.Response:
+    """POST one picture as the raw body; answers {id}. The message
+    that carries it names the id. Read off the stream with its own cap,
+    since a picture can be past the app's 1 MB body cap."""
+    _drive_gate(request)
+    data = bytearray()
+    while True:
+        chunk = await request.content.read(65536)
+        if not chunk:
+            break
+        data += chunk
+        if len(data) > chat_pictures.MAX_BYTES:
+            raise web.HTTPBadRequest(text=chat_pictures.TOO_BIG)
+    if chat_pictures.media_type(bytes(data)) is None:
+        raise web.HTTPBadRequest(text=chat_pictures.NOT_A_PICTURE)
+    try:
+        picture = await asyncio.to_thread(chat_pictures.save, bytes(data))
+    except OSError:
+        log.exception("could not keep a chat picture")
+        raise web.HTTPInternalServerError(
+            text="brAIn could not keep that picture; the add-on log says why.")
+    return web.json_response({"id": picture})
+
+
+async def h_chat_picture(request: web.Request) -> web.Response:
+    """One attached picture, to whoever may read the conversations."""
+    _conversations_gate(request)
+    got = await asyncio.to_thread(chat_pictures.load, request.match_info["id"])
+    if got is None:
+        raise web.HTTPNotFound(text="that picture is no longer kept")
+    data, ctype = got
+    return web.Response(body=data, content_type=ctype, headers={
+        "Cache-Control": "private, max-age=86400",
+        "X-Content-Type-Options": "nosniff",
+        "Content-Security-Policy": "default-src 'none'; sandbox"})
 
 
 async def h_chat_dictate(request: web.Request) -> web.Response:
@@ -37463,6 +37509,8 @@ def make_app() -> web.Application:
     app.router.add_post("/api/chat/send", h_chat_send)
     app.router.add_post("/api/chat/stop", h_chat_stop)
     app.router.add_post("/api/chat/dictate", h_chat_dictate)
+    app.router.add_post("/api/chat/picture", h_chat_picture_add)
+    app.router.add_get("/api/chat/picture/{id}", h_chat_picture)
     app.router.add_post("/api/chat/new", h_chat_new)
     app.router.add_post("/api/chat/handoff", h_chat_handoff)
     app.router.add_post("/api/terminal/open", h_terminal_open)

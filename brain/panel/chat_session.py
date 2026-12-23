@@ -64,6 +64,7 @@ from pathlib import Path
 import engine
 
 import atomic_write
+import chat_pictures
 import conversations
 import journal
 import permission_mode
@@ -1818,12 +1819,18 @@ class ChatSession:
 
     # -- turns -----------------------------------------------------------
 
-    async def send(self, text: str) -> dict:
+    async def send(self, text: str, pictures: list[str] | None = None) -> dict:
+        """One turn: the words, and the pictures attached to them
+        (`chat_pictures` ids), which go in front as image blocks."""
         text = (text or "").strip()
+        pictures = pictures or []
+        if pictures and not text:
+            text = chat_pictures.words_for(len(pictures))
         if not text:
             raise ValueError("empty message")
         if len(text) > MAX_TEXT_CHARS:
             raise ValueError("message too long")
+        images = await asyncio.to_thread(chat_pictures.blocks, pictures)
         # Under the swap lock: a send that lands while a resume is half way
         # through its stop-then-start must wait for the swap to finish, or
         # the message goes into whichever process happens to exist mid-swap.
@@ -1850,7 +1857,8 @@ class ChatSession:
             # A new turn: a Stop pressed on an earlier one is not about it.
             self._interrupt_requested = False
 
-            self._emit({"type": "user", "text": text})
+            self._emit({"type": "user", "text": text,
+                        **({"pictures": pictures} if pictures else {})})
             # The first message after a fallback IS the fresh start the
             # notice promised; from here the conversation on screen is the
             # one the process holds, and the row stops saying otherwise.
@@ -1860,7 +1868,8 @@ class ChatSession:
             payload = json.dumps({
                 "type": "user",
                 "message": {"role": "user",
-                            "content": [{"type": "text", "text": text}]},
+                            "content": [*images,
+                                        {"type": "text", "text": text}]},
             }) + "\n"
             assert self.proc is not None and self.proc.stdin is not None
             try:

@@ -1168,6 +1168,14 @@ same `/config`, with the same permissions — what differs is only how you see i
   **Snooze**, **Ignore** — so agreeing at the end of the conversation is one press.
   An empty chat also offers *Design lighting scenes for a room*, which fills the box
   for you to name the room.
+- **Send it a picture.** Press the picture button beside the message box, paste a
+  screenshot into the box, or drop a file on the conversation: a blinking relay, an
+  error on a screen, a wiring label. A message takes up to 4, with or without words,
+  and a tap on one in the conversation shows it whole. Each is redrawn smaller on
+  your device before it is sent (1,568 pixels on its long side), which also drops the
+  location a phone writes inside a photo. The picture goes to Claude with your
+  message. brAIn keeps a copy for the screen for 30 days, out of backups, and
+  deleting the conversation deletes it.
 - **The chat picks its own model.** Press the model name under the message box (or
   ⋯ → *Model*) and choose — the current conversation carries straight on under the
   new model. Refused while *that* conversation is being answered, because the model

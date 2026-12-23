@@ -49,6 +49,7 @@ from pathlib import Path
 from stat import S_ISREG
 
 import categories
+import chat_pictures
 import run_sources
 import textclip
 
@@ -1146,6 +1147,7 @@ def delete(cwd: str, session_id: str) -> dict | None:
         os.utime(target)
     except OSError:
         return None
+    chat_pictures.forget(target)
     return {"id": session_id, "path": str(path), "trash": str(target),
             "mtime": mtime}
 
@@ -1202,12 +1204,16 @@ def _age(when: float) -> str:
     return f"{round(secs / 86400)} d ago"
 
 
-def transcript(cwd: str, session_id: str, limit: int = REPLAY_EVENTS) -> list[dict]:
+def transcript(cwd: str, session_id: str, limit: int = REPLAY_EVENTS,
+               pictures: bool = True) -> list[dict]:
     """One conversation, in the chat pane's own event shapes.
 
     This is what turns "switch to chat" from a promise into the
     conversation: the CLI's stored messages are the same shapes it streams,
     so they render through exactly the same code path as a live turn.
+
+    ``pictures`` False is for a reader of the words alone, which would
+    otherwise unpack every attached picture to look at none of them.
     """
     # Session ids are UUIDs and this becomes a path — refuse anything that
     # could climb out of the directory rather than sanitising it (`locate`,
@@ -1226,7 +1232,7 @@ def transcript(cwd: str, session_id: str, limit: int = REPLAY_EVENTS) -> list[di
                     entry = json.loads(line)
                 except ValueError:
                     continue
-                events.extend(_replay(entry))
+                events.extend(_replay(entry, pictures))
                 if len(events) > MAX_SCAN_EVENTS * 2:
                     del events[:len(events) - MAX_SCAN_EVENTS]
     except OSError:
@@ -1373,7 +1379,7 @@ def _pair_up(events: list[dict]) -> list[dict]:
             and not (e["type"] == "tool_result" and e.get("id") not in called)]
 
 
-def _replay(entry: dict) -> list[dict]:
+def _replay(entry: dict, pictures: bool = True) -> list[dict]:
     """One stored entry → zero or more chat events.
 
     Deliberately close to ``chat_session._normalise`` but not shared with
@@ -1411,7 +1417,11 @@ def _replay(entry: dict) -> list[dict]:
         if injected is not None:
             return injected
         if _is_prompt(entry):
-            return [{"type": "user", "text": _speech(_message_text(entry))}]
+            event = {"type": "user", "text": _speech(_message_text(entry))}
+            shown = chat_pictures.from_blocks(blocks) if pictures else []
+            if shown:
+                event["pictures"] = shown
+            return [event]
         return []
 
     if etype == "assistant":
