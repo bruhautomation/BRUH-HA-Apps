@@ -1,7 +1,6 @@
 """Constants for the BRUH Twinkly integration."""
 
 DOMAIN = "bruh_twinkly"
-VERSION = "0.1.7"
 
 CONF_HOST = "host"
 CONF_PORT = "port"

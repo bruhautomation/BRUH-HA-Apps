@@ -211,10 +211,10 @@ def _with_defaults(entry: dict) -> dict:
     return out
 
 
-def describe(look: dict) -> str:
+def describe(look: dict, others: list[dict] = ()) -> str:
     """One plain line for a look nobody wrote a description for."""
     if look["style"] == compose.STYLE:
-        return compose.describe(look)
+        return compose.describe(look, others)
     style = effects.STYLES[look["style"]]["label"].lower()
     n = len(look["colors"])
     colours = "one color" if n == 1 else f"{n} colors"
@@ -225,32 +225,46 @@ def describe(look: dict) -> str:
     return f"{style.capitalize()}, {colours}, {pace}."
 
 
-def _refresh_blurb(entry: dict) -> None:
-    """Give a described look saved by 0.1.12 or earlier today's plain line.
-
-    Only the exact line those versions wrote for these layers is replaced;
-    a line somebody wrote is left as it is.
-    """
-    # A malformed entry (hand-edited file) is left exactly as it loaded.
-    try:
-        if (not isinstance(entry, dict) or entry.get("style") != compose.STYLE
-                or entry.get("blurb") != compose.old_describe(entry)):
-            return
-        entry["blurb"] = describe(_with_defaults(entry))
-    except (ValueError, KeyError, TypeError, IndexError, AttributeError):
-        pass
+def _changed_at(entry) -> float:
+    """When a look was last saved, 0 for one that does not say."""
+    if isinstance(entry, dict):
+        for key in ("updated", "created"):
+            if isinstance(entry.get(key), (int, float)):
+                return entry[key]
+    return 0
 
 
 class Looks:
     def __init__(self, path: str):
         self.path = path
-        self._mine = read_json(path, [])
+        # Newest first, as the page and Home Assistant list them; `save` keeps
+        # it so. A look with no time stays at the end, where it was.
+        self._mine = sorted(read_json(path, []), key=_changed_at, reverse=True)
         for entry in self._mine:
-            _refresh_blurb(entry)
+            self._refresh_blurb(entry)
         self._presets = [{**_with_defaults(p), "preset": True} for p in PRESETS]
         # Names the lights' memories carry (lower case), set by the server:
         # a number added to a name skips them as well as the saved looks'.
         self.names_on_lights = lambda: set()
+
+    def _beside(self, entry: dict) -> list[dict]:
+        """The other described looks saved here, whose lines must differ."""
+        return [e for e in self._mine if e is not entry and isinstance(e, dict)
+                and e.get("style") == compose.STYLE and isinstance(e.get("layers"), list)]
+
+    def _refresh_blurb(self, entry: dict) -> None:
+        """Give a described look saved by 0.1.16 or earlier today's plain line.
+
+        Only the exact line those versions wrote for these layers is replaced;
+        a line somebody wrote is left as it is.
+        """
+        # A malformed entry (hand-edited file) is left exactly as it loaded.
+        try:
+            if (isinstance(entry, dict) and entry.get("style") == compose.STYLE
+                    and entry.get("blurb") in compose.old_lines(entry)):
+                entry["blurb"] = describe(_with_defaults(entry), self._beside(entry))
+        except (ValueError, KeyError, TypeError, IndexError, AttributeError):
+            pass
 
     # -- reading --
 
@@ -315,9 +329,10 @@ class Looks:
             name = self.unused_name(name)
             look_id = _new_id(name, {lk["id"] for lk in self.all()})
             entry = {"id": look_id, "created": int(time.time())}
-            self._mine.append(entry)
         else:
             entry = existing
+            self._mine.remove(entry)
+        self._mine.insert(0, entry)
         if settings["style"] != compose.STYLE:
             # Edited from a described look into a built-in style: its layers go.
             for key in DESCRIBED_KEYS:
@@ -326,7 +341,7 @@ class Looks:
         entry["name"] = name
         entry["category"] = "mine"
         blurb = " ".join(str(data.get("blurb") or "").split())[:140]
-        entry["blurb"] = blurb or describe(settings)
+        entry["blurb"] = blurb or describe(settings, self._beside(entry))
         entry["updated"] = int(time.time())
         write_json(self.path, self._mine)
         return {**entry, "preset": False}

@@ -14,6 +14,7 @@ import asyncio
 import ipaddress
 import logging
 import os
+import re
 
 import aiohttp
 
@@ -24,20 +25,41 @@ CONCURRENCY = 64
 MAX_HOSTS = 1024
 
 
-async def supervisor_networks(session: aiohttp.ClientSession) -> list[ipaddress.IPv4Network]:
+async def _supervisor(session: aiohttp.ClientSession, path: str, what: str) -> dict | None:
+    """What the Supervisor answers, or None when it could not be asked."""
     token = os.environ.get("SUPERVISOR_TOKEN", "")
     if not token:
-        return []
+        return None
     try:
-        async with session.get("http://supervisor/network/info",
+        async with session.get(f"http://supervisor{path}",
                                headers={"Authorization": f"Bearer {token}"},
                                timeout=aiohttp.ClientTimeout(total=10)) as resp:
             body = await resp.json(content_type=None)
+        data = body.get("data") if isinstance(body, dict) else None
+        if resp.status == 200 and isinstance(data, dict):
+            return data
+        reason = f"it answered HTTP {resp.status}"
     except (aiohttp.ClientError, asyncio.TimeoutError, ValueError) as err:
-        _LOG.warning("Could not ask the Supervisor for the network: %s", err)
-        return []
+        reason = str(err) or type(err).__name__
+    _LOG.warning("Could not ask the Supervisor for %s: %s", what, reason)
+    return None
+
+
+async def brain_installed(session: aiohttp.ClientSession) -> bool | None:
+    """Whether brAIn is installed, or None when that could not be asked. Known
+    by its slug's tail and its name, the rule BRUH Cooking's run.sh uses."""
+    data = await _supervisor(session, "/supervisor/info", "the installed apps")
+    if data is None:
+        return None
+    return any(re.search(r"(^|_)brain$", str(app.get("slug") or ""))
+               and str(app.get("name") or "").lower() == "brain"
+               for app in data.get("addons") or [] if isinstance(app, dict))
+
+
+async def supervisor_networks(session: aiohttp.ClientSession) -> list[ipaddress.IPv4Network]:
+    data = await _supervisor(session, "/network/info", "the network") or {}
     networks = []
-    for iface in ((body or {}).get("data") or {}).get("interfaces") or []:
+    for iface in data.get("interfaces") or []:
         if not isinstance(iface, dict) or not iface.get("connected", True):
             continue
         for address in ((iface.get("ipv4") or {}).get("address") or []):
