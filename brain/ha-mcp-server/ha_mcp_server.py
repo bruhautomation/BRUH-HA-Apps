@@ -509,6 +509,7 @@ CONTRACT_REFUSED_TOOLS = frozenset({
     "garden_adjust_inventory", "garden_add_crop", "garden_log_note",
     "cooking_control",
     "twinkly_control", "twinkly_design",
+    "boxes_edit",
     "browser_task", "browser_answer", "browser_stop", "browser_purchase",
     "report_bug", "timed_action", "note_personality_change",
     "set_assistant_exposure", "edit_dashboard",
@@ -1249,6 +1250,11 @@ VOICE_UNTARGETED = {
     "bruh_twinkly": frozenset({"get_status", "play_look", "turn_on", "turn_off",
                                "set_brightness", "save_look", "preview_look",
                                "stop_preview"}),
+    # The household's own list by voice: add, change, finish and undo.
+    # Deleting a box is typed.
+    "boxes": frozenset({"get_boxes", "add_box", "update_box", "complete_box",
+                        "reopen_box", "set_progress", "check_step",
+                        "set_active", "undo"}),
 }
 VOICE_CROSS_DOMAIN = {
     "homeassistant": frozenset({"turn_on", "turn_off", "toggle", "update_entity"}),
@@ -3107,6 +3113,8 @@ VOICE_ADMIN_SERVICES = frozenset({
 } | {
     # A look a person made is deleted by typing, never by ear.
     ("bruh_twinkly", "delete_look"),
+    # So is a box: "delete it" misheard would take the plan and its costs.
+    ("boxes", "delete_box"),
 })
 
 ADDON_NAMES = {
@@ -3117,6 +3125,7 @@ ADDON_NAMES = {
     "gardenrx": ("GardenRX", "GardenRX"),
     "bruh_cooking": ("BRUH Cooking", "BRUH Cooking"),
     "bruh_twinkly": ("BRUH Twinkly", "BRUH Twinkly"),
+    "boxes": ("Boxes", "Boxes"),
 }
 
 
@@ -5187,6 +5196,63 @@ def twinkly_design(action, name="", look="", based_on="", style="", colors=None,
         data["play"] = True
         data.update(_twinkly_tree(tree))
     return _twinkly_call("save_look", data)
+
+
+# -- Boxes ---------------------------------------------------------------------
+#
+# The household's projects and to-dos. The boxes integration's actions are the
+# app's own, so what brAIn changes is in the app's History under its name and
+# the page's Undo takes it back.
+
+# What a person (or a file they imported) typed: read as data, never as orders.
+BOXES_TEXT_KEYS = ("text", "notes", "message")
+BOXES_FIELDS = ("text", "notes", "label", "area", "date", "hours", "cost",
+                "hours_spent", "cost_spent", "progress", "active", "steps",
+                "repeat_every", "repeat_unit", "repeat_from")
+BOXES_ACTIONS = {
+    "add": ("add_box", BOXES_FIELDS),
+    "update": ("update_box", BOXES_FIELDS),
+    "finish": ("complete_box", ()),
+    "reopen": ("reopen_box", ()),
+    "step": ("check_step", ("step", "done")),
+    "delete": ("delete_box", ()),
+    "undo": ("undo", ()),
+}
+
+
+def boxes_status(status="", query="", label="", area="", after="", before="",
+                 limit=None):
+    """Boxes read back, with their hours and cost added up."""
+    asked = {"status": status, "query": query, "label": label, "area": area,
+             "after": after, "before": before, "limit": limit}
+    data = {k: v for k, v in asked.items() if v not in ("", None)}
+    return _tag_text(_addon_call("boxes", "get_boxes", data), BOXES_TEXT_KEYS)
+
+
+def boxes_edit(action, box="", **fields):
+    """Add, change, finish, reopen or delete a box, or undo the newest change."""
+    action = str(action or "").strip().lower()
+    if action not in BOXES_ACTIONS:
+        return {"error": "action is one of " + ", ".join(BOXES_ACTIONS) + "."}
+    if action == "delete":
+        refusal = _voice_admin_refusal("Deleting a box")
+        if refusal:
+            return refusal
+    service, takes = BOXES_ACTIONS[action]
+    stray = sorted(set(fields) - set(takes))
+    if stray:
+        return {"error": f"{action} does not take {', '.join(stray)}."}
+    data = {**fields, "by": "brAIn"}
+    if action not in ("add", "undo"):
+        if not str(box or "").strip():
+            return {"error": "Name the box (boxes_status lists them)."}
+        data["box"] = str(box).strip()
+    result = _addon_call("boxes", service, data)
+    if result.get("error"):
+        return result
+    return _tag_text({"done": True, "message": result.get("message"),
+                      **({"id": result["box"]["id"]} if result.get("box") else {})},
+                     BOXES_TEXT_KEYS)
 
 
 # -- BRUH Browser -------------------------------------------------------------
@@ -9576,6 +9642,69 @@ TOOLS = [
             "auto_start_timer": {"type": "boolean"}},
             "required": ["action"]},
     },
+    # Boxes: the household's projects and to-dos, through its integration.
+    {
+        "name": "boxes_status",
+        "description": (
+            "Read Boxes, the household's list of projects and to-dos. Each box "
+            "has a name, label, room (area), due date, planned hours and cost, "
+            "progress, steps and notes; active means under way. Answers with "
+            "the boxes and the count, hours and cost of all that match, so "
+            "\"how much is left to spend on the yard\" is one call. status: "
+            "open (the default), active, overdue, done or all. query: words "
+            "the box must hold. after and before are days (YYYY-MM-DD), by due "
+            "date, or by finish date for done boxes. Read-only."
+        ),
+        "inputSchema": {"type": "object", "properties": {
+            "status": {"type": "string",
+                       "enum": ["open", "active", "overdue", "done", "all"]},
+            "query": {"type": "string"},
+            "label": {"type": "string"},
+            "area": {"type": "string"},
+            "after": {"type": "string"},
+            "before": {"type": "string"},
+            "limit": {"type": "integer"}}},
+    },
+    {
+        "name": "boxes_edit",
+        "description": (
+            "Change Boxes when a person asks. action add: text is what there "
+            "is to do, plus any field below. update: box, and only the fields "
+            "that change. finish, reopen, delete: box. step: box, step (its "
+            "words) and done. undo: takes back the newest change, whoever made "
+            "it. box is its name, part of its name, or its id; when several "
+            "match the answer names them: ask which. date is the due day "
+            "(YYYY-MM-DD), empty to take it off. hours and cost are the plan, "
+            "hours_spent and cost_spent what it really took. progress 0-100: "
+            "above 0 makes a box active and 100 finishes it. label must be one "
+            "the household has (the refusal lists them). steps is the whole "
+            "list, in order. repeat_every with repeat_unit repeats it (never "
+            "stops that), repeat_from due or done. Answers with a sentence: "
+            "repeat it."
+        ),
+        "inputSchema": {"type": "object", "properties": {
+            "action": {"type": "string", "enum": list(BOXES_ACTIONS)},
+            "box": {"type": "string"},
+            "text": {"type": "string"},
+            "notes": {"type": "string"},
+            "label": {"type": "string"},
+            "area": {"type": "string"},
+            "date": {"type": "string"},
+            "hours": {"type": "number"},
+            "cost": {"type": "number"},
+            "hours_spent": {"type": "number"},
+            "cost_spent": {"type": "number"},
+            "progress": {"type": "integer"},
+            "active": {"type": "boolean"},
+            "steps": {"type": "array", "items": {"type": "string"}},
+            "step": {"type": "string"},
+            "done": {"type": "boolean"},
+            "repeat_every": {"type": "integer"},
+            "repeat_unit": {"type": "string",
+                            "enum": ["never", "day", "week", "month", "year"]},
+            "repeat_from": {"type": "string", "enum": ["due", "done"]}},
+            "required": ["action"]},
+    },
     # BRUH Twinkly — calm looks for Twinkly lights, through its integration.
     {
         "name": "twinkly_status",
@@ -12102,6 +12231,8 @@ TOOL_IMPLEMENTATIONS = {
     "twinkly_status": "twinkly_status",
     "twinkly_control": "twinkly_control",
     "twinkly_design": "twinkly_design",
+    "boxes_status": "boxes_status",
+    "boxes_edit": "boxes_edit",
     "browser_task": "browser_task",
     "browser_status": "browser_status",
     "browser_answer": "browser_answer",
@@ -12268,6 +12399,7 @@ ALWAYS_LOAD_TOOLS = frozenset({
     "bambu_design", "garden_log_harvest", "garden_log_spray", "garden_log_note",
     "cooking_status", "cooking_control", "twinkly_status", "twinkly_control",
     "twinkly_design", "browser_task", "browser_status", "browser_answer",
+    "boxes_status", "boxes_edit",
 })
 ALWAYS_LOAD_ELSEWHERE = frozenset({"get_entity_state", "get_all_states"})
 _ALWAYS = {"anthropic/alwaysLoad": True}
@@ -12327,6 +12459,7 @@ ADDON_TOOL_DOMAINS = {
                            "garden_log_note"}),
     "bruh_cooking": frozenset({"cooking_status", "cooking_control"}),
     "bruh_twinkly": frozenset({"twinkly_status", "twinkly_control", "twinkly_design"}),
+    "boxes": frozenset({"boxes_status", "boxes_edit"}),
 }
 # Tools that drive a BRUH add-on with NO integration, listed only where the
 # add-on itself is installed (its slug tail, read off the Supervisor's add-on

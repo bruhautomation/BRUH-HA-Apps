@@ -25,7 +25,9 @@
     "bruh-browser/config.yaml",
     "bruh-twinkly/config.yaml",
     "bruh-twinkly/custom_components/bruh_twinkly/manifest.json",
-    "bruh-books/config.yaml"
+    "bruh-books/config.yaml",
+    "boxes/config.yaml",
+    "boxes/custom_components/boxes/manifest.json"
   ],
   "grader_paths": [
     ".github/scripts/**",
@@ -100,7 +102,8 @@
       "bruh-cooking",
       "bruh-browser",
       "bruh-twinkly",
-      "bruh-books"
+      "bruh-books",
+      "boxes"
     ]
   }
 }

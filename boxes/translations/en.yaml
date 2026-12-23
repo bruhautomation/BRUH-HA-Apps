@@ -1,0 +1,17 @@
+---
+# Option labels and help text for Boxes' configuration UI.
+configuration:
+  enable_ha_integration:
+    name: Home Assistant integration
+    description: >-
+      Deploy the companion integration: a to-do list, a calendar, sensors,
+      dashboard cards, and actions for automations and, if it is installed,
+      brAIn.
+  install_morph_cards:
+    name: Morph cards
+    description: >-
+      Copy the two Boxes cards to Morph when Morph is installed.
+  log_level:
+    name: Log level
+    description: >-
+      Verbosity of the app's own logging. "info" is normal.

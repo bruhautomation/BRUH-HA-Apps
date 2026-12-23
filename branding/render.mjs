@@ -216,6 +216,25 @@ const APPS = [
 		],
 	},
 	{
+		name: 'Boxes',
+		tile: 'boxes/boxes-tile-dark.svg',
+		logo: 'boxes/boxes-logo-ondark.svg',
+		squares: [
+			['boxes/icon.png', 256],
+			['boxes/custom_components/boxes/brand/icon.png', 256],
+			['boxes/custom_components/boxes/brand/icon@2x.png', 512],
+			['brands/custom_integrations/boxes/icon.png', 256],
+			['brands/custom_integrations/boxes/icon@2x.png', 512],
+		],
+		lockups: [
+			['boxes/logo.png', 512, 384],
+			['boxes/custom_components/boxes/brand/logo.png', 341, 256],
+			['boxes/custom_components/boxes/brand/logo@2x.png', 682, 512],
+			['brands/custom_integrations/boxes/logo.png', 341, 256],
+			['brands/custom_integrations/boxes/logo@2x.png', 682, 512],
+		],
+	},
+	{
 		name: 'BRUH Books',
 		tile: 'books/bruh-books-tile-dark.svg',
 		logo: 'books/bruh-books-logo-ondark.svg',

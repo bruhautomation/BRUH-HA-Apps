@@ -234,6 +234,26 @@ leaves your home network.
 
 📖 **[bruhautomation.com/bruh-books](https://www.bruhautomation.com/bruh-books/)** · [add-on README](bruh-books/)
 
+### [Boxes](boxes/)
+
+> ⚠️ **Experimental.**
+
+**Every project around your house, in one list you can see the end of.** A box
+is one thing to do: fix the tap, build the shed, buy the paint. Give it a date,
+the hours it should take and what it should cost, and Boxes adds up what is
+left.
+
+- **A list by month, label or room** with hours and cost on every heading, a
+  calendar, and totals by month, label and year
+- **Active boxes** with a progress slider, steps to tick, notes and repeats
+- **Undo for everything**, and a History that says who changed what
+- **Home Assistant and brAIn**: a to-do list, a calendar, sensors, actions and
+  dashboard cards, and *"how much is left to spend on the yard?"* with brAIn
+- **Kept at home**: one database inside Home Assistant, in its backups, with
+  import and export to CSV and JSON
+
+📖 **[bruhautomation.com/boxes](https://www.bruhautomation.com/boxes/)** · [app README](boxes/)
+
 ## Installation
 
 Click the badge above, or add this repository URL to your Home Assistant add-on store (**Settings → Add-ons → Add-on Store → ⋮ → Repositories**):
