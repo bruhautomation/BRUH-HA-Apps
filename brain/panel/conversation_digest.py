@@ -316,20 +316,46 @@ def _search_elsewhere(words: list[str], days: float, now: float) -> list[dict]:
     return out
 
 
+def _may_hold(cwd: str, session_id: str, words: list[str]) -> bool:
+    """Whether a transcript's bytes hold every one of these words at all.
+
+    A transcript is mostly tool results, and unpacking 200 of them to find
+    a word that is in three took most of a search. Only plain ASCII words
+    are looked for: anything else may be written differently in the file
+    (an escape, another case), so it is left for the real read to judge.
+    """
+    left = {w.encode() for w in words if w.isascii() and w.isalnum()}
+    path = conversations.locate(cwd, session_id) if left else None
+    if path is None:
+        return True
+    try:
+        with open(path, "rb") as fh:
+            for line in fh:
+                low = line.lower()
+                left = {w for w in left if w not in low}
+                if not left:
+                    return True
+    except OSError:
+        return True
+    return False
+
+
 def search(cwd: str, query: str, limit: int = 8, days: float = 0,
            now: float | None = None, where: str = "") -> list[dict]:
-    """A person's conversations whose speech holds every word of ``query``
-    (case folded), newest first, each a digest with up to two snippets of
+    """A person's conversations whose title and speech hold every word of
+    ``query`` between them (case folded), newest first, each a digest with up to two snippets of
     where it matched. An empty query is the newest digests. ``days`` (0:
     no limit) keeps only conversations active since then. ``where``
     ("terminal", "chat", "desktop", or "" for all) keeps only those had
-    there; "desktop" is the digests Claude desktop or claude.ai filed."""
+    there; "desktop" is the digests Claude desktop or claude.ai filed, and
+    "here" is everything but those: the ones the panel can open."""
     now = time.time() if now is None else float(now)
     words = _one_line(query).lower().split()[:8]
     limit = max(1, min(int(limit or 8), 20))
     found = (_search_elsewhere(words, days, now)
              if where in ("", "desktop") else [])
     if where != "desktop":
+        where = "" if where == "here" else where
         found += _search_people(cwd, words, limit, days, now, where)
     found.sort(key=lambda d: d["ended"], reverse=True)
     return found[:limit]
@@ -343,7 +369,10 @@ def _search_people(cwd: str, words: list[str], limit: int, days: float,
             break
         hits: list[dict] = []
         if words:
-            found: set[str] = set()
+            title = str(row.get("title") or "").lower()
+            found = {w for w in words if w in title}
+            if not _may_hold(cwd, row["id"], [w for w in words if w not in found]):
+                continue
             for event in _speech(cwd, row["id"]):
                 text = str(event.get("text") or "")
                 low = text.lower()

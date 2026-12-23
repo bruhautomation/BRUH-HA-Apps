@@ -35234,7 +35234,7 @@ async def h_conversations_search(request: web.Request) -> web.Response:
     except ValueError:
         raise web.HTTPBadRequest(text="limit and days are numbers") from None
     where = str(request.query.get("where") or "")
-    if where not in ("", "terminal", "chat", "desktop"):
+    if where not in ("", "terminal", "chat", "desktop", "here"):
         where = ""
     rows = await asyncio.to_thread(conversation_digest.search,
                                    chat_session.WORK_DIR, query, limit, days,
