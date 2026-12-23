@@ -1097,14 +1097,21 @@
     return groups;
   }
 
-  // Names that would print over each other are not left to. Each label tries
-  // its full name under its dot, then over it, then its short name (less
-  // the words it shares with other lights, "Kitchen Pendant" read as
-  // "Pendant", "Living Room Kit 10" as "Kit 10") the same two ways. A name that fits none of those is not drawn: the light
-  // keeps its own dot, a tap names it on the bar above (a pile keeps its
-  // count and a tap lists its lights), and its row names it in the list. Folding such a light into a pile instead made a room's
-  // fourteen lights four numbered dots on a phone, none of them tappable
-  // as a light. Answers how many names were left off.
+  // Names that would print over each other are not left to. Every name on
+  // the floor sits on the same side of its dot — under it, or over it when
+  // that leaves fewer names off (only a light lifted out of a pile may
+  // differ, see below) — because a map where some names hang under
+  // their dot and others over theirs reads a name against the wrong circle
+  // (a name between two dots belongs to either). Each label tries its full
+  // name, then its short name (less the words it shares with other lights,
+  // "Kitchen Pendant" read as "Pendant", "Living Room Kit 10" as "Kit 10"),
+  // first whole and only then cut short with "…": eight "Living Room …"
+  // tags are eight names that say nothing. A name that fits none of those
+  // is not drawn: the light keeps its own dot, a tap names it on the bar
+  // above (a pile keeps its count and a tap lists its lights), and its row
+  // names it in the list. Folding such a light into a pile instead made a
+  // room's fourteen lights four numbered dots on a phone, none of them
+  // tappable as a light. Answers how many names were left off.
   // Lights read beside each other ("Kit 1" … "Kit 8") are named the same
   // way: once one of them needs its short name, all of them are drawn
   // short, so a full "Living Room Kit 2" never sits beside a bare "Kit 3".
@@ -1118,7 +1125,7 @@
     // The selected light's name first: it is the one being looked at.
     const order = dots.slice().sort((x, y) =>
       y.classList.contains("selected") - x.classList.contains("selected"));
-    const place = (shortFamilies) => {
+    const place = (shortFamilies, above) => {
       const placed = [];
       let hidden = 0;
       for (const dot of order) {
@@ -1134,21 +1141,29 @@
           names.push(short);
         }
         let fit = false;
-        for (const name of names) {
-          if (full !== undefined) label.textContent = name;
-          for (const above of [false, true]) {
-            label.classList.toggle("above", above);
-            const box = label.getBoundingClientRect();
-            const inside = box.left >= area.left && box.right <= area.right &&
-              box.top >= area.top && box.bottom <= area.bottom;
-            const free = !placed.some((o) => clash(box, o)) &&
-              !taken.some((o, i) => i !== ownIndex && clash(box, o));
-            if (inside && free) { placed.push(box); fit = true; break; }
+        // The light picked out of a pile is drawn lifted over it, so under
+        // its dot is usually the pile: its name goes over it when that
+        // fits, and under it when only that does.
+        for (const side of dot.style.transform ? [true, false] : [above]) {
+          label.classList.toggle("above", side);
+          for (const whole of [true, false]) {
+            for (const name of names) {
+              if (full !== undefined) label.textContent = name;
+              const cut = full !== undefined &&
+                label.scrollWidth > label.clientWidth + 1;
+              if (whole && cut) continue;
+              const box = label.getBoundingClientRect();
+              const inside = box.left >= area.left && box.right <= area.right &&
+                box.top >= area.top && box.bottom <= area.bottom;
+              const free = !placed.some((o) => clash(box, o)) &&
+                !taken.some((o, i) => i !== ownIndex && clash(box, o));
+              if (inside && free) { placed.push(box); fit = true; break; }
+            }
+            if (fit || full === undefined) break;
           }
-          if (fit || full === undefined) break;
+          if (fit) break;
         }
         if (!fit) {
-          label.classList.remove("above");
           if (full !== undefined) label.textContent = full;
           // A pile keeps its count, and a tap lists its lights.
           label.hidden = true;
@@ -1157,21 +1172,30 @@
       }
       return hidden;
     };
-    const hidden = place(new Set());
-    const shortened = new Set();
-    for (const label of floor.querySelectorAll(".dot-name[data-short]")) {
-      if (!label.hidden && label.textContent !== label.dataset.full) {
-        shortened.add(label.dataset.family);
+    const placeOn = (above) => {
+      // A pile led by a light is named the way that light is.
+      for (const first of floor.querySelectorAll(".pile-first")) {
+        first.textContent = first.dataset.full;
       }
-    }
-    if (!shortened.size) return hidden;
-    // A pile led by one of those lights names it the same way.
-    for (const first of floor.querySelectorAll(".pile-first")) {
-      if (shortened.has(first.dataset.family)) {
-        first.textContent = first.dataset.short;
+      const hidden = place(new Set(), above);
+      const shortened = new Set();
+      for (const label of floor.querySelectorAll(".dot-name[data-short]")) {
+        if (!label.hidden && label.textContent !== label.dataset.full) {
+          shortened.add(label.dataset.family);
+        }
       }
-    }
-    return place(shortened);
+      if (!shortened.size) return hidden;
+      for (const first of floor.querySelectorAll(".pile-first")) {
+        if (shortened.has(first.dataset.family)) {
+          first.textContent = first.dataset.short;
+        }
+      }
+      return place(shortened, above);
+    };
+    const under = placeOn(false);
+    if (!under) return 0;
+    const over = placeOn(true);
+    return over < under ? over : placeOn(false);
   }
 
   // A light's name less the leading words another light's name also
@@ -1216,6 +1240,7 @@
     first.className = "pile-first";
     first.textContent = group[0].label;
     const short = shortName(group[0], mapData.fixtures);
+    first.dataset.full = group[0].label;
     first.dataset.short = short.short;
     first.dataset.family = short.family;
     const more = document.createElement("span");
