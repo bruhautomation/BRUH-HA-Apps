@@ -921,8 +921,10 @@ footer {
 /* Worlds tab — per-world settings inline summary. */
 .world-settings { color: var(--fg); }
 
-/* "Editing world X" context badge above the Server Properties table. */
+/* Which world the Server Properties table is of, and the way to its name. */
 .props-context {
+  display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between;
+  gap: var(--sp-2) var(--sp-4);
   padding: var(--sp-3) var(--card-pad);
   background: var(--bg-raise);
   border-left: 4px solid var(--accent);
@@ -1166,7 +1168,8 @@ footer {
 @media (max-width: 639.98px) {
   .software-row { grid-template-columns: minmax(0, 1fr); }
 }
-.software-when { font-size: var(--fs-meta); line-height: var(--lh-meta); white-space: nowrap; }
+.software-when { font-size: var(--fs-meta); line-height: var(--lh-meta); max-width: 40ch; overflow-wrap: anywhere; }
+.software-when.is-failed { color: var(--warn-ink); font-weight: 600; }
 .software-foot { font-size: var(--fs-meta); line-height: var(--lh-meta); }
 .software-actions { display: flex; flex-wrap: wrap; gap: var(--sp-2); }
 

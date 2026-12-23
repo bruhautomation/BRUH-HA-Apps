@@ -124,6 +124,7 @@ function renderMachine(m) {
   spark($("mCpuSpark"), machineHistory);
   $("mMem").textContent = pct(m.mem_percent);
   $("mMemSub").textContent = m.mem_total ? `${bytes(m.mem_used)} of ${bytes(m.mem_total)}` : "";
+  $("mSwap").textContent = m.swap_total ? `Swap ${bytes(m.swap_used)} of ${bytes(m.swap_total)}` : "";
   $("mLoad").textContent = m.load ? m.load[0].toFixed(2) : "–";
   $("mCpus").textContent = m.cpus ? `${m.cpus} CPU${m.cpus === 1 ? "" : "s"}` : "";
   $("mUp").textContent = duration(m.uptime_s);
@@ -134,8 +135,7 @@ function renderBanners(snap) {
   const banner = $("runawayBanner");
   if (run.length) {
     banner.hidden = false;
-    banner.textContent = run.map((r) =>
-      r.reason ? `${r.name}: ${r.reason}` : `${r.name} has used over ${snap.runaway.threshold}% of the CPU for ${Math.round(r.minutes)} minutes.`).join(" ");
+    banner.textContent = run.map((r) => `${r.name}: ${r.reason}`).join(" ");
   } else {
     banner.hidden = true;
   }

@@ -21,10 +21,16 @@
       }
     }
   },
+  "issues": {
+    "speaker_gone": {
+      "title": "BRight's speaker is gone",
+      "description": "{reason}\n\nTo fix it, open BRight and use the notice above the songs on **Shows**. This message goes away by itself once BRight has a speaker to play on."
+    }
+  },
   "services": {
     "get_status": {
       "name": "Get status",
-      "description": "What BRight is doing now, the saved sets by name, and the tracks with a show ready to run. Returns response data; changes nothing.",
+      "description": "What BRight is doing now, whether it has a speaker to play on, the saved sets by name, and the tracks with a show ready to run. Returns response data; changes nothing.",
       "fields": {
         "parties_only": {
           "name": "Saved sets only",

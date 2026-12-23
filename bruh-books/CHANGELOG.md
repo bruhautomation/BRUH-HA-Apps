@@ -1,5 +1,17 @@
 # Changelog
 
+## 0.1.13
+
+### Changed
+
+- Kids' shelf and Everything are now two buttons side by side, with the one you are on marked. Going to Everything still asks the grown-up question. (#2616)
+- Everything always shows Add books. On a tablet that can only read, pressing it says where books are added. (#2614)
+- Books you have started say how far you are, such as Page 12 of 24 or 40% read, and the row under Keep reading is now called Also started. (#2612)
+
+### Fixed
+
+- Book titles on the shelf show in full: a title of about 45 characters is no longer cut short under a narrow cover. (#2617)
+
 ## 0.1.12
 
 ### Fixed

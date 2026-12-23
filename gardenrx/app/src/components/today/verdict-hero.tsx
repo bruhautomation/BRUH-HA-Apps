@@ -52,8 +52,10 @@ type Props = {
   freeze?: { word: string; low: number } | null;
   /** Every crop is dormant or finished for the year. */
   resting?: boolean;
-  /** The resting crops' dated job open now or starting soonest (`headlineJob`). */
+  /** The resting crops' next spray (`nextSprayJob`), else their next other dated job. */
   restingJob?: SeasonJob | null;
+  /** When the weather first suits that spray (`suitableDayText`). */
+  restingWeather?: string | null;
 };
 
 function names(arr: string[]): string {
@@ -102,6 +104,7 @@ export function VerdictHero(props: Props) {
     freeze = null,
     resting = false,
     restingJob = null,
+    restingWeather = null,
   } = props;
   const planHref = dueCropIds.length ? `/tank?crops=${dueCropIds.join(',')}` : '/tank';
   const sprayOk = (rating === 'EXCELLENT' || rating === 'GOOD') && !dark;
@@ -216,13 +219,14 @@ export function VerdictHero(props: Props) {
     // promised about when the next one falls.
     sub = restingJob ? (
       <>
-        Every crop is dormant or finished for the year. {restingJob.open ? 'Optional now' : 'Next'}{' '}
-        for {restingJob.names}:{' '}
+        Every crop is dormant or finished for the year.{' '}
+        {restingJob.open ? 'Optional now' : restingJob.spray ? 'Next spray,' : 'Next'} for{' '}
+        {restingJob.names}:{' '}
         <strong>
           {restingJob.does[0].toLowerCase()}
           {restingJob.does.slice(1)}
         </strong>
-        {restingJob.open ? '' : ` from ${restingJob.from}`}.
+        {restingJob.open ? '' : ` from ${restingJob.from}`}.{restingWeather && ` ${restingWeather}`}
       </>
     ) : (
       <>Every crop is dormant or finished for the year.</>

@@ -7,7 +7,7 @@
       },
       "hassio_confirm": {
         "title": "BRUH Task Manager",
-        "description": "Set up BRUH Task Manager so Home Assistant gets sensors for the machine's CPU and memory, the busiest app, the app using the most memory, and a runaway-app sensor?"
+        "description": "Set up BRUH Task Manager so Home Assistant gets sensors for the machine's CPU, memory and swap, the busiest app, the app using the most memory, and a runaway-app sensor?"
       }
     },
     "abort": {

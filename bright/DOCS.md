@@ -93,7 +93,9 @@ Nothing here changes your lights permanently; it measures.
   whole zone), and press **Start**. The ticked bulbs pulse on the beat and
   flash on every drop. No choreography, just the whole chain end to end. If
   this hits the beat, shows will. One bulb you can see is enough.
-  **Stop & restore** ends it.
+  **Stop & restore** ends it. **Analyze the song again →** opens the song in
+  the Library, where BRight can listen to it once more: for flashes on
+  nothing, or a drop it missed.
 - **Latency report.** Everything measured so far, in one read. It fills in
   as the tab opens and after every check.
 
@@ -385,6 +387,10 @@ house.
   track. One bad file is reported and skipped, never the end of the folder.
   A track not analyzed yet also has its own **Analyze** on its row, which
   analyzes just that one.
+- **⋯** on an analyzed track's row holds **Analyze again**, for one song whose
+  flashes or beats are wrong. Its show is built again on what BRight hears,
+  with the same scenes; the old one stays in *Versions of this show*. The row
+  says when it is done.
 - Full songs are listed first, then short clips under their own heading: a
   track under 90 seconds in a folder of mostly such tracks, or a cut of a
   longer song in the library. **Play** on the Party tab with nothing ticked
@@ -872,8 +878,10 @@ were restored.
 
 ### `bright.get_status`
 
-What is playing (`state.title` is the song), the saved sets and the tracks with
-a show ready, as response data. Changes nothing.
+What is playing (`state.title` is the song), whether there is a speaker to
+play on (`can_play`, `cannot_play_reason`, `missing_speaker` and `replacement`,
+the same as on the [sensor](#entities)), the saved sets and the tracks with a
+show ready, as response data. Changes nothing.
 
 | Field | Required | Meaning |
 |---|---|---|
@@ -936,6 +944,7 @@ doing:
 | `preview` | An effect is being tried on the real lights |
 | `manual` | A Manual session is running |
 | `error` | The last start failed; the `error` attribute says why |
+| `stopped` | The BRight app has not answered for a minute |
 
 Its attributes carry the rest: the track, the media player and the position
 within the track, `party` (the running party's name), `queue_left` (the songs
@@ -943,6 +952,15 @@ still to play, the one playing included), `cues_sent`/`cues_total`, and
 `parties` (every saved party's name). `active` is true while a run is in
 progress and `lights_busy` while cues are still going out, which is what a
 template should read.
+
+`can_play` is false when a show started without naming a speaker has none to
+play on, and `cannot_play_reason` says why in the words the Shows and Party
+tabs use. If the speaker BRight was calibrated on has left Home Assistant,
+`missing_speaker` is its entity id and `replacement` the speaker that looks
+like the same one, when there is one. `can_play` is empty while BRight cannot
+tell. After the speaker has been gone for five minutes, a message under
+**Settings > System > Repairs** says so too; it goes away by itself once BRight
+has a speaker to play on.
 
 This button shows only while something is running:
 

@@ -49,7 +49,7 @@ from machine import MachineSampler  # noqa: E402
 import busiest as busiest_mod  # noqa: E402
 from busiest import BusiestPicker  # noqa: E402
 from ingress_guard import INGRESS_PROXY, ingress_guard, peer_of  # noqa: E402
-from runaway import RunawayTracker  # noqa: E402
+from runaway import RunawayTracker, duration  # noqa: E402
 
 PANEL_DIR = os.path.dirname(os.path.abspath(__file__))
 PORT = int(os.environ.get("PANEL_PORT", "8103"))
@@ -83,15 +83,6 @@ def _for_log(value, limit: int = 120) -> str:
     return text if len(text) <= limit else text[:limit] + "…"
 
 
-def _duration(seconds: float) -> str:
-    minutes = round(seconds / 60)
-    if minutes < 1:
-        return "less than a minute"
-    if minutes < 120:
-        return f"{minutes} minute{'s' if minutes != 1 else ''}"
-    return f"{minutes / 60:.1f} hours"
-
-
 def unmeasured(apps, field: str) -> list[str]:
     """The running apps the Supervisor gave no ``field`` for on this pass
     (its stats call failed, or CPU's first reading, which needs two)."""
@@ -114,11 +105,12 @@ class QuietAccessLogger(AbstractAccessLogger):
                         request.path, response.status, time_taken * 1000)
 
 
-def write_json_atomic(path: str, data, mode: int = 0o600) -> None:
+def write_json_atomic(path: str, data, mode: int = 0o644) -> None:
     """mkstemp beside the target, fsync, rename — never a shared scratch name.
 
-    Owner-only: the one reader is Home Assistant Core, which runs as root, and
-    the process list it mirrors is nobody else's business.
+    Readable by everyone: Home Assistant Core reads it as root, and brAIn from
+    runs that are not root. So nothing private may go into it, a process's
+    command line first of all (`mirror_payload` carries no processes).
     """
     directory = os.path.dirname(path)
     fd, scratch = tempfile.mkstemp(prefix=".tmp-", dir=directory)
@@ -203,6 +195,8 @@ class Monitor:
             if self.process_view else [],
             "runaway": {"threshold": opts["runaway_cpu_percent"],
                         "minutes": opts["runaway_minutes"], "apps": runaway,
+                        "rule": self.runaway.rule(opts["runaway_cpu_percent"],
+                                                  opts["runaway_minutes"]),
                         **self.runaway.summary()},
             "settings": self.settings_payload(),
         }
@@ -211,6 +205,10 @@ class Monitor:
             # Only a reading of every running app can say which is busiest:
             # with one missing, the one shown is neither confirmed nor beaten.
             self.busiest_row = self.busiest.update(others)
+        # From the same averages Busiest app CPU shows, so after them.
+        self.snapshot["runaway"]["not_counted"] = self.runaway.not_counted(
+            others, self.busiest.averages, busiest_mod.WINDOW_S,
+            opts["runaway_cpu_percent"], opts["runaway_minutes"])
         self._log_changes(others, runaway, status, opts)
         self.ender.prune()
         await asyncio.to_thread(self.mirror)
@@ -226,20 +224,17 @@ class Monitor:
             _LOG.warning("Could not read the apps: %s", _for_log(error, 300))
         elif not error and self._apps_failed_at is not None:
             _LOG.info("Reading the apps again after %s.",
-                      _duration(now - self._apps_failed_at))
+                      duration(now - self._apps_failed_at))
             self._apps_failed_at = None
         if not self._announced and not error:
             self._announced = True
             addons = sum(a.get("kind") == "addon" for a in others)
             _LOG.info("BRUH Task Manager %s is watching %d app%s, Home "
                       "Assistant, the Supervisor and its plugins every %s "
-                      "seconds, at Level %s. Runaway: above %s%% of the whole "
-                      "machine, or one CPU core held busy, for %s minute%s.",
+                      "seconds, at Level %s. %s",
                       VERSION, addons, "" if addons == 1 else "s",
                       opts["sample_seconds"],
-                      status.get("level", 1), opts["runaway_cpu_percent"],
-                      opts["runaway_minutes"],
-                      "" if opts["runaway_minutes"] == 1 else "s")
+                      status.get("level", 1), self.snapshot["runaway"]["rule"])
         current = {r["key"]: r for r in runaway}
         for key, row in current.items():
             if key not in self._open_runaways:
@@ -247,9 +242,9 @@ class Monitor:
                              row.get("reason"))
         for key, row in self._open_runaways.items():
             if key not in current:
-                _LOG.info("%s is no longer running away (peak %s%%, for %s).",
+                _LOG.info("%s is no longer running away (peak %s%% of the whole machine, for %s).",
                           _for_log(row.get("name")), row.get("peak"),
-                          _duration(self.runaway.clock() - row["since"]))
+                          duration(self.runaway.clock() - row["since"]))
         self._open_runaways = current
 
     async def run(self) -> None:

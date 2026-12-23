@@ -12,7 +12,9 @@ import org.bukkit.ChunkSnapshot;
 import org.bukkit.FluidCollisionMode;
 import org.bukkit.Location;
 import org.bukkit.Material;
+import org.bukkit.command.Command;
 import org.bukkit.command.CommandSender;
+import org.bukkit.command.PluginIdentifiableCommand;
 import org.bukkit.World;
 import org.bukkit.block.Block;
 import org.bukkit.entity.Entity;
@@ -92,7 +94,8 @@ import net.kyori.adventure.text.serializer.plain.PlainTextComponentSerializer;
  * It changes no block: every edit still goes through the panel's undoable
  * path. What it adds to the game is the companion's thoughts ({@link
  * Thoughts}): its allay by the build with a bubble over it, never saved with the
- * world, and a book that opens the whole stream. Reads of the world happen on the server thread
+ * world, a book that opens the whole stream, and a question with two or three
+ * items to tap ({@link Choices}). Reads of the world happen on the server thread
  * (block data is copied in chunk snapshots there and encoded off it).
  */
 public final class BruhSight extends JavaPlugin implements Listener {
@@ -110,12 +113,17 @@ public final class BruhSight extends JavaPlugin implements Listener {
     static final long SYNC_TIMEOUT_S = 10;
     static final long COMMAND_WAIT_MAX_MS = 40_000;
     static final long COMMAND_SETTLE_MS = 300;
+    /** How long one of the game's own commands that has said nothing is
+     *  listened to. They answer while they run, so this is only a margin. */
+    static final long COMMAND_SILENT_MS = 500;
     static final int COMMAND_LINES_MAX = 200;
     static final int COMMAND_LENGTH_MAX = 32_000;
     /** Commands running at once. One can wait {@link #COMMAND_WAIT_MAX_MS}
      *  for a late answer, so they run on threads of their own and never on
-     *  the pool that answers the panel's every-second reads. */
-    static final int COMMANDS_MAX = 2;
+     *  the pool that answers the panel's every-second reads. More than the
+     *  four Home Assistant is given at a time, so that the panel's console
+     *  and a slow skin have room beside them. */
+    static final int COMMANDS_MAX = 6;
 
     private final Gson gson = new GsonBuilder().disableHtmlEscaping().create();
     private final Map<UUID, Deque<Map<String, Object>>> recent = new ConcurrentHashMap<>();
@@ -126,6 +134,7 @@ public final class BruhSight extends JavaPlugin implements Listener {
     private byte[] token;
     private Path endpoint;
     private Thoughts thoughts;
+    private Choices choices;
 
     @Override
     public void onEnable() {
@@ -145,6 +154,8 @@ public final class BruhSight extends JavaPlugin implements Listener {
             getServer().getPluginManager().registerEvents(this, this);
             thoughts = new Thoughts(this);
             thoughts.start();
+            choices = new Choices(this);
+            choices.start();
             getLogger().info("Listening on 127.0.0.1:" + port + " for the BRUH Minecraft panel");
         } catch (IOException e) {
             getLogger().severe("Could not start: " + e.getMessage());
@@ -156,6 +167,9 @@ public final class BruhSight extends JavaPlugin implements Listener {
     public void onDisable() {
         if (thoughts != null) {
             thoughts.stop();
+        }
+        if (choices != null) {
+            choices.stop();
         }
         if (http != null) {
             http.stop(0);
@@ -241,6 +255,10 @@ public final class BruhSight extends JavaPlugin implements Listener {
         http.createContext("/v1/journal", ex -> serve(ex, "POST", () -> {
             JsonObject req = readBody(ex);
             return onMain(() -> thoughts.giveJournal(req));
+        }));
+        http.createContext("/v1/choice", ex -> serve(ex, "POST", () -> {
+            JsonObject req = readBody(ex);
+            return onMain(() -> choices.choice(req));
         }));
         http.start();
         return http.getAddress().getPort();
@@ -386,7 +404,9 @@ public final class BruhSight extends JavaPlugin implements Listener {
      *
      * <p>{@code wait_ms} is how long a late answer is waited for; once
      * something has been said, {@code settle_ms} of quiet ends it, unless the
-     * last line matches {@code pending} ("please wait"). Answers {@code
+     * last line matches {@code pending} ("please wait"). One of the game's own
+     * commands that says nothing (an {@code execute} that found nobody) is not
+     * waited for: only a plugin answers later than it returns. Answers {@code
      * {ok, known, lines, heard}}; {@code known} is false when no such command
      * exists. A 4xx, a 501 or a 503 (over {@link #COMMANDS_MAX} running)
      * means the command was not run; a 500 means it
@@ -422,8 +442,15 @@ public final class BruhSight extends JavaPlugin implements Listener {
             throw new NotHere();
         }
         String typed = cmd;
-        boolean known = onMain(() -> Bukkit.dispatchCommand(sender, typed));
-        long deadline = System.nanoTime() + wait * 1_000_000L;
+        boolean[] own = new boolean[1];
+        boolean known = onMain(() -> {
+            own[0] = gamesOwn(typed);
+            return Bukkit.dispatchCommand(sender, typed);
+        });
+        long returned = System.nanoTime();
+        long deadline = returned + wait * 1_000_000L;
+        long silentBy = own[0] && pending == null
+                ? returned + COMMAND_SILENT_MS * 1_000_000L : deadline;
         while (true) {
             long now = System.nanoTime();
             int n;
@@ -434,7 +461,7 @@ public final class BruhSight extends JavaPlugin implements Listener {
             }
             boolean answered = n > 0 && now - last.get() >= settle * 1_000_000L
                     && (pending == null || !pending.matcher(tail).find());
-            if (answered || now >= deadline) {
+            if (answered || now >= deadline || (n == 0 && now >= silentBy)) {
                 break;
             }
             Thread.sleep(50);
@@ -447,6 +474,27 @@ public final class BruhSight extends JavaPlugin implements Listener {
             out.put("heard", !lines.isEmpty());
         }
         return out;
+    }
+
+    /** Whether a command, and what it hands on to with {@code run}, are all
+     *  the game's own and none of them a plugin's. */
+    private static boolean gamesOwn(String typed) {
+        String rest = typed;
+        while (true) {
+            String word = rest.split(" ", 2)[0].toLowerCase(Locale.ROOT);
+            Command asked = Bukkit.getCommandMap().getCommand(word);
+            Command game = Bukkit.getCommandMap().getCommand(
+                    word.startsWith("minecraft:") ? word : "minecraft:" + word);
+            if (asked == null || game == null || asked.getClass() != game.getClass()
+                    || asked instanceof PluginIdentifiableCommand) {
+                return false;
+            }
+            int run = rest.indexOf(" run ");
+            if (run < 0) {
+                return true;
+            }
+            rest = rest.substring(run + 5).stripLeading();
+        }
     }
 
     private static CommandSender feedbackSender(List<String> lines, AtomicLong last) {

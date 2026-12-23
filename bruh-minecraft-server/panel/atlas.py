@@ -345,6 +345,12 @@ class Atlas:
             self.last_scan = -1e12
         return self.base / re.sub(r"[^A-Za-z0-9._ -]", "_", world.name)
 
+    def world_changed(self) -> None:
+        """The world's files, and the names given in it, were put back from a
+        backup: read them again."""
+        with self._lock:
+            self._world = None
+
     def _dim_dir(self, key: str) -> Path:
         return self._root() / key.replace("/", "__")
 

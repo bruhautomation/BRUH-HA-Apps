@@ -134,7 +134,7 @@ def restart() -> None:
         save_and_stop(RCON_HOST, _password(), RCON_PORT)
     except Exception as exc:  # noqa: BLE001
         flag.unlink(missing_ok=True)
-        log(f"scheduled restart skipped: the server did not answer ({exc})")
+        log(f"scheduled restart skipped: {exc}")
         return
     log("scheduled restart: server saved and stopped; run.sh relaunches it")
 

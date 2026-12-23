@@ -18,6 +18,14 @@ Two things count as "above", and the reason says which:
   its own terms rather than by reinterpreting the threshold. On one core the
   two are the same thing and only the threshold applies.
 
+The reason also says how far the app went (`sentence`): one reading that only
+held a core decides which of the two a streak was, and an app that filled the
+machine for the rest of it did more than keep one core busy.
+
+A streak is not what a person watching an average sees: an app that works in
+bursts can average well over the limit and never count. `not_counted` names
+such an app and says why, and `rule` says the rule.
+
 The last episode (which app, its peak, when it started and ended) is kept
 after it clears, and on disk when a path is given, so "off" can say what
 last ran away, or that nothing has since a time.
@@ -46,6 +54,16 @@ def _load(path: str | None):
     return data if isinstance(data, dict) else None
 
 
+def duration(seconds: float) -> str:
+    """Whole minutes that have passed, in words."""
+    minutes = int(seconds // 60)
+    if minutes < 1:
+        return "less than a minute"
+    if minutes < 120:
+        return f"{minutes} minute{'' if minutes == 1 else 's'}"
+    return f"{round(minutes / 60, 1):g} hours"
+
+
 class RunawayTracker:
     def __init__(self, clock=time.time, ncpu: int | None = None,
                  state_path: str | None = None) -> None:
@@ -55,9 +73,15 @@ class RunawayTracker:
         self.since: dict[str, float] = {}
         self.why: dict[str, str] = {}
         self.peak: dict[str, float] = {}
+        self.below: dict[str, float] = {}  # when each last read under the limit
         self.open: dict[str, dict] = {}  # episodes that have reached the time
         saved = _load(state_path) or {}
         self.last: dict | None = saved.get("last") if isinstance(saved.get("last"), dict) else None
+        if self.last and "why" not in self.last and all(
+                isinstance(self.last.get(k), (int, float)) for k in ("peak", "start", "end")):
+            # Written by 0.2.7 or older, whose sentence left the peak out.
+            self.last["reason"] = self.sentence(
+                None, None, self.last["peak"], self.last["end"] - self.last["start"])
         self.watching_since: float = saved.get("watching_since") or clock()
         self.checked_at: float | None = None
 
@@ -73,11 +97,52 @@ class RunawayTracker:
             return "one_core"
         return None
 
-    def sentence(self, why: str, threshold: float, minutes: float) -> str:
-        least = f"at least {minutes:g} minute{'' if minutes == 1 else 's'}."
-        if why == "one_core":
-            return f"Kept one of the machine's {self.ncpu} CPU cores busy for {least}"
-        return f"Used over {threshold:g}% of the whole machine's CPU for {least}"
+    def sentence(self, why: str | None, threshold: float | None, peak: float,
+                 seconds: float) -> str:
+        """What the app did: the least it held for the whole streak, and the
+        most it reached, in percent of the machine and in cores."""
+        lasted = duration(seconds)
+        cores = min(round(peak / 100 * self.ncpu), self.ncpu)
+        of_cores = f" (about {cores} of its {self.ncpu} cores)" if self.ncpu > 1 and cores else ""
+        if why == "threshold":
+            return (f"Used at least {threshold:g}% of the whole machine's CPU for {lasted}, "
+                    f"and up to {round(peak)}%{of_cores}.")
+        if why == "one_core" and cores < 2:
+            return f"Kept one of the machine's {self.ncpu} CPU cores busy for {lasted}."
+        held = f"and kept at least one core busy for {lasted}" if why else f"within {lasted}"
+        return f"Used up to {round(peak)}% of the whole machine's CPU{of_cores} {held}."
+
+    def rule(self, threshold: float, minutes: float) -> str:
+        """What counts, in words, from the figures `_reason` compares with."""
+        core = self.one_core_share()
+        or_core = (f", or {ONE_CORE_PERCENT:g}% of one core ({round(core, 2):g}% of the machine)"
+                   if core is not None and core < threshold else "")
+        return (f"An app counts as running away when every reading for {duration(minutes * 60)} "
+                f"is at least {threshold:g}% of the whole machine's CPU{or_core}. "
+                "One reading below that starts the time again.")
+
+    def not_counted(self, apps, averages: dict, window_s: float,
+                    threshold: float, minutes: float) -> list[dict]:
+        """The apps whose average is over the limit and that are not running
+        away, each with why: a reading below it, or not long enough yet."""
+        core = self.one_core_share()
+        limit = threshold if core is None else min(threshold, core)
+        out = []
+        for app in apps:
+            key = app["key"]
+            average = averages.get(key)
+            if average is None or average < limit or app.get("cpu") is None or app.get("runaway"):
+                continue
+            so_far = int((self.clock() - self.since.get(key, self.clock())) // 60)
+            out.append({
+                "name": app.get("name"), "slug": app.get("slug"), "average": average,
+                "last_below": self.below.get(key),
+                "reason": f"Averaged {average:g}% of the whole machine over the last "
+                          f"{window_s / 60:g} minutes, over the {round(limit, 2):g}% limit, but every "
+                          "reading has to be: one below it starts the time again. "
+                          f"So far {so_far} of {minutes:g} minutes."})
+        out.sort(key=lambda r: -r["average"])
+        return out
 
     def update(self, apps, threshold: float, minutes: float) -> list[dict]:
         now = self.clock()
@@ -91,6 +156,7 @@ class RunawayTracker:
             present.add(key)
             cpu = app.get("cpu")
             if app.get("state") not in (None, "started", "unknown"):
+                self.below.pop(key, None)
                 self._end(key, now)
             elif cpu is None:
                 pass
@@ -104,6 +170,7 @@ class RunawayTracker:
                         self.why[key] = why
                     self.peak[key] = max(self.peak.get(key, 0.0), cpu)
                 else:
+                    self.below[key] = now
                     self._end(key, now)
             started = self.since.get(key)
             if started is not None and now - started >= minutes * 60:
@@ -111,13 +178,14 @@ class RunawayTracker:
                 row = {"key": key, "name": app.get("name"), "slug": app.get("slug"),
                        "cpu": cpu, "since": started,
                        "minutes": round((now - started) / 60, 1),
-                       "peak": self.peak.get(key), "why": why,
-                       "reason": self.sentence(why, threshold, minutes)}
+                       "peak": self.peak.get(key), "why": why, "threshold": threshold,
+                       "reason": self.sentence(why, threshold, self.peak.get(key, 0.0),
+                                               now - started)}
                 out.append(row)
                 self.open[key] = row
-        for key in list(self.since):
-            if key not in present:
-                self._end(key, now)
+        for key in [k for k in (*self.since, *self.below) if k not in present]:
+            self.below.pop(key, None)
+            self._end(key, now)
         out.sort(key=lambda r: r["since"])
         return out
 
@@ -134,7 +202,9 @@ class RunawayTracker:
         if row is None:
             return
         self.last = {"name": row["name"], "slug": row["slug"], "peak": row["peak"],
-                     "start": row["since"], "end": now, "reason": row["reason"]}
+                     "start": row["since"], "end": now, "why": row["why"],
+                     "reason": self.sentence(row["why"], row["threshold"], row["peak"],
+                                             now - row["since"])}
         self._save()
 
     def _save(self) -> None:

@@ -70,6 +70,8 @@ MAX_JOBS = 30
 # How long a preview asked for from Home Assistant (brAIn) keeps playing:
 # nobody is there to ping it the way the page does.
 PREVIEW_HOLD_S = 120
+LOG_LINE = 500          # as much of one sentence as a log line carries
+BRAIN_ASK_S = 600       # how often the Supervisor is asked whether brAIn is here
 THUMB_LEDS = 90
 THUMB_BUDGET = 400
 THUMB_FRAMES = 120
@@ -90,8 +92,15 @@ class QuietAccessLogger(AbstractAccessLogger):
                 and not self.logger.isEnabledFor(logging.DEBUG)):
             return
         level = logging.WARNING if response.status >= 400 else logging.INFO
-        self.logger.log(level, "%s %s -> %s (%.0f ms)", request.method,
-                        _for_log(request.path), response.status, time_taken * 1000)
+        why = response.get("why")
+        self.logger.log(level, "%s %s -> %s (%.0f ms)%s", request.method,
+                        _for_log(request.path), response.status, time_taken * 1000,
+                        f": {_for_log(why, LOG_LINE)}" if why else "")
+
+
+def _reason(err: Exception) -> str:
+    """Why something was refused, for the log: with the lights' own reply."""
+    return err.for_log() if isinstance(err, TwinklyError) else str(err)
 
 
 def _token() -> str:
@@ -129,8 +138,11 @@ async def guard(request: web.Request, handler):
     return await handler(request)
 
 
-def _error(message: str, status: int = 400, **extra) -> web.Response:
-    return web.json_response({"error": message, **extra}, status=status)
+def _error(why: str | Exception, status: int = 400, doing: str = "", **extra) -> web.Response:
+    """A refusal: the sentence for who asked, and why on its line in the log."""
+    resp = web.json_response({"error": str(why), **extra}, status=status)
+    resp["why"] = doing + (_reason(why) if isinstance(why, Exception) else why)
+    return resp
 
 
 async def _body(request: web.Request) -> dict:
@@ -151,12 +163,24 @@ class App:
         self.thumbs: dict[str, str] = {}
         self.scan: dict = {"running": False, "found": [], "at": 0}
         self.reader_rendering = False
+        self.brain = False  # whether brAIn is installed; Create says it can be asked
+        self._brain_at = float("-inf")
+
+    async def ask_for_brain(self) -> None:
+        """Look for brAIn again when the last look is old. "I could not ask"
+        leaves the answer there was."""
+        if time.monotonic() - self._brain_at < BRAIN_ASK_S:
+            return
+        self._brain_at = time.monotonic()
+        here = await discovery.brain_installed(self.session)
+        if here is not None:
+            self.brain = here
 
     # -- jobs --
 
-    def job(self, kind: str, tree_id: str | None, coro_factory) -> dict:
+    def job(self, kind: str, tree: trees_mod.Tree, coro_factory, look: str = "") -> dict:
         job_id = uuid.uuid4().hex[:12]
-        job = {"id": job_id, "kind": kind, "tree": tree_id, "state": "running",
+        job = {"id": job_id, "kind": kind, "tree": tree.id, "state": "running",
                "message": "Starting…", "progress": 0.0, "started": time.time()}
         self.jobs[job_id] = job
         while len(self.jobs) > MAX_JOBS:
@@ -167,15 +191,20 @@ class App:
             if fraction is not None:
                 job["progress"] = float(fraction)
 
+        # Nobody but the page sees how a job ended, so the log says it too.
+        doing = f"{kind} {look} on {tree.name}" if look else f"{kind} on {tree.name}"
+
         async def run():
             try:
                 job["message"] = await coro_factory(progress)
                 job["state"] = "done"
                 job["progress"] = 1.0
-            except trees_mod.NeedsRoom as err:
-                job.update(state="failed", message=str(err), needs_room=True)
+                _LOG.info("%s: %s", _for_log(doing), _for_log(job["message"], LOG_LINE))
             except (TwinklyError, ValueError) as err:
                 job.update(state="failed", message=str(err))
+                if isinstance(err, trees_mod.NeedsRoom):
+                    job["needs_room"] = True
+                _LOG.warning("%s was refused: %s", _for_log(doing), _for_log(_reason(err), LOG_LINE))
             except Exception as err:  # noqa: BLE001 - the page needs a sentence, the log the trace
                 _LOG.exception("Job %s failed", kind)
                 job.update(state="failed", message=f"Something went wrong: {err}")
@@ -234,6 +263,7 @@ async def health(request: web.Request) -> web.Response:
 async def state(request: web.Request) -> web.Response:
     app: App = request.app["twinkly"]
     force = request.query.get("force") == "1"
+    asyncio.create_task(app.ask_for_brain())
     trees = await asyncio.gather(*(app.trees.describe(t, force) for t in app.trees.list()))
     return web.json_response({
         "version": VERSION,
@@ -245,6 +275,7 @@ async def state(request: web.Request) -> web.Response:
                     "spatial": bool(v.get("spatial"))} for k, v in effects.STYLES.items()],
         "arrangements": [{"id": k, "label": v} for k, v in effects.ARRANGEMENTS.items()],
         "scan": app.scan,
+        "brain": app.brain,
     })
 
 
@@ -299,7 +330,7 @@ async def _render(app: App, request: web.Request) -> web.Response:
     try:
         look = app.look_from(data.get("look"))
     except ValueError as err:
-        return _error(str(err))
+        return _error(err)
     tree = None
     if data.get("tree"):
         tree = app.trees.items.get(str(data["tree"]))
@@ -403,7 +434,7 @@ async def tree_power(request: web.Request) -> web.Response:
     app: App = request.app["twinkly"]
     tree = _tree(request)
     data = await _body(request)
-    job = app.job("power", tree.id, lambda say: app.trees.power(tree, bool(data.get("on"))))
+    job = app.job("power", tree, lambda say: app.trees.power(tree, bool(data.get("on"))))
     return web.json_response(job)
 
 
@@ -418,7 +449,7 @@ async def tree_brightness(request: web.Request) -> web.Response:
     try:
         message = await app.trees.set_brightness(tree, value)
     except TwinklyError as err:
-        return _error(str(err))
+        return _error(err)
     return web.json_response({"ok": True, "message": message})
 
 
@@ -458,16 +489,16 @@ async def tree_play(request: web.Request) -> web.Response:
     tree = _tree(request)
     data = await _body(request)
     if isinstance(data.get("movie"), int):
-        job = app.job("play", tree.id, lambda say: app.trees.play_stored(tree, data["movie"]))
+        job = app.job("play", tree, lambda say: app.trees.play_stored(tree, data["movie"]))
         return web.json_response(job)
     try:
         look = app.look_from(data.get("look"))
     except ValueError as err:
-        return _error(str(err))
+        return _error(err)
     if data.get("manage_memory"):
         tree.settings["manage_memory"] = True
         app.trees.save()
-    job = app.job("play", tree.id, lambda say: app.trees.play(tree, look, say))
+    job = app.job("play", tree, lambda say: app.trees.play(tree, look, say), look["name"])
     return web.json_response(job)
 
 
@@ -476,14 +507,14 @@ async def tree_lineup(request: web.Request) -> web.Response:
     tree = _tree(request)
     data = await _body(request)
     ids = [str(x) for x in (data.get("looks") or []) if isinstance(x, str)]
-    job = app.job("lineup", tree.id, lambda say: app.trees.write_lineup(tree, ids, say))
+    job = app.job("lineup", tree, lambda say: app.trees.write_lineup(tree, ids, say))
     return web.json_response(job)
 
 
 async def tree_clear(request: web.Request) -> web.Response:
     app: App = request.app["twinkly"]
     tree = _tree(request)
-    job = app.job("clear", tree.id, lambda say: app.trees.clear(tree))
+    job = app.job("clear", tree, lambda say: app.trees.clear(tree))
     return web.json_response(job)
 
 
@@ -493,7 +524,7 @@ async def tree_identify(request: web.Request) -> web.Response:
     try:
         await app.trees.identify(tree)
     except TwinklyError as err:
-        return _error(str(err))
+        return _error(err)
     return web.json_response({"ok": True})
 
 
@@ -505,7 +536,7 @@ async def live_start(request: web.Request) -> web.Response:
         look = app.look_from(data.get("look"))
         info = await app.trees.start_live(tree, look)
     except (ValueError, TwinklyError) as err:
-        return _error(str(err))
+        return _error(err)
     return web.json_response({"ok": True, **info})
 
 
@@ -530,7 +561,8 @@ async def save_look(request: web.Request) -> web.Response:
     try:
         look = app.looks.save(data)
     except ValueError as err:
-        return _error(str(err))
+        return _error(err)
+    _LOG.info("Saved %s.", _for_log(look["name"]))
     return web.json_response(_look_row(look))
 
 
@@ -539,7 +571,7 @@ async def delete_look(request: web.Request) -> web.Response:
     try:
         app.looks.delete(request.match_info["look"])
     except ValueError as err:
-        return _error(str(err))
+        return _error(err)
     return web.json_response({"ok": True})
 
 
@@ -584,10 +616,13 @@ async def ha_action(request: web.Request) -> web.Response:
     data = body.get("data") if isinstance(body.get("data"), dict) else {}
     try:
         result = await _do(app, action, data)
-    except trees_mod.NeedsRoom as err:
-        return web.json_response({"ok": False, "error": str(err), "needs_room": True}, status=409)
     except (TwinklyError, ValueError) as err:
-        return web.json_response({"ok": False, "error": str(err)}, status=400)
+        doing = " ".join(str(x) for x in (action, data.get("name") or data.get("look")) if x) + ": "
+        if isinstance(err, trees_mod.NeedsRoom):
+            return _error(err, 409, doing, ok=False, needs_room=True)
+        return _error(err, 400, doing, ok=False)
+    if "message" in result:
+        _LOG.info("%s: %s", action, _for_log(result["message"], LOG_LINE))
     return web.json_response({"ok": True, **result})
 
 
@@ -646,19 +681,28 @@ async def _do(app: App, action: str, data: dict) -> dict:
         # Which lights first: a caller told to name them asks again, and a look
         # saved by then would be saved a second time under a new number.
         tree = trees.get(data.get("tree")) if data.get("play") else None
-        saved = app.looks.save(merged)
+        try:
+            saved = app.looks.save(merged)
+        except compose.TooFast as err:
+            calm = await asyncio.to_thread(compose.soften, merged)
+            if not calm:
+                raise
+            # Never saved changed: the asker hears what would play and decides.
+            raise ValueError(f"{err} This version would play: {calm[1]}.") from err
         out = {"look": _look_row(saved), "message": f"Saved {saved['name']}."}
         if tree:
             try:
                 out["message"] += " " + await trees.play(tree, saved)
             except TwinklyError as err:
-                raise type(err)(f"Saved {saved['name']}, but it is not on the lights. {err}") from err
+                raise type(err)(f"Saved {saved['name']}, but it is not on the lights. {err}",
+                                err.reply) from err
         return out
     if action == "preview_look":
         # Shown on the lights at once over the live preview, nothing written
         # to their memory: a saved look by name, or one described whole.
         tree = trees.get(data.get("tree"))
         ref = data.get("look")
+        slowed = ""
         if ref and not data.get("layers"):
             look = app.looks.get(str(ref))
             if not look:
@@ -668,7 +712,15 @@ async def _do(app: App, action: str, data: dict) -> dict:
                      if k in (*effects.DEFAULT_LOOK, *looks_mod.DESCRIBED_KEYS, "name")}
             if data.get("kelvin") not in (None, ""):
                 draft["colors"] = [effects.kelvin_to_hex(float(data["kelvin"]))]
-            look = app.look_from(draft)
+            try:
+                look = app.look_from(draft)
+            except compose.TooFast:
+                # Nothing is kept, so the nearest calm version is shown at once.
+                calm = await asyncio.to_thread(compose.soften, draft)
+                if not calm:
+                    raise
+                look = app.look_from({**draft, **calm[0]})
+                slowed = f" It was too quick to stay calm as described, so it is shown with {calm[1]}."
         try:
             hold = int(data.get("hold") or PREVIEW_HOLD_S)
         except (TypeError, ValueError) as err:
@@ -678,7 +730,7 @@ async def _do(app: App, action: str, data: dict) -> dict:
         info = await trees.start_live(tree, look, hold=hold)
         span = f"{hold} seconds" if hold < 90 else f"{round(hold / 60)} minutes"
         return {"message": f"{tree.name} is showing {look['name']} for {span}. Nothing is saved; "
-                           "it goes back to what it was playing after.",
+                           f"it goes back to what it was playing after.{slowed}",
                 "seconds": round(info["frames"] / max(1, info["fps"]), 1), **info,
                 "look": _look_row(look)}
     if action == "stop_preview":
@@ -708,6 +760,7 @@ async def _startup(app_web: web.Application) -> None:
             await app.trees.reread(tree)
 
     asyncio.create_task(refresh_all())
+    asyncio.create_task(app.ask_for_brain())
 
 
 async def _cleanup(app_web: web.Application) -> None:

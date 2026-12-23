@@ -37,6 +37,11 @@ SCRIPT_DIR="${SCRIPT_DIR:-/opt/bruh-mc/scripts}"
 log()  { printf '[bedrock-support] %s\n' "$*" >&2; }
 warn() { printf '[bedrock-support] WARN: %s\n' "$*" >&2; }
 
+# What looking for a newer build of the jar $1 came to, for the panel.
+note_check() {
+    MC_SERVER_DIR="${MC_SERVER_DIR}" python3 "${SCRIPT_DIR}/note-check.py" "$@" || true
+}
+
 # What this script put into the world: the Minecraft version it was for, then
 # one file per line, from the server folder. `--remove` takes away exactly
 # that; a Geyser somebody put there themselves is not in it.
@@ -58,6 +63,7 @@ remove_installed() {
         [ -f "${f}" ] || continue
         warn "Bedrock support is off, but ${f#"${MC_SERVER_DIR}/"} is still there, so Bedrock players can join."
         warn "If you did not put it there: switch enable_bedrock_support on and restart the add-on, then off and restart again, or delete the file."
+        note_check "${f##*/}" kept "Bedrock support is off in Configuration"
     done
 }
 
@@ -203,16 +209,21 @@ install_jar() {
              -z "${dest}" -o "${tmp}" "${url}"; then
         warn "download failed for ${url}"
         rm -f "${tmp}"
+        note_check "${filename}" failed "the download did not finish"
         return 1
     fi
 
     if [ -s "${tmp}" ]; then
+        local result=updated
+        cmp -s "${tmp}" "${dest}" && result=current
         mv -f "${tmp}" "${dest}"
         chown minecraft:minecraft "${dest}" 2>/dev/null || true
         log "installed ${filename} ($(du -h "${dest}" | cut -f1))"
+        note_check "${filename}" "${result}"
     else
         rm -f "${tmp}"
         log "${filename} already up-to-date"
+        note_check "${filename}" current
     fi
 }
 
@@ -343,29 +354,34 @@ install_fabric_mod() {
     listing=$(curl -fsSL --retry 3 --retry-delay 2 --max-time 30 -G \
         --data-urlencode 'loaders=["fabric"]' \
         --data-urlencode "game_versions=[\"${MC_VERSION}\"]" \
-        "https://api.modrinth.com/v2/project/$1/version") || return 2
+        "https://api.modrinth.com/v2/project/$1/version") \
+        || { note_check "$2" failed "Modrinth did not answer"; return 2; }
     row=$(printf '%s' "${listing}" | jq -r '
         (map(select(.version_type == "release"))) as $releases
         | (if ($releases | length) > 0 then $releases else . end)
         | .[0] // empty
         | (first(.files[] | select(.primary)) // .files[0])
-        | "\(.url)\t\(.hashes.sha512)"') || return 2
+        | "\(.url)\t\(.hashes.sha512)"') \
+        || { note_check "$2" failed "Modrinth's answer could not be read"; return 2; }
     [ -n "${row}" ] || return 1
     url="${row%%$'\t'*}"
     sha512="${row##*$'\t'}"
     if [ -s "${dest}" ] && [ "$(sha512sum "${dest}" | cut -d' ' -f1)" = "${sha512}" ]; then
         log "$2 already up-to-date"
+        note_check "$2" current
         return 0
     fi
     if ! curl -fsSL --retry 3 --retry-delay 2 --max-time 300 -o "${dest}.tmp" "${url}" \
             || [ "$(sha512sum "${dest}.tmp" | cut -d' ' -f1)" != "${sha512}" ]; then
         warn "download failed for ${url}, or it is not the file Modrinth published"
         rm -f "${dest}.tmp"
+        note_check "$2" failed "the download did not finish"
         return 2
     fi
     mv -f "${dest}.tmp" "${dest}"
     chown minecraft:minecraft "${dest}" 2>/dev/null || true
     log "installed $2 ($(du -h "${dest}" | cut -f1))"
+    note_check "$2" updated
 }
 
 install_fabric_mods() {

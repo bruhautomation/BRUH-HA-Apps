@@ -65,6 +65,8 @@ class MachineSampler:
         total = mem.get("MemTotal")
         available = mem.get("MemAvailable")
         used = total - available if total and available is not None else None
+        swap, swap_free = mem.get("SwapTotal"), mem.get("SwapFree")
+        swap_used = swap - swap_free if None not in (swap, swap_free) else None
         load = _read(os.path.join(self.root, "loadavg")).split()
         uptime = _read(os.path.join(self.root, "uptime")).split()
         return {
@@ -73,9 +75,10 @@ class MachineSampler:
             "mem_total": total,
             "mem_used": used,
             "mem_percent": round(used / total * 100.0, 1) if used is not None and total else None,
-            "swap_total": mem.get("SwapTotal"),
-            "swap_used": (mem["SwapTotal"] - mem.get("SwapFree", 0))
-            if mem.get("SwapTotal") else None,
+            "swap_total": swap,
+            "swap_used": swap_used,
+            # No swap at all is none used, not a figure that is missing.
+            "swap_percent": round(swap_used / swap * 100.0, 1) if swap else swap_used,
             "load": [float(v) for v in load[:3]] if len(load) >= 3 else None,
             "uptime_s": int(float(uptime[0])) if uptime else None,
         }

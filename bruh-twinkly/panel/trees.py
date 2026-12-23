@@ -92,6 +92,11 @@ class Tree:
         # look; this is how it is still known as an older version of it.
         written = entry.get("written")
         self.written = {str(k): str(v) for k, v in written.items()} if isinstance(written, dict) else {}
+        # unique_id -> the name of that look as it was written: the lights are
+        # sent a short one (twinkly.movie_name), and a look since deleted has
+        # no other place to take its name from.
+        names = entry.get("names")
+        self.names = {str(k): str(v) for k, v in names.items()} if isinstance(names, dict) else {}
         # The memory was cleared to make room and the kept looks are not all
         # back yet, because a write failed: the next look sent brings them.
         self.owed = bool(entry.get("owed"))
@@ -115,7 +120,8 @@ class Tree:
         return {"id": self.id, "host": self.host, "name": self.device_name,
                 "given_name": self.given_name, "details": self.details,
                 "firmware": self.firmware, "settings": self.settings, "recent": self.recent[:12],
-                "layout": self.layout, "written": self.written, "owed": self.owed}
+                "layout": self.layout, "written": self.written, "names": self.names,
+                "owed": self.owed}
 
     @property
     def name(self) -> str:
@@ -183,7 +189,7 @@ class Tree:
                       "memory": memory, "current_movie": current}
             self.last_error = ""
             if memory is not None:
-                self.stored_names = [str(m.get("name") or "") for m in memory.get("movies") or []]
+                self.stored_names = [self.stored_name(m) for m in memory.get("movies") or []]
         except TwinklyError as err:
             status = {"online": False, "error": str(err)}
             self.last_error = str(err)
@@ -196,6 +202,12 @@ class Tree:
 
     def forget_status(self) -> None:
         self._status = None
+
+    def stored_name(self, movie: dict) -> str:
+        """The name of a movie in memory: the look's own as it was written,
+        or what the lights call one this add-on did not write."""
+        uid = str(movie.get("unique_id", "")).upper()
+        return self.names.get(uid) or str(movie.get("name") or "Unnamed")
 
     async def before(self) -> dict:
         """What the lights are doing, for put_back; {} when they do not say."""
@@ -326,13 +338,15 @@ class Trees:
 
     def stored_names(self) -> set[str]:
         """Every name the lights' memories carry, as last read (no request)."""
-        return {n.lower() for t in self.items.values() for n in t.stored_names if n}
+        return {n.lower() for t in self.items.values() for n in t.stored_names}
 
     def uid_map(self, tree: Tree) -> dict[str, dict]:
+        """Whose movie is whose. Of looks drawn alike, a person's own wins over
+        a built-in one, and the newest of theirs over an older."""
         out = {}
-        for look in self.looks.all():
+        for look in sorted(self.looks.all(), key=lambda lk: lk.get("preset", False)):
             try:
-                out[effects.movie_uid(look, tree.leds, tree.profile)] = look
+                out.setdefault(effects.movie_uid(look, tree.leds, tree.profile), look)
             except ValueError:
                 continue
         return out
@@ -359,7 +373,7 @@ class Trees:
             for movie in memory["movies"]:
                 uid = str(movie.get("unique_id", "")).upper()
                 look = uids.get(uid)
-                stored_name = movie.get("name") or "Unnamed"
+                stored_name = tree.stored_name(movie)
                 # A look is shown by its name now, not the one it was written
                 # under (a rename keeps the movie). A movie written from a look
                 # since edited or deleted is ours but no longer that look.
@@ -498,13 +512,13 @@ class Trees:
             self._owe(tree, False)
             note = "" if back == kept else f" {back} of {kept} kept looks were written back; the rest did not fit."
         except TwinklyError as err:
-            _LOG.warning("Writing the kept looks back to %s stopped: %s", tree.name, err)
+            _LOG.warning("Writing the kept looks back to %s stopped: %s", tree.name, err.for_log())
             note = (" Not all the kept looks could be written back. Use Write the kept looks to my lights "
                     "on the My lights tab in BRUH Twinkly.")
         try:  # a write may have switched the lights off or to another look
             await tree.client.play_movie(movie_id)
         except TwinklyError as err:
-            _LOG.warning("%s did not go back to %s: %s", tree.name, look["name"], err)
+            _LOG.warning("%s did not go back to %s: %s", tree.name, look["name"], err.for_log())
         return note
 
     async def _go_back(self, tree: Tree, undo: dict, skip=frozenset()) -> None:
@@ -519,7 +533,7 @@ class Trees:
                 try:
                     await self._write_lineup(tree, skip=skip)
                 except TwinklyError as err:
-                    _LOG.warning("Writing the kept looks back to %s stopped: %s", tree.name, err)
+                    _LOG.warning("Writing the kept looks back to %s stopped: %s", tree.name, err.for_log())
                 if before.get("mode") == "movie":
                     was = {m.get("id"): m.get("unique_id") for m in undo.get("movies") or []}
                     now = {m.get("unique_id"): m.get("id")
@@ -530,7 +544,7 @@ class Trees:
                     before = {**before, "movie_id": now[uid] if uid in now else next(iter(now.values()))}
             await tree.put_back(before)
         except TwinklyError as err:
-            _LOG.info("Could not put %s back after a write that failed: %s", tree.name, err)
+            _LOG.info("Could not put %s back after a write that failed: %s", tree.name, err.for_log())
         finally:
             tree.forget_status()
 
@@ -566,8 +580,10 @@ class Trees:
         if look.get("id"):
             tree.written.pop(uid, None)
             tree.written[uid] = look["id"]
+            tree.names[uid] = look["name"]
             for old in list(tree.written)[:-WRITTEN_MAX]:
                 del tree.written[old]
+            tree.names = {k: v for k, v in tree.names.items() if k in tree.written}
             self.save()
         if before is not None and memory is not None:
             after = await tree.client.movies()

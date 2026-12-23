@@ -72,11 +72,11 @@ configuration:
   backup_keep_count:
     name: Backups to keep
     description: >-
-      How many of the newest snapshots are always kept. Older ones are
-      pruned only when nobody was online and nobody asked for them;
-      snapshots taken during or around play, by hand, or before a restore,
-      a world change or a companion change are always kept, and so is the
-      last one of every day. 48 is about two days at hourly backups.
+      How many of the newest snapshots are always kept. Everything from the
+      last two days stays too, and every backup you made yourself. One made
+      before a restore, a world change or a companion change stays for 90
+      days. Of the rest, one a day is kept for 30 days, then one a week.
+      48 is about two days at hourly backups.
   backup_use_git:
     name: Incremental backups
     description: >-
