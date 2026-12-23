@@ -2945,6 +2945,11 @@ function showRouted(res) {
       : "working out the automation — it lands on Today, and nothing runs "
         + "until you accept it");
   }
+  // On brAIn's timer (⚙ › Scheduled events), or refused: said either way.
+  if (res.timed) {
+    said.push(String(res.timed.say || `brAIn will not do that: ${res.timed.refused}`)
+      .replace(/\.$/, ""));
+  }
   if ("learning" in res) {
     said.push(res.learning ? `studying ${res.learning} in the background`
       : "studying what brAIn knows least about");
@@ -2961,7 +2966,8 @@ function showRouted(res) {
   }
   if (said.length) {
     const text = said.join("; ");
-    toast(text.charAt(0).toUpperCase() + text.slice(1) + ".");
+    // brAIn's name keeps its own capitals, at the start of a sentence too.
+    toast((/^brAIn\b/.test(text) ? text : text.charAt(0).toUpperCase() + text.slice(1)) + ".");
   }
 }
 
@@ -3914,7 +3920,7 @@ function renderSettingsForm(data) {
 // answer null (an ingress iframe may be refused storage), so Account is the
 // fallback.
 const SET_SECTIONS = ["features", "dashboard", "account", "usage", "permissions", "notifications",
-                      "sources", "personality", "minecraft", "instructions",
+                      "scheduled", "sources", "personality", "minecraft", "instructions",
                       "diagnostics", "developer", "guide"];
 const SET_SECTION_KEY = "brain.set.section";
 // Where the list sits beside the section rather than in front of it. The
@@ -3931,6 +3937,7 @@ const SET_LOADERS = {
   features: () => loadFeatures(),
   dashboard: () => loadDashboard(),
   permissions: () => loadSetHouseRules(),
+  scheduled: () => loadScheduled(),
   sources: () => { loadCameras(); loadSetCalendars(); loadClaudeSource(); loadClaudeConnector(); },
   personality: () => loadPersonality(),
   minecraft: () => loadMinecraft(),
@@ -3971,7 +3978,9 @@ function showSettingsSection(name, load = true) {
     b.setAttribute("aria-selected", on ? "true" : "false");
   });
   prefSet(SET_SECTION_KEY, name);
-  if (load && !setShown.has(name)) {
+  // Scheduled events is the one section that is about the next few minutes:
+  // coming back to it reads it, and starts its own refresh, again.
+  if (load && (name === "scheduled" || !setShown.has(name))) {
     setShown.add(name);
     if (SET_LOADERS[name]) SET_LOADERS[name]();
   }
@@ -4183,6 +4192,7 @@ function renderSetSummaries(data) {
     if (typeof d.personality_summary === "string") {
       setSummary("setSumPersonality", d.personality_summary);
     }
+    if (d.scheduled) paintSchedSummary(d.scheduled.waiting, d.scheduled.next_at);
     const cams = Array.isArray(st.camera_confirm) ? st.camera_confirm.length : null;
     const cals = Array.isArray(st.occasion_calendars) ? st.occasion_calendars.length : null;
     if (cams !== null || cals !== null) {
@@ -20370,6 +20380,143 @@ $("#setHouseRulesSave").addEventListener("click", async () => {
     if (advancedLoaded) loadDiagnostics();
   } catch (err) {
     toast("Could not save the rules: " + err);
+  } finally {
+    btn.disabled = false;
+  }
+});
+
+// ---------------------------------------------------- ⚙ › Scheduled events
+//
+// The timed actions (`panel/timed_actions.py`): what brAIn was asked to do
+// once, later. `GET api/timed` is the whole screen, and a Stop answers with
+// it again. It is read every few seconds only while it is the section on
+// screen, and the rows are redrawn only when what they say has changed, so
+// a refresh never takes a press or the focus from under somebody.
+
+let schedTimer = null;
+const SCHED_POLL_MS = 5000;
+const SCHED_VIA = { voice: "by voice", chat: "in the chat", terminal: "in the terminal",
+                    panel: "in brAIn", morph: "on the dashboard", reply: "in a reply",
+                    connector: "from the Claude app", service: "from Home Assistant" };
+
+// "9:05 PM" today, the day in front of it on any other.
+function schedClock(epoch) {
+  const today = new Date(epoch * 1000).toDateString() === new Date().toDateString();
+  return today ? fmtClock(epoch) : fmtDayClock(epoch);
+}
+
+function schedIn(epoch) {
+  const s = Math.round(epoch - Date.now() / 1000);
+  if (s <= 0) return "now";
+  if (s < 60) return "in less than a minute";
+  const m = Math.round(s / 60);
+  if (m < 60) return `in ${m} minute${m === 1 ? "" : "s"}`;
+  const h = Math.floor(m / 60);
+  return `in ${h} hour${h === 1 ? "" : "s"}${m % 60 ? ` ${m % 60} min` : ""}`;
+}
+
+function paintSchedSummary(waiting, nextAt) {
+  setSummary("setSumScheduled", !waiting ? "Nothing waiting"
+    : `${waiting} waiting` + (nextAt ? ` · next at ${schedClock(nextAt)}` : ""));
+}
+
+const SCHED_STEP = { done: "done", failed: "could not be done", skipped: "not done",
+                     missed: "missed", stopped: "cancelled" };
+
+function schedSteps(t) {
+  return "<ul>" + t.steps.map((s) => `<li>${esc(schedClock(s.at))}: ${esc(s.does)}`
+    + (s.status === "pending" ? ` (${esc(schedIn(s.at))})`
+      : ` (${esc(SCHED_STEP[s.status] || s.status)})`) + "</li>").join("") + "</ul>";
+}
+
+function schedAsked(t) {
+  return t.created ? `Asked ${SCHED_VIA[t.via] ? SCHED_VIA[t.via] + " " : ""}at ${
+    schedClock(t.created)}` : "";
+}
+
+// How one ended, in a sentence, with the reason when it did not go to plan.
+function schedEnding(t) {
+  const at = t.ended_at ? ` at ${schedClock(t.ended_at)}` : "";
+  const why = t.error ? `: ${String(t.error).replace(/\.$/, "")}` : "";
+  if (t.status === "failed") return { bad: true, text: `Failed${at}${why}.` };
+  if (t.status === "missed") return { bad: true, text: `Missed${why}.` };
+  // A stop whose ending did not work left something on: that is a failure.
+  if (t.status === "stopped") return { bad: !!t.error, text: `Stopped${at}${why}.` };
+  return { bad: false, text: `Done${at}.` };
+}
+
+function schedRow(t) {
+  const asked = schedAsked(t);
+  if (t.can_stop) {
+    const after = t.status === "running" && t.stop_runs
+      ? `Stopping it does this at once: ${t.stop_runs}.` : "";
+    return `<div class="schedrow"><div><b>${esc(t.title)}</b>${schedSteps(t)}`
+      + [after, asked].filter(Boolean).map((w) => `<p class="schedmeta">${esc(w)}</p>`).join("")
+      + `</div><button type="button" class="btn" data-sched-stop="${Number(t.id)}"`
+      + ` aria-label="Stop: ${esc(t.title)}">Stop</button></div>`;
+  }
+  const end = schedEnding(t);
+  return `<div class="schedrow"><div><b>${esc(t.title)}</b>`
+    + `<div${end.bad ? ' class="schedbad"' : ""}>${esc(end.text)}</div>`
+    + (t.steps.length > 1 ? schedSteps(t) : "")
+    + (asked ? `<p class="schedmeta">${esc(asked)}</p>` : "") + "</div></div>";
+}
+
+function schedPut(host, html) {
+  if (!host || host.dataset.drawn === html) return;
+  const held = host.contains(document.activeElement)
+    ? document.activeElement.dataset.schedStop : "";
+  host.innerHTML = html;
+  host.dataset.drawn = html;
+  const again = held && host.querySelector(`[data-sched-stop="${held}"]`);
+  if (again) again.focus({ preventScroll: true });
+}
+
+function paintScheduled(data) {
+  const waiting = data.tasks || [];
+  const done = data.finished || [];
+  const group = (rows) => `<div class="setgroup">${rows.map(schedRow).join("")}</div>`;
+  schedPut($("#schedWaiting"), waiting.length ? group(waiting)
+    : '<p class="hint">Nothing is waiting. Say or type something like “turn off the '
+      + "lamp in five minutes” and it is listed here until it is done.</p>");
+  schedPut($("#schedDone"), done.length ? group(done) : "");
+  $("#schedDoneHead").hidden = !done.length;
+  paintSchedSummary(waiting.length, waiting.length ? waiting[0].next_at : 0);
+}
+
+const schedShown = () => currentView === "settings" && !$("#setsecScheduled").hidden;
+
+async function loadScheduled() {
+  clearTimeout(schedTimer);
+  if (!document.hidden) {
+    try {
+      paintScheduled(await api("api/timed"));
+      $("#schedNote").textContent = "";
+    } catch (e) {
+      // What is drawn stays, and says that it may be behind.
+      $("#schedNote").textContent = "brAIn could not read this list just now. Trying again.";
+      const first = $("#schedWaiting");
+      if (!first.dataset.drawn) first.textContent = "";
+    }
+  }
+  clearTimeout(schedTimer);
+  // Leaving the section is the end of the refresh; coming back starts it.
+  schedTimer = setTimeout(() => { if (schedShown()) loadScheduled(); }, SCHED_POLL_MS);
+}
+
+$("#schedWaiting").addEventListener("click", async (ev) => {
+  const btn = ev.target.closest("[data-sched-stop]");
+  if (!btn) return;
+  btn.disabled = true;
+  try {
+    const out = await api(`api/timed/${btn.dataset.schedStop}/stop`, { method: "POST", body: "{}" });
+    toast(out.say || "Stopped.");
+    paintScheduled(out);
+  } catch (e) {
+    let why = e.message;
+    try { why = JSON.parse(e.message).error || why; } catch (x) { /* plain words already */ }
+    toast(`Could not stop it: ${why}`);
+    loadScheduled();
   } finally {
     btn.disabled = false;
   }

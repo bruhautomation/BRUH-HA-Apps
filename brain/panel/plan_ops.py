@@ -145,7 +145,8 @@ def _clean_call(raw: dict) -> dict:
     domain, service = _service_pair(raw.get("domain"), raw.get("service"))
     target = raw.get("target") if isinstance(raw.get("target"), dict) else {}
     data = raw.get("data") if isinstance(raw.get("data"), dict) else {}
-    _no_scope(target, data)
+    # A `target` left inside the data is held to the same rule.
+    _no_scope(target, data, data.get("target"))
     named = []
     for source in (target.get("entity_id"), data.get("entity_id"),
                    raw.get("entity_id"), raw.get("entities")):

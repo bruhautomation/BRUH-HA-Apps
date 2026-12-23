@@ -358,7 +358,8 @@ def intent_requests_dir(hass: HomeAssistant) -> str:
     return hass.config.path(SHARED_DIR, INTENT_REQUESTS_DIRNAME)
 
 
-def write_intent(hass: HomeAssistant, sentence: str, via: str = "") -> bool:
+def write_intent(hass: HomeAssistant, sentence: str, via: str = "",
+                 person: bool = False) -> bool:
     """Drop one sentence for the add-on to turn into a one-off automation.
 
     `write_request`'s three rules, for the same three reasons — the
@@ -370,7 +371,7 @@ def write_intent(hass: HomeAssistant, sentence: str, via: str = "") -> bool:
     It is `brain.intent`'s half of a wire format the add-on's
     `intents.request` writes the other half of, and `tests/test_intents.py`
     drives this one straight into the add-on's parser rather than writing
-    the shape down twice.
+    the shape down twice. ``person`` says a signed-in person made the call.
     """
     text = str(sentence or "").strip()[:300]
     if not text:
@@ -383,6 +384,8 @@ def write_intent(hass: HomeAssistant, sentence: str, via: str = "") -> bool:
     scratch = target + ".tmp"
     body = {"ts": int(time.time()), "sentence": text,
             "via": str(via or "")[:32]}
+    if person:
+        body["person"] = True
     try:
         os.makedirs(directory, exist_ok=True)
         with open(scratch, "w", encoding="utf-8") as fh:

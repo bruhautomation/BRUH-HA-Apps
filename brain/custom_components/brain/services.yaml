@@ -233,11 +233,12 @@ minecraft_job:
 intent:
   name: Do this once
   description: >-
-    Say one thing you want to happen next time, in a sentence. brAIn works out which
-    automation would do it, and offers it in Needs you with a replay of how often
-    that trigger would have fired — nothing is enabled until you accept it. What gets
-    written runs once and switches itself off, and stays in your automations, saying it
-    fired, until you delete it.
+    Say one thing you want to happen, in a sentence. Something simple on a timer ("turn
+    the fan off in ten minutes") brAIn does itself when you make the call, with no
+    automation, and lists it in its settings under Scheduled events. For anything that
+    waits for something to happen, or sent by an automation, brAIn works out which
+    automation would do it and offers it in Needs you; nothing is enabled until you
+    accept it, and it runs once and switches itself off.
   fields:
     sentence:
       name: Sentence

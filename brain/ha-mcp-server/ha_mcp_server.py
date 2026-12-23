@@ -2724,29 +2724,121 @@ def report_bug(addon, title, what, evidence="", asked="", done_when="", ui=False
         "asked": asked, "done_when": done_when, "ui": ui is True})
 
 
+TIMED_UNREADABLE = (
+    "Home Assistant's exposure settings could not be read, so brAIn cannot tell "
+    "which scheduled events this voice agent may hear about or stop. Tell the "
+    "user; do not try another way.")
+
+
+def _timed_step(step):
+    """One step as the panel will read it, or the sentence that refuses it.
+
+    The panel takes a step's entities from `entities` and from its data's
+    own `entity_id`, in any case, so both are folded into the one list that
+    is checked here AND sent: what was checked is what runs. Anything else
+    a step carries is left behind.
+    """
+    if not isinstance(step, dict):
+        return None, "each step has to be an object"
+    domain = str(step.get("domain") or "").strip().lower()
+    service = str(step.get("service") or "").strip().lower()
+    data = step.get("data") or {}
+    if not isinstance(data, dict):
+        return None, "a step's data has to be an object"
+    data = dict(data)
+    named = [e.lower() for e in _dedupe(
+        _entity_values(step.get("entities"))
+        + _entity_values(data.pop("entity_id", None)))]
+    if not named or not all(ENTITY_ID_RE.match(e) for e in named):
+        return None, ("each step names the devices it acts on one by one, by "
+                      "entity id, in entities")
+    return {"after_minutes": step.get("after_minutes"), "domain": domain,
+            "service": service, "entities": named, "data": data,
+            "ends": step.get("ends") is True}, None
+
+
+def _timed_refusal(step):
+    """Why this step's call would be refused if it were made now, or None.
+
+    `call_service`'s own rules in `call_service`'s own order
+    (`_call_refusal`), so a delay is never a way round one of them: what an
+    agent may not reach, a service on its blocked list, the game chat's
+    scope. YOLO mode stands them down as it does there — except for an agent
+    limited to exposed entities, whose limit a timer always keeps.
+    """
+    domain, service = step["domain"], step["service"]
+    data = {**step["data"], "entity_id": step["entities"]}
+    game = _minecraft_chat_refusal(domain, service, data)
+    if game:
+        return game
+    if yolo_mode() and not EXPOSED_ONLY:
+        return None
+    script = _script_service_target(domain, service)
+    return _call_refusal(domain, service, data, script,
+                         [script] if script else [])
+
+
+def _timed_mine(row):
+    """Whether this agent may hear about, or stop, one scheduled event: every
+    entity in every step is exposed to it. One that names none is not."""
+    named = row.get("entities") if isinstance(row, dict) else None
+    return (isinstance(named, list) and bool(named)
+            and all(_entity_exposed(e) for e in named))
+
+
+def _timed_visible(answer):
+    """The panel's answer without the events an exposed-only agent may not
+    hear about. Every answer that carries the list goes through here."""
+    if not EXPOSED_ONLY or not isinstance(answer, dict):
+        return answer
+    return {k: [r for r in v if _timed_mine(r)]
+            if k in ("tasks", "finished") and isinstance(v, list) else v
+            for k, v in answer.items()}
+
+
 def timed_action(action="list", title="", said="", steps=None, id=None):
-    """Start, stop or list brAIn's timed actions: a few service calls at
+    """Start, stop or list brAIn's scheduled events: a few service calls at
     set moments ("water the garden for 90 minutes"), run by brAIn itself
-    with no automation written. Through the panel, which checks every step
-    exactly as it checks one read from a sentence (the protected list, the
-    tripwire, never unlocking, disarming or opening a garage, door or gate)
-    and runs each one through the same chokepoint as every panel call."""
+    with no automation written.
+
+    Every step is checked here as the call it will become, before anything
+    is sent, and one refused step refuses the request. The panel then checks
+    each again (the protected list, the tripwire, never unlocking, disarming
+    or opening a garage, door or gate) and once more as it runs it."""
     action = str(action or "list").strip().lower()
-    if action == "list":
-        return _panel_send("GET", "/api/timed")
-    if action == "stop":
-        try:
-            task_id = int(id)
-        except (TypeError, ValueError):
-            return {"error": "stop needs the id of a timed action (list them first)"}
-        return _panel_send("POST", f"/api/timed/{task_id}/stop", {})
     if action == "start":
         if not isinstance(steps, list) or not steps:
             return {"error": "start needs steps: [{after_minutes, domain, service, entities, ends}]"}
+        clean = []
+        for raw in steps:
+            step, why = _timed_step(raw)
+            refused = {"error": why} if why else _timed_refusal(step)
+            if refused:
+                return refused
+            clean.append(step)
         return _panel_send("POST", "/api/timed", {
-            "title": title, "said": said or title, "steps": steps,
-            "via": "chat"})
-    return {"error": "action must be start, stop or list"}
+            "title": title, "said": said or title, "steps": clean,
+            "via": _channel() or "chat"})
+    if action not in ("list", "stop"):
+        return {"error": "action must be start, stop or list"}
+    if EXPOSED_ONLY and _exposure() is None:
+        return {"error": TIMED_UNREADABLE}
+    if action == "list":
+        return _timed_visible(_panel_send("GET", "/api/timed"))
+    try:
+        task_id = int(id)
+    except (TypeError, ValueError):
+        return {"error": "stop needs the id of a scheduled event (list them first)"}
+    if EXPOSED_ONLY:
+        # Asked of the list this agent may see, so one about a device it may
+        # not see answers exactly as one that does not exist.
+        listing = _timed_visible(_panel_send("GET", "/api/timed"))
+        if not isinstance(listing, dict) or listing.get("error"):
+            return listing
+        if not any(r.get("id") == task_id for key in ("tasks", "finished")
+                   for r in listing.get(key) or []):
+            return {"error": "there is no such scheduled event"}
+    return _timed_visible(_panel_send("POST", f"/api/timed/{task_id}/stop", {}))
 
 
 def note_personality_change(text):
@@ -11652,13 +11744,14 @@ TOOLS = [
     {
         "name": "timed_action",
         "description": (
-            "Do something now and undo it later, or do it after a delay, "
-            "without writing an automation: \"water the garden for 90 "
-            "minutes\", \"in an hour turn on the porch light\". brAIn runs "
-            "the steps itself and lists them, each stoppable, in the panel "
-            "and in Morph. Use it whenever somebody asks for something once "
-            "on a timer, and an automation only for something that should "
-            "happen every time. Each step is minutes from now (0 to 1440), "
+            "Do something once, after a delay, at a time in the next day or "
+            "for a while, without writing an automation: \"in five minutes "
+            "turn off the lamp\", \"water the garden for 90 minutes\". brAIn "
+            "runs the steps itself; list says what is waiting and what "
+            "finished, stop cancels one, and the person sees them in ⚙ › "
+            "Scheduled events. Something that repeats, or that waits for "
+            "something to happen, is an automation and never this. "
+            "Each step is minutes from now (0 to 1440), "
             "a service of the device's own kind and the entity ids it acts "
             "on; the step that puts things back is the last, with ends: "
             "true. It refuses unlocking, disarming, opening a garage, door "
@@ -11691,7 +11784,7 @@ TOOLS = [
                     },
                 },
                 "id": {"type": "integer",
-                       "description": "Which timed action to stop"},
+                       "description": "Which one to stop, from list"},
             },
             "required": ["action"],
         },
@@ -12275,7 +12368,7 @@ VOICE_REFUSED_TOOLS = frozenset({
     "get_health", "get_error_log", "fire_event", "get_supervisor_info",
     "reload_config", "offer_resolutions", "explain_decision",
     "notification_history", "search_conversations",
-    "bruh_addon_status", "report_bug", "screenshot_panel", "timed_action",
+    "bruh_addon_status", "report_bug", "screenshot_panel",
     "note_personality_change", "assistant_exposure", "set_assistant_exposure",
     "edit_dashboard",
 })
@@ -12392,7 +12485,7 @@ ALWAYS_LOAD_TOOLS = frozenset({
     "control_light", "control_climate", "control_media_player",
     "control_cover", "control_fan", "control_switch", "control_lock",
     "control_alarm", "control_vacuum", "activate_scene", "run_script",
-    "call_service", "get_entity_state", "get_all_states",
+    "call_service", "timed_action", "get_entity_state", "get_all_states",
     "get_history", "get_statistics", "get_weather_forecast", "remember_fact",
     "print_label", "label_printer_status", "bright_show", "minecraft_teleport",
     "minecraft_status", "bambu_status", "bambu_print", "bambu_control",
@@ -12560,7 +12653,8 @@ def tools_for_channel():
 INSTRUCTIONS = (
     "Home Assistant, through brAIn. Find entities with get_all_states (domain, "
     "name_filter) or get_areas; one in full with get_entity_state. Act with the "
-    "control_* tools, activate_scene, run_script, or call_service. Over time: "
+    "control_* tools, activate_scene, run_script, or call_service; once, later or for "
+    "a while: timed_action. Over time: "
     "get_history (up to 7 days), get_statistics (longer). Why something changed: "
     "explain_change. What is normal: what_is_normal. Automations: "
     "get_automation_config, get_automation_trace; test an idea with "
@@ -12604,7 +12698,8 @@ CONNECTOR_INSTRUCTIONS = (
 VOICE_INSTRUCTIONS = (
     "Home Assistant, for a voice assistant. Act on the entity ids in your "
     "area map directly — control_* tools, activate_scene, run_script, "
-    "call_service — in your first response. You reach only what Home "
+    "call_service — in your first response; once, later or for a while: "
+    "timed_action. You reach only what Home "
     "Assistant exposes to Assist; a refusal is final: say so in one sentence "
     "and do not look for another route. Labels, the Minecraft server, the "
     "light show and the 3D printers: print_label, minecraft_*, bright_show, "

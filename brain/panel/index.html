@@ -1193,6 +1193,8 @@
         <span class="setnavname">Permissions</span><span class="setnavsum" id="setSumPermissions">Whether brAIn asks before it acts</span></button>
       <button type="button" class="setnavbtn" data-sec="notifications" role="tab" aria-controls="setsecNotify">
         <span class="setnavname">Notifications</span><span class="setnavsum" id="setSumNotify">What reaches your phone</span></button>
+      <button type="button" class="setnavbtn" data-sec="scheduled" role="tab" aria-controls="setsecScheduled">
+        <span class="setnavname">Scheduled events</span><span class="setnavsum" id="setSumScheduled">What brAIn will do once, later</span></button>
       <button type="button" class="setnavbtn" data-sec="sources" role="tab" aria-controls="setsecSources">
         <span class="setnavname">Sources</span><span class="setnavsum" id="setSumSources">What brAIn may look at and learn from</span></button>
       <button type="button" class="setnavbtn" data-sec="personality" role="tab" aria-controls="setsecPersonality">
@@ -1598,6 +1600,26 @@
                 in quiet hours, then on the phone as usual.</span></span></label>
             </div>
           </div>
+        </div>
+      </section>
+
+      <!-- What brAIn was asked to do once, on a timer (`timed_actions`,
+           GET /api/timed): what is about to happen with a Stop on each, then
+           how the last ones ended. Read again every few seconds while it is
+           the section on screen (`loadScheduled`). -->
+      <section class="setsec" id="setsecScheduled" data-sec="scheduled" role="tabpanel" hidden>
+        <header class="setsechead">
+          <button type="button" class="setback" aria-label="All settings">‹ Settings</button>
+          <h2 class="setsecname">Scheduled events</h2>
+        </header>
+        <div class="setsecbody">
+          <p class="hint">What brAIn was asked to do once, later or for a while. Something that
+            repeats is an automation, and is listed in Home Assistant instead.</p>
+          <h4 class="sethead">Waiting</h4>
+          <div id="schedWaiting"><p class="hint">Loading…</p></div>
+          <h4 class="sethead" id="schedDoneHead" hidden>Finished</h4>
+          <div id="schedDone"></div>
+          <p id="schedNote" class="hint tight" role="status"></p>
         </div>
       </section>
 
