@@ -9,7 +9,9 @@ from __future__ import annotations
 import csv
 import io
 import json
+import re
 import uuid
+from datetime import date
 
 import dates
 from store import (BOX_COLUMNS, COLORS, MAX_NOTES, MAX_TEXT, BoxError, _repeat, _steps)
@@ -53,8 +55,28 @@ def _number(value, empty=0.0):
     return round(number, 2) if 0 <= number <= 10_000_000 else empty
 
 
-def _day(value) -> str | None:
+# A spreadsheet's own dates: 1/7/2027, 7.1.2027, 1/7/27, with a time after.
+_SLASHED = re.compile(r"(\d{1,2})[/.-](\d{1,2})[/.-](\d{4}|\d{2})(?:[ ,T].*)?$")
+DAY_COLUMNS = ("date", "start_date", "completed_date")
+
+
+def _day_first(rows: list[dict]) -> bool:
+    """Whether the file writes the day before the month. One date only makes
+    sense one way (13/2/2027), and the whole file is read that way."""
+    found = [m for row in rows for c in DAY_COLUMNS
+             if (m := _SLASHED.match(str(row.get(c) or "").strip()))]
+    return any(int(m[1]) > 12 for m in found) and not any(int(m[2]) > 12 for m in found)
+
+
+def _day(value, day_first: bool = False) -> str | None:
     day = dates.parse(value)
+    if day is None and (m := _SLASHED.match(str(value or "").strip())):
+        first, second, year = int(m[1]), int(m[2]), int(m[3])
+        month, number = (second, first) if day_first else (first, second)
+        try:
+            day = date(year + 2000 if year < 100 else year, month, number)
+        except ValueError:
+            return None
     return day.isoformat() if day else None
 
 
@@ -110,13 +132,17 @@ def read(text: str) -> dict:
 
     for lb in listed:
         label(str(lb.get("name") or ""), str(lb.get("color") or ""))
-    boxes, skipped, seen = [], 0, set()
+    boxes, skipped, undated, seen = [], 0, 0, set()
+    named = []
     for row in raw:
         got = {}
         for key, value in row.items():
             ours = KNOWN.get(str(key or "").strip().lower().replace(" ", "_"))
             if ours and got.get(ours) in (None, ""):
                 got[ours] = value
+        named.append(got)
+    day_first = _day_first(named)
+    for got in named:
         title = " ".join(str(got.get("text") or "").split())
         if not title:
             skipped += 1
@@ -128,7 +154,8 @@ def read(text: str) -> dict:
         name = str(got.get("label") or "")
         done = _yes(got.get("completed"))
         progress = 100 if done else min(int(_number(got.get("progress"))), 95)
-        due = _day(got.get("date"))
+        due = _day(got.get("date"), day_first)
+        undated += bool(str(got.get("date") or "").strip()) and due is None
         try:
             repeat, steps = _repeat(_parsed(got.get("repeat")), due), _steps(_parsed(got.get("steps")))
         except BoxError:
@@ -137,8 +164,8 @@ def read(text: str) -> dict:
             "id": key, "text": title[:MAX_TEXT], "notes": str(got.get("notes") or "")[:MAX_NOTES],
             "label": label(label_names.get(name, name), str(got.get("color") or "").lower()),
             "area": str(got.get("area") or "").strip()[:80], "date": due,
-            "start_date": _day(got.get("start_date")),
-            "completed": done, "completed_date": _day(got.get("completed_date")) if done else None,
+            "start_date": _day(got.get("start_date"), day_first),
+            "completed": done, "completed_date": _day(got.get("completed_date"), day_first) if done else None,
             "hours": _number(got.get("hours")), "cost": _number(got.get("cost")),
             "hours_spent": _number(got.get("hours_spent"), None),
             "cost_spent": _number(got.get("cost_spent"), None),
@@ -163,7 +190,8 @@ def read(text: str) -> dict:
                                   b["label"].lower(), b["text"].lower()))
         for index, box in enumerate(group):
             box["sort_order"] = float(index + 1)
-    return {"boxes": boxes, "labels": list(labels.values()), "skipped": skipped}
+    return {"boxes": boxes, "labels": list(labels.values()), "skipped": skipped,
+            "undated": undated}
 
 
 def preview(parsed: dict, here: set[str]) -> dict:
@@ -171,7 +199,7 @@ def preview(parsed: dict, here: set[str]) -> dict:
     return {"boxes": len(boxes), "open": sum(not b["completed"] for b in boxes),
             "done": sum(b["completed"] for b in boxes),
             "already": sum(b["id"] in here for b in boxes), "skipped": parsed["skipped"],
-            "labels": [lb["name"] for lb in parsed["labels"]],
+            "undated": parsed["undated"], "labels": [lb["name"] for lb in parsed["labels"]],
             "sample": [b["text"] for b in boxes[:5]]}
 
 
