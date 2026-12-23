@@ -2,7 +2,7 @@
 
 All notable changes to **brAIn**, newest first. This project adheres to [Semantic Versioning](https://semver.org).
 
-## 5.5.185
+## 5.5.186
 
 ### Added
 
@@ -21,6 +21,12 @@ All notable changes to **brAIn**, newest first. This project adheres to [Semanti
 ### Security
 
 - Each step of a scheduled event is checked against the asking agent's own limits before it is taken on, so an agent's Blocked services list and the Minecraft game chat's limits hold for something done later as they do for something done now. (#2560)
+
+## 5.5.185
+
+### Added
+
+- brAIn reads and changes [Boxes](https://www.bruhautomation.com/boxes/), the new app for the projects around your house. Ask what is overdue, how many hours the yard still needs or what a finished project cost, and have it add, change, finish or undo a box. Voice can do all of that except delete, which is typed. The tools are listed only when Boxes' integration is in Home Assistant, and nothing brAIn runs on its own can change your list.
 
 ## 5.5.184
 

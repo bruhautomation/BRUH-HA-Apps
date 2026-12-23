@@ -1,0 +1,340 @@
+{
+  "config": {
+    "step": {
+      "user": {
+        "title": "Boxes",
+        "description": "Connect Home Assistant to the Boxes app. The app must be installed and running. It usually sets this up itself from the tile under Discovered.",
+        "data": {
+          "host": "App hostname",
+          "port": "Port"
+        }
+      },
+      "hassio_confirm": {
+        "title": "Boxes",
+        "description": "Set up Boxes so Home Assistant gets a to-do list, a calendar, sensors, dashboard cards and actions for your boxes?"
+      }
+    },
+    "abort": {
+      "already_configured": "Boxes is already set up."
+    }
+  },
+  "entity": {
+    "sensor": {
+      "open": {
+        "name": "Open"
+      },
+      "active": {
+        "name": "Active"
+      },
+      "due_today": {
+        "name": "Due today"
+      },
+      "overdue": {
+        "name": "Overdue"
+      },
+      "done_this_month": {
+        "name": "Finished this month"
+      },
+      "hours_to_go": {
+        "name": "Hours to go"
+      },
+      "cost_to_go": {
+        "name": "Cost to go"
+      }
+    }
+  },
+  "services": {
+    "add_box": {
+      "name": "Add a box",
+      "description": "Add something to do.",
+      "fields": {
+        "text": {
+          "name": "What",
+          "description": "What there is to do."
+        },
+        "notes": {
+          "name": "Notes",
+          "description": "Anything to remember about it."
+        },
+        "label": {
+          "name": "Label",
+          "description": "The name of a label you have, or none."
+        },
+        "area": {
+          "name": "Room",
+          "description": "Where in the house it is."
+        },
+        "date": {
+          "name": "Due",
+          "description": "The day it is due. Empty takes the date off."
+        },
+        "hours": {
+          "name": "Hours, planned",
+          "description": "How long it should take."
+        },
+        "cost": {
+          "name": "Cost, planned",
+          "description": "What it should cost, in Home Assistant's currency."
+        },
+        "hours_spent": {
+          "name": "Hours, actual",
+          "description": "How long it took."
+        },
+        "cost_spent": {
+          "name": "Cost, actual",
+          "description": "What it cost."
+        },
+        "progress": {
+          "name": "Progress",
+          "description": "0 to 100. Above 0 makes it Active, and 100 finishes it."
+        },
+        "active": {
+          "name": "Active",
+          "description": "Put it with the Active boxes, or take it back out."
+        },
+        "steps": {
+          "name": "Steps",
+          "description": "The whole list of steps, in order. A step already there keeps its tick."
+        },
+        "repeat_every": {
+          "name": "Repeat every",
+          "description": "With Repeat unit: 2 and week is every two weeks."
+        },
+        "repeat_unit": {
+          "name": "Repeat unit",
+          "description": "day, week, month or year. never stops it repeating."
+        },
+        "repeat_from": {
+          "name": "Repeat from",
+          "description": "due counts from the due date, done from the day it is finished."
+        },
+        "by": {
+          "name": "By",
+          "description": "Optional. The name History shows for this change."
+        }
+      }
+    },
+    "update_box": {
+      "name": "Change a box",
+      "description": "Change what you name and leave the rest of the box as it is.",
+      "fields": {
+        "box": {
+          "name": "Box",
+          "description": "Its name, part of its name when only one box matches, or its id."
+        },
+        "text": {
+          "name": "New name",
+          "description": "What to call it instead."
+        },
+        "notes": {
+          "name": "Notes",
+          "description": "Anything to remember about it."
+        },
+        "label": {
+          "name": "Label",
+          "description": "The name of a label you have, or none."
+        },
+        "area": {
+          "name": "Room",
+          "description": "Where in the house it is."
+        },
+        "date": {
+          "name": "Due",
+          "description": "The day it is due. Empty takes the date off."
+        },
+        "hours": {
+          "name": "Hours, planned",
+          "description": "How long it should take."
+        },
+        "cost": {
+          "name": "Cost, planned",
+          "description": "What it should cost, in Home Assistant's currency."
+        },
+        "hours_spent": {
+          "name": "Hours, actual",
+          "description": "How long it took."
+        },
+        "cost_spent": {
+          "name": "Cost, actual",
+          "description": "What it cost."
+        },
+        "progress": {
+          "name": "Progress",
+          "description": "0 to 100. Above 0 makes it Active, and 100 finishes it."
+        },
+        "active": {
+          "name": "Active",
+          "description": "Put it with the Active boxes, or take it back out."
+        },
+        "steps": {
+          "name": "Steps",
+          "description": "The whole list of steps, in order. A step already there keeps its tick."
+        },
+        "repeat_every": {
+          "name": "Repeat every",
+          "description": "With Repeat unit: 2 and week is every two weeks."
+        },
+        "repeat_unit": {
+          "name": "Repeat unit",
+          "description": "day, week, month or year. never stops it repeating."
+        },
+        "repeat_from": {
+          "name": "Repeat from",
+          "description": "due counts from the due date, done from the day it is finished."
+        },
+        "by": {
+          "name": "By",
+          "description": "Optional. The name History shows for this change."
+        }
+      }
+    },
+    "complete_box": {
+      "name": "Finish a box",
+      "description": "Mark a box finished today. A repeating box makes its next one.",
+      "fields": {
+        "box": {
+          "name": "Box",
+          "description": "Its name, part of its name when only one box matches, or its id."
+        },
+        "by": {
+          "name": "By",
+          "description": "Optional. The name History shows for this change."
+        }
+      }
+    },
+    "reopen_box": {
+      "name": "Reopen a box",
+      "description": "Make a finished box open again.",
+      "fields": {
+        "box": {
+          "name": "Box",
+          "description": "Its name, part of its name when only one box matches, or its id."
+        },
+        "by": {
+          "name": "By",
+          "description": "Optional. The name History shows for this change."
+        }
+      }
+    },
+    "set_progress": {
+      "name": "Set progress",
+      "description": "Say how far along a box is. Above 0 makes it Active, and 100 finishes it.",
+      "fields": {
+        "box": {
+          "name": "Box",
+          "description": "Its name, part of its name when only one box matches, or its id."
+        },
+        "progress": {
+          "name": "Progress",
+          "description": "0 to 100."
+        },
+        "by": {
+          "name": "By",
+          "description": "Optional. The name History shows for this change."
+        }
+      }
+    },
+    "check_step": {
+      "name": "Tick a step",
+      "description": "Tick one step of a box. Its progress follows, and the last step finishes it.",
+      "fields": {
+        "box": {
+          "name": "Box",
+          "description": "Its name, part of its name when only one box matches, or its id."
+        },
+        "step": {
+          "name": "Step",
+          "description": "The step, in its own words."
+        },
+        "done": {
+          "name": "Done",
+          "description": "Off clears the tick."
+        },
+        "by": {
+          "name": "By",
+          "description": "Optional. The name History shows for this change."
+        }
+      }
+    },
+    "set_active": {
+      "name": "Set active",
+      "description": "Put a box with the Active boxes, or take it back out. Its progress stays.",
+      "fields": {
+        "box": {
+          "name": "Box",
+          "description": "Its name, part of its name when only one box matches, or its id."
+        },
+        "active": {
+          "name": "Active",
+          "description": "On to make it Active."
+        },
+        "by": {
+          "name": "By",
+          "description": "Optional. The name History shows for this change."
+        }
+      }
+    },
+    "delete_box": {
+      "name": "Delete a box",
+      "description": "Delete a box. Undo brings it back.",
+      "fields": {
+        "box": {
+          "name": "Box",
+          "description": "Its name, part of its name when only one box matches, or its id."
+        },
+        "by": {
+          "name": "By",
+          "description": "Optional. The name History shows for this change."
+        }
+      }
+    },
+    "undo": {
+      "name": "Undo",
+      "description": "Take back the newest change, whoever made it.",
+      "fields": {
+        "by": {
+          "name": "By",
+          "description": "Optional. The name History shows for this change."
+        }
+      }
+    },
+    "get_boxes": {
+      "name": "Get boxes",
+      "description": "Read boxes back, with their hours and cost added up. Changes nothing.",
+      "fields": {
+        "status": {
+          "name": "Status",
+          "description": "open unless you say: open, active, overdue, done or all."
+        },
+        "query": {
+          "name": "Words",
+          "description": "Only boxes with all of these words."
+        },
+        "label": {
+          "name": "Label",
+          "description": "Only boxes with this label."
+        },
+        "area": {
+          "name": "Room",
+          "description": "Only boxes in this room."
+        },
+        "after": {
+          "name": "From",
+          "description": "The first day to include: the due date, or for a finished box the day it was finished."
+        },
+        "before": {
+          "name": "To",
+          "description": "The last day to include."
+        },
+        "limit": {
+          "name": "Limit",
+          "description": "How many to list, 50 unless you say. The totals count them all."
+        }
+      }
+    },
+    "refresh": {
+      "name": "Refresh",
+      "description": "Read the boxes from the app now instead of waiting for the next poll."
+    }
+  }
+}

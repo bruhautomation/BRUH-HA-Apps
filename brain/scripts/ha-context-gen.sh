@@ -766,6 +766,13 @@ asked.
   is written into the lights' own memory the first time it plays. When the memory is
   full the answer says so: tell the person, never clear it any other way.
   Listed only when BRUH Twinkly's integration is in Home Assistant.
+- Boxes (the household's projects and to-dos: due dates, planned hours and
+  cost, progress, steps) — \`boxes_status\` (open, active, overdue or done,
+  with the hours and cost added up), then \`boxes_edit\` (\`add\`,
+  \`update\`, \`finish\`, \`reopen\`, \`step\`, \`delete\`, \`undo\`).
+  Only when a person asks: it is their list, not a place for brAIn's own
+  notes or findings. Its database has one writer, the app: never edit it any
+  other way. Listed only when Boxes' integration is in Home Assistant.
 - BRUH Browser is how brAIn does things on websites for the household (a
   grocery order first, then errands like it): a real Chrome signed in to the
   household's shops, driven by Claude in Chrome. \`browser_task\` starts an

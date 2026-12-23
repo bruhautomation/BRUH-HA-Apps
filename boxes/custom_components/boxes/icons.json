@@ -1,0 +1,72 @@
+{
+  "entity": {
+    "todo": {
+      "list": {
+        "default": "mdi:package-variant-closed-check"
+      }
+    },
+    "calendar": {
+      "calendar": {
+        "default": "mdi:calendar-check"
+      }
+    },
+    "sensor": {
+      "open": {
+        "default": "mdi:package-variant"
+      },
+      "active": {
+        "default": "mdi:progress-clock"
+      },
+      "due_today": {
+        "default": "mdi:calendar-today"
+      },
+      "overdue": {
+        "default": "mdi:calendar-alert"
+      },
+      "done_this_month": {
+        "default": "mdi:check-all"
+      },
+      "hours_to_go": {
+        "default": "mdi:timer-sand"
+      },
+      "cost_to_go": {
+        "default": "mdi:cash"
+      }
+    }
+  },
+  "services": {
+    "add_box": {
+      "service": "mdi:plus-box"
+    },
+    "update_box": {
+      "service": "mdi:pencil-box"
+    },
+    "complete_box": {
+      "service": "mdi:checkbox-marked"
+    },
+    "reopen_box": {
+      "service": "mdi:checkbox-blank-outline"
+    },
+    "set_progress": {
+      "service": "mdi:progress-check"
+    },
+    "check_step": {
+      "service": "mdi:format-list-checks"
+    },
+    "set_active": {
+      "service": "mdi:pin"
+    },
+    "delete_box": {
+      "service": "mdi:trash-can"
+    },
+    "undo": {
+      "service": "mdi:undo"
+    },
+    "get_boxes": {
+      "service": "mdi:format-list-bulleted"
+    },
+    "refresh": {
+      "service": "mdi:refresh"
+    }
+  }
+}

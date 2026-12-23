@@ -1,4 +1,10 @@
 {
+ "boxes/panel/style.css": {
+  "font": [],
+  "media": [],
+  "radius": [],
+  "space": []
+ },
  "brain/custom_components/brain/morph/frontend/styles.js": {
   "font": [],
   "media": [],

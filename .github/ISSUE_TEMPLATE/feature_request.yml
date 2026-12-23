@@ -15,6 +15,7 @@ body:
         - GardenRX
         - BRUH Cooking
         - BRUH Browser
+        - Boxes
         - Other / unsure
     validations:
       required: true
