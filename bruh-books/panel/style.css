@@ -534,8 +534,9 @@ select.field option { color: #111; }
   .nframe, .nfoot { padding-left: var(--sp-8); padding-right: var(--sp-8); }
 }
 @media (max-width: 639.98px) {
-  /* The name and Add books on one line, which books to show on the next. */
-  .top { flex-wrap: wrap; row-gap: var(--sp-3); }
+  /* The name and Add books on one line, which books to show on the next.
+     The header alone: a reader's bar is .top too, and stays one line. */
+  header.top { flex-wrap: wrap; row-gap: var(--sp-3); }
   .top-actions { display: contents; }
   .switch { flex: 1 0 100%; }
   .top .pill, .switch button { height: 44px; }
