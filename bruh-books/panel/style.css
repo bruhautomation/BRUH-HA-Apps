@@ -62,6 +62,9 @@
   --serif: "Iowan Old Style", "Palatino Linotype", Palatino, "Book Antiqua", Georgia, serif;
   --safe-top: env(safe-area-inset-top, 0px);
   --safe-bottom: env(safe-area-inset-bottom, 0px);
+  /* The notch of a phone held sideways, the same on both sides so that what
+     is centred stays centred. */
+  --safe-side: max(env(safe-area-inset-left, 0px), env(safe-area-inset-right, 0px));
 }
 
 * { box-sizing: border-box; }
@@ -314,7 +317,7 @@ select.field option { color: #111; }
 .rbar {
   position: absolute; left: 0; right: 0; z-index: 6;
   display: flex; align-items: center; gap: var(--sp-3);
-  padding: var(--sp-3) var(--sp-4); transition: opacity 0.3s, transform 0.3s;
+  padding: var(--sp-3) max(var(--sp-4), var(--safe-side)); transition: opacity 0.3s, transform 0.3s;
 }
 .rbar.top { top: 0; padding-top: calc(var(--sp-3) + var(--safe-top)); background: linear-gradient(180deg, rgba(0, 0, 0, 0.6), transparent); }
 .rbar.bottom { bottom: 0; padding-bottom: calc(var(--sp-3) + var(--safe-bottom)); background: linear-gradient(0deg, rgba(0, 0, 0, 0.65), transparent); justify-content: center; }
@@ -326,7 +329,7 @@ select.field option { color: #111; }
 .quiet .rbar.bottom { transform: translateY(12px); }
 /* The way home. It comes and goes with the bars: a tap brings both. */
 .home {
-  position: absolute; z-index: 8; top: calc(var(--sp-3) + var(--safe-top)); left: calc(var(--sp-4) + env(safe-area-inset-left, 0px));
+  position: absolute; z-index: 8; top: calc(var(--sp-3) + var(--safe-top)); left: max(var(--sp-4), var(--safe-side));
   width: 48px; height: 48px; border-radius: 50%; display: grid; place-items: center;
   background: rgba(20, 22, 40, 0.72); color: #fff; border: 1px solid rgba(255, 255, 255, 0.25);
   transition: transform 0.15s, opacity 0.3s;
@@ -344,7 +347,7 @@ select.field option { color: #111; }
    that reach is not a page to scroll to. */
 .start, .finish { position: absolute; inset: 0; display: grid; grid-template-columns: minmax(0, 1fr); place-items: center; padding: var(--sp-6); overflow: hidden auto; }
 .start-back { position: absolute; inset: -48px; background: var(--night-2) center / cover no-repeat; filter: blur(40px) brightness(0.45) saturate(1.2); }
-.close-corner { position: absolute; top: calc(var(--sp-4) + var(--safe-top)); left: var(--sp-4); z-index: 2; }
+.close-corner { position: absolute; top: calc(var(--sp-4) + var(--safe-top)); left: max(var(--sp-4), var(--safe-side)); z-index: 2; }
 .start-card { position: relative; display: flex; align-items: center; gap: var(--sp-12); max-width: min(var(--page), 100%); animation: rise 0.35s cubic-bezier(0.2, 0.9, 0.3, 1.1); }
 .start-cover { max-width: 100%; }
 .start-cover .cover { box-shadow: 0 24px 48px rgba(0, 0, 0, 0.6); }
@@ -362,8 +365,13 @@ select.field option { color: #111; }
 .next-book > span { display: flex; flex-direction: column; align-items: flex-start; gap: var(--sp-2); font-size: var(--fs-title); }
 
 /* -------------------------------------------------------- reader: video */
-.vstage { position: absolute; inset: 0; display: grid; place-items: center; background: #000; }
-.vstage video { width: 100%; height: 100%; object-fit: contain; display: block; }
+/* The reader places the video itself (videoReader `place`): the painting in
+   it as large as the screen allows, or the whole of it. */
+.vstage { position: absolute; inset: 0; overflow: hidden; background: #000; }
+.vstage video { position: absolute; left: 0; top: 0; width: 100%; height: 100%; object-fit: contain; display: block; transform-origin: 0 0; }
+/* The book's own picture, spread out and dimmed, wherever the book does not
+   reach the edge: never an empty bar. */
+.surround { position: absolute; inset: 0; width: 100%; height: 100%; display: block; opacity: 0.55; pointer-events: none; }
 .pips { display: flex; align-items: center; justify-content: center; gap: var(--sp-1); flex: 1; min-width: 0; flex-wrap: wrap; }
 .pip { width: 24px; height: 32px; display: grid; place-items: center; }
 /* A finger's worth of target round each dot; the dot itself stays small.
@@ -389,15 +397,16 @@ select.field option { color: #111; }
 @keyframes nudge { 0%, 100% { transform: translateX(0); } 50% { transform: translateX(8px); } }
 
 /* -------------------------------------------------------- reader: pages */
-#reader.kind-pages { background: radial-gradient(circle at 50% 40%, #2b3170, #0b0e26 75%); }
+#reader.kind-pages { background: #0b0e26; }
 /* The book takes the whole screen, top edge to bottom edge. An iPhone or
    iPad will not let a Home Screen app hide its status bar (the clock and
    the battery), so the page runs under it instead of stopping short and
    leaving a dark strip: the bar's white figures all but vanish over a page.
-   Only a notch at the side of a phone held sideways is stepped around. */
-.pstage { position: absolute; inset: 0 env(safe-area-inset-right, 0px) 0 env(safe-area-inset-left, 0px); display: grid; place-items: center; }
+   Only a notch at the side of a phone held sideways is stepped around, and
+   the surround runs on behind it. */
+.pstage { position: absolute; inset: 0 var(--safe-side); display: grid; place-items: center; }
 /* What a pinch enlarges: the book and nothing else. */
-.pzoom { position: absolute; inset: 0; display: grid; place-items: center; transform-origin: center; }
+.pzoom { position: absolute; inset: 0; display: grid; place-items: center; place-content: center; transform-origin: center; }
 /* No `filter` here: a filter on the parent of 3D-turned children makes
    Safari redraw them flat for a frame, which was the flicker on a turn. The
    shadow is each page's own, cut off at the spine so it cannot fall on the
@@ -544,6 +553,11 @@ select.field option { color: #111; }
   .rtitle { font-size: var(--fs-control); }
 }
 @media (orientation: landscape) and (max-height: 520px) {
+  /* A phone held sideways has no height to spare: the words take it, and the
+     bar comes down over them when it is asked for. */
+  .nframe { padding-top: var(--sp-6); padding-bottom: var(--sp-8); }
+  .nframe, .nfoot { padding-left: max(var(--sp-8), var(--safe-side)); padding-right: max(var(--sp-8), var(--safe-side)); }
+  .nfoot { bottom: var(--sp-2); }
   .start-card { gap: var(--sp-6); }
   .start-cover .cover { max-height: 60vh; }
   .turn { bottom: calc(var(--sp-12) + var(--sp-8)); }

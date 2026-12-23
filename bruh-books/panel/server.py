@@ -539,6 +539,7 @@ async def _startup(app: web.Application) -> None:
             _LOG.warning("Could not look again at the cover of %s", _for_log(book["title"]))
     await _remake_booklets(app)
     app["inbox"] = asyncio.get_running_loop().create_task(watch_inbox(app))
+    app["frames"] = asyncio.get_running_loop().create_task(_find_pictures(app))
     _LOG.info("BRUH Books %s: %d book(s) in %s", VERSION, len(library.books), library.root)
 
 
@@ -577,8 +578,33 @@ async def _remake_booklets(app: web.Application) -> None:
         app["jobs"].start(copy, f"{book['title']}.pdf", on_done=keep_details)
 
 
+async def _find_pictures(app: web.Application) -> None:
+    """Video books shelved before the reader could fill the screen are looked
+    at once, one at a time and behind any new book: where in each one is the
+    painting? A book that has been looked at says so (video.picture)."""
+    library: Library = app["library"]
+    for book_id in [book["id"] for book in library.books.values()
+                    if book["kind"] == "video" and "picture" not in (book.get("video") or {})]:
+        path = library.file_in(book_id, ((library.books.get(book_id) or {}).get("video") or {}).get("file", ""))
+        if not path:
+            continue
+        async with app["jobs"].one_at_a_time:
+            picture = await ingest_mod.find_picture(path)
+        book = library.books.get(book_id)       # as it is now: it took a while
+        if not book or not os.path.exists(path):
+            continue
+        try:
+            library.save(dict(book, video=dict(book["video"], picture=picture)))
+        except OSError:
+            _LOG.warning("Could not save where the picture is in %s", _for_log(book["title"]))
+            continue
+        _LOG.info("%s: %s", _for_log(book["title"]),
+                  "the picture will fill the screen" if picture else "no frame round the picture")
+
+
 async def _cleanup(app: web.Application) -> None:
     app["inbox"].cancel()
+    app["frames"].cancel()
     app["library"].flush_progress()
 
 

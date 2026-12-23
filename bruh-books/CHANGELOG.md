@@ -1,5 +1,22 @@
 # Changelog
 
+## 0.1.10
+
+### Added
+
+- A video storybook that draws a decorated frame round its picture now fills the screen with the picture. BRUH Books finds it when the book is added and follows it as the camera moves, so the page stays still and large. A button at the top shows the whole video. Books already on the shelf are looked at once after this update, a few minutes in all.
+- A picture book fills a phone held sideways. Drag, or tap the right side, to move down the page; a swipe turns it. A button at the top switches between filling the screen and the whole page, on any screen where the whole page leaves the sides empty.
+- On an iPhone in Safari, a book's opening screen says how to lose the browser's bars.
+
+### Changed
+
+- The space round a book that is another shape than the screen is filled with a blurred, dimmed copy of its own picture instead of black or blue bars.
+- A novel on a phone held sideways starts near the top of the screen instead of under an empty band.
+
+### Fixed
+
+- On a phone held sideways, the buttons, the page dots and a novel's words keep clear of the notch.
+
 ## 0.1.9
 
 ### Fixed

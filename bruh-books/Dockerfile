@@ -13,7 +13,8 @@ ENV ADDON_VERSION=${ADDON_VERSION} \
 #   ffmpeg         a video is made playable on every tablet (faststart, or
 #                  re-encoded when its codec is not one Safari plays), its
 #                  cover is a frame of it, and its page turns are found in
-#                  small grey frames of it (panel/pagebreaks.py, with numpy)
+#                  small grey frames of it, as is the painting inside its frame
+#                  (panel/pagebreaks.py and pictureframe.py, with numpy)
 #   poppler-utils  a PDF's pages are drawn (pdftoppm) and its words located
 #                  (pdftotext -bbox), so a held finger can have one read out
 #   pillow         covers and page pictures are resized and re-saved

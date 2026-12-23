@@ -78,6 +78,8 @@ BB.icons = {
   sound: '<svg viewBox="0 0 24 24"><path d="M4 9.5h3.5L12 5.5v13l-4.5-4H4z" fill="currentColor"/><path d="M15.5 9a4.5 4.5 0 0 1 0 6M18 6.5a8 8 0 0 1 0 11" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></svg>',
   mute: '<svg viewBox="0 0 24 24"><path d="M4 9.5h3.5L12 5.5v13l-4.5-4H4z" fill="currentColor"/><path d="M16 9.5l5 5m0-5l-5 5" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></svg>',
   full: '<svg viewBox="0 0 24 24"><path d="M4 9V4h5M20 9V4h-5M4 15v5h5M20 15v5h-5" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"/></svg>',
+  fill: '<svg viewBox="0 0 24 24"><rect x="2.5" y="5" width="19" height="14" rx="2" fill="none" stroke="currentColor" stroke-width="2.2"/><path d="M10 12H6m2-2l-2 2 2 2M14 12h4m-2-2l2 2-2 2" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg>',
+  whole: '<svg viewBox="0 0 24 24"><rect x="2.5" y="5" width="19" height="14" rx="2" fill="none" stroke="currentColor" stroke-width="2.2"/><rect x="7.5" y="8.5" width="9" height="7" rx="1" fill="currentColor"/></svg>',
   list: '<svg viewBox="0 0 24 24"><path d="M5 6.5h14M5 12h14M5 17.5h9" stroke="currentColor" stroke-width="2.4" stroke-linecap="round"/></svg>',
   loop: '<svg viewBox="0 0 24 24"><path d="M7.5 15.5a4 4 0 1 1 0-7c3 0 6 7 9 7a4 4 0 1 0 0-7c-3 0-6 7-9 7z" fill="none" stroke="currentColor" stroke-width="2.2"/></svg>',
   one: '<svg viewBox="0 0 24 24"><rect x="6.5" y="4" width="11" height="16" rx="1.5" fill="none" stroke="currentColor" stroke-width="2.2"/></svg>',
