@@ -24,6 +24,7 @@ MAX_TEXT = 500
 MAX_NOTES = 10_000
 MAX_STEPS = 100
 MAX_LABELS = 40
+MAX_GET = 500
 COLORS = ("blue", "green", "purple", "amber", "rose", "lime",
           "teal", "orange", "pink", "gray")
 STARTER_LABELS = (("Home", "blue"), ("Yard", "green"), ("Build", "amber"),
@@ -761,15 +762,20 @@ class Store:
             if all(w in hay for w in words):
                 found.append(box)
         if status == "done":
-            found.sort(key=lambda b: done_day(b) or "", reverse=True)
+            found = newest_first(found)
         try:
-            limit = max(1, min(int(data.get("limit") or 50), 500))
+            limit = max(1, min(int(data.get("limit") or 50), MAX_GET))
         except (TypeError, ValueError):
             raise BoxError("limit must be a whole number.") from None
-        return {"boxes": [self._public(b, names) for b in found[:limit]], "count": len(found),
-                "hours": round(sum(b["hours"] for b in found), 2),
-                "cost": round(sum(b["cost"] for b in found), 2),
-                "message": f"{len(found)} box{'es' if len(found) != 1 else ''}."}
+        out = {"boxes": [self._public(b, names) for b in found[:limit]], "count": len(found),
+               "hours": round(sum(b["hours"] for b in found), 2),
+               "cost": round(sum(b["cost"] for b in found), 2),
+               "message": f"{len(found)} box{'es' if len(found) != 1 else ''}."}
+        if len(found) > limit:
+            how = "a filter" if limit == MAX_GET else f"a higher limit (up to {MAX_GET}) or a filter"
+            out.update(shown=limit, truncated=True,
+                       message=f"Showing {limit} of {len(found)} boxes. Ask with {how} for the rest.")
+        return out
 
     def summary(self) -> dict:
         """What the integration polls."""
@@ -778,8 +784,7 @@ class Store:
             names = {lb["id"]: (lb["name"], lb["color"]) for lb in self.labels()}
             boxes = self.boxes()
             standing = [b for b in boxes if not b["completed"]]
-            done = sorted((b for b in boxes if b["completed"]),
-                          key=lambda b: (done_day(b) or "", b["updated_at"]), reverse=True)
+            done = newest_first(b for b in boxes if b["completed"])
             active = sorted((b for b in standing if b["pinned"]), key=lambda b: b["pin_order"])
             month = [b for b in done if (done_day(b) or "")[:7] == today[:7]]
             last = self._db.execute("SELECT MAX(id) FROM journal").fetchone()[0] or 0
@@ -787,6 +792,7 @@ class Store:
                 "rev": self.rev(), "today": today, "labels": [n for n, _ in names.values()],
                 "open": [self._public(b, names) for b in standing],
                 "done": [self._public(b, names) for b in done[:20]],
+                "done_this_month": [self._public(b, names) for b in month],
                 "active": [self._public(b, names) for b in active],
                 "counts": {
                     "open": len(standing), "active": len(active),
@@ -802,6 +808,10 @@ def done_day(box: dict) -> str | None:
     """The day a box was finished. Boxes from before that was recorded have
     only their date, which is when they were done or due."""
     return box["completed_date"] or box["date"]
+
+
+def newest_first(boxes) -> list[dict]:
+    return sorted(boxes, key=lambda b: (done_day(b) or "", b["updated_at"]), reverse=True)
 
 
 EDITABLE = frozenset({"text", "notes", "label", "area", "date", "start_date", "completed_date",
