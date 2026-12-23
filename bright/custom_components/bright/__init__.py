@@ -15,11 +15,13 @@ from homeassistant.const import Platform
 from homeassistant.core import HomeAssistant, ServiceCall, SupportsResponse
 from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers import config_validation as cv
+from homeassistant.helpers import issue_registry as ir
 
 from .bridge import send_request
 from .const import (
     DOMAIN,
     IMPORT_TIMEOUT_S,
+    ISSUE_SPEAKER_GONE,
     SERVICE_IMPORT_SHOW,
     SERVICE_PARTY_MODE,
     SERVICE_START_PARTY,
@@ -61,6 +63,8 @@ async def async_unload_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
     unloaded = await hass.config_entries.async_unload_platforms(entry, PLATFORMS)
     if unloaded:
         hass.data[DOMAIN].pop(entry.entry_id, None)
+        # Nobody is left to take it away once a speaker is back.
+        ir.async_delete_issue(hass, DOMAIN, ISSUE_SPEAKER_GONE)
     return unloaded
 
 
@@ -184,9 +188,10 @@ def _register_services(hass: HomeAssistant) -> None:
             supports_response=SupportsResponse.OPTIONAL)
 
     async def handle_status(call: ServiceCall) -> dict:
-        # What is playing, which saved sets exist and which tracks have a
-        # show — so a caller (brAIn, asked for "the Friday party") names a
-        # set or a track that is really there.
+        # What is playing, whether there is a speaker to play on, which
+        # saved sets exist and which tracks have a show — so a caller
+        # (brAIn, asked for "the Friday party") names a set or a track that
+        # is really there.
         return _answer(await _forward(SERVICE_STATUS, dict(call.data),
                                       timeout=SLOW_TIMEOUT_S))
 

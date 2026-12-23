@@ -115,6 +115,12 @@ each time.
 | `sensor.boxes_hours_to_go` | Planned hours left, less progress so far |
 | `sensor.boxes_cost_to_go` | Planned cost of every open box |
 
+The first five sensors list their boxes in the `items` attribute. Open leaves out
+the active ones, which are on Active. Finished this month is newest first, with
+the finish date of each box that has one. A list holds the first 30 boxes and
+the first 30 of each label. When there are more, `items_shown` and `items_total`
+say how many it holds and how many there are, and `get_boxes` reads the rest.
+
 Finished boxes cannot be deleted from the to-do list, so **Clear completed
 items** does not erase your record. Open the box in Boxes to delete it.
 
@@ -126,7 +132,8 @@ names what is due today and what is overdue. A day with neither sends nothing.
 `set_progress`, `check_step`, `set_active`, `delete_box`, `undo`, `get_boxes`
 and `refresh`. `box` is a name, part of one, or an id. When two boxes match, the
 action fails and names them. `get_boxes` answers with the boxes and their hours
-and cost added up.
+and cost added up. It lists 50 unless you set a `limit`, up to 500, and says so
+when there are more.
 
 **Events**: `boxes_added` and `boxes_finished`, each with the box and who did it.
 

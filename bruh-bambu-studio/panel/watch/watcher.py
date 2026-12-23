@@ -105,17 +105,9 @@ STATUS_WORDS = {
     "no_camera": "Nothing is being checked: the camera is not sending pictures.",
 }
 
-# What to check when the camera sends nothing, by the kind of camera the
-# printer has (`protocol.camera_kind`), then what detection does meanwhile.
-# The camera's own error is not repeated: it is mostly "no picture" again,
-# and the camera box on the card shows it.
-NO_CAMERA_ADVICE = {
-    "disabled": "Turn on LAN mode live view in the printer's own settings (Settings, "
-                "LAN Only Liveview).",
-    "rtsp": "Check that LAN mode live view is on in the printer's own settings (Settings, "
-            "LAN Only Liveview).",
-    "jpeg": "Check that LAN mode is on in the printer's own settings.",
-}
+# When the camera sends nothing: what to check is the camera's to say
+# (`camera.advice`, the words its box shows), then what detection does
+# meanwhile.
 NO_CAMERA_RETRY = (f"Detection tries the camera again every {SAMPLE_PRINTING_S} seconds and "
                    "starts checking by itself once a picture arrives.")
 
@@ -257,8 +249,7 @@ class PrinterWatch:
         # look, nothing more is spent until it is on (`_dark`).
         self.light_off = False
         self.frozen = False
-        self.camera_error = ""
-        self.camera_kind = ""
+        self.camera_advice = ""
         self.last_state: str | None = None
         self.last_sample = 0.0
         self.last_grid: vision.Grid | None = None
@@ -426,8 +417,7 @@ class PrinterWatch:
         settings = self.owner.settings_for(self.pid)
         if not settings["enabled"]:
             self.last_state = None
-            if settings["plate"]:
-                self._plate_only_step(settings, now)
+            self._off_step(settings, now)
             return
         summary = self.owner.summary_of(self.pid)
         if summary is None or not summary.get("online"):
@@ -489,16 +479,20 @@ class PrinterWatch:
             self._save()
         self.owner.changed()
 
-    def _plate_only_step(self, settings: dict, now: float) -> None:
-        """Detection off, the plate watch on: nothing is looked at while a
-        print runs. Once one finishes, a frame a minute or so says when the
-        plate has been cleared, so the panel stops showing a finished print
-        nobody is printing any more."""
+    def _off_step(self, settings: dict, now: float) -> None:
+        """Detection off: nothing is looked at while a print runs, and one it
+        was switched off during still ends. With the plate watch on, once a
+        print finishes a frame a minute or so says when the plate has been
+        cleared, so the panel stops showing a finished print nobody is
+        printing any more."""
         summary = self.owner.summary_of(self.pid)
         if summary is None or not summary.get("online"):
             return
         state = summary.get("state")
         with self.lock:
+            self._close_record(state, now)
+            if not settings["plate"]:
+                return
             if state in ACTIVE and self.plate["state"] != "printing":
                 self.plate = {"state": "printing", "since": now, "why": "A print is on the plate."}
                 self.finished_grid = None
@@ -527,6 +521,22 @@ class PrinterWatch:
             self.brain = self.owner.brain_status()
             self._plate_step(grid, jpeg, now)
 
+    def _close_record(self, state, now: float) -> bool:
+        """The print is over: so is its record, whether or not detection is
+        still on. True when it was open until now."""
+        rec = self.record
+        if state not in ("finish", "failed") or not rec or rec.get("finished_at") is not None:
+            return False
+        rec["finished_at"] = now
+        rec["result"] = state
+        # Nothing is left to pause, resume or stop.
+        if state == "finish":
+            self._close_alert("The print finished.", answer="finished")
+        else:
+            self._close_alert("The print was stopped.", answer="stopped")
+        self._save()
+        return True
+
     def _transitions(self, summary: dict, state, now: float) -> None:
         was = self.last_state
         rec = self.record
@@ -547,14 +557,7 @@ class PrinterWatch:
             self._plan(summary["total_layers"], rec.get("plan_note") or "")
             self._save()
         self._answered_at_the_printer(rec, state)
-        if state in ("finish", "failed") and rec.get("finished_at") is None:
-            rec["finished_at"] = now
-            rec["result"] = state
-            # Nothing is left to pause, resume or stop.
-            if state == "finish":
-                self._close_alert("The print finished.", answer="finished")
-            else:
-                self._close_alert("The print was stopped.", answer="stopped")
+        if self._close_record(state, now):
             if state == "finish":
                 self.plate = {"state": "occupied", "since": now,
                               "why": "The finished print is on the plate."}
@@ -564,7 +567,6 @@ class PrinterWatch:
             else:
                 self.plate = {"state": "occupied", "since": now, "why": "A failed print is on the plate."}
             self._save_plate()
-            self._save()
         if state == "running" and self.empty_candidate and summary.get("layer"):
             grid, jpeg = self.empty_candidate
             self.empty_candidate = None
@@ -627,14 +629,11 @@ class PrinterWatch:
 
     # -- frames ------------------------------------------------------------
     def _sample(self, summary: dict, settings: dict, now: float) -> None:
-        jpeg, error = self.owner.frame(self.pid)
+        jpeg, _error = self.owner.frame(self.pid)
         if jpeg is None:
-            self.camera_error = error or "The camera is not sending pictures."
-            row = self.owner.row(self.pid) or {}
-            self.camera_kind = protocol.camera_kind(row.get("model"), summary.get("rtsp_url"))
+            self.camera_advice = self.owner.camera_advice(self.pid)
             self.view = "no_camera"
             return
-        self.camera_error = ""
         grid = self.owner.decode(jpeg)
         if grid is None:
             return
@@ -1176,8 +1175,7 @@ class PrinterWatch:
             if status == "basic":
                 sentence = f"{STATUS_WORDS['basic']} {brain.get('sentence') or ''}".strip()
             if status == "no_camera":
-                advice = NO_CAMERA_ADVICE.get(self.camera_kind, NO_CAMERA_ADVICE["jpeg"])
-                sentence = f"{STATUS_WORDS['no_camera']} {advice} {NO_CAMERA_RETRY}"
+                sentence = f"{STATUS_WORDS['no_camera']} {self.camera_advice} {NO_CAMERA_RETRY}"
             if status == "idle" and printer_state in ("finish", "failed") \
                     and self.plate.get("state") != "clear":
                 # The panel's job banner reads the same plate: both say the
@@ -1185,7 +1183,11 @@ class PrinterWatch:
                 sentence = "Waiting for the part to be taken off the plate."
             plan_ = rec.get("plan") or {}
             points = plan_.get("checkpoints") or []
-            nxt = next((p for p in points if p.get("state") == "planned"), None)
+            # A look is still to come only while the print runs and detection
+            # is on: what the plan had left of a print that is over is not.
+            nxt = (next((p for p in points if p.get("state") == "planned"), None)
+                   if settings["enabled"] and printer_state in ACTIVE
+                   and not rec.get("finished_at") else None)
             last = rec.get("checks", [])[-1] if rec.get("checks") else None
             if status in ("watching", "looking") and nxt:
                 # The next look and why, said once: the panel's timeline
@@ -1291,9 +1293,12 @@ class Watcher:
         return {**DEFAULTS, **((self.settings.get("printers") or {}).get(pid) or {})}
 
     def wanted(self, pid: str) -> bool:
-        """A printer's thread runs for detection, or for the plate watch alone."""
+        """A printer's thread runs for detection, for the plate watch alone, or
+        until the print it was switched off during is over."""
         settings = self.settings_for(pid)
-        return bool(settings["enabled"] or settings["plate"])
+        rec = self.watch(pid).record
+        return bool(settings["enabled"] or settings["plate"]
+                    or (rec and rec.get("finished_at") is None))
 
     def notify_target(self) -> str:
         return str(self.settings.get("notify") or "")
@@ -1373,6 +1378,13 @@ class Watcher:
                 break
             time.sleep(0.2)
         return None, camera.error or "The camera did not send a picture in time."
+
+    def camera_advice(self, pid: str) -> str:
+        """What to check when that printer's camera sends nothing."""
+        try:
+            return self.panel.camera(pid).advice()
+        except LookupError as exc:
+            return str(exc)
 
     def command(self, pid: str, payload: dict, raise_errors: bool = False) -> bool:
         client = self.panel.clients.get(pid)
