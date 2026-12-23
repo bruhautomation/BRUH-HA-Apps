@@ -26,7 +26,7 @@
       "description": "Type a word or a line and BRUH Print fits it to the label as large as it will go.",
       "fields": {
         "text": {"name": "Text", "description": "What the label should say."},
-        "stock": {"name": "Label stock", "description": "Which label to fit it to, by stock id. Left out, it is the stock in the printer when only one is loaded."},
+        "stock": {"name": "Label stock", "description": "Which label to fit it to, by its name, part number or stock id. Left out, it is the stock in the printer when only one is loaded."},
         "copies": {"name": "Copies", "description": "How many to print."},
         "font": {"name": "Font", "description": "Which font family to set it in."},
         "rotate": {"name": "Rotation", "description": "Which way the text runs on the label."},
@@ -63,7 +63,7 @@
       "description": "Tell BRUH Print which labels are in a roll.",
       "fields": {
         "side": {"name": "Roll", "description": "Which bay."},
-        "stock": {"name": "Label stock", "description": "The stock id, from the panel's Printer tab."},
+        "stock": {"name": "Label stock", "description": "Its name or part number, as shown on the panel's Printer tab, or its stock id."},
         "remaining": {"name": "Labels remaining", "description": "Defaults to a full roll. Only ever an estimate."}
       }
     },
@@ -71,14 +71,14 @@
       "name": "Print a check label",
       "description": "Print a frame around everything this roll can print on. If it reaches every edge, the roll is lined up.",
       "fields": {
-        "stock": {"name": "Label stock", "description": "Which stock to check."}
+        "stock": {"name": "Label stock", "description": "Which label to check, by its name, part number or stock id. Left out, it is the one text prints on."}
       }
     },
     "choose_label": {
       "name": "Choose the label text prints on",
       "description": "Which loaded label a text print uses when it names none. The panel's Quick tab and the dashboard card both show it.",
       "fields": {
-        "stock": {"name": "Label stock", "description": "The stock id, from the panel's Printer tab."}
+        "stock": {"name": "Label stock", "description": "Its name or part number, as shown on the panel's Printer tab, or its stock id."}
       }
     },
     "get_status": {

@@ -13,10 +13,11 @@ print_text:
       example: Chest freezer — chili
       selector:
         text:
+          multiline: true
     stock:
       name: Label stock
-      description: Which label to fit it to, by stock id (get_status lists
-        what is loaded). Left out, it is the stock in the printer when only
+      description: Which label to fit it to, by its name, part number or
+        stock id (get_status lists what is loaded). Left out, it is the stock in the printer when only
         one is loaded, and the add-on's default stock otherwise.
       example: edcc-082wh
       selector:
@@ -137,7 +138,8 @@ set_roll:
               value: right
     stock:
       name: Label stock
-      description: The stock id, from the panel's Printer tab.
+      description: Its name or part number, as shown on the panel's Printer
+        tab, or its stock id.
       required: true
       example: edcc-082wh
       selector:
@@ -161,6 +163,8 @@ print_test:
   fields:
     stock:
       name: Label stock
+      description: Which label to check, by its name, part number or stock id.
+        Left out, it is the one text prints on.
       selector:
         text:
 
@@ -173,7 +177,8 @@ choose_label:
   fields:
     stock:
       name: Label stock
-      description: The stock id, from the panel's Printer tab.
+      description: Its name or part number, as shown on the panel's Printer
+        tab, or its stock id.
       required: true
       example: edcc-082wh
       selector:

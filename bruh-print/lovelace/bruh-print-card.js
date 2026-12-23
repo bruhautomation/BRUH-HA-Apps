@@ -367,7 +367,22 @@ class BruhPrintCard extends HTMLElement {
     }
 
     root.append(style, card);
+    /* A rebuild throws the box somebody is typing in away with everything
+     * else, and the roll count moves a few seconds after every print, which
+     * is exactly when the next label is being typed. So the box they were in
+     * is found again in the new card, with what it said and where the cursor
+     * stood. */
+    const was = this.shadowRoot.activeElement;
     this.shadowRoot.replaceChildren(root);
+    const key = was?.dataset?.key;
+    const now = key && [...root.querySelectorAll('[data-key]')]
+      .find((input) => input.dataset.key === key);
+    if (!now) return;
+    if (now.value !== was.value) now.value = was.value;
+    now.focus({ preventScroll: true });
+    // A number box has no selection to read or to set.
+    if (was.selectionStart !== null)
+      now.setSelectionRange(was.selectionStart, was.selectionEnd);
   }
 
   /* ── When something is not there ────────────────────────────────────
@@ -558,11 +573,11 @@ class BruhPrintCard extends HTMLElement {
         : 'not set';
       box.append(who, what);
       if (entity.attributes.loaded) {
-        /* The sensor is `unknown` while the add-on is not counting. That is
-         * not an empty roll, so there is no bar, no zero and no word about
-         * counting: the tile says only what is loaded. */
+        /* The sensor is `unknown` while the add-on is not counting, or for a
+         * roll nobody has counted. That is not an empty roll, so there is no
+         * bar, no zero and no word about counting: the tile says only what is
+         * loaded. A 0 is a counted roll that has run out. */
         const counted = entity.state !== '' && Number.isFinite(Number(entity.state))
-          && Number(entity.state) > 0
           && !['unknown', 'unavailable'].includes(entity.state);
         const low = counted && !!entity.attributes.low;
         const remaining = counted ? Number(entity.state) : 0;
@@ -667,6 +682,7 @@ class BruhPrintCard extends HTMLElement {
       const label = document.createElement('span');
       label.textContent = field.label || field.key.replace(/_/g, ' ');
       const input = document.createElement('input');
+      input.dataset.key = `template:${picked.name}:${field.key}`;
       input.value = this._form.templateFields[field.key] ?? (field.default || '');
       input.addEventListener('input', () => { this._form.templateFields[field.key] = input.value; });
       holder.append(label, input);
@@ -712,6 +728,7 @@ class BruhPrintCard extends HTMLElement {
     const label = document.createElement('span');
     label.textContent = 'What should it say?';
     const input = document.createElement('textarea');
+    input.dataset.key = 'text';
     input.rows = 2;
     /* The panel's own box says the same thing, for the same reason: a
      * greyed-out example in an empty field reads as content, not as a
@@ -783,6 +800,7 @@ class BruhPrintCard extends HTMLElement {
       label.textContent = (typeof field === 'object' && field.label)
         || key.replace(/_/g, ' ');
       const input = document.createElement('input');
+      input.dataset.key = `field:${key}`;
       input.value = this._form.fields[key] ?? (field.default || '');
       if (typeof field === 'object' && field.hint) input.placeholder = field.hint;
       input.addEventListener('input', () => { this._form.fields[key] = input.value; });
@@ -820,6 +838,7 @@ class BruhPrintCard extends HTMLElement {
     copiesLabel.textContent = 'Copies';
     const copies = document.createElement('input');
     copies.type = 'number';
+    copies.dataset.key = 'copies';
     copies.min = '1';
     copies.max = '500';
     copies.value = String(this._form.copies ?? this._config.copies ?? 1);
@@ -914,11 +933,6 @@ class BruhPrintCard extends HTMLElement {
     const data = {};
     const copies = this._form.copies ?? this._config.copies;
     if (copies && copies > 1) data.copies = copies;
-    /* `stock`, never `side`: the add-on remembers which bay holds which
-     * label, so naming the label has already named the bay — and a card
-     * that sent a side would be the one place able to contradict it. */
-    const stock = this._selectedStock();
-    if (stock) data.stock = stock;
     return data;
   }
 
@@ -944,27 +958,31 @@ class BruhPrintCard extends HTMLElement {
       this._render();
       return;
     }
-    this._call('print_text', { text, ...this._common() });
+    /* `stock`, never `side`: the add-on remembers which bay holds which
+     * label, so naming the label has already named the bay — and a card
+     * that sent a side would be the one place able to contradict it. Typed
+     * text only: a template prints on the label it was made for, and the
+     * print_template action refuses a `stock`. */
+    const stock = this._selectedStock();
+    this._call('print_text', { text, ...this._common(), ...(stock ? { stock } : {}) });
   }
 
   _quickPrint(item) {
     if (this._busy || this._blocked) return;
-    /* A stock is sent only when there is one to send. With no roll sensors
-     * `_selectedStock()` is the empty string, and `stock: ""` is a
-     * different thing from an absent `stock` — the add-on's own default is
-     * the right answer there, and it is what `_common` has always done. */
-    const stock = item.stock || this._selectedStock();
-    const extra = {
-      ...(item.copies ? { copies: item.copies } : {}),
-      ...(stock ? { stock } : {}),
-    };
+    const extra = item.copies ? { copies: item.copies } : {};
     if (item.template) {
       this._call('print_template', {
         template: item.template, fields: item.fields || {}, ...extra,
       });
       return;
     }
-    this._call('print_text', { text: item.text || item.label, ...extra });
+    /* A stock is sent only when there is one to send. With no roll sensors
+     * `_selectedStock()` is the empty string, and `stock: ""` is a
+     * different thing from an absent `stock` — the add-on's own default is
+     * the right answer there, and it is what `_print` has always done. */
+    const stock = item.stock || this._selectedStock();
+    this._call('print_text', { text: item.text || item.label, ...extra,
+      ...(stock ? { stock } : {}) });
   }
 }
 
@@ -980,7 +998,17 @@ class BruhPrintCardEditor extends HTMLElement {
     this._config = { ...DEFAULTS };
   }
 
-  setConfig(config) { this._config = { ...DEFAULTS, ...config }; this._render(); }
+  setConfig(config) {
+    const next = { ...DEFAULTS, ...config };
+    /* Home Assistant answers every config-changed by handing the same config
+     * straight back here. Redrawing for that threw away the box being typed
+     * in after its first letter, so only a config from somewhere else, or a
+     * mode that swaps a field, redraws. */
+    const same = JSON.stringify(next) === JSON.stringify(this._config);
+    this._config = next;
+    if (same && this._drawnMode === next.mode) return;
+    this._render();
+  }
   set hass(hass) { this._hass = hass; }
 
   _emit(patch) {
@@ -991,6 +1019,7 @@ class BruhPrintCardEditor extends HTMLElement {
   }
 
   _render() {
+    this._drawnMode = this._config.mode;
     const style = document.createElement('style');
     style.textContent = css + '.wrap{padding:8px 0}';
     const wrap = document.createElement('div');

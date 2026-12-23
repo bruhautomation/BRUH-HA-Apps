@@ -39,6 +39,12 @@ REQUEST_TIMEOUT = 150
 # at the printer, and reading one small JSON file is nothing.
 SCAN_INTERVAL_SECONDS = 5
 
+# The panel refreshes the mirror every minute whether or not anything
+# happened, so a file older than this is an app that is not running. Nothing
+# else would say so: the file a stopped app leaves behind names a printer and
+# no trouble.
+STALE_SECONDS = 180
+
 # Where run.sh puts the card, and the URL Core serves it from.
 CARD_URL = "/local/bruh_print/bruh-print-card.js"
 CARD_FILE = Path("/config/www/bruh_print/bruh-print-card.js")

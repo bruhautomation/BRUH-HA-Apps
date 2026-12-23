@@ -1,7 +1,7 @@
 ---
 name: "BRUH Print"
 description: "Design and print labels on a USB DYMO LabelWriter from Home Assistant — a full label designer, fill-in-the-blank templates, Twin Turbo roll selection, and a Lovelace card"
-version: "0.15.19"
+version: "0.16.0"
 slug: "bruh-print"
 init: false
 
@@ -38,7 +38,9 @@ stage: experimental
 # so the port can be pinned and the watchdog can be the Supervisor's own.
 watchdog: "http://[HOST]:[PORT:8097]/api/health"
 
-homeassistant: "2023.6.0"
+# The first Home Assistant the integration can load on: its config flow
+# imports ConfigFlowResult, which arrived in 2024.4.
+homeassistant: "2024.4.0"
 
 ingress: true
 ingress_port: 8097
@@ -70,20 +72,21 @@ options:
   # services, the printer sensors, and the data the Lovelace card reads.
   enable_ha_integration: true
 
-  # install_lovelace_card: copy bruh-print-card.js into /config/www and
-  # register it as a frontend resource, so the card is available in the
-  # dashboard picker without anyone editing resources by hand.
+  # install_lovelace_card: copy bruh-print-card.js into /config/www on every
+  # start. The integration registers whatever card file is there, so turning
+  # this off leaves an installed card working and stops updating it.
   install_lovelace_card: true
 
   # default_stock: which label stock a new label starts on, and what the
   # print_text service assumes when a call does not name one. It is the id
-  # from the Printer tab's stock list.
+  # from the Printer tab's stock list. run.sh reads it on the first start
+  # only; after that the panel owns it.
   default_stock: edcc-082wh
 
   # enforce_stock: refuse a print whose label stock is not what the target
   # roll holds. On by default, because sending a 2.25"-wide raster to a
-  # 0.56" roll prints across the liner once per copy. The panel can change
-  # this without a restart; this is the value it starts from.
+  # 0.56" roll prints across the liner once per copy. run.sh reads it on the
+  # first start only; after that it is changed in the panel.
   enforce_stock: true
 
   # log_level: verbosity of the add-on's own logging. Successful polls of

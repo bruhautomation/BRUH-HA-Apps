@@ -30,6 +30,11 @@ import atomic_write
 MAX_ENTRIES = 200
 
 
+def _day(at: float | None = None) -> str:
+    """The date here, on the house's own clock."""
+    return time.strftime("%Y-%m-%d", time.localtime(at))
+
+
 @dataclass
 class Entry:
     id: str
@@ -54,6 +59,11 @@ class Entry:
 class HistoryStore:
     path: Path
     _items: list[Entry] = field(default_factory=list)
+    # How many labels came out on `_today`. Its own number, because the
+    # entries are capped (a long numbered run is more than the cap) and can
+    # be cleared, and neither puts a label back on the roll.
+    _today: str = ""
+    _printed: int = 0
 
     def __post_init__(self) -> None:
         self.load()
@@ -68,10 +78,18 @@ class HistoryStore:
                 self._items.append(Entry(**known))
             except TypeError:
                 continue
+        self._today = str(raw.get("today", "") or "")
+        self._printed = max(0, int(raw.get("printed", 0) or 0))
+        if not self._today:
+            # A file from before the day was kept: today is in its entries.
+            self._today = _day()
+            self._printed = sum(e.copies for e in self._items
+                                if _day(e.at) == self._today)
 
     def save(self) -> None:
-        atomic_write.write_json(
-            self.path, {"entries": [e.as_dict() for e in self._items]})
+        atomic_write.write_json(self.path, {
+            "entries": [e.as_dict() for e in self._items],
+            "today": self._today, "printed": self._printed})
 
     def add(self, *, stock: str, side: str, copies: int, title: str,
             label: dict, source: str = "panel", template: str = "",
@@ -83,8 +101,14 @@ class HistoryStore:
             number=str(number or ""))
         self._items.insert(0, entry)
         del self._items[MAX_ENTRIES:]
+        self._printed = self.printed_today() + entry.copies
+        self._today = _day()
         self.save()
         return entry
+
+    def printed_today(self) -> int:
+        """Labels printed since midnight."""
+        return self._printed if self._today == _day() else 0
 
     def all(self, limit: int = 50) -> list[Entry]:
         return self._items[:max(1, limit)]

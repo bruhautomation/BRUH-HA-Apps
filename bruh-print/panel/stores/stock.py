@@ -320,6 +320,12 @@ class UnknownStock(KeyError):
         self.detail = detail
 
 
+# How long a label on continuous paper is until somebody says otherwise. The
+# paper has no length to read, and a length of zero gave Quick and the
+# designer one millimetre to draw in.
+CONTINUOUS_MM = 50.0
+
+
 @dataclass
 class Stock:
     """One kind of label."""
@@ -394,10 +400,9 @@ class Stock:
 
         `length_mm` overrides how long the label is, and it exists for the
         one stock that has no length: continuous paper has no die cut, so
-        `render` derives a sheet from the artwork's own extent and hands
-        that back here. Without it the box would be built from a label
-        length of zero and every continuous print would get a canvas one
-        millimetre tall.
+        `render` takes the length the label asks for, or the artwork's own
+        extent, and hands that back here. Without it the box is
+        `CONTINUOUS_MM` long, the piece of paper a new label starts as.
 
         Never negative on either axis. A stock narrower than twice its
         margin is a stock somebody mistyped, and a dead band longer than the
@@ -417,7 +422,9 @@ class Stock:
         # they differ only on a roll that measured more than a millimetre
         # from its stock row, and on that roll the artwork stopping at the
         # real die cut is the half worth having.
-        length = self.measured_feed_mm if length_mm is None else length_mm
+        length = length_mm
+        if length is None:
+            length = CONTINUOUS_MM if self.continuous else self.measured_feed_mm
         return (left, top,
                 max(1.0, self.across_mm - left - margin - right_hold - short),
                 max(1.0, length - top - margin - trail))
@@ -809,8 +816,8 @@ BUILTIN: list[Stock] = [
     _builtin(id="continuous-2-25", sku="", name="Continuous tape (2.25\")",
              across_in=2.25, feed_in=0.0, per_roll=0,
              notes="Continuous stock has no die-cut length. Set the length "
-                   "you want on the label itself; feed_in 0 means 'as long "
-                   "as the artwork'."),
+                   "you want on the label itself, in the designer's Label "
+                   "setup."),
 ]
 
 
@@ -867,16 +874,36 @@ class StockStore:
                    if sid not in builtin_ids)
         return out
 
+    def hidden(self) -> list[Stock]:
+        """The built-ins somebody hid, so the panel can offer them back."""
+        return [s for s in BUILTIN if s.id in self._hidden]
+
     def get(self, stock_id: str) -> Stock | None:
         return next((s for s in self.all() if s.id == stock_id), None)
 
     def require(self, stock_id: str) -> Stock:
+        """The stock with this id, or the one this names.
+
+        The panel shows a stock's name and part number and never its id, so
+        an automation written from what is on screen has one of those. Only
+        a match on the whole of it counts, and only when it is the one stock
+        that matches.
+        """
         stock = self.get(stock_id)
-        if stock is None:
-            known = ", ".join(s.id for s in self.all()[:6])
-            raise UnknownStock(
-                f"No label stock called {stock_id!r}. Known: {known}…")
-        return stock
+        if stock is not None:
+            return stock
+        rows = self.all()
+        wanted = str(stock_id).strip().casefold()
+        for of in (lambda s: s.id, lambda s: s.sku, lambda s: s.name):
+            found = [s for s in rows if wanted and of(s).casefold() == wanted]
+            if len(found) == 1:
+                return found[0]
+        # This house's own rows first: they are the ones most likely meant.
+        rows.sort(key=lambda s: s.builtin)
+        known = ", ".join(f"{s.name} ({s.id})" for s in rows[:6])
+        raise UnknownStock(
+            f"No label stock called {stock_id!r}. Known: {known}"
+            f"{'…' if len(rows) > 6 else '.'}")
 
     # -- writes ------------------------------------------------------------
     def put(self, stock: Stock) -> Stock:

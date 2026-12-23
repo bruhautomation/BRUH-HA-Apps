@@ -254,6 +254,9 @@ def _wrap(draw, text: str, font, max_px: int) -> list[str]:
     it is a sentence, and a 24-character name on a 0.56" label that
     refuses to break is a line that runs off the edge and silently loses its
     tail.
+
+    That is for a size somebody set. Where the size is ours to choose,
+    `fit_text` keeps words whole and only falls back to this.
     """
     lines: list[str] = []
     for paragraph in text.split("\n"):
@@ -263,10 +266,11 @@ def _wrap(draw, text: str, font, max_px: int) -> list[str]:
         current = ""
         for word in paragraph.split(" "):
             trial = f"{current} {word}".strip()
-            if not current or _ink_width(draw, trial, font) <= max_px:
+            if _ink_width(draw, trial, font) <= max_px:
                 current = trial
                 continue
-            lines.append(current)
+            if current:
+                lines.append(current)
             current = word
             while _ink_width(draw, current, font) > max_px and len(current) > 1:
                 cut = len(current) - 1
@@ -292,9 +296,18 @@ def _text_extent(draw, lines: list[str], font, spacing: float) -> tuple[int, int
     return width, height
 
 
+# Below this an automatic size stops being worth keeping a word whole for: a
+# forty-character serial number in a narrow box reads better on two lines
+# than as one row of dots.
+WHOLE_WORD_MM = 1.5
+# And only for a word longer than this, which is a serial number or a link.
+# "Should" on a jewellery label is better small than as "Sh / ou / ld".
+LONG_WORD = 20
+
+
 def fit_text(draw, text: str, font_key: str, box_px: tuple[int, int],
-             *, wrap: bool, spacing: float,
-             max_px: int | None = None) -> tuple[object, list[str], int]:
+             *, wrap: bool, spacing: float, max_px: int | None = None,
+             whole_px: int = 0) -> tuple[object, list[str], int]:
     """The largest size that fits, found by bisection rather than by stepping.
 
     Stepping down from a guess is what a first cut does and it is
@@ -307,32 +320,50 @@ def fit_text(draw, text: str, font_key: str, box_px: tuple[int, int],
     still gets the smallest font, so an over-full template shows something
     unreadable rather than showing nothing, which is the failure people
     cannot diagnose.
+
+    Words stay whole. "Frozen strawberries" is bigger as "Frozen / strawberrie
+    / s", and nobody wants that label. A word is cut only when it is longer
+    than `LONG_WORD` and keeping it whole would take the text below
+    `whole_px`, and then only if the cut makes it bigger.
     """
     width_px, height_px = box_px
     ceiling = max_px if max_px is not None else max(4, height_px * 2)
-    low, high = 1, max(1, int(ceiling))
-    best_size, best_lines = 1, [text]
 
-    while low <= high:
-        mid = (low + high) // 2
-        font = fonts.load(font_key, mid)
-        lines = (_wrap(draw, text, font, width_px) if wrap
-                 else text.split("\n"))
-        used_w, used_h = _text_extent(draw, lines, font, spacing)
-        if used_w <= width_px and used_h <= height_px:
-            best_size, best_lines = mid, lines
-            low = mid + 1
-        else:
-            high = mid - 1
+    def largest(whole: bool) -> tuple[int, list[str]]:
+        low, high = 1, max(1, int(ceiling))
+        best_size, best_lines = 1, [text]
+        while low <= high:
+            mid = (low + high) // 2
+            font = fonts.load(font_key, mid)
+            lines = (_wrap(draw, text, font, width_px) if wrap
+                     else text.split("\n"))
+            used_w, used_h = _text_extent(draw, lines, font, spacing)
+            fits = used_w <= width_px and used_h <= height_px
+            if whole and " ".join(lines).split() != text.split():
+                fits = False
+            if fits:
+                best_size, best_lines = mid, lines
+                low = mid + 1
+            else:
+                high = mid - 1
+        return best_size, best_lines
 
-    return fonts.load(font_key, best_size), best_lines, best_size
+    size, lines = largest(whole=wrap)
+    if wrap and size < whole_px and max(map(len, text.split()), default=0) > LONG_WORD:
+        cut_size, cut_lines = largest(whole=False)
+        if cut_size > size:
+            size, lines = cut_size, cut_lines
+    return fonts.load(font_key, size), lines, size
 
 
 def _draw_text(canvas, element: Element, box: tuple[int, int, int, int],
                dpi: int, notes: list[str]) -> None:
     from PIL import Image, ImageDraw  # noqa: PLC0415
 
+    # Text sent from another machine can carry its line endings and tabs, and
+    # no font has a picture of either.
     text = str(element.props.get("text", "") or "")
+    text = "\n".join(text.splitlines()).replace("\t", " ")
     if not text.strip():
         return
 
@@ -358,6 +389,13 @@ def _draw_text(canvas, element: Element, box: tuple[int, int, int, int],
     font_key = str(element.props.get("font", "sans-bold"))
     size_mm = float(element.props.get("size_mm", 0) or 0)
 
+    missing = fonts.cannot_draw(font_key, text)
+    if missing:
+        notes.append(
+            f"The label font cannot draw {' '.join(missing[:8])}"
+            f"{' and others' if len(missing) > 8 else ''}, so an empty box "
+            f"prints instead.")
+
     if size_mm > 0:
         size_px = max(1, mm_to_dots(size_mm, dpi) * scale)
         font = fonts.load(font_key, size_px)
@@ -375,7 +413,8 @@ def _draw_text(canvas, element: Element, box: tuple[int, int, int, int],
     else:
         font, lines, _ = fit_text(
             draw, text, font_key, (box_w, box_h),
-            wrap=wrap, spacing=spacing)
+            wrap=wrap, spacing=spacing,
+            whole_px=mm_to_dots(WHOLE_WORD_MM, dpi) * scale)
 
     ascent, descent = font.getmetrics()
     line_height = (ascent + descent) * spacing
@@ -624,20 +663,26 @@ def render(label: Label, stock, *, dpi: int = 300,
 
     sheet_length_mm = None
     if feed_dots <= 1:
-        # Continuous stock: the label is as long as its artwork, with the
-        # drawn content plus whatever is inset around it deciding where it
-        # ends. The extent is measured in CANVAS millimetres, so the sheet
-        # has to carry the box's own insets on top of it — and the box then
-        # has to be built from that derived length rather than from a stock
-        # whose label length is zero by definition.
-        extent = max((e.y_mm + e.h_mm for e in label.elements), default=25.0)
-        top_inset = stock.printable_box(head_mm=head_mm, length_mm=1e6)[1]
-        sheet_length_mm = extent + top_inset + max(0.0, stock.margin_mm)
+        # Continuous stock: the label is as long as it says it is, or else
+        # as long as its artwork, with the drawn content plus whatever is
+        # inset around it deciding where it ends. The extent is measured in
+        # CANVAS millimetres, along the roll, so the sheet has to carry the
+        # box's own insets on top of it — and the box then has to be built
+        # from that derived length rather than from a stock whose label
+        # length is zero by definition.
+        sheet_length_mm = label.length_mm
+        if not sheet_length_mm:
+            along = label.rotate in (90, 270)
+            extent = max((e.x_mm + e.w_mm if along else e.y_mm + e.h_mm
+                          for e in label.elements), default=25.0)
+            top_inset = stock.printable_box(head_mm=head_mm, length_mm=1e6)[1]
+            sheet_length_mm = extent + top_inset + max(0.0, stock.margin_mm)
         feed_dots = max(mm_to_dots(sheet_length_mm, dpi), 32)
         sheet_length_mm = feed_dots / dpi * 25.4
-        notes.append(
-            f"Continuous stock: length taken from the artwork "
-            f"({feed_dots / dpi:.2f}\").")
+        if not label.length_mm:
+            notes.append(
+                f"Continuous stock: length taken from the artwork "
+                f"({feed_dots / dpi:.2f}\").")
 
     # The canvas IS the printable box: the stock's margin, the band this
     # roll's printer will not reach, the head's own shortfall and the four

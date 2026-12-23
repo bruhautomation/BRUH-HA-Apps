@@ -126,6 +126,9 @@ RETIRED: dict[str, str] = {
 
 ROTATIONS = (0, 90, 180, 270)
 
+# The shortest and longest a label on continuous paper may be asked for.
+LENGTH_MM = (10.0, 500.0)
+
 
 class LabelError(ValueError):
     """A label document that cannot be read, with a sentence for a person.
@@ -218,6 +221,9 @@ class Label:
     elements: list[Element] = field(default_factory=list)
     name: str = ""
     invert: bool = False
+    # How long this label is, on continuous paper only: a die-cut label's
+    # length is its stock's. 0 is "as long as what is on it".
+    length_mm: float = 0.0
     # What reading the document had to say about it — a retired element that
     # was dropped, today. Deliberately not in `as_dict`: it describes the
     # READ, not the label, and saving it would bake a one-off sentence into
@@ -252,9 +258,11 @@ class Label:
                     notes.append(RETIRED[kind])
                 continue
             elements.append(Element.from_dict(item))
+        length = _num(raw.get("length_mm"), 0.0)
         return cls(
             stock=stock,
             rotate=rotate,
+            length_mm=_clamp(length, *LENGTH_MM) if length > 0 else 0.0,
             name=str(raw.get("name", "") or ""),
             invert=bool(raw.get("invert", False)),
             elements=elements,
@@ -267,6 +275,7 @@ class Label:
             "rotate": self.rotate,
             "name": self.name,
             "invert": self.invert,
+            **({"length_mm": self.length_mm} if self.length_mm else {}),
             "elements": [e.as_dict() for e in self.elements],
         }
 

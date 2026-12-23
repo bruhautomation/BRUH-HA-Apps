@@ -70,7 +70,8 @@ PRINT_TEXT_SCHEMA = vol.Schema({
     vol.Optional("side"): SIDES,
     vol.Optional("copies"): COPIES,
     vol.Optional("font"): cv.string,
-    vol.Optional("rotate"): vol.In([0, 90, 180, 270]),
+    # Coerced because the action editor's select sends "90", not 90.
+    vol.Optional("rotate"): vol.All(vol.Coerce(int), vol.In([0, 90, 180, 270])),
     vol.Optional("uppercase"): cv.boolean,
 })
 

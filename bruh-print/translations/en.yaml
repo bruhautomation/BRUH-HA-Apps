@@ -15,25 +15,26 @@ configuration:
   install_lovelace_card:
     name: Install the Lovelace card
     description: >-
-      Copy the BRUH Print card into your dashboard resources so it appears in
-      the card picker. It is a plain JavaScript file in /config/www/bruh_print
-      — turning this off leaves it there and only stops it being registered,
-      so nothing you have already added to a dashboard breaks.
+      Copy the BRUH Print card into /config/www/bruh_print at every start, so
+      it appears in the card picker and is updated with the app. Turning this
+      off keeps a card that is already installed working and stops updating it.
+      To remove the card, turn this off, delete that folder and restart Home
+      Assistant.
   default_stock:
     name: Default label stock
     description: >-
-      Which label a new design starts on, and what a print_text service call
-      assumes when it does not name one. Use the id shown beside each stock on
-      the panel's Printer tab (for example edcc-082wh). You can change stocks
-      in the panel without restarting; this is only the starting point.
+      Used on the first start only. The label a new design starts on, and what
+      a print_text call assumes when it does not name one, as a stock id (for
+      example edcc-082wh). Changing it here later does nothing: pick the Label
+      on the panel's Quick tab instead.
   enforce_stock:
     name: Check the label against the roll
     description: >-
-      Refuse to print when the label's stock is not what the target roll
-      holds. Leave this on: a LabelWriter cannot tell what is loaded, so
+      Used on the first start only. Changing it here later does nothing: use
+      "Refuse a label whose stock is not in the roll" in the panel's settings
+      instead. Leave it on: a LabelWriter cannot tell what is loaded, so
       sending a 2.25-inch-wide label to a 0.56-inch roll prints across the
-      backing paper — once for every copy. Turn it off only if you change
-      rolls more often than you update the panel.
+      backing paper, once for every copy.
   log_level:
     name: Log level
     description: >-

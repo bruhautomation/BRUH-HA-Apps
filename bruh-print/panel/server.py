@@ -48,6 +48,7 @@ USB write goes through `asyncio.to_thread`.
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import json
 import logging
 import math
@@ -138,6 +139,7 @@ class Panel:
         # and looking at the panel shows it.
         self._printers: list[dymo_printers.Discovered] = []
         self._printers_at = 0.0
+        self._mirrored: dict | None = None
         self._printers_error = ""
         # Where each bay's paper is sitting: at the tear bar, or still
         # inside the printer. See `at_tear_off`.
@@ -232,6 +234,28 @@ class Panel:
         return self.settings.get("printer", "") or None
 
     # -- rolls -------------------------------------------------------------
+    def bays(self) -> list[loaded.Roll]:
+        """The rolls the printer in use has.
+
+        A one-roll printer is its left bay. What was said about a right one,
+        before that printer was plugged in or on the Twin Turbo it replaced,
+        is kept for the day there is a second roll again and decides nothing
+        until then: the panel does not show that bay, so nobody could clear
+        it, and a label for it went onto whatever the one roll holds.
+        """
+        rolls = self.rolls.all()
+        printer = self.chosen()
+        return rolls if printer is None or printer.model.twin else rolls[:1]
+
+    def side_for(self, stock_id: str) -> str | None:
+        """Which bay of the printer in use holds this stock, if any.
+
+        Left wins a tie. Somebody who has loaded the same stock in both bays
+        does not care which one prints, and picking deterministically is
+        what makes a second copy land on the same roll as the first.
+        """
+        return next((r.side for r in self.bays() if r.stock == stock_id), None)
+
     def quick_stock(self) -> str:
         """The stock a print with no stock named lands on.
 
@@ -243,10 +267,16 @@ class Panel:
         loaded, and when nothing is recorded nothing has changed.
         """
         default = str(self.settings.get("default_stock") or "")
-        held = sorted({r.stock for r in self.rolls.all() if r.stock})
+        held = sorted({r.stock for r in self.bays() if r.stock})
         if default in held or len(held) != 1:
             return default
         return held[0]
+
+    def stock_to_test(self, side: str) -> str:
+        """The stock a check or calibration print is about when none is
+        named: what that side holds, or else what a text print would use."""
+        held = next((r.stock for r in self.bays() if r.side == side), "")
+        return held or self.quick_stock()
 
     def resolve_side(self, stock_id: str, requested: str = "") -> tuple[str, list[str]]:
         """Which bay this label prints on, and anything worth saying about it.
@@ -262,8 +292,12 @@ class Panel:
            only bay and on a Twin Turbo is the one the panel calls first.
         """
         notes: list[str] = []
-        holding = self.rolls.side_for(stock_id)
+        holding = self.side_for(stock_id)
         enforce = bool(self.settings.get("enforce_stock", True))
+        # An automation written for a Twin Turbo keeps working on a printer
+        # with one roll, and is checked against that roll.
+        if requested == loaded.SIDES[1] and len(self.bays()) == 1:
+            requested = loaded.SIDES[0]
 
         if requested:
             if requested not in loaded.SIDES:
@@ -299,7 +333,7 @@ class Panel:
         if holding:
             return holding, notes
 
-        occupied = [r for r in self.rolls.all() if r.stock]
+        occupied = [r for r in self.bays() if r.stock]
         if occupied and enforce:
             want = self.stocks.get(stock_id)
             have = ", ".join(
@@ -310,7 +344,8 @@ class Panel:
             # be brAIn, which can retry on a stock that is loaded only if it
             # is told what to ask for.
             raise PrintRefused(
-                f"Neither roll holds {want.name if want else stock_id} "
+                f"{'Neither roll holds' if len(self.bays()) > 1 else 'The roll in the printer is not'} "
+                f"{want.name if want else stock_id} "
                 f"(stock id {stock_id}). Loaded: {have}. Print on a loaded "
                 f"stock instead, or load this one and say so on the Printer "
                 f"tab.",
@@ -341,14 +376,16 @@ class Panel:
         One answer for the panel's bar, the Printer tab and the Lovelace
         card (through the mirror), so the three cannot disagree about which
         roll to replace. Low is a tenth of a full roll, and never fewer than
-        `LOW_FLOOR`; a roll nobody has counted is not low, it is uncounted.
+        `LOW_FLOOR`, down to and including 0; a roll nobody has counted is
+        not low, it is uncounted.
         """
         row = roll.as_dict()
         stock = self.stocks.get(roll.stock) if roll.stock else None
         full = stock.per_roll if stock else 0
         row["low"] = bool(
             stock and self.settings.get("track_remaining", True)
-            and 0 < roll.remaining <= max(LOW_FLOOR, round(full * LOW_SHARE)))
+            and roll.counted
+            and roll.remaining <= max(LOW_FLOOR, round(full * LOW_SHARE)))
         return row
 
     def _stock_row(self, entry) -> dict:
@@ -375,7 +412,7 @@ class Panel:
         row["drawable_mm"] = [round(width, 2), round(height, 2)]
         row["printable_across_mm"] = row["drawable_mm"][0]
         row["printable_feed_mm"] = row["drawable_mm"][1]
-        side = self.rolls.side_for(entry.id)
+        side = self.side_for(entry.id)
         row["loaded"] = side is not None
         row["loaded_side"] = side or ""
         return row
@@ -400,6 +437,9 @@ class Panel:
             # that join is three chances to disagree about what is in the
             # printer.
             "stocks": [self._stock_row(s) for s in self.stocks.all()],
+            "hidden_stocks": [{"id": s.id, "name": s.name,
+                               "label": s.as_dict()["label"]}
+                              for s in self.stocks.hidden()],
             "templates": self.template_rows(),
             "settings": self.settings.all(),
             # The stock a text print with none named lands on — one answer,
@@ -489,10 +529,13 @@ class Panel:
         """Publish the bits Home Assistant can act on into /config.
 
         /data is invisible to Core, so the integration reads this file. It is
-        derived and never read back, and it is written on every state change
-        rather than on a timer — a sensor that lags the panel by a poll
-        interval is a sensor that disagrees with the screen somebody is
-        looking at.
+        derived and never read back, and it is written on every state change —
+        a sensor that lags the panel by a poll interval is a sensor that
+        disagrees with the screen somebody is looking at. `keep_mirrored`
+        calls it on a timer as well, for what changes with nobody pressing
+        anything: a printer unplugged, midnight, and this app stopping.
+        The integration tells the second from the file's own age, so an
+        unchanged picture is touched rather than written again.
 
         The publish is skipped when /config does not exist so a dev checkout
         does not grow a stray one, and an OSError is a warning and never a
@@ -503,16 +546,16 @@ class Panel:
             return
         printer = self.chosen()
         payload = {
-            "updated_at": time.time(),
             "version": os.environ.get("ADDON_VERSION", "dev"),
             "printer": printer.as_dict() if printer else None,
             "printer_count": len(self.discover()),
             "printer_error": self._printers_error,
-            # A count nobody keeps is not published: a sensor reading 0 or a
-            # full roll beside "not counting" reads as an empty roll.
+            # A count nobody keeps, or nobody gave, is not published: a
+            # sensor reading 0 there reads as an empty roll.
             "rolls": {r.side: {k: v for k, v in self.roll_row(r).items()
-                               if k != "remaining"
-                               or self.settings.get("track_remaining", True)}
+                               if k != "remaining" or (
+                                   r.counted
+                                   and self.settings.get("track_remaining", True))}
                       for r in self.rolls.all()},
             "stocks": {s.id: {"name": s.name, "label": s.as_dict()["label"]}
                        for s in self.stocks.all()},
@@ -526,11 +569,13 @@ class Panel:
             "quick_stock": self.quick_stock(),
             "last_print": (self.history.all(1)[0].as_dict()
                            if self.history.all(1) else None),
-            "printed_today": sum(
-                e.copies for e in self.history.all(history.MAX_ENTRIES)
-                if e.at >= time.time() - 86400),
+            "printed_today": self.history.printed_today(),
         }
+        path = SHARED / "state.json"
         try:
+            if payload == self._mirrored and path.exists():
+                os.utime(path)
+                return
             SHARED.mkdir(parents=True, exist_ok=True)
             # The one file here another process reads: Home Assistant Core,
             # for the integration's sensors. It takes the umask's default
@@ -542,7 +587,8 @@ class Panel:
             # deployment that narrows the umask far enough to hide it from
             # Core would see the integration's entities go to "add-on
             # stopped", which the binary sensor's `reason` then says.
-            atomic_write.write_json(SHARED / "state.json", payload)
+            atomic_write.write_json(path, payload)
+            self._mirrored = payload
         except OSError as exc:
             log.warning("Could not mirror state to %s: %s", SHARED, exc)
 
@@ -641,6 +687,7 @@ def _render(state: Panel, document: dict, *, dpi: int | None = None,
             stock = state.stocks.require(parsed.stock)
         except stock_store.UnknownStock as exc:
             raise _refuse(exc.detail)
+        parsed.stock = stock.id
 
     printer = state.chosen()
     model = printer.model if printer else dymo_printers.UNKNOWN
@@ -759,7 +806,6 @@ async def _send_copies(state: Panel, sheets, *, stock, side: str,
         label_feed_dots=feed_dots,
         continuous=stock.continuous,
         dot_tab=not bare,
-        compress=(mode == "compact"),
         density=None if bare else str(state.settings.get("density", "dark")),
         quality=quality,
         job_start=cal.job_start,
@@ -793,7 +839,7 @@ async def _send(state: Panel, rendered, *, stock, side: str,
                               stock=stock, side=side, cal=cal)
 
 
-def _title(document: dict) -> str:
+def _title(document: dict, otherwise: str = "(untitled)") -> str:
     """A name for the history row, taken from the label's own first words.
 
     Falling back to the first text element rather than to "Label" because a
@@ -809,7 +855,7 @@ def _title(document: dict) -> str:
             text = " ".join(text.split())
             if text:
                 return text[:80]
-    return "(untitled)"
+    return otherwise
 
 
 # ---------------------------------------------------------------------------
@@ -988,8 +1034,8 @@ async def h_printer_calibrate(request: web.Request) -> web.Response:
     """
     state = panel(request)
     payload = await body(request)
-    stock_id = str(payload.get("stock") or state.settings.get("default_stock"))
     side = str(payload.get("side", "") or "")
+    stock_id = str(payload.get("stock") or state.stock_to_test(side))
 
     try:
         entry = state.stocks.require(stock_id)
@@ -1223,8 +1269,8 @@ async def h_printer_check(request: web.Request) -> web.Response:
     """
     state = panel(request)
     payload = await body(request)
-    stock_id = str(payload.get("stock") or state.settings.get("default_stock"))
     side = str(payload.get("side", "") or "")
+    stock_id = str(payload.get("stock") or state.stock_to_test(side))
 
     try:
         entry = state.stocks.require(stock_id)
@@ -1317,6 +1363,42 @@ async def h_stocks(request: web.Request) -> web.Response:
     return ok(stocks=[s.as_dict() for s in panel(request).stocks.all()])
 
 
+# Wider and longer than any LabelWriter takes. What they stop is a slipped
+# decimal point or millimetres typed as inches: 57 across is a raster of
+# seventeen thousand dots, drawn before anybody sees it is wrong.
+MAX_ACROSS_IN = 6.0
+MAX_FEED_IN = 20.0
+
+
+def _amount(value, what: str) -> float:
+    try:
+        number = float(value)
+    except (TypeError, ValueError):
+        number = math.nan
+    if not math.isfinite(number):
+        raise _refuse(f"{what} has to be a number.")
+    return number
+
+
+def _new_stock_id(state: Panel, name: str) -> str:
+    """An id for a stock being added, never one another stock already has.
+
+    The id is made from the name, and two names can make one id. Adding the
+    second used to overwrite the first, measurements and all.
+    """
+    taken = {s.id for s in state.stocks.all()} | {s.id for s in state.stocks.hidden()}
+    if any(s.name.casefold() == name.casefold() for s in state.stocks.all()):
+        raise _refuse(
+            f"There is already a label called {name}. Give this one another "
+            f"name, or change that one with Rename or resize.")
+    stem = "".join(c if c.isalnum() else "-"
+                   for c in name.lower()).strip("-")[:40] or "label"
+    identifier, count = stem, 2
+    while identifier in taken:
+        identifier, count = f"{stem}-{count}", count + 1
+    return identifier
+
+
 async def h_stock_put(request: web.Request) -> web.Response:
     state = panel(request)
     payload = await body(request)
@@ -1325,19 +1407,21 @@ async def h_stock_put(request: web.Request) -> web.Response:
     if not name:
         return bad("A label stock needs a name.")
     if not identifier:
-        identifier = "".join(
-            c if c.isalnum() else "-" for c in name.lower()).strip("-")[:40]
-    try:
-        across = float(payload.get("across_in"))
-        feed = float(payload.get("feed_in"))
-    except (TypeError, ValueError):
-        return bad("Both measurements have to be numbers, in inches.")
+        identifier = _new_stock_id(state, name)
+    across = _amount(payload.get("across_in"),
+                     "The width across the print head, in inches,")
+    feed = _amount(payload.get("feed_in"),
+                   "The length along the roll, in inches,")
     if across <= 0:
         return bad("The across-the-head measurement has to be more than zero "
                    "— that is the dimension the print head covers.")
     if feed < 0:
         return bad("The feed measurement cannot be negative. Use 0 for "
                    "continuous stock with no die-cut length.")
+    if across > MAX_ACROSS_IN or feed > MAX_FEED_IN:
+        return bad(f"{across:g} by {feed:g} inches is larger than any "
+                   f"LabelWriter prints. These two are in inches: a label "
+                   f"57 mm wide is 2.25.")
 
     # Editing an existing row keeps everything the caller did not name. The
     # Edit dialog shows the measurements, the margin and the count; it does
@@ -1345,15 +1429,22 @@ async def h_stock_put(request: web.Request) -> web.Response:
     # blanked them would undo a correction somebody made one control away —
     # the same partial-update rule the registry services follow.
     existing = state.stocks.get(identifier)
+    margin = payload.get("margin_mm")
+    if margin in (None, ""):
+        margin = existing.margin_mm if existing else stock_store.DEFAULT_MARGIN_MM
+    margin = max(0.0, _amount(margin, "The blank border, in millimetres,"))
+    room = min(across, feed or across) * 25.4 - 2 * margin
+    if room < 1.0:
+        return bad(f"A {margin:g} mm border on every edge leaves nothing of "
+                   f"this label to print on.")
+    per_roll = payload.get("per_roll")
+    if per_roll in (None, ""):
+        per_roll = existing.per_roll if existing else 0
     entry = stock_store.Stock(
         id=identifier, name=name, across_in=across, feed_in=feed,
         sku=str(payload.get("sku", existing.sku if existing else "") or ""),
-        per_roll=max(0, int(payload.get("per_roll",
-                                        existing.per_roll if existing else 0)
-                            or 0)),
-        margin_mm=max(0.0, float(payload.get(
-            "margin_mm",
-            existing.margin_mm if existing else stock_store.DEFAULT_MARGIN_MM))),
+        per_roll=max(0, int(_amount(per_roll, "Labels per roll"))),
+        margin_mm=margin,
         notes=str(payload.get("notes", existing.notes if existing else "")
                   or ""),
         turn=existing.turn if existing else None,
@@ -1376,6 +1467,9 @@ async def h_stock_swap(request: web.Request) -> web.Response:
         entry = state.stocks.require(request.match_info["stock_id"])
     except stock_store.UnknownStock as exc:
         return bad(exc.detail, 404)
+    if entry.continuous:
+        return bad("Continuous tape has one measurement, the width across "
+                   "the print head, so there is nothing to swap it with.")
     swapped = state.stocks.put(entry.swapped())
     state.mirror_state()
     return ok(stock=swapped.as_dict(),
@@ -1551,12 +1645,16 @@ async def h_stock_calibration_clear(request: web.Request) -> web.Response:
 async def h_stock_delete(request: web.Request) -> web.Response:
     state = panel(request)
     stock_id = request.match_info["stock_id"]
-    in_use = [r.side for r in state.rolls.all() if r.stock == stock_id]
+    in_use = [r.side for r in state.bays() if r.stock == stock_id]
     if in_use:
         return bad(
             f"That stock is loaded in the {' and '.join(in_use)} roll. "
             f"Unload it first, or the panel would be checking labels against "
             f"a stock it no longer has.", 409)
+    # A bay this printer does not have may still name it (`Panel.bays`).
+    for roll in state.rolls.all():
+        if roll.stock == stock_id:
+            state.rolls.unload(roll.side)
     state.stocks.remove(stock_id)
     state.mirror_state()
     return ok(stocks=[state._stock_row(s) for s in state.stocks.all()])
@@ -1584,7 +1682,7 @@ async def h_roll_set(request: web.Request) -> web.Response:
         count = entry.per_roll
     try:
         roll = state.rolls.load_roll(
-            side, entry.id, count=int(count),
+            side, entry.id, count=int(_amount(count, "The count")),
             note=str(payload.get("note", "") or ""))
     except loaded.UnknownSide as exc:
         return bad(exc.detail, 404)
@@ -1614,8 +1712,8 @@ async def h_preview(request: web.Request) -> web.Response:
     """
     state = panel(request)
     payload = await body(request)
-    scale = max(1, min(8, int(payload.get("scale",
-                                          state.settings.get("preview_scale", 2)))))
+    scale = max(1, min(8, int(_amount(
+        payload.get("scale", state.settings.get("preview_scale", 2)), "Scale"))))
     document = payload.get("label") or payload
     parsed, entry, rendered = await asyncio.to_thread(_render, state, document)
     # `view: "canvas"` is the designer asking for the label the way it is
@@ -1659,7 +1757,7 @@ async def h_print(request: web.Request) -> web.Response:
     state = panel(request)
     payload = await body(request)
     document = payload.get("label") or {}
-    copies = max(1, min(500, int(payload.get("copies", 1) or 1)))
+    copies = max(1, min(500, int(_amount(payload.get("copies", 1) or 1, "Copies"))))
     side_wanted = str(payload.get("side", "") or "")
 
     parsed, entry, rendered = await asyncio.to_thread(_render, state, document)
@@ -1711,10 +1809,11 @@ async def h_quick(request: web.Request) -> web.Response:
         fitted = await asyncio.to_thread(
             quick.fit, text, entry,
             font=str(payload.get("font") or state.settings.get("default_font")),
-            rotate=int(rotate),
+            rotate=int(_amount(rotate, "Rotate")),
             uppercase=bool(payload.get("uppercase",
                                        state.settings.get("quick_uppercase"))),
-            max_mm=(float(payload["max_mm"]) if payload.get("max_mm") else None),
+            max_mm=(_amount(payload["max_mm"], "The largest size")
+                    if payload.get("max_mm") else None),
         )
     except ValueError as exc:
         # quick.fit raises exactly one, and its text is written for a person
@@ -1725,7 +1824,7 @@ async def h_quick(request: web.Request) -> web.Response:
     parsed, entry, rendered = await asyncio.to_thread(_render, state, document)
 
     if not payload.get("print"):
-        scale = max(1, min(8, int(payload.get("scale", 2))))
+        scale = max(1, min(8, int(_amount(payload.get("scale", 2), "Scale"))))
         png = await asyncio.to_thread(rendered.png, scale)
         import base64  # noqa: PLC0415
         return ok(label=document, fit=fitted.as_dict(),
@@ -1733,13 +1832,14 @@ async def h_quick(request: web.Request) -> web.Response:
                   png="data:image/png;base64,"
                       + base64.b64encode(png).decode())
 
-    copies = max(1, min(500, int(payload.get("copies", 1) or 1)))
+    copies = max(1, min(500, int(_amount(payload.get("copies", 1) or 1, "Copies"))))
     side, notes = state.resolve_side(entry.id, str(payload.get("side", "") or ""))
     result = await _send(state, rendered, stock=entry, side=side,
                          copies=copies)
     state.consume(side, copies)
     record = state.record(
-        stock=entry.id, side=side, copies=copies, title=" ".join(fitted.lines),
+        stock=entry.id, side=side, copies=copies,
+        title=" ".join(filter(None, fitted.lines)),
         label=document, source=str(payload.get("source", "quick")),
         printer=(state.chosen().key if state.chosen() else ""))
     state.mirror_state()
@@ -1760,10 +1860,10 @@ async def h_quick_stock(request: web.Request) -> web.Response:
     payload = await body(request)
     stock_id = str(payload.get("stock") or "")
     try:
-        state.stocks.require(stock_id)
+        entry = state.stocks.require(stock_id)
     except stock_store.UnknownStock as exc:
         return bad(exc.detail, 404)
-    state.settings.update({"default_stock": stock_id})
+    state.settings.update({"default_stock": entry.id})
     state.mirror_state()
     return ok(quick_stock=state.quick_stock())
 
@@ -1812,7 +1912,7 @@ async def h_template_put(request: web.Request) -> web.Response:
         fields=fields,
         description=str(payload.get("description", "") or ""),
         icon=str(payload.get("icon", "") or "mdi:label"),
-        copies=max(1, int(payload.get("copies", 1) or 1)),
+        copies=max(1, int(_amount(payload.get("copies", 1) or 1, "Copies"))),
         pinned=bool(payload.get("pinned", False)),
     )
     saved = state.templates.put(entry)
@@ -1851,7 +1951,7 @@ async def h_template_preview(request: web.Request) -> web.Response:
         return bad(exc.detail, 404)
     document, missing = _fill(state, template, payload)
     parsed, entry, rendered = await asyncio.to_thread(_render, state, document)
-    scale = max(1, min(8, int(payload.get("scale", 2))))
+    scale = max(1, min(8, int(_amount(payload.get("scale", 2), "Scale"))))
     png = await asyncio.to_thread(rendered.png, scale)
     import base64  # noqa: PLC0415
     return ok(label=document, missing=missing, notes=rendered.notes,
@@ -1884,7 +1984,8 @@ async def h_template_print(request: web.Request) -> web.Response:
     said = (f"{template.name} has no field called "
             f"{', '.join(unknown)} — it takes: {taken}.") if unknown else ""
 
-    copies = max(1, min(500, int(payload.get("copies", template.copies) or 1)))
+    copies = max(1, min(500, int(_amount(
+        payload.get("copies", template.copies) or 1, "Copies"))))
     parsed, entry, rendered = await asyncio.to_thread(_render, state, document)
     side, notes = state.resolve_side(entry.id, str(payload.get("side", "") or ""))
     result = await _send(state, rendered, stock=entry, side=side,
@@ -1900,7 +2001,7 @@ async def h_template_print(request: web.Request) -> web.Response:
     record = state.record(
         number=number,
         stock=entry.id, side=side, copies=copies,
-        title=_title(document) or template.name, label=parsed.as_dict(),
+        title=_title(document, template.name), label=parsed.as_dict(),
         source=str(payload.get("source", "template")), template=template.name,
         printer=(state.chosen().key if state.chosen() else ""))
     state.mirror_state()
@@ -1911,7 +2012,7 @@ async def h_template_print(request: web.Request) -> web.Response:
 
 # -- history ----------------------------------------------------------------
 async def h_history(request: web.Request) -> web.Response:
-    limit = int(request.query.get("limit", 50) or 50)
+    limit = int(_amount(request.query.get("limit", 50) or 50, "Limit"))
     return ok(history=[e.as_dict()
                        for e in panel(request).history.all(limit)])
 
@@ -1919,15 +2020,27 @@ async def h_history(request: web.Request) -> web.Response:
 async def h_reprint(request: web.Request) -> web.Response:
     state = panel(request)
     payload = await body(request)
-    entry = state.history.get(request.match_info["entry_id"])
-    if entry is None:
-        return bad("That print is no longer in the history.", 404)
+    wanted = request.match_info["entry_id"]
+    if wanted == "latest":
+        entry = next(iter(state.history.all(1)), None)
+        if entry is None:
+            return bad("Nothing has been printed yet.", 404)
+    else:
+        entry = state.history.get(wanted)
+        if entry is None:
+            return bad("That print is no longer in the history.", 404)
 
-    copies = max(1, min(500, int(payload.get("copies", entry.copies) or 1)))
+    copies = max(1, min(500, int(_amount(
+        payload.get("copies", entry.copies) or 1, "Copies"))))
     parsed, stock_entry, rendered = await asyncio.to_thread(
         _render, state, entry.label)
-    side, notes = state.resolve_side(
-        stock_entry.id, str(payload.get("side", "") or entry.side))
+    # The bay is found from the stock, as for any other print: the roll may
+    # have been moved to the other side since. The side it came out of last
+    # time only decides when neither bay is said to hold this stock.
+    side_wanted = str(payload.get("side", "") or "")
+    if not side_wanted and not state.side_for(stock_entry.id):
+        side_wanted = entry.side
+    side, notes = state.resolve_side(stock_entry.id, side_wanted)
     result = await _send(state, rendered, stock=stock_entry, side=side,
                          copies=copies)
 
@@ -2084,10 +2197,37 @@ GUARD = ingress_guard("BRUH Print", reader_posts=(
     r"/api/preview", r"/api/template/[^/]+/preview"))
 
 
+# How often the mirror is brought up to date with nobody pressing anything.
+# The integration calls the app stopped after three of these
+# (STALE_SECONDS in its const.py).
+MIRROR_EVERY_S = 60
+
+
+async def keep_mirrored(app: web.Application):
+    async def _loop() -> None:
+        while True:
+            await asyncio.sleep(MIRROR_EVERY_S)
+            try:
+                # The bus walk opens the printer to read its name, and one
+                # that does not answer takes seconds to give up on. Done in
+                # a thread; the mirror then reads the list this leaves.
+                await asyncio.to_thread(app[PANEL_KEY].discover)
+                app[PANEL_KEY].mirror_state()
+            except Exception:  # noqa: BLE001 - one bad pass must not end it
+                log.exception("Could not refresh the state mirror")
+
+    task = asyncio.create_task(_loop())
+    yield
+    task.cancel()
+    with contextlib.suppress(asyncio.CancelledError):
+        await task
+
+
 def build_app(state: Panel | None = None) -> web.Application:
     app = web.Application(middlewares=[GUARD, json_errors],
                           client_max_size=MAX_BODY_BYTES)
     app[PANEL_KEY] = state or Panel()
+    app.cleanup_ctx.append(keep_mirrored)
 
     add = app.router.add_route
     app.router.add_get("/api/health", h_health)

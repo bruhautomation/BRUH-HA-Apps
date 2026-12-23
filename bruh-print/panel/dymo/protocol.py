@@ -98,7 +98,7 @@ commands whose meaning is unambiguous are here, deliberately:
                     (`LabelWriterDriver::GetResetCommand`), which is the
                     number this file sends: the manual's floor is 85 and
                     matching the driver known to align costs 71 bytes.
-    ESC A           Status request. The printer answers with a status block
+    ESC A           Status request. The printer answers with one status byte
                     (see `Status`).
     ESC f 1 n       Skip "n" lines. "Use this command to force the
                     LabelWriter printer to advance the number of lines
@@ -118,9 +118,10 @@ commands whose meaning is unambiguous are here, deliberately:
                     other half.
 
     SYN (0x16)      One raster line follows, `bytes_per_line` bytes of it.
-    ETB (0x17)      Repeat the previous line. Every label this add-on prints
-                    has long runs of identical blank lines, and a run of
-                    ETBs is one byte each where SYN is 85.
+    ETB (0x17)      One run-length-encoded raster line follows (the
+                    reference's Appendix A). Never sent. It is NOT "repeat
+                    the previous line": an ETB on its own makes the printer
+                    read what comes after it as run lengths.
 
     ESC c/d/e/g    Print density: light, medium, normal, dark. `normal` is
                     what the printer does with no command at all.
@@ -138,7 +139,7 @@ commands whose meaning is unambiguous are here, deliberately:
                     option asked for, so every line it has is already a
                     600 dpi line. We render at 300 and repeat.)
 
-Density and quality ARE sent, in the standard and compact modes, because
+Density and quality ARE sent, in the standard mode, because
 labels coming out light was the complaint and the printer's own default is
 the fast mode at normal density. The encodings above are the 400/450
 generation's — the same bytes cups-filters' `rastertolabel.c` has sent, in
@@ -170,7 +171,6 @@ from dataclasses import dataclass, field
 
 ESC = 0x1B
 SYN = 0x16
-ETB = 0x17
 
 # The panel's names for the two bays. These are this add-on's own numbering
 # and they are NOT what goes on the wire — see `ROLL_WIRE`. Keeping them is
@@ -515,19 +515,26 @@ def status_request() -> bytes:
 # Status
 # ---------------------------------------------------------------------------
 #
-# The 450 series answers ESC A with a 32-byte block. Only three bits of it
-# are worth reporting to a person, and the block's length varies by
-# generation, so every field is read defensively: a short or absent block
-# means "the printer did not say", never "everything is fine". That
-# distinction is the whole value of asking — a panel that renders silence as
-# ready is a panel that says "ready" about an open lid.
-# Bit 0x02 is top-of-form, and it is deliberately not read: it says where
-# the paper is, not whether anything is wrong, and a status summary that
-# recites it would put a word in front of a person that means nothing to
-# them. Only the three that change what they should do are parsed.
-_BUSY_BIT = 0x01
-_OUT_OF_PAPER_BIT = 0x04
-_LID_OPEN_BIT = 0x08
+# The 450 series answers ESC A with ONE byte (the technical reference, "The
+# Status Byte" and `<esc> A`): bit 0 is ready and "always returned as a 1",
+# bit 1 is top of form, bits 2-4 are reserved, bit 5 is no paper, bit 6 is
+# paper jam and bit 7 is printer error, which is "also sent when an out of
+# paper condition is detected". "Printer ready is returned as 03h." DYMO's
+# own CUPS driver tests the same bits. There is NO lid bit, so nothing here
+# may say anything about the lid.
+#
+# An absent answer means "the printer did not say", never "everything is
+# fine": a panel that renders silence as ready is inventing good news. So is
+# an answer without bit 0, which is not a byte this printer family sends
+# (the 550 generation answers 32 bytes that mean something else).
+#
+# Top of form is deliberately not read: it says where the paper is, not
+# whether anything is wrong. Only the bits that change what a person should
+# do are parsed.
+_READY_BIT = 0x01
+_OUT_OF_PAPER_BIT = 0x20
+_JAM_BIT = 0x40
+_ERROR_BIT = 0x80
 
 
 @dataclass(frozen=True)
@@ -541,15 +548,17 @@ class Status:
     # printer; the first sends somebody to go and check hardware that is
     # fine.
     unreadable: bool = False
-    busy: bool = False
+    ready: bool = False
     out_of_labels: bool = False
-    lid_open: bool = False
+    jammed: bool = False
+    fault: bool = False
     raw: bytes = b""
 
     @property
     def ok(self) -> bool:
         """True only when the printer answered AND reported nothing wrong."""
-        return self.answered and not (self.out_of_labels or self.lid_open)
+        return self.answered and self.ready and not (
+            self.out_of_labels or self.jammed or self.fault)
 
     @property
     def summary(self) -> str:
@@ -565,13 +574,19 @@ class Status:
         if not self.answered:
             return "asked, but the printer did not answer"
         problems = []
-        if self.lid_open:
-            problems.append("lid open")
         if self.out_of_labels:
             problems.append("out of labels")
-        if self.busy:
-            problems.append("busy")
-        return ", ".join(problems) if problems else "ready"
+        if self.jammed:
+            problems.append("paper jam")
+        # The error bit is set along with the other two, so it is only worth
+        # a word when neither says why.
+        if self.fault and not problems:
+            problems.append("the printer reports a fault")
+        if problems:
+            return ", ".join(problems)
+        if not self.ready:
+            return "it answered with something this add-on cannot read"
+        return "ready"
 
 
 def parse_status(block: bytes | None) -> Status:
@@ -580,9 +595,10 @@ def parse_status(block: bytes | None) -> Status:
     first = block[0]
     return Status(
         answered=True,
-        busy=bool(first & _BUSY_BIT),
+        ready=bool(first & _READY_BIT),
         out_of_labels=bool(first & _OUT_OF_PAPER_BIT),
-        lid_open=bool(first & _LID_OPEN_BIT),
+        jammed=bool(first & _JAM_BIT),
+        fault=bool(first & _ERROR_BIT),
         raw=bytes(block),
     )
 
@@ -620,8 +636,8 @@ def pack_line(bits: bytes, bytes_per_line: int) -> bytes:
 
 
 def raster(lines: list[bytes], bytes_per_line: int, *,
-           compress: bool = False, line_repeat: int = 1) -> bytes:
-    """The raster body: a SYN line each, or ETB for a repeat when asked.
+           line_repeat: int = 1) -> bytes:
+    """The raster body: one SYN line per row.
 
     `line_repeat` is 2 in the printer's graphics mode and nothing else: the
     paper steps 600 times per inch there while the renderer draws 300, so
@@ -629,33 +645,23 @@ def raster(lines: list[bytes], bytes_per_line: int, *,
     It repeats the PACKED line rather than the source row, so padding and
     truncation still happen exactly once per row.
 
-    **Compression is off by default, and that is the whole of a bug that
-    shipped.** `ETB` as "repeat the previous line" is the one opcode in this
-    file written from memory rather than from something unambiguous, and a
-    label is mostly blank — so a 375-line label came out as 474 bytes, of
-    which about 370 were ETB. A printer that does not read 0x17 that way
-    gets a valid preamble followed by 370 bytes of nothing it recognises,
-    and prints nothing at all: the job is accepted, the write succeeds, the
-    panel says "printed", and no label appears. Which is exactly what
-    happened on the first real printer this add-on ever met.
+    **Never compressed.** A `compress` option used to send a bare `ETB` as
+    "repeat the previous line", which was written from memory and is wrong:
+    the reference says a run-length-encoded line follows it, so the printer
+    read the rest of the job as run lengths and printed nothing, on the
+    first real printer this add-on ever met.
 
-    Uncompressed is what cups-filters' DYMO path has sent for twenty years:
-    one SYN and one full line, every line. It costs 31,886 bytes for that
-    same label, which over USB 2.0 is under three milliseconds. That is not
-    a saving worth a guess.
+    One SYN and one full line, every line, is what cups-filters' DYMO path
+    has sent for twenty years. It costs 31,886 bytes for a 375-line label,
+    which over USB 2.0 is under three milliseconds.
     """
     out = bytearray()
-    previous: bytes | None = None
     repeat = max(1, int(line_repeat))
     for line in lines:
         packed = pack_line(line, bytes_per_line)
         for _ in range(repeat):
-            if compress and packed == previous:
-                out.append(ETB)
-                continue
             out.append(SYN)
             out.extend(packed)
-            previous = packed
     return bytes(out)
 @dataclass(frozen=True)
 class Page:
@@ -687,7 +693,7 @@ ENDINGS = ("tear", "hold")
 def job_pages(pages: list[Page], *, bytes_per_line: int,
               roll: int | None = None, label_feed_dots: int | None = None,
               gap_dots: int | None = None, continuous: bool = False,
-              compress: bool = False, dot_tab: bool = True,
+              dot_tab: bool = True,
               density: str | None = None, quality: str | None = None,
               job_start: str = "plain", ending: str = "tear",
               sync: bool = True) -> bytes:
@@ -793,8 +799,7 @@ def job_pages(pages: list[Page], *, bytes_per_line: int,
         out.extend(skip_lines(page.pre_skip_dots, quality=quality))
         body = bodies.get(id(page.lines))
         if body is None:
-            body = raster(page.lines, bytes_per_line, compress=compress,
-                          line_repeat=repeat)
+            body = raster(page.lines, bytes_per_line, line_repeat=repeat)
             bodies[id(page.lines)] = body
         out.extend(body)
         if index < last:
@@ -811,8 +816,7 @@ def job_pages(pages: list[Page], *, bytes_per_line: int,
 def job(lines: list[bytes], *, bytes_per_line: int, roll: int | None = None,
         copies: int = 1, label_feed_dots: int | None = None,
         gap_dots: int | None = None,
-        continuous: bool = False, compress: bool = False,
-        dot_tab: bool = True, density: str | None = None,
+        continuous: bool = False, dot_tab: bool = True, density: str | None = None,
         quality: str | None = None, pre_skip_dots: int = 0,
         job_start: str = "plain", ending: str = "tear",
         sync: bool = True) -> bytes:
@@ -826,6 +830,6 @@ def job(lines: list[bytes], *, bytes_per_line: int, roll: int | None = None,
     return job_pages(
         [page] * copies, bytes_per_line=bytes_per_line, roll=roll,
         label_feed_dots=label_feed_dots, gap_dots=gap_dots,
-        continuous=continuous, compress=compress, dot_tab=dot_tab,
+        continuous=continuous, dot_tab=dot_tab,
         density=density, quality=quality, job_start=job_start, ending=ending,
         sync=sync)

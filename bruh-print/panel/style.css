@@ -574,7 +574,7 @@ input[type="checkbox"] { width: 20px; height: 20px; min-height: 0; }
  * they get a wider minimum than a template card does — at 240px "LabelWriter
  * 450 Twin Turbo" wraps to two lines and the buttons stack. `auto-fit`, so
  * one printer takes the row rather than sitting in a third of it. */
-#printerCards { grid-template-columns: repeat(auto-fit, minmax(340px, 1fr)); }
+#printerCards { grid-template-columns: repeat(auto-fit, minmax(min(100%, 340px), 1fr)); }
 .card {
   background: var(--panel); border: 1px solid var(--line); border-radius: var(--card-radius);
   padding: var(--card-pad); box-shadow: var(--shadow); text-align: left;
@@ -680,6 +680,8 @@ input[type="checkbox"] { width: 20px; height: 20px; min-height: 0; }
 .addstock { background: var(--panel); border: 1px solid var(--line);
   border-radius: var(--card-radius); padding: 0 var(--card-pad); }
 .addstock[open] { padding-bottom: var(--card-pad); }
+.hiddenrow { display: flex; align-items: center; justify-content: space-between;
+  gap: var(--sp-3); padding: var(--sp-1) 0; }
 .addgrid { display: grid; gap: 0 var(--sp-3); margin-top: var(--sp-2);
   grid-template-columns: repeat(auto-fit, minmax(min(100%, 170px), 1fr)); }
 .addgrid .field { min-width: 0; margin-bottom: var(--sp-3); }

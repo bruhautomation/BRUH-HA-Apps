@@ -98,7 +98,7 @@ class PrinterSensor(_Base):
         printer = self._data.get("printer") or {}
         return {
             "reason": self._offline_reason,
-            "connected": bool(printer),
+            "connected": bool(printer) and not self._offline_reason,
             "printers_found": self._data.get("printer_count", 0),
             "two_rolls": bool(printer.get("twin")),
             "dots_across": printer.get("dots"),

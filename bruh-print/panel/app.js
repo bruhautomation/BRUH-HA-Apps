@@ -39,10 +39,11 @@ const prefSet = (k, v) => { try { localStorage.setItem(k, v); } catch { /* refus
 
 /* ── State ──────────────────────────────────────────────────────────── */
 const S = {
-  stocks: [], rolls: [], templates: [], fonts: [], settings: {},
+  stocks: [], hiddenStocks: [], rolls: [], templates: [], fonts: [], settings: {},
   catalog: { elements: {}, rotations: [0, 90, 180, 270] },
   printer: null, printers: [], history: [],
-  label: null, selected: -1, template: null, dirty: false,
+  label: null, quickLabel: null, selected: -1, template: null, dirty: false,
+  editing: '',
   problems: [],
 };
 
@@ -193,7 +194,8 @@ async function loadState() {
   Object.assign(S, {
     stocks: data.stocks, rolls: data.rolls, templates: data.templates,
     fonts: data.fonts, settings: data.settings, catalog: data.catalog,
-    printer: data.printer, printers: data.printers, history: data.history,
+    printer: data.printer, printers: data.printers,
+    hiddenStocks: data.hidden_stocks || [],
   });
   S.quickStock = data.quick_stock || '';
   S.printerError = data.printer_error;
@@ -260,7 +262,7 @@ function renderBar() {
       ? `${roll.side} roll: ${stock.name} ${stock.label}. `
         + (S.settings.track_remaining === false
           ? 'Not counting labels. '
-          : (roll.remaining > 0 ? `About ${roll.remaining} remaining`
+          : (roll.counted ? `About ${roll.remaining} remaining`
             + (roll.low ? ', running low. ' : '. ') : 'Not counted yet. '))
         + 'Press to change.'
       : `BRUH Print does not know what is in the ${roll.side} roll. Press to say.`);
@@ -285,7 +287,7 @@ function bayWords(roll, twin) {
     parts.push(el('span', 'rtag', 'prints text'));
   /* A counted roll says how many are left wherever the rolls are on
    * screen (#1551); it turns warm when it runs low. */
-  if (roll.loaded && S.settings.track_remaining !== false && roll.remaining > 0)
+  if (roll.loaded && S.settings.track_remaining !== false && roll.counted)
     parts.push(el('span', roll.low ? 'rlow' : 'rcount', labelCount(roll.remaining)));
   return parts;
 }
@@ -312,7 +314,7 @@ function renderOneChip() {
   const active = activeSide();
   const rolls = S.rolls.filter((roll) => !(roll.side === 'right' && !twin));
   const counted = (roll) => roll.loaded && S.settings.track_remaining !== false
-    && roll.remaining > 0;
+    && roll.counted;
   text.textContent = '';
   if (S.printer) {
     dot.className = 'dot good';
@@ -343,7 +345,7 @@ function renderOneChip() {
     dot.className = 'dot bad';
     text.textContent = 'No printer';
   }
-  const loaded = S.rolls
+  const loaded = rolls
     .filter((roll) => roll.loaded && stockById(roll.stock))
     .map((roll) => `the ${roll.side} roll holds ${stockById(roll.stock).name} `
       + `${stockById(roll.stock).label}`);
@@ -351,7 +353,7 @@ function renderOneChip() {
     (S.printer ? S.printer.name : 'No printer found')
     + (loaded.length ? ` \u2014 ${loaded.join(', ')}` : '')
     + (twin && S.printer ? `. Text prints on the ${active} roll`
-      + S.rolls.filter((roll) => roll.loaded && roll.remaining > 0
+      + S.rolls.filter((roll) => roll.loaded && roll.counted
           && S.settings.track_remaining !== false)
         .map((roll) => `, the ${roll.side} roll has about ${roll.remaining} remaining`).join('')
       : '')
@@ -459,9 +461,14 @@ const stockOptionText = (stock) => `${stock.name} — ${stock.label}`;
 function setStockButton(button, id) {
   if (!button) return;
   const rows = loadedStocks();
-  const chosen = rows.find((s) => s.id === id)
-    || rows.find((s) => s.id === S.settings.default_stock) || rows[0];
+  /* The label's own stock, whether or not it is in the printer: a template
+   * or a past print can be for a roll that has been taken out, and naming a
+   * loaded roll over it said the wrong paper above the right canvas. */
+  const chosen = id ? stockById(id)
+    : rows.find((s) => s.id === S.settings.default_stock) || rows[0];
   button.dataset.value = chosen ? chosen.id : '';
+  const size = !chosen ? ''
+    : chosen.label + (rows.includes(chosen) ? '' : ' \u00b7 not loaded');
   /* The NAME, whole, with the size under it (#1283). One capped line read
    * `Address …` at 390px, and two rolls of one brand truncated to the same
    * string. The width cap stays in the stylesheet (`.designstock`), because
@@ -470,11 +477,12 @@ function setStockButton(button, id) {
    * the row count at 390 and at 1100 — re-run it rather than reasoning
    * about the number. */
   const words = el('span', 'designstockwords');
-  words.append(el('span', 'designstockname', chosen ? chosen.name : 'No label'));
-  if (chosen && chosen.label) words.append(el('span', 'designstocksize', chosen.label));
+  words.append(el('span', 'designstockname', chosen ? chosen.name
+    : (id ? 'Choose a label' : 'No label')));
+  if (size) words.append(el('span', 'designstocksize', size));
   button.textContent = '';
   button.append(words, el('span', 'caret', '\u25be'));
-  button.title = chosen ? `${chosen.name} — ${chosen.label}` : '';
+  button.title = chosen ? `${chosen.name} — ${size}` : '';
 }
 
 const designStockValue = () => $('designStock').dataset.value || '';
@@ -738,6 +746,7 @@ async function quickPreview() {
    * draw, and a reply still in flight is dropped. */
   if (!typed || !$('quickStock').value) {
     ++quickSeq;
+    S.quickLabel = null;
     quickEmpty(typed ? 'Pick a label below to see it here.' : 'Your label appears here');
     notes($('quickNotes'), []);
     return;
@@ -756,13 +765,14 @@ async function quickPreview() {
     $('quickFit').textContent =
       `${data.fit.lines.length} line${data.fit.lines.length > 1 ? 's' : ''}, `
       + `${data.fit.size_mm}mm tall`;
-    S.label = data.label;
+    S.quickLabel = data.label;
     notes($('quickNotes'), data.notes);
   } catch (error) {
     if (seq !== quickSeq) return;
     /* A picture of the words before the failure would be a preview of
      * something that is not what prints, so it goes, and the frame says
      * what happened in the words `api` puts on it. */
+    S.quickLabel = null;
     quickEmpty('The preview could not be drawn.');
     notes($('quickNotes'), [error.message]);
   }
@@ -812,15 +822,27 @@ $('quickPrint').addEventListener('click', async () => {
   } catch (error) { fail(error); } finally { syncQuickPrint(); }
 });
 
-$('quickToDesign').addEventListener('click', () => {
-  if (!S.label) return toast('Type something first.');
-  loadLabel(structuredClone(S.label));
+/* What is typed here, as a label document, or null with a line saying why.
+ * It is kept apart from the designer's own label (`S.label`): the preview
+ * runs on every keystroke, and one word typed here used to replace a design
+ * somebody was half way through. Only Open in designer puts it there. */
+async function quickAsLabel() {
+  clearTimeout(quickTimer);
+  await quickPreview();
+  if (!S.quickLabel)
+    toast($('quickText').value.trim() ? 'The label could not be drawn.'
+      : 'Type something first.');
+  return S.quickLabel && structuredClone(S.quickLabel);
+}
+$('quickToDesign').addEventListener('click', async () => {
+  const label = await quickAsLabel();
+  if (!label) return;
+  loadLabel(label);
   show('design');
 });
-$('quickToTemplate').addEventListener('click', () => {
-  if (!S.label) return toast('Type something first.');
-  loadLabel(structuredClone(S.label));
-  saveTemplateDialog();
+$('quickToTemplate').addEventListener('click', async () => {
+  const label = await quickAsLabel();
+  if (label) saveTemplateDialog({ label, copies: Number($('quickCopies').value) || 1 });
 });
 
 /* ── Designer ───────────────────────────────────────────────────────── */
@@ -850,20 +872,48 @@ function blankLabel() {
   };
 }
 
-function loadLabel(label) {
+/* `template` is the saved template this label was opened from with Edit
+ * design, so Save can change that one. Anything else that opens a label
+ * forgets it. */
+function loadLabel(label, template = null) {
   S.label = label || blankLabel();
+  S.editing = template ? template.id : '';
+  $('designCopies').value = template ? template.copies || 1 : 1;
   S.selected = -1;
   S.problems = [];
+  settleLength();
   setStockButton($('designStock'), S.label.stock);
   $('designName').value = S.label.name || '';
   updateTurnLines();
   renderDesign();
 }
 
+/* Continuous paper has no length of its own, so the label carries one. The
+ * stock's drawable size is for a label `CONTINUOUS_MM` long, the same number
+ * as `stores/stock.py`'s; a label made elsewhere without a length is as long
+ * as what is on it, which is how the server prints it. */
+const CONTINUOUS_MM = 50;
+function labelLength() {
+  if (S.label.length_mm) return S.label.length_mm;
+  const stock = stockById(S.label.stock);
+  const along = S.label.rotate === 90 || S.label.rotate === 270;
+  const ends = S.label.elements.map((e) => (along ? e.x_mm + e.w_mm : e.y_mm + e.h_mm));
+  return ends.length
+    ? Math.max(...ends) + CONTINUOUS_MM - stock.drawable_mm[1] : CONTINUOUS_MM;
+}
+/* A design on continuous paper always says its length, or the paper would
+ * shrink under the box being dragged; one on a die-cut label never does. */
+function settleLength() {
+  const stock = stockById(S.label.stock);
+  if (stock && !stock.feed_in) S.label.length_mm = round1(labelLength());
+  else delete S.label.length_mm;
+}
+
 function canvasMm() {
   const stock = stockById(S.label.stock);
   if (!stock) return { w: 50, h: 25 };
-  const [w, h] = stock.drawable_mm;
+  let [w, h] = stock.drawable_mm;
+  if (!stock.feed_in) h += labelLength() - CONTINUOUS_MM;
   return (S.label.rotate === 90 || S.label.rotate === 270) ? { w: h, h: w } : { w, h };
 }
 
@@ -1382,6 +1432,9 @@ function rotateSelected() {
  * second answer to a question `snapOn()` already has. */
 function syncDesignSheet() {
   $('designSnap').checked = snapOn();
+  const stock = stockById(S.label.stock);
+  $('designLengthRow').hidden = !stock || !!stock.feed_in;
+  $('designLength').value = S.label.length_mm || '';
 }
 
 function drawProps() {
@@ -1407,22 +1460,34 @@ function drawProps() {
    * `NUDGE_MM` is: a spinner that walks in halves is a spinner that walks
    * off a round number and cannot get back to one. */
   const geometry = el('div', 'row');
+  const boxes = {};
+  const settle = () => {
+    for (const [key, box] of Object.entries(boxes)) box.value = round1(element[key]);
+  };
   for (const [key, label] of [['x_mm', 'Left'], ['y_mm', 'Top'],
                               ['w_mm', 'Width'], ['h_mm', 'Height']]) {
     const field = el('label', 'field');
     field.append(el('span', null, label));
-    const input = el('input');
+    const input = boxes[key] = el('input');
     input.type = 'number'; input.step = '1'; input.value = round1(element[key]);
     input.oninput = () => {
       /* Typed values are clamped the same way dragged ones are. Without it
        * the one route into the designer that could put a box off the label
        * was the keyboard — and the renderer clamps at print time, so the
-       * only sign was a label that came out different from the screen. */
-      element[key] = Number(input.value) || 0;
+       * only sign was a label that came out different from the screen.
+       *
+       * The box itself is left alone until the typing is done: written back
+       * on every key, "2." became "2" under the cursor and 2.5 arrived as
+       * 25. An empty box is a number not typed yet, not a zero. */
+      if (input.value === '') return;
+      element[key] = Number(input.value);
       clampElement(element, mm);
-      input.value = round1(element[key]);
       markDirty(); drawOverlay();
     };
+    /* Done typing: every box says where the clamp left it, because a wider
+     * box can have moved to the left to stay on the label. */
+    input.onchange = settle;
+    input.onblur = settle;
     field.append(input);
     geometry.append(field);
   }
@@ -1562,6 +1627,7 @@ $('designStock').addEventListener('click', () => {
      * design laid out sideways on a stock that never reads that way. */
     const stock = stockById(S.label.stock);
     if (stock) S.label.rotate = Number(stock.turn) || 0;
+    settleLength();
     updateTurnLines();
     markDirty(); drawOverlay(); drawProps();
   });
@@ -1573,6 +1639,14 @@ $('designMore').addEventListener('click', () => {
 $('designSheetDone').addEventListener('click', () => $('designSheet').close());
 $('designSnap').addEventListener('change', () => {
   prefSet('bruhprint.snap', $('designSnap').checked ? '1' : '0');
+});
+$('designLength').addEventListener('change', () => {
+  const asked = Number($('designLength').value);
+  if (asked) S.label.length_mm = clamp(round1(asked), 10, 500);
+  $('designLength').value = S.label.length_mm;
+  const mm = canvasMm();
+  for (const element of S.label.elements) clampElement(element, mm);
+  markDirty(); drawOverlay(); drawProps();
 });
 $('designName').addEventListener('input', () => { S.label.name = $('designName').value; });
 $('overlay').addEventListener('pointerdown', (event) => {
@@ -1595,12 +1669,20 @@ $('designPrint').addEventListener('click', async () => {
   } catch (error) { fail(error); } finally { button.disabled = false; }
 });
 
-$('designSaveTemplate').addEventListener('click', saveTemplateDialog);
+$('designSaveTemplate').addEventListener('click', () => saveTemplateDialog({
+  label: S.label, copies: Number($('designCopies').value) || 1,
+  editing: S.templates.find((t) => t.id === S.editing),
+}));
 
-function saveTemplateDialog() {
+/* `editing` is the template this design came from, when it came from one:
+ * Save then changes that template in place, because automations, the card
+ * and voice all print it by name and a second one of the same name is one
+ * they never reach. */
+function saveTemplateDialog({ label, copies, editing = null }) {
   const body = $('modalBody');
   body.innerHTML = '';
-  body.append(el('h2', null, 'Save as a template'));
+  body.append(el('h2', null, editing ? `Save \u201c${editing.name}\u201d`
+    : 'Save as a template'));
   body.append(el('p', 'lede',
     'Anywhere you write {{something}} in a text, a barcode or a QR code '
     + 'becomes a box to fill in — here, in the Lovelace card, and in '
@@ -1609,7 +1691,7 @@ function saveTemplateDialog() {
   const nameField = el('label', 'field');
   nameField.append(el('span', null, 'Name'));
   const nameInput = el('input');
-  nameInput.value = S.label.name || '';
+  nameInput.value = editing ? editing.name : label.name || '';
   nameInput.placeholder = 'Freezer bag';
   nameField.append(nameInput);
 
@@ -1617,33 +1699,51 @@ function saveTemplateDialog() {
   descField.append(el('span', null, 'What it is for'));
   const descInput = el('input');
   descInput.placeholder = 'Goes round a 2ml tube';
+  descInput.value = editing ? editing.description || '' : '';
   descField.append(descInput);
 
-  const found = placeholdersOf(S.label);
+  const found = placeholdersOf(label);
   const holes = el('p', 'lede', found.length
     ? 'Fields on this template: ' + found.join(', ')
     : 'No {{fields}} in this label — it will print exactly as it is.');
 
   const row = el('div', 'actions');
-  const save = el('button', 'btn primary', 'Save');
+  const save = el('button', 'btn primary', editing ? 'Save changes' : 'Save');
   const cancel = el('button', 'btn', 'Cancel');
-  save.onclick = async () => {
-    if (!nameInput.value.trim()) return toast('Give it a name.');
+  const send = async (into) => {
+    const name = nameInput.value.trim();
+    if (!name) return toast('Give it a name.');
+    /* A template is printed by its name, so two of one name is one that
+     * nothing can ask for. Its own old name is always allowed. */
+    const same = (t) => t.name.trim().toLowerCase() === name.toLowerCase();
+    if (!(into && same(into)) && S.templates.some(same))
+      return toast(`There is already a template called ${name}. Give this one `
+        + 'another name.');
     try {
-      await post('/api/template', {
-        name: nameInput.value.trim(),
-        description: descInput.value,
-        label: S.label,
-        copies: Number($('designCopies').value) || 1,
+      const data = await post('/api/template', {
+        ...(into ? { id: into.id, pinned: into.pinned } : {}),
+        /* What each box is called, for the ones this label still has. */
+        ...(editing ? { icon: editing.icon, fields: editing.fields } : {}),
+        name, description: descInput.value, label, copies,
       });
       $('modal').close();
+      if (label === S.label) S.editing = data.template.id;
       await loadState();
       toast('Template saved.', 'good');
       show('templates');
+      const saved = S.templates.find((t) => t.id === data.template.id);
+      if (saved) pickTemplate(saved);
     } catch (error) { fail(error); }
   };
+  save.onclick = () => send(editing);
   cancel.onclick = () => $('modal').close();
-  row.append(save, cancel);
+  row.append(save);
+  if (editing) {
+    const other = el('button', 'btn', 'Save as a new template');
+    other.onclick = () => send(null);
+    row.append(other);
+  }
+  row.append(cancel);
   body.append(nameField, descField, holes, row);
   $('modal').showModal();
 }
@@ -1743,7 +1843,7 @@ function pickTemplate(template) {
     /* An empty From prints the template's own number, as before. */
     const numbers = (run && run.numbers()) || [null];
     const total = numbers.length * each;
-    if (numbers.length > 1 && total > Number(S.settings.confirm_over_copies || 10)
+    if (total > Number(S.settings.confirm_over_copies || 10)
         && !confirm(`Print ${total} labels?`)) return;
     print.disabled = true;
     let done = 0, data = null;
@@ -1769,7 +1869,7 @@ function pickTemplate(template) {
   };
 
   const edit = el('button', 'btn', 'Edit design');
-  edit.onclick = () => { loadLabel(structuredClone(template.label)); show('design'); };
+  edit.onclick = () => { loadLabel(structuredClone(template.label), template); show('design'); };
   const remove = el('button', 'btn danger', 'Delete');
   remove.onclick = async () => {
     if (!confirm(`Delete the template "${template.name}"?`)) return;
@@ -1898,7 +1998,7 @@ document.querySelectorAll('.psec').forEach((d) => {
  * that it is not counted yet, and either one is the button that sets it.
  * Setting a count is what turns counting on. */
 function countBlock(roll, stock) {
-  const counting = S.settings.track_remaining !== false && roll.remaining > 0;
+  const counting = S.settings.track_remaining !== false && roll.counted;
   const ask = async () => {
     const typed = prompt(
       `How many ${stock.name} labels are on the ${roll.side} roll?`,
@@ -1982,7 +2082,7 @@ function countBlock(roll, stock) {
   return [gauge, foot];
 }
 
-/* What each printer last said when asked about paper and lid, for the
+/* What each printer last said when asked about its paper, for the
  * status line — kept for the page's life, never stored. */
 const statusAsked = new Map();
 /* Which of the Printer tab's folds are open, for the page's life: every
@@ -2020,12 +2120,14 @@ function renderPrinter() {
     if (!mine) card.append(el('div', 'sub', facts));
     if (!printer.recognised)
       card.append(el('div', 'sub',
-        'Not a model BRUH Print knows by name, so it is being driven as a '
-        + '450. If labels come out the wrong width, tell us the model.'));
+        `Not a model BRUH Print knows by name, so it is being driven as a ${
+          printer.dots > 672 ? '4XL' : '450'}. If labels come out the wrong `
+        + 'width, tell us the model.'));
     if (printer.authenticated_media)
       card.append(el('div', 'sub',
-        'This generation checks an RFID tag on the roll and refuses stock '
-        + 'that does not carry one. Nothing here can work around that.'));
+        'BRUH Print does not support this printer yet, so labels will most '
+        + 'likely not print. It takes different commands from the 400 and 450 '
+        + 'series, and it refuses rolls without DYMO\u2019s own RFID tag.'));
     const foot = el('div', 'foot');
     /* The printer that is printing has a STATUS LINE, not a word in a row
      * of buttons (#1280): "Idle" beside two buttons read as a third one.
@@ -2054,7 +2156,7 @@ function renderPrinter() {
     card.append(line);
 
     const said = statusAsked.get(printer.key);
-    const status = el('button', 'btn', 'Check paper and lid');
+    const status = el('button', 'btn', 'Check paper');
     status.onclick = async () => {
       try {
         const data = await api('/api/printer/status');
@@ -2065,8 +2167,8 @@ function renderPrinter() {
     };
     const statusRow = el('div', 'btnline');
     statusRow.append(status, el('span', 'est', said
-      ? `Paper and lid: ${said.status} (checked ${said.at})`
-      : 'Asks whether it has labels and its lid is shut. Prints nothing.'));
+      ? `Paper: ${said.status} (checked ${said.at})`
+      : 'Asks whether it is out of labels or jammed. It cannot see the lid. Prints nothing.'));
 
     /* The descriptors, on a button. This add-on has been debugged twice by
      * somebody standing at the printer reading a panel that could not say
@@ -2273,11 +2375,35 @@ function renderPrinter() {
     edit.onclick = () => editStockDialog(stock);
     const remove = el('button', 'btn tiny danger', stock.builtin ? 'Hide' : 'Delete');
     remove.onclick = async () => {
+      /* Hiding comes back from Hidden labels below. A stock somebody added
+       * or changed does not: its size and its lining up go with it. */
+      const made = S.templates.filter((t) => t.label && t.label.stock === stock.id);
+      if (!stock.builtin && !confirm(`Delete ${stock.name}? What you set for it, `
+        + 'its size and any lining up, cannot be brought back.'
+        + (made.length ? ` ${made.length === 1 ? '1 template is' : `${made.length} templates are`} `
+          + 'made for it and will not print.' : ''))) return;
       try { await del(`/api/stock/${stock.id}`); await loadState(); renderPrinter(); }
       catch (error) { fail(error); }
     };
     ctl.append(edit, remove);
     table.append(row);
+  }
+
+  $('hiddenStocks').hidden = !S.hiddenStocks.length;
+  const hidden = $('hiddenList');
+  hidden.innerHTML = '';
+  for (const stock of S.hiddenStocks) {
+    const row = el('div', 'hiddenrow');
+    row.append(el('span', null, `${stock.name}, ${stock.label}`));
+    const back = el('button', 'btn tiny', 'Show again');
+    back.onclick = async () => {
+      try {
+        await post(`/api/stock/${stock.id}/restore`, {});
+        await loadState(); renderPrinter();
+      } catch (error) { fail(error); }
+    };
+    row.append(back);
+    hidden.append(row);
   }
 
   const settings = $('settings');
@@ -2292,7 +2418,7 @@ function renderPrinter() {
       + 'on a LabelWriter reports the real level, so it is only as good as '
       + 'the last time you told it. Turn this off to just print.'],
   ];
-  /* Not a toggle: three named shapes for the bytes, because whether a given
+  /* Not a toggle: two named shapes for the bytes, because whether a given
    * LabelWriter firmware takes every command in the preamble is the one
    * thing this add-on cannot find out from inside a container. A printer
    * that accepts a job and prints nothing is otherwise a guessing game
@@ -2302,7 +2428,6 @@ function renderPrinter() {
   const mode = el('select');
   for (const [value, text] of [
     ['standard', 'Standard — recommended'],
-    ['compact', 'Compact — smaller jobs, not every printer understands it'],
     ['bare', 'Bare minimum — no roll select (Twin Turbo picks its own bay)'],
   ]) {
     const option = el('option', null, text);
@@ -2319,8 +2444,7 @@ function renderPrinter() {
   settings.append(el('p', 'lede',
     'The printer takes the job and prints nothing? Change this, then press '
     + 'Print a check label on a bay above. Standard is what everything is '
-    + 'tested against; '
-    + 'try the others in order. Tell us which one worked — a LabelWriter '
+    + 'tested against. Tell us if only Bare minimum works: a LabelWriter '
     + 'cannot be asked which commands it understands, so this is the only '
     + 'way to find out. Bare minimum also drops the darkness and speed '
     + 'commands.'));
@@ -3479,7 +3603,7 @@ function editStockDialog(stock) {
         + 'read off a label the other way round.', 'good');
     } catch (error) { fail(error); }
   };
-  body.append(swap);
+  if (stock.feed_in) body.append(swap);
 
   const rest = el('div', 'row');
   rest.append(field('count', 'Labels per roll', stock.per_roll, '1'));
@@ -3556,11 +3680,25 @@ $('statusChip').addEventListener('click', () => show('printer'));
  * on a Pi is not thirty renders at once. */
 const thumbs = new Map();
 let thumbQueue = Promise.resolve();
+/* Drawn as they come near the screen: the list is up to two hundred rows,
+ * and the ones nobody scrolls to cost the add-on nothing. */
+const thumbsNear = new IntersectionObserver((rows) => {
+  for (const row of rows) {
+    if (!row.isIntersecting) continue;
+    thumbsNear.unobserve(row.target);
+    drawThumb(row.target, row.target.entry);
+  }
+}, { rootMargin: '300px' });
 function historyThumb(entry) {
   const image = el('img', 'hthumb');
   image.alt = labelWords(entry.label) || entry.title || '';
   const known = thumbs.get(entry.id);
   if (known) { image.src = known; return image; }
+  image.entry = entry;
+  thumbsNear.observe(image);
+  return image;
+}
+function drawThumb(image, entry) {
   thumbQueue = thumbQueue.then(async () => {
     if (!image.isConnected) return;
     try {
@@ -3571,7 +3709,6 @@ function historyThumb(entry) {
       image.src = url;
     } catch { image.classList.add('none'); }
   });
-  return image;
 }
 /* Every text box's words, for the picture's alt text and the row's text. */
 const labelWords = (label) => ((label && label.elements) || [])
@@ -3579,7 +3716,20 @@ const labelWords = (label) => ((label && label.elements) || [])
   .map((e) => String((e.props || {}).text || '').split(/\s+/).join(' ').trim())
   .filter(Boolean).join(' \u00b7 ');
 
-function renderHistory() {
+/* Asked for when the tab is drawn rather than carried in every /api/state,
+ * which holds only the newest thirty: everything that is kept is listed. */
+let historyAsk = 0;
+async function renderHistory() {
+  const ask = ++historyAsk;
+  try {
+    const data = await api('/api/history?limit=200');
+    if (ask !== historyAsk) return;
+    S.history = data.history;
+  } catch (error) { fail(error); return; }
+  drawHistory();
+}
+
+function drawHistory() {
   const list = $('historyList');
   list.innerHTML = '';
   if (!S.history.length) {
@@ -3664,7 +3814,7 @@ function renderHistory() {
     again.setAttribute('data-tip', (batch
       ? 'Prints every label of this batch again'
       : 'Prints exactly this label again')
-      + ` \u2014 same words, on the ${entry.side} roll (${stockName}).`);
+      + ` \u2014 same words, on ${stockName}.`);
     again.onclick = async () => {
       if (batch && !confirm(`Print these ${count} labels again?`)) return;
       try {

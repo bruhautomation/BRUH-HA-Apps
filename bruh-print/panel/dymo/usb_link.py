@@ -92,7 +92,7 @@ def _string(device: Any, index: int) -> str:
 
 
 def discover() -> list[printers.Discovered]:
-    """Every DYMO on the bus, in a stable order.
+    """Every DYMO label printer on the bus, in a stable order.
 
     Sorted by (bus, address) so the panel's list does not reshuffle between
     polls — a printer picker whose rows move while you are reaching for one
@@ -102,6 +102,8 @@ def discover() -> list[printers.Discovered]:
     found: list[printers.Discovered] = []
     for device in usb.core.find(find_all=True,
                                 idVendor=printers.DYMO_VENDOR_ID) or []:
+        if device.idProduct in printers.NOT_LABELWRITERS:
+            continue
         product = _string(device, getattr(device, "iProduct", 0))
         serial = _string(device, getattr(device, "iSerialNumber", 0))
         model, recognised = printers.describe(device.idProduct, product)

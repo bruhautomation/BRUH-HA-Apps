@@ -3,12 +3,13 @@ from __future__ import annotations
 
 import json
 import logging
+import time
 from datetime import timedelta
 
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers.update_coordinator import DataUpdateCoordinator
 
-from .const import DOMAIN, SCAN_INTERVAL_SECONDS, STATE_FILE
+from .const import DOMAIN, SCAN_INTERVAL_SECONDS, STALE_SECONDS, STATE_FILE
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -25,6 +26,7 @@ class BruhPrintCoordinator(DataUpdateCoordinator[dict]):
     async def _async_update_data(self) -> dict:
         def _read() -> dict:
             try:
+                age = time.time() - STATE_FILE.stat().st_mtime
                 data = json.loads(STATE_FILE.read_text())
             except FileNotFoundError:
                 # Not an error, and deliberately not raised as one: the file
@@ -35,6 +37,12 @@ class BruhPrintCoordinator(DataUpdateCoordinator[dict]):
                         "reason": "The BRUH Print add-on has not started yet."}
             except (OSError, json.JSONDecodeError) as exc:
                 return {"available": False, "reason": str(exc)}
+            if age > STALE_SECONDS:
+                # What it last said is kept beside the reason: the roll
+                # counts are still the best guess at what is in the printer.
+                data["available"] = False
+                data["reason"] = "The BRUH Print add-on is not running."
+                return data
             data["available"] = True
             return data
 

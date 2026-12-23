@@ -53,6 +53,9 @@ class Roll:
     remaining: int = 0
     changed_at: float = 0.0
     note: str = ""
+    # Whether anybody has said how many are on it. A count that has run down
+    # to 0 is an empty roll; a 0 nobody typed is a roll nobody has counted.
+    counted: bool = False
 
     def as_dict(self) -> dict:
         data = asdict(self)
@@ -73,10 +76,13 @@ class LoadedStore:
         self._rolls = {}
         for side in SIDES:
             item = raw.get(side) or {}
+            remaining = max(0, int(item.get("remaining", 0) or 0))
             self._rolls[side] = Roll(
                 side=side,
                 stock=str(item.get("stock", "") or ""),
-                remaining=max(0, int(item.get("remaining", 0) or 0)),
+                remaining=remaining,
+                # A file from before this was kept: a number was counted.
+                counted=bool(item.get("counted", remaining > 0)),
                 changed_at=float(item.get("changed_at", 0) or 0),
                 note=str(item.get("note", "") or ""),
             )
@@ -96,22 +102,13 @@ class LoadedStore:
                 f"no {side!r}.")
         return self._rolls[side]
 
-    def side_for(self, stock_id: str) -> str | None:
-        """Which bay holds this stock, if any.
-
-        Left wins a tie. Somebody who has loaded the same stock in both bays
-        does not care which one prints, and picking deterministically is
-        what makes a second copy land on the same roll as the first.
-        """
-        return next((side for side in SIDES
-                     if self._rolls[side].stock == stock_id), None)
-
     # -- writes ------------------------------------------------------------
     def load_roll(self, side: str, stock_id: str, *, count: int = 0,
                   note: str = "") -> Roll:
         roll = self.get(side)
         roll.stock = stock_id
         roll.remaining = max(0, int(count))
+        roll.counted = roll.remaining > 0
         roll.changed_at = time.time()
         roll.note = note
         self.save()
@@ -121,6 +118,7 @@ class LoadedStore:
         roll = self.get(side)
         roll.stock = ""
         roll.remaining = 0
+        roll.counted = False
         roll.changed_at = time.time()
         roll.note = ""
         self.save()
