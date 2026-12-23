@@ -10,15 +10,6 @@ function fmtSize(size) {
   return size ? size.map((v) => `${Math.round(v * 10) / 10}`).join(" × ") + " mm" : "";
 }
 
-function ago(ts) {
-  if (!ts || ts < 1e9) return "";
-  const s = Math.max(0, Date.now() / 1000 - ts);
-  if (s < 90) return "just now";
-  if (s < 5400) return `${Math.round(s / 60)} min ago`;
-  if (s < 129600) return `${Math.round(s / 3600)} h ago`;
-  return `${Math.round(s / 86400)} days ago`;
-}
-
 async function designStatus() {
   try {
     const [st, list] = await Promise.all([api("api/design/status"), api("api/design/parts")]);
@@ -523,7 +514,9 @@ async function send(e) {
 // --------------------------------------------------------------- print ---
 // "#8671CB" → "purple": a tray read by the colour a person would call it,
 // from the hue (what the eye names) and lightness/saturation, not the nearest
-// of a few RGB points, which called a pale purple "grey".
+// of a few RGB points, which called a pale purple "grey". From red-orange to
+// yellow the hue alone names only a strong colour: a weak one is beige when
+// light and brown when dark.
 function colourName(colour) {
   const m = /^#?([0-9a-f]{6})/i.exec(String(colour || ""));
   if (!m) return String(colour || "");
@@ -536,7 +529,12 @@ function colourName(colour) {
   if (sat < 0.14) return l > 0.75 ? "silver" : "grey";
   let h = hi === r ? ((g - b) / d) % 6 : hi === g ? (b - r) / d + 2 : (r - g) / d + 4;
   h = (h * 60 + 360) % 360;
-  if (h < 15 || h >= 345) return l > 0.72 ? "pink" : "red";
+  // Weak: little colour in it, and not because it is a pastel (a pale yellow).
+  const weak = d < 0.35 && sat < 0.7;
+  if (weak && h >= 15 && h < 70 && l >= 0.6) return "beige";
+  if (weak && h >= 10 && h < 70 && l < 0.6) return "brown";
+  if (h >= 10 && h < 40 && sat < 0.6 && l < 0.45) return "brown";
+  if (h < 15 || h >= 345) return l > (weak ? 0.6 : 0.72) ? "pink" : "red";
   if (h < 40) return l < 0.4 ? "brown" : l > 0.8 ? "beige" : "orange";
   if (h < 55) return l < 0.3 ? "brown" : l < 0.5 ? "gold" : "yellow";
   if (h < 70) return "yellow";

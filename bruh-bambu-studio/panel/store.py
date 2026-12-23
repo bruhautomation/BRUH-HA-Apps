@@ -14,6 +14,7 @@ from __future__ import annotations
 import ipaddress
 import os
 import re
+import threading
 from pathlib import Path
 
 import bambu_atomic
@@ -21,6 +22,11 @@ import bambu_atomic
 DATA = Path(os.environ.get("BAMBU_DATA", "/data"))
 PRINTERS = DATA / "printers.json"
 SECRETS = DATA / "secrets" / "printers.json"
+# When each printer's last print ended, {printer id: {at, job}}: a printer
+# says that a print is over, never when it was.
+ENDS = DATA / "print_ends.json"
+# Each printer's connection writes its own from its own thread.
+_ENDS_LOCK = threading.Lock()
 
 SERIAL = re.compile(r"^[A-Z0-9]{8,20}$")
 CODE = re.compile(r"^[A-Za-z0-9]{6,12}$")
@@ -93,7 +99,28 @@ def remove(printer_id: str) -> bool:
     bambu_atomic.write_json(PRINTERS, kept)
     if SECRETS.exists():
         bambu_atomic.write_json(SECRETS, secrets, mode=0o600)
+    save_print_end(printer_id, None)
     return len(kept) != len(rows)
+
+
+def print_end(printer_id: str) -> dict | None:
+    data = bambu_atomic.read_json(ENDS, {})
+    end = data.get(printer_id) if isinstance(data, dict) else None
+    return end if isinstance(end, dict) else None
+
+
+def save_print_end(printer_id: str, end: dict | None) -> None:
+    """Keep a printer's last end, or forget it (None)."""
+    with _ENDS_LOCK:
+        data = bambu_atomic.read_json(ENDS, {})
+        data = data if isinstance(data, dict) else {}
+        if data.get(printer_id) == end:
+            return
+        if end is None:
+            data.pop(printer_id)
+        else:
+            data[printer_id] = end
+        bambu_atomic.write_json(ENDS, data)
 
 
 def _called(rows: list[dict]) -> str:

@@ -1,7 +1,7 @@
 """Constants for the Boxes integration."""
 
 DOMAIN = "boxes"
-VERSION = "0.2.1"
+VERSION = "0.2.2"
 
 CONF_HOST = "host"
 CONF_PORT = "port"
