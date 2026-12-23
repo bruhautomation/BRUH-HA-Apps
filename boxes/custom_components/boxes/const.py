@@ -1,10 +1,14 @@
 """Constants for the Boxes integration."""
 
 DOMAIN = "boxes"
-VERSION = "0.1.1"
+VERSION = "0.2.0"
 
 CONF_HOST = "host"
 CONF_PORT = "port"
+CONF_REMIND = "remind"
+CONF_REMIND_AT = "remind_at"
+CONF_REMIND_TO = "remind_to"
+DEFAULT_REMIND_AT = "08:00:00"
 DEFAULT_PORT = 8111
 
 # The app writes this token and the integration sends it as a bearer token.

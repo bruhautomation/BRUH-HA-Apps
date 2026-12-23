@@ -33,7 +33,7 @@ STATUSES = ("open", "done", "active", "overdue", "all")
 BOX_COLUMNS = ("id", "text", "notes", "label", "area", "date", "start_date",
                "completed_date", "completed", "hours", "cost", "hours_spent",
                "cost_spent", "progress", "pinned", "pin_order", "sort_order",
-               "repeat", "steps", "created_at", "updated_at")
+               "repeat", "steps", "person", "created_at", "updated_at")
 LABEL_COLUMNS = ("id", "name", "color", "position")
 TABLES = {"box": ("boxes", BOX_COLUMNS), "label": ("labels", LABEL_COLUMNS)}
 
@@ -47,6 +47,7 @@ CREATE TABLE IF NOT EXISTS boxes (
   progress INTEGER NOT NULL DEFAULT 0, pinned INTEGER NOT NULL DEFAULT 0,
   pin_order REAL NOT NULL DEFAULT 0, sort_order REAL NOT NULL DEFAULT 0,
   repeat TEXT, steps TEXT NOT NULL DEFAULT '[]',
+  person TEXT NOT NULL DEFAULT '',
   created_at TEXT NOT NULL, updated_at TEXT NOT NULL);
 CREATE TABLE IF NOT EXISTS labels (
   id TEXT PRIMARY KEY, name TEXT NOT NULL, color TEXT NOT NULL,
@@ -82,7 +83,7 @@ def _number(value, field: str, empty=0.0):
     except (TypeError, ValueError):
         raise BoxError(f"{field} must be a number.") from None
     if not math.isfinite(number) or not 0 <= number <= 10_000_000:
-        raise BoxError(f"{field} must be 0 or more.")
+        raise BoxError(f"{field} must be between 0 and 10 million.")
     return round(number, 2)
 
 
@@ -168,6 +169,9 @@ class Store:
                 raise RuntimeError(
                     f"The database is from a newer Boxes (schema {found}). "
                     "Update the app, or restore the backup from before the downgrade.")
+            # Added in 0.2.0. An older app still opens the file: it names its columns.
+            if "person" not in {r[1] for r in self._db.execute("PRAGMA table_info(boxes)")}:
+                self._db.execute("ALTER TABLE boxes ADD COLUMN person TEXT NOT NULL DEFAULT ''")
             self._set_meta("schema", SCHEMA_VERSION)
             if fresh:
                 for index, (name, color) in enumerate(STARTER_LABELS):
@@ -219,6 +223,7 @@ class Store:
             return
         values = dict(row)
         if kind == "box":
+            values.setdefault("person", "")  # a journal entry from before 0.2.0
             values["repeat"] = json.dumps(values["repeat"]) if values["repeat"] else None
             values["steps"] = json.dumps(values["steps"])
         self._db.execute(
@@ -351,7 +356,7 @@ class Store:
                 "date": None, "start_date": None, "completed_date": None, "completed": False,
                 "hours": 0.0, "cost": 0.0, "hours_spent": None, "cost_spent": None,
                 "progress": 0, "pinned": False, "pin_order": 0.0, "sort_order": 0.0,
-                "repeat": None, "steps": [], "created_at": now, "updated_at": now}
+                "repeat": None, "steps": [], "person": "", "created_at": now, "updated_at": now}
 
     def _set_progress(self, box: dict, progress: int) -> dict | None:
         """Move a box to a progress. Started (above 0) is Active; 100 is
@@ -384,7 +389,7 @@ class Store:
         if rule["unit"] in ("month", "year") and rule["from"] == "done":
             rule = {**rule, "day": due.day}
         following = {**self._blank(), **{k: box[k] for k in
-                     ("text", "notes", "label", "area", "hours", "cost")},
+                     ("text", "notes", "label", "area", "person", "hours", "cost")},
                      "date": due.isoformat(), "repeat": rule,
                      "sort_order": self._last_in(due.isoformat()),
                      "steps": [{**s, "done": False} for s in box["steps"]]}
@@ -407,6 +412,8 @@ class Store:
             box["label"] = self._label(data["label"])
         if "area" in data:
             box["area"] = _text(data["area"], "Where", 80)
+        if "person" in data:
+            box["person"] = _text(data["person"], "Who", 60)
         if "date" in data:
             day = _day(data["date"], "Due")
             if day != box["date"]:
@@ -577,6 +584,33 @@ class Store:
         self._put("box", None, box["id"])
         return {"box": box, "message": f"Deleted {quoted(box['text'])}."}
 
+    def _do_many(self, data: dict) -> dict:
+        """One change to several boxes, and one entry to undo it."""
+        ids = list(dict.fromkeys(str(i) for i in data.get("ids") or []))
+        boxes = [b for b in (self._row("box", i) for i in ids) if b]
+        if not boxes:
+            raise BoxError("Choose at least one box.")
+        many = f"{len(boxes)} box{'es' if len(boxes) != 1 else ''}"
+        do = data.get("do")
+        if do == "delete":
+            for box in boxes:
+                self._put("box", None, box["id"])
+            return {"message": f"Deleted {many}."}
+        if do == "complete":
+            for box in boxes:
+                if not box["completed"]:
+                    self._save(box, self._set_progress(box, 100))
+            return {"message": f"Finished {many}.", "_kind": "complete_many"}
+        change = {k: v for k, v in (data.get("set") or {}).items() if k in MANY}
+        if not change:
+            raise BoxError("Choose what to change.")
+        for box in boxes:
+            self._save(box, self._apply(box, change))
+        if set(change) == {"date"}:
+            return {"message": f"Moved {many} to {dates.say(change['date'])}."
+                    if change["date"] else f"Took the date off {many}."}
+        return {"message": f"Changed {many}."}
+
     def _do_save_labels(self, data: dict) -> dict:
         """The whole list, in order. A label left out is deleted, and its
         boxes keep everything else."""
@@ -649,8 +683,26 @@ class Store:
             history = self.journal()
             return {"rev": self.rev(), "today": dates.today().isoformat(), "colors": COLORS,
                     "labels": self.labels(), "boxes": self.boxes(), "history": history,
-                    "can_undo": any(not h["undone"] for h in history),
-                    "can_redo": any(h["undone"] for h in history)}
+                    "can_undo": self._any_entry(0), "can_redo": self._any_entry(1)}
+
+    def _any_entry(self, undone: int) -> bool:
+        return self._db.execute("SELECT 1 FROM journal WHERE undone=? LIMIT 1", (undone,)).fetchone() is not None
+
+    def _events(self, names: dict) -> list[dict]:
+        """The boxes added and finished lately, newest first."""
+        out = []
+        for row in self._db.execute(
+                "SELECT id, who, kind, box, changes FROM journal WHERE undone=0 AND "
+                "kind IN ('add','complete','complete_many') ORDER BY id DESC LIMIT 20"):
+            keys = [row["box"]]
+            if row["kind"] == "complete_many":
+                keys = [c["id"] for c in json.loads(row["changes"])
+                        if c["before"] and c["after"] and c["after"]["completed"] and not c["before"]["completed"]]
+            for key in keys:
+                box = self._row("box", key or "")
+                out.append({"id": row["id"], "kind": "add" if row["kind"] == "add" else "complete",
+                            "who": row["who"], "box": self._public(box, names) if box else None})
+        return out
 
     def _public(self, box: dict, names: dict) -> dict:
         """A box as Home Assistant and brAIn see it: the label by name, and
@@ -662,7 +714,7 @@ class Store:
         out["active"] = box["pinned"] and not box["completed"]
         out["done"] = box["completed"]
         out["overdue"] = not box["completed"] and bool(box["date"]) and box["date"] < today
-        for key in ("notes", "area", "completed_date", "hours_spent", "cost_spent", "repeat"):
+        for key in ("notes", "area", "person", "completed_date", "hours_spent", "cost_spent", "repeat"):
             if box[key]:
                 out[key] = box[key]
         if box["steps"]:
@@ -677,6 +729,7 @@ class Store:
         words = str(data.get("query") or "").lower().split()
         label = self._label(data["label"]) if data.get("label") else None
         area = str(data.get("area") or "").strip().lower()
+        person = str(data.get("person") or "").strip().lower()
         after, before = _day(data.get("after"), "after"), _day(data.get("before"), "before")
         names = {lb["id"]: (lb["name"], lb["color"]) for lb in self.labels()}
         found = []
@@ -689,11 +742,13 @@ class Store:
                 continue
             if label and box["label"] != label or area and box["area"].lower() != area:
                 continue
+            if person and box["person"].lower() != person:
+                continue
             if (after or before) and not day:
                 continue
             if after and day < after or before and day > before:
                 continue
-            hay = f"{box['text']} {box['notes']} {box['area']} {names.get(box['label'], ('',))[0]}".lower()
+            hay = f"{box['text']} {box['notes']} {box['area']} {box['person']} {names.get(box['label'], ('',))[0]}".lower()
             if all(w in hay for w in words):
                 found.append(box)
         if status == "done":
@@ -718,9 +773,6 @@ class Store:
                           key=lambda b: (done_day(b) or "", b["updated_at"]), reverse=True)
             active = sorted((b for b in standing if b["pinned"]), key=lambda b: b["pin_order"])
             month = [b for b in done if (done_day(b) or "")[:7] == today[:7]]
-            events = [{"id": h["id"], "kind": h["kind"], "who": h["who"],
-                       "box": self._public(box, names) if (box := self._row("box", h["box"] or "")) else None}
-                      for h in self.journal(20) if h["kind"] in ("add", "complete") and not h["undone"]]
             last = self._db.execute("SELECT MAX(id) FROM journal").fetchone()[0] or 0
             return {
                 "rev": self.rev(), "today": today, "labels": [n for n, _ in names.values()],
@@ -734,7 +786,7 @@ class Store:
                     "done_this_month": len(month),
                     "hours_to_go": round(sum(b["hours"] * (100 - b["progress"]) / 100 for b in standing), 1),
                     "cost_to_go": round(sum(b["cost"] for b in standing), 2)},
-                "last_event": last, "events": events}
+                "last_event": last, "events": self._events(names)}
 
 
 def done_day(box: dict) -> str | None:
@@ -745,8 +797,10 @@ def done_day(box: dict) -> str | None:
 
 EDITABLE = frozenset({"text", "notes", "label", "area", "date", "start_date", "completed_date",
                       "hours", "cost", "hours_spent", "cost_spent", "progress", "pinned",
-                      "repeat", "steps"})
+                      "repeat", "steps", "person"})
+# What may be set on several boxes at once.
+MANY = frozenset({"date", "label", "area", "person", "pinned"})
 # What `act` may be asked for: by the page, and by Home Assistant and brAIn.
 HA_ACTIONS = frozenset({"add", "update", "progress", "complete", "reopen", "step", "pin",
                         "move", "delete", "undo", "get"})
-ACTIONS = HA_ACTIONS | {"redo", "order_active", "save_labels", "import"}
+ACTIONS = HA_ACTIONS | {"redo", "order_active", "save_labels", "import", "many"}
