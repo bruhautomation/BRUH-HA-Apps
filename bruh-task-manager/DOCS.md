@@ -26,7 +26,7 @@ Supervisor's plugins (DNS, audio and so on), busiest first. For each one:
 - **Restart**, **Stop** and **Start**. Each asks first, and the question says
   what will happen: which Home Assistant integrations talk to the app (they
   will show as unavailable while it is down), whether its sidebar panel will
-  stop opening, and whether it starts again at boot. Home Assistant and the
+  stop opening, and whether it starts again when the machine restarts. Home Assistant and the
   Supervisor can be restarted but not stopped. BRUH Task Manager does not
   offer to stop itself.
 
@@ -63,9 +63,9 @@ missing.
   Protection mode says.
 - It does **not** open any network port, and changes nothing about your other
   apps.
-- The add-on store shows this add-on's **security rating as 5** instead of 6.
-  That is because it *asks* for the process list at all, and is the same
-  whether Protection mode is on or off.
+- The add-on store rates this add-on's **security 5 of 8**. Asking for the
+  machine's process list costs two points, whether Protection mode is on or
+  off.
 
 When you are finished, switch Level 2 off and turn Protection mode back on.
 If Protection mode is off but Level 2 is switched off, the add-on reads
@@ -173,27 +173,33 @@ triggers:
   - trigger: state
     entity_id: binary_sensor.bruh_task_manager_runaway_app
     to: "on"
+conditions:
+  - condition: template
+    value_template: >
+      {% set app = (state_attr('binary_sensor.bruh_task_manager_runaway_app', 'apps') or [{}])[0] %}
+      {{ (app.slug or '') not in ['', 'dns', 'audio', 'multicast', 'observer', 'cli'] }}
 actions:
   - action: hassio.addon_restart
     data:
       addon: "{{ state_attr('binary_sensor.bruh_task_manager_runaway_app', 'apps')[0].slug }}"
 ```
 
-Home Assistant itself and the Supervisor are never listed as an app's slug
-here; `hassio.addon_restart` only restarts apps.
+`hassio.addon_restart` only restarts apps. The condition skips Home Assistant
+and the Supervisor, which have no slug, and the Supervisor's plugins, whose
+slug is the plugin's own name.
 
 ## Options
 
-| Option | Default | What it does |
-|---|---|---|
-| Home Assistant integration | on | Install the companion integration and its sensors |
-| Level 2: show every process | off | See [Level 2](#level-2-every-process) |
-| Level 2: allow ending processes | off | See [Ending a process](#ending-a-process) |
-| Never end these | empty | Process names or app slugs never offered End |
-| Runaway threshold | 80 | % of the machine's CPU |
-| Runaway time | 10 | Minutes above the threshold |
-| Measure every | 5 | Seconds between measurements |
-| Log level | info | The add-on's own logging |
+| Option | Default | Range | What it does |
+|---|---|---|---|
+| Home Assistant integration (`enable_ha_integration`) | on | | Install the companion integration and its sensors |
+| Level 2: show every process (`process_view`) | off | | See [Level 2](#level-2-every-process) |
+| Level 2: allow ending processes (`allow_ending_processes`) | off | | See [Ending a process](#ending-a-process) |
+| Never end these (`protected_processes`) | empty | | Process names or app slugs never offered End. Wildcards work |
+| Runaway threshold (% of CPU) (`runaway_cpu_percent`) | 80 | 10–100 | % of the machine's CPU |
+| Runaway time (minutes) (`runaway_minutes`) | 10 | 1–240 | Minutes above the threshold, or with one core held busy |
+| Measure every (seconds) (`sample_seconds`) | 5 | 2–60 | Seconds between measurements |
+| Log level (`log_level`) | info | | The add-on's own logging. At `error` and `fatal` the log does not say what was ended or restarted |
 
 Everything except the integration switch and the log level can also be
 changed on the panel's Settings tab, and takes effect without a restart.

@@ -1,7 +1,7 @@
 ---
 name: "BRUH Task Manager"
 description: "See what is using your Home Assistant machine's CPU and memory, app by app — and, if you choose, process by process — and restart or stop what is running too hard"
-version: "0.2.6"
+version: "0.2.7"
 slug: "bruh-task-manager"
 init: false
 
@@ -28,7 +28,7 @@ stage: experimental
 
 watchdog: "http://[HOST]:[PORT:8103]/api/health"
 
-homeassistant: "2023.6.0"
+homeassistant: "2024.4.0"
 
 ingress: true
 ingress_port: 8103
@@ -49,8 +49,7 @@ panel_admin: true
 #
 # What it does cost, always, is the security rating: the Supervisor scores
 # the manifest, not the running container, and host_pid is -2 whatever the
-# switch says. With the manager role (-1) this add-on rates 5, not 6 — see
-# TestSecurityRating, which says so rather than exempting it quietly.
+# switch says. With the manager role (-1) this add-on rates 5 of 8.
 #
 # The add-on's own `process_view` option is the second half of the switch:
 # with it off, nothing reads the host's processes even when the container can

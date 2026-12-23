@@ -23,7 +23,8 @@ where it cannot, never guessed.
 `/proc/<pid>/cgroup` names it (`.../docker-<64 hex>.scope`). That says WHICH
 container but not whose — the Supervisor's API has no container ids — so the
 container is named by what it mounts: an app's `/data` is
-`.../addons/data/<slug>` on the host, the Supervisor's is `.../supervisor`,
+`.../apps/data/<slug>` on the host (`.../addons/data/<slug>` before
+Supervisor 2026.06), the Supervisor's is `.../supervisor`,
 and Home Assistant's container mounts `/config` from `.../homeassistant` and
 has no `/data` at all. `mountinfo` is readable without ptrace access, which
 is why that and not `/proc/<pid>/root` is the route. Supervisor plugins (DNS,
@@ -48,7 +49,7 @@ from dataclasses import dataclass, field
 PF_KTHREAD = 0x00200000
 
 CONTAINER_RE = re.compile(r"docker[-/]([0-9a-f]{64})")
-ADDON_DATA_RE = re.compile(r"/addons/data/([^/]+)/?$")
+ADDON_DATA_RE = re.compile(r"/(?:apps|addons)/data/([^/]+)/?$")
 
 # Supervisor plugins, named by the command their container runs. The key is
 # the Level 1 key, so the two levels link.

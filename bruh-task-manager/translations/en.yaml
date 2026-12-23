@@ -58,4 +58,5 @@ configuration:
     name: Log level
     description: >-
       Verbosity of the add-on's own logging. "info" is normal; every process
-      ended and every app restarted is logged at "warning" whatever this says.
+      ended and every app restarted or stopped is logged at "warning", so it is
+      kept at every level except "error" and "fatal".

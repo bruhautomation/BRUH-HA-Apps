@@ -44,7 +44,11 @@ RESTARTABLE_PLUGINS = ("dns", "audio", "multicast")
 
 
 class SupervisorError(Exception):
-    pass
+    """`answered`: the Supervisor said no, rather than not being there to ask."""
+
+    def __init__(self, message: str, answered: bool = False) -> None:
+        super().__init__(message)
+        self.answered = answered
 
 
 class Supervisor:
@@ -83,7 +87,8 @@ class Supervisor:
                         or body.get("result") == "error":
                     message = (body or {}).get("message") if isinstance(body, dict) else None
                     raise SupervisorError(
-                        message or f"The Supervisor answered HTTP {resp.status} to {path}.")
+                        message or f"The Supervisor answered HTTP {resp.status} to {path}.",
+                        answered=True)
                 return body.get("data", {})
         except asyncio.TimeoutError:
             raise SupervisorError(f"The Supervisor did not answer {path} in time.") from None
@@ -277,7 +282,7 @@ def impact(key: str, action: str, name: str, info: dict | None) -> list[str]:
     lines = []
     if action == "stop":
         lines.append(f"{name} stays stopped until you start it again"
-                     + (" or Home Assistant restarts (it is set to start at boot)."
+                     + (" or the machine restarts (it is set to start at boot)."
                         if info.get("boot") == "auto" else "."))
     elif action == "restart":
         lines.append(f"{name} is down for a few seconds to a minute while it restarts.")
