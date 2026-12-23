@@ -229,6 +229,7 @@ class Panel:
             client.tick()
         self.watch.tick()
         self._ha_cameras()
+        ftps.drop_old_copies()
         self.publish()
         try:
             ha_setup.check()
@@ -782,9 +783,12 @@ async def h_printer_file_delete(request):
 
 def _start_stored(panel: Panel, row: dict, client: PrinterClient, name: str, body: dict) -> dict:
     """Start a job that is already on the printer's storage."""
-    busy = busy_reason(row["name"], client.summary())
-    if busy:
-        raise RuntimeError(busy)
+    def refuse_busy() -> None:
+        busy = busy_reason(row["name"], client.summary())
+        if busy:
+            raise RuntimeError(busy)
+
+    refuse_busy()
     start = options.clean_start(body)
     info: dict = {}
     source = (panel.uploaded.get(row["id"]) or {}).get(name)
@@ -798,6 +802,7 @@ def _start_stored(panel: Panel, row: dict, client: PrinterClient, name: str, bod
         if size:
             with ftps.Storage(row["host"], client.code) as storage:
                 info = threemf.inspect(ftps.RemoteFile(storage, name, size))
+            refuse_busy()  # the file may have taken a minute to arrive
     _refuse_other_printer(name, info, row)
     plates = info.get("plates") or [1]
     plate = int(body.get("plate") or plates[0])
