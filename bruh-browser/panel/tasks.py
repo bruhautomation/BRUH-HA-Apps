@@ -124,6 +124,10 @@ FAILURES = {
                   "not available. Check setup step 2, then approve the cart again.",
     "failed": "It could not finish. Try again; what it did is listed under its steps.",
 }
+# The same ending once the limit has reset. A row keeps the sentence it ended
+# with, which says to wait; `Errands.public` reads the clock and says this one.
+LIMIT_RESET = ("The Claude plan was at its usage limit when it ran, so it stopped "
+               "partway. The limit has reset since: it can be run again now.")
 # A setup failure that names no step (the screen tools missing from a run
 # driven like a person, a Claude Code that does not know --chrome).
 SETUP_NO_STEP = ("Claude Code in BRUH Browser could not drive the browser. Restart "
@@ -466,22 +470,22 @@ class Errands:
 
     def _tidy_old(self, row: dict) -> None:
         """Bring an errand stored by an older add-on up to what this one
-        records: a title still made from the raw words becomes a task line,
-        and a failure the usage limit caused (before 0.4.6 it was a raw
-        `run_error`, `no_answer` or `setup` line, or a failure with no code
-        at all, whose error is not the model's report) becomes the typed
-        `usage_limit` failure, decided by the runner's own rule on the CLI's
-        text, with its reset read as of when the errand ended. A `reported`
-        failure is the model's prose and is left alone. A setup step stored
-        under the old numbering is renumbered, and an errand that did not
-        finish gets its ending's sentence again from its typed `ended` (or
-        `failure`), including one stored before `ended_reason` existed, so
-        the page never falls back to a bare "it could not finish" while the
-        row says why."""
+        records: a title still made from the raw words, or none at all
+        (before 0.4.4), becomes a task line; a failure the usage limit caused
+        (before 0.4.6 it was a raw `run_error`, `no_answer` or `setup` line,
+        or a failure with no code at all, whose error is not the model's
+        report) becomes the typed `usage_limit` failure, decided by the
+        runner's own rule on the CLI's text, with its reset read as of when
+        the errand ended. A `reported` failure is the model's prose and is
+        left alone. A setup step stored under the old numbering is
+        renumbered, and an errand that did not finish gets its ending's
+        sentence again from its typed `ended` (or `failure`), including one
+        stored before `ended_reason` existed, so the page never falls back to
+        a bare "it could not finish" while the row says why."""
         words = str(row.get("prompt") or "")
         if row.get("kind") == "errand" and not row.get("purchase") \
-                and row.get("title") == tidy(words, TITLE_CHARS):
-            row["title"] = tidy(task_line(words), TITLE_CHARS) or row["title"]
+                and (row.get("title") or "") in ("", tidy(words, TITLE_CHARS)):
+            row["title"] = tidy(task_line(words), TITLE_CHARS) or row.get("title") or ""
         error = str(row.get("error") or "")
         # An older add-on also stored the CLI's limit line on a failure with
         # no code (or the generic `failed`); its `error` is the CLI's unless
@@ -538,13 +542,23 @@ class Errands:
         an old errand recent again."""
         return float(task.get("queued_at") or task.get("created_at") or 0)
 
-    @staticmethod
-    def public(task: dict | None) -> dict | None:
+    def public(self, task: dict | None) -> dict | None:
+        """An errand as anyone outside this module reads it. A usage limit's
+        ending depends on the clock, so it is worded here and not from the
+        row: one sentence in `ended_reason`, `summary` and `error` alike, so
+        no reader is still told to wait once the limit has reset. A purchase
+        keeps its own ending, which says to check the shop first."""
         if not task:
             return None
         hidden = ("message", "resume_session", "browser_device")
         row = {k: v for k, v in task.items() if k not in hidden}
-        row["can_follow_up"] = Errands._followable(task) == ""
+        row["can_follow_up"] = self._followable(task) == ""
+        if row.get("ended") == "usage_limit":
+            resets = row.get("limit_resets_at")
+            if resets and self.now() >= resets and not row.get("purchase"):
+                row["ended_reason"] = LIMIT_RESET
+            row["error"] = row["ended_reason"]
+            row["summary"] = summary(row)
         return row
 
     @staticmethod
@@ -564,11 +578,10 @@ class Errands:
                     "again. Start a new errand.")
         return ""
 
-    @staticmethod
-    def brief(task: dict) -> dict:
+    def brief(self, task: dict) -> dict:
         """A row of a list: the report is read from the errand itself, whole,
         so a list of twenty does not carry twenty long reports."""
-        row = Errands.public(task)
+        row = self.public(task)
         if row and row.get("answer"):
             row["answer_chars"] = len(row["answer"])
             row["answer"] = ""
