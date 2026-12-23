@@ -3736,7 +3736,9 @@ shell in \`/config\`, so asking for one is an administrator's to do.
 \`brain.run_task\` with \`tools: house\` or \`full\` (and with no \`tools\` at all, which
 is \`full\`), \`brain.ask\` with anything wider than \`read_only\`, \`brain.add_memory\`,
 \`brain.study\`, \`brain.intent\` and \`brain.answer_question\` refuse a signed-in user
-who is not a Home Assistant administrator. Automations and scripts run as the
+who is not a Home Assistant administrator. So does \`brain.clear_conversation\` with
+no \`conversation_id\`, because it clears everybody's; anyone signed in can clear a
+conversation they name. Automations and scripts run as the
 system and are not affected. \`brain.add_memory\` also refuses the sources brAIn
 keeps for your own answers (\`correction\`, \`confirmed\`, \`person\`).
 
@@ -3999,6 +4001,12 @@ connector included.
 \`/config/.mcp.json\`: brAIn writes that file again at every start. In the
 terminal run \`claude-run mcp add -s user <name> -- <command>\` instead, which
 keeps it in brAIn's own storage.
+
+The servers you add, and the connectors of your Claude account, are for the chat
+and the terminal. What brAIn runs in the background (an automation's
+\`brain.run_task\`, an insight job, a study session, tidying its memory) and
+\`brain ask\` load brAIn's own server and nothing else. A request you type in Morph
+has yours too while ⚙ › Permissions is set to **Act**.
 
 ## The events, in one place
 
