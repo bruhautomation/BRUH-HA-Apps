@@ -24,6 +24,7 @@ import {
 } from '@/components/ui/dialog';
 import { ConfirmDialog, FormDialog } from '@/components/ui/form-dialog';
 import { createClient } from '@/lib/db/client';
+import { useToast } from '@/components/ui/toast';
 import {
   Plus,
   Trash2,
@@ -76,8 +77,24 @@ interface Props {
 
 const TREE_GROUP_NAMES = new Set(['Pome Fruit', 'Stone Fruit']);
 
+/** What an element that is not a crop can be, as the dialogs name it. */
+const ELEMENT_TYPES: Record<RegionType, string> = {
+  planting: 'Planting Bed',
+  tree: 'Tree / Bush',
+  trellis: 'Trellis',
+  path: 'Path',
+  structure: 'Structure',
+  landmark: 'Landmark',
+};
+
+/** The crop an element is linked to: its own, or its variety's on an older one. */
+function regionCropId(r: GardenRegion, varieties: Variety[]): number | null {
+  return varieties.find((v) => v.id === r.variety_id)?.crop_id ?? r.crop_id;
+}
+
 export function GardenMap({ zones, regions, templates, varieties, crops, cropGroups }: Props) {
   const router = useRouter();
+  const { toast } = useToast();
   const canvasRef = useRef<HTMLCanvasElement>(null);
   const containerRef = useRef<HTMLDivElement>(null);
 
@@ -201,11 +218,14 @@ export function GardenMap({ zones, regions, templates, varieties, crops, cropGro
   // Variety map for O(1) lookups
   const varietyMap = useMemo(() => new Map(varieties.map((v) => [v.id, v])), [varieties]);
 
-  // Reset zoom/pan/selection when switching zones
+  // Reset zoom/pan/selection when switching zones, and the undo history with
+  // them: its snapshots are of the zone that was open.
   useEffect(() => {
     setZoom(1);
     setPanOffset({ x: 0, y: 0 });
     setSelectedIds(new Set());
+    setUndoStack([]);
+    setRedoStack([]);
     userAdjustedView.current = false;
   }, [activeZoneId]);
 
@@ -1079,12 +1099,10 @@ export function GardenMap({ zones, regions, templates, varieties, crops, cropGro
       // (beds, trellises, structures) just get selected so you can see the
       // size/name chip. No drags, no long-press-to-edit — strictly read-only.
       if (mapMode === 'view') {
-        if (hit.variety_id) {
-          const v = varieties.find((vv) => vv.id === hit.variety_id);
-          if (v?.crop_id) {
-            router.push(`/crops/${v.crop_id}`);
-            return;
-          }
+        const cropId = regionCropId(hit, varieties);
+        if (cropId) {
+          router.push(`/crops/${cropId}`);
+          return;
         }
         setSelectedIds(new Set([hit.id]));
         (e.target as HTMLElement).setPointerCapture(e.pointerId);
@@ -1271,6 +1289,16 @@ export function GardenMap({ zones, regions, templates, varieties, crops, cropGro
   }
 
   // --- Actions ---
+  /** Say a write did not reach the map; true when it failed, so the caller
+   *  stops there with its dialog still open. */
+  function failed(error: { message: string } | null): boolean {
+    if (!error) return false;
+    toast({ variant: 'error', title: "Couldn't save the map", description: error.message });
+    setSaving(false);
+    router.refresh();
+    return true;
+  }
+
   async function commitMove(regionId: number, dx: number, dy: number) {
     const reg = zoneRegions.find((r) => r.id === regionId);
     if (!reg) return;
@@ -1280,7 +1308,7 @@ export function GardenMap({ zones, regions, templates, varieties, crops, cropGro
       .from('garden_regions')
       .update({ x: reg.x + dx, y: reg.y + dy })
       .eq('id', regionId);
-    if (error) console.error('Move region failed:', error);
+    if (failed(error)) return;
     router.refresh();
   }
 
@@ -1315,7 +1343,7 @@ export function GardenMap({ zones, regions, templates, varieties, crops, cropGro
     }
 
     const { error } = await supabase.from('garden_regions').insert(inserts);
-    if (error) console.error('Place stamp failed:', error);
+    if (failed(error)) return;
     setSaving(false);
     router.refresh();
   }
@@ -1331,7 +1359,7 @@ export function GardenMap({ zones, regions, templates, varieties, crops, cropGro
       color: region.color || '#86efac',
       border_color: region.border_color || '#059669',
     });
-    if (error) console.error('Save template failed:', error);
+    if (failed(error)) return;
     setSaving(false);
     setEditRegion(null);
     router.refresh();
@@ -1357,7 +1385,7 @@ export function GardenMap({ zones, regions, templates, varieties, crops, cropGro
         border_color: String(fd.get('border_color') ?? editTemplate.border_color),
       })
       .eq('id', editTemplate.id);
-    if (error) console.error('Update template failed:', error);
+    if (failed(error)) return;
     setSaving(false);
     setEditTemplate(null);
     router.refresh();
@@ -1367,7 +1395,7 @@ export function GardenMap({ zones, regions, templates, varieties, crops, cropGro
     setSaving(true);
     const supabase = createClient();
     const { error } = await supabase.from('garden_templates').delete().eq('id', id);
-    if (error) console.error('Delete template failed:', error);
+    if (failed(error)) return;
     setSaving(false);
     setTemplateDeleteConfirm(null);
     router.refresh();
@@ -1378,7 +1406,7 @@ export function GardenMap({ zones, regions, templates, varieties, crops, cropGro
   function decodeRegionTypeSelection(
     raw: string,
     varietyIdForm: string
-  ): { region_type: RegionType; variety_id: number | null } {
+  ): { region_type: RegionType; crop_id: number | null; variety_id: number | null } {
     if (raw.startsWith('crop:')) {
       const cropId = parseInt(raw.slice(5));
       const crop = crops.find((c) => c.id === cropId);
@@ -1393,10 +1421,11 @@ export function GardenMap({ zones, regions, templates, varieties, crops, cropGro
         const v = varieties.find((vv) => vv.id === vid);
         if (v && v.crop_id === cropId) variety_id = vid;
       }
-      return { region_type: regionType, variety_id };
+      return { region_type: regionType, crop_id: cropId, variety_id };
     }
     return {
       region_type: raw as RegionType,
+      crop_id: null,
       variety_id: varietyIdForm ? parseInt(varietyIdForm) : null,
     };
   }
@@ -1414,14 +1443,14 @@ export function GardenMap({ zones, regions, templates, varieties, crops, cropGro
   // Sync the active zone's server state to match `target` by diffing + applying
   // the minimum set of insert/update/delete operations.
   async function applySnapshot(target: GardenRegion[]) {
-    if (!activeZoneId) return;
+    if (!activeZoneId || target.some((r) => r.zone_id !== activeZoneId)) return;
     setSaving(true);
     const supabase = createClient();
     const current = regions.filter((r) => r.zone_id === activeZoneId);
     const targetMap = new Map(target.map((r) => [r.id, r]));
     const currentMap = new Map(current.map((r) => [r.id, r]));
 
-    const ops: Array<PromiseLike<unknown>> = [];
+    const ops: Array<PromiseLike<{ error: { message: string } | null }>> = [];
 
     // Deletions: present now, missing in target
     for (const [id] of currentMap) {
@@ -1448,7 +1477,8 @@ export function GardenMap({ zones, regions, templates, varieties, crops, cropGro
       }
     }
 
-    await Promise.all(ops);
+    const results = await Promise.all(ops);
+    if (failed(results.find((r) => r.error)?.error ?? null)) return;
     setSaving(false);
     router.refresh();
   }
@@ -1483,7 +1513,10 @@ export function GardenMap({ zones, regions, templates, varieties, crops, cropGro
     const name = formData.get('name') as string;
     const rawTypeSelection = (formData.get('region_type') as string) ?? 'planting';
     const varietyIdForm = (formData.get('variety_id') as string) ?? '';
-    const { region_type, variety_id } = decodeRegionTypeSelection(rawTypeSelection, varietyIdForm);
+    const { region_type, crop_id, variety_id } = decodeRegionTypeSelection(
+      rawTypeSelection,
+      varietyIdForm
+    );
     const color = formData.get('color') as string;
     const borderColor = formData.get('border_color') as string;
     const notes = ((formData.get('notes') as string | null) ?? '').trim() || null;
@@ -1494,6 +1527,7 @@ export function GardenMap({ zones, regions, templates, varieties, crops, cropGro
       const update: {
         name: string;
         region_type: RegionType;
+        crop_id: number | null;
         variety_id: number | null;
         color: string;
         border_color: string;
@@ -1503,6 +1537,7 @@ export function GardenMap({ zones, regions, templates, varieties, crops, cropGro
       } = {
         name,
         region_type,
+        crop_id,
         variety_id,
         color,
         border_color: borderColor,
@@ -1514,7 +1549,7 @@ export function GardenMap({ zones, regions, templates, varieties, crops, cropGro
         .from('garden_regions')
         .update(update)
         .eq('id', editRegion.id);
-      if (error) console.error('Update region failed:', error);
+      if (failed(error)) return;
       setEditRegion(null);
     } else if (newRect) {
       const maxZ = Math.max(0, ...zoneRegions.map((r) => r.z_index));
@@ -1522,6 +1557,7 @@ export function GardenMap({ zones, regions, templates, varieties, crops, cropGro
         zone_id: activeZoneId,
         name,
         region_type,
+        crop_id,
         variety_id,
         x: newRect.x,
         y: newRect.y,
@@ -1532,7 +1568,7 @@ export function GardenMap({ zones, regions, templates, varieties, crops, cropGro
         notes,
         z_index: maxZ + 1,
       });
-      if (error) console.error('Insert region failed:', error.message ?? error);
+      if (failed(error)) return;
       setNewRect(null);
     }
     setSaving(false);
@@ -1543,7 +1579,7 @@ export function GardenMap({ zones, regions, templates, varieties, crops, cropGro
     pushUndo();
     const supabase = createClient();
     const { error } = await supabase.from('garden_regions').delete().eq('id', id);
-    if (error) console.error('Delete region failed:', error);
+    if (failed(error)) return;
     setEditRegion(null);
     setDeleteConfirm(null);
     router.refresh();
@@ -1564,7 +1600,7 @@ export function GardenMap({ zones, regions, templates, varieties, crops, cropGro
       .insert({ name, rows, cols })
       .select()
       .single();
-    if (error) console.error('Insert zone failed:', error);
+    if (failed(error)) return;
     setSaving(false);
     setAddZoneOpen(false);
     if (data) setActiveZoneId(data.id);
@@ -1573,7 +1609,8 @@ export function GardenMap({ zones, regions, templates, varieties, crops, cropGro
 
   async function deleteZone(id: number) {
     const supabase = createClient();
-    await supabase.from('garden_zones').delete().eq('id', id);
+    const { error } = await supabase.from('garden_zones').delete().eq('id', id);
+    if (failed(error)) return;
     setActiveZoneId(zones.find((z) => z.id !== id)?.id ?? null);
     router.refresh();
   }
@@ -1593,7 +1630,7 @@ export function GardenMap({ zones, regions, templates, varieties, crops, cropGro
       .from('garden_zones')
       .update({ name, rows, cols })
       .eq('id', editZone.id);
-    if (error) console.error('Update zone failed:', error);
+    if (failed(error)) return;
     setSaving(false);
     setEditZone(null);
     router.refresh();
@@ -1656,7 +1693,7 @@ export function GardenMap({ zones, regions, templates, varieties, crops, cropGro
         .from('garden_regions')
         .update({ x: newX, y: newY, width: newW, height: newH, cells: newCells })
         .eq('id', r.id);
-      if (error) console.error('Rotate region failed:', error);
+      if (failed(error)) return;
     }
     setSaving(false);
     router.refresh();
@@ -1715,6 +1752,7 @@ export function GardenMap({ zones, regions, templates, varieties, crops, cropGro
       zone_id: activeZoneId,
       name: selected.map((r) => r.name).join(' + '),
       region_type: primary.region_type,
+      crop_id: primary.crop_id,
       variety_id: primary.variety_id,
       x: minX,
       y: minY,
@@ -1722,18 +1760,24 @@ export function GardenMap({ zones, regions, templates, varieties, crops, cropGro
       height: maxY - minY,
       color: primary.color,
       border_color: primary.border_color,
+      notes:
+        selected
+          .map((r) => r.notes)
+          .filter(Boolean)
+          .join('\n') || null,
       z_index: maxZ + 1,
       cells,
     });
-    if (insertErr) {
-      console.error('Merge insert failed:', insertErr);
-      setSaving(false);
-      return;
-    }
+    if (failed(insertErr)) return;
 
-    for (const r of selected) {
-      await supabase.from('garden_regions').delete().eq('id', r.id);
-    }
+    const { error: deleteErr } = await supabase
+      .from('garden_regions')
+      .delete()
+      .in(
+        'id',
+        selected.map((r) => r.id)
+      );
+    if (failed(deleteErr)) return;
 
     setSelectedIds(new Set());
     setSaving(false);
@@ -1752,18 +1796,20 @@ export function GardenMap({ zones, regions, templates, varieties, crops, cropGro
       zone_id: activeZoneId,
       name: r.name,
       region_type: r.region_type,
+      crop_id: r.crop_id,
       variety_id: r.variety_id,
       x: r.x + offsetCells,
       y: r.y + offsetCells,
       width: r.width,
       height: r.height,
+      cells: r.cells,
       color: r.color,
       border_color: r.border_color,
       z_index: maxZ + 1 + i,
     }));
 
     const { error } = await supabase.from('garden_regions').insert(inserts);
-    if (error) console.error('Duplicate regions failed:', error);
+    if (failed(error)) return;
     setSaving(false);
     setSelectedIds(new Set());
     router.refresh();
@@ -1772,24 +1818,26 @@ export function GardenMap({ zones, regions, templates, varieties, crops, cropGro
   async function bringToFront(id: number) {
     const maxZ = Math.max(0, ...zoneRegions.map((r) => r.z_index));
     const supabase = createClient();
-    await supabase
+    const { error } = await supabase
       .from('garden_regions')
       .update({ z_index: maxZ + 1 })
       .eq('id', id);
+    if (failed(error)) return;
     router.refresh();
   }
 
   async function sendToBack(id: number) {
     const minZ = Math.min(0, ...zoneRegions.map((r) => r.z_index));
     const supabase = createClient();
-    await supabase
+    const { error } = await supabase
       .from('garden_regions')
       .update({ z_index: minZ - 1 })
       .eq('id', id);
+    if (failed(error)) return;
     router.refresh();
   }
 
-  // Legend — grouped by category. Plants = anything with a variety assigned.
+  // Legend — grouped by category. Plants = anything linked to a crop.
   // Beds = planting / tree regions that haven't been linked to a specific crop.
   // Supports = trellis type: trellises, cages, spacers and whatever else a
   // person drew with it, so the heading does not call them all trellises.
@@ -1820,7 +1868,7 @@ export function GardenMap({ zones, regions, templates, varieties, crops, cropGro
         color: r.color,
         border: r.border_color || 'transparent',
       };
-      const bucket = r.variety_id
+      const bucket = regionCropId(r, varieties)
         ? plants
         : r.region_type === 'trellis'
           ? trellises
@@ -2358,17 +2406,16 @@ export function GardenMap({ zones, regions, templates, varieties, crops, cropGro
                   </span>
                 )}
                 {selectedRegions.length === 1 &&
-                  selectedRegions[0].variety_id &&
                   (() => {
                     const v = varieties.find((v) => v.id === selectedRegions[0].variety_id);
-                    if (!v) return null;
-                    const c = crops.find((c) => c.id === v.crop_id);
+                    const cropId = regionCropId(selectedRegions[0], varieties);
+                    const c = crops.find((c) => c.id === cropId);
                     return c ? (
                       <Link
                         href={`/crops/${c.id}`}
                         className="hidden sm:inline-flex items-center gap-1 text-xs text-leaf font-medium hover:text-leaf rounded-md bg-emerald-50 ring-1 ring-emerald-200/60 px-2 py-0.5 shrink-0"
                       >
-                        {v.name}
+                        {v?.name ?? c.name}
                         <ExternalLink className="w-2.5 h-2.5" />
                       </Link>
                     ) : null;
@@ -2466,6 +2513,7 @@ export function GardenMap({ zones, regions, templates, varieties, crops, cropGro
               <div className="space-y-3">
                 {[
                   { title: 'Plants', items: legend.plants },
+                  { title: 'Beds', items: legend.beds },
                   { title: 'Supports', items: legend.trellises },
                   { title: 'Structures', items: legend.structures },
                 ]
@@ -2613,18 +2661,19 @@ export function GardenMap({ zones, regions, templates, varieties, crops, cropGro
               </div>
             )}
             <div className="space-y-2">
-              {/* Link to crop page if variety is assigned */}
-              {dialogRegion?.variety_id &&
+              {/* Link to the crop page of the crop planted here */}
+              {dialogRegion &&
                 (() => {
                   const v = varieties.find((v) => v.id === dialogRegion.variety_id);
-                  if (!v) return null;
-                  const c = crops.find((c) => c.id === v.crop_id);
+                  const cropId = regionCropId(dialogRegion, varieties);
+                  const c = crops.find((c) => c.id === cropId);
                   return c ? (
                     <Link
                       href={`/crops/${c.id}`}
                       className="inline-flex items-center gap-1 text-xs text-leaf font-medium hover:text-leaf mt-1"
                     >
-                      View {c.name} — {v.name}
+                      View {c.name}
+                      {v && ` — ${v.name}`}
                       <ExternalLink className="w-2.5 h-2.5" />
                     </Link>
                   ) : null;
@@ -2893,9 +2942,9 @@ export function GardenMap({ zones, regions, templates, varieties, crops, cropGro
                 defaultValue={editTemplate.element_type}
                 className="w-full h-10 rounded-lg ring-1 ring-border/60 bg-card px-3 text-sm focus:outline-none focus:ring-2 focus:ring-emerald-400/50"
               >
-                {['bed', 'tree', 'bush', 'trellis', 'cage', 'structure', 'custom'].map((t) => (
-                  <option key={t} value={t}>
-                    {t}
+                {Object.entries(ELEMENT_TYPES).map(([type, label]) => (
+                  <option key={type} value={type}>
+                    {label}
                   </option>
                 ))}
               </select>
@@ -3172,11 +3221,8 @@ function RegionTypeAndVarietyPicker({
   // Initial value — derived once when the picker mounts (the Dialog is keyed on
   // the subject, so this component remounts when the edited region changes).
   const initialType = useMemo(() => {
-    const vid = dialogRegion?.variety_id;
-    if (vid) {
-      const v = varieties.find((vv) => vv.id === vid);
-      if (v) return `crop:${v.crop_id}`;
-    }
+    const cropId = dialogRegion && regionCropId(dialogRegion, varieties);
+    if (cropId) return `crop:${cropId}`;
     return dialogRegion?.region_type ?? 'planting';
   }, [dialogRegion, varieties]);
 
@@ -3235,14 +3281,14 @@ function RegionTypeAndVarietyPicker({
               ))}
           </optgroup>
           <optgroup label="Beds">
-            <option value="planting">Planting Bed</option>
-            <option value="tree">Tree / Bush</option>
+            <option value="planting">{ELEMENT_TYPES.planting}</option>
+            <option value="tree">{ELEMENT_TYPES.tree}</option>
           </optgroup>
           <optgroup label="Structures">
-            <option value="trellis">Trellis</option>
-            <option value="path">Path</option>
-            <option value="structure">Structure</option>
-            <option value="landmark">Landmark</option>
+            <option value="trellis">{ELEMENT_TYPES.trellis}</option>
+            <option value="path">{ELEMENT_TYPES.path}</option>
+            <option value="structure">{ELEMENT_TYPES.structure}</option>
+            <option value="landmark">{ELEMENT_TYPES.landmark}</option>
           </optgroup>
         </select>
       </div>

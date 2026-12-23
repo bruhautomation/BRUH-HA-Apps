@@ -13,8 +13,7 @@ import {
 import { fetchWeather } from '@/lib/weather';
 import { LOCATION } from '@/config/thresholds';
 import { getSprayRecordsForCrop, computeCoverage, type CoverageInfo } from '@/lib/protection';
-import { buildPhiByProductGroup, computeCropPhi } from '@/lib/phi';
-import { harvestSeason } from '@/lib/harvest-windows';
+import { buildPhiByProductGroup, computeCropPhi, isPicked } from '@/lib/phi';
 import { applyPhenology } from '@/lib/phenology';
 import { stageVarColor } from '@/lib/stage-color';
 import { cropStatusWord, topStage } from '@/lib/crop-season-state';
@@ -120,9 +119,6 @@ export default async function CropsPage() {
       productBrand,
       now
     );
-    // A PHI is only worth flagging when the fruit is actually in season.
-    const phiActive = phi.active && harvestSeason(crop.id, cropVarieties, now).inSeason;
-
     // Dormant and post-harvest crops are resting: no lapsed or due flags.
     const resting = !needsCoverageNow(stages.map((stage) => ({ stage })));
     const due = dueTypes({ active: !resting, inBloom, fung, ins });
@@ -139,6 +135,7 @@ export default async function CropsPage() {
             : 'green';
 
     const gName = crop.crop_group_id ? (groupName.get(crop.crop_group_id) ?? null) : null;
+    const phiActive = phi.active && isPicked(gName);
     // An annual at rest is done for the year, not dormant: nothing comes back.
     const annual = isAnnualCrop(crop.name, gName);
     const category =

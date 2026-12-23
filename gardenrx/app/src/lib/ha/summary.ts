@@ -97,6 +97,19 @@ export function localDate(now: Date, timeZone: string): string {
   return `${get('year')}-${get('month')}-${get('day')}`;
 }
 
+/**
+ * The calendar day of a pick. The page and the services store a pick's day at
+ * noon UTC, which is that day to be read as written: turned into a time zone
+ * twelve or more hours ahead it would be the day after. Any other stamp is a
+ * moment, and is read on the garden's clock.
+ */
+export function harvestDay(harvestedAt: string, timeZone: string): string {
+  const t = Date.parse(harvestedAt);
+  if (!Number.isFinite(t)) return harvestedAt.slice(0, 10);
+  const iso = new Date(t).toISOString();
+  return iso.endsWith('T12:00:00.000Z') ? iso.slice(0, 10) : localDate(new Date(t), timeZone);
+}
+
 const dayMs = (iso: string) => Date.parse(iso.slice(0, 10) + 'T12:00:00Z');
 
 export function buildSummary(rows: GardenRows, now: Date, timeZone: string) {
@@ -114,9 +127,7 @@ export function buildSummary(rows: GardenRows, now: Date, timeZone: string) {
         : undefined;
 
   // ── Harvest ──
-  const season = rows.harvests.filter((h) =>
-    localDate(new Date(h.harvested_at), timeZone).startsWith(year)
-  );
+  const season = rows.harvests.filter((h) => harvestDay(h.harvested_at, timeZone).startsWith(year));
   const byCrop = new Map<
     number,
     {

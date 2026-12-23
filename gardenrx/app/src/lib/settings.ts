@@ -22,6 +22,7 @@ export const DEFAULT_SETTINGS: AppSettings = {
   density: 'comfortable',
   phi_alerts: 'loud',
   weather_bar: true,
+  sprayer_gallons: null,
   updated_at: '',
 };
 

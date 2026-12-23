@@ -1,19 +1,22 @@
 'use client';
 
-import { useEffect, useState } from 'react';
+import { useCallback, useEffect, useState } from 'react';
 import { usePathname, useRouter } from 'next/navigation';
 import { CloudSun } from 'lucide-react';
 import { getCurrentSprayRating, sprayStateWords, type WeatherData } from '@/lib/weather';
 import { withBase } from '@/lib/base-path';
+import { useKeepFresh } from './keep-fresh';
 
 /** Topbar weather pill — current temp/wind + spray rating, links to /weather.
  *  Computes the rating with the repo's existing logic (getCurrentSprayRating).
  *  It reads the server's one shared reading (`fetchWeather`) again on every
- *  screen change, so it shows what the page under it shows. */
+ *  screen change and with KeepFresh, so it shows what the page under it shows. */
 export function WeatherChip() {
   const router = useRouter();
   const pathname = usePathname();
   const [wx, setWx] = useState<WeatherData | null>(null);
+  const [reads, setReads] = useState(0);
+  useKeepFresh(useCallback(() => setReads((n) => n + 1), []));
 
   useEffect(() => {
     let cancelled = false;
@@ -26,7 +29,7 @@ export function WeatherChip() {
     return () => {
       cancelled = true;
     };
-  }, [pathname]);
+  }, [pathname, reads]);
 
   if (!wx) return null;
   const rating = getCurrentSprayRating(wx.current, wx.hourly);

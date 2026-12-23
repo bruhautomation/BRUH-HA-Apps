@@ -30,12 +30,18 @@ import type {
   ActiveIngredient,
   CropUse,
   CropGroup,
+  Crop,
+  SprayEvent,
+  SprayEventCrop,
   SprayEventProduct,
 } from '@/lib/database.types';
+import { rateRange } from '@/lib/dose';
 import { signalWordColors, typeColors } from '@/lib/theme';
 import { PageShell } from '@/components/ui/page-shell';
 import { SectionHeader } from '@/components/ui/section-header';
 import { packSize } from '@/lib/stock-amount';
+import { seasonApplications } from '@/lib/interlocks';
+import { gardenStamp } from '@/lib/garden-clock';
 
 export const dynamic = 'force-dynamic';
 
@@ -52,8 +58,7 @@ export default async function ProductDetailPage(props: PageProps<'/products/[id]
 
   const productId = parseInt(id);
 
-  // These reads are independent — run them in one round-trip batch instead of
-  // six sequential awaits.
+  // These reads are independent — run them in one round-trip batch.
   const [
     { data: _product },
     { data: _productIngredients },
@@ -61,6 +66,9 @@ export default async function ProductDetailPage(props: PageProps<'/products/[id]
     { data: _cropUses },
     { data: _cropGroups },
     { data: _sprayEventProducts },
+    { data: _sprayEventCrops },
+    { data: _sprayEvents },
+    { data: _crops },
   ] = await Promise.all([
     supabase.from('products').select('*').eq('id', productId).single(),
     supabase.from('product_ingredients').select('*').eq('product_id', productId),
@@ -68,6 +76,9 @@ export default async function ProductDetailPage(props: PageProps<'/products/[id]
     supabase.from('crop_uses').select('*').eq('product_id', productId),
     supabase.from('crop_groups').select('*'),
     supabase.from('spray_event_products').select('*').eq('product_id', productId),
+    supabase.from('spray_event_crops').select('*'),
+    supabase.from('spray_events').select('*'),
+    supabase.from('crops').select('*').order('name'),
   ]);
 
   const product = _product as Product | null;
@@ -94,8 +105,23 @@ export default async function ProductDetailPage(props: PageProps<'/products/[id]
         }))
     : [];
 
-  // Season usage count
-  const seasonUses = sprayEventProducts.length;
+  // This year's sprays of it, crop by crop: a label's seasonal maximum is per
+  // crop, so the crop nearest its own maximum is the one to show.
+  const today = gardenStamp(new Date()).slice(0, 10);
+  const history = {
+    sprayEvents: (_sprayEvents ?? []) as SprayEvent[],
+    sprayEventProducts,
+    sprayEventCrops: (_sprayEventCrops ?? []) as SprayEventCrop[],
+  };
+  const usedOn = ((_crops ?? []) as Crop[])
+    .map((c) => ({
+      crop: c,
+      used: seasonApplications(productId, c.id, history, today),
+      max: cropUses.find((cu) => cu.crop_group_id === c.crop_group_id)?.max_apps_per_season ?? null,
+    }))
+    .filter((u) => u.used > 0)
+    .sort((a, b) => (b.max ? b.used / b.max : 0) - (a.max ? a.used / a.max : 0) || b.used - a.used);
+  const mostUsed = usedOn[0];
 
   // Build spec items for the stat grid
   const specItems: { icon: typeof Clock; label: string; value: string }[] = [];
@@ -141,12 +167,12 @@ export default async function ProductDetailPage(props: PageProps<'/products/[id]
       value: `${product.temp_min ?? '\u2014'}\u00b0 \u2013 ${product.temp_max ?? '\u2014'}\u00b0F`,
     });
   }
-  // Determine max apps from crop_uses if available
-  const maxApps = cropUses.find((cu) => cu.max_apps_per_season != null)?.max_apps_per_season;
   specItems.push({
     icon: CalendarClock,
     label: 'Used This Season',
-    value: maxApps != null ? `${seasonUses} of ${maxApps}` : `${seasonUses}`,
+    value: mostUsed
+      ? `${mostUsed.crop.name} ${mostUsed.used}${mostUsed.max != null ? ` of ${mostUsed.max}` : ''}`
+      : 'Not yet',
   });
 
   return (
@@ -346,56 +372,58 @@ export default async function ProductDetailPage(props: PageProps<'/products/[id]
       </details>
 
       {/* Safety & PPE -- warm terra-toned card */}
-      {(product.safety_notes || product.first_aid_summary || ppeItems.length > 0) && (
-        <details open className="group/section">
-          <summary className="flex items-center justify-between mb-3 cursor-pointer list-none [&::-webkit-details-marker]:hidden select-none">
-            <div className="flex items-center gap-2">
-              <p className="text-xs font-medium tracking-widest uppercase text-muted-foreground">
-                Safety & Handling
-              </p>
+      <details open className="group/section">
+        <summary className="flex items-center justify-between mb-3 cursor-pointer list-none [&::-webkit-details-marker]:hidden select-none">
+          <div className="flex items-center gap-2">
+            <p className="text-xs font-medium tracking-widest uppercase text-muted-foreground">
+              Safety & Handling
+            </p>
+          </div>
+          <ChevronDown className="w-4 h-4 text-muted-foreground transition-transform group-open/section:rotate-180" />
+        </summary>
+        <div className="rounded-xl bg-terra-50/60 p-4 ring-1 ring-terra-200/40 space-y-3">
+          <div>
+            <div className="flex items-center gap-2 mb-2">
+              <Shield className="w-3.5 h-3.5 text-terra-600" />
+              <p className="text-xs font-semibold text-terra-800">PPE Requirements</p>
             </div>
-            <ChevronDown className="w-4 h-4 text-muted-foreground transition-transform group-open/section:rotate-180" />
-          </summary>
-          <div className="rounded-xl bg-terra-50/60 p-4 ring-1 ring-terra-200/40 space-y-3">
-            {ppeItems.length > 0 && (
-              <div>
-                <div className="flex items-center gap-2 mb-2">
-                  <Shield className="w-3.5 h-3.5 text-terra-600" />
-                  <p className="text-xs font-semibold text-terra-800">PPE Requirements</p>
-                </div>
-                <div className="flex flex-wrap gap-2">
-                  {ppeItems.map(({ key, label }) => {
-                    const Icon = ppeIcons[key] ?? Shield;
-                    return (
-                      <span
-                        key={key}
-                        className="capitalize inline-flex items-center gap-2 bg-paper-2 text-ink-2 px-3 py-1 rounded-full text-xs font-medium ring-1 ring-line"
-                      >
-                        <Icon className="w-3 h-3 text-terra-600" />
-                        {label}
-                      </span>
-                    );
-                  })}
-                </div>
+            {ppeItems.length > 0 ? (
+              <div className="flex flex-wrap gap-2">
+                {ppeItems.map(({ key, label }) => {
+                  const Icon = ppeIcons[key] ?? Shield;
+                  return (
+                    <span
+                      key={key}
+                      className="capitalize inline-flex items-center gap-2 bg-paper-2 text-ink-2 px-3 py-1 rounded-full text-xs font-medium ring-1 ring-line"
+                    >
+                      <Icon className="w-3 h-3 text-terra-600" />
+                      {label}
+                    </span>
+                  );
+                })}
               </div>
-            )}
-            {product.safety_notes && (
-              <div>
-                <p className="text-xs font-semibold text-terra-800 mb-0.5">Safety Notes</p>
-                <p className="text-sm text-terra-700/80 leading-relaxed">{product.safety_notes}</p>
-              </div>
-            )}
-            {product.first_aid_summary && (
-              <div>
-                <p className="text-xs font-semibold text-terra-800 mb-0.5">First Aid</p>
-                <p className="text-sm text-terra-700/80 leading-relaxed">
-                  {product.first_aid_summary}
-                </p>
-              </div>
+            ) : (
+              <p className="text-sm text-terra-700/80 leading-relaxed">
+                Not on file. Wear what the label on the container says.
+              </p>
             )}
           </div>
-        </details>
-      )}
+          {product.safety_notes && (
+            <div>
+              <p className="text-xs font-semibold text-terra-800 mb-0.5">Safety Notes</p>
+              <p className="text-sm text-terra-700/80 leading-relaxed">{product.safety_notes}</p>
+            </div>
+          )}
+          {product.first_aid_summary && (
+            <div>
+              <p className="text-xs font-semibold text-terra-800 mb-0.5">First Aid</p>
+              <p className="text-sm text-terra-700/80 leading-relaxed">
+                {product.first_aid_summary}
+              </p>
+            </div>
+          )}
+        </div>
+      </details>
 
       {/* Crop Uses */}
       {cropUses.length > 0 && (
@@ -427,7 +455,7 @@ export default async function ProductDetailPage(props: PageProps<'/products/[id]
                           {group?.name ?? 'Unknown'}
                         </p>
                         <p className="text-xs text-muted-foreground">
-                          {cu.rate_min}&ndash;{cu.rate_max} {cu.rate_unit}
+                          {rateRange(cu.rate_min, cu.rate_max)} {cu.rate_unit}
                           {cu.phi_days != null && <> &middot; {cu.phi_days}d PHI</>}
                         </p>
                       </div>
@@ -441,7 +469,7 @@ export default async function ProductDetailPage(props: PageProps<'/products/[id]
                           Rate
                         </p>
                         <p className="text-sm font-medium">
-                          {cu.rate_min}&ndash;{cu.rate_max} {cu.rate_unit}
+                          {rateRange(cu.rate_min, cu.rate_max)} {cu.rate_unit}
                         </p>
                       </div>
                       {cu.phi_days != null && (
@@ -458,7 +486,10 @@ export default async function ProductDetailPage(props: PageProps<'/products/[id]
                             Max Apps
                           </p>
                           <p className="text-sm font-medium">
-                            <span className="text-emerald-700">{seasonUses}</span>
+                            <span className="text-emerald-700">
+                              {usedOn.find((u) => u.crop.crop_group_id === cu.crop_group_id)
+                                ?.used ?? 0}
+                            </span>
                             <span className="text-muted-foreground"> / </span>
                             {cu.max_apps_per_season}
                           </p>

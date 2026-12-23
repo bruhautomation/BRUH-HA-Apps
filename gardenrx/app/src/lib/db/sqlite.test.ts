@@ -123,4 +123,23 @@ describe('the SQLite executor', () => {
     const { data: settings } = await db.from('app_settings').select('*').eq('id', 1).maybeSingle();
     expect(settings?.weather_bar).toBe(true);
   });
+
+  it('puts a wrong catalog value right in an install that has it, and leaves an edit alone', async () => {
+    const raw = openForTest(SEED);
+    const db = client(raw);
+    // As an install seeded by the first catalog holds them; one was edited since.
+    raw.exec('UPDATE "crop_uses" SET "phi_days" = 0 WHERE "id" = 355');
+    raw.exec('UPDATE "crop_uses" SET "phi_days" = 5 WHERE "id" = 307');
+    raw.exec('INSERT INTO "product_ingredients" ("product_id", "ingredient_id") VALUES (252, 120)');
+    raw.exec('UPDATE "gardenrx_meta" SET "value" = \'1\'');
+    const { seed } = await import('./sqlite');
+    seed(raw, SEED);
+    const { data: uses } = await db.from('crop_uses').select('id, phi_days').in('id', [307, 355]);
+    expect(uses).toEqual([
+      { id: 307, phi_days: 5 },
+      { id: 355, phi_days: 3 },
+    ]);
+    const { data: ings } = await db.from('product_ingredients').select('*').eq('product_id', 252);
+    expect(ings!.map((r) => r.ingredient_id).sort((a, b) => a - b)).toEqual([34, 72]);
+  });
 });

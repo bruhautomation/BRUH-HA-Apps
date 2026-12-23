@@ -42,6 +42,14 @@ export function buildPhiByProductGroup(cropUses: CropUse[]): Map<string, number>
   return m;
 }
 
+/** Groups nothing is picked from: a pre-harvest interval says nothing there. */
+const NOT_PICKED = new Set(['Ornamentals', 'Turf Grass', 'Orchard Floor', 'Structures & Premise']);
+
+/** Whether a crop of this group is grown to be picked. A crop with no group is. */
+export function isPicked(groupName: string | null | undefined): boolean {
+  return !NOT_PICKED.has(groupName ?? '');
+}
+
 const dayMs = (iso: string) => Date.parse(iso.slice(0, 10) + 'T12:00:00Z');
 
 export function computeCropPhi(
@@ -93,4 +101,51 @@ export function computeCropPhi(
   }
   if (worst.active) return worst;
   return { ...NONE, applies: sawPhi };
+}
+
+/** A spray whose pre-harvest interval is not on file for the crop. */
+export interface UnknownPhi {
+  product: string;
+  appliedDate: Date;
+}
+
+/**
+ * The newest spray on a crop whose pre-harvest interval the app does not know:
+ * the crop has no group, the product has no label entry for its group, or the
+ * entry carries no figure. Such a crop is never "clear"; only the label can
+ * say. A spray older than the longest interval on file is over whatever its
+ * label says, so it is let go.
+ */
+export function unknownCropPhi(
+  cropId: number,
+  cropGroupId: number | null,
+  sprayEvents: SprayEvent[],
+  sprayEventProducts: SprayEventProduct[],
+  sprayEventCrops: SprayEventCrop[],
+  cropUses: CropUse[],
+  productBrand: (id: number) => string,
+  now: Date
+): UnknownPhi | null {
+  const todayMs = dayMs(gardenStamp(now));
+  const longest = cropUses.reduce((m, cu) => Math.max(m, cu.phi_days ?? 0), 0);
+  const known = new Set(
+    cropUses
+      .filter((cu) => cu.crop_group_id === cropGroupId && cu.phi_days != null)
+      .map((cu) => cu.product_id)
+  );
+  const eventIds = new Set(
+    sprayEventCrops.filter((ec) => ec.crop_id === cropId).map((ec) => ec.spray_event_id)
+  );
+  let newest: UnknownPhi | null = null;
+  for (const ev of sprayEvents) {
+    const sDay = dayMs(ev.date);
+    if (!eventIds.has(ev.id) || isNaN(sDay) || sDay > todayMs) continue;
+    if ((todayMs - sDay) / 86400000 >= longest) continue;
+    if (newest && newest.appliedDate.getTime() >= sDay) continue;
+    const ep = sprayEventProducts.find(
+      (p) => p.spray_event_id === ev.id && !known.has(p.product_id)
+    );
+    if (ep) newest = { product: productBrand(ep.product_id), appliedDate: new Date(sDay) };
+  }
+  return newest;
 }

@@ -10,12 +10,12 @@ ACTIVE INGREDIENTS
   Other ingredients ........................................ 81.94%
 
 EPA REGISTRATION
-  EPA Reg. No.: 4-58 (Bonide)
+  EPA Reg. No.: 4-122 (Bonide)
   FRAC group: M4 (Captan).
   IRAC groups: 1B (Malathion), 1A (Carbaryl).
 
 SIGNAL WORD
-  CAUTION
+  WARNING
 
 USE
   Multi-active ingredient homeowner spray for fruit trees and
@@ -32,30 +32,30 @@ USE
     Japanese beetle adults, leafrollers, cherry fruit fly,
     apple maggot, leafhoppers.
 
-  Labeled for: apples, pears, peaches, nectarines, plums,
-  cherries, apricots, blueberries, grapes, raspberries,
-  blackberries, and strawberries.
+  Labeled for: apples, cherries, grapes, peaches and strawberries,
+  and for roses, flowers and ornamental evergreens.
 
 RATE (homeowner per-gallon)
-  3 tablespoons (1.5 fl oz) of product per gallon of water.
-  Spray all surfaces to the point of just barely dripping.
+  Apples, cherries, grapes: 1 1/2 tablespoons at green tip, then
+  2 1/2 tablespoons per gallon of water.
+  Peaches: 1 1/2 tablespoons through pre-bloom, then 2 1/2.
+  Strawberries: 2 1/2 teaspoons per gallon.
+  Roses, flowers, evergreens: 1 1/2 tablespoons per gallon.
+  Spray until lightly dripping.
 
-TIMING
-  Apply at 7 - 14 day intervals during the growing season:
-    Apples / pears:  silver tip, pink, petal fall, then every 10-14
-                     days through first cover sprays.
-    Stone fruit:     bud swell, pink, petal fall, shuck split, then
-                     every 10-14 days.
-    Berries / grapes: bud break, then every 10-14 days through pre-
-                     harvest interval.
-  Do NOT apply during full bloom — malathion and carbaryl are
-  highly toxic to pollinators.
+TIMING AND LIMITS
+  Apples:       2 applications a year, at least 7 days apart.
+  Cherries:     4 applications a year, at least 7 days apart.
+  Grapes:       2 applications a year, at least 14 days apart.
+  Peaches:      3 applications a year, at least 11 days apart.
+  Strawberries: 4 applications a season, at least 7 days apart.
+  Do NOT apply during bloom. Malathion and carbaryl are highly toxic
+  to pollinators.
 
 PRE-HARVEST INTERVAL (PHI)
-  Apples, pears: 0 days for captan; 7 days for malathion governs.
-  Peaches, nectarines, plums, cherries: 7 days.
-  Berries: 7 days.
-  Use 14 days as a conservative whole-product PHI.
+  Grapes: 7 days.
+  Apples, cherries, strawberries: 14 days.
+  Peaches: 21 days.
 
 RESTRICTED ENTRY INTERVAL (REI)
   12 hours.
@@ -65,7 +65,6 @@ PRECAUTIONS
     contact.
   - Do not combine with sulfur, lime, or strongly alkaline materials.
   - Do not feed treated fruit or foliage to livestock.
-  - Carbaryl + Malathion: do not apply more than 7 times per year.
 
 PPE
   Long sleeves, long pants, shoes plus socks, chemical-resistant

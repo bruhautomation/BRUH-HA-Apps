@@ -3,6 +3,7 @@
 import { useState } from 'react';
 import { useRouter } from 'next/navigation';
 import type {
+  CropUse,
   Product,
   Crop,
   CropGroup,
@@ -20,25 +21,14 @@ import { Plus, Pencil, Trash2, X, Search } from 'lucide-react';
 import { productLabel } from '@/lib/product-label';
 import { ACTIVE_PRODUCT_IDS } from '@/config/active-products';
 import { CropChips } from '@/components/crop-chips';
+import { useToast } from '@/components/ui/toast';
+import { RATE_UNITS } from '@/lib/dose';
+import { gardenStamp } from '@/lib/garden-clock';
+import { clearQueuedBy, deductStock, recordSpray, replaceRows } from '@/lib/log-spray';
+import { labelRate } from '@/lib/mix-planner';
+import { useSprayerGallons } from '@/lib/use-sprayer-gallons';
 
 type IngredientMap = Map<number, Array<{ name: string }>>;
-
-const RATE_UNITS = [
-  'fl oz/gal',
-  'tbsp/gal',
-  'tsp/gal',
-  'mL/gal',
-  'g/gal',
-  'oz/gal',
-  'oz/100gal',
-  'pt/100gal',
-  'qt/100gal',
-  'lb/100gal',
-  'oz/acre',
-  'pt/acre',
-  'qt/acre',
-  'lb/acre',
-] as const;
 
 // Searchable product picker — shows selected products + search to add more
 function SearchableProductPicker({
@@ -61,6 +51,7 @@ function SearchableProductPicker({
   onUnitChange: (pid: number, val: string) => void;
 }) {
   const [search, setSearch] = useState('');
+  const unitOf = (pid: number) => units[pid] ?? 'fl oz/gal';
 
   // Show selected products first (even if no longer in the active list, so we
   // can render the existing selection on an old spray event); only allow active
@@ -83,7 +74,7 @@ function SearchableProductPicker({
       {selected.length > 0 && (
         <div className="space-y-1">
           {selected.map((p) => (
-            <div key={p.id} className="rounded-lg bg-emerald-50 ring-1 ring-emerald-300 px-3 py-2">
+            <div key={p.id} className="rounded-lg bg-leaf-tint ring-1 ring-leaf-lt px-3 py-2">
               <div className="flex items-center justify-between">
                 <span className="text-xs font-medium">
                   {productLabel(p.brand, ingredientMap.get(p.id))}
@@ -107,11 +98,14 @@ function SearchableProductPicker({
                   className="h-6 text-xs rounded-md w-20"
                 />
                 <select
-                  value={units[p.id] ?? 'fl oz/gal'}
+                  aria-label="Rate unit"
+                  value={unitOf(p.id)}
                   onChange={(e) => onUnitChange(p.id, e.target.value)}
                   className="h-6 text-xs rounded-md ring-1 ring-border/60 bg-card px-1 focus:outline-none"
                 >
-                  {RATE_UNITS.map((u) => (
+                  {/* The row's own unit is always there to go back to: the
+                      catalog has a few ("oz/100 gal") the list spells otherwise. */}
+                  {[...new Set<string>([unitOf(p.id), ...RATE_UNITS])].map((u) => (
                     <option key={u} value={u}>
                       {u}
                     </option>
@@ -176,6 +170,7 @@ interface Props {
   products: Product[];
   crops: Crop[];
   cropGroups: CropGroup[];
+  cropUses: CropUse[];
   ingredientMap: IngredientMap;
 }
 
@@ -189,11 +184,12 @@ interface SprayFormState {
   units: Record<number, string>;
 }
 
-function emptyForm(): SprayFormState {
+function emptyForm(gallons: number): SprayFormState {
   return {
-    date: new Date().toISOString().split('T')[0],
+    // The garden's own day: the browser's or UTC's can be the one before or after.
+    date: gardenStamp(new Date()).slice(0, 10),
     notes: '',
-    volumeGallons: '4',
+    volumeGallons: String(gallons),
     selectedProductIds: [],
     selectedCropIds: [],
     rates: {},
@@ -201,56 +197,97 @@ function emptyForm(): SprayFormState {
   };
 }
 
-export function AddSprayButton({ products, crops, cropGroups, ingredientMap }: Props) {
+/**
+ * The form with each product at its label maximum for the crops picked (for
+ * every crop of the garden until one is), until its rate or unit is typed.
+ */
+function withLabelRates(typed: SprayFormState, cropUses: CropUse[], crops: Crop[]): SprayFormState {
+  const groupIds = (
+    typed.selectedCropIds.length ? crops.filter((c) => typed.selectedCropIds.includes(c.id)) : crops
+  ).map((c) => c.crop_group_id);
+  const form = { ...typed, rates: { ...typed.rates }, units: { ...typed.units } };
+  for (const pid of typed.selectedProductIds) {
+    const label = labelRate(cropUses, pid, groupIds, true);
+    if (!label || typed.units[pid] !== undefined) continue;
+    form.units[pid] = label.unit;
+    if (label.rate != null) form.rates[pid] = String(label.rate);
+  }
+  return form;
+}
+
+/** A rate or a unit was typed: the pair stays as shown from then on. */
+const typeRate = (
+  typed: SprayFormState,
+  shown: SprayFormState,
+  pid: number,
+  val: { rate?: string; unit?: string }
+) => ({
+  rates: { ...typed.rates, [pid]: val.rate ?? shown.rates[pid] ?? '' },
+  units: { ...typed.units, [pid]: val.unit ?? shown.units[pid] ?? 'fl oz/gal' },
+});
+
+/** The lines of a spray as the form has them. */
+const linesOf = (form: SprayFormState) =>
+  form.selectedProductIds.map((pid) => ({
+    product_id: pid,
+    rate_applied: form.rates[pid] ? parseFloat(form.rates[pid]) : null,
+    rate_unit: form.units[pid] ?? 'fl oz/gal',
+  }));
+
+export function AddSprayButton({ products, crops, cropGroups, cropUses, ingredientMap }: Props) {
   const router = useRouter();
+  const { toast } = useToast();
+  const [sprayerGallons] = useSprayerGallons();
   const [open, setOpen] = useState(false);
-  const [form, setForm] = useState<SprayFormState>(emptyForm());
+  const [typed, setForm] = useState<SprayFormState>(() => emptyForm(sprayerGallons));
+  const [fromStock, setFromStock] = useState(true);
   const [saving, setSaving] = useState(false);
+
+  const form = withLabelRates(typed, cropUses, crops);
+
+  function show() {
+    setForm(emptyForm(sprayerGallons));
+    setFromStock(true);
+    setOpen(true);
+  }
 
   async function save() {
     if (form.selectedProductIds.length === 0 || form.selectedCropIds.length === 0) return;
     setSaving(true);
-    const supabase = createClient();
+    const db = createClient();
+    const lines = linesOf(form);
+    const gallons = parseFloat(form.volumeGallons) || null;
 
-    const { data: event } = await supabase
-      .from('spray_events')
-      .insert({
-        date: form.date,
-        notes: form.notes || null,
-        volume_gallons: form.volumeGallons ? parseFloat(form.volumeGallons) : null,
-      })
-      .select()
-      .single();
-
-    if (event) {
-      await Promise.all([
-        ...form.selectedProductIds.map((pid) =>
-          supabase.from('spray_event_products').insert({
-            spray_event_id: event.id,
-            product_id: pid,
-            rate_applied: form.rates[pid] ? parseFloat(form.rates[pid]) : null,
-            rate_unit: form.units[pid] ?? 'fl oz/gal',
-          })
-        ),
-        ...form.selectedCropIds.map((cid) =>
-          supabase.from('spray_event_crops').insert({
-            spray_event_id: event.id,
-            crop_id: cid,
-          })
-        ),
-      ]);
+    const event = await recordSpray(db, {
+      date: form.date,
+      notes: form.notes || null,
+      gallons,
+      lines,
+      cropIds: form.selectedCropIds,
+    });
+    if ('error' in event) {
+      console.error('Logging a spray failed:', event.error);
+      setSaving(false);
+      toast({
+        variant: 'error',
+        title: "Couldn't log spray",
+        description: 'Nothing was saved — check your connection and try again.',
+      });
+      return;
     }
+    await clearQueuedBy(db, form.date, form.selectedCropIds, form.selectedProductIds);
+    if (fromStock) await deductStock(db, lines, gallons ?? sprayerGallons, new Date());
 
     setSaving(false);
     setOpen(false);
-    setForm(emptyForm());
+    toast({ variant: 'success', title: 'Spray logged' });
     router.refresh();
   }
 
   return (
     <>
       <button
-        onClick={() => setOpen(true)}
+        onClick={show}
         className="inline-flex items-center gap-2 rounded-full bg-emerald-600 px-4 py-2 text-sm font-medium text-white shadow-sm transition-colors hover:bg-emerald-700"
       >
         <Plus className="w-3.5 h-3.5" />
@@ -259,10 +296,7 @@ export function AddSprayButton({ products, crops, cropGroups, ingredientMap }: P
 
       <FormDialog
         open={open}
-        onOpenChange={(o) => {
-          setOpen(o);
-          if (!o) setForm(emptyForm());
-        }}
+        onOpenChange={setOpen}
         title="Log Spray Event"
         className="sm:max-w-md"
       >
@@ -274,7 +308,7 @@ export function AddSprayButton({ products, crops, cropGroups, ingredientMap }: P
               <Input
                 type="date"
                 value={form.date}
-                onChange={(e) => setForm({ ...form, date: e.target.value })}
+                onChange={(e) => setForm({ ...typed, date: e.target.value })}
                 className="rounded-lg"
               />
             </div>
@@ -285,7 +319,7 @@ export function AddSprayButton({ products, crops, cropGroups, ingredientMap }: P
                 step="0.25"
                 min="0.25"
                 value={form.volumeGallons}
-                onChange={(e) => setForm({ ...form, volumeGallons: e.target.value })}
+                onChange={(e) => setForm({ ...typed, volumeGallons: e.target.value })}
                 placeholder="4"
                 className="rounded-lg tabular-nums"
               />
@@ -301,14 +335,18 @@ export function AddSprayButton({ products, crops, cropGroups, ingredientMap }: P
             ingredientMap={ingredientMap}
             onToggle={(pid) =>
               setForm({
-                ...form,
+                ...typed,
                 selectedProductIds: form.selectedProductIds.includes(pid)
                   ? form.selectedProductIds.filter((id) => id !== pid)
                   : [...form.selectedProductIds, pid],
               })
             }
-            onRateChange={(pid, val) => setForm({ ...form, rates: { ...form.rates, [pid]: val } })}
-            onUnitChange={(pid, val) => setForm({ ...form, units: { ...form.units, [pid]: val } })}
+            onRateChange={(pid, val) =>
+              setForm({ ...typed, ...typeRate(typed, form, pid, { rate: val }) })
+            }
+            onUnitChange={(pid, val) =>
+              setForm({ ...typed, ...typeRate(typed, form, pid, { unit: val }) })
+            }
           />
 
           {/* Crops */}
@@ -320,7 +358,7 @@ export function AddSprayButton({ products, crops, cropGroups, ingredientMap }: P
               selectedIds={form.selectedCropIds}
               onToggle={(id) =>
                 setForm({
-                  ...form,
+                  ...typed,
                   selectedCropIds: form.selectedCropIds.includes(id)
                     ? form.selectedCropIds.filter((x) => x !== id)
                     : [...form.selectedCropIds, id],
@@ -335,19 +373,26 @@ export function AddSprayButton({ products, crops, cropGroups, ingredientMap }: P
             <Textarea
               placeholder="Optional notes..."
               value={form.notes}
-              onChange={(e) => setForm({ ...form, notes: e.target.value })}
+              onChange={(e) => setForm({ ...typed, notes: e.target.value })}
               className="text-sm rounded-lg"
             />
           </div>
+
+          <label className="flex items-center gap-2 text-sm">
+            <input
+              type="checkbox"
+              checked={fromStock}
+              onChange={(e) => setFromStock(e.target.checked)}
+              className="size-4 accent-emerald-600"
+            />
+            Take what it used out of stock
+          </label>
         </div>
 
         <DialogFooter>
           <button
             type="button"
-            onClick={() => {
-              setOpen(false);
-              setForm(emptyForm());
-            }}
+            onClick={() => setOpen(false)}
             className="rounded-lg px-4 py-2 text-sm font-medium text-muted-foreground hover:bg-muted transition-colors"
           >
             Cancel
@@ -355,7 +400,10 @@ export function AddSprayButton({ products, crops, cropGroups, ingredientMap }: P
           <button
             onClick={save}
             disabled={
-              saving || form.selectedProductIds.length === 0 || form.selectedCropIds.length === 0
+              saving ||
+              !form.date ||
+              form.selectedProductIds.length === 0 ||
+              form.selectedCropIds.length === 0
             }
             className="rounded-lg bg-emerald-600 px-4 py-2 text-sm font-medium text-white shadow-sm transition-colors hover:bg-emerald-700 disabled:opacity-50"
           >
@@ -374,6 +422,7 @@ export function SprayEventActions({
   allProducts,
   allCrops,
   cropGroups,
+  cropUses,
   ingredientMap,
 }: {
   event: SprayEvent;
@@ -382,17 +431,19 @@ export function SprayEventActions({
   allProducts: Product[];
   allCrops: Crop[];
   cropGroups: CropGroup[];
+  cropUses: CropUse[];
   ingredientMap: IngredientMap;
 }) {
   const router = useRouter();
+  const { toast } = useToast();
   const [editing, setEditing] = useState(false);
   const [deleting, setDeleting] = useState(false);
   const [saving, setSaving] = useState(false);
 
-  const [form, setForm] = useState<SprayFormState>({
+  const asSaved = (): SprayFormState => ({
     date: event.date,
     notes: event.notes ?? '',
-    volumeGallons: (event.volume_gallons ?? 4).toString(),
+    volumeGallons: event.volume_gallons?.toString() ?? '',
     selectedProductIds: eventProducts.map((ep) => ep.product_id),
     selectedCropIds: eventCrops.map((ec) => ec.crop_id),
     rates: Object.fromEntries(
@@ -404,43 +455,37 @@ export function SprayEventActions({
       eventProducts.map((ep) => [ep.product_id, ep.rate_unit || 'fl oz/gal'])
     ),
   });
+  const [typed, setForm] = useState<SprayFormState>(asSaved);
+  const form = withLabelRates(typed, cropUses, allCrops);
 
   async function saveEdit() {
     setSaving(true);
-    const supabase = createClient();
-
-    // Update event
-    await supabase
-      .from('spray_events')
-      .update({
-        date: form.date,
-        notes: form.notes || null,
-        volume_gallons: form.volumeGallons ? parseFloat(form.volumeGallons) : null,
-      })
-      .eq('id', event.id);
-
-    // Delete old products/crops and re-insert
-    await supabase.from('spray_event_products').delete().eq('spray_event_id', event.id);
-    await supabase.from('spray_event_crops').delete().eq('spray_event_id', event.id);
-
-    await Promise.all([
-      ...form.selectedProductIds.map((pid) =>
-        supabase.from('spray_event_products').insert({
-          spray_event_id: event.id,
-          product_id: pid,
-          rate_applied: form.rates[pid] ? parseFloat(form.rates[pid]) : null,
-          rate_unit: form.units[pid] ?? 'fl oz/gal',
-        })
-      ),
-      ...form.selectedCropIds.map((cid) =>
-        supabase.from('spray_event_crops').insert({
-          spray_event_id: event.id,
-          crop_id: cid,
-        })
-      ),
-    ]);
+    const db = createClient();
+    const parent = { spray_event_id: event.id };
+    const cropRows = form.selectedCropIds.map((crop_id) => ({ crop_id }));
+    const saved =
+      (await replaceRows(db, 'spray_event_products', parent, linesOf(form))) &&
+      (await replaceRows(db, 'spray_event_crops', parent, cropRows)) &&
+      !(
+        await db
+          .from('spray_events')
+          .update({
+            date: form.date,
+            notes: form.notes || null,
+            volume_gallons: parseFloat(form.volumeGallons) || null,
+          })
+          .eq('id', event.id)
+      ).error;
 
     setSaving(false);
+    if (!saved) {
+      toast({
+        variant: 'error',
+        title: "Couldn't save changes",
+        description: 'Check your connection and save again.',
+      });
+      return;
+    }
     setEditing(false);
     router.refresh();
   }
@@ -448,8 +493,16 @@ export function SprayEventActions({
   async function deleteEvent() {
     setSaving(true);
     const supabase = createClient();
-    await supabase.from('spray_events').delete().eq('id', event.id);
+    const { error } = await supabase.from('spray_events').delete().eq('id', event.id);
     setSaving(false);
+    if (error) {
+      toast({
+        variant: 'error',
+        title: "Couldn't delete the spray",
+        description: 'Check your connection and try again.',
+      });
+      return;
+    }
     setDeleting(false);
     router.refresh();
   }
@@ -459,7 +512,10 @@ export function SprayEventActions({
       {/* Action buttons */}
       <div className="flex gap-1 mt-2 pt-2 border-t border-black/[0.04]">
         <button
-          onClick={() => setEditing(true)}
+          onClick={() => {
+            setForm(asSaved());
+            setEditing(true);
+          }}
           className="flex items-center gap-1 text-xs text-muted-foreground hover:text-emerald-700 transition-colors px-2 py-0.5 rounded-md"
         >
           <Pencil className="w-3 h-3" />
@@ -488,7 +544,7 @@ export function SprayEventActions({
               <Input
                 type="date"
                 value={form.date}
-                onChange={(e) => setForm({ ...form, date: e.target.value })}
+                onChange={(e) => setForm({ ...typed, date: e.target.value })}
                 className="rounded-lg"
               />
             </div>
@@ -499,7 +555,7 @@ export function SprayEventActions({
                 step="0.25"
                 min="0.25"
                 value={form.volumeGallons}
-                onChange={(e) => setForm({ ...form, volumeGallons: e.target.value })}
+                onChange={(e) => setForm({ ...typed, volumeGallons: e.target.value })}
                 placeholder="4"
                 className="rounded-lg tabular-nums"
               />
@@ -514,14 +570,18 @@ export function SprayEventActions({
             ingredientMap={ingredientMap}
             onToggle={(pid) =>
               setForm({
-                ...form,
+                ...typed,
                 selectedProductIds: form.selectedProductIds.includes(pid)
                   ? form.selectedProductIds.filter((id) => id !== pid)
                   : [...form.selectedProductIds, pid],
               })
             }
-            onRateChange={(pid, val) => setForm({ ...form, rates: { ...form.rates, [pid]: val } })}
-            onUnitChange={(pid, val) => setForm({ ...form, units: { ...form.units, [pid]: val } })}
+            onRateChange={(pid, val) =>
+              setForm({ ...typed, ...typeRate(typed, form, pid, { rate: val }) })
+            }
+            onUnitChange={(pid, val) =>
+              setForm({ ...typed, ...typeRate(typed, form, pid, { unit: val }) })
+            }
           />
 
           <div className="space-y-2">
@@ -532,7 +592,7 @@ export function SprayEventActions({
               selectedIds={form.selectedCropIds}
               onToggle={(id) =>
                 setForm({
-                  ...form,
+                  ...typed,
                   selectedCropIds: form.selectedCropIds.includes(id)
                     ? form.selectedCropIds.filter((x) => x !== id)
                     : [...form.selectedCropIds, id],
@@ -545,7 +605,7 @@ export function SprayEventActions({
             <Label className="text-xs font-medium text-muted-foreground">Notes</Label>
             <Textarea
               value={form.notes}
-              onChange={(e) => setForm({ ...form, notes: e.target.value })}
+              onChange={(e) => setForm({ ...typed, notes: e.target.value })}
               className="text-sm rounded-lg"
             />
           </div>
@@ -560,7 +620,12 @@ export function SprayEventActions({
           </button>
           <button
             onClick={saveEdit}
-            disabled={saving}
+            disabled={
+              saving ||
+              !form.date ||
+              form.selectedProductIds.length === 0 ||
+              form.selectedCropIds.length === 0
+            }
             className="rounded-lg bg-emerald-600 px-4 py-2 text-sm font-medium text-white shadow-sm transition-colors hover:bg-emerald-700 disabled:opacity-50"
           >
             {saving ? 'Saving...' : 'Save Changes'}

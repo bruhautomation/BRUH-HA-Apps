@@ -8,6 +8,7 @@ import {
   analyzeCropNeeds,
   generateMixPlans,
   getAlternatives,
+  labelRate,
   type MixPlan,
   type MixProduct,
 } from '@/lib/mix-planner';
@@ -21,11 +22,11 @@ import { cropsByCategory } from '@/lib/crop-category';
 import { SEASON_LABEL } from '@/lib/crop-season-state';
 import { AREA_STYLE } from '@/lib/area-meta';
 import { SprayWindowTimeline } from '@/components/spray-window-timeline';
-import { hoursUntilRain } from '@/lib/weather';
+import { highAhead, hoursUntilRain } from '@/lib/weather';
 import { COVERAGE_DEFAULTS } from '@/config/thresholds';
 import { urgencyConfig, roleDot } from '@/lib/theme';
 import { useSprayMutations } from './use-spray-mutations';
-import { QueuedEditPanel } from './queued-edit-panel';
+import { BlockLines, QueuedEditPanel } from './queued-edit-panel';
 import { SprayTimingPanel } from './spray-timing-panel';
 import type { SprayPlannerProps } from './types';
 import {
@@ -48,7 +49,7 @@ export type { SprayPlannerProps } from './types';
 export function SprayPlanner(props: SprayPlannerProps) {
   const [sprayerGallons] = useSprayerGallons();
   const { logging, queueSpray, logMix, saveQueuedEdit, removeQueuedSpray, logQueuedSpray } =
-    useSprayMutations(props.inventoryData, sprayerGallons);
+    useSprayMutations(sprayerGallons);
 
   // ── State ──
   const [selectedCropIds, setSelectedCropIds] = useState<number[]>(props.initialCropIds ?? []);
@@ -70,6 +71,7 @@ export function SprayPlanner(props: SprayPlannerProps) {
   const [planAhead, setPlanAhead] = useState(false);
   const [editProducts, setEditProducts] = useState<number[]>([]);
   const [editRates, setEditRates] = useState<Record<number, number>>({});
+  const [editUnits, setEditUnits] = useState<Record<number, string>>({});
   const [editNotes, setEditNotes] = useState('');
   const [groupInfo, setGroupInfo] = useState<{
     scheme: 'FRAC' | 'IRAC';
@@ -97,11 +99,7 @@ export function SprayPlanner(props: SprayPlannerProps) {
       sprayEventCrops: props.sprayEventCrops,
       precipHistory: props.precipHistory,
       inventoryProductIds: planAhead ? undefined : props.inventoryProductIds,
-      varietyStages: props.varietyStages.map((vs) => ({
-        variety_id: vs.variety_id,
-        stage: vs.stage,
-      })),
-      varieties: props.varieties.map((v) => ({ id: v.id, crop_id: v.crop_id, name: v.name })),
+      cropStages: props.cropStages,
     }),
     [props, ingMap, planAhead]
   );
@@ -166,37 +164,42 @@ export function SprayPlanner(props: SprayPlannerProps) {
   }
 
   async function handleQueueSpray(plan: MixPlan) {
-    await queueSpray(plan, rates, notes);
-    setQueuedMixId(plan.id);
+    const id = await queueSpray(plan, rates, notes);
+    if (id != null) setQueuedMixId(plan.id);
   }
 
   async function handleLogMix(plan: MixPlan, volumeGallons?: number) {
-    await logMix(plan, rates, notes, volumeGallons);
+    if (!(await logMix(plan, rates, notes, volumeGallons))) return;
     setLoggedMixes((prev) => [...prev, plan.id]);
     setQueuedMixId(null);
   }
 
-  function getInterlocks(plan: MixPlan) {
+  function getInterlocks(productIds: number[], cropIds: number[]) {
     return evaluateInterlocks({
-      selectedProducts: plan.products.map((p) => p.product),
-      selectedCropIds: plan.crops.map((c) => c.id),
+      selectedProducts: props.products.filter((p) => productIds.includes(p.id)),
+      selectedCropIds: cropIds,
       crops: props.crops,
       cropGroups: props.cropGroups,
       varieties: props.varieties,
       varietyStages: props.varietyStages,
       productIngredientMap: ingMap,
       tankMixRules: props.tankMixRules,
+      cropUses: props.cropUses,
+      cropStages: props.cropStages,
       sprayEvents: props.sprayEvents,
       sprayEventProducts: props.sprayEventProducts,
       sprayEventCrops: props.sprayEventCrops,
       allProducts: props.products,
-      currentTemp: null,
-      forecastHighTemp: null,
-      windSpeed: null,
-      hoursUntilRain: null,
+      currentTemp: props.weatherCurrent?.temp ?? null,
+      forecastHighTemp: highAhead(props.weatherHourly) ?? props.weatherDaily[0]?.tempHigh ?? null,
+      windSpeed: props.weatherCurrent?.windSpeed ?? null,
+      hoursUntilRain: hoursUntilRain(props.weatherHourly),
       now: new Date(),
     });
   }
+
+  const blocksOf = (productIds: number[], cropIds: number[]) =>
+    getInterlocks(productIds, cropIds).filter((i) => i.severity === 'block');
 
   // ── Queued spray cards ──
   const queuedSprayCards = props.queuedSprays.map((qs) => {
@@ -219,8 +222,44 @@ export function SprayPlanner(props: SprayPlannerProps) {
         qs.products.filter((p) => p.rate_applied).map((p) => [p.product_id, p.rate_applied!])
       )
     );
+    setEditUnits(Object.fromEntries(qs.products.map((p) => [p.product_id, p.rate_unit])));
     setEditNotes(qs.notes || '');
     setExpandedMix(`queued-${qs.id}`);
+  }
+
+  /** A product's label maximum on a queued spray's crops, and which of them it is not labelled for. */
+  function labelFor(qs: (typeof queuedSprayCards)[0], productId: number) {
+    const crops = qs.crops.map((qc) => qc.crop!);
+    const inLeaf = crops.some((c) => props.cropStages[c.id]?.some((s) => s !== 'dormant'));
+    return {
+      max: labelRate(
+        props.cropUses,
+        productId,
+        crops.map((c) => c.crop_group_id),
+        inLeaf
+      ),
+      offLabel: crops
+        .filter(
+          (c) =>
+            !props.cropUses.some(
+              (u) => u.product_id === productId && u.crop_group_id === c.crop_group_id
+            )
+        )
+        .map((c) => c.name),
+    };
+  }
+
+  function toggleEditProduct(qs: (typeof queuedSprayCards)[0], productId: number) {
+    if (editProducts.includes(productId)) {
+      setEditProducts(editProducts.filter((p) => p !== productId));
+      return;
+    }
+    setEditProducts([...editProducts, productId]);
+    const { max } = labelFor(qs, productId);
+    if (editUnits[productId] === undefined && max) {
+      setEditUnits({ ...editUnits, [productId]: max.unit });
+      if (max.rate != null) setEditRates({ ...editRates, [productId]: max.rate });
+    }
   }
 
   // ── Render ──
@@ -261,7 +300,7 @@ export function SprayPlanner(props: SprayPlannerProps) {
                       <Crosshair className="w-3.5 h-3.5 text-emerald-700" />
                     </div>
                     <div className="flex-1 min-w-0">
-                      <p className="text-xs font-semibold text-emerald-800">
+                      <p className="text-xs font-semibold text-leaf-dk">
                         {qs.crops.map((qc) => qc.crop!.name).join(', ')}
                       </p>
                       <p className="text-xs text-ink-3 truncate">
@@ -281,18 +320,25 @@ export function SprayPlanner(props: SprayPlannerProps) {
                       allProducts={props.products}
                       selectedProducts={editProducts}
                       rates={editRates}
+                      units={editUnits}
+                      labelFor={(pid) => labelFor(qs, pid)}
+                      blocks={blocksOf(
+                        editProducts,
+                        qs.crops.map((qc) => qc.crop_id)
+                      )}
                       notes={editNotes}
                       ingredientMap={ingMap}
-                      onToggleProduct={(pid) =>
-                        setEditProducts(
-                          editProducts.includes(pid)
-                            ? editProducts.filter((p) => p !== pid)
-                            : [...editProducts, pid]
-                        )
-                      }
+                      onToggleProduct={(pid) => toggleEditProduct(qs, pid)}
                       onRateChange={(pid, rate) => setEditRates({ ...editRates, [pid]: rate })}
                       onNotesChange={setEditNotes}
-                      onSave={() => saveQueuedEdit(qs.id, editProducts, editRates, editNotes)}
+                      onSave={async () => {
+                        const lines = editProducts.map((pid) => ({
+                          product_id: pid,
+                          rate_applied: editRates[pid] || null,
+                          rate_unit: editUnits[pid] ?? 'fl oz/gal',
+                        }));
+                        if (await saveQueuedEdit(qs.id, lines, editNotes)) setEditingQueued(null);
+                      }}
                       onCancel={() => setEditingQueued(null)}
                       saving={logging === `edit-${qs.id}`}
                     />
@@ -320,6 +366,13 @@ export function SprayPlanner(props: SprayPlannerProps) {
                         </div>
                       )}
 
+                      <BlockLines
+                        blocks={blocksOf(
+                          qs.products.map((qp) => qp.product_id),
+                          qs.crops.map((qc) => qc.crop_id)
+                        )}
+                      />
+
                       <div
                         className={`rounded-lg px-3 py-2 ring-1 text-xs ${rainOk ? 'bg-emerald-50/60 ring-emerald-200/40 text-emerald-700' : 'bg-amber-50 ring-amber-200/50 text-amber-700'}`}
                       >
@@ -341,6 +394,7 @@ export function SprayPlanner(props: SprayPlannerProps) {
                           onClick={() =>
                             removeQueuedSpray({
                               id: qs.id,
+                              planned_date: qs.planned_date,
                               notes: qs.notes,
                               products: qs.products.map((p) => ({
                                 product_id: p.product_id,
@@ -440,11 +494,7 @@ export function SprayPlanner(props: SprayPlannerProps) {
                 <div className="grid grid-cols-2 gap-2">
                   {crops.map((crop) => {
                     const selected = selectedCropIds.includes(crop.id);
-                    const cropVarieties = props.varieties.filter((v) => v.crop_id === crop.id);
-                    const inBloom = cropVarieties.some((v) => {
-                      const vs = props.varietyStages.find((s) => s.variety_id === v.id);
-                      return vs?.stage === 'bloom';
-                    });
+                    const inBloom = props.cropStages[crop.id]?.includes('bloom');
 
                     const cropColors = colorsForCrop(crop.id);
                     const needs = props.seasonStates[crop.id] === 'needs';
@@ -553,7 +603,7 @@ export function SprayPlanner(props: SprayPlannerProps) {
                   <p className="text-sm text-muted-foreground mb-2">
                     {props.inventoryProductIds.length === 0
                       ? 'Your inventory is empty. Add products to get mix recommendations.'
-                      : 'None of your stocked products are labeled for the selected crops.'}
+                      : 'None of your stocked products can be sprayed on the selected crops.'}
                   </p>
                   <div className="flex gap-2 justify-center">
                     <a
@@ -628,7 +678,10 @@ export function SprayPlanner(props: SprayPlannerProps) {
 
                     const isExpanded = effectiveExpanded === plan.id;
                     const isLogged = loggedMixes.includes(plan.id);
-                    const interlocks = getInterlocks(activePlan);
+                    const interlocks = getInterlocks(
+                      activePlan.products.map((p) => p.product.id),
+                      activePlan.crops.map((c) => c.id)
+                    );
                     const blocks = interlocks.filter((i) => i.severity === 'block');
                     const warnings = interlocks.filter((i) => i.severity === 'warning');
 
@@ -921,21 +974,19 @@ export function SprayPlanner(props: SprayPlannerProps) {
                                   hasCost = true;
                                 }
                               }
-                              const ppe = Array.from(
-                                new Set(
-                                  activePlan.products.flatMap((p) => {
-                                    const req = p.product.ppe_requirements as Record<
-                                      string,
-                                      unknown
-                                    > | null;
-                                    return req
-                                      ? Object.entries(req)
-                                          .filter(([, v]) => v)
-                                          .map(([k]) => k.replace(/_/g, ' '))
-                                      : [];
-                                  })
-                                )
-                              ).join(', ');
+                              const wear = new Set<string>();
+                              const noGear: string[] = [];
+                              for (const { product } of activePlan.products) {
+                                const items = Object.entries(product.ppe_requirements ?? {})
+                                  .filter(([, v]) => v)
+                                  .map(([k]) => k.replace(/_/g, ' '));
+                                items.forEach((i) => wear.add(i));
+                                if (items.length === 0) noGear.push(product.brand);
+                              }
+                              // None on file is not "nothing to wear".
+                              if (noGear.length > 0)
+                                wear.add(`see the label: ${noGear.join(', ')}`);
+                              const ppe = [...wear].join(', ');
                               if (!hasCost && !ppe) return null;
                               return (
                                 <dl className="px-4 pt-3 text-xs space-y-1">

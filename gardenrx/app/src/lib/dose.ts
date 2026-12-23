@@ -39,6 +39,50 @@ export interface DoseResult {
 /** Units that indicate a non-foliar application */
 const NON_FOLIAR_UNITS = ['granular', 'drench', 'granular/drench', 'liquid'];
 
+/** The rate units a person or a service may give: what the calculator converts. */
+export const RATE_UNITS = [
+  'fl oz/gal',
+  'tbsp/gal',
+  'tsp/gal',
+  'mL/gal',
+  'g/gal',
+  'oz/gal',
+  'fl oz/2.5 gal',
+  'fl oz/100gal',
+  'oz/100gal',
+  'pt/100gal',
+  'qt/100gal',
+  'lb/100gal',
+  'fl oz/acre',
+  'oz/acre',
+  'pt/acre',
+  'qt/acre',
+  'lb/acre',
+  'fl oz/1000sqft',
+  'oz/1000sqft',
+] as const;
+
+/**
+ * The unit in the spelling the app uses for one typed another way ("tbsp per
+ * gallon", "TBSP/gallon"), or null when it is not a unit it can work out.
+ */
+export function rateUnit(raw: string): string | null {
+  const plain = (u: string) =>
+    u
+      .toLowerCase()
+      .replace(/\s+per\s+/g, '/')
+      // "fl. oz" loses its dot, "2.5 gal" keeps it: 25 gallons is another dose.
+      .replace(/\s+|\.(?!\d)/g, '')
+      .replace(/fluidounces?/g, 'floz')
+      .replace(/ounces?/g, 'oz')
+      .replace(/tablespoons?/g, 'tbsp')
+      .replace(/teaspoons?/g, 'tsp')
+      .replace(/gallons?|gals/g, 'gal')
+      .replace(/acres/g, 'acre');
+  const wanted = plain(raw);
+  return RATE_UNITS.find((u) => plain(u) === wanted) ?? null;
+}
+
 /**
  * Convert a rate to fl oz per gallon regardless of input unit.
  * Per-acre rates are divided by DILUTE_GAL_PER_ACRE (100 gal/acre).
@@ -130,8 +174,8 @@ function normalizeToFlOzPerGallon(
     return { flOzPerGal: 0, notFoliar: true };
   }
 
-  // Default: treat as fl oz/gal
-  return { flOzPerGal: rate };
+  // A unit nobody taught it: no dose is better than a wrong one.
+  return { flOzPerGal: 0, notFoliar: true };
 }
 
 /**
@@ -204,4 +248,9 @@ export function calculateDose(
 function round(n: number, decimals: number): number {
   const factor = Math.pow(10, decimals);
   return Math.round(n * factor) / factor;
+}
+
+/** A label's rate as it is read: "2–4", or "4" when the label gives one figure. */
+export function rateRange(min: number | null, max: number | null): string {
+  return [...new Set([min, max].filter((r) => r != null))].join('–');
 }

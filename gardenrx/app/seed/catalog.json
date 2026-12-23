@@ -1,5 +1,1731 @@
 {
-"version": 1,
+"version": 2,
+"corrections": [
+{
+"table": "product_ingredients",
+"where": {
+"product_id": 153,
+"ingredient_id": 120
+},
+"set": null
+},
+{
+"table": "product_ingredients",
+"where": {
+"product_id": 252,
+"ingredient_id": 120
+},
+"set": null
+},
+{
+"table": "crop_uses",
+"where": {
+"id": 355,
+"product_id": 1,
+"phi_days": 0
+},
+"set": {
+"phi_days": 3
+}
+},
+{
+"table": "crop_uses",
+"where": {
+"id": 355,
+"product_id": 1,
+"rate_max": 6
+},
+"set": {
+"rate_max": 4
+}
+},
+{
+"table": "crop_uses",
+"where": {
+"id": 307,
+"product_id": 13,
+"phi_days": 0
+},
+"set": {
+"phi_days": 3
+}
+},
+{
+"table": "crop_uses",
+"where": {
+"id": 304,
+"product_id": 6,
+"rate_min": 6,
+"rate_max": 12,
+"rate_unit": "fl oz/acre",
+"phi_days": 1
+},
+"set": null
+},
+{
+"table": "products",
+"where": {
+"id": 3,
+"brand": "Spectracide Immunox Multi-Purpose",
+"manufacturer": "Dow AgroSciences LLC"
+},
+"set": {
+"manufacturer": null
+}
+},
+{
+"table": "products",
+"where": {
+"id": 3,
+"brand": "Spectracide Immunox Multi-Purpose",
+"safety_notes": "Corrosive; causes irreversible eye damage. Harmful if swallowed. Highly toxic to bees exposed to direct treatment. Do not apply while bees are actively visiting. Section 18 emergency exemption for cotton only in specific Mississippi counties (expired 2012). Not labeled for fruit/vegetable crops."
+},
+"set": {
+"safety_notes": null
+}
+},
+{
+"table": "products",
+"where": {
+"id": 3,
+"brand": "Spectracide Immunox Multi-Purpose",
+"first_aid_summary": "If in eyes, rinse slowly with water for 15-20 minutes and call poison control. If swallowed, call poison control immediately; have person sip water if able, do not induce vomiting. Probable mucosal damage may contraindicate gastric lavage."
+},
+"set": {
+"first_aid_summary": null
+}
+},
+{
+"table": "products",
+"where": {
+"id": 3,
+"brand": "Spectracide Immunox Multi-Purpose",
+"ppe_requirements": {
+"gloves": false,
+"respirator": false,
+"long_sleeves": "Long-sleeved shirt and long pants",
+"eye_protection": "Protective eyewear"
+}
+},
+"set": {
+"ppe_requirements": {}
+}
+},
+{
+"table": "products",
+"where": {
+"id": 4,
+"brand": "Bonide Sulfur Plant Fungicide",
+"epa_reg_number": "67702-2-4"
+},
+"set": {
+"epa_reg_number": null
+}
+},
+{
+"table": "products",
+"where": {
+"id": 4,
+"brand": "Bonide Sulfur Plant Fungicide",
+"safety_notes": "Harmful if swallowed or absorbed through skin. Toxic to fish and aquatic invertebrates with potential for runoff for several months after application. May cause copper toxicity (purple spots) on some rose varieties. In cool damp conditions below 60F phytotoxicity is likely. Do not store below 4C (39F)."
+},
+"set": {
+"safety_notes": null
+}
+},
+{
+"table": "products",
+"where": {
+"id": 4,
+"brand": "Bonide Sulfur Plant Fungicide",
+"first_aid_summary": "If in eyes, rinse slowly with water for 15-20 minutes. If on skin, remove contaminated clothing and rinse with water for 15-20 minutes. If swallowed, call poison control immediately; have person sip water, do not induce vomiting."
+},
+"set": {
+"first_aid_summary": null
+}
+},
+{
+"table": "products",
+"where": {
+"id": 4,
+"brand": "Bonide Sulfur Plant Fungicide",
+"ppe_requirements": {
+"gloves": false,
+"respirator": false,
+"long_sleeves": false,
+"eye_protection": false
+}
+},
+"set": {
+"ppe_requirements": {}
+}
+},
+{
+"table": "products",
+"where": {
+"id": 5,
+"brand": "Bonide Copper Fungicide",
+"manufacturer": "Syngenta Australia Pty Ltd"
+},
+"set": {
+"manufacturer": null
+}
+},
+{
+"table": "products",
+"where": {
+"id": 5,
+"brand": "Bonide Copper Fungicide",
+"safety_notes": "Australian APVMA registered product (not EPA). Harmful if swallowed or inhaled. Will irritate eyes. Repeated exposure may cause allergic disorders. Very toxic to aquatic life. Toxic to beneficial arthropods, not compatible with IPM programs. May damage the unborn child. For wheat and barley only."
+},
+"set": {
+"safety_notes": null
+}
+},
+{
+"table": "products",
+"where": {
+"id": 5,
+"brand": "Bonide Copper Fungicide",
+"first_aid_summary": "If poisoning occurs, contact a doctor or Poisons Information Centre (Australia: 131 126)."
+},
+"set": {
+"first_aid_summary": null
+}
+},
+{
+"table": "products",
+"where": {
+"id": 5,
+"brand": "Bonide Copper Fungicide",
+"ppe_requirements": {
+"gloves": "Elbow-length chemical resistant gloves",
+"respirator": false,
+"long_sleeves": "Cotton overalls buttoned to neck and wrist",
+"eye_protection": "Face shield or goggles (when opening/preparing)"
+}
+},
+"set": {
+"ppe_requirements": {}
+}
+},
+{
+"table": "products",
+"where": {
+"id": 6,
+"brand": "Gravex 20EW",
+"manufacturer": "Corteva Agriscience LLC"
+},
+"set": {
+"manufacturer": null
+}
+},
+{
+"table": "products",
+"where": {
+"id": 6,
+"brand": "Gravex 20EW",
+"epa_reg_number": "62719-416"
+},
+"set": {
+"epa_reg_number": null
+}
+},
+{
+"table": "products",
+"where": {
+"id": 6,
+"brand": "Gravex 20EW",
+"safety_notes": "SLN supplemental label for Michigan only (MI-090002). Expires December 31, 2027. Refer to main Indar 2F container label for full precautionary statements and PPE requirements. Do not apply through irrigation systems. Do not graze livestock in treated areas."
+},
+"set": {
+"safety_notes": null
+}
+},
+{
+"table": "products",
+"where": {
+"id": 6,
+"brand": "Gravex 20EW",
+"first_aid_summary": "Refer to main Indar 2F container label for first aid information."
+},
+"set": {
+"first_aid_summary": null
+}
+},
+{
+"table": "products",
+"where": {
+"id": 114,
+"brand": "Bonide All Seasons Horticultural Oil",
+"manufacturer": "BASF Corporation"
+},
+"set": {
+"manufacturer": null
+}
+},
+{
+"table": "products",
+"where": {
+"id": 114,
+"brand": "Bonide All Seasons Horticultural Oil",
+"epa_reg_number": "7969-310"
+},
+"set": {
+"epa_reg_number": null
+}
+},
+{
+"table": "products",
+"where": {
+"id": 114,
+"brand": "Bonide All Seasons Horticultural Oil",
+"safety_notes": "Toxic to fish and aquatic invertebrates. High potential for reaching aquatic sediment via runoff. May leach into groundwater in permeable soils. Not for greenhouse or transplant production."
+},
+"set": {
+"safety_notes": null
+}
+},
+{
+"table": "products",
+"where": {
+"id": 114,
+"brand": "Bonide All Seasons Horticultural Oil",
+"first_aid_summary": "If swallowed, call poison control immediately; have person sip water if able, do not induce vomiting. If inhaled, move to fresh air; if not breathing call 911 and give artificial respiration. If on skin, remove contaminated clothing and rinse with water for 15-20 minutes."
+},
+"set": {
+"first_aid_summary": null
+}
+},
+{
+"table": "products",
+"where": {
+"id": 114,
+"brand": "Bonide All Seasons Horticultural Oil",
+"ppe_requirements": {
+"gloves": "Waterproof gloves (natural rubber, nitrile, butyl, neoprene and/or barrier laminate)",
+"respirator": false,
+"long_sleeves": true,
+"eye_protection": false
+}
+},
+"set": {
+"ppe_requirements": {}
+}
+},
+{
+"table": "crop_uses",
+"where": {
+"id": 33,
+"product_id": 18,
+"rate_min": 1,
+"rate_max": 2
+},
+"set": {
+"rate_min": 0.75,
+"rate_max": 0.75
+}
+},
+{
+"table": "crop_uses",
+"where": {
+"id": 33,
+"product_id": 18,
+"phi_days": 0
+},
+"set": {
+"phi_days": null
+}
+},
+{
+"table": "crop_uses",
+"where": {
+"id": 33,
+"product_id": 18,
+"growth_stage_restrictions": "All stages"
+},
+"set": {
+"growth_stage_restrictions": "Do not apply between fruit formation and harvest. Spray at leaf fall and before buds swell, then at first color, full bloom, petal fall and as fruit just begins to form."
+}
+},
+{
+"table": "crop_uses",
+"where": {
+"id": 33,
+"product_id": 18,
+"restrictions_text": "NOT labeled for bearing apples. Peaches, plums OK."
+},
+"set": {
+"restrictions_text": "Do not apply between fruit formation and harvest. 2.25 teaspoons per gallon. NOT labeled for bearing apples. Peaches, plums OK."
+}
+},
+{
+"table": "crop_uses",
+"where": {
+"id": 34,
+"product_id": 18,
+"rate_min": 1,
+"rate_max": 2,
+"rate_unit": "tbsp/gal",
+"phi_days": 0
+},
+"set": null
+},
+{
+"table": "crop_uses",
+"where": {
+"id": 35,
+"product_id": 18,
+"rate_min": 1,
+"rate_max": 2
+},
+"set": {
+"rate_min": 0.67,
+"rate_max": 1
+}
+},
+{
+"table": "crop_uses",
+"where": {
+"id": 36,
+"product_id": 18,
+"rate_min": 1,
+"rate_max": 2
+},
+"set": {
+"rate_min": 0.5,
+"rate_max": 1
+}
+},
+{
+"table": "crop_uses",
+"where": {
+"id": 110,
+"product_id": 18,
+"rate_min": 1,
+"rate_max": 2
+},
+"set": {
+"rate_min": 0.5,
+"rate_max": 0.67
+}
+},
+{
+"table": "crop_uses",
+"where": {
+"id": 111,
+"product_id": 18,
+"rate_min": 1,
+"rate_max": 2
+},
+"set": {
+"rate_max": 1
+}
+},
+{
+"table": "crop_uses",
+"where": {
+"id": 112,
+"product_id": 18,
+"rate_min": 1,
+"rate_max": 2
+},
+"set": {
+"rate_max": 1
+}
+},
+{
+"table": "crop_uses",
+"where": {
+"id": 112,
+"product_id": 18,
+"phi_days": 7
+},
+"set": {
+"phi_days": 14
+}
+},
+{
+"table": "crop_uses",
+"where": {
+"id": 112,
+"product_id": 18,
+"max_apps_per_season": 10
+},
+"set": {
+"max_apps_per_season": 3
+}
+},
+{
+"table": "crop_uses",
+"where": {
+"id": 112,
+"product_id": 18,
+"restrictions_text": "Purple blotch, downy mildew, Botrytis."
+},
+"set": {
+"restrictions_text": "Purple blotch, downy mildew, Botrytis. These are the green onion, leek and shallot limits; dry bulb onions and garlic: 7 days before harvest."
+}
+},
+{
+"table": "crop_uses",
+"where": {
+"id": 393,
+"product_id": 3,
+"rate_min": 0.67,
+"rate_max": 1
+},
+"set": {
+"rate_max": 0.67
+}
+},
+{
+"table": "crop_uses",
+"where": {
+"id": 393,
+"product_id": 3,
+"max_apps_per_season": null
+},
+"set": {
+"max_apps_per_season": 10
+}
+},
+{
+"table": "crop_uses",
+"where": {
+"id": 394,
+"product_id": 3,
+"rate_min": 0.67,
+"rate_max": 1
+},
+"set": {
+"rate_min": 0.5,
+"rate_max": 0.5
+}
+},
+{
+"table": "crop_uses",
+"where": {
+"id": 394,
+"product_id": 3,
+"max_apps_per_season": null
+},
+"set": {
+"max_apps_per_season": 7
+}
+},
+{
+"table": "crop_uses",
+"where": {
+"id": 395,
+"product_id": 3,
+"rate_min": 0.67,
+"rate_max": 1
+},
+"set": {
+"rate_max": 0.67
+}
+},
+{
+"table": "crop_uses",
+"where": {
+"id": 395,
+"product_id": 3,
+"max_apps_per_season": null
+},
+"set": {
+"max_apps_per_season": 4
+}
+},
+{
+"table": "crop_uses",
+"where": {
+"id": 396,
+"product_id": 3,
+"max_apps_per_season": null
+},
+"set": {
+"max_apps_per_season": 5
+}
+},
+{
+"table": "crop_uses",
+"where": {
+"id": 403,
+"product_id": 83,
+"phi_days": 1
+},
+"set": {
+"phi_days": 14
+}
+},
+{
+"table": "crop_uses",
+"where": {
+"id": 403,
+"product_id": 83,
+"max_apps_per_season": null
+},
+"set": {
+"max_apps_per_season": 3
+}
+},
+{
+"table": "crop_uses",
+"where": {
+"id": 403,
+"product_id": 83,
+"growth_stage_restrictions": "Do not apply during bloom — toxic to bees."
+},
+"set": {
+"growth_stage_restrictions": "Apples: do not apply after petal fall. Pears: not within 14 days of harvest. Do not apply during bloom — toxic to bees."
+}
+},
+{
+"table": "crop_uses",
+"where": {
+"id": 403,
+"product_id": 83,
+"restrictions_text": "Broad-spectrum. Kills beneficials. Use only when pest pressure warrants."
+},
+"set": {
+"restrictions_text": "Apples: do not apply after petal fall. Pears: not within 14 days of harvest. Broad-spectrum. Kills beneficials. Use only when pest pressure warrants."
+}
+},
+{
+"table": "crop_uses",
+"where": {
+"id": 404,
+"product_id": 83,
+"phi_days": 1
+},
+"set": {
+"phi_days": 7
+}
+},
+{
+"table": "crop_uses",
+"where": {
+"id": 404,
+"product_id": 83,
+"max_apps_per_season": null
+},
+"set": {
+"max_apps_per_season": 8
+}
+},
+{
+"table": "crop_uses",
+"where": {
+"id": 405,
+"product_id": 83,
+"phi_days": 1
+},
+"set": {
+"phi_days": 14
+}
+},
+{
+"table": "crop_uses",
+"where": {
+"id": 405,
+"product_id": 83,
+"max_apps_per_season": null
+},
+"set": {
+"max_apps_per_season": 8
+}
+},
+{
+"table": "crop_uses",
+"where": {
+"id": 406,
+"product_id": 83,
+"rate_min": 0.5,
+"rate_max": 1,
+"rate_unit": "fl oz/gal",
+"phi_days": 1
+},
+"set": null
+},
+{
+"table": "crop_uses",
+"where": {
+"id": 407,
+"product_id": 83,
+"phi_days": 1
+},
+"set": {
+"phi_days": 7
+}
+},
+{
+"table": "crop_uses",
+"where": {
+"id": 407,
+"product_id": 83,
+"max_apps_per_season": null
+},
+"set": {
+"max_apps_per_season": 8
+}
+},
+{
+"table": "crop_uses",
+"where": {
+"id": 407,
+"product_id": 83,
+"restrictions_text": null
+},
+"set": {
+"restrictions_text": "These are the potato limits. Peppers and eggplant: 3 days before harvest. Tomatoes: up to the day of harvest."
+}
+},
+{
+"table": "crop_uses",
+"where": {
+"id": 408,
+"product_id": 83,
+"max_apps_per_season": null
+},
+"set": {
+"max_apps_per_season": 8
+}
+},
+{
+"table": "crop_uses",
+"where": {
+"id": 452,
+"product_id": 239,
+"rate_min": 2.5,
+"rate_max": 2.5,
+"rate_unit": "tsp/gal",
+"phi_days": 14
+},
+"set": null
+},
+{
+"table": "crop_uses",
+"where": {
+"id": 453,
+"product_id": 239,
+"rate_min": 2.5,
+"rate_max": 2.5
+},
+"set": {
+"rate_min": 0.94,
+"rate_max": 0.94
+}
+},
+{
+"table": "crop_uses",
+"where": {
+"id": 453,
+"product_id": 239,
+"phi_days": 0
+},
+"set": {
+"phi_days": null
+}
+},
+{
+"table": "crop_uses",
+"where": {
+"id": 453,
+"product_id": 239,
+"max_apps_per_season": null
+},
+"set": {
+"max_apps_per_season": 5
+}
+},
+{
+"table": "crop_uses",
+"where": {
+"id": 453,
+"product_id": 239,
+"growth_stage_restrictions": "Begin at shuck split."
+},
+"set": {
+"growth_stage_restrictions": "Do not apply between fruit formation and harvest. Spray at leaf fall and before buds swell, then at first color, full bloom, petal fall and as fruit just begins to form."
+}
+},
+{
+"table": "crop_uses",
+"where": {
+"id": 453,
+"product_id": 239,
+"restrictions_text": "Not labeled for cherries."
+},
+"set": {
+"restrictions_text": "Do not apply between fruit formation and harvest. 3.75 teaspoons in 4 gallons of water."
+}
+},
+{
+"table": "crop_uses",
+"where": {
+"id": 454,
+"product_id": 239,
+"rate_min": 2.5,
+"rate_max": 2.5,
+"rate_unit": "tsp/gal",
+"phi_days": 0
+},
+"set": null
+},
+{
+"table": "crop_uses",
+"where": {
+"id": 455,
+"product_id": 239,
+"rate_min": 2.5,
+"rate_max": 2.5,
+"rate_unit": "tsp/gal",
+"phi_days": 7
+},
+"set": null
+},
+{
+"table": "crop_uses",
+"where": {
+"id": 456,
+"product_id": 239,
+"max_apps_per_season": null
+},
+"set": {
+"max_apps_per_season": 7
+}
+},
+{
+"table": "crop_uses",
+"where": {
+"id": 457,
+"product_id": 239,
+"max_apps_per_season": null
+},
+"set": {
+"max_apps_per_season": 7
+}
+},
+{
+"table": "crop_uses",
+"where": {
+"id": 466,
+"product_id": 242,
+"rate_min": 2,
+"rate_max": 3
+},
+"set": {
+"rate_min": 1.5,
+"rate_max": 2.5
+}
+},
+{
+"table": "crop_uses",
+"where": {
+"id": 466,
+"product_id": 242,
+"phi_days": 1
+},
+"set": {
+"phi_days": 14
+}
+},
+{
+"table": "crop_uses",
+"where": {
+"id": 466,
+"product_id": 242,
+"max_apps_per_season": null
+},
+"set": {
+"max_apps_per_season": 2
+}
+},
+{
+"table": "crop_uses",
+"where": {
+"id": 466,
+"product_id": 242,
+"growth_stage_restrictions": "Apply from green tip through harvest. Every 7-10 days during wet weather."
+},
+"set": {
+"growth_stage_restrictions": "Green tip: 1.5 tbsp/gal. Pre-bloom, petal fall and cover sprays: 2.5 tbsp/gal."
+}
+},
+{
+"table": "crop_uses",
+"where": {
+"id": 466,
+"product_id": 242,
+"restrictions_text": "TOXIC TO BEES — do not apply during bloom. Do not combine with lime or alkaline materials."
+},
+"set": {
+"restrictions_text": "Labeled for apples. TOXIC TO BEES — do not apply during bloom. Do not combine with lime or alkaline materials."
+}
+},
+{
+"table": "crop_uses",
+"where": {
+"id": 467,
+"product_id": 242,
+"rate_min": 2,
+"rate_max": 3
+},
+"set": {
+"rate_min": 1.5,
+"rate_max": 2.5
+}
+},
+{
+"table": "crop_uses",
+"where": {
+"id": 467,
+"product_id": 242,
+"phi_days": 1
+},
+"set": {
+"phi_days": 21
+}
+},
+{
+"table": "crop_uses",
+"where": {
+"id": 467,
+"product_id": 242,
+"max_apps_per_season": null
+},
+"set": {
+"max_apps_per_season": 3
+}
+},
+{
+"table": "crop_uses",
+"where": {
+"id": 467,
+"product_id": 242,
+"min_interval_days": 7
+},
+"set": {
+"min_interval_days": 11
+}
+},
+{
+"table": "crop_uses",
+"where": {
+"id": 467,
+"product_id": 242,
+"growth_stage_restrictions": "Begin at shuck split."
+},
+"set": {
+"growth_stage_restrictions": "Green tip: 1.5 tbsp/gal. Petal fall and cover sprays: 2.5 tbsp/gal."
+}
+},
+{
+"table": "crop_uses",
+"where": {
+"id": 467,
+"product_id": 242,
+"restrictions_text": "TOXIC TO BEES."
+},
+"set": {
+"restrictions_text": "Labeled for peaches and cherries. These are the peach limits; cherries: 14 days before harvest, 4 applications a year, 7 days apart. TOXIC TO BEES — do not apply during bloom."
+}
+},
+{
+"table": "crop_uses",
+"where": {
+"id": 468,
+"product_id": 242,
+"rate_min": 2,
+"rate_max": 3,
+"rate_unit": "tbsp/gal",
+"phi_days": 1
+},
+"set": null
+},
+{
+"table": "crop_uses",
+"where": {
+"id": 469,
+"product_id": 242,
+"rate_min": 2,
+"rate_max": 3
+},
+"set": {
+"rate_min": 1.5,
+"rate_max": 2.5
+}
+},
+{
+"table": "crop_uses",
+"where": {
+"id": 469,
+"product_id": 242,
+"phi_days": 1
+},
+"set": {
+"phi_days": 7
+}
+},
+{
+"table": "crop_uses",
+"where": {
+"id": 469,
+"product_id": 242,
+"max_apps_per_season": null
+},
+"set": {
+"max_apps_per_season": 2
+}
+},
+{
+"table": "crop_uses",
+"where": {
+"id": 469,
+"product_id": 242,
+"min_interval_days": 7
+},
+"set": {
+"min_interval_days": 14
+}
+},
+{
+"table": "crop_uses",
+"where": {
+"id": 469,
+"product_id": 242,
+"restrictions_text": null
+},
+"set": {
+"restrictions_text": "TOXIC TO BEES — do not apply during bloom."
+}
+},
+{
+"table": "crop_uses",
+"where": {
+"id": 481,
+"product_id": 246,
+"rate_min": 2.0,
+"rate_max": 5.0
+},
+"set": {
+"rate_min": 4,
+"rate_max": 4
+}
+},
+{
+"table": "crop_uses",
+"where": {
+"id": 481,
+"product_id": 246,
+"phi_days": 3
+},
+"set": {
+"phi_days": 14
+}
+},
+{
+"table": "crop_uses",
+"where": {
+"id": 481,
+"product_id": 246,
+"min_interval_days": null
+},
+"set": {
+"min_interval_days": 7
+}
+},
+{
+"table": "crop_uses",
+"where": {
+"id": 482,
+"product_id": 246,
+"rate_min": 2.0,
+"rate_max": 5.0
+},
+"set": {
+"rate_min": 4,
+"rate_max": 4
+}
+},
+{
+"table": "crop_uses",
+"where": {
+"id": 482,
+"product_id": 246,
+"phi_days": 7
+},
+"set": {
+"phi_days": 14
+}
+},
+{
+"table": "crop_uses",
+"where": {
+"id": 482,
+"product_id": 246,
+"min_interval_days": null
+},
+"set": {
+"min_interval_days": 7
+}
+},
+{
+"table": "crop_uses",
+"where": {
+"id": 483,
+"product_id": 246,
+"rate_min": 2.0,
+"rate_max": 5.0
+},
+"set": {
+"rate_min": 4,
+"rate_max": 4
+}
+},
+{
+"table": "crop_uses",
+"where": {
+"id": 483,
+"product_id": 246,
+"min_interval_days": null
+},
+"set": {
+"min_interval_days": 7
+}
+},
+{
+"table": "crop_uses",
+"where": {
+"id": 484,
+"product_id": 246,
+"rate_min": 2.0,
+"rate_max": 5.0
+},
+"set": {
+"rate_min": 4,
+"rate_max": 4
+}
+},
+{
+"table": "crop_uses",
+"where": {
+"id": 484,
+"product_id": 246,
+"min_interval_days": null
+},
+"set": {
+"min_interval_days": 7
+}
+},
+{
+"table": "crop_uses",
+"where": {
+"id": 485,
+"product_id": 246,
+"rate_min": 2.0,
+"rate_max": 5.0
+},
+"set": {
+"rate_min": 4,
+"rate_max": 4
+}
+},
+{
+"table": "crop_uses",
+"where": {
+"id": 485,
+"product_id": 246,
+"min_interval_days": null
+},
+"set": {
+"min_interval_days": 7
+}
+},
+{
+"table": "crop_uses",
+"where": {
+"id": 486,
+"product_id": 246,
+"rate_min": 2.0,
+"rate_max": 5.0
+},
+"set": {
+"rate_min": 4,
+"rate_max": 4
+}
+},
+{
+"table": "crop_uses",
+"where": {
+"id": 486,
+"product_id": 246,
+"min_interval_days": null
+},
+"set": {
+"min_interval_days": 7
+}
+},
+{
+"table": "crop_uses",
+"where": {
+"id": 487,
+"product_id": 246,
+"rate_min": 2.0,
+"rate_max": 5.0
+},
+"set": {
+"rate_min": 4,
+"rate_max": 4
+}
+},
+{
+"table": "crop_uses",
+"where": {
+"id": 487,
+"product_id": 246,
+"min_interval_days": null
+},
+"set": {
+"min_interval_days": 7
+}
+},
+{
+"table": "crop_uses",
+"where": {
+"id": 492,
+"product_id": 249,
+"max_apps_per_season": null
+},
+"set": {
+"max_apps_per_season": 6
+}
+},
+{
+"table": "crop_uses",
+"where": {
+"id": 492,
+"product_id": 249,
+"min_interval_days": null
+},
+"set": {
+"min_interval_days": 10
+}
+},
+{
+"table": "crop_uses",
+"where": {
+"id": 493,
+"product_id": 249,
+"phi_days": 1
+},
+"set": {
+"phi_days": 14
+}
+},
+{
+"table": "crop_uses",
+"where": {
+"id": 493,
+"product_id": 249,
+"max_apps_per_season": null
+},
+"set": {
+"max_apps_per_season": 6
+}
+},
+{
+"table": "crop_uses",
+"where": {
+"id": 493,
+"product_id": 249,
+"min_interval_days": null
+},
+"set": {
+"min_interval_days": 7
+}
+},
+{
+"table": "crop_uses",
+"where": {
+"id": 493,
+"product_id": 249,
+"restrictions_text": null
+},
+"set": {
+"restrictions_text": "These are the peach and apricot limits. Cherries, plums and prunes: 7 days before harvest. Nectarines: 1 day."
+}
+},
+{
+"table": "crop_uses",
+"where": {
+"id": 494,
+"product_id": 249,
+"phi_days": 1
+},
+"set": {
+"phi_days": 3
+}
+},
+{
+"table": "crop_uses",
+"where": {
+"id": 494,
+"product_id": 249,
+"max_apps_per_season": null
+},
+"set": {
+"max_apps_per_season": 6
+}
+},
+{
+"table": "crop_uses",
+"where": {
+"id": 494,
+"product_id": 249,
+"min_interval_days": null
+},
+"set": {
+"min_interval_days": 6
+}
+},
+{
+"table": "crop_uses",
+"where": {
+"id": 495,
+"product_id": 249,
+"max_apps_per_season": null
+},
+"set": {
+"max_apps_per_season": 6
+}
+},
+{
+"table": "crop_uses",
+"where": {
+"id": 495,
+"product_id": 249,
+"min_interval_days": null
+},
+"set": {
+"min_interval_days": 5
+}
+},
+{
+"table": "crop_uses",
+"where": {
+"id": 496,
+"product_id": 249,
+"max_apps_per_season": null
+},
+"set": {
+"max_apps_per_season": 6
+}
+},
+{
+"table": "crop_uses",
+"where": {
+"id": 496,
+"product_id": 249,
+"min_interval_days": null
+},
+"set": {
+"min_interval_days": 5
+}
+},
+{
+"table": "crop_uses",
+"where": {
+"id": 498,
+"product_id": 249,
+"max_apps_per_season": null
+},
+"set": {
+"max_apps_per_season": 6
+}
+},
+{
+"table": "crop_uses",
+"where": {
+"id": 498,
+"product_id": 249,
+"min_interval_days": null
+},
+"set": {
+"min_interval_days": 4
+}
+},
+{
+"table": "crop_uses",
+"where": {
+"id": 499,
+"product_id": 249,
+"max_apps_per_season": null
+},
+"set": {
+"max_apps_per_season": 6
+}
+},
+{
+"table": "crop_uses",
+"where": {
+"id": 499,
+"product_id": 249,
+"min_interval_days": null
+},
+"set": {
+"min_interval_days": 4
+}
+},
+{
+"table": "crop_uses",
+"where": {
+"id": 500,
+"product_id": 249,
+"max_apps_per_season": null
+},
+"set": {
+"max_apps_per_season": 6
+}
+},
+{
+"table": "crop_uses",
+"where": {
+"id": 500,
+"product_id": 249,
+"min_interval_days": null
+},
+"set": {
+"min_interval_days": 4
+}
+},
+{
+"table": "crop_uses",
+"where": {
+"id": 501,
+"product_id": 249,
+"max_apps_per_season": null
+},
+"set": {
+"max_apps_per_season": 6
+}
+},
+{
+"table": "crop_uses",
+"where": {
+"id": 501,
+"product_id": 249,
+"min_interval_days": null
+},
+"set": {
+"min_interval_days": 5
+}
+},
+{
+"table": "crop_uses",
+"where": {
+"id": 502,
+"product_id": 249,
+"rate_min": 1.0,
+"rate_max": 4.0,
+"rate_unit": "tbsp/gal",
+"phi_days": 3
+},
+"set": null
+},
+{
+"table": "crop_uses",
+"where": {
+"id": 503,
+"product_id": 249,
+"phi_days": 3
+},
+"set": {
+"phi_days": 7
+}
+},
+{
+"table": "crop_uses",
+"where": {
+"id": 503,
+"product_id": 249,
+"max_apps_per_season": null
+},
+"set": {
+"max_apps_per_season": 6
+}
+},
+{
+"table": "crop_uses",
+"where": {
+"id": 503,
+"product_id": 249,
+"min_interval_days": null
+},
+"set": {
+"min_interval_days": 7
+}
+},
+{
+"table": "crop_uses",
+"where": {
+"id": 504,
+"product_id": 249,
+"max_apps_per_season": null
+},
+"set": {
+"max_apps_per_season": 5
+}
+},
+{
+"table": "crop_uses",
+"where": {
+"id": 504,
+"product_id": 249,
+"min_interval_days": null
+},
+"set": {
+"min_interval_days": 7
+}
+},
+{
+"table": "crop_uses",
+"where": {
+"id": 510,
+"product_id": 252,
+"rate_min": 2.0,
+"rate_max": 3.0
+},
+"set": {
+"rate_max": 2
+}
+},
+{
+"table": "crop_uses",
+"where": {
+"id": 510,
+"product_id": 252,
+"phi_days": 14
+},
+"set": {
+"phi_days": 21
+}
+},
+{
+"table": "crop_uses",
+"where": {
+"id": 510,
+"product_id": 252,
+"max_apps_per_season": null
+},
+"set": {
+"max_apps_per_season": 4
+}
+},
+{
+"table": "crop_uses",
+"where": {
+"id": 510,
+"product_id": 252,
+"min_interval_days": null
+},
+"set": {
+"min_interval_days": 10
+}
+},
+{
+"table": "crop_uses",
+"where": {
+"id": 511,
+"product_id": 252,
+"rate_min": 2.0,
+"rate_max": 3.0
+},
+"set": {
+"rate_max": 2
+}
+},
+{
+"table": "crop_uses",
+"where": {
+"id": 511,
+"product_id": 252,
+"max_apps_per_season": null
+},
+"set": {
+"max_apps_per_season": 5
+}
+},
+{
+"table": "crop_uses",
+"where": {
+"id": 511,
+"product_id": 252,
+"min_interval_days": null
+},
+"set": {
+"min_interval_days": 10
+}
+},
+{
+"table": "crop_uses",
+"where": {
+"id": 512,
+"product_id": 252,
+"rate_min": 2.0,
+"rate_max": 3.0,
+"rate_unit": "fl oz/gal",
+"phi_days": 14
+},
+"set": null
+},
+{
+"table": "crop_uses",
+"where": {
+"id": 513,
+"product_id": 252,
+"rate_min": 2.0,
+"rate_max": 3.0,
+"rate_unit": "fl oz/gal",
+"phi_days": 21
+},
+"set": null
+},
+{
+"table": "crop_uses",
+"where": {
+"id": 514,
+"product_id": 252,
+"rate_min": 2.0,
+"rate_max": 3.0
+},
+"set": {
+"rate_max": 2
+}
+},
+{
+"table": "crop_uses",
+"where": {
+"id": 520,
+"product_id": 256,
+"max_apps_per_season": null
+},
+"set": {
+"max_apps_per_season": 2
+}
+},
+{
+"table": "crop_uses",
+"where": {
+"id": 520,
+"product_id": 256,
+"min_interval_days": null
+},
+"set": {
+"min_interval_days": 10
+}
+},
+{
+"table": "crop_uses",
+"where": {
+"id": 521,
+"product_id": 256,
+"phi_days": 3
+},
+"set": {
+"phi_days": 7
+}
+},
+{
+"table": "crop_uses",
+"where": {
+"id": 521,
+"product_id": 256,
+"max_apps_per_season": null
+},
+"set": {
+"max_apps_per_season": 2
+}
+},
+{
+"table": "crop_uses",
+"where": {
+"id": 521,
+"product_id": 256,
+"min_interval_days": null
+},
+"set": {
+"min_interval_days": 11
+}
+},
+{
+"table": "crop_uses",
+"where": {
+"id": 522,
+"product_id": 256,
+"max_apps_per_season": null
+},
+"set": {
+"max_apps_per_season": 2
+}
+},
+{
+"table": "crop_uses",
+"where": {
+"id": 522,
+"product_id": 256,
+"min_interval_days": null
+},
+"set": {
+"min_interval_days": 10
+}
+},
+{
+"table": "crop_uses",
+"where": {
+"id": 523,
+"product_id": 256,
+"max_apps_per_season": null
+},
+"set": {
+"max_apps_per_season": 2
+}
+},
+{
+"table": "crop_uses",
+"where": {
+"id": 523,
+"product_id": 256,
+"min_interval_days": null
+},
+"set": {
+"min_interval_days": 10
+}
+},
+{
+"table": "crop_uses",
+"where": {
+"id": 524,
+"product_id": 256,
+"max_apps_per_season": null
+},
+"set": {
+"max_apps_per_season": 2
+}
+},
+{
+"table": "crop_uses",
+"where": {
+"id": 524,
+"product_id": 256,
+"min_interval_days": null
+},
+"set": {
+"min_interval_days": 10
+}
+}
+],
 "tables": {
 "crop_groups": [
 {
@@ -1707,7 +3433,7 @@
 {
 "id": 3,
 "brand": "Spectracide Immunox Multi-Purpose",
-"manufacturer": "Dow AgroSciences LLC",
+"manufacturer": null,
 "epa_reg_number": "9688-123-8845",
 "formulation": "Liquid concentrate",
 "concentration": "1.55% Myclobutanil",
@@ -1719,14 +3445,9 @@
 "rain_tolerance_inches": 2.5,
 "temp_min": 45,
 "temp_max": 90,
-"ppe_requirements": {
-"gloves": false,
-"respirator": false,
-"long_sleeves": "Long-sleeved shirt and long pants",
-"eye_protection": "Protective eyewear"
-},
-"safety_notes": "Corrosive; causes irreversible eye damage. Harmful if swallowed. Highly toxic to bees exposed to direct treatment. Do not apply while bees are actively visiting. Section 18 emergency exemption for cotton only in specific Mississippi counties (expired 2012). Not labeled for fruit/vegetable crops.",
-"first_aid_summary": "If in eyes, rinse slowly with water for 15-20 minutes and call poison control. If swallowed, call poison control immediately; have person sip water if able, do not induce vomiting. Probable mucosal damage may contraindicate gastric lavage.",
+"ppe_requirements": {},
+"safety_notes": null,
+"first_aid_summary": null,
 "source_pdf_hash": null,
 "created_at": "2026-04-08T15:54:02.959969+00:00",
 "is_active": true,
@@ -1739,7 +3460,7 @@
 "id": 4,
 "brand": "Bonide Sulfur Plant Fungicide",
 "manufacturer": "Bonide Products, Inc.",
-"epa_reg_number": "67702-2-4",
+"epa_reg_number": null,
 "formulation": "Wettable powder / dust",
 "concentration": "90% Sulfur",
 "signal_word": "CAUTION",
@@ -1750,14 +3471,9 @@
 "rain_tolerance_inches": 1.5,
 "temp_min": 40,
 "temp_max": 85,
-"ppe_requirements": {
-"gloves": false,
-"respirator": false,
-"long_sleeves": false,
-"eye_protection": false
-},
-"safety_notes": "Harmful if swallowed or absorbed through skin. Toxic to fish and aquatic invertebrates with potential for runoff for several months after application. May cause copper toxicity (purple spots) on some rose varieties. In cool damp conditions below 60F phytotoxicity is likely. Do not store below 4C (39F).",
-"first_aid_summary": "If in eyes, rinse slowly with water for 15-20 minutes. If on skin, remove contaminated clothing and rinse with water for 15-20 minutes. If swallowed, call poison control immediately; have person sip water, do not induce vomiting.",
+"ppe_requirements": {},
+"safety_notes": null,
+"first_aid_summary": null,
 "source_pdf_hash": null,
 "created_at": "2026-04-08T15:54:02.959969+00:00",
 "is_active": true,
@@ -1769,7 +3485,7 @@
 {
 "id": 5,
 "brand": "Bonide Copper Fungicide",
-"manufacturer": "Syngenta Australia Pty Ltd",
+"manufacturer": null,
 "epa_reg_number": "4-636",
 "formulation": "Wettable powder",
 "concentration": "29.6% Copper hydroxide",
@@ -1781,14 +3497,9 @@
 "rain_tolerance_inches": 1.0,
 "temp_min": 40,
 "temp_max": 95,
-"ppe_requirements": {
-"gloves": "Elbow-length chemical resistant gloves",
-"respirator": false,
-"long_sleeves": "Cotton overalls buttoned to neck and wrist",
-"eye_protection": "Face shield or goggles (when opening/preparing)"
-},
-"safety_notes": "Australian APVMA registered product (not EPA). Harmful if swallowed or inhaled. Will irritate eyes. Repeated exposure may cause allergic disorders. Very toxic to aquatic life. Toxic to beneficial arthropods, not compatible with IPM programs. May damage the unborn child. For wheat and barley only.",
-"first_aid_summary": "If poisoning occurs, contact a doctor or Poisons Information Centre (Australia: 131 126).",
+"ppe_requirements": {},
+"safety_notes": null,
+"first_aid_summary": null,
 "source_pdf_hash": null,
 "created_at": "2026-04-08T15:54:02.959969+00:00",
 "is_active": true,
@@ -1800,8 +3511,8 @@
 {
 "id": 6,
 "brand": "Gravex 20EW",
-"manufacturer": "Corteva Agriscience LLC",
-"epa_reg_number": "62719-416",
+"manufacturer": null,
+"epa_reg_number": null,
 "formulation": "DMI (FRAC 3)",
 "concentration": "Myclobutanil 20%",
 "signal_word": null,
@@ -1818,8 +3529,8 @@
 "long_sleeves": false,
 "eye_protection": false
 },
-"safety_notes": "SLN supplemental label for Michigan only (MI-090002). Expires December 31, 2027. Refer to main Indar 2F container label for full precautionary statements and PPE requirements. Do not apply through irrigation systems. Do not graze livestock in treated areas.",
-"first_aid_summary": "Refer to main Indar 2F container label for first aid information.",
+"safety_notes": null,
+"first_aid_summary": null,
 "source_pdf_hash": "https://www.cdms.net/ldat/ldG7T000.pdf",
 "created_at": "2026-04-08T19:01:33.809727+00:00",
 "is_active": false,
@@ -5141,8 +6852,8 @@
 {
 "id": 114,
 "brand": "Bonide All Seasons Horticultural Oil",
-"manufacturer": "BASF Corporation",
-"epa_reg_number": "7969-310",
+"manufacturer": null,
+"epa_reg_number": null,
 "formulation": "Physical/oil",
 "concentration": "Paraffinic oil 98.8%",
 "signal_word": "WARNING",
@@ -5153,14 +6864,9 @@
 "rain_tolerance_inches": null,
 "temp_min": null,
 "temp_max": null,
-"ppe_requirements": {
-"gloves": "Waterproof gloves (natural rubber, nitrile, butyl, neoprene and/or barrier laminate)",
-"respirator": false,
-"long_sleeves": true,
-"eye_protection": false
-},
-"safety_notes": "Toxic to fish and aquatic invertebrates. High potential for reaching aquatic sediment via runoff. May leach into groundwater in permeable soils. Not for greenhouse or transplant production.",
-"first_aid_summary": "If swallowed, call poison control immediately; have person sip water if able, do not induce vomiting. If inhaled, move to fresh air; if not breathing call 911 and give artificial respiration. If on skin, remove contaminated clothing and rinse with water for 15-20 minutes.",
+"ppe_requirements": {},
+"safety_notes": null,
+"first_aid_summary": null,
 "source_pdf_hash": "https://www.bonide.com/wp-content/uploads/2021/07/212-All-Seasons-Horticultural-Spray-Oil-Concentrate-Label.pdf",
 "created_at": "2026-04-08T19:02:43.019503+00:00",
 "is_active": true,
@@ -10210,8 +11916,18 @@
 "concentration_pct": null
 },
 {
+"product_id": 152,
+"ingredient_id": 4,
+"concentration_pct": null
+},
+{
 "product_id": 153,
-"ingredient_id": 120,
+"ingredient_id": 72,
+"concentration_pct": null
+},
+{
+"product_id": 153,
+"ingredient_id": 34,
 "concentration_pct": null
 },
 {
@@ -10670,6 +12386,16 @@
 "concentration_pct": null
 },
 {
+"product_id": 242,
+"ingredient_id": 7,
+"concentration_pct": null
+},
+{
+"product_id": 242,
+"ingredient_id": 2,
+"concentration_pct": null
+},
+{
 "product_id": 243,
 "ingredient_id": 4,
 "concentration_pct": 0.2
@@ -10721,7 +12447,12 @@
 },
 {
 "product_id": 252,
-"ingredient_id": 120,
+"ingredient_id": 72,
+"concentration_pct": null
+},
+{
+"product_id": 252,
+"ingredient_id": 34,
 "concentration_pct": null
 },
 {
@@ -10806,36 +12537,22 @@
 "id": 33,
 "product_id": 18,
 "crop_group_id": 2,
-"rate_min": 1,
-"rate_max": 2,
+"rate_min": 0.75,
+"rate_max": 0.75,
 "rate_unit": "tbsp/gal",
-"phi_days": 0,
+"phi_days": null,
 "max_apps_per_season": 10,
 "min_interval_days": 7,
-"growth_stage_restrictions": "All stages",
-"restrictions_text": "NOT labeled for bearing apples. Peaches, plums OK.",
-"source_pdf_page": null
-},
-{
-"id": 34,
-"product_id": 18,
-"crop_group_id": 3,
-"rate_min": 1,
-"rate_max": 2,
-"rate_unit": "tbsp/gal",
-"phi_days": 0,
-"max_apps_per_season": 10,
-"min_interval_days": 7,
-"growth_stage_restrictions": "Pre-bloom through harvest",
-"restrictions_text": "Botrytis and anthracnose control.",
+"growth_stage_restrictions": "Do not apply between fruit formation and harvest. Spray at leaf fall and before buds swell, then at first color, full bloom, petal fall and as fruit just begins to form.",
+"restrictions_text": "Do not apply between fruit formation and harvest. 2.25 teaspoons per gallon. NOT labeled for bearing apples. Peaches, plums OK.",
 "source_pdf_page": null
 },
 {
 "id": 35,
 "product_id": 18,
 "crop_group_id": 5,
-"rate_min": 1,
-"rate_max": 2,
+"rate_min": 0.67,
+"rate_max": 1,
 "rate_unit": "tbsp/gal",
 "phi_days": 0,
 "max_apps_per_season": 10,
@@ -10848,8 +12565,8 @@
 "id": 36,
 "product_id": 18,
 "crop_group_id": 10,
-"rate_min": 1,
-"rate_max": 2,
+"rate_min": 0.5,
+"rate_max": 1,
 "rate_unit": "tbsp/gal",
 "phi_days": 0,
 "max_apps_per_season": 10,
@@ -11450,8 +13167,8 @@
 "id": 110,
 "product_id": 18,
 "crop_group_id": 12,
-"rate_min": 1,
-"rate_max": 2,
+"rate_min": 0.5,
+"rate_max": 0.67,
 "rate_unit": "tbsp/gal",
 "phi_days": 7,
 "max_apps_per_season": 10,
@@ -11465,7 +13182,7 @@
 "product_id": 18,
 "crop_group_id": 13,
 "rate_min": 1,
-"rate_max": 2,
+"rate_max": 1,
 "rate_unit": "tbsp/gal",
 "phi_days": 7,
 "max_apps_per_season": 10,
@@ -11479,13 +13196,13 @@
 "product_id": 18,
 "crop_group_id": 14,
 "rate_min": 1,
-"rate_max": 2,
+"rate_max": 1,
 "rate_unit": "tbsp/gal",
-"phi_days": 7,
-"max_apps_per_season": 10,
+"phi_days": 14,
+"max_apps_per_season": 3,
 "min_interval_days": 7,
 "growth_stage_restrictions": "All stages",
-"restrictions_text": "Purple blotch, downy mildew, Botrytis.",
+"restrictions_text": "Purple blotch, downy mildew, Botrytis. These are the green onion, leek and shallot limits; dry bulb onions and garlic: 7 days before harvest.",
 "source_pdf_page": null
 },
 {
@@ -13099,20 +14816,6 @@
 "source_pdf_page": null
 },
 {
-"id": 304,
-"product_id": 6,
-"crop_group_id": 2,
-"rate_min": 6,
-"rate_max": 12,
-"rate_unit": "fl oz/acre",
-"phi_days": 1,
-"max_apps_per_season": 8,
-"min_interval_days": 7,
-"growth_stage_restrictions": "For blossom blight, begin at early red bud stage before infection. Apply again at full bloom and petal fall if conditions favorable. For fruit brown rot, begin 2-3 weeks before harvest.",
-"restrictions_text": "Max 8 applications at 6 fl oz rate or 4 applications at 12 fl oz rate. Max 48 fl oz per acre per season. Michigan SLN only (MI-090002, expires 12/31/2027). Do not apply through irrigation. Do not graze livestock in treated areas.",
-"source_pdf_page": null
-},
-{
 "id": 305,
 "product_id": 13,
 "crop_group_id": 1,
@@ -13147,7 +14850,7 @@
 "rate_min": 1.25,
 "rate_max": 3.12,
 "rate_unit": "lb/acre",
-"phi_days": 0,
+"phi_days": 3,
 "max_apps_per_season": null,
 "min_interval_days": 7,
 "growth_stage_restrictions": "Blueberries: start when buds swell or have loose scales, repeat at 7-day intervals through blossom, then 7-10 day intervals. Blackberries/raspberries: apply when blossoms in bud (8-10 inch canes), second application 2 weeks later.",
@@ -13705,9 +15408,9 @@
 "product_id": 1,
 "crop_group_id": 3,
 "rate_min": 2,
-"rate_max": 6,
+"rate_max": 4,
 "rate_unit": "lb/acre",
-"phi_days": 0,
+"phi_days": 3,
 "max_apps_per_season": null,
 "min_interval_days": 7,
 "growth_stage_restrictions": "Blueberries: 2-5 lb/A, start when buds swell, 7-day intervals through bloom, then 7-10 day. Max 35 lb ai/acre/season. PHI=0. REI 48 hrs. Strawberries: 3-6 lb/A, begin when new growth starts, 7-14 day intervals, continue through harvest. Max 24 lb ai/acre/season. PHI=0. REI 24 hrs. Blackberries/Raspberries: 2-4 lb/A at bud stage plus 2 weeks later, fruit rot at bloom. Max 10 lb ai/acre/season. PHI=3 days. REI 48 hrs.",
@@ -14237,10 +15940,10 @@
 "product_id": 3,
 "crop_group_id": 1,
 "rate_min": 0.67,
-"rate_max": 1,
+"rate_max": 0.67,
 "rate_unit": "fl oz/gal",
 "phi_days": 14,
-"max_apps_per_season": null,
+"max_apps_per_season": 10,
 "min_interval_days": 7,
 "growth_stage_restrictions": "Apply at first sign of disease. Repeat every 7-14 days.",
 "restrictions_text": "Do not apply to edible crops more than specified. Use higher rate for severe infections.",
@@ -14250,11 +15953,11 @@
 "id": 394,
 "product_id": 3,
 "crop_group_id": 2,
-"rate_min": 0.67,
-"rate_max": 1,
+"rate_min": 0.5,
+"rate_max": 0.5,
 "rate_unit": "fl oz/gal",
 "phi_days": 0,
-"max_apps_per_season": null,
+"max_apps_per_season": 7,
 "min_interval_days": 7,
 "growth_stage_restrictions": "Begin applications at bud break.",
 "restrictions_text": null,
@@ -14265,10 +15968,10 @@
 "product_id": 3,
 "crop_group_id": 3,
 "rate_min": 0.67,
-"rate_max": 1,
+"rate_max": 0.67,
 "rate_unit": "fl oz/gal",
 "phi_days": 14,
-"max_apps_per_season": null,
+"max_apps_per_season": 4,
 "min_interval_days": 7,
 "growth_stage_restrictions": null,
 "restrictions_text": null,
@@ -14282,7 +15985,7 @@
 "rate_max": 1,
 "rate_unit": "fl oz/gal",
 "phi_days": 14,
-"max_apps_per_season": null,
+"max_apps_per_season": 5,
 "min_interval_days": 7,
 "growth_stage_restrictions": null,
 "restrictions_text": null,
@@ -14379,11 +16082,11 @@
 "rate_min": 0.5,
 "rate_max": 1,
 "rate_unit": "fl oz/gal",
-"phi_days": 1,
-"max_apps_per_season": null,
+"phi_days": 14,
+"max_apps_per_season": 3,
 "min_interval_days": 7,
-"growth_stage_restrictions": "Do not apply during bloom — toxic to bees.",
-"restrictions_text": "Broad-spectrum. Kills beneficials. Use only when pest pressure warrants.",
+"growth_stage_restrictions": "Apples: do not apply after petal fall. Pears: not within 14 days of harvest. Do not apply during bloom — toxic to bees.",
+"restrictions_text": "Apples: do not apply after petal fall. Pears: not within 14 days of harvest. Broad-spectrum. Kills beneficials. Use only when pest pressure warrants.",
 "source_pdf_page": null
 },
 {
@@ -14393,8 +16096,8 @@
 "rate_min": 0.5,
 "rate_max": 1,
 "rate_unit": "fl oz/gal",
-"phi_days": 1,
-"max_apps_per_season": null,
+"phi_days": 7,
+"max_apps_per_season": 8,
 "min_interval_days": 7,
 "growth_stage_restrictions": "Do not apply during bloom.",
 "restrictions_text": null,
@@ -14407,22 +16110,8 @@
 "rate_min": 0.5,
 "rate_max": 1,
 "rate_unit": "fl oz/gal",
-"phi_days": 1,
-"max_apps_per_season": null,
-"min_interval_days": 7,
-"growth_stage_restrictions": null,
-"restrictions_text": null,
-"source_pdf_page": null
-},
-{
-"id": 406,
-"product_id": 83,
-"crop_group_id": 4,
-"rate_min": 0.5,
-"rate_max": 1,
-"rate_unit": "fl oz/gal",
-"phi_days": 1,
-"max_apps_per_season": null,
+"phi_days": 14,
+"max_apps_per_season": 8,
 "min_interval_days": 7,
 "growth_stage_restrictions": null,
 "restrictions_text": null,
@@ -14435,11 +16124,11 @@
 "rate_min": 0.5,
 "rate_max": 1,
 "rate_unit": "fl oz/gal",
-"phi_days": 1,
-"max_apps_per_season": null,
+"phi_days": 7,
+"max_apps_per_season": 8,
 "min_interval_days": 7,
 "growth_stage_restrictions": null,
-"restrictions_text": null,
+"restrictions_text": "These are the potato limits. Peppers and eggplant: 3 days before harvest. Tomatoes: up to the day of harvest.",
 "source_pdf_page": null
 },
 {
@@ -14450,7 +16139,7 @@
 "rate_max": 1,
 "rate_unit": "fl oz/gal",
 "phi_days": 1,
-"max_apps_per_season": null,
+"max_apps_per_season": 8,
 "min_interval_days": 7,
 "growth_stage_restrictions": null,
 "restrictions_text": null,
@@ -15059,59 +16748,17 @@
 "source_pdf_page": null
 },
 {
-"id": 452,
-"product_id": 239,
-"crop_group_id": 1,
-"rate_min": 2.5,
-"rate_max": 2.5,
-"rate_unit": "tsp/gal",
-"phi_days": 14,
-"max_apps_per_season": null,
-"min_interval_days": 7,
-"growth_stage_restrictions": "Begin at pink bud stage, continue through harvest. Apply every 7-14 days.",
-"restrictions_text": "PHI 14 days for apples. Do not apply to cherries.",
-"source_pdf_page": null
-},
-{
 "id": 453,
 "product_id": 239,
 "crop_group_id": 2,
-"rate_min": 2.5,
-"rate_max": 2.5,
+"rate_min": 0.94,
+"rate_max": 0.94,
 "rate_unit": "tsp/gal",
-"phi_days": 0,
-"max_apps_per_season": null,
+"phi_days": null,
+"max_apps_per_season": 5,
 "min_interval_days": 7,
-"growth_stage_restrictions": "Begin at shuck split.",
-"restrictions_text": "Not labeled for cherries.",
-"source_pdf_page": null
-},
-{
-"id": 454,
-"product_id": 239,
-"crop_group_id": 3,
-"rate_min": 2.5,
-"rate_max": 2.5,
-"rate_unit": "tsp/gal",
-"phi_days": 0,
-"max_apps_per_season": null,
-"min_interval_days": 7,
-"growth_stage_restrictions": null,
-"restrictions_text": null,
-"source_pdf_page": null
-},
-{
-"id": 455,
-"product_id": 239,
-"crop_group_id": 4,
-"rate_min": 2.5,
-"rate_max": 2.5,
-"rate_unit": "tsp/gal",
-"phi_days": 7,
-"max_apps_per_season": null,
-"min_interval_days": 7,
-"growth_stage_restrictions": null,
-"restrictions_text": null,
+"growth_stage_restrictions": "Do not apply between fruit formation and harvest. Spray at leaf fall and before buds swell, then at first color, full bloom, petal fall and as fruit just begins to form.",
+"restrictions_text": "Do not apply between fruit formation and harvest. 3.75 teaspoons in 4 gallons of water.",
 "source_pdf_page": null
 },
 {
@@ -15122,7 +16769,7 @@
 "rate_max": 2.5,
 "rate_unit": "tsp/gal",
 "phi_days": 7,
-"max_apps_per_season": null,
+"max_apps_per_season": 7,
 "min_interval_days": 7,
 "growth_stage_restrictions": null,
 "restrictions_text": null,
@@ -15136,7 +16783,7 @@
 "rate_max": 2.5,
 "rate_unit": "tsp/gal",
 "phi_days": 7,
-"max_apps_per_season": null,
+"max_apps_per_season": 7,
 "min_interval_days": 7,
 "growth_stage_restrictions": null,
 "restrictions_text": null,
@@ -15258,56 +16905,42 @@
 "id": 466,
 "product_id": 242,
 "crop_group_id": 1,
-"rate_min": 2,
-"rate_max": 3,
+"rate_min": 1.5,
+"rate_max": 2.5,
 "rate_unit": "tbsp/gal",
-"phi_days": 1,
-"max_apps_per_season": null,
+"phi_days": 14,
+"max_apps_per_season": 2,
 "min_interval_days": 7,
-"growth_stage_restrictions": "Apply from green tip through harvest. Every 7-10 days during wet weather.",
-"restrictions_text": "TOXIC TO BEES — do not apply during bloom. Do not combine with lime or alkaline materials.",
+"growth_stage_restrictions": "Green tip: 1.5 tbsp/gal. Pre-bloom, petal fall and cover sprays: 2.5 tbsp/gal.",
+"restrictions_text": "Labeled for apples. TOXIC TO BEES — do not apply during bloom. Do not combine with lime or alkaline materials.",
 "source_pdf_page": null
 },
 {
 "id": 467,
 "product_id": 242,
 "crop_group_id": 2,
-"rate_min": 2,
-"rate_max": 3,
+"rate_min": 1.5,
+"rate_max": 2.5,
 "rate_unit": "tbsp/gal",
-"phi_days": 1,
-"max_apps_per_season": null,
-"min_interval_days": 7,
-"growth_stage_restrictions": "Begin at shuck split.",
-"restrictions_text": "TOXIC TO BEES.",
-"source_pdf_page": null
-},
-{
-"id": 468,
-"product_id": 242,
-"crop_group_id": 3,
-"rate_min": 2,
-"rate_max": 3,
-"rate_unit": "tbsp/gal",
-"phi_days": 1,
-"max_apps_per_season": null,
-"min_interval_days": 7,
-"growth_stage_restrictions": null,
-"restrictions_text": "TOXIC TO BEES.",
+"phi_days": 21,
+"max_apps_per_season": 3,
+"min_interval_days": 11,
+"growth_stage_restrictions": "Green tip: 1.5 tbsp/gal. Petal fall and cover sprays: 2.5 tbsp/gal.",
+"restrictions_text": "Labeled for peaches and cherries. These are the peach limits; cherries: 14 days before harvest, 4 applications a year, 7 days apart. TOXIC TO BEES — do not apply during bloom.",
 "source_pdf_page": null
 },
 {
 "id": 469,
 "product_id": 242,
 "crop_group_id": 4,
-"rate_min": 2,
-"rate_max": 3,
+"rate_min": 1.5,
+"rate_max": 2.5,
 "rate_unit": "tbsp/gal",
-"phi_days": 1,
-"max_apps_per_season": null,
-"min_interval_days": 7,
+"phi_days": 7,
+"max_apps_per_season": 2,
+"min_interval_days": 14,
 "growth_stage_restrictions": null,
-"restrictions_text": null,
+"restrictions_text": "TOXIC TO BEES — do not apply during bloom.",
 "source_pdf_page": null
 },
 {
@@ -15468,12 +17101,12 @@
 "id": 481,
 "product_id": 246,
 "crop_group_id": 1,
-"rate_min": 2.0,
-"rate_max": 5.0,
+"rate_min": 4,
+"rate_max": 4,
 "rate_unit": "fl oz/gal",
-"phi_days": 3,
+"phi_days": 14,
 "max_apps_per_season": null,
-"min_interval_days": null,
+"min_interval_days": 7,
 "growth_stage_restrictions": null,
 "restrictions_text": null,
 "source_pdf_page": null
@@ -15482,12 +17115,12 @@
 "id": 482,
 "product_id": 246,
 "crop_group_id": 2,
-"rate_min": 2.0,
-"rate_max": 5.0,
+"rate_min": 4,
+"rate_max": 4,
 "rate_unit": "fl oz/gal",
-"phi_days": 7,
+"phi_days": 14,
 "max_apps_per_season": null,
-"min_interval_days": null,
+"min_interval_days": 7,
 "growth_stage_restrictions": null,
 "restrictions_text": null,
 "source_pdf_page": null
@@ -15496,12 +17129,12 @@
 "id": 483,
 "product_id": 246,
 "crop_group_id": 3,
-"rate_min": 2.0,
-"rate_max": 5.0,
+"rate_min": 4,
+"rate_max": 4,
 "rate_unit": "fl oz/gal",
 "phi_days": 3,
 "max_apps_per_season": null,
-"min_interval_days": null,
+"min_interval_days": 7,
 "growth_stage_restrictions": null,
 "restrictions_text": null,
 "source_pdf_page": null
@@ -15510,12 +17143,12 @@
 "id": 484,
 "product_id": 246,
 "crop_group_id": 4,
-"rate_min": 2.0,
-"rate_max": 5.0,
+"rate_min": 4,
+"rate_max": 4,
 "rate_unit": "fl oz/gal",
 "phi_days": 7,
 "max_apps_per_season": null,
-"min_interval_days": null,
+"min_interval_days": 7,
 "growth_stage_restrictions": null,
 "restrictions_text": null,
 "source_pdf_page": null
@@ -15524,12 +17157,12 @@
 "id": 485,
 "product_id": 246,
 "crop_group_id": 7,
-"rate_min": 2.0,
-"rate_max": 5.0,
+"rate_min": 4,
+"rate_max": 4,
 "rate_unit": "fl oz/gal",
 "phi_days": null,
 "max_apps_per_season": null,
-"min_interval_days": null,
+"min_interval_days": 7,
 "growth_stage_restrictions": null,
 "restrictions_text": null,
 "source_pdf_page": null
@@ -15538,12 +17171,12 @@
 "id": 486,
 "product_id": 246,
 "crop_group_id": 10,
-"rate_min": 2.0,
-"rate_max": 5.0,
+"rate_min": 4,
+"rate_max": 4,
 "rate_unit": "fl oz/gal",
 "phi_days": 1,
 "max_apps_per_season": null,
-"min_interval_days": null,
+"min_interval_days": 7,
 "growth_stage_restrictions": null,
 "restrictions_text": null,
 "source_pdf_page": null
@@ -15552,12 +17185,12 @@
 "id": 487,
 "product_id": 246,
 "crop_group_id": 11,
-"rate_min": 2.0,
-"rate_max": 5.0,
+"rate_min": 4,
+"rate_max": 4,
 "rate_unit": "fl oz/gal",
 "phi_days": 1,
 "max_apps_per_season": null,
-"min_interval_days": null,
+"min_interval_days": 7,
 "growth_stage_restrictions": null,
 "restrictions_text": null,
 "source_pdf_page": null
@@ -15626,8 +17259,8 @@
 "rate_max": 4.0,
 "rate_unit": "tbsp/gal",
 "phi_days": 7,
-"max_apps_per_season": null,
-"min_interval_days": null,
+"max_apps_per_season": 6,
+"min_interval_days": 10,
 "growth_stage_restrictions": null,
 "restrictions_text": null,
 "source_pdf_page": null
@@ -15639,11 +17272,11 @@
 "rate_min": 1.0,
 "rate_max": 4.0,
 "rate_unit": "tbsp/gal",
-"phi_days": 1,
-"max_apps_per_season": null,
-"min_interval_days": null,
+"phi_days": 14,
+"max_apps_per_season": 6,
+"min_interval_days": 7,
 "growth_stage_restrictions": null,
-"restrictions_text": null,
+"restrictions_text": "These are the peach and apricot limits. Cherries, plums and prunes: 7 days before harvest. Nectarines: 1 day.",
 "source_pdf_page": null
 },
 {
@@ -15653,9 +17286,9 @@
 "rate_min": 1.0,
 "rate_max": 4.0,
 "rate_unit": "tbsp/gal",
-"phi_days": 1,
-"max_apps_per_season": null,
-"min_interval_days": null,
+"phi_days": 3,
+"max_apps_per_season": 6,
+"min_interval_days": 6,
 "growth_stage_restrictions": null,
 "restrictions_text": null,
 "source_pdf_page": null
@@ -15668,8 +17301,8 @@
 "rate_max": 4.0,
 "rate_unit": "tbsp/gal",
 "phi_days": 7,
-"max_apps_per_season": null,
-"min_interval_days": null,
+"max_apps_per_season": 6,
+"min_interval_days": 5,
 "growth_stage_restrictions": null,
 "restrictions_text": null,
 "source_pdf_page": null
@@ -15682,8 +17315,8 @@
 "rate_max": 4.0,
 "rate_unit": "tbsp/gal",
 "phi_days": 3,
-"max_apps_per_season": null,
-"min_interval_days": null,
+"max_apps_per_season": 6,
+"min_interval_days": 5,
 "growth_stage_restrictions": null,
 "restrictions_text": null,
 "source_pdf_page": null
@@ -15710,8 +17343,8 @@
 "rate_max": 4.0,
 "rate_unit": "tbsp/gal",
 "phi_days": 1,
-"max_apps_per_season": null,
-"min_interval_days": null,
+"max_apps_per_season": 6,
+"min_interval_days": 4,
 "growth_stage_restrictions": null,
 "restrictions_text": null,
 "source_pdf_page": null
@@ -15724,8 +17357,8 @@
 "rate_max": 4.0,
 "rate_unit": "tbsp/gal",
 "phi_days": 1,
-"max_apps_per_season": null,
-"min_interval_days": null,
+"max_apps_per_season": 6,
+"min_interval_days": 4,
 "growth_stage_restrictions": null,
 "restrictions_text": null,
 "source_pdf_page": null
@@ -15738,8 +17371,8 @@
 "rate_max": 4.0,
 "rate_unit": "tbsp/gal",
 "phi_days": 1,
-"max_apps_per_season": null,
-"min_interval_days": null,
+"max_apps_per_season": 6,
+"min_interval_days": 4,
 "growth_stage_restrictions": null,
 "restrictions_text": null,
 "source_pdf_page": null
@@ -15752,22 +17385,8 @@
 "rate_max": 4.0,
 "rate_unit": "tbsp/gal",
 "phi_days": 3,
-"max_apps_per_season": null,
-"min_interval_days": null,
-"growth_stage_restrictions": null,
-"restrictions_text": null,
-"source_pdf_page": null
-},
-{
-"id": 502,
-"product_id": 249,
-"crop_group_id": 14,
-"rate_min": 1.0,
-"rate_max": 4.0,
-"rate_unit": "tbsp/gal",
-"phi_days": 3,
-"max_apps_per_season": null,
-"min_interval_days": null,
+"max_apps_per_season": 6,
+"min_interval_days": 5,
 "growth_stage_restrictions": null,
 "restrictions_text": null,
 "source_pdf_page": null
@@ -15779,9 +17398,9 @@
 "rate_min": 1.0,
 "rate_max": 4.0,
 "rate_unit": "tbsp/gal",
-"phi_days": 3,
-"max_apps_per_season": null,
-"min_interval_days": null,
+"phi_days": 7,
+"max_apps_per_season": 6,
+"min_interval_days": 7,
 "growth_stage_restrictions": null,
 "restrictions_text": null,
 "source_pdf_page": null
@@ -15794,8 +17413,8 @@
 "rate_max": 4.0,
 "rate_unit": "tbsp/gal",
 "phi_days": 1,
-"max_apps_per_season": null,
-"min_interval_days": null,
+"max_apps_per_season": 5,
+"min_interval_days": 7,
 "growth_stage_restrictions": null,
 "restrictions_text": null,
 "source_pdf_page": null
@@ -15874,12 +17493,12 @@
 "id": 510,
 "product_id": 252,
 "crop_group_id": 1,
-"rate_min": 2.0,
-"rate_max": 3.0,
+"rate_min": 2,
+"rate_max": 2,
 "rate_unit": "fl oz/gal",
-"phi_days": 14,
-"max_apps_per_season": null,
-"min_interval_days": null,
+"phi_days": 21,
+"max_apps_per_season": 4,
+"min_interval_days": 10,
 "growth_stage_restrictions": null,
 "restrictions_text": null,
 "source_pdf_page": null
@@ -15888,40 +17507,12 @@
 "id": 511,
 "product_id": 252,
 "crop_group_id": 2,
-"rate_min": 2.0,
-"rate_max": 3.0,
+"rate_min": 2,
+"rate_max": 2,
 "rate_unit": "fl oz/gal",
 "phi_days": 14,
-"max_apps_per_season": null,
-"min_interval_days": null,
-"growth_stage_restrictions": null,
-"restrictions_text": null,
-"source_pdf_page": null
-},
-{
-"id": 512,
-"product_id": 252,
-"crop_group_id": 3,
-"rate_min": 2.0,
-"rate_max": 3.0,
-"rate_unit": "fl oz/gal",
-"phi_days": 14,
-"max_apps_per_season": null,
-"min_interval_days": null,
-"growth_stage_restrictions": null,
-"restrictions_text": null,
-"source_pdf_page": null
-},
-{
-"id": 513,
-"product_id": 252,
-"crop_group_id": 4,
-"rate_min": 2.0,
-"rate_max": 3.0,
-"rate_unit": "fl oz/gal",
-"phi_days": 21,
-"max_apps_per_season": null,
-"min_interval_days": null,
+"max_apps_per_season": 5,
+"min_interval_days": 10,
 "growth_stage_restrictions": null,
 "restrictions_text": null,
 "source_pdf_page": null
@@ -15930,8 +17521,8 @@
 "id": 514,
 "product_id": 252,
 "crop_group_id": 7,
-"rate_min": 2.0,
-"rate_max": 3.0,
+"rate_min": 2,
+"rate_max": 2,
 "rate_unit": "fl oz/gal",
 "phi_days": null,
 "max_apps_per_season": null,
@@ -16018,8 +17609,8 @@
 "rate_max": 2.0,
 "rate_unit": "tsp/gal",
 "phi_days": 3,
-"max_apps_per_season": null,
-"min_interval_days": null,
+"max_apps_per_season": 2,
+"min_interval_days": 10,
 "growth_stage_restrictions": null,
 "restrictions_text": null,
 "source_pdf_page": null
@@ -16031,9 +17622,9 @@
 "rate_min": 1.5,
 "rate_max": 2.0,
 "rate_unit": "tsp/gal",
-"phi_days": 3,
-"max_apps_per_season": null,
-"min_interval_days": null,
+"phi_days": 7,
+"max_apps_per_season": 2,
+"min_interval_days": 11,
 "growth_stage_restrictions": null,
 "restrictions_text": null,
 "source_pdf_page": null
@@ -16046,8 +17637,8 @@
 "rate_max": 2.0,
 "rate_unit": "tsp/gal",
 "phi_days": 1,
-"max_apps_per_season": null,
-"min_interval_days": null,
+"max_apps_per_season": 2,
+"min_interval_days": 10,
 "growth_stage_restrictions": null,
 "restrictions_text": null,
 "source_pdf_page": null
@@ -16060,8 +17651,8 @@
 "rate_max": 2.0,
 "rate_unit": "tsp/gal",
 "phi_days": 1,
-"max_apps_per_season": null,
-"min_interval_days": null,
+"max_apps_per_season": 2,
+"min_interval_days": 10,
 "growth_stage_restrictions": null,
 "restrictions_text": null,
 "source_pdf_page": null
@@ -16074,8 +17665,8 @@
 "rate_max": 2.0,
 "rate_unit": "tsp/gal",
 "phi_days": 3,
-"max_apps_per_season": null,
-"min_interval_days": null,
+"max_apps_per_season": 2,
+"min_interval_days": 10,
 "growth_stage_restrictions": null,
 "restrictions_text": null,
 "source_pdf_page": null
@@ -16103,6 +17694,816 @@
 "rule_type": "block",
 "separation_days": null,
 "explanation": "Copper and sulfur must not be tank-mixed — causes phytotoxic Bordeaux-like reaction.",
+"mix_order_note": null
+},
+{
+"id": 2,
+"product_a_id": 1,
+"product_b_id": 114,
+"rule_type": "block",
+"separation_days": null,
+"explanation": "Captan and horticultural oil must not be mixed: together they burn leaves and fruit.",
+"mix_order_note": null
+},
+{
+"id": 3,
+"product_a_id": 1,
+"product_b_id": 115,
+"rule_type": "block",
+"separation_days": null,
+"explanation": "Captan and horticultural oil must not be mixed: together they burn leaves and fruit.",
+"mix_order_note": null
+},
+{
+"id": 4,
+"product_a_id": 1,
+"product_b_id": 116,
+"rule_type": "block",
+"separation_days": null,
+"explanation": "Captan and horticultural oil must not be mixed: together they burn leaves and fruit.",
+"mix_order_note": null
+},
+{
+"id": 5,
+"product_a_id": 13,
+"product_b_id": 114,
+"rule_type": "block",
+"separation_days": null,
+"explanation": "Captan and horticultural oil must not be mixed: together they burn leaves and fruit.",
+"mix_order_note": null
+},
+{
+"id": 6,
+"product_a_id": 13,
+"product_b_id": 115,
+"rule_type": "block",
+"separation_days": null,
+"explanation": "Captan and horticultural oil must not be mixed: together they burn leaves and fruit.",
+"mix_order_note": null
+},
+{
+"id": 7,
+"product_a_id": 13,
+"product_b_id": 116,
+"rule_type": "block",
+"separation_days": null,
+"explanation": "Captan and horticultural oil must not be mixed: together they burn leaves and fruit.",
+"mix_order_note": null
+},
+{
+"id": 8,
+"product_a_id": 242,
+"product_b_id": 114,
+"rule_type": "block",
+"separation_days": null,
+"explanation": "Captan and horticultural oil must not be mixed: together they burn leaves and fruit.",
+"mix_order_note": null
+},
+{
+"id": 9,
+"product_a_id": 242,
+"product_b_id": 115,
+"rule_type": "block",
+"separation_days": null,
+"explanation": "Captan and horticultural oil must not be mixed: together they burn leaves and fruit.",
+"mix_order_note": null
+},
+{
+"id": 10,
+"product_a_id": 242,
+"product_b_id": 116,
+"rule_type": "block",
+"separation_days": null,
+"explanation": "Captan and horticultural oil must not be mixed: together they burn leaves and fruit.",
+"mix_order_note": null
+},
+{
+"id": 11,
+"product_a_id": 4,
+"product_b_id": 114,
+"rule_type": "block",
+"separation_days": null,
+"explanation": "Sulfur and horticultural oil must not be mixed: together they burn leaves and fruit.",
+"mix_order_note": null
+},
+{
+"id": 12,
+"product_a_id": 4,
+"product_b_id": 115,
+"rule_type": "block",
+"separation_days": null,
+"explanation": "Sulfur and horticultural oil must not be mixed: together they burn leaves and fruit.",
+"mix_order_note": null
+},
+{
+"id": 13,
+"product_a_id": 4,
+"product_b_id": 116,
+"rule_type": "block",
+"separation_days": null,
+"explanation": "Sulfur and horticultural oil must not be mixed: together they burn leaves and fruit.",
+"mix_order_note": null
+},
+{
+"id": 14,
+"product_a_id": 19,
+"product_b_id": 114,
+"rule_type": "block",
+"separation_days": null,
+"explanation": "Sulfur and horticultural oil must not be mixed: together they burn leaves and fruit.",
+"mix_order_note": null
+},
+{
+"id": 15,
+"product_a_id": 19,
+"product_b_id": 115,
+"rule_type": "block",
+"separation_days": null,
+"explanation": "Sulfur and horticultural oil must not be mixed: together they burn leaves and fruit.",
+"mix_order_note": null
+},
+{
+"id": 16,
+"product_a_id": 19,
+"product_b_id": 116,
+"rule_type": "block",
+"separation_days": null,
+"explanation": "Sulfur and horticultural oil must not be mixed: together they burn leaves and fruit.",
+"mix_order_note": null
+},
+{
+"id": 17,
+"product_a_id": 151,
+"product_b_id": 114,
+"rule_type": "block",
+"separation_days": null,
+"explanation": "Sulfur and horticultural oil must not be mixed: together they burn leaves and fruit.",
+"mix_order_note": null
+},
+{
+"id": 18,
+"product_a_id": 151,
+"product_b_id": 115,
+"rule_type": "block",
+"separation_days": null,
+"explanation": "Sulfur and horticultural oil must not be mixed: together they burn leaves and fruit.",
+"mix_order_note": null
+},
+{
+"id": 19,
+"product_a_id": 151,
+"product_b_id": 116,
+"rule_type": "block",
+"separation_days": null,
+"explanation": "Sulfur and horticultural oil must not be mixed: together they burn leaves and fruit.",
+"mix_order_note": null
+},
+{
+"id": 20,
+"product_a_id": 152,
+"product_b_id": 114,
+"rule_type": "block",
+"separation_days": null,
+"explanation": "Sulfur and horticultural oil must not be mixed: together they burn leaves and fruit.",
+"mix_order_note": null
+},
+{
+"id": 21,
+"product_a_id": 152,
+"product_b_id": 115,
+"rule_type": "block",
+"separation_days": null,
+"explanation": "Sulfur and horticultural oil must not be mixed: together they burn leaves and fruit.",
+"mix_order_note": null
+},
+{
+"id": 22,
+"product_a_id": 152,
+"product_b_id": 116,
+"rule_type": "block",
+"separation_days": null,
+"explanation": "Sulfur and horticultural oil must not be mixed: together they burn leaves and fruit.",
+"mix_order_note": null
+},
+{
+"id": 23,
+"product_a_id": 243,
+"product_b_id": 114,
+"rule_type": "block",
+"separation_days": null,
+"explanation": "Sulfur and horticultural oil must not be mixed: together they burn leaves and fruit.",
+"mix_order_note": null
+},
+{
+"id": 24,
+"product_a_id": 243,
+"product_b_id": 115,
+"rule_type": "block",
+"separation_days": null,
+"explanation": "Sulfur and horticultural oil must not be mixed: together they burn leaves and fruit.",
+"mix_order_note": null
+},
+{
+"id": 25,
+"product_a_id": 243,
+"product_b_id": 116,
+"rule_type": "block",
+"separation_days": null,
+"explanation": "Sulfur and horticultural oil must not be mixed: together they burn leaves and fruit.",
+"mix_order_note": null
+},
+{
+"id": 26,
+"product_a_id": 244,
+"product_b_id": 114,
+"rule_type": "block",
+"separation_days": null,
+"explanation": "Sulfur and horticultural oil must not be mixed: together they burn leaves and fruit.",
+"mix_order_note": null
+},
+{
+"id": 27,
+"product_a_id": 244,
+"product_b_id": 115,
+"rule_type": "block",
+"separation_days": null,
+"explanation": "Sulfur and horticultural oil must not be mixed: together they burn leaves and fruit.",
+"mix_order_note": null
+},
+{
+"id": 28,
+"product_a_id": 244,
+"product_b_id": 116,
+"rule_type": "block",
+"separation_days": null,
+"explanation": "Sulfur and horticultural oil must not be mixed: together they burn leaves and fruit.",
+"mix_order_note": null
+},
+{
+"id": 29,
+"product_a_id": 4,
+"product_b_id": 114,
+"rule_type": "separation",
+"separation_days": 14,
+"explanation": null,
+"mix_order_note": null
+},
+{
+"id": 30,
+"product_a_id": 4,
+"product_b_id": 115,
+"rule_type": "separation",
+"separation_days": 14,
+"explanation": null,
+"mix_order_note": null
+},
+{
+"id": 31,
+"product_a_id": 4,
+"product_b_id": 116,
+"rule_type": "separation",
+"separation_days": 14,
+"explanation": null,
+"mix_order_note": null
+},
+{
+"id": 32,
+"product_a_id": 19,
+"product_b_id": 114,
+"rule_type": "separation",
+"separation_days": 14,
+"explanation": null,
+"mix_order_note": null
+},
+{
+"id": 33,
+"product_a_id": 19,
+"product_b_id": 115,
+"rule_type": "separation",
+"separation_days": 14,
+"explanation": null,
+"mix_order_note": null
+},
+{
+"id": 34,
+"product_a_id": 19,
+"product_b_id": 116,
+"rule_type": "separation",
+"separation_days": 14,
+"explanation": null,
+"mix_order_note": null
+},
+{
+"id": 35,
+"product_a_id": 151,
+"product_b_id": 114,
+"rule_type": "separation",
+"separation_days": 14,
+"explanation": null,
+"mix_order_note": null
+},
+{
+"id": 36,
+"product_a_id": 151,
+"product_b_id": 115,
+"rule_type": "separation",
+"separation_days": 14,
+"explanation": null,
+"mix_order_note": null
+},
+{
+"id": 37,
+"product_a_id": 151,
+"product_b_id": 116,
+"rule_type": "separation",
+"separation_days": 14,
+"explanation": null,
+"mix_order_note": null
+},
+{
+"id": 38,
+"product_a_id": 152,
+"product_b_id": 114,
+"rule_type": "separation",
+"separation_days": 14,
+"explanation": null,
+"mix_order_note": null
+},
+{
+"id": 39,
+"product_a_id": 152,
+"product_b_id": 115,
+"rule_type": "separation",
+"separation_days": 14,
+"explanation": null,
+"mix_order_note": null
+},
+{
+"id": 40,
+"product_a_id": 152,
+"product_b_id": 116,
+"rule_type": "separation",
+"separation_days": 14,
+"explanation": null,
+"mix_order_note": null
+},
+{
+"id": 41,
+"product_a_id": 243,
+"product_b_id": 114,
+"rule_type": "separation",
+"separation_days": 14,
+"explanation": null,
+"mix_order_note": null
+},
+{
+"id": 42,
+"product_a_id": 243,
+"product_b_id": 115,
+"rule_type": "separation",
+"separation_days": 14,
+"explanation": null,
+"mix_order_note": null
+},
+{
+"id": 43,
+"product_a_id": 243,
+"product_b_id": 116,
+"rule_type": "separation",
+"separation_days": 14,
+"explanation": null,
+"mix_order_note": null
+},
+{
+"id": 44,
+"product_a_id": 244,
+"product_b_id": 114,
+"rule_type": "separation",
+"separation_days": 14,
+"explanation": null,
+"mix_order_note": null
+},
+{
+"id": 45,
+"product_a_id": 244,
+"product_b_id": 115,
+"rule_type": "separation",
+"separation_days": 14,
+"explanation": null,
+"mix_order_note": null
+},
+{
+"id": 46,
+"product_a_id": 244,
+"product_b_id": 116,
+"rule_type": "separation",
+"separation_days": 14,
+"explanation": null,
+"mix_order_note": null
+},
+{
+"id": 47,
+"product_a_id": 1,
+"product_b_id": 237,
+"rule_type": "block",
+"separation_days": null,
+"explanation": "Captan and neem oil must not be mixed: together they burn leaves and fruit.",
+"mix_order_note": null
+},
+{
+"id": 48,
+"product_a_id": 1,
+"product_b_id": 238,
+"rule_type": "block",
+"separation_days": null,
+"explanation": "Captan and neem oil must not be mixed: together they burn leaves and fruit.",
+"mix_order_note": null
+},
+{
+"id": 49,
+"product_a_id": 1,
+"product_b_id": 241,
+"rule_type": "block",
+"separation_days": null,
+"explanation": "Captan and neem oil must not be mixed: together they burn leaves and fruit.",
+"mix_order_note": null
+},
+{
+"id": 50,
+"product_a_id": 13,
+"product_b_id": 237,
+"rule_type": "block",
+"separation_days": null,
+"explanation": "Captan and neem oil must not be mixed: together they burn leaves and fruit.",
+"mix_order_note": null
+},
+{
+"id": 51,
+"product_a_id": 13,
+"product_b_id": 238,
+"rule_type": "block",
+"separation_days": null,
+"explanation": "Captan and neem oil must not be mixed: together they burn leaves and fruit.",
+"mix_order_note": null
+},
+{
+"id": 52,
+"product_a_id": 13,
+"product_b_id": 241,
+"rule_type": "block",
+"separation_days": null,
+"explanation": "Captan and neem oil must not be mixed: together they burn leaves and fruit.",
+"mix_order_note": null
+},
+{
+"id": 53,
+"product_a_id": 242,
+"product_b_id": 237,
+"rule_type": "block",
+"separation_days": null,
+"explanation": "Captan and neem oil must not be mixed: together they burn leaves and fruit.",
+"mix_order_note": null
+},
+{
+"id": 54,
+"product_a_id": 242,
+"product_b_id": 238,
+"rule_type": "block",
+"separation_days": null,
+"explanation": "Captan and neem oil must not be mixed: together they burn leaves and fruit.",
+"mix_order_note": null
+},
+{
+"id": 55,
+"product_a_id": 242,
+"product_b_id": 241,
+"rule_type": "block",
+"separation_days": null,
+"explanation": "Captan and neem oil must not be mixed: together they burn leaves and fruit.",
+"mix_order_note": null
+},
+{
+"id": 56,
+"product_a_id": 4,
+"product_b_id": 237,
+"rule_type": "block",
+"separation_days": null,
+"explanation": "Sulfur and neem oil must not be mixed: together they burn leaves and fruit.",
+"mix_order_note": null
+},
+{
+"id": 57,
+"product_a_id": 4,
+"product_b_id": 238,
+"rule_type": "block",
+"separation_days": null,
+"explanation": "Sulfur and neem oil must not be mixed: together they burn leaves and fruit.",
+"mix_order_note": null
+},
+{
+"id": 58,
+"product_a_id": 4,
+"product_b_id": 241,
+"rule_type": "block",
+"separation_days": null,
+"explanation": "Sulfur and neem oil must not be mixed: together they burn leaves and fruit.",
+"mix_order_note": null
+},
+{
+"id": 59,
+"product_a_id": 19,
+"product_b_id": 237,
+"rule_type": "block",
+"separation_days": null,
+"explanation": "Sulfur and neem oil must not be mixed: together they burn leaves and fruit.",
+"mix_order_note": null
+},
+{
+"id": 60,
+"product_a_id": 19,
+"product_b_id": 238,
+"rule_type": "block",
+"separation_days": null,
+"explanation": "Sulfur and neem oil must not be mixed: together they burn leaves and fruit.",
+"mix_order_note": null
+},
+{
+"id": 61,
+"product_a_id": 19,
+"product_b_id": 241,
+"rule_type": "block",
+"separation_days": null,
+"explanation": "Sulfur and neem oil must not be mixed: together they burn leaves and fruit.",
+"mix_order_note": null
+},
+{
+"id": 62,
+"product_a_id": 151,
+"product_b_id": 237,
+"rule_type": "block",
+"separation_days": null,
+"explanation": "Sulfur and neem oil must not be mixed: together they burn leaves and fruit.",
+"mix_order_note": null
+},
+{
+"id": 63,
+"product_a_id": 151,
+"product_b_id": 238,
+"rule_type": "block",
+"separation_days": null,
+"explanation": "Sulfur and neem oil must not be mixed: together they burn leaves and fruit.",
+"mix_order_note": null
+},
+{
+"id": 64,
+"product_a_id": 151,
+"product_b_id": 241,
+"rule_type": "block",
+"separation_days": null,
+"explanation": "Sulfur and neem oil must not be mixed: together they burn leaves and fruit.",
+"mix_order_note": null
+},
+{
+"id": 65,
+"product_a_id": 152,
+"product_b_id": 237,
+"rule_type": "block",
+"separation_days": null,
+"explanation": "Sulfur and neem oil must not be mixed: together they burn leaves and fruit.",
+"mix_order_note": null
+},
+{
+"id": 66,
+"product_a_id": 152,
+"product_b_id": 238,
+"rule_type": "block",
+"separation_days": null,
+"explanation": "Sulfur and neem oil must not be mixed: together they burn leaves and fruit.",
+"mix_order_note": null
+},
+{
+"id": 67,
+"product_a_id": 152,
+"product_b_id": 241,
+"rule_type": "block",
+"separation_days": null,
+"explanation": "Sulfur and neem oil must not be mixed: together they burn leaves and fruit.",
+"mix_order_note": null
+},
+{
+"id": 68,
+"product_a_id": 243,
+"product_b_id": 237,
+"rule_type": "block",
+"separation_days": null,
+"explanation": "Sulfur and neem oil must not be mixed: together they burn leaves and fruit.",
+"mix_order_note": null
+},
+{
+"id": 69,
+"product_a_id": 243,
+"product_b_id": 238,
+"rule_type": "block",
+"separation_days": null,
+"explanation": "Sulfur and neem oil must not be mixed: together they burn leaves and fruit.",
+"mix_order_note": null
+},
+{
+"id": 70,
+"product_a_id": 243,
+"product_b_id": 241,
+"rule_type": "block",
+"separation_days": null,
+"explanation": "Sulfur and neem oil must not be mixed: together they burn leaves and fruit.",
+"mix_order_note": null
+},
+{
+"id": 71,
+"product_a_id": 244,
+"product_b_id": 237,
+"rule_type": "block",
+"separation_days": null,
+"explanation": "Sulfur and neem oil must not be mixed: together they burn leaves and fruit.",
+"mix_order_note": null
+},
+{
+"id": 72,
+"product_a_id": 244,
+"product_b_id": 238,
+"rule_type": "block",
+"separation_days": null,
+"explanation": "Sulfur and neem oil must not be mixed: together they burn leaves and fruit.",
+"mix_order_note": null
+},
+{
+"id": 73,
+"product_a_id": 244,
+"product_b_id": 241,
+"rule_type": "block",
+"separation_days": null,
+"explanation": "Sulfur and neem oil must not be mixed: together they burn leaves and fruit.",
+"mix_order_note": null
+},
+{
+"id": 74,
+"product_a_id": 4,
+"product_b_id": 237,
+"rule_type": "separation",
+"separation_days": 14,
+"explanation": null,
+"mix_order_note": null
+},
+{
+"id": 75,
+"product_a_id": 4,
+"product_b_id": 238,
+"rule_type": "separation",
+"separation_days": 14,
+"explanation": null,
+"mix_order_note": null
+},
+{
+"id": 76,
+"product_a_id": 4,
+"product_b_id": 241,
+"rule_type": "separation",
+"separation_days": 14,
+"explanation": null,
+"mix_order_note": null
+},
+{
+"id": 77,
+"product_a_id": 19,
+"product_b_id": 237,
+"rule_type": "separation",
+"separation_days": 14,
+"explanation": null,
+"mix_order_note": null
+},
+{
+"id": 78,
+"product_a_id": 19,
+"product_b_id": 238,
+"rule_type": "separation",
+"separation_days": 14,
+"explanation": null,
+"mix_order_note": null
+},
+{
+"id": 79,
+"product_a_id": 19,
+"product_b_id": 241,
+"rule_type": "separation",
+"separation_days": 14,
+"explanation": null,
+"mix_order_note": null
+},
+{
+"id": 80,
+"product_a_id": 151,
+"product_b_id": 237,
+"rule_type": "separation",
+"separation_days": 14,
+"explanation": null,
+"mix_order_note": null
+},
+{
+"id": 81,
+"product_a_id": 151,
+"product_b_id": 238,
+"rule_type": "separation",
+"separation_days": 14,
+"explanation": null,
+"mix_order_note": null
+},
+{
+"id": 82,
+"product_a_id": 151,
+"product_b_id": 241,
+"rule_type": "separation",
+"separation_days": 14,
+"explanation": null,
+"mix_order_note": null
+},
+{
+"id": 83,
+"product_a_id": 152,
+"product_b_id": 237,
+"rule_type": "separation",
+"separation_days": 14,
+"explanation": null,
+"mix_order_note": null
+},
+{
+"id": 84,
+"product_a_id": 152,
+"product_b_id": 238,
+"rule_type": "separation",
+"separation_days": 14,
+"explanation": null,
+"mix_order_note": null
+},
+{
+"id": 85,
+"product_a_id": 152,
+"product_b_id": 241,
+"rule_type": "separation",
+"separation_days": 14,
+"explanation": null,
+"mix_order_note": null
+},
+{
+"id": 86,
+"product_a_id": 243,
+"product_b_id": 237,
+"rule_type": "separation",
+"separation_days": 14,
+"explanation": null,
+"mix_order_note": null
+},
+{
+"id": 87,
+"product_a_id": 243,
+"product_b_id": 238,
+"rule_type": "separation",
+"separation_days": 14,
+"explanation": null,
+"mix_order_note": null
+},
+{
+"id": 88,
+"product_a_id": 243,
+"product_b_id": 241,
+"rule_type": "separation",
+"separation_days": 14,
+"explanation": null,
+"mix_order_note": null
+},
+{
+"id": 89,
+"product_a_id": 244,
+"product_b_id": 237,
+"rule_type": "separation",
+"separation_days": 14,
+"explanation": null,
+"mix_order_note": null
+},
+{
+"id": 90,
+"product_a_id": 244,
+"product_b_id": 238,
+"rule_type": "separation",
+"separation_days": 14,
+"explanation": null,
+"mix_order_note": null
+},
+{
+"id": 91,
+"product_a_id": 244,
+"product_b_id": 241,
+"rule_type": "separation",
+"separation_days": 14,
+"explanation": null,
 "mix_order_note": null
 }
 ],

@@ -3,29 +3,21 @@
 import { useState } from 'react';
 import { useRouter } from 'next/navigation';
 import { createClient } from '@/lib/db/client';
-import { calculateDose } from '@/lib/dose';
-import { deductionFor } from '@/lib/inventory-deduct';
+import { gardenStamp } from '@/lib/garden-clock';
+import { clearQueuedBy, deductStock, replaceRows, type SprayLine } from '@/lib/log-spray';
 import { useToast } from '@/components/ui/toast';
 import type { MixPlan } from '@/lib/mix-planner';
-
-interface InventoryItem {
-  id: number;
-  product_id: number;
-  quantity: number;
-  unit: string;
-  bottle_size: number | null;
-  cost_dollars: number | null;
-}
 
 /** Minimal shape needed to remove — and later restore — a queued spray. */
 export interface RemovableQueuedSpray {
   id: number;
+  planned_date: string | null;
   notes: string | null;
   products: Array<{ product_id: number; rate_applied: number | null; rate_unit?: string | null }>;
   crops: Array<{ crop_id: number }>;
 }
 
-export function useSprayMutations(inventoryData: InventoryItem[], sprayerGallons: number) {
+export function useSprayMutations(sprayerGallons: number) {
   const router = useRouter();
   const { toast } = useToast();
   const [logging, setLogging] = useState<string | null>(null);
@@ -164,53 +156,6 @@ export function useSprayMutations(inventoryData: InventoryItem[], sprayerGallons
     return { ok: true, eventId: event.id };
   }
 
-  /** Best-effort side effects after a successful log: clear overlapping queued sprays + deduct stock. */
-  async function applyPostLogSideEffects(
-    cropIds: number[],
-    products: Array<{ product_id: number; rate_applied: number | null; rate_unit: string }>
-  ) {
-    const supabase = createClient();
-    try {
-      const { data: queuedSprays } = await supabase.from('queued_sprays').select('id');
-      if (queuedSprays) {
-        const { data: allQCrops } = await supabase
-          .from('queued_spray_crops')
-          .select('queued_spray_id, crop_id');
-        for (const qs of queuedSprays) {
-          const qCropIds = (allQCrops ?? [])
-            .filter((qc) => qc.queued_spray_id === qs.id)
-            .map((qc) => qc.crop_id);
-          if (cropIds.some((id) => qCropIds.includes(id))) {
-            await supabase.from('queued_sprays').delete().eq('id', qs.id);
-          }
-        }
-      }
-
-      for (const p of products) {
-        if (p.rate_applied == null) continue;
-        const dose = calculateDose(p.rate_applied, p.rate_unit, sprayerGallons);
-        const { data: invItems } = await supabase
-          .from('treatment_inventory')
-          .select('*')
-          .eq('product_id', p.product_id);
-        if (invItems && invItems.length > 0) {
-          const inv = invItems[0];
-          const deduct = deductionFor(dose, inv.unit);
-          if (deduct !== null) {
-            const newQty = Math.max(0, (inv.quantity ?? 0) - deduct);
-            await supabase
-              .from('treatment_inventory')
-              .update({ quantity: newQty, updated_at: new Date().toISOString() })
-              .eq('id', inv.id);
-          }
-        }
-      }
-    } catch (e) {
-      // Side effects are non-critical — the spray is already logged. Don't fail the action.
-      console.error('Post-log side effects failed:', e);
-    }
-  }
-
   async function logMix(
     plan: MixPlan,
     rates: Record<string, number>,
@@ -225,13 +170,9 @@ export function useSprayMutations(inventoryData: InventoryItem[], sprayerGallons
       rate_unit: p.rateUnit,
     }));
     const cropIds = plan.crops.map((c) => c.id);
+    const gallons = volumeGallons ?? sprayerGallons;
 
-    const { ok } = await insertSprayEvent(
-      notes[plan.id] || null,
-      volumeGallons ?? sprayerGallons,
-      products,
-      cropIds
-    );
+    const { ok } = await insertSprayEvent(notes[plan.id] || null, gallons, products, cropIds);
 
     if (!ok) {
       toast({
@@ -243,7 +184,15 @@ export function useSprayMutations(inventoryData: InventoryItem[], sprayerGallons
       return false;
     }
 
-    await applyPostLogSideEffects(cropIds, products);
+    const supabase = createClient();
+    const now = new Date();
+    await clearQueuedBy(
+      supabase,
+      gardenStamp(now).slice(0, 10),
+      cropIds,
+      products.map((p) => p.product_id)
+    );
+    await deductStock(supabase, products, gallons, now);
 
     setLogging(null);
     toast({
@@ -255,64 +204,30 @@ export function useSprayMutations(inventoryData: InventoryItem[], sprayerGallons
     return true;
   }
 
-  async function saveQueuedEdit(
-    id: number,
-    editProducts: number[],
-    editRates: Record<number, number>,
-    editNotes: string
-  ) {
+  /** Answers whether the changes were saved. */
+  async function saveQueuedEdit(id: number, lines: SprayLine[], editNotes: string) {
     setLogging(`edit-${id}`);
     const supabase = createClient();
-
-    const { error: updateErr } = await supabase
-      .from('queued_sprays')
-      .update({ notes: editNotes || null })
-      .eq('id', id);
-    if (updateErr) {
-      console.error('Queued edit failed:', updateErr);
-      toast({ variant: 'error', title: "Couldn't save changes", description: 'Please try again.' });
-      setLogging(null);
-      return;
-    }
-
-    // Preserve rate_unit from existing rows so edits don't silently reset it
-    // to the column default ("fl oz/gal").
-    const { data: existing } = await supabase
-      .from('queued_spray_products')
-      .select('product_id, rate_unit')
-      .eq('queued_spray_id', id);
-    const existingUnits = new Map<number, string>(
-      (existing ?? []).map((r) => [r.product_id, r.rate_unit])
-    );
-
-    await supabase.from('queued_spray_products').delete().eq('queued_spray_id', id);
-    const results = await Promise.all(
-      editProducts.map((pid) => {
-        const rateUnit = existingUnits.get(pid);
-        return supabase.from('queued_spray_products').insert({
-          queued_spray_id: id,
-          product_id: pid,
-          rate_applied: editRates[pid] ?? null,
-          ...(rateUnit ? { rate_unit: rateUnit } : {}),
-        });
-      })
-    );
-
+    const saved =
+      (await replaceRows(supabase, 'queued_spray_products', { queued_spray_id: id }, lines)) &&
+      !(
+        await supabase
+          .from('queued_sprays')
+          .update({ notes: editNotes || null })
+          .eq('id', id)
+      ).error;
     setLogging(null);
-    if (results.some((r) => r.error)) {
-      console.error(
-        'Queued edit product insert failed:',
-        results.map((r) => r.error).filter(Boolean)
-      );
-      toast({
-        variant: 'error',
-        title: "Some changes didn't save",
-        description: 'Reopen the spray to check it.',
-      });
-    } else {
-      toast({ variant: 'success', title: 'Spray updated' });
-    }
+    toast(
+      saved
+        ? { variant: 'success', title: 'Spray updated' }
+        : {
+            variant: 'error',
+            title: "Couldn't save changes",
+            description: 'Check your connection and try again.',
+          }
+    );
     router.refresh();
+    return saved;
   }
 
   async function removeQueuedSpray(spray: RemovableQueuedSpray) {
@@ -339,21 +254,21 @@ export function useSprayMutations(inventoryData: InventoryItem[], sprayerGallons
     const supabase = createClient();
     const { data: queued, error } = await supabase
       .from('queued_sprays')
-      .insert({ notes: spray.notes })
+      .insert({ planned_date: spray.planned_date, notes: spray.notes })
       .select()
       .single();
 
-    if (error || !queued) {
-      console.error('Restore queued spray failed:', error);
+    const failed = (e: unknown) => {
+      console.error('Restore queued spray failed:', e);
       toast({
         variant: 'error',
         title: "Couldn't restore spray",
         description: 'Please re-create it.',
       });
-      return;
-    }
+    };
+    if (error || !queued) return failed(error);
 
-    await Promise.all([
+    const results = await Promise.all([
       ...spray.products.map((p) =>
         supabase.from('queued_spray_products').insert({
           queued_spray_id: queued.id,
@@ -368,6 +283,11 @@ export function useSprayMutations(inventoryData: InventoryItem[], sprayerGallons
           .insert({ queued_spray_id: queued.id, crop_id: c.crop_id })
       ),
     ]);
+    const lost = results.find((r) => r.error);
+    if (lost) {
+      await rollbackQueued(queued.id);
+      return failed(lost.error);
+    }
 
     toast({ variant: 'success', title: 'Spray restored' });
     router.refresh();
@@ -404,9 +324,11 @@ export function useSprayMutations(inventoryData: InventoryItem[], sprayerGallons
     const { error: delErr } = await supabase.from('queued_sprays').delete().eq('id', qs.id);
     if (delErr) console.error('Clearing queued spray after log failed:', delErr);
 
-    await applyPostLogSideEffects(
-      cropIds,
-      products.map((p) => ({ ...p, rate_unit: p.rate_unit ?? 'fl oz/gal' }))
+    await deductStock(
+      supabase,
+      products.map((p) => ({ ...p, rate_unit: p.rate_unit ?? 'fl oz/gal' })),
+      sprayerGallons,
+      new Date()
     );
 
     setLogging(null);

@@ -1,5 +1,5 @@
 import type { Harvest } from '@/lib/database.types';
-import { localDate } from '@/lib/ha/summary';
+import { harvestDay } from '@/lib/ha/summary';
 import { pickTotal } from '@/lib/pick-amount';
 
 /**
@@ -9,8 +9,8 @@ import { pickTotal } from '@/lib/pick-amount';
  * whichever was logged last; several crops are listed, most picked first.
  */
 export type LastPickDay = {
-  /** The newest pick's time. */
-  at: string;
+  /** The day itself, YYYY-MM-DD. */
+  day: string;
   /** One sentence for the whole day, without the date. */
   summary: string;
 };
@@ -20,10 +20,7 @@ export function lastPickDay<T extends Pick<Harvest, 'id' | 'harvested_at' | 'wei
   cropName: (h: T) => string | undefined,
   timeZone: string
 ): LastPickDay | null {
-  const dayOf = (h: { harvested_at: string }) => {
-    const t = Date.parse(h.harvested_at);
-    return Number.isFinite(t) ? localDate(new Date(t), timeZone) : h.harvested_at.slice(0, 10);
-  };
+  const dayOf = (h: { harvested_at: string }) => harvestDay(h.harvested_at, timeZone);
   // Newest first by the moment each pick was logged, not by its text: a
   // stamp written with an offset sorts by when it happened.
   const at = (h: { harvested_at: string }) => {
@@ -47,5 +44,5 @@ export function lastPickDay<T extends Pick<Harvest, 'id' | 'harvested_at' | 'wei
         `${name}, ${pickTotal(picks)}${picks.length > 1 ? ` (${picks.length} picks)` : ''}`
     )
     .join('; ');
-  return { at: newest.harvested_at, summary };
+  return { day, summary };
 }

@@ -8,8 +8,7 @@ import {
 } from '@/lib/weather';
 import { SPRAY_RATING, LOCATION } from '@/config/thresholds';
 import { getSprayRecordsForCrop, computeCoverage } from '@/lib/protection';
-import { buildPhiByProductGroup, computeCropPhi } from '@/lib/phi';
-import { harvestSeason } from '@/lib/harvest-windows';
+import { buildPhiByProductGroup, computeCropPhi, isPicked } from '@/lib/phi';
 import {
   needsCoverageNow,
   dueTypes,
@@ -52,6 +51,7 @@ import { lastSprayDay } from '@/lib/last-spray';
 import { localDate } from '@/lib/ha/summary';
 import { finishedForYear } from '@/lib/crop-season-state';
 import { PageShell } from '@/components/ui/page-shell';
+import { KeepFresh } from '@/components/shell/keep-fresh';
 import { SectionHeader } from '@/components/ui/section-header';
 
 export const dynamic = 'force-dynamic';
@@ -144,7 +144,6 @@ export default async function TodayPage() {
       now
     );
 
-    const inSeason = harvestSeason(crop.id, cropVarieties, now).inSeason;
     // Dormant and post-harvest crops are resting: no coverage nags for them.
     const active = needsCoverageNow(stages);
 
@@ -159,15 +158,15 @@ export default async function TodayPage() {
       fungicideCoverage,
       insecticideCoverage,
       phi,
-      inSeason,
     };
   });
 
   // ── Hero inputs ──
   const currentRating = weather ? getCurrentSprayRating(weather.current, weather.hourly) : null;
   const bloomCrops = cropData.filter((c) => c.inBloom).map((c) => c.crop.name);
-  // Only count crops whose fruit is in season — a PHI is irrelevant otherwise.
-  const phiCount = cropData.filter((c) => c.phi.active && c.inSeason).length;
+  const phiCount = cropData.filter(
+    (c) => c.phi.active && isPicked(cropGroupName.get(c.crop.crop_group_id ?? -1))
+  ).length;
 
   let weatherBlocker: string | null = null;
   if (weather) {
@@ -234,15 +233,9 @@ export default async function TodayPage() {
     .sort((a, b) => a.daysLeft - b.daysLeft);
   const upcoming = coverageExpiries[0] ?? null;
 
-  // "Unprotected" = a monitored crop where every tracked type still lacks coverage.
-  // As-needed crops are intentionally manual, so they never count here.
-  const unprotectedCount = cropData.filter(
-    (c) =>
-      c.active &&
-      (c.monitorFung || c.monitorIns) &&
-      (!c.monitorFung || !c.fungicideCoverage) &&
-      (!c.monitorIns || !c.insecticideCoverage)
-  ).length;
+  // As-needed crops are the grower's own call: only a monitored one is followed.
+  const growing = cropData.filter((c) => c.active);
+  const watchedCount = growing.filter((c) => c.monitorFung || c.monitorIns).length;
 
   // ── Needs attention — lapsed (red) or degrading (yellow) ──
   const attention: AttentionItem[] = [];
@@ -427,6 +420,7 @@ export default async function TodayPage() {
 
   return (
     <PageShell stagger title="Today" meta={`${greeting} · ${dateFull}`}>
+      <KeepFresh />
       <VerdictHero
         rating={currentRating}
         dark={weather?.current.isDay === false}
@@ -440,8 +434,9 @@ export default async function TodayPage() {
         nextOpening={weather ? (nextSprayOpening(weather.hourly, now)?.label ?? null) : null}
         weatherUnavailable={!weather}
         upcoming={upcoming}
-        unprotectedCount={unprotectedCount}
         totalCrops={cropData.length}
+        growingCrops={growing.length}
+        watchedCrops={watchedCount}
         phiCount={phiCount}
         freeze={freezeSoon ? { word: freezeSoon.word, low: freezeSoon.low } : null}
         resting={cropData.length > 0 && !anyGrowing}

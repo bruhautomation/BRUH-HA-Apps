@@ -235,7 +235,7 @@ export function InventoryList({
     setSaving(true);
     const product = products.find((p) => p.id === productId);
     const { size, unit } = parseSize(product?.price_size ?? null);
-    await createClient()
+    const { error } = await createClient()
       .from('treatment_inventory')
       .insert({
         product_id: productId,
@@ -247,6 +247,10 @@ export function InventoryList({
         cost_dollars: product?.price_dollars ?? null,
       });
     setSaving(false);
+    if (error) {
+      window.alert(`Couldn't add it to your stock: ${error.message}`);
+      return;
+    }
     setSearch('');
     router.refresh();
   }

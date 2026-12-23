@@ -9,9 +9,12 @@ import type {
   SprayEventProduct,
   SprayEventCrop,
   IngredientType,
+  PhenologicalStage,
 } from './database.types';
 import { getSprayRecordsForCrop, computeCoverage } from './protection';
 import { ACTIVE_PRODUCT_IDS } from '@/config/active-products';
+import { calculateDose } from './dose';
+import { fruitStageLimit } from './interlocks';
 
 export interface CropNeed {
   crop: Crop;
@@ -22,7 +25,8 @@ export interface CropNeed {
   needsFungicide: boolean;
   needsInsecticide: boolean;
   inBloom: boolean;
-  stage: string;
+  /** Every stage the crop is in is dormant: nothing green for a spray to burn. */
+  dormant: boolean;
 }
 
 export interface MixProduct {
@@ -71,8 +75,71 @@ interface PlannerData {
   sprayEventCrops: SprayEventCrop[];
   precipHistory: Array<{ time: string; precipitation: number }>;
   inventoryProductIds?: number[]; // If set, only use products from inventory
-  varietyStages: Array<{ variety_id: number; stage: string }>;
-  varieties: Array<{ id: number; crop_id: number; name: string }>;
+  /**
+   * Each crop's stages by crop id (`cropStages`): its varieties', or its group's
+   * calendar stage for a crop with no varieties. Worked out on the server, which
+   * is the half that knows which hemisphere the garden is in.
+   */
+  cropStages: Record<number, PhenologicalStage[]>;
+}
+
+const hasType = (ings: ActiveIngredient[] | undefined, type: IngredientType) =>
+  (ings ?? []).some((i) => i.type === type);
+
+const hasCaptan = (ings: ActiveIngredient[] | undefined) =>
+  (ings ?? []).some((i) => i.name.toLowerCase() === 'captan');
+
+/** An ingredient both products hold, which mixing them would put on twice. */
+const sharedIngredient = (a: ActiveIngredient[] | undefined, b: ActiveIngredient[] | undefined) =>
+  (a ?? []).find((i) => (b ?? []).some((o) => o.id === i.id));
+
+/**
+ * A label use that goes on the plant out of a sprayer. A soil drench, a
+ * granule, or a perimeter treatment of a building is on the label too, but it
+ * is not something to put in a foliar tank mix, so the planner never offers it.
+ */
+const isFoliarUse = (cu: CropUse) =>
+  !/drench|granular|perimeter/i.test(
+    `${cu.rate_unit} ${cu.growth_stage_restrictions ?? ''} ${cu.restrictions_text ?? ''}`
+  );
+
+/**
+ * The most a label allows on a plant in leaf, for a product whose range in the
+ * catalog also holds a stronger dormant rate. Horticultural oil (114) reads
+ * "Dormant/delayed dormant: 5 tbsp/gal. Summer/foliar: 2-3 tbsp/gal" on every
+ * use, stored as 2-5; the stronger rate burns leaves.
+ */
+const IN_LEAF_RATE_MAX: Record<number, number> = { 114: 3 };
+
+/**
+ * The label maximum to start a product at on crops of these groups: the lowest
+ * of their label rows, compared as doses because one product's rows need not
+ * share a unit. Null when the product has no label row for any of them; a null
+ * rate when the rows give none.
+ */
+export function labelRate(
+  cropUses: CropUse[],
+  productId: number,
+  groupIds: Array<number | null>,
+  inLeaf: boolean
+): { rate: number | null; unit: string } | null {
+  const uses = cropUses.filter(
+    (u) => u.product_id === productId && groupIds.includes(u.crop_group_id)
+  );
+  if (uses.length === 0) return null;
+  const leafMax = inLeaf ? IN_LEAF_RATE_MAX[productId] : undefined;
+  let lowest: { rate: number; unit: string; dose: number } | null = null;
+  for (const u of uses) {
+    const max = u.rate_max ?? u.rate_min;
+    if (max == null) continue;
+    const rate = leafMax != null ? Math.min(max, leafMax) : max;
+    const { ratePerGallon, notFoliar } = calculateDose(rate, u.rate_unit, 1);
+    const dose = notFoliar ? Infinity : ratePerGallon;
+    if (!lowest || dose < lowest.dose) lowest = { rate, unit: u.rate_unit, dose };
+  }
+  return lowest
+    ? { rate: lowest.rate, unit: lowest.unit }
+    : { rate: null, unit: uses[0].rate_unit };
 }
 
 /**
@@ -84,14 +151,9 @@ export function analyzeCropNeeds(selectedCropIds: number[], data: PlannerData): 
   return selectedCropIds
     .map((cropId) => {
       const crop = data.crops.find((c) => c.id === cropId)!;
-      const cropVarieties = data.varieties.filter((v) => v.crop_id === cropId);
-      const inBloom = cropVarieties.some((v) => {
-        const vs = data.varietyStages.find((s) => s.variety_id === v.id);
-        return vs?.stage === 'bloom';
-      });
-      const dominantStage =
-        data.varietyStages.find((vs) => cropVarieties.some((v) => v.id === vs.variety_id))?.stage ??
-        'dormant';
+      const stages = data.cropStages[cropId] ?? [];
+      const inBloom = stages.includes('bloom');
+      const dormant = stages.length > 0 && stages.every((s) => s === 'dormant');
 
       const sprayRecords = getSprayRecordsForCrop(
         cropId,
@@ -108,8 +170,15 @@ export function analyzeCropNeeds(selectedCropIds: number[], data: PlannerData): 
       const fStatus = fCov?.status ?? null;
       const iStatus = iCov?.status ?? null;
 
-      const needsFungicide = fStatus === 'red' || fStatus === 'yellow' || fStatus === null;
-      const needsInsecticide = iStatus === 'red' && !inBloom;
+      // Never sprayed counts as needing it for a type the crop is monitored for
+      // (Today's `sprayMissing`), so the planner offers what Today asked for. A
+      // crop monitored for neither is still offered a fungicide.
+      const needsFungicide =
+        fStatus === 'red' ||
+        fStatus === 'yellow' ||
+        (fStatus === null && (crop.track_fungicide || !crop.track_insecticide));
+      const needsInsecticide =
+        (iStatus === 'red' || (iStatus === null && crop.track_insecticide)) && !inBloom;
 
       const urgency: CropNeed['urgency'] =
         fStatus === 'red' || iStatus === 'red'
@@ -129,7 +198,7 @@ export function analyzeCropNeeds(selectedCropIds: number[], data: PlannerData): 
         needsFungicide,
         needsInsecticide,
         inBloom,
-        stage: dominantStage,
+        dormant,
       };
     })
     .sort((a, b) => {
@@ -158,7 +227,9 @@ export function generateMixPlans(
   // Filter crop uses to only products in inventory (if set), and always exclude
   // deactivated products so the planner never suggests something the user can't
   // act on.
-  const activeCropUses = data.cropUses.filter((cu) => ACTIVE_PRODUCT_IDS.has(cu.product_id));
+  const activeCropUses = data.cropUses.filter(
+    (cu) => ACTIVE_PRODUCT_IDS.has(cu.product_id) && isFoliarUse(cu)
+  );
   const availableCropUses =
     data.inventoryProductIds && data.inventoryProductIds.length > 0
       ? activeCropUses.filter((cu) => data.inventoryProductIds!.includes(cu.product_id))
@@ -194,22 +265,42 @@ export function generateMixPlans(
     const group = data.cropGroups.find((g) => g.id === groupId);
 
     const planProducts: MixProduct[] = [];
-    const coverageTypes: IngredientType[] = [];
+    // Never the first pick: a product its label keeps off fruit that is on the tree.
+    const notNow = (cu: CropUse) =>
+      groupCrops.some((c) =>
+        fruitStageLimit(
+          data.ingredientMap.get(cu.product_id),
+          c.crop,
+          group?.name,
+          data.cropStages[c.crop.id]
+        )
+      );
 
     if (needsFungicide) {
-      coverageTypes.push('fungicide');
-      const fungicideUses = availableCropUses.filter(
-        (cu) =>
-          cu.crop_group_id === groupId &&
-          data.ingredientMap.get(cu.product_id)?.some((i) => i.type === 'fungicide')
-      );
+      // A plain fungicide before a combination spray: one with an insecticide in
+      // it is only taken when nothing else in stock will do.
+      const fungicideUses = availableCropUses
+        .filter(
+          (cu) =>
+            cu.crop_group_id === groupId &&
+            hasType(data.ingredientMap.get(cu.product_id), 'fungicide')
+        )
+        .sort(
+          (a, b) =>
+            Number(hasType(data.ingredientMap.get(a.product_id), 'insecticide')) -
+            Number(hasType(data.ingredientMap.get(b.product_id), 'insecticide'))
+        );
 
       const multiSiteOverride = overrides.get(`${groupId}-multi-site`);
       const singleSiteOverride = overrides.get(`${groupId}-single-site`);
 
       const multiSiteUse = multiSiteOverride
         ? fungicideUses.find((cu) => cu.product_id === multiSiteOverride)
-        : findBestMultiSite(fungicideUses, data, hasPear);
+        : findBestMultiSite(
+            fungicideUses.filter((cu) => !notNow(cu)),
+            data,
+            hasPear
+          );
 
       if (multiSiteUse) {
         const product = data.products.find((p) => p.id === multiSiteUse!.product_id)!;
@@ -227,7 +318,18 @@ export function generateMixPlans(
 
       const singleSiteUse = singleSiteOverride
         ? fungicideUses.find((cu) => cu.product_id === singleSiteOverride)
-        : findBestSingleSite(fungicideUses, data, multiSiteUse?.product_id ?? null);
+        : findBestSingleSite(
+            // The partner is an extra: not one that brings an insecticide nobody
+            // asked for, or one that bloom holds back.
+            fungicideUses.filter(
+              (cu) =>
+                !notNow(cu) &&
+                ((needsInsecticide && !anyBloom) ||
+                  !hasType(data.ingredientMap.get(cu.product_id), 'insecticide'))
+            ),
+            data,
+            multiSiteUse?.product_id ?? null
+          );
 
       if (singleSiteUse && multiSiteUse) {
         if (!isBlocked(multiSiteUse.product_id, singleSiteUse.product_id, data.tankMixRules)) {
@@ -246,17 +348,34 @@ export function generateMixPlans(
       }
     }
 
-    if (needsInsecticide && !anyBloom) {
-      coverageTypes.push('insecticide');
+    // A combination spray already in the mix is the insecticide too.
+    if (
+      needsInsecticide &&
+      !anyBloom &&
+      !planProducts.some((p) => hasType(p.ingredients, 'insecticide'))
+    ) {
       const insecticideUses = availableCropUses.filter(
         (cu) =>
           cu.crop_group_id === groupId &&
-          data.ingredientMap.get(cu.product_id)?.some((i) => i.type === 'insecticide')
+          hasType(data.ingredientMap.get(cu.product_id), 'insecticide') &&
+          !(hasPear && hasCaptan(data.ingredientMap.get(cu.product_id)))
       );
       const insecticideOverride = overrides.get(`${groupId}-insecticide`);
+      // One that can share the tank with what is already in it, and does not
+      // bring the same ingredient a second time.
+      const fits = insecticideUses.filter(
+        (cu) =>
+          !notNow(cu) &&
+          !planProducts.some(
+            (p) =>
+              isBlocked(cu.product_id, p.product.id, data.tankMixRules) ||
+              sharedIngredient(data.ingredientMap.get(cu.product_id), p.ingredients)
+          )
+      );
       const use = insecticideOverride
         ? insecticideUses.find((cu) => cu.product_id === insecticideOverride)
-        : insecticideUses[0];
+        : (fits.find((cu) => !hasType(data.ingredientMap.get(cu.product_id), 'fungicide')) ??
+          fits[0]);
       if (use) {
         const product = data.products.find((p) => p.id === use.product_id)!;
         planProducts.push({
@@ -279,7 +398,11 @@ export function generateMixPlans(
         crops: groupCrops,
         productIds: planProducts.map((p) => p.product.id).sort((a, b) => a - b),
         products: planProducts,
-        coverageTypes,
+        // What the products really cover: a need nothing in stock can meet in
+        // this tank is not claimed.
+        coverageTypes: (['fungicide', 'insecticide'] as const).filter((t) =>
+          planProducts.some((p) => hasType(p.ingredients, t))
+        ),
         hasPear,
       });
     }
@@ -305,10 +428,14 @@ export function generateMixPlans(
       const candKey = candidate.productIds.join(',');
 
       if (candKey === productKey) {
-        // Verify every product is labeled for the candidate's group too
-        const allLabeled = base.productIds.every((pid) =>
+        // Verify every product is labeled for the candidate's group too, at a
+        // rate in the same unit (or the two ranges cannot be compared).
+        const allLabeled = base.products.every((bp) =>
           data.cropUses.some(
-            (cu) => cu.product_id === pid && cu.crop_group_id === candidate.groupId
+            (cu) =>
+              cu.product_id === bp.product.id &&
+              cu.crop_group_id === candidate.groupId &&
+              cu.rate_unit === bp.rateUnit
           )
         );
         if (allLabeled) {
@@ -331,15 +458,20 @@ export function generateMixPlans(
     //   - rateMin = highest minimum (safe for the most sensitive crop)
     //   - rateMax = lowest maximum (don't exceed any label max)
     //   - suggestedRate = midpoint of the overlap, biased slightly high for efficacy
+    const inLeaf = compatible.some((g) => g.crops.some((c) => !c.dormant));
     const mergedProducts: MixProduct[] = base.products.map((bp) => {
       const allUses = allGroupIds.flatMap((gid) =>
         data.cropUses.filter((cu) => cu.product_id === bp.product.id && cu.crop_group_id === gid)
       );
       const mins = allUses.map((u) => u.rate_min ?? 0).filter((v) => v > 0);
       const maxes = allUses.map((u) => u.rate_max).filter((v): v is number => v != null);
+      const leafMax = inLeaf ? IN_LEAF_RATE_MAX[bp.product.id] : undefined;
+      if (leafMax != null) maxes.push(leafMax);
 
-      const safeMin = mins.length > 0 ? Math.max(...mins) : bp.rateMin;
       const safeMax = maxes.length > 0 ? Math.min(...maxes) : bp.rateMax;
+      let safeMin = mins.length > 0 ? Math.max(...mins) : bp.rateMin;
+      // One label's rate can be all above another's: no crop's maximum is passed.
+      if (safeMin != null && safeMax != null) safeMin = Math.min(safeMin, safeMax);
 
       // Suggested rate: 2/3 of the safe range (biased toward higher efficacy but within limits)
       let suggested: number;
@@ -391,8 +523,9 @@ export function getAlternatives(
       .filter(
         (cu) =>
           ACTIVE_PRODUCT_IDS.has(cu.product_id) &&
+          isFoliarUse(cu) &&
           cu.crop_group_id === groupIds[0] &&
-          data.ingredientMap.get(cu.product_id)?.some((i) => i.type === type)
+          hasType(data.ingredientMap.get(cu.product_id), type)
       )
       .map((cu) => cu.product_id)
   );
@@ -413,7 +546,7 @@ export function getAlternatives(
     if (!product) continue;
 
     const ings = data.ingredientMap.get(product.id) ?? [];
-    const isSingleSite = ings.some((i) => i.is_single_site);
+    const isSingleSite = !ings.some((i) => i.type === 'fungicide' && !i.is_single_site);
 
     if (role === 'multi-site' && isSingleSite) continue;
     if (role === 'single-site' && !isSingleSite) continue;
@@ -427,9 +560,16 @@ export function getAlternatives(
         blockReason = `Incompatible with ${other?.brand ?? 'another product'} in this mix`;
         break;
       }
+      const twice = sharedIngredient(ings, data.ingredientMap.get(otherId));
+      if (twice) {
+        const other = data.products.find((p) => p.id === otherId);
+        blocked = true;
+        blockReason = `Also holds ${twice.name}, which ${other?.brand ?? 'another product'} in this mix already has`;
+        break;
+      }
     }
 
-    if (hasPear && ings.some((i) => i.name.toLowerCase() === 'captan')) {
+    if (hasPear && hasCaptan(ings)) {
       blocked = true;
       blockReason = 'Captan is phytotoxic to pears';
     }
@@ -477,7 +617,7 @@ function findBestMultiSite(
     const ings = data.ingredientMap.get(cu.product_id) ?? [];
     const isMultiSite = ings.some((i) => !i.is_single_site && i.type === 'fungicide');
     if (!isMultiSite) return false;
-    if (hasPear && ings.some((i) => i.name.toLowerCase() === 'captan')) return false;
+    if (hasPear && hasCaptan(ings)) return false;
     return true;
   });
 }
@@ -493,6 +633,8 @@ function findBestSingleSite(
     if (!isSingleSite) return false;
     if (multiSiteProductId && isBlocked(cu.product_id, multiSiteProductId, data.tankMixRules))
       return false;
+    // A product that is multi-site and single-site at once is already the first pick.
+    if (cu.product_id === multiSiteProductId) return false;
     return true;
   });
 }

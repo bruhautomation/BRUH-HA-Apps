@@ -20,6 +20,7 @@ import { SprayWindow3Day } from '@/components/today/spray-window-3day';
 import { RainTracker } from '@/components/rain-tracker';
 import { Wind, Droplets, CloudRain, Thermometer, Sprout } from 'lucide-react';
 import { PageShell } from '@/components/ui/page-shell';
+import { KeepFresh } from '@/components/shell/keep-fresh';
 import { SectionHeader } from '@/components/ui/section-header';
 
 export const dynamic = 'force-dynamic';
@@ -118,7 +119,8 @@ export default async function WeatherPage() {
   const goodNow = (rating === 'EXCELLENT' || rating === 'GOOD') && !dark;
 
   return (
-    <PageShell stagger title="Weather" meta="Home orchard · Zone 7b">
+    <PageShell stagger title="Weather" meta="Home orchard">
+      <KeepFresh />
       {/* spray-window recommendation: a call to spray only when Today would
           ask for one; otherwise a quiet note that nothing is due. */}
       {sprayDue ? (

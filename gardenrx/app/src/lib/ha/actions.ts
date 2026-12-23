@@ -14,12 +14,18 @@
  */
 
 import type { DbClient } from '@/lib/db/query';
-import { calculateDose } from '@/lib/dose';
-import { deductionFor } from '@/lib/inventory-deduct';
+import { RATE_UNITS, rateUnit } from '@/lib/dose';
+import { clearQueuedBy, deductStock, recordSpray, type SprayLine } from '@/lib/log-spray';
 import { SPRAYER } from '@/config/thresholds';
 import { buildPhiByProductGroup } from '@/lib/phi';
-import { HARVEST_UNITS, harvestLb, harvestValue, localDate } from './summary';
-import type { Crop, Variety } from '@/lib/database.types';
+import { HARVEST_UNITS, harvestDay, harvestLb, harvestValue, localDate } from './summary';
+import type { Crop, Product, Variety } from '@/lib/database.types';
+import { cropStages, groupStages } from '@/lib/coverage-season';
+import { gardenMoment } from '@/lib/garden-clock';
+import { evaluateInterlocks } from '@/lib/interlocks';
+import { labelRate } from '@/lib/mix-planner';
+import { applyPhenology } from '@/lib/phenology';
+import { buildIngredientMap } from '@/lib/queries';
 import { CATEGORY_ORDER, categoryForCrop, cropsByCategory } from '@/lib/crop-category';
 import { CROP_CATALOG } from '@/lib/crop-catalog';
 import { COUNT_UNITS, parseSize, VOLUME_UNITS, WEIGHT_UNITS } from '@/lib/container';
@@ -221,80 +227,6 @@ function dayOf(input: unknown, now: Date, timeZone: string): string | { error: s
 const list = (v: unknown): unknown[] =>
   v === undefined || v === null || v === '' ? [] : Array.isArray(v) ? v : [v];
 
-type SprayLine = { product_id: number; rate_applied: number | null; rate_unit: string };
-
-/**
- * The spray planner's `insertSprayEvent`: the event, then its products and
- * crops, and the event taken back if any of those could not be saved — a
- * spray logged without its products is worse than none.
- */
-async function recordSpray(
-  db: DbClient,
-  spray: {
-    date: string;
-    notes: string | null;
-    gallons: number;
-    lines: SprayLine[];
-    cropIds: number[];
-  }
-): Promise<{ id: number } | { error: string }> {
-  const { data: event, error } = await db
-    .from('spray_events')
-    .insert({ date: spray.date, notes: spray.notes, volume_gallons: spray.gallons })
-    .select()
-    .single();
-  if (error || !event)
-    return { error: `The spray was not logged: ${error?.message ?? 'no row came back'}.` };
-  const writes = await Promise.all([
-    ...spray.lines.map((p) =>
-      db.from('spray_event_products').insert({
-        spray_event_id: event.id,
-        product_id: p.product_id,
-        rate_applied: p.rate_applied,
-        rate_unit: p.rate_unit,
-      })
-    ),
-    ...spray.cropIds.map((crop_id) =>
-      db.from('spray_event_crops').insert({ spray_event_id: event.id, crop_id })
-    ),
-  ]);
-  if (writes.some((w) => w.error)) {
-    await db.from('spray_events').delete().eq('id', event.id);
-    return { error: 'The spray was not logged: its products or crops could not be saved.' };
-  }
-  return { id: event.id };
-}
-
-/**
- * Best-effort, exactly as the planner's applyPostLogSideEffects: the spray is
- * logged whether or not the stock could be adjusted.
- */
-async function deductStock(
-  db: DbClient,
-  lines: SprayLine[],
-  gallons: number,
-  now: Date
-): Promise<string[]> {
-  const deducted: string[] = [];
-  for (const p of lines) {
-    if (p.rate_applied == null) continue;
-    const { data: inv } = await db
-      .from('treatment_inventory')
-      .select('*')
-      .eq('product_id', p.product_id);
-    const item = inv?.[0];
-    if (!item) continue;
-    const used = deductionFor(calculateDose(p.rate_applied, p.rate_unit, gallons), item.unit);
-    if (used === null) continue;
-    await db
-      .from('treatment_inventory')
-      .update({ quantity: Math.max(0, (item.quantity ?? 0) - used), updated_at: now.toISOString() })
-      .eq('id', item.id);
-    deducted.push(`${Math.round(used * 100) / 100} ${item.unit}`);
-  }
-  return deducted;
-}
-
 export async function completeQueuedSpray(
   db: DbClient,
   input: Record<string, unknown>,
@@ -303,7 +235,7 @@ export async function completeQueuedSpray(
 ): Promise<ActionResult> {
   const id = Number(input.id);
   if (!Number.isInteger(id) || id <= 0) return fail('Say which queued spray was done by its id.');
-  const gallons = gallonsOf(input.volume_gallons);
+  const gallons = await gallonsOf(db, input.volume_gallons);
   if (gallons === null) return fail('The sprayer volume must be a number above zero.');
 
   const { data: queued } = await db.from('queued_sprays').select('*').eq('id', id).maybeSingle();
@@ -337,8 +269,13 @@ export async function completeQueuedSpray(
   };
 }
 
-function gallonsOf(v: unknown): number | null {
-  const gallons = v === undefined || v === null || v === '' ? SPRAYER.gallons : Number(v);
+/** The gallons given, else the tank size from Settings. Null when it is not a volume. */
+async function gallonsOf(db: DbClient, v: unknown): Promise<number | null> {
+  let gallons = Number(v);
+  if (v === undefined || v === null || v === '') {
+    const { data } = await db.from('app_settings').select('*').eq('id', 1).maybeSingle();
+    gallons = data?.sprayer_gallons ?? SPRAYER.gallons;
+  }
   return Number.isFinite(gallons) && gallons > 0 ? gallons : null;
 }
 
@@ -357,20 +294,23 @@ export async function deleteQueuedSpray(
 /**
  * What a spray (logged or queued) is: which crops, which products at which
  * rate. Crops are named one by one, or as one of the garden's three areas, or
- * both; a product's rate is the one given, else its label's for one of those
- * crops, as the planner suggests it.
+ * both; a product's rate is the one given, else the lowest its label allows on
+ * any of those crops. `warnings` is what the label and the planner's own rules
+ * say against it on that day: said, never refused, because a spray that was
+ * made has to be on record.
  */
 async function sprayPlan(
   db: DbClient,
-  input: Record<string, unknown>
+  input: Record<string, unknown>,
+  day: string
 ): Promise<
   | { error: string }
-  | { crops: Crop[]; lines: (SprayLine & { brand: string })[]; offLabel: string[] }
+  | { crops: Crop[]; lines: (SprayLine & { brand: string })[]; warnings: string[] }
 > {
   const [{ data: crops }, { data: groups }, { data: products }] = await Promise.all([
     db.from('crops').select('*'),
     db.from('crop_groups').select('*'),
-    db.from('products').select('id, brand'),
+    db.from('products').select('*'),
   ]);
   const allCrops = crops ?? [];
   const chosen = new Map<number, Crop>();
@@ -397,8 +337,8 @@ async function sprayPlan(
 
   const refs = list(input.product ?? input.products ?? input.product_id);
   if (!refs.length) return { error: 'Say which product was sprayed.' };
-  const catalog = (products ?? []) as { id: number; brand: string }[];
-  const picked: { id: number; brand: string }[] = [];
+  const catalog = products ?? [];
+  const picked: Product[] = [];
   for (const ref of refs) {
     const product = resolveNamed(
       catalog,
@@ -437,22 +377,49 @@ async function sprayPlan(
         .in('crop_group_id', groupIds as number[])
         .order('id')
     : { data: [] };
+  // Noon of that day on the garden's clock: the stages and the counts of days
+  // are the spray's day's, which need not be today.
+  const at = gardenMoment(`${day}T12:00`);
+  const [{ data: varieties }, { data: varietyStages }] = await Promise.all([
+    db.from('varieties').select('*'),
+    db.from('variety_stages').select('*'),
+  ]);
+  const stages = applyPhenology(varietyStages ?? [], varieties ?? [], allCrops, groups ?? [], at);
+  const groupStage = groupStages(groups ?? [], at);
+  const stagesByCrop = Object.fromEntries(
+    allCrops.map((c) => [
+      c.id,
+      cropStages(c.id, varieties ?? [], stages, groupStage(c.crop_group_id)),
+    ])
+  );
+  const inLeaf = [...chosen.keys()].some((id) => stagesByCrop[id].some((s) => s !== 'dormant'));
+
   const lines: (SprayLine & { brand: string })[] = [];
-  const offLabel: string[] = [];
+  const warnings = [...chosen.values()]
+    .filter((c) => c.crop_group_id == null)
+    .map(
+      (c) => `${c.name} has no crop group, so no label or pre-harvest interval is known for it.`
+    );
   for (const [i, product] of picked.entries()) {
-    const label = (uses ?? []).find((u) => u.product_id === product.id);
+    const label = labelRate(uses ?? [], product.id, groupIds, inLeaf);
     const rateIn = rates.length ? rates[rates.length === 1 ? 0 : i] : undefined;
-    let rate: number | null = label ? (label.rate_max ?? label.rate_min ?? null) : null;
+    let rate: number | null = label?.rate ?? null;
     if (rateIn !== undefined && rateIn !== null && rateIn !== '') {
       rate = Number(rateIn);
       if (!Number.isFinite(rate) || rate <= 0)
         return { error: 'A rate must be a number above zero.' };
     }
     const unitIn = units.length ? units[units.length === 1 ? 0 : i] : undefined;
-    const unit =
-      typeof unitIn === 'string' && unitIn.trim()
-        ? unitIn.trim().slice(0, 40)
-        : (label?.rate_unit ?? 'fl oz/gal');
+    let unit = label?.unit ?? 'fl oz/gal';
+    if (typeof unitIn === 'string' && unitIn.trim()) {
+      const known = rateUnit(unitIn);
+      if (!known && unitIn.trim() !== label?.unit) {
+        return {
+          error: `"${unitIn.trim().slice(0, 40)}" is not a rate unit GardenRX can work out. Use one of ${RATE_UNITS.join(', ')}.`,
+        };
+      }
+      unit = known ?? unitIn.trim();
+    }
     lines.push({
       product_id: product.id,
       brand: product.brand,
@@ -466,12 +433,53 @@ async function sprayPlan(
           (u) => u.product_id === product.id && u.crop_group_id === crop.crop_group_id
         )
       ) {
-        offLabel.push(`${product.brand} is not labelled for ${crop.name}.`);
+        warnings.push(`${product.brand} is not labelled for ${crop.name}.`);
       }
     }
   }
+
+  const [
+    { data: productIngredients },
+    { data: activeIngredients },
+    { data: tankMixRules },
+    { data: sprayEvents },
+    { data: sprayEventProducts },
+    { data: sprayEventCrops },
+  ] = await Promise.all([
+    db.from('product_ingredients').select('*'),
+    db.from('active_ingredients').select('*'),
+    db.from('tank_mix_rules').select('*'),
+    db.from('spray_events').select('*'),
+    db.from('spray_event_products').select('*'),
+    db.from('spray_event_crops').select('*'),
+  ]);
+  const found = evaluateInterlocks({
+    selectedProducts: picked,
+    selectedCropIds: [...chosen.keys()],
+    crops: allCrops,
+    cropGroups: groups ?? [],
+    varieties: varieties ?? [],
+    varietyStages: stages,
+    cropStages: stagesByCrop,
+    productIngredientMap: buildIngredientMap(productIngredients ?? [], activeIngredients ?? []),
+    tankMixRules: tankMixRules ?? [],
+    cropUses: uses ?? [],
+    sprayEvents: sprayEvents ?? [],
+    sprayEventProducts: sprayEventProducts ?? [],
+    sprayEventCrops: sprayEventCrops ?? [],
+    allProducts: catalog,
+    // The weather of the spray's own day is not known here.
+    currentTemp: null,
+    forecastHighTemp: null,
+    windSpeed: null,
+    hoursUntilRain: null,
+    now: at,
+  });
+  for (const r of found) {
+    if (r.severity === 'block' || r.rule === 'Label maximum reached') warnings.push(r.explanation);
+  }
   const sorted = [...chosen.values()].sort((a, b) => a.name.localeCompare(b.name));
-  return { crops: sorted, lines, offLabel };
+  return { crops: sorted, lines, warnings: [...new Set(warnings)] };
 }
 
 const describeLines = (lines: (SprayLine & { brand: string })[]) =>
@@ -486,11 +494,11 @@ export async function logSpray(
   now: Date,
   timeZone: string
 ): Promise<ActionResult> {
-  const plan = await sprayPlan(db, input);
-  if ('error' in plan) return fail(plan.error);
   const date = dayOf(input.date, now, timeZone);
   if (typeof date !== 'string') return fail(date.error);
-  const gallons = gallonsOf(input.volume_gallons);
+  const plan = await sprayPlan(db, input, date);
+  if ('error' in plan) return fail(plan.error);
+  const gallons = await gallonsOf(db, input.volume_gallons);
   if (gallons === null) return fail('The sprayer volume must be a number above zero.');
   const cropIds = plan.crops.map((c) => c.id);
 
@@ -503,21 +511,12 @@ export async function logSpray(
   });
   if ('error' in event) return fail(event.error);
 
-  // The planner clears a queued spray that covered any of these crops.
-  const cleared: number[] = [];
-  const [{ data: queued }, { data: qCrops }] = await Promise.all([
-    db.from('queued_sprays').select('id'),
-    db.from('queued_spray_crops').select('queued_spray_id, crop_id'),
-  ]);
-  for (const q of queued ?? []) {
-    const covers = (qCrops ?? []).some(
-      (qc) => qc.queued_spray_id === q.id && cropIds.includes(qc.crop_id)
-    );
-    if (covers) {
-      await db.from('queued_sprays').delete().eq('id', q.id);
-      cleared.push(q.id);
-    }
-  }
+  const cleared = await clearQueuedBy(
+    db,
+    date,
+    cropIds,
+    plan.lines.map((l) => l.product_id)
+  );
   const deducted = await deductStock(db, plan.lines, gallons, now);
   const unrated = plan.lines.filter((l) => l.rate_applied == null).map((l) => l.brand);
 
@@ -530,7 +529,7 @@ export async function logSpray(
     products: describeLines(plan.lines),
     deducted,
     cleared_queued: cleared,
-    label_warning: plan.offLabel.length ? plan.offLabel.join(' ') : null,
+    label_warning: plan.warnings.length ? plan.warnings.join(' ') : null,
     note: unrated.length
       ? `No rate was given or found on the label for ${unrated.join(', ')}, so nothing came out of stock for it.`
       : null,
@@ -544,8 +543,6 @@ export async function queueSpray(
   now: Date,
   timeZone: string
 ): Promise<ActionResult> {
-  const plan = await sprayPlan(db, input);
-  if ('error' in plan) return fail(plan.error);
   let planned: string | null = null;
   if (
     input.planned_date !== undefined &&
@@ -556,6 +553,8 @@ export async function queueSpray(
     if (typeof day !== 'string') return fail(day.error);
     planned = day;
   }
+  const plan = await sprayPlan(db, input, planned ?? localDate(now, timeZone));
+  if ('error' in plan) return fail(plan.error);
   const { data: queued, error } = await db
     .from('queued_sprays')
     .insert({ planned_date: planned, notes: notesOf(input.notes) })
@@ -586,7 +585,7 @@ export async function queueSpray(
     planned_date: planned,
     crops: plan.crops.map((c) => c.name),
     products: describeLines(plan.lines),
-    label_warning: plan.offLabel.length ? plan.offLabel.join(' ') : null,
+    label_warning: plan.warnings.length ? plan.warnings.join(' ') : null,
   };
 }
 
@@ -879,7 +878,7 @@ export async function getHarvests(
         h.crop_id != null
           ? cropById.get(h.crop_id)
           : cropById.get(varietyById.get(h.variety_id ?? -1)?.crop_id ?? -1);
-      return { h, crop, date: localDate(new Date(h.harvested_at), timeZone) };
+      return { h, crop, date: harvestDay(h.harvested_at, timeZone) };
     })
     .filter(
       (r) =>

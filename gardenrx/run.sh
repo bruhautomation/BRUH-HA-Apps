@@ -65,13 +65,42 @@ resolve_ingress() {
     bashio::log.info "Panel path: ${GARDENRX_BASE_PATH:-/}"
 }
 
+# Home Assistant's own location. After a reboot this app starts before Home
+# Assistant does, and its answer is not there yet: the last one it gave stands
+# in, since a house does not move. Only with none kept yet does the start wait.
+readonly LOCATION_FILE="/data/location.json"
+
+core_location() {
+    supervisor_get /core/api/config \
+        | jq -ce 'select((.latitude | type) == "number" and (.longitude | type) == "number")
+            | {latitude, longitude, time_zone}' 2>/dev/null || true
+}
+
 resolve_location() {
     if [ "${USE_HA_LOCATION}" != "true" ]; then
         bashio::log.info "Using GardenRX's built-in location (use_home_assistant_location is off)"
         return 0
     fi
     local cfg lat lon tz
-    cfg=$(supervisor_get /core/api/config)
+    cfg=$(core_location)
+    if [ -z "${cfg}" ] && [ -n "${SUPERVISOR_TOKEN:-}" ] && [ ! -s "${LOCATION_FILE}" ]; then
+        bashio::log.info "Waiting for Home Assistant to give its location"
+        local tries=0
+        while [ -z "${cfg}" ] && [ "${tries}" -lt 36 ]; do
+            sleep 5
+            cfg=$(core_location)
+            tries=$((tries + 1))
+        done
+    fi
+    if [ -n "${cfg}" ]; then
+        # Whole or not at all: a half-written file would be read on the next start.
+        if printf '%s\n' "${cfg}" > "${LOCATION_FILE}.new"; then
+            mv -f "${LOCATION_FILE}.new" "${LOCATION_FILE}"
+        fi
+    elif [ -s "${LOCATION_FILE}" ]; then
+        cfg=$(cat "${LOCATION_FILE}")
+        bashio::log.info "Home Assistant is not answering yet; using the location it last gave"
+    fi
     lat=$(jq -r '.latitude // empty' <<<"${cfg}" 2>/dev/null)
     lon=$(jq -r '.longitude // empty' <<<"${cfg}" 2>/dev/null)
     tz=$(jq -r '.time_zone // empty' <<<"${cfg}" 2>/dev/null)

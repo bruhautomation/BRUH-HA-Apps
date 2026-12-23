@@ -43,7 +43,16 @@ const severityConfig = {
   low: { bg: 'bg-emerald-50', text: 'text-emerald-700', ring: 'ring-emerald-200/60', label: 'Low' },
 };
 
-export function CropProblemsPanel({ cropGroupName }: { cropGroupName: string | null }) {
+export function CropProblemsPanel({
+  cropId,
+  cropGroupName,
+  ingredients,
+}: {
+  cropId: number;
+  cropGroupName: string | null;
+  /** The active ingredients of the products labelled for this crop. */
+  ingredients: { name: string; type: string }[];
+}) {
   const [expanded, setExpanded] = useState<string | null>(null);
   const [filter, setFilter] = useState<'disease' | 'insect'>('disease');
 
@@ -88,6 +97,14 @@ export function CropProblemsPanel({ cropGroupName }: { cropGroupName: string | n
             const tc = typeConfig[problem.type];
             const sc = severityConfig[problem.severity];
             const Icon = tc.icon;
+            // Only what the crop's own product list can answer.
+            const listed = problem.products.filter((name) =>
+              ingredients.some((i) => i.name.toLowerCase().includes(name.toLowerCase()))
+            );
+            const treatable =
+              problem.type === 'insect'
+                ? ingredients.some((i) => i.type === 'insecticide')
+                : ingredients.length > 0;
 
             return (
               <div
@@ -154,20 +171,20 @@ export function CropProblemsPanel({ cropGroupName }: { cropGroupName: string | n
                         Treatment & Prevention
                       </p>
                       <p className="text-muted-foreground">{problem.remediation}</p>
-                      {problem.products.length > 0 && (
+                      {problem.products.length > 0 && treatable && (
                         <div className="flex items-center gap-1 mt-2 flex-wrap">
                           <FlaskConical className="w-3 h-3 text-muted-foreground" />
-                          {problem.products.map((p) => (
+                          {listed.map((p) => (
                             <Link
                               key={p}
-                              href={`/products?q=${encodeURIComponent(p)}`}
+                              href={`/products?crop=${cropId}&q=${encodeURIComponent(p)}`}
                               className="rounded-full bg-paper-2 px-2 py-0 text-xs font-medium ring-1 ring-line hover:bg-leaf-tint hover:ring-leaf-lt transition-colors"
                             >
                               {p}
                             </Link>
                           ))}
                           <Link
-                            href={`/products?q=${encodeURIComponent(problem.products[0])}`}
+                            href={`/products?crop=${cropId}${problem.type === 'insect' ? '&type=insecticide' : ''}`}
                             className="inline-flex items-center gap-0.5 text-xs text-leaf font-medium hover:text-leaf ml-1"
                           >
                             See treatments <ArrowRight className="w-2.5 h-2.5" />

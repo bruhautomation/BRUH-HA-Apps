@@ -386,6 +386,8 @@ export interface Database {
           id: number;
           zone_id: number;
           name: string;
+          /** The crop planted here. Null on one linked by its variety alone (older rows). */
+          crop_id: number | null;
           variety_id: number | null;
           region_type: RegionType;
           x: number;
@@ -404,6 +406,7 @@ export interface Database {
           id?: number;
           zone_id: number;
           name: string;
+          crop_id?: number | null;
           variety_id?: number | null;
           region_type: RegionType;
           x: number;
@@ -447,6 +450,8 @@ export interface Database {
           density: DensityPref;
           phi_alerts: PhiAlertPref;
           weather_bar: boolean;
+          /** The sprayer's tank size. Null until somebody sets it (SPRAYER.gallons). */
+          sprayer_gallons: number | null;
           updated_at: string;
         };
         Insert: Partial<Database["public"]["Tables"]["app_settings"]["Row"]>;

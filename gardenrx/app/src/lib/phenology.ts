@@ -30,6 +30,7 @@
 
 import type { PhenologicalStage, VarietyStage, Variety, Crop, CropGroup } from './database.types';
 import { LOCATION } from '@/config/thresholds';
+import { stageIndex } from '@/lib/stage-color';
 
 interface StageWindow {
   stage: PhenologicalStage;
@@ -205,20 +206,60 @@ function dayOfYear(md: number): number {
   return lengths.slice(0, month - 1).reduce((a, b) => a + b, 0) + (md % 100);
 }
 
-/**
- * How many days ago the group's current stage began, or null when it has no
- * calendar. Used to tell whether a hand-set stage predates the current window.
- */
-function daysIntoCurrentWindow(groupName: string, now: Date): number | null {
-  const windows = PHENOLOGY_CALENDAR[groupName];
-  if (!windows || windows.length === 0) return null;
-  const today = localMdNum(now);
-  let start = mdNum(windows[windows.length - 1].start);
+/** The calendar's stage on a day of the year (1-365). */
+function stageOnDay(windows: StageWindow[], day: number): PhenologicalStage {
+  // Default to the final (late-fall dormant) window, which covers the wrap into
+  // the new year before the first spring transition.
+  let current = windows[windows.length - 1].stage;
   for (const w of windows) {
-    if (mdNum(w.start) <= today) start = mdNum(w.start);
+    if (dayOfYear(mdNum(w.start)) <= day) current = w.stage;
     else break;
   }
-  return (dayOfYear(today) - dayOfYear(start) + 365) % 365;
+  return current;
+}
+
+/** How long a hand-set stage holds at the least, whatever the calendar says. */
+const PIN_MAX_DAYS = 21;
+/** Bloom holds longer: it is what keeps insecticides off open flowers. */
+const BLOOM_PIN_DAYS = 30;
+
+/**
+ * Whether a stage set by hand is over, so the calendar takes over again: the
+ * calendar has moved past it, and it has held for as long as the stage usually
+ * lasts. A stage still ahead of the calendar (an early spring) holds until the
+ * calendar has caught up. Fruit on the plant (green fruit, harvest) and a stage
+ * the group's calendar does not have hold until the crop goes dormant, because
+ * the calendar cannot say when those end, or until the next season begins. Once
+ * over, a stage stays over: last year's does not come back in spring.
+ */
+function pinIsOver(
+  stage: PhenologicalStage,
+  setAt: number,
+  windows: StageWindow[],
+  now: Date
+): boolean {
+  const days = Math.floor((now.getTime() - setAt) / 86400000);
+  if (days >= 365) return true;
+  const from = dayOfYear(localMdNum(new Date(setAt)));
+  const at = windows.findIndex((w) => w.stage === stage);
+  let usual = Infinity;
+  if (at >= 0 && stage !== 'green_fruit' && stage !== 'harvest') {
+    const begins = dayOfYear(mdNum(windows[at].start));
+    const ends = dayOfYear(mdNum(windows[(at + 1) % windows.length].start));
+    usual =
+      stage === 'bloom' ? BLOOM_PIN_DAYS : Math.min(PIN_MAX_DAYS, (ends - begins + 365) % 365);
+  }
+  let before = stageOnDay(windows, from);
+  for (let n = 1; n <= days; n++) {
+    const then = stageOnDay(windows, ((from - 1 + n) % 365) + 1);
+    if (then === 'dormant' && before !== 'dormant') return true;
+    // A new spring ends a pin on last season's fruit.
+    if (then !== 'dormant' && before === 'dormant' && stageIndex(stage) >= stageIndex('fruit_set'))
+      return true;
+    if (n >= usual && then !== 'dormant' && stageIndex(then) > stageIndex(stage)) return true;
+    before = then;
+  }
+  return false;
 }
 
 /**
@@ -234,15 +275,7 @@ export function deriveStage(
   const windows = PHENOLOGY_CALENDAR[groupName];
   if (!windows || windows.length === 0) return null;
 
-  const today = localMdNum(now);
-  // Default to the final (late-fall dormant) window, which covers the wrap into
-  // the new year before the first spring transition.
-  let current = windows[windows.length - 1].stage;
-  for (const w of windows) {
-    if (mdNum(w.start) <= today) current = w.stage;
-    else break;
-  }
-  return current;
+  return stageOnDay(windows, dayOfYear(localMdNum(now)));
 }
 
 /**
@@ -276,17 +309,14 @@ export function applyPhenology(
 
   return varietyStages.map((vs) => {
     if (vs.is_manual_override) {
-      // A hand-set stage holds until the season ends: once the calendar says the
-      // group is dormant (not merely past harvest: picking can run on) and the pin was set before that window began,
-      // it is last season's and the calendar takes over again.
+      // A hand-set stage holds until its season is over (`pinIsOver`).
       const name = groupByVariety.get(vs.variety_id) ?? null;
-      const derivedNow = name ? derivedFor(name) : null;
-      if (!name || !derivedNow || derivedNow !== 'dormant') return vs;
-      const days = daysIntoCurrentWindow(name, now);
+      const derivedNow = derivedFor(name);
+      if (!name || !derivedNow) return vs;
       const stamp = String(vs.updated_at ?? '');
       const setAt = Date.parse(stamp.includes('T') ? stamp : stamp.replace(' ', 'T') + 'Z');
-      const windowStart = now.getTime() - (days ?? 0) * 86400000;
-      if (!Number.isFinite(setAt) || setAt >= windowStart) return vs;
+      if (!Number.isFinite(setAt) || !pinIsOver(vs.stage, setAt, PHENOLOGY_CALENDAR[name], now))
+        return vs;
       return { ...vs, stage: derivedNow, is_manual_override: false };
     }
     // Variety not in the supplied list (e.g. other crops on a single-crop page):
