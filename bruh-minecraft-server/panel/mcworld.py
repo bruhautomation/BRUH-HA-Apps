@@ -61,6 +61,9 @@ MAX_JOBS = 200
 NEAR_RADIUS = 96           # blocks: within this a place is "near"
 WEATHER_RETRY = 3600       # seconds before asking a server that refused again
 JOIN_GRACE = 30            # seconds a join seen by `list` waits for its log line
+OUTAGE = 60                # seconds without an answer before whoever was on has left
+RESUME = 300               # seconds a session outlives the panel that was watching it
+STATE_EVERY = 30           # seconds between saves of who is on
 LOG_SILENT = 300           # seconds of a silent log, with players on, that mean it is not read
 
 DATA_DIR_NAME = ".bruh-world"
@@ -158,6 +161,12 @@ def parse_time(reply: str) -> int | None:
         return int(digits)
     except ValueError:
         return None
+
+
+def weather_of(raining: Any, thundering: Any) -> str:
+    """The weather from the world's two switches: the one for thunder can be
+    on under a dry sky, where the game shows nothing of it."""
+    return "clear" if not raining else "thunder" if thundering else "rain"
 
 
 def parse_test(reply: str) -> bool | None:
@@ -818,9 +827,24 @@ class WorldCollector:
         self.sessions: dict[str, float] = {}
         self.missing: dict[str, int] = {}
         self.reachable = False
+        # When the server stopped answering, while it does not. One missed
+        # answer is a busy moment: who is on stays as it was, and only after
+        # OUTAGE have they left (`gone`), as they have once the log says the
+        # server is stopping.
+        self.silent_since: float | None = None
+        self.gone = False
+        # Whether joins could have been seen: somebody already on at the
+        # first look joined before anybody was watching.
+        self.watching = False
+        # Players whose leave was recorded without the log's line for it,
+        # which may still come and is then not a second one.
+        self.left_unheard: set[str] = set()
         self.max_players = 0
         self.world_time: dict[str, Any] | None = None
+        self.time_note = ""
+        self._time_form: str | None = None
         self.weather: dict[str, Any] | None = None
+        self._weather_word: str | None = None
         self.weather_rcon_refused_at = 0.0
         self.last_save: float | None = None
         self.last_backup: float | None = None
@@ -842,6 +866,9 @@ class WorldCollector:
         # without the plugin, and then RCON is asked as before.
         self.live: Callable[[], dict[str, dict[str, Any]] | None] | None = None
         self.live_ok = False
+        # The main world's clock and weather from the same plugin
+        # (`sight.Sight.overworld`), None without it.
+        self.live_world: Callable[[], dict[str, Any] | None] | None = None
         # Who a chat line's nickname is (bare nickname -> player), learned
         # when a name could be tied to the one person it could be.
         self.nicknames: dict[str, str] = {}
@@ -860,7 +887,9 @@ class WorldCollector:
         self.last_seen: dict[str, float] = {
             str(k): float(v) for k, v in (state.get("last_seen") or {}).items()
             if isinstance(v, (int, float))} if isinstance(state, dict) else {}
+        self._state_saved = 0.0
         self._seed_feed()
+        self._resume(state.get("on") if isinstance(state, dict) else None)
 
     # -- feed and journal ---------------------------------------------------
     def _seed_feed(self) -> None:
@@ -871,12 +900,33 @@ class WorldCollector:
         for ev in events[-FEED_SIZE:]:
             self.feed.appendleft(ev)
 
+    def _resume(self, on: Any) -> None:
+        """Take up the sessions that were open when the panel last ran: a
+        restarted panel goes on counting, and one that was away longer
+        writes down how long each had played when it last looked."""
+        now = self.clock()
+        away = []
+        for name, since in (on.items() if isinstance(on, dict) else ()):
+            seen = self.last_seen.get(str(name))
+            if seen is None or not isinstance(since, (int, float)) or since > seen:
+                continue
+            self.sessions[str(name)] = float(since)
+            if not 0 <= now - seen <= RESUME:
+                away.append(str(name))
+        for name in away:
+            self._left(name, self.last_seen[name])
+        if away:
+            self._save_state()
+
     def _save_state(self) -> None:
         recent = dict(sorted(self.last_seen.items(), key=lambda kv: kv[1], reverse=True)[:50])
+        self._state_saved = self.clock()
         try:
-            atomic_write_json(self.data_dir / "state.json", {"last_seen": recent})
+            atomic_write_json(self.data_dir / "state.json",
+                              {"last_seen": recent, "on": dict(self.sessions)})
         except OSError:
-            # last_seen is a convenience; the journal holds the record, so a full disk costs only this.
+            # The journal holds the record: a full disk costs the open sessions'
+            # time over a restart, and when somebody was last seen.
             pass
 
     def record(self, event: dict[str, Any]) -> dict[str, Any]:
@@ -897,6 +947,7 @@ class WorldCollector:
     def _open(self, name: str, now: float) -> None:
         self.sessions.setdefault(name, now)
         self.missing.pop(name, None)
+        self.left_unheard.discard(name)
         self.last_seen[name] = now
 
     def _close(self, name: str, now: float) -> int | None:
@@ -907,6 +958,20 @@ class WorldCollector:
         self.near_of.pop(name, None)
         self.last_seen[name] = now
         return int(now - since) if since else None
+
+    def _left(self, name: str, at: float) -> None:
+        """Somebody left and the log has not said so: one leave, with the time
+        they played up to `at`, when they were last known to be on."""
+        secs = self._close(name, at)
+        self.left_unheard.add(name)
+        self.record({"t": at, "kind": "leave", "player": name, "seconds": secs,
+                     "text": f"{name} left" + (f" after {duration_words(secs)}" if secs else "")})
+
+    def _all_left(self, at: float | None = None) -> None:
+        """Nobody is on any more: at `at`, or when each was last seen."""
+        for name in list(self.sessions):
+            self._left(name, at if at is not None else self.last_seen.get(name, self.clock()))
+        self._save_state()
 
     # -- the log --------------------------------------------------------------
     def speaker(self, shown: str) -> str | None:
@@ -991,7 +1056,15 @@ class WorldCollector:
             self.joined_via_list.discard(ev["player"])
             self._open(ev["player"], now)
             return None
+        if ev["kind"] == "leave" and ev["player"] in self.left_unheard:
+            self.left_unheard.discard(ev["player"])
+            return None
         if ev["kind"] == "join":
+            since = self.sessions.get(ev["player"])
+            if since is not None and now - since >= JOIN_GRACE:
+                # On already, and joining: the server came back between two
+                # looks, and nothing said they had left.
+                self._left(ev["player"], self.last_seen.get(ev["player"], now))
             self._open(ev["player"], now)
             self.next_poll = 0.0       # ask where they are at once
             self._save_state()
@@ -1003,10 +1076,16 @@ class WorldCollector:
             self._save_state()
         elif ev["kind"] == "save":
             self.last_save = now
-        elif ev["kind"] == "server" and "stopping" in ev["text"]:
-            for name in list(self.sessions):
-                self._close(name, now)
-            self.reachable = False
+        elif ev["kind"] == "server":
+            # A server that is stopping, or has only just started, has nobody on.
+            stopping = "stopping" in ev["text"]
+            self.record(ev)
+            self._all_left(now if stopping else None)
+            self.players = {}
+            self.watching = True
+            if stopping:
+                self.reachable, self.gone = False, True
+            return ev
         return self.record(ev)
 
     def read_log(self) -> list[dict[str, Any]]:
@@ -1022,20 +1101,25 @@ class WorldCollector:
             listed = None
         if listed is None:
             self.session.close()
-            self.reachable = False
-            for name in list(self.sessions):
-                self._close(name, now)
+            self.reachable = self.live_ok = False
             self.players = {}
             self.polled_at = now
+            if self.silent_since is None:
+                self.silent_since = now
+            if now - self.silent_since >= OUTAGE and not self.gone:
+                self.gone = True
+                self._all_left()
             return
-        self.reachable = True
+        self.reachable, self.gone, self.silent_since = True, False, None
         self.max_players = listed["max"]
         online = listed["players"]
         # The first look after the panel starts finds people who joined
         # before it was watching: they are opened quietly, as always.
-        first = self.polled_at is None
+        first, self.watching = not self.watching, True
         for name in online:
-            if name not in self.sessions:
+            if name in self.sessions:
+                self.last_seen[name] = now
+            else:
                 self._open(name, now)
                 if first:
                     continue
@@ -1054,11 +1138,12 @@ class WorldCollector:
                 continue
             self.missing[name] = self.missing.get(name, 0) + 1
             if self.missing[name] >= 2:
-                secs = self._close(name, now)
-                self.record({"kind": "leave", "player": name, "seconds": secs,
-                             "text": f"{name} left" + (f" after {duration_words(secs)}" if secs else "")})
-        self._poll_time(now)
-        self._poll_weather(now)
+                self._left(name, self.last_seen.get(name, now))
+        if self.sessions and now - self._state_saved >= STATE_EVERY:
+            self._save_state()
+        overworld = self._live_overworld()
+        self._poll_time(now, overworld)
+        self._poll_weather(now, overworld)
         places = self.places()
         live = None
         if self.live is not None:
@@ -1074,7 +1159,6 @@ class WorldCollector:
             info["near"] = nearest_place(info.get("pos"), info.get("dimension") or "", places)
             self._entered(name, info, now)
             players[name] = info
-            self.last_seen[name] = now
         for name in online[MAX_PLAYERS_DETAILED:]:
             if live and name in live:
                 info = dict(live[name])
@@ -1127,12 +1211,41 @@ class WorldCollector:
                             "and nothing needs doing unless chat stays missing.")}
         return {"ok": True, "why": ""}
 
-    def _query_time(self, what: str) -> int | None:
-        """`time query <what>`, asked the ways a server may want it: the
+    def _world_file(self, *parts: str) -> Path:
+        return self.server_dir.joinpath(self.level_name() or "world", *parts)
+
+    def _saved(self, *parts: str) -> tuple[dict[str, Any], int]:
+        """(what a saved file of the world holds, when it was written); an
+        empty dict when there is none, or none this can read."""
+        path = self._world_file(*parts)
+        try:
+            data = self.read_nbt(path) if self.read_nbt is not None else {}
+            inner = data.get("Data") or data.get("data") or {}
+            return (inner if isinstance(inner, dict) else {}), int(path.stat().st_mtime)
+        except Exception:  # noqa: BLE001 — no save, or a format we cannot read
+            return {}, 0
+
+    def _newest_saved(self, name: str, key: str) -> tuple[Any, int]:
+        """(`key` from the newest of the places a world keeps `name`, when),
+        since 26.1: one of its own per dimension, or one for the world."""
+        found = (None, 0)
+        for folder in (("data",), ("dimensions", "minecraft", "overworld", "data")):
+            data, at = self._saved(*folder, "minecraft", f"{name}.dat")
+            if key in data and at >= found[1]:
+                found = (data, at)
+        return found
+
+    # The time as the server says it, by the way it is asked. Up to 1.21 the
+    # time of day and the day are two answers; from 26.1 the world has a clock
+    # that counts every tick of it, and `query day` answers something else.
+    TIME_FORMS = {"clock": "time query time", "day": "time query daytime"}
+
+    def _ask_time(self, query: str) -> int | None:
+        """A `time query`, asked the ways a server may want it: the
         namespaced command first (EssentialsX overrides the bare one), then
         the bare one for a server whose dispatcher refuses the namespace
         over RCON. The first answer that reads as a number wins."""
-        for cmd in (f"minecraft:time query {what}", f"time query {what}"):
+        for cmd in (f"minecraft:{query}", query):
             try:
                 value = parse_time(self.session.command(cmd))
             except Exception:  # noqa: BLE001 — a server that went away
@@ -1141,72 +1254,108 @@ class WorldCollector:
                 return value
         return None
 
-    def _time_from_save(self) -> tuple[int | None, int | None]:
-        """(daytime, day) as of the last save, from level.dat's DayTime."""
-        if self.read_nbt is None:
-            return None, None
-        level = self.server_dir / (self.level_name() or "world") / "level.dat"
-        try:
-            data = self.read_nbt(level).get("Data", {})
-            ticks = int(data.get("DayTime"))
-        except Exception:  # noqa: BLE001 — no save, or a format we cannot read
-            return None, None
-        return ticks % 24000, ticks // 24000
+    def _time_from_server(self) -> tuple[int, int | None] | None:
+        """(time of day, day or None) as the server says it over RCON."""
+        forms = sorted(self.TIME_FORMS, key=lambda f: f != self._time_form)
+        for form in forms:
+            value = self._ask_time(self.TIME_FORMS[form])
+            if value is None:
+                continue
+            self._time_form = form
+            if form == "clock":
+                return value % 24000, value // 24000
+            return value, self._ask_time("time query day")
+        return None
 
-    def _poll_time(self, now: float) -> None:
-        daytime = self._query_time("daytime")
-        day = self._query_time("day")
-        source = "server"
-        if daytime is None:
-            saved_time, saved_day = self._time_from_save()
-            if saved_time is None:
+    def _time_from_save(self) -> tuple[int, int, int] | None:
+        """(time of day, day, when it was saved): level.dat's DayTime, or
+        since 26.1 the world's clocks."""
+        data, at = self._saved("level.dat")
+        ticks = data.get("DayTime")
+        if ticks is None:
+            clocks, at = self._newest_saved("world_clocks", "minecraft:overworld")
+            clock = (clocks or {}).get("minecraft:overworld")
+            ticks = clock.get("total_ticks") if isinstance(clock, dict) else None
+        if not isinstance(ticks, (int, float)):
+            return None
+        return int(ticks) % 24000, int(ticks) // 24000, at
+
+    def _live_overworld(self) -> dict[str, Any]:
+        if self.live_world is None:
+            return {}
+        try:
+            return self.live_world() or {}
+        except Exception:  # noqa: BLE001 — the plugin's trouble is RCON's turn
+            return {}
+
+    def _poll_time(self, now: float, live: dict[str, Any]) -> None:
+        """The world's time and day: from BRUH Sight, else the server's own
+        answer, else the last save. When none of them says, the last one known
+        stays, and `time_note` says why it is not newer."""
+        at, source, self.time_note = now, "server", ""
+        if isinstance(live.get("time"), int) and isinstance(live.get("day"), int):
+            daytime, day = live["time"], live["day"]
+        elif (said := self._time_from_server()) is not None:
+            daytime, day = said
+            if day is None:
+                day = (self._time_from_save() or (0, None))[1]
+        else:
+            saved = self._time_from_save()
+            self.time_note = "The server did not say what time it is in the world"
+            if saved is None or saved[2] < (self.world_time or {}).get("as_of", 0):
+                self.time_note += (", so this is the last time known." if self.world_time else
+                                   ", and the saved world does not say either.")
                 return
-            daytime, source = saved_time, "save"
-            day = day if day is not None else saved_day
-        elif day is None:
-            day = self._time_from_save()[1]
+            self.time_note += ", so this is from the last save."
+            daytime, day, at = saved
+            source = "save"
         hour, minute = clock_of(daytime)
         self.world_time = {"daytime": daytime, "day": day, "hour": hour,
                            "clock": f"{hour:02d}:{minute:02d}", "phase": phase_of(daytime),
-                           "as_of": int(now), "source": source}
+                           "as_of": int(at), "source": source}
 
-    def _poll_weather(self, now: float) -> None:
+    def _poll_weather(self, now: float, live: dict[str, Any]) -> None:
         state = None
-        if now - self.weather_rcon_refused_at > WEATHER_RETRY:
-            state = self._weather_from_server()
-            if state is None:
-                # Inline predicates are 1.20.5+; an older server says no.
-                self.weather_rcon_refused_at = now
-            else:
-                self.weather = {"state": state, "source": "server", "as_of": int(now)}
-                return
-        self.weather = self._weather_from_save() or self.weather
+        if isinstance(live.get("storm"), bool):
+            state = weather_of(live["storm"], live.get("thunder"))
+        elif now - self.weather_rcon_refused_at > WEATHER_RETRY:
+            try:
+                state = self._weather_from_server()
+                if state is None:
+                    # Inline predicates are 1.20.5+; an older server says no.
+                    self.weather_rcon_refused_at = now
+            except Exception:  # noqa: BLE001 — it went away, which is not a no
+                state = None
+        if state is not None:
+            self.weather = {"state": state, "source": "server", "as_of": int(now)}
+            return
+        saved = self._weather_from_save()
+        if saved and saved["as_of"] >= (self.weather or {}).get("as_of", 0):
+            self.weather = saved
 
     def _weather_from_server(self) -> str | None:
-        """clear, rain or thunder as the server says it now; None when it cannot say."""
-        try:
-            thunder = parse_test(self.session.command(
-                'minecraft:execute if predicate {condition:"minecraft:weather_check",thundering:true}'))
-            rain = parse_test(self.session.command(
-                'minecraft:execute if predicate {condition:"minecraft:weather_check",raining:true}'))
-        except Exception:  # noqa: BLE001
-            return None
-        if thunder is None or rain is None:
-            return None
-        return "thunder" if thunder else "rain" if rain else "clear"
+        """clear, rain or thunder as the server says it now, None when it does
+        not understand; raises when it did not answer. What names the test in
+        a predicate was `condition` until 26.1 and is `type` by 26.3."""
+        for word in sorted(("type", "condition"), key=lambda w: w != self._weather_word):
+            said = [parse_test(self.session.command(
+                f'minecraft:execute if predicate {{{word}:"minecraft:weather_check",{what}:true}}'))
+                for what in ("raining", "thundering")]
+            if None not in said:
+                self._weather_word = word
+                return weather_of(*said)
+        return None
 
     def _weather_from_save(self) -> dict[str, Any] | None:
-        """The weather as of the last save, from level.dat."""
-        level = self.server_dir / (self.level_name() or "world") / "level.dat"
-        if self.read_nbt is None:
+        """The weather as of the last save, from level.dat, or since 26.1 the
+        weather's own file; None when neither says."""
+        data, at = self._saved("level.dat")
+        if "raining" not in data:
+            data, at = self._newest_saved("weather", "raining")
+        if not data or "raining" not in data:
             return None
-        try:
-            data = self.read_nbt(level).get("Data", {})
-            mtime = level.stat().st_mtime
-        except Exception:  # noqa: BLE001
-            return None
-        state = "thunder" if data.get("thundering") else "rain" if data.get("raining") else "clear"
-        return {"state": state, "source": "save", "as_of": int(mtime)}
+        return {"state": weather_of(data["raining"], data.get("thundering")),
+                "source": "save", "as_of": at}
 
     def _poll_player(self, name: str) -> dict[str, Any]:
         who = quote_name(name)
@@ -1372,7 +1521,11 @@ class WorldCollector:
             "online": len(players) if self.reachable else 0,
             "max": self.max_players,
             "players": players if self.reachable else [],
-            "time": self.world_time if self.reachable else None,
+            # With a `note` when it is not the server's own, now: why. It goes
+            # inside, where everything that passes the time on takes it along.
+            "time": None if self.gone else
+                    {**(self.world_time or {}), "note": self.time_note} if self.time_note
+                    else self.world_time,
             "weather": self.weather,
             "last_seen": {k: int(v) for k, v in last_seen.items()},
             "feed": feed,
@@ -1412,6 +1565,7 @@ class WorldCollector:
         return snap
 
     def close(self) -> None:
+        self._save_state()
         self.session.close()
 
 

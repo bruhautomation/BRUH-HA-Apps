@@ -88,6 +88,7 @@ import os
 import re
 import shutil
 import sys
+import tarfile
 import tempfile
 import threading
 import time
@@ -112,6 +113,9 @@ for _candidate in (_SCRIPTS_DIR, str(Path(__file__).resolve().parent.parent / "s
         sys.path.insert(0, _candidate)
 from rcon_client import Rcon, save_and_stop  # noqa: E402
 import console_reply  # noqa: E402
+import memory_check  # noqa: E402
+import skins  # noqa: E402
+import world_extras  # noqa: E402
 
 # panel/addons.py sits beside this file. It is loaded by path under its own
 # name rather than by putting this directory on sys.path: every panel in the
@@ -137,6 +141,9 @@ addons = _load_addons()
 # the build log) and the top-down renderer of a build's box.
 mcworld = _load_beside("bruh_mc_world", "mcworld.py")
 mcmap = _load_beside("bruh_mc_map", "mcmap.py")
+# What the add-on list has to ask for: packs the world has switched off,
+# plugin data and what plugins complained about in the log.
+addon_facts = _load_beside("bruh_mc_addon_facts", "addon_facts.py")
 # The companion's hands in the world: a body, words, choice pads and an
 # undoable action log, on top of the world's senses. Mechanics only — a
 # companion (brAIn's) decides, through the integration's services.
@@ -153,6 +160,9 @@ sight_mod = _load_beside("bruh_mc_sight", "sight.py")
 # Skript scripts and data pack functions written into the running world
 # (the `write_script` / `remove_script` services).
 worldscripts = _load_beside("bruh_mc_worldscripts", "worldscripts.py")
+# What was asked for somebody who is not playing, kept until they join
+# (`next_join` on set_gamemode, give, companion_say and set_skin).
+nextjoin = _load_beside("bruh_mc_nextjoin", "nextjoin.py")
 # Finished maps drawn from the region files and handed to a player
 # (the `render_maps` service).
 maps_mod = _load_beside("bruh_mc_maps", "maps.py")
@@ -476,7 +486,10 @@ def _read_properties() -> dict[str, str]:
 # that file — which IS the source of truth, so the change persists and is
 # per-world. `type` drives validation. enforce-whitelist is deliberately
 # absent: it has no independent meaning (the add-on derives it from
-# white-list), so it shows up read-only.
+# white-list), so it shows up read-only. So is level-name: it is the folder the
+# server loads, so another name here opens a new, empty world and leaves the
+# old one out of the next backup. A world is renamed on the Worlds tab, which
+# moves its folders with it.
 EDITABLE_PROP_TYPES: dict[str, str] = {
     "motd": "str",
     "difficulty": "enum",
@@ -509,7 +522,6 @@ EDITABLE_PROP_TYPES: dict[str, str] = {
     "entity-broadcast-range-percentage": "int",
     "level-seed": "str",
     "level-type": "enum",
-    "level-name": "str",
     "initial-enabled-packs": "str",
     "initial-disabled-packs": "str",
     "connection-throttle": "int",
@@ -578,51 +590,16 @@ def _validate_prop_value(key: str, value: str, type_: str) -> str | None:
 # ---------------------------------------------------------------------------
 # Hardware-aware settings recommender
 # ---------------------------------------------------------------------------
-# Inspects host RAM and CPU count and proposes sensible values for the keys
-# that actually move performance: memory_mb (global add-on option),
-# view-distance + simulation-distance (per-world server.properties). Reads
-# /proc/meminfo (which inside an HA add-on container reports HOST memory).
-# An override path (MEMINFO_PATH env) keeps it unit-testable.
-def _host_total_memory_mb() -> int:
-    path = os.environ.get("MEMINFO_PATH", "/proc/meminfo")
-    try:
-        with open(path) as f:
-            for line in f:
-                if line.startswith("MemTotal:"):
-                    return int(line.split()[1]) // 1024
-    except (OSError, ValueError):
-        # No readable MemTotal — fall through to the default below.
-        pass
-    return 0
-
-
+# Proposes values for the keys that actually move performance: memory_mb
+# (global add-on option), view-distance + simulation-distance (per-world
+# server.properties). The memory figure is scripts/memory_check.py's, the one
+# the Dashboard's warning names, and it follows what else runs on the host now.
 def _recommend_settings() -> dict:
     """Return a dict of recommended values + rationale for the panel UI."""
-    host_mb = _host_total_memory_mb()
+    mem = memory_check.read_meminfo()
+    java = memory_check.java_mb(MC_PANEL_STATE)
     cpu_count = os.cpu_count() or 2
-
-    # Reserve at least 2 GB for the HA OS / Core / other add-ons. The rest is
-    # what we'd consider safe to hand to the JVM, but we also cap so we don't
-    # gift a small server a runaway 16 GB heap with diminishing returns past
-    # the point Aikar's flags can keep GC pauses sane.
-    headroom_mb = 2048
-    available_mb = max(host_mb - headroom_mb, 1024) if host_mb else 2048
-    if available_mb >= 16384:
-        memory_mb = 8192
-    elif available_mb >= 8192:
-        memory_mb = 6144
-    elif available_mb >= 6144:
-        memory_mb = 4096
-    elif available_mb >= 4096:
-        memory_mb = 3072
-    elif available_mb >= 3072:
-        memory_mb = 2048
-    else:
-        memory_mb = max(1024, available_mb)
-    # Round down to the nearest 256 MB so the value looks deliberate.
-    memory_mb = (memory_mb // 256) * 256
-    # Clamp to schema bounds (int(512,65536)).
-    memory_mb = max(512, min(65536, memory_mb))
+    memory_mb = memory_check.suggested_mb(mem, java)
 
     # View / sim distance scale with the heap we recommended. simulation
     # distance is the bigger TPS lever, so keep it ≤ view-distance.
@@ -636,19 +613,14 @@ def _recommend_settings() -> dict:
         view_distance, simulation_distance = 6, 5
 
     return {
-        "host_total_mb": host_mb,
+        "host_total_mb": mem.get("total", 0),
+        "room_mb": max(0, memory_check.room_mb(mem, java)) if mem else 0,
         "cpu_count": cpu_count,
         "memory_mb": memory_mb,
         "view_distance": view_distance,
         "simulation_distance": simulation_distance,
         "rationale": {
-            "memory": (
-                f"Host has {host_mb} MB; reserving {headroom_mb} MB for HA / OS / "
-                f"other add-ons leaves ~{available_mb} MB. Capped at sensible "
-                f"diminishing-returns ceilings so the JVM heap stays GC-friendly."
-                if host_mb else
-                "Couldn't detect host memory — defaulting to a safe 2 GB heap."
-            ),
+            "memory": memory_check.why(mem, java),
             "distances": (
                 f"Picked to keep memory pressure low at {memory_mb} MB. "
                 f"simulation-distance is the bigger TPS lever so it's kept "
@@ -935,6 +907,7 @@ async def api_players(_: web.Request) -> web.Response:
         data["known"] = await asyncio.to_thread(_known_players, data.get("players") or [])
         # With the whitelist on, a name on no list cannot join; the row says so.
         data["whitelist_on"] = _read_properties().get("white-list", "").lower() == "true"
+        data["waiting"] = _next_join().list()
     return web.json_response(data)
 
 
@@ -944,7 +917,7 @@ async def api_players(_: web.Request) -> web.Response:
 # didn't change." (The world would need to be re-generated for these to
 # matter; create a new world from the Worlds tab instead.)
 WORLD_GEN_ONLY_KEYS = frozenset({
-    "level-seed", "level-type", "level-name",
+    "level-seed", "level-type",
     "initial-enabled-packs", "initial-disabled-packs",
 })
 
@@ -957,7 +930,6 @@ LIVE_PROPS = frozenset({"difficulty", "gamemode", "white-list"})
 # small under it. A key not named here is shown as its words ("server-port"
 # reads "Server port").
 PROP_LABELS: dict[str, str] = {
-    "level-name": "World name",
     "motd": "Server list message",
     "gamemode": "Game mode",
     "force-gamemode": "Force game mode on join",
@@ -1000,8 +972,9 @@ async def api_properties_get(_: web.Request) -> web.Response:
     props = _read_properties()
     # A line break shows as the `\n` that is typed for one: a text field drops
     # it. Saving takes the escapes back out, so a backslash is shown as two.
+    # The world's name is said above the list, with where to change it.
     safe = {k: v.replace("\\", "\\\\").replace("\n", "\\n") for k, v in props.items()
-            if k not in ("rcon.password", "management-server-secret")}
+            if k not in ("rcon.password", "management-server-secret", "level-name")}
     # Expose the type metadata so the panel can render typed widgets — a
     # `<select>` for `gamemode` / `difficulty` / `level-type`, a number
     # input for view-distance, a checkbox-like select for bools — instead
@@ -1453,7 +1426,7 @@ async def api_say(request: web.Request) -> web.Response:
     try:
         reply = await _rcon_command(f"say {message}")
     except Exception as exc:  # noqa: BLE001
-        return web.json_response({"error": f"the server did not answer ({exc})"}, status=500)
+        return web.json_response({"error": str(exc)}, status=500)
     return web.json_response({"reply": reply})
 
 
@@ -1495,8 +1468,7 @@ async def api_restart(_: web.Request) -> web.Response:
         return web.json_response({"ok": True, "note": "server stopping; run.sh will restart"})
     except Exception as exc:  # noqa: BLE001
         flag.unlink(missing_ok=True)
-        return web.json_response({"error": f"The server did not answer ({exc}), so it was "
-                                           "not restarted. It may still be starting."}, status=500)
+        return web.json_response({"error": f"{exc} It was not restarted."}, status=500)
 
 
 async def api_stop(_: web.Request) -> web.Response:
@@ -1509,8 +1481,7 @@ async def api_stop(_: web.Request) -> web.Response:
         return web.json_response({"ok": True})
     except Exception as exc:  # noqa: BLE001
         flag.unlink(missing_ok=True)
-        return web.json_response({"error": f"The server did not answer ({exc}), so it was "
-                                           "not stopped. It may still be starting."}, status=500)
+        return web.json_response({"error": f"{exc} It was not stopped."}, status=500)
 
 
 async def api_backup(_: web.Request) -> web.Response:
@@ -1534,21 +1505,34 @@ async def api_backup(_: web.Request) -> web.Response:
 PLAYS_CAP = 4000
 
 
-def _plays_since(since: float) -> list[dict]:
+def _plays_since(since: float) -> tuple[list[dict], int]:
     """Every join and leave this world's journal recorded from `since` on
     (`t`, `player`), oldest first: when somebody was on, which a snapshot
-    taken on the hour cannot say."""
+    taken on the hour cannot say. And from when on that is all of them: the
+    journal began with some version of this add-on, and the list has an end."""
     journal = _world().journal
     first = journal.day_of(since)
     out: list[dict] = []
-    for day in sorted(d for d in journal.days(limit=400) if d >= first):
+    days = sorted(journal.days(limit=400))
+    began = (time.mktime(time.strptime(days[0], "%Y-%m-%d")) if days else time.time())
+    for day in (d for d in days if d >= first):
         for ev in journal.events(day):
             t = ev.get("t")
             if (ev.get("kind") in ("join", "leave") and isinstance(t, (int, float))
                     and t >= since and isinstance(ev.get("player"), str)
                     and VALID_PLAYER_NAME.match(ev["player"])):
                 out.append({"t": int(t), "player": ev["player"]})
-    return out[-PLAYS_CAP:]
+    if len(out) > PLAYS_CAP:
+        out = out[-PLAYS_CAP:]
+        began = out[0]["t"]
+    return out, int(began)
+
+
+async def _history_bytes(git_dir: Path) -> int | None:
+    """How much disk space the snapshot history takes, as git counts it."""
+    rc, out = await _run("git", "-C", str(git_dir), "count-objects", "-v")
+    sizes = re.findall(r"^size(?:-pack)?: (\d+)$", out, re.M)
+    return sum(map(int, sizes)) * 1024 if rc == 0 and sizes else None
 
 
 async def api_backups_list(request: web.Request) -> web.Response:
@@ -1576,6 +1560,7 @@ async def api_backups_list(request: web.Request) -> web.Response:
                 # on; an older snapshot has neither (None: not recorded).
                 who = re.search(r"^Players online names: (.{1,2000})$", parts[3], re.M)
                 size = re.search(r"^World size: (\d{1,15})$", parts[3], re.M)
+                holds = re.search(r"^Holds: world, ", parts[3], re.M)
                 names = None
                 if players == 0:
                     names = []
@@ -1588,16 +1573,20 @@ async def api_backups_list(request: web.Request) -> web.Response:
                     "players": players,
                     "online": names,
                     "size": int(size.group(1)) if size else None,
+                    "world_only": not holds,
                 })
         # Listed, not deleted: quiet stretches fold into one row a day,
         # never across a join or leave the journal recorded.
         oldest = result["git"][-1]["ts"] if result["git"] else time.time()
-        plays = await asyncio.to_thread(_plays_since, oldest - 86400)
+        plays, known_from = await asyncio.to_thread(_plays_since, oldest - 86400)
         result.update(snapshots.listing(result["git"], tz,
                                         len(result["git"]) >= snapshots.READ_LIMIT,
                                         plays=plays))
-        # The days between two listed days say who played in them (#2361).
+        # The days between two listed days say who played in them (#2361), as
+        # far back as that is known.
         result["plays"] = plays
+        result["plays_from"] = known_from
+        result["git_bytes"] = await _history_bytes(git_dir)
 
     archives_dir = MC_BACKUP_DIR / "archives"
     if archives_dir.is_dir():
@@ -1605,8 +1594,19 @@ async def api_backups_list(request: web.Request) -> web.Response:
             stat = p.stat()
             result["archives"].append({
                 "name": p.name, "size": stat.st_size, "ts": int(stat.st_mtime),
+                "world_only": not await asyncio.to_thread(_archive_has_extras, p),
             })
     return web.json_response(result)
+
+
+def _archive_has_extras(path: Path) -> bool:
+    """Whether an archive holds more than the world: backup.sh writes that first."""
+    try:
+        with tarfile.open(path, "r|gz") as tar:
+            first = tar.next()
+        return first is not None and first.name.split("/")[0] == world_extras.EXTRAS
+    except (OSError, EOFError, tarfile.TarError, zlib.error):
+        return False
 
 
 async def _backup_before_restore() -> str:
@@ -1700,7 +1700,8 @@ async def _run(*args: str, env: dict | None = None) -> tuple[int, str]:
 
 
 async def _stage_git(sha: str, stage: Path) -> str:
-    """Write a snapshot's world folders into `stage`; the world's folder name.
+    """Write a snapshot's world folders, and what it holds beside them, into
+    `stage`; the world's folder name.
 
     With an index and a work tree of its own, so the backup repository keeps
     the files and the index it has.
@@ -1721,7 +1722,8 @@ async def _stage_git(sha: str, stage: Path) -> str:
                             _level_name())
     if level is None:
         raise RestoreError("That snapshot holds no world (no level.dat).")
-    wanted = [level + s for s in _DIMENSIONS if level + s in folders]
+    wanted = [f for f in (*(level + s for s in _DIMENSIONS), world_extras.EXTRAS)
+              if f in folders]
     rc, out = await _run(*repo, "ls-tree", "-r", "-l", sha, "--", *wanted)
     sizes = re.findall(r"^\S+ blob \S+ +(\d+)\t", out, re.M)
     need, free = sum(map(int, sizes)), shutil.disk_usage(stage).free
@@ -1750,11 +1752,14 @@ async def _stage_archive(name: str, stage: Path) -> str:
 
 
 def _swap_worlds(stage: Path, was: str, now: str) -> None:
-    """Put the staged folders where the live ones are. The live ones move into
-    `stage` first, a dimension the snapshot does not have included, and an
-    error moves everything back. Cut off half way, run.sh does that at the
-    next start: `old` is there for as long as the swap is not finished, with
-    an empty folder for a dimension the world did not have."""
+    """Put the staged folders where the live ones are, and the settings and
+    records staged with them (world_extras.py) over the live files. The live
+    ones move into `stage` first, a dimension the snapshot does not have
+    included, and an error moves everything back. Cut off half way, run.sh does
+    that at the next start: `old` is there for as long as the swap is not
+    finished, with an empty folder for a dimension the world did not have;
+    `old_files` has the files, laid out as in the server folder, and `added`
+    names the ones there were none of."""
     moved: list[tuple[Path, Path]] = []
     (stage / "old").mkdir()
     try:
@@ -1767,6 +1772,21 @@ def _swap_worlds(stage: Path, was: str, now: str) -> None:
                 if src.exists():
                     os.rename(src, dst)
                     moved.append((dst, src))
+        extras = stage / "new" / world_extras.EXTRAS
+        if extras.is_dir():
+            pairs, gone = world_extras.restore_plan(extras, MC_SERVER_DIR, was, now)
+            (stage / "added").write_text("".join(
+                f"{live.relative_to(MC_SERVER_DIR)}\0" for _, live in pairs if not live.exists()))
+            swaps = []
+            for staged, live in [*((None, live) for live in gone), *pairs]:
+                if live.exists():
+                    swaps.append((live, stage / "old_files" / live.relative_to(MC_SERVER_DIR)))
+                if staged is not None:
+                    swaps.append((staged, live))
+            for src, dst in swaps:
+                dst.parent.mkdir(parents=True, exist_ok=True)
+                os.rename(src, dst)
+                moved.append((dst, src))
         os.rename(stage / "old", stage / "done")
     except OSError:
         for src, dst in reversed(moved):
@@ -1785,6 +1805,8 @@ async def _restore(ref: str, stage_from) -> web.Response:
             raise RestoreError("The server did not stop in time. Try again in a minute.")
         try:
             await asyncio.to_thread(_swap_worlds, stage, was, _level_name())
+            if _ATLAS["atlas"] is not None:
+                await asyncio.to_thread(_ATLAS["atlas"].world_changed)
         finally:
             _release_hold()
     except RestoreError as exc:
@@ -1794,7 +1816,10 @@ async def _restore(ref: str, stage_from) -> web.Response:
                                  status=500)
     finally:
         # A folder that could not go back is the only copy: run.sh tries again.
-        if not any((stage / "old").glob("*/*")):
+        left = [*(stage / "old").glob("*/*")]
+        if (stage / "old").is_dir():
+            left += [p for p in (stage / "old_files").rglob("*") if p.is_file()]
+        if not left:
             await asyncio.to_thread(shutil.rmtree, stage, True)
     return web.json_response({"ok": True, "restored": ref})
 
@@ -2870,6 +2895,92 @@ def _active_pack() -> str:
     return url.rsplit("/pack/", 1)[1] if "/pack/" in url else ""
 
 
+# What the add-on list has to ask for rather than read (addon_facts.py). The
+# tab asks for the list every five seconds, so the server is asked and its log
+# read on at most every FACTS_S, and plugin data is measured, in the
+# background, at most every DATA_SIZES_S: a map plugin's is many thousands of
+# files.
+FACTS_S = 20
+DATA_SIZES_S = 900
+_ADDON_FACTS: dict = {"at": 0.0, "asked": 0, "packs_off": set(), "log": None,
+                      "data": {}, "data_at": 0.0, "task": None, "data_task": None}
+
+
+async def _look_up_addon_facts(ctx: addons.Context) -> None:
+    facts = _ADDON_FACTS
+    facts["asked"] += 1
+    asked = facts["asked"]
+    reply = None
+    if _server_launch()[0]:
+        try:
+            reply = await _rcon_command("minecraft:datapack list enabled")
+        except Exception:  # noqa: BLE001 — starting, or not answering: the save says
+            reply = None
+    if facts["log"] is None:
+        facts["log"] = addon_facts.LogComplaints(MC_SERVER_DIR / "logs" / "latest.log")
+    off, _ = await asyncio.gather(
+        asyncio.to_thread(
+            addon_facts.packs_off,
+            addons.destination("datapack", ctx.server_dir, ctx.level_name, ctx.packs_dir),
+            ctx.server_dir / ctx.level_name / "level.dat", reply, mcmap.read_nbt_file),
+        asyncio.to_thread(facts["log"].read))
+    if facts["asked"] == asked:  # else the packs were reloaded meanwhile
+        facts.update(at=time.time(), packs_off=off)
+
+
+async def _measure_plugin_data(ctx: addons.Context) -> None:
+    level = ctx.level_name
+    _ADDON_FACTS["data"] = await asyncio.to_thread(
+        addon_facts.data_sizes, ctx.server_dir,
+        {level, level + "_nether", level + "_the_end"}, addons._ident)
+    _ADDON_FACTS["data_at"] = time.time()
+
+
+async def _addon_facts(ctx: addons.Context) -> None:
+    """Bring _ADDON_FACTS up to date, without keeping the list waiting for a
+    server that is slow to answer: the next one has it."""
+    facts = _ADDON_FACTS
+    task = facts["task"]
+    if (task is None or task.done()) and time.time() - facts["at"] > FACTS_S:
+        task = facts["task"] = asyncio.create_task(_look_up_addon_facts(ctx))
+    if task is not None and not task.done():
+        await asyncio.wait({task}, timeout=2)
+    data = facts["data_task"]
+    if (data is None or data.done()) and time.time() - facts["data_at"] > DATA_SIZES_S:
+        facts["data_task"] = asyncio.create_task(_measure_plugin_data(ctx))
+
+
+async def _reload_packs() -> bool:
+    """Have the running server read this world's data packs again; False when
+    it is not there to ask."""
+    try:
+        await _rcon_command("minecraft:reload")
+        return True
+    except Exception:  # noqa: BLE001 — stopped, or still starting
+        return False
+    finally:
+        _ADDON_FACTS["asked"] += 1
+        _ADDON_FACTS["at"] = 0.0
+
+
+async def _enable_pack(ctx: addons.Context, name: str) -> str:
+    """Switch on a data pack that is in its folder but that the world keeps
+    switched off; what to tell the person when it stays off, "" when it is on."""
+    await _look_up_addon_facts(ctx)
+    if name not in _ADDON_FACTS["packs_off"]:
+        return ""
+    quoted = name.replace("\\", "\\\\").replace('"', '\\"')
+    try:
+        said = await _rcon_command(f'minecraft:datapack enable "file/{quoted}"')
+    except Exception:  # noqa: BLE001
+        return ("This world has it turned off, and only the running server can turn it on. "
+                "Start the server, then turn it on.")
+    await _look_up_addon_facts(ctx)
+    if name not in _ADDON_FACTS["packs_off"]:
+        return ""
+    return f"The server did not turn it on. {said.strip()}".strip()
+
+
 def _world_contents(ctx: addons.Context) -> dict:
     running, started = _server_launch()
     # Who made each data pack, from the records: the scripts written through
@@ -2879,11 +2990,12 @@ def _world_contents(ctx: addons.Context) -> dict:
         spyglass.PACK_SOURCE.parent)
     return addons.world_contents(ctx, running=running, started_at=started,
                                  active_pack=_active_pack(), changes=_addon_changes(),
-                                 origins=origins)
+                                 origins=origins, facts=_ADDON_FACTS)
 
 
 async def api_addons(_: web.Request) -> web.Response:
     ctx = _addon_context()
+    await _addon_facts(ctx)
     kinds = addons.kinds_for(ctx.server_type)
     return web.json_response({
         "server_type": ctx.server_type,
@@ -3007,7 +3119,7 @@ async def api_server_software_update(request: web.Request) -> web.Response:
                     {"error": f"Could not change the version setting: {err}"}, status=502)
     elif not soft["auto_update"]:
         notes.append("auto_update_server is off in Configuration, so the server itself "
-                     "keeps its build; Geyser, Floodgate and ViaVersion still update.")
+                     "keeps its build; the plugins under it still update.")
     err = await _supervisor_restart_self()
     if err:
         return web.json_response({"error": f"The add-on did not restart: {err}"}, status=502)
@@ -3063,10 +3175,7 @@ async def api_addons_remove_file(request: web.Request) -> web.Response:
         _write_properties(props, "Resource pack removed via add-ons")
         _under(_geyser_packs(), Path(name).stem + ".mcpack").unlink(missing_ok=True)
     if kind == "datapack":
-        try:
-            await _rcon_command("minecraft:reload")
-        except Exception:  # noqa: BLE001
-            pass
+        await _reload_packs()
     elif row["status"] != "unused":
         _note_change("removed", kind, row["title"])
     return web.json_response({"ok": True, "removed": row["title"],
@@ -3096,15 +3205,17 @@ async def api_addons_turn(request: web.Request) -> web.Response:
     if not on and not row.get("can_turn_off"):
         return web.json_response(
             {"error": row.get("keep_why") or "That one cannot be turned off here."}, status=409)
-    try:
-        addons.set_enabled(ctx, kind, row["file"], on)
-    except addons.AddonError as exc:
-        return web.json_response({"error": str(exc)}, status=409)
-    if kind == "datapack":
+    if not (on and row.get("off_in_world")):
         try:
-            await _rcon_command("minecraft:reload")
-        except Exception:  # noqa: BLE001 — a stopped server reads the folder when it starts
-            pass
+            addons.set_enabled(ctx, kind, row["file"], on)
+        except addons.AddonError as exc:
+            return web.json_response({"error": str(exc)}, status=409)
+    if kind == "datapack":
+        # A stopped server reads the folder when it starts.
+        await _reload_packs()
+        refused = await _enable_pack(ctx, addons._on_name(kind, row["file"])) if on else ""
+        if refused:
+            return web.json_response({"error": refused}, status=409)
     else:
         _note_change("turned on" if on else "turned off", kind, row["title"])
     return web.json_response({"ok": True, "title": row["title"], "on": on,
@@ -3160,11 +3271,9 @@ async def _after_install(kind: str, rows: list[dict], ctx: addons.Context) -> di
     notes: list[str] = []
     restart = kind in ("plugin", "mod")
     if kind == "datapack":
-        try:
-            await _rcon_command("minecraft:reload")
-            notes.append("Data packs reloaded — it is live for everyone now.")
-        except Exception:  # noqa: BLE001 — the server may simply be stopped
-            notes.append("It takes effect the next time the server starts.")
+        notes.append("Data packs reloaded — it is live for everyone now."
+                     if await _reload_packs() else
+                     "It takes effect the next time the server starts.")
     if (kind == "resourcepack" and rows and rows[-1].get("required_by")
             and _active_pack() not in ("", rows[-1]["file"])):
         # It came along with something else, and a world offers one pack.
@@ -3301,10 +3410,7 @@ async def api_addons_remove(request: web.Request) -> web.Response:
         mcpack = _geyser_packs() / (Path(row["file"]).stem + ".mcpack")
         mcpack.unlink(missing_ok=True)
     if row["kind"] == "datapack":
-        try:
-            await _rcon_command("minecraft:reload")
-        except Exception:  # noqa: BLE001
-            pass
+        await _reload_packs()
     else:
         notes.append("Restart the server for it to unload.")
         _note_change("removed", row["kind"], row["title"])
@@ -3430,7 +3536,8 @@ def _find_world_root(extracted: Path) -> Path | None:
 
 def _imported_properties(path: Path) -> dict[str, str]:
     """The settings in a zip's server.properties this panel would let a
-    person make, checked the same way; anything else stays behind."""
+    person make, checked the same way, and the name of the world folder in
+    it; anything else stays behind."""
     try:
         lines = path.read_text(errors="replace").splitlines()
     except OSError:
@@ -3439,8 +3546,8 @@ def _imported_properties(path: Path) -> dict[str, str]:
     for line in lines:
         key, eq, value = line.partition("=")
         key, value = key.strip(), _unescape_java_property(value)
-        if eq and key in EDITABLE_PROPS and (
-                key == "motd" or _validate_prop_value(key, value, EDITABLE_PROP_TYPES[key]) is None):
+        kind = "str" if key == "level-name" else EDITABLE_PROP_TYPES.get(key)
+        if eq and kind and (key == "motd" or _validate_prop_value(key, value, kind) is None):
             out[key] = value
     pack = re.search(r"/pack/([^/]+)$", out.get("resource-pack", ""))
     if pack and not (VALID_PACK_NAME.match(pack.group(1))
@@ -3811,6 +3918,7 @@ def _world() -> "mcworld.WorldCollector":
             log_paths=[MC_SERVER_DIR / "logs" / "latest.log", MC_CONSOLE_LOG],
             backup_dir=MC_BACKUP_DIR, level_name=_level_name, read_nbt=mcmap.read_nbt_file)
         col.live = _live_players
+        col.live_world = lambda: _sight().overworld()
         _WORLD["collector"] = col
     return col
 
@@ -3831,6 +3939,10 @@ def _world_loop(stop) -> None:
         except Exception as exc:  # noqa: BLE001 — nor is one bad beat of the companion's
             logging.warning("companion: %s", _for_log(str(exc)))
         try:
+            _next_join_step(col)
+        except Exception as exc:  # noqa: BLE001 — nor of what waits for a join
+            logging.warning("next join: %s", _for_log(str(exc)))
+        try:
             pointer.step()
         except Exception as exc:  # noqa: BLE001 — nor the spyglass's
             logging.warning("spyglass: %s", _for_log(str(exc)))
@@ -3839,6 +3951,125 @@ def _world_loop(stop) -> None:
         except Exception as exc:  # noqa: BLE001 — nor the atlas's
             logging.warning("atlas: %s", _for_log(str(exc)))
     col.close()
+
+
+_NEXT_JOIN: dict = {}
+# How the server says a waiting game mode or item went through; it says
+# nothing at all when nothing had to change.
+_WENT_THROUGH = {"gamemode": re.compile(r"set\b|$", re.I), "give": re.compile(r"gave\b|$", re.I)}
+
+
+def _next_join() -> "nextjoin.NextJoin":
+    # One for the world thread and the requests alike: `setdefault` keeps the
+    # first when both ask at once.
+    return _NEXT_JOIN.get("waiting") or _NEXT_JOIN.setdefault(
+        "waiting", nextjoin.NextJoin(_world().data_dir))
+
+
+def _next_join_step(col) -> None:
+    """Carries out what waited for whoever is on now, beside the world
+    thread: a skin alone can take half a minute."""
+    import threading
+    waiting = _next_join()
+    for item in waiting.expired():
+        col.record({"kind": "next_join", "player": item["player"], "text":
+                    f"{item['player']} did not join for {nextjoin.KEEP_S // 86400} days, so what "
+                    f"was waiting was dropped: {nextjoin.describe(item)}."})
+    if not col.reachable:
+        return
+    due = waiting.due(dict(col.sessions))
+    if due:
+        threading.Thread(target=_next_join_deliver, args=(col, waiting, due),
+                         name="next-join", daemon=True).start()
+
+
+def _next_join_deliver(col, waiting, due: list) -> None:
+    for player, item in due:
+        what = nextjoin.describe(item) + (f" (asked by {item['by']})" if item.get("by") else "")
+        try:
+            note = _next_join_do(player, item)
+            text = f"{player} is on, so what was waiting was done: {what}.{note}"
+        except Exception as exc:  # noqa: BLE001 — whatever stopped it is what is said
+            why = (str(exc).strip() or "The server did not answer").splitlines()[0][:200]
+            again = waiting.refused(item, why)
+            text = (f"{player} is on, but what was waiting did not go through: {what}. "
+                    f"{why.rstrip('.')}. "
+                    + ("It is tried again the next time they join." if again else
+                       "It is not tried again."))
+        col.record({"kind": "next_join", "player": player, "text": text[:400]})
+    col.write()
+
+
+def _next_join_do(player: str, item: dict) -> str:
+    """One waiting change, carried out; raises with the reason when the
+    server did not take it. Answers what is not certain about it, or ''."""
+    kind = item["kind"]
+    if kind == "message":
+        out = _companion().say(player, item["message"], item.get("name"), item.get("colour"),
+                               bool(item.get("chime")), item.get("by") or "")
+        if not out["sent"]:
+            raise RuntimeError("They left before it could be said.")
+        return ""
+    if kind == "skin":
+        if skins.installed(MC_SERVER_DIR) is False:
+            raise RuntimeError(skins.NOT_INSTALLED)
+        out = skins.apply(_rcon_sync, item["skin"], player, MC_CONSOLE_LOG, MC_SERVER_DIR)
+        if out["worked"] is False:
+            raise RuntimeError(out["reply"])
+        return "" if out["worked"] else \
+            f" {skins.unsure(MC_SERVER_DIR, player, skins.SKIN_WAIT_S)}"
+    who = companion.quote_name(player)
+    reply = console_reply.plain(_rcon_sync(
+        f"minecraft:gamemode {item['gamemode']} {who}" if kind == "gamemode" else
+        f"minecraft:give {who} {item['item']} {item['amount']}") or "").strip()
+    if not _WENT_THROUGH[kind].match(reply):
+        raise RuntimeError(reply)
+    return ""
+
+
+def _wait_for_join(player: str, kind: str, asked: dict, by: str = "") -> tuple[dict, str]:
+    """Keeps one change for a player's next join: it, and what to say of it."""
+    if kind == "skin" and skins.installed(MC_SERVER_DIR) is False:
+        raise nextjoin.NextJoinError(skins.NOT_INSTALLED)
+    name = nextjoin.same_player(player, [p["name"] for p in _known_players([])])
+    known, name = name is not None, name or player
+    item = _next_join().add(name, kind, asked, by)
+    _world().write()
+    return item, (f"{name} is not playing, so this waits for the next time they join, for up to "
+                  f"{nextjoin.KEEP_S // 86400} days. The panel's Players tab shows it, and can "
+                  "cancel it."
+                  + ("" if known else
+                     f" Nobody called {name} has played here yet, so check the name."))
+
+
+def _playing(player) -> bool:
+    return nextjoin.same_player(player, list(_world().sessions)) is not None
+
+
+async def api_next_join_add(request: web.Request) -> web.Response:
+    """Keep a change until its player joins; `{on: true}`, and nothing kept,
+    when they are playing: whoever asks then does it the ordinary way."""
+    body = await _json_body(request)
+    player = str(body.get("player") or "").strip()
+    if _playing(player):
+        return web.json_response({"on": True})
+    try:
+        item, note = await asyncio.to_thread(_wait_for_join, player, str(body.get("kind") or ""),
+                                             body, str(body.get("by") or ""))
+    except nextjoin.NextJoinError as exc:
+        return web.json_response({"error": str(exc)}, status=400)
+    return web.json_response({"waiting": item, "note": note}, status=201)
+
+
+async def api_next_join_cancel(request: web.Request) -> web.Response:
+    item = await asyncio.to_thread(_next_join().cancel, request.match_info["id"])
+    if item is None:
+        return web.json_response({"error": "That is not waiting any more."}, status=404)
+    col = _world()
+    col.record({"kind": "next_join", "player": item["player"], "text":
+                f"Cancelled before {item['player']} joined: {nextjoin.describe(item)}."})
+    await asyncio.to_thread(col.write)
+    return web.json_response({"cancelled": item["id"]})
 
 
 async def _start_world_watch(_app: web.Application) -> None:
@@ -4153,13 +4384,17 @@ def _parts_thought(hands, player: str, state: str, text: str) -> None:
         pass
 
 
+def _said(ev: dict) -> str:
+    """What a chat line says, without the name in front of it."""
+    return str((ev.get("said") if ev.get("said") is not None
+                else str(ev.get("text") or "").split(": ", 1)[-1]) or "")
+
+
 def _hear_parts(ev: dict, hands) -> dict | None:
     """A chat line through the player's message in parts (companion.ChatParts):
     the line as it was, the whole message on "end", or None while it is held."""
     player = str(ev.get("player") or "")
-    said = ev.get("said") if ev.get("said") is not None \
-        else str(ev.get("text") or "").split(": ", 1)[-1]
-    what, got = hands.parts.hear(player, str(said or ""))
+    what, got = hands.parts.hear(player, _said(ev))
     if what == "held":
         _parts_thought(hands, player, "working",
                        f"Got part {got}. Say end when you're done, or cancel.")
@@ -4174,9 +4409,12 @@ def _hear_parts(ev: dict, hands) -> dict | None:
 
 
 def _on_world_event(ev: dict) -> None:
+    hands = _COMPANION["hands"]
+    if (ev.get("kind") == "chat" and ev.get("player") and hands is not None
+            and hands.hear_number(ev["player"], _said(ev))):
+        return      # an answer to its question, not something said to anybody
     if not _ha_events_on():
         return
-    hands = _COMPANION["hands"]
     if (ev.get("kind") == "chat" and ev.get("player") and hands is not None
             and hands.identity().get("active")):
         ev = _hear_parts(ev, hands)
@@ -4341,10 +4579,10 @@ def _companion() -> "companion.Companion":
     if hands is None or hands.col is not col:
         hands = companion.Companion(col, emit=_companion_emit, snapshot=_companion_snapshot,
                                     modern=_companion_modern, reader=_companion_reader,
-                                    reading=fresh_read,
+                                    reading=fresh_read, menu=lambda p: _sight().choice(p),
                                     item_syntax=_companion_item_syntax)
         col.on_event = _on_world_event
-        col.extra = lambda: {"companion": hands.brief()}
+        col.extra = lambda: {"companion": hands.brief(), "next_join": _next_join().list()}
         _COMPANION["hands"] = hands
     return hands
 
@@ -4407,8 +4645,10 @@ def companion_headline(status: dict, brain: bool | None, listening: dict) -> dic
     if state == "asking":
         q = status.get("open_question") or {}
         return {"code": "asking", "show": True, "text": (
-            f"{name} is asking {q.get('person') or 'someone'} a question — they answer by "
-            "standing on a picture.")}
+            f"{name} is asking {q.get('person') or 'someone'} a question. They answer by "
+            + {"menu": "tapping an item on their screen.",
+               "chat": "typing its number in chat."}.get(q.get("shown"),
+                                                         "standing on a picture."))}
     if state == "acting":
         return {"code": "acting", "show": True, "text": f"{name} is in the world now."}
     online = status.get("online") or []
@@ -4448,13 +4688,26 @@ async def api_companion_identity(request: web.Request) -> web.Response:
 
 async def api_companion_say(request: web.Request) -> web.Response:
     body = await _json_body(request)
+    to = body.get("to") or "everyone"
+    by = str(body.get("by") or "")
+    later: dict = {}
     try:
+        if body.get("next_join"):
+            names = [nextjoin.player_name(n) for n in (to if isinstance(to, list) else [to])]
+            to = [n for n in names if _playing(n)]
+            kept = [await asyncio.to_thread(_wait_for_join, n, "message", body, by)
+                    for n in names if n not in to]
+            if kept:
+                later = {"waiting": [item for item, _ in kept],
+                         "note": " ".join(note for _, note in kept)}
+            if not to:
+                return web.json_response({"sent": [], "missing": [], **later})
         result = await asyncio.to_thread(
-            _companion().say, body.get("to") or "everyone", body.get("message"),
-            body.get("name"), body.get("colour"), bool(body.get("chime")), str(body.get("by") or ""))
-    except companion.CompanionError as exc:
+            _companion().say, to, body.get("message"),
+            body.get("name"), body.get("colour"), bool(body.get("chime")), by)
+    except (companion.CompanionError, nextjoin.NextJoinError) as exc:
         return _companion_error(exc)
-    return web.json_response(result)
+    return web.json_response({**result, **later})
 
 
 async def api_companion_appear(request: web.Request) -> web.Response:
@@ -4482,7 +4735,7 @@ async def api_companion_ask(request: web.Request) -> web.Response:
     online = q["player"] in _world().sessions
     who = q.get("person") or q["player"]
     return web.json_response({"question": q, "note": (
-        f"Two pads go beside {who} now." if online else
+        f"{who} is being asked now." if online else
         f"{who} is not on; the question waits for the next time they play.")}, status=201)
 
 
@@ -4986,6 +5239,8 @@ def build_app() -> web.Application:
     # API
     app.router.add_get("/api/status", api_status)
     app.router.add_get("/api/players", api_players)
+    app.router.add_post("/api/next-join", api_next_join_add)
+    app.router.add_delete("/api/next-join/{id}", api_next_join_cancel)
     app.router.add_get("/api/properties", api_properties_get)
     app.router.add_post("/api/properties", api_properties_post)
     app.router.add_get("/api/recommend", api_recommend_get)

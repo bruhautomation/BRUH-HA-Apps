@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.2.25
+
+### Fixed
+
+- On a first install, Home Assistant no longer logs that the BRUH Cooking integration was not found. It is offered for setup after the restart. (#2797)
+
 ## 0.2.24
 
 ### Changed

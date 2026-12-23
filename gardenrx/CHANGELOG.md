@@ -1,5 +1,15 @@
 # Changelog
 
+## 0.3.1
+
+### Fixed
+
+- On the Spray page, crops you have not picked no longer look selected in the dim and dark themes, and their empty tick boxes can be seen. (#2647)
+- Harvest no longer lists a finished crop as Still developing, and a card with one or two crops now names them. (#2646)
+- Today and Weather now name the same next spray and date, and say which day in the forecast first suits it instead of calling the date a spray window. (#2645)
+- The badge on the Rainfall card now says it is about the last 30 days, so a wet month no longer seems to contradict a dry week. (#2642)
+- On a first install, Home Assistant no longer logs that the GardenRX integration was not found. It is offered for setup after the restart. (#2797)
+
 ## 0.3.0
 
 ### Added

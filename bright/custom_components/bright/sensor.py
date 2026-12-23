@@ -23,7 +23,7 @@ async def async_setup_entry(
 
 class BrightShowStatusSensor(CoordinatorEntity[BrightCoordinator], SensorEntity):
     """What BRight is doing right now: idle, starting, playing, party,
-    preview, manual or error."""
+    preview, manual or error, or stopped when the app is not there."""
 
     _attr_has_entity_name = True
     _attr_translation_key = "show_status"
@@ -63,4 +63,11 @@ class BrightShowStatusSensor(CoordinatorEntity[BrightCoordinator], SensorEntity)
             "parties": data.get("parties") or [],
             "playback_warning": data.get("playback_warning"),
             "error": data.get("error"),
+            # Whether a show started without naming a speaker has one to
+            # play on (None: not known), and if not why, in the words the
+            # panel uses beside its Play buttons.
+            "can_play": data.get("can_play"),
+            "cannot_play_reason": data.get("cannot_play_reason"),
+            "missing_speaker": data.get("missing_speaker"),
+            "replacement": data.get("replacement"),
         }

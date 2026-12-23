@@ -272,6 +272,34 @@ class Panel:
             return default
         return held[0]
 
+    def on_paper(self, label: dict) -> dict:
+        """A template's label with the stock it prints on.
+
+        One that names no stock (`templates.food_template`) prints where
+        typed text does, and its text fills that label the way a typed word
+        does, so one template fits every roll. When the label chosen for text
+        is in neither roll that is the left roll's, as the Quick tab and the
+        card show it.
+        """
+        if label.get("stock"):
+            return label
+        stock_id = self.quick_stock()
+        held = [r.stock for r in self.bays() if r.stock]
+        if held and stock_id not in held:
+            stock_id = held[0]
+        entry = self.stocks.get(stock_id)
+        if entry is None:
+            return {**label, "stock": stock_id}
+        across, feed = self._stock_row(entry)["drawable_mm"]
+        rotate = entry.natural_turn
+        width, height = (feed, across) if rotate in (90, 270) else (across, feed)
+        return label_doc.Label.from_dict({
+            **label, "stock": stock_id, "rotate": rotate, "elements": [
+                {**e, "x_mm": 0, "y_mm": 0, "w_mm": width, "h_mm": height,
+                 "props": {"font": self.settings.get("default_font"),
+                           **(e.get("props") or {})}}
+                for e in label.get("elements") or []]}).as_dict()
+
     def stock_to_test(self, side: str) -> str:
         """The stock a check or calibration print is about when none is
         named: what that side holds, or else what a text print would use."""
@@ -452,11 +480,15 @@ class Panel:
 
     def template_rows(self) -> list[dict]:
         """The templates as the panel shows them, each with where its
-        numbered run last ended."""
+        numbered run last ended and, for one that fits any label, the label
+        it prints on now."""
         rows = []
         for template in self.templates.all():
             row = template.as_dict()
             row["last_number"] = self.last_number(template)
+            row["any_label"] = not template.label.get("stock")
+            row["label"] = self.on_paper(template.label)
+            row["stock"] = row["label"]["stock"]
             rows.append(row)
         return rows
 
@@ -562,7 +594,7 @@ class Panel:
             "templates": [
                 {"id": t.id, "name": t.name, "icon": t.icon,
                  "fields": [f.as_dict() for f in t.form()[1]],
-                 "stock": t.label.get("stock", ""), "copies": t.copies}
+                 "stock": self.on_paper(t.label)["stock"], "copies": t.copies}
                 for t in self.templates.all()],
             # Which label a text print with none named lands on, so the card
             # and the Quick tab start from the same roll (#1174).
@@ -1901,6 +1933,8 @@ async def h_template_put(request: web.Request) -> web.Response:
             default=str(declared.get(key, {}).get("default", "") or ""),
             hint=str(declared.get(key, {}).get("hint", "") or ""),
             multiline=bool(declared.get(key, {}).get("multiline", False)),
+            optional=bool(declared.get(key, {}).get("optional", False)),
+            days=bool(declared.get(key, {}).get("days", False)),
         )
         for key in found if key not in builtin
     ]
@@ -1939,7 +1973,16 @@ def _fill(state: Panel, template, payload: dict) -> tuple[dict, list[str]]:
     label, fields = template.form()
     defaults = {f.key: f.default for f in fields if f.default}
     merged = {**defaults, **{k: v for k, v in values.items() if v not in (None, "")}}
-    return template_store.apply_fields(label, merged)
+    for field in fields:
+        if field.days and field.key in merged:
+            day = template_store.days_from_today(merged[field.key])
+            if day is None:
+                raise _refuse(f"{template.name} works out a date from a whole "
+                              f"number of days, like 5.")
+            merged[field.key] = day
+    return template_store.apply_fields(
+        state.on_paper(label), merged,
+        optional=frozenset(f.key for f in fields if f.optional))
 
 
 async def h_template_preview(request: web.Request) -> web.Response:
@@ -2107,13 +2150,25 @@ async def h_settings_put(request: web.Request) -> web.Response:
 # ---------------------------------------------------------------------------
 # App
 # ---------------------------------------------------------------------------
+def _reason(response) -> str:
+    """The sentence a refusal answers with, for its line in the log."""
+    if getattr(response, "content_type", "") != "application/json":
+        return ""
+    try:
+        said = json.loads(response.body)["error"]
+    except (KeyError, TypeError, ValueError):
+        return ""
+    return _for_log(said, 300)
+
+
 class QuietAccessLogger(AbstractAccessLogger):
     """Successful polls are not news.
 
     The Lovelace card and the panel both poll `/api/state`, so at the default
     level a working install writes a line every couple of seconds and the
     add-on log becomes useless for the one thing it is for. Failures always
-    log, and `log_level: debug` turns everything back on.
+    log, on one line with the reason the caller was given, and
+    `log_level: debug` turns everything back on.
 
     It subclasses `AbstractAccessLogger` because `run_app` type-checks the
     class it is handed, and the version that shipped did not — it was a
@@ -2142,9 +2197,11 @@ class QuietAccessLogger(AbstractAccessLogger):
         if quiet:
             self.logger.debug("%s %s %s", method, _for_log(path), status)
             return
-        level = logging.WARNING if status >= 400 else logging.INFO
-        self.logger.log(level, "%s %s %s (%.0fms)", method, _for_log(path),
-                      status, time_taken * 1000)
+        failed = status >= 400
+        reason = _reason(response) if failed else ""
+        self.logger.log(logging.WARNING if failed else logging.INFO,
+                        "%s %s %s (%.0fms)%s", method, _for_log(path), status,
+                        time_taken * 1000, f": {reason}" if reason else "")
 
 
 def _asset(name: str, content_type: str):
@@ -2301,6 +2358,10 @@ def main() -> None:
 
     port = int(os.environ.get("BRUH_PRINT_PANEL_PORT", DEFAULT_PORT))
     state = Panel()
+    try:
+        state.templates.add_food()
+    except OSError as exc:
+        log.warning("Could not add the Food template: %s", exc)
     state.mirror_state()
 
     # "Listening" is said by the callback `run_app` invokes once every site

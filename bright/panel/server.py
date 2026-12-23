@@ -1425,9 +1425,17 @@ async def h_status_for_bridge(request: web.Request) -> web.Response:
     none of what "start the Friday party" needs. It answers with what is
     playing and the saved sets, each with its speaker and how many songs
     it names (0 for a set that plays a folder).
+
+    Both say whether there is a speaker to play on (`_can_play`), in the
+    page's own words: a caller that finds Play off can say why.
     """
     body = await _json_body(request)
     state = dict(_conductor().state or {})
+    # The last answer while a show runs, as in `_watch_speakers`.
+    speaker = _SPEAKER_SAID.get("answer") if state.get("active") else None
+    if speaker is None:
+        speaker = await _speakers()
+        speaker.pop("profiles")
     playing = {k: state.get(k) for k in
                ("status", "active", "lights_busy", "party",
                 "media_player") if k in state}
@@ -1435,7 +1443,7 @@ async def h_status_for_bridge(request: web.Request) -> web.Response:
         playing["title"] = state["track"]
     if body.get("parties_only") is True:
         return web.json_response({
-            "ok": True, "state": playing,
+            "ok": True, "state": playing, **speaker,
             "parties": [{"name": p.get("name"),
                          "media_player": p.get("media_player"),
                          "songs": len(p.get("tracks") or []),
@@ -1447,6 +1455,7 @@ async def h_status_for_bridge(request: web.Request) -> web.Response:
     return web.json_response({
         "ok": True,
         "state": playing,
+        **speaker,
         "parties": [p["name"] for p in parties_store.load()],
         "tracks": [{"name": t.get("name"), "file": t.get("file"),
                     "analyzed": bool(t.get("analyzed")), "has_show": bool(t.get("show"))}
@@ -3381,10 +3390,16 @@ def _without_ids(name: str) -> str:
     return " ".join(w for w in _name_words(name) if not _id_word(w)).strip()
 
 
+def _id_words(entity_id: str) -> str:
+    """The entity id after the dot, read as words: a speaker nobody named."""
+    words = str(entity_id).split(".", 1)[-1].replace("_", " ").strip()
+    return words[:1].upper() + words[1:]
+
+
 def _is_id_label(entity_id: str, label: str | None) -> bool:
     """Whether `label` is only the entity id after the dot read as words,
     which is what `_speaker_labels` falls back to when no name is known."""
-    words = str(entity_id).split(".", 1)[-1].replace("_", " ").strip()
+    words = _id_words(entity_id)
     said = str(label or "").strip().casefold()
     return not said or said in {words.casefold(),
                                 _without_ids(words).casefold()}
@@ -3413,11 +3428,7 @@ def _speaker_labels(profiles: list[dict], names: dict[str, str],
     plain: dict[str, str] = {}
     for profile in profiles:
         eid = profile.get("entity_id") or ""
-        given = names.get(eid) or ""
-        if not given:
-            # No name from Home Assistant: the id after the dot, as words.
-            given = eid.split(".", 1)[-1].replace("_", " ").strip()
-            given = given[:1].upper() + given[1:]
+        given = names.get(eid) or _id_words(eid)
         if not _is_technical(given):
             labels[eid] = given
             continue
@@ -3528,7 +3539,9 @@ def _likely_replacement(entity_id: str, identity: dict,
     return None
 
 
-async def h_cal_profiles(request: web.Request) -> web.Response:
+async def _speaker_profiles() -> list[dict]:
+    """Every calibration with its speaker's name and, once Home Assistant
+    answered, whether the speaker is still there and what replaced it."""
     profiles = calibration_store.all_profiles()
     # The speaker's own name beside its id, so a picker reads as a room and
     # not an entity. Best effort and never a wait: Shows, Party and
@@ -3604,7 +3617,116 @@ async def h_cal_profiles(request: web.Request) -> web.Response:
                                       "why": why}
     for profile in profiles:
         profile.pop("identity", None)
-    return web.json_response({"profiles": profiles})
+    return profiles
+
+
+# Why a speaker is thought to have replaced the gone one, said only where it
+# is a plain fact about the speaker. A match on the entity id less Home
+# Assistant's number (`renumbered`) is said with no reason: put as a sentence
+# it claimed how Home Assistant had added the speaker, which nobody saw.
+_MATCH_WHY = {
+    "same": "Home Assistant has it as the same speaker under a new name",
+    "device": "it is on the same device",
+    "name": "it has the same name",
+    "platform": "it is the only other speaker from the same integration",
+}
+
+
+def _can_play(profiles: list[dict]) -> dict:
+    """Whether a show started without naming a speaker has one to play on,
+    and if not why, which speaker went and which looks like the same one.
+
+    `can_play` is None while Home Assistant has not answered: "I could not
+    ask" is never "the speaker is gone"."""
+    answer = {"can_play": True, "cannot_play_reason": None,
+              "missing_speaker": None, "replacement": None}
+    newest = calibration_store.newest(profiles)
+    if newest is None:
+        return {**answer, "can_play": False,
+                "cannot_play_reason": "No speaker is calibrated yet. "
+                "Calibrating one takes a minute."}
+    if "present" not in newest:
+        return {**answer, "can_play": None,
+                "cannot_play_reason": "Home Assistant did not answer, so "
+                "BRight cannot tell whether its speaker is there."}
+    if newest["present"]:
+        return answer
+    gone = newest["entity_id"]
+    gone_name = newest.get("name") or _id_words(gone)
+    match = newest.get("replacement")
+    other = calibration_store.newest([p for p in profiles if p.get("present")])
+    if match:
+        why = _MATCH_WHY.get(match["why"])
+        then = (f"{match['name']} looks like the same speaker"
+                f"{': ' + why if why else ''}.")
+    elif other:
+        # Said with what ends it for good: the default stays the speaker
+        # measured last, so picking the other one is for this time only.
+        then = (f"{other['name']} is calibrated too: pick it, or delete the "
+                f"calibration of {gone_name} on Calibrate and BRight uses "
+                f"{other['name']} by itself.")
+    else:
+        then = ("No speaker there looks like it, so the one that replaced it "
+                "has to be calibrated.")
+    return {"can_play": False,
+            "cannot_play_reason": f"{gone_name}, the speaker BRight was "
+            f"calibrated on, is no longer in Home Assistant. {then}",
+            "missing_speaker": gone,
+            "replacement": match["entity_id"] if match else None}
+
+
+# The last answer (`_can_play`), and what Home Assistant was last told.
+_SPEAKER_SAID: dict = {}
+
+
+async def _speakers() -> dict:
+    """The one answer about the speakers, for the page, `bright.get_status`
+    and, through the file it leaves for Home Assistant, the status sensor."""
+    profiles = await _speaker_profiles()
+    answer = _can_play(profiles)
+    _SPEAKER_SAID["answer"] = answer
+    await asyncio.to_thread(_publish_speaker, answer)
+    return {"profiles": profiles, **answer}
+
+
+def _publish_speaker(answer: dict) -> None:
+    """Leave the answer where Home Assistant can read it, when it changed.
+
+    A file of its own: the conductor rewrites the show state from nothing at
+    every start and stop. With the integration switched off there is no
+    shared folder, and nobody to tell."""
+    target = SHARED_DIR / "speaker.json"
+    if not SHARED_DIR.is_dir() or (
+            answer == _SPEAKER_SAID.get("published") and target.is_file()):
+        return
+    try:
+        atomic_write.write_json(target, answer, indent=2)
+    except OSError as exc:
+        log.warning("could not tell Home Assistant about the speaker: %s", exc)
+        return
+    _SPEAKER_SAID["published"] = answer
+
+
+# How often the speaker is looked for while nobody has the page open.
+SPEAKER_WATCH_S = 60.0
+
+
+async def _watch_speakers() -> None:
+    """Notice a speaker that left Home Assistant, or came back.
+
+    Not while a show runs: it has its speaker, and reading every state of a
+    big house at once can make the next cue late."""
+    while True:
+        try:
+            if not _conductor().state.get("active"):
+                await _speakers()
+        except Exception as exc:  # noqa: BLE001 — looked for again in a minute
+            log.warning("could not look for the speaker: %s", exc)
+        await asyncio.sleep(SPEAKER_WATCH_S)
+
+
+async def h_cal_profiles(request: web.Request) -> web.Response:
+    return web.json_response(await _speakers())
 
 
 async def h_cal_move(request: web.Request) -> web.Response:
@@ -3667,6 +3789,7 @@ async def _on_startup(app: web.Application) -> None:
     sensor went on saying so until somebody opened the panel.
     """
     _conductor()
+    app["speaker_watch"] = asyncio.create_task(_watch_speakers())
 
 
 async def _on_shutdown(app: web.Application) -> None:
@@ -3676,6 +3799,7 @@ async def _on_shutdown(app: web.Application) -> None:
     gone, nothing can put the lights back, switch the laser off or silence
     the speaker.
     """
+    app["speaker_watch"].cancel()
     try:
         await asyncio.wait_for(_conductor().stop(use_scene=False), SHUTDOWN_S)
     except Exception as exc:  # noqa: BLE001 — the panel is going either way

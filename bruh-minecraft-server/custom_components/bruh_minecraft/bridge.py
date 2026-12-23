@@ -19,7 +19,19 @@ from typing import Any
 
 from homeassistant.exceptions import HomeAssistantError
 
-from .const import COMMAND_REQ_DIR, COMMAND_RES_DIR
+from .const import COMMAND_REQ_DIR, COMMAND_RES_DIR, STATS_FILE
+
+# The add-on writes its stats every few seconds: this old, it is not running.
+ALIVE_WITHIN = 60
+
+
+class Unanswered(TimeoutError):
+    """No answer in time. `taken` says whether the add-on had taken the
+    request up, and so may still be carrying it out."""
+
+    def __init__(self, message: str, taken: bool) -> None:
+        super().__init__(message)
+        self.taken = taken
 
 
 async def send_request(kind: str, payload: dict[str, Any], timeout: float = 15.0) -> dict[str, Any]:
@@ -50,16 +62,40 @@ async def send_request(kind: str, payload: dict[str, Any], timeout: float = 15.0
             return await asyncio.to_thread(_read_and_clean)
         await asyncio.sleep(0.25)
 
-    # Timed out — best-effort cleanup of orphan request
-    await asyncio.to_thread(req_path.unlink, missing_ok=True)
-    raise TimeoutError(f"bruh_minecraft: no response for {kind} within {timeout}s")
+    # Timed out: a request nobody took up is taken back, so it never runs.
+    def _take_back() -> bool:
+        try:
+            req_path.unlink()
+        except FileNotFoundError:
+            return False
+        return True
+
+    taken = not await asyncio.to_thread(_take_back)
+    raise Unanswered(f"bruh_minecraft: no response for {kind} within {timeout}s", taken)
+
+
+def _alive() -> bool:
+    """Whether the add-on is running, from what it last wrote."""
+    try:
+        written = json.loads(Path(STATS_FILE).read_text()).get("updated_at")
+        return time.time() - float(written) < ALIVE_WITHIN
+    except (OSError, ValueError, TypeError, AttributeError):
+        return False
 
 
 async def ask(kind: str, payload: dict[str, Any], timeout: float = 15.0) -> dict[str, Any]:
     """One bridge round trip whose failure is an error, never a silence."""
     try:
         answer = await send_request(kind, payload, timeout=timeout)
-    except TimeoutError as exc:
+    except Unanswered as exc:
+        if exc.taken:
+            raise HomeAssistantError(
+                "The BRUH Minecraft add-on has not finished this yet. It may still be done, "
+                "so look before you ask again.") from exc
+        if await asyncio.to_thread(_alive):
+            raise HomeAssistantError(
+                "The BRUH Minecraft add-on is busy with other requests and did not get to "
+                "this one, so nothing was done. Try again in a moment.") from exc
         raise HomeAssistantError(
             "The BRUH Minecraft add-on did not answer. Is it running, with "
             "'Home Assistant integration' switched on?") from exc

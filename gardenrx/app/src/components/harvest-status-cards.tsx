@@ -74,7 +74,12 @@ export function HarvestStatusCards({
                 </div>
                 <div className="hv-body">
                   <div className="hv-label">{label}</div>
-                  <div className="hv-sub">{sub}</div>
+                  {/* One or two crops are named; more are a press away. */}
+                  <div className="hv-sub">
+                    {list.length === 1 || list.length === 2
+                      ? list.map((c) => c.name).join(' and ')
+                      : sub}
+                  </div>
                 </div>
                 <Icon
                   className="size-4 shrink-0 text-ink-3"

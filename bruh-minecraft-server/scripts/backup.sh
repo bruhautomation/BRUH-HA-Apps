@@ -4,6 +4,10 @@
 # ----------------------------------------------------------------------------
 # Create a single backup of the active world set.
 #
+# It holds the world folders and, in _extras, the settings of the plugins and
+# mods, the scripts and what the panel keeps about the world
+# (scripts/world_extras.py). The jars and the plugins' databases are not in it.
+#
 # Modes:
 #   * git   — commits the worlds to a bare-ish git repo at /config/minecraft-backups/git
 #             Enables fast incremental diffs and easy restores (git log / git checkout).
@@ -13,8 +17,8 @@
 #   * Calls save-off + save-all flush before copying so worlds are consistent.
 #   * Calls save-on afterwards so the server resumes saving.
 #   * Prunes past BACKUP_KEEP_COUNT (never on a before-a-restore backup):
-#     old archives in tar mode; in git mode only quiet scheduled snapshots
-#     (scripts/prune_snapshots.py).
+#     old archives in tar mode; in git mode the older the thinner, down to one
+#     a week (scripts/prune_snapshots.py).
 # ============================================================================
 
 set -o pipefail
@@ -94,6 +98,24 @@ take_lock() {
     flock 9
 }
 
+# Copies what a backup holds beside the world into $1/_extras. Without it the
+# world is still a backup, so a failure is said and leaves an older copy out;
+# but a restore is about to replace these, so then it is no backup.
+HOLDS=""
+copy_extras() {
+    HOLDS="world"
+    if python3 "${SCRIPTS_DIR}/world_extras.py" "${MC_SERVER_DIR}" "$1/_extras" >/dev/null; then
+        HOLDS="world, settings and records"
+        return 0
+    fi
+    rm -rf "$1/_extras"
+    if [ "${BACKUP_KIND:-}" = "before a restore" ]; then
+        log "ERROR: plugin settings, scripts and characters could not be copied"
+        return 1
+    fi
+    log "WARN: plugin settings, scripts and characters could not be copied, so this backup holds only the world"
+}
+
 backup_worlds_git() {
     local repo="${MC_BACKUP_DIR}/git"
     mkdir -p "${repo}"
@@ -153,7 +175,7 @@ backup_worlds_git() {
             for d in "${repo}"/*/; do
                 name=$(basename "${d}")
                 case "${name}" in
-                    _config|"${LEVEL_NAME}") continue ;;
+                    _config|_extras|"${LEVEL_NAME}") continue ;;
                     "${LEVEL_NAME}_nether"|"${LEVEL_NAME}_the_end")
                         [ -d "${MC_SERVER_DIR}/${name}" ] && continue ;;
                 esac
@@ -172,11 +194,15 @@ backup_worlds_git() {
         fi
     done
 
+    copy_extras "${repo}" || return 1
+
     if ! git -C "${repo}" add -A; then
         log "ERROR: could not stage the copied world in the backup repository"
         return 1
     fi
-    if git -C "${repo}" diff --cached --quiet; then
+    # The journal gets a line each time the world is saved, so by itself it is
+    # no reason for a snapshot; it goes into the next one.
+    if git -C "${repo}" diff --cached --quiet -- . ':(exclude)_extras/.bruh-world/journal'; then
         log "No changes to commit"
         return 0
     fi
@@ -188,6 +214,7 @@ backup_worlds_git() {
     names=$(player_names_of "${list_reply}")
     size=$(cd "${MC_SERVER_DIR}" && du -scb -- "${worlds[@]}" 2>/dev/null | tail -n1 | cut -f1)
     details="Kind: ${BACKUP_KIND:-manual}
+Holds: ${HOLDS}
 Players online at backup: ${count}"
     [ -n "${count}" ] && [ "${count}" != "0" ] && [ -n "${names}" ] && details="${details}
 Players online names: ${names}"
@@ -202,11 +229,10 @@ World size: ${size}"
 
 # Thin the snapshot history (#2002). The old prune here moved refs/heads/main
 # to the first snapshot ever taken (and did nothing on a `master` repository).
-# prune_snapshots.py keeps the newest BACKUP_KEEP_COUNT, everything around
-# play and every snapshot of another kind, on whatever branch the repository
-# uses, and moves the branch only once the rewritten newest snapshot is the
-# same world. A prune that fails leaves history as it was; the backup still
-# counts.
+# prune_snapshots.py keeps the newest BACKUP_KEEP_COUNT and thins what is older
+# than two days, on whatever branch the repository uses, and moves the branch
+# only once the rewritten newest snapshot is the same world. A prune that
+# fails leaves history as it was; the backup still counts.
 prune_git() {
     local repo="${MC_BACKUP_DIR}/git"
     [ -d "${repo}/.git" ] || return 0
@@ -229,8 +255,20 @@ backup_worlds_tar() {
 
     # Under another name until it is whole: a half-written archive (the app
     # stopped, the disk full) was listed as a backup to restore.
-    rm -f "${archives}"/world-*.tar.gz.part
-    if ! tar -C "${MC_SERVER_DIR}" -czf "${out}.part" "${worlds[@]}" || ! mv "${out}.part" "${out}"; then
+    rm -rf "${archives}"/world-*.tar.gz.part "${archives}/.extras"
+    mkdir -p "${archives}/.extras"
+    if ! copy_extras "${archives}/.extras"; then
+        rm -rf "${archives}/.extras"
+        return 1
+    fi
+    # First in the archive, where the panel looks to say what it holds.
+    local extras=()
+    [ ! -d "${archives}/.extras/_extras" ] || extras=( -C "${archives}/.extras" _extras )
+    local rc=0
+    tar -czf "${out}.part" "${extras[@]}" -C "${MC_SERVER_DIR}" "${worlds[@]}" \
+        && mv "${out}.part" "${out}" || rc=1
+    rm -rf "${archives}/.extras"
+    if [ "${rc}" -ne 0 ]; then
         log "ERROR: writing the archive failed, so this backup does not hold the world"
         rm -f "${out}.part"
         return 1

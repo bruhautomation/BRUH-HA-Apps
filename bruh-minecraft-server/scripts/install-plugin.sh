@@ -57,6 +57,11 @@ fi
 DEST="${PLUGINS_DIR}/${NAME}"
 TMP="${DEST}.tmp"
 
+# What this came to, for the panel (note-check.py).
+note_check() {
+    python3 "$(dirname "${BASH_SOURCE[0]}")/note-check.py" "${NAME}" "$@" || true
+}
+
 # Turned off from the panel's Add-ons list (renamed to NAME.disabled): it stays
 # off, so a restart never brings back a plugin the owner switched off.
 if [ -f "${DEST}.disabled" ] || { [ ! -f "${DEST}" ] && [ -f "${PLUGINS_DIR}/${URL_NAME}.disabled" ]; }; then
@@ -79,14 +84,19 @@ if curl -fsSL --retry 3 --retry-delay 2 --max-time 60 --remote-time \
         if ! head -c 2 "${TMP}" 2>/dev/null | grep -q 'PK'; then
             echo "[install-plugin] ${NAME} download isn't a valid jar (got HTML/error body) — discarding" >&2
             rm -f "${TMP}"
+            note_check failed "the download was not a plugin"
             exit 1
         fi
+        # Not every host answers "not modified": the same file came again.
+        if cmp -s "${TMP}" "${DEST}"; then result=current; else result=updated; fi
         mv -f "${TMP}" "${DEST}"
         chown minecraft:minecraft "${DEST}" 2>/dev/null || true
         echo "[install-plugin] installed ${NAME}"
+        note_check "${result}"
     else
         rm -f "${TMP}"
         echo "[install-plugin] ${NAME} up-to-date"
+        note_check current
     fi
     if [ "${URL_NAME}" != "${NAME}" ] && cmp -s "${DEST}" "${PLUGINS_DIR}/${URL_NAME}"; then
         rm -f "${PLUGINS_DIR:?}/${URL_NAME}"
@@ -96,5 +106,6 @@ else
     rc=$?
     rm -f "${TMP}"
     echo "[install-plugin] failed to fetch ${NAME} (curl exit ${rc})" >&2
+    note_check failed "the download did not finish"
     exit 1
 fi

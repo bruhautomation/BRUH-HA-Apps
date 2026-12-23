@@ -13,7 +13,7 @@ A house's own books, made with Claude: read-aloud "living picture book" videos, 
 ## Two doors, one server
 
 - `panel/server.py` listens on 8109, which is both `ingress_port` and a published port (`config.yaml`). The published port is unauthenticated on purpose: a child's tablet is not signed in to Home Assistant.
-- **Everything under `/api/manage/` is refused unless the request comes from the ingress proxy (172.30.32.2) or loopback**, or the owner turned `manage_from_network` on (`server.py:48` `INGRESS_PEERS`, `server.py:109` `may_manage`). `may_manage` is the one place that decides; the page hides Add books from the same answer (`can_manage`) but the server does not rely on that, because the page is not the only client of an open port. `tests/test_books.py` drives it.
+- **Everything under `/api/manage/` is refused unless the request comes from the ingress proxy (172.30.32.2) or loopback**, or the owner turned `manage_from_network` on (`server.py:48` `INGRESS_PEERS`, `server.py:109` `may_manage`). `may_manage` is the one place that decides; the page reads the same answer (`can_manage`): where it is no, Add books on Everything says where books are added instead of opening the screen (`openManage`), and the kids' shelf leaves the button out. The server does not rely on that, because the page is not the only client of an open port. `tests/test_books.py` drives it.
 - A reader may: list the shelf, fetch a book's files, POST its own reading position. Nothing else, because the port has no sign-in.
 - The add-on has no Supervisor API, no Home Assistant API and no `/config`. `run.sh` reads `/data/options.json` itself rather than `bashio::config`, so it needs no token.
 - Every URL in the page is relative (`./api/…`): the same page is served at `/` and under the ingress path.
@@ -93,8 +93,8 @@ The owner's videos draw the open book itself: a decorated border and a strip of 
 
 - **Full screen**: the Start button asks for it (`fullScreen.enter`, with Safari's `webkit` names), for the whole page and never for `#reader`: only what is inside the full-screen element is drawn, and dialogs, toasts and a held word are in `#layer` beside it. **From the Home Screen icon on iOS the layout viewport is one status bar short of the screen** (`black-translucent`), which leaves a bar along the bottom: `html.standalone` is made that much taller (`style.css:74`) and the fixed layers are `height: 100vh`.
 - **The owner's iPad offers no full screen from the Home Screen icon** (`fullScreen.can()` is false there, `readers.js:23`, so there is no button), and nothing removes the status bar in that mode: `.pstage` therefore has no top inset and the page runs under the bar.
-- **The Home button** (`.home`) is outside the bars but hides with them (`.quiet`, `style.css:337`), because the owner asked for a clean page.
-- **A hidden bar is `visibility: hidden`, not only `opacity: 0`, and nothing in the readers uses `backdrop-filter`**, because iOS Safari goes on blurring what lies behind see-through buttons, a frosted band across the top of the page. (The one `backdrop-filter` left is the dialog scrim, `style.css:273`, drawn by `BB.dialog` in `app.js`, not by a reader.)
+- **The Home button** (`.home`) is outside the bars but hides with them (`.quiet`, `style.css:342`), because the owner asked for a clean page.
+- **A hidden bar is `visibility: hidden`, not only `opacity: 0`, and nothing in the readers uses `backdrop-filter`**, because iOS Safari goes on blurring what lies behind see-through buttons, a frosted band across the top of the page. (The one `backdrop-filter` left is the dialog scrim, `style.css:278`, drawn by `BB.dialog` in `app.js`, not by a reader.)
 
 ### Sound
 
@@ -118,7 +118,7 @@ The owner's videos draw the open book itself: a decorated border and a strip of 
 `panel/style.css` carries the shared token block and uses the spacing, radius and control tokens. Its headline sizes are three tokens of its own (`--fs-show-1..3`, `style.css:45`): a reading app is read from across a room by a four-year-old.
 
 - **No screen is wider than a 390px phone.** A title is a child's or a file's name and may be one long word, so `body` has `overflow-wrap: anywhere` (a hero title of one word made the shelf 839px wide). `BB.cover` gives a cover a width and an `aspect-ratio`, not a fixed height, and `.cover` has `max-width: 100%`, so a wide cover given less room shrinks whole; the opening screen's grid column is `minmax(0, 1fr)` and `.start`/`.finish` scroll down only (their blurred backdrop reaches 48px past the edges). `.start` is absolutely placed inside the fixed `#reader`, so an over-wide opening screen never shows in `document.scrollWidth`: measure its element boxes.
-- **Touch targets are 44px on a touch screen and under 640px** (`@media (pointer: coarse), (max-width: 639.98px)`): Add books' small buttons, and each video page dot, which stays a 12px dot inside a 44×44 target. Under 640 an Add books row puts its buttons on a line of their own under the title, and the video bar puts its dots on a line above its buttons.
+- **Touch targets are 44px on a touch screen and under 640px** (`@media (pointer: coarse), (max-width: 639.98px)`): the shelf's header, Add books' small buttons, and each video page dot, which stays a 12px dot inside a 44×44 target. Under 640 an Add books row puts its buttons on a line of their own under the title, and the video bar puts its dots on a line above its buttons.
 
 ## Untested
 

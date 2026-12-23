@@ -185,6 +185,7 @@ async function refresh(force = false) {
   }
   const trees = S.state.trees;
   if (trees.length && !trees.some((t) => t.id === S.tree)) S.tree = trees[0].id;
+  $("#askBrain").hidden = !S.state.brain;
   renderNow();
   renderLooks();
   if (S.tab === "lights") renderLights();
@@ -1028,7 +1029,7 @@ function storedSection(t, mem) {
       el("span", { class: "keep-name" },
         el("span", { class: now ? "now" : "" }, m.name),
         el("span", { class: "muted small", text: now ? `${origin} · playing now` : origin }),
-        older ? el("span", { class: "muted small", text: "It goes when the memory is cleared." }) : null),
+        look ? null : el("span", { class: "muted small", text: "Not saved here: once cleared, it does not come back." })),
       el("span", { class: "row-btns" }, state, playBtn(m, `Play ${m.name}`)))];
     if (look) {
       for (const c of copiesOf(look.id)) {
@@ -1050,7 +1051,7 @@ function storedSection(t, mem) {
   const parts = [
     el("div", { class: "label-row" }, el("strong", { text: "Looks stored on these lights" }),
       el("span", { class: "muted small", text: lookCount ? `${plural(lookCount, "look")} · ${keptStored} kept` : "" })),
-    el("p", { class: "muted small", text: "A kept look is written back after the memory is cleared to make room. A look that is not kept is gone once the memory is cleared." }),
+    el("p", { class: "muted small", text: "Clearing the memory only takes looks off these lights. Yours stay in Looks, to send again any time. A kept look is written back when the memory is cleared to make room." }),
   ];
   if (pct !== null) {
     parts.push(el("div", { class: "membar", role: "img", "aria-label": `Memory: ${pct}% used, ${100 - pct}% free` },
@@ -1066,8 +1067,8 @@ function storedSection(t, mem) {
   parts.push(el("ul", { class: "movies" }, rows));
   if (!keptStored) {
     parts.push(el("p", { class: "note", text: manage
-      ? "None of these is kept, so the next time a new look does not fit, they are all cleared and only the new look is written."
-      : "None of these is kept. They stay until the memory is cleared; after that, none of them comes back." }));
+      ? "None of these is kept, so the next time a new look does not fit, they are all taken off the lights and only the new look is written. Yours stay in Looks, to send again."
+      : "None of these is kept, so clearing the memory takes them all off the lights. Yours stay in Looks, to send again." }));
   }
   if (unkept.length && keptIds.length < MAX_KEPT) {
     const add = unkept.slice(0, MAX_KEPT - keptIds.length);
@@ -1135,6 +1136,7 @@ function memorySection(t, mem) {
     parts.push(el("p", { class: "muted small", text: `A tree keeps at most ${MAX_KEPT} looks. Stop keeping one to keep another.` }));
   }
 
+  parts.push(el("p", { class: "muted small", text: "Clear memory takes every look off these lights. Yours stay in Looks, to send again. Effects from the Twinkly app are not saved here, so they do not come back." }));
   parts.push(el("div", { class: "row" },
     kept.length ? el("button", {
       class: "btn primary small", type: "button",
@@ -1146,7 +1148,7 @@ function memorySection(t, mem) {
     el("button", {
       class: "btn small ghost danger", type: "button",
       onclick: async () => {
-        const ok = await ask({ title: `Clear ${t.name}'s memory?`, body: "Every look stored on these lights is removed, including the Twinkly app's. Your looks stay in BRUH Twinkly, and kept looks are written back only with Write the kept looks to my lights.", go: "Clear memory", danger: true });
+        const ok = await ask({ title: `Clear ${t.name}'s memory?`, body: ["Every look is taken off these lights. Yours stay in Looks, to send again, and kept ones are written back only with Write the kept looks to my lights.", "Effects from the Twinkly app are not saved here, so they do not come back."], go: "Clear memory", danger: true });
         if (ok) runJob(api(`api/trees/${t.id}/clear`, { body: {} }));
       },
     }, "Clear memory")));
