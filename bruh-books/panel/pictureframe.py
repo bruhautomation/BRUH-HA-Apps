@@ -35,6 +35,13 @@ MAX_FRAMES = FPS * 60 * 30
 # A spot whose grey level is usually further than this from its own median
 # is part of the painting; the border only shimmers.
 MOVES = 10.0
+# A night sky is nearly the same on every page, so most of it moves less than
+# MOVES. It still moves more than the border: a row that is on average this
+# far from its usual self, and twice as far as the border's rows, is painting.
+STIRS = 1.0
+# The rules above, numbered. A book whose painting was found by older ones is
+# looked at again when the app starts (server._find_pictures).
+RULES = 2
 # A painting smaller than this is a detail, and one larger has no border
 # worth cutting away. Fractions of the picture's area.
 SMALLEST, LARGEST = 0.12, 0.90
@@ -83,18 +90,33 @@ def _run_from_middle(busy: np.ndarray) -> tuple[int, int] | None:
     return walk(-1), walk(1) + 1
 
 
+def _edges(loud: np.ndarray, moves: np.ndarray) -> tuple[int, int] | None:
+    """The painting's first and last row (or column): the loud ones round the
+    middle, and past them every one that still stirs more than the border."""
+    if not _run_from_middle(loud):
+        return None
+    rows = np.flatnonzero(loud)
+    outside = np.r_[moves[:rows[0]], moves[rows[-1] + 1:]]
+    if not len(outside):
+        return _run_from_middle(loud)
+    return _run_from_middle(loud | (moves > max(STIRS, 2 * float(np.median(outside)))))
+
+
 def _painting(frames: np.ndarray) -> tuple[np.ndarray, np.ndarray, tuple] | None:
     """The usual picture, which spots of it are border, and the painting's
     box in it (x0, y0, x1, y1, in spots); None when there is no border."""
     # A few hundred frames say what is usual as well as thousands do.
     some = frames[::max(1, len(frames) // 300)].astype(np.float32)
     usual = np.median(some, axis=0)
-    restless = np.median(np.abs(some - usual), axis=0) > MOVES
+    moves = np.median(np.abs(some - usual), axis=0)
+    restless = moves > MOVES
     height, width = usual.shape
-    down = _run_from_middle(restless[:, width // 4:width - width // 4].mean(axis=1) > 0.4)
+    middle = slice(width // 4, width - width // 4)
+    down = _edges(restless[:, middle].mean(axis=1) > 0.4, moves[:, middle].mean(axis=1))
     if not down:
         return None
-    across = _run_from_middle(restless[down[0]:down[1]].mean(axis=0) > 0.4)
+    rows = slice(*down)
+    across = _edges(restless[rows].mean(axis=0) > 0.4, moves[rows].mean(axis=0))
     if not across:
         return None
     x0, x1, y0, y1 = *across, *down

@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.1.12
+
+### Fixed
+
+- **A book with a night sky on every page fills the screen without losing its first line.** The app took the part of the painting that never changes for the book's border, so the top of each page was cut off. Video books already on the shelf are looked at again once after this update, which takes a few minutes for each.
+
 ## 0.1.11
 
 ### Added

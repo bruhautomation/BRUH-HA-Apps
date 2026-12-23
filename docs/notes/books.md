@@ -61,9 +61,11 @@ The Blocktown Christmas videos are the model: 14 spreads, each a painting with a
 The owner's videos draw the open book itself: a decorated border and a strip of paper round a painting that is about half of the 16:9 picture while a page is read and less than a third when the camera pulls back to turn it. On a phone held sideways the player's bars went round that border, which the owner called double letterboxing.
 
 - **The border is the same on every page and the painting is not**, so the median over time of each spot's distance from its own median separates them (`_painting`).
+- **A painting has quiet parts too, and they are not border.** "The Sssilent Night Choir" has the same night sky on every page; only its lines of text moved more than `MOVES`, so the box began halfway down and the reader cut the first line off every page (found on the owner's shelf, 23 Dec 2026). `_edges` finds the loud middle and then goes on through every row that still stirs more than the border's own rows. Measured on the five videos: border rows average at most 0.6 grey levels, the quietest sky row 1.5.
+- `video.picture_rules` is `pictureframe.RULES`. Raise it when the detector changes, or books already on a shelf keep the old answer.
 - **The camera moves, so one crop is not enough**: the border drawn at 0.6 to 1.25 times its size is matched against each frame by correlation (`_place`). Against the owner's videos it scores 1.0 while a page is read, 0.55 to 0.8 pulled back, and under 0.4 on the closed cover.
 - The answer is `video.picture`, keys `[seconds, x, y, w, h]` in fractions, straight lines between. Resting places are snapped to one value (`_steady`), because a painting that shifts by a pixel while the camera is still reads as a shiver.
-- `[]` means looked at and nothing found; a missing key means not looked at, and `server._find_pictures` does that once in the background, one book at a time and behind any import.
+- `[]` means looked at and nothing found; a missing key, or an older `picture_rules`, means not looked at, and `server._find_pictures` does that once in the background, one book at a time and behind any import.
 - The matcher's plans are capped: each is about 115 KB and a glide makes hundreds.
 
 ## The readers (`panel/readers.js`)

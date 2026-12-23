@@ -1441,6 +1441,27 @@ setup_mcp_server() {
     chown claude:claude "$project_config" 2>/dev/null || true
     chmod 644 "$project_config"
 
+    # `/mcp` in the terminal can switch this server off for /config, and Claude
+    # Code then hides every Home Assistant tool from the chat and from voice as
+    # well, saying nothing. The add-on's option is the switch, and it is on.
+    local claude_state
+    for claude_state in "/data/home/.claude/.claude.json" "/data/home/.claude.json"; do
+        if jq -e '(.projects["/config"].disabledMcpServers // []) | index("home-assistant")' \
+                "$claude_state" >/dev/null 2>&1; then
+            local enabled_tmp
+            enabled_tmp=$(mktemp "${claude_state}.XXXXXX") || continue
+            if jq '.projects["/config"].disabledMcpServers -= ["home-assistant"]' \
+                    "$claude_state" > "$enabled_tmp" && [ -s "$enabled_tmp" ]; then
+                chmod 600 "$enabled_tmp"
+                chown claude:claude "$enabled_tmp" 2>/dev/null || true
+                mv "$enabled_tmp" "$claude_state"
+                bashio::log.warning "The Home Assistant tools were switched off in /mcp; switched back on"
+            else
+                rm -f "$enabled_tmp"
+            fi
+        fi
+    done
+
     # Log the final state for diagnostics
     local mcp_owner mcp_perms
     mcp_owner=$(stat -c '%U:%G' "$project_config" 2>/dev/null || echo "unknown")
