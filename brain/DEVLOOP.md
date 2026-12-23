@@ -13,14 +13,15 @@ never do, brAIn behaves exactly as if it were not there.
 It is the **Development loop** switch in ⚙ › Features; the repository, token,
 streams and limits are set in ⚙ › Developer once it is on. It is not the
 **Learning loop** beside it: that one is brAIn improving itself on your house,
-and sends nothing. The development loop is the only one of brAIn's switches
-that sends anything out.
+and files nothing anywhere. This is the only switch that sends reports about
+your house to a repository.
 
 ## What it does
 
 brAIn looks at itself on a schedule you set and files what it finds as
 issues. Each kind of evidence is a **stream** with its own switch, its own
-schedule and its own **Run** button:
+schedule and its own **Run** button. *Wrong* is what brAIn calls a card you
+answered with **Ignore**:
 
 | Stream | What it files | On by default | Costs |
 |---|---|---|---|
@@ -34,16 +35,18 @@ schedule and its own **Run** button:
 | **Ideas** | Features this house would use, from a read-only Claude run | no | one run |
 | **Design review** | What brAIn actually showed you (cards, findings as worded, what a look concluded), judged as a product: repeated, generic, developer-only or not worth reading. One Claude run reads the words; the Screens issue carries the pictures | no | one run |
 | **Screens** | Pictures of brAIn's own panel and of every other BRUH add-on's — GardenRX, BRUH Bambu Studio, BRUH Print, BRight and BRUH Minecraft's panels, Morph's dashboard and the add-ons' Lovelace cards, drawn on your house's real data — taken on your box and redacted (see below), at a phone's width in light and dark and at a laptop's, with the layout faults a script can measure: a page that scrolls sideways, something off the edge, a control too small to tap, a field iOS zooms into, text cut off, controls on top of each other, low contrast. One issue per add-on per release, rewritten in place, with the pictures attached and labelled for that add-on. A pass that could not look (no browser, a capture that failed) is filed by **Faults** as *could not photograph*, and said under the stream in ⚙, until one succeeds | no; once for each new release (at most one capture every 6 hours) and weekly | nothing |
-| **Morph** | Problems the Morph dashboard (brAIn's Home tab) found in its own code: a card that failed to draw, sections that overlapped, a request brAIn could not carry out. Morph publishes them; this stream files them labelled `devloop:morph`, and the cloud half fixes them in `brain/morph/` and `brain/custom_components/brain/morph/`. Nothing is sent unless the Morph dashboard and the Development loop are both switched on in ⚙ › Features | yes, hourly | nothing |
-| **Other BRUH add-ons** | GardenRX, BRUH Bambu Studio, BRUH Print, BRight, BRUH Minecraft, BRUH Cooking, BRUH Task Manager and BRUH Browser, read from outside through the Supervisor: an add-on stopped although set to start at boot, each distinct error in its log (with the lines around it), and what Home Assistant logged about its integration. Each report starts with the add-on's name and is labelled `devloop:<slug>`, which is where the cloud half fixes it, and is checked against that add-on's own version when it comes back fixed. An add-on may also publish its own faults to `/config/.bruh/devloop/<slug>.json` in Morph's row shape | yes, hourly | nothing |
+| **Morph** | Problems the Morph dashboard (brAIn's **Morph UI** tab) found in its own code: a card that failed to draw, sections that overlapped, a request brAIn could not carry out. Morph publishes them; this stream files them labelled `devloop:morph`, and the cloud half fixes them in `brain/morph/` and `brain/custom_components/brain/morph/`. Nothing is sent unless the Morph dashboard and the Development loop are both switched on in ⚙ › Features | yes, hourly | nothing |
+| **Other BRUH add-ons** | GardenRX, BRUH Bambu Studio, BRUH Print, BRight, BRUH Minecraft, BRUH Cooking, BRUH Task Manager, BRUH Twinkly, Boxes, BRUH Browser and BRUH Books, read from outside through the Supervisor: an add-on stopped although set to start at boot, each distinct error in its log (with the lines around it), and what Home Assistant logged about its integration. Each report starts with the add-on's name and is labelled `devloop:<slug>`, which is where the cloud half fixes it, and is checked against that add-on's own version when it comes back fixed. An add-on may also publish its own faults to `/config/.bruh/devloop/<slug>.json` in Morph's row shape | yes, hourly | nothing |
 | **Walkthrough** | brAIn using what it can reach the way a person does, one app at a time: its own screens (as a phone's sidebar shows them and at a laptop's width, light and dark), Morph's cards and rooms, and each other BRUH app you switch on under **Apps brAIn looks at**. It opens every screen through the same read-only capture as Screens, judges it as somebody living here would (clear, calm, in the assistant's own voice, or a monitoring console), and files what it finds for that app | no, daily | one run per app |
 | **Liked** | What this household agreed with, thanked and kept, as counts: findings ended Done or moved to To Do by the rule or card that raised them, the assistant's check-ins answered Thanks or switched off by kind, suggestions accepted or declined by kind, fixes kept or undone, Morph changes carried out and things you said to keep, and how many conversations were opened from a finding. One issue per release, rewritten in place. It is the only stream that says what to protect: without it every report is a complaint, and every fix makes brAIn quieter | no, daily | nothing |
+| **Canary** | How this house runs for the 24 hours after it installs a new release of brAIn or of another BRUH add-on: new faults, fixed reports that came back, house checks that got less right, and whether it kept restarting. One issue per release, rewritten in place, so a release that broke something can be taken back | yes, hourly | nothing |
+| **Corpus** | First looks that turned out wrong here (you marked the card Wrong, or something it passed over mattered after all), filed as test cases with what that look was shown. Files nothing unless **Save a copy of each insight card run** is on in ⚙ › Developer | no, daily | nothing |
 
 **Apps brAIn looks at** (under the streams) is one switch per app for the
 Walkthrough: brAIn and Morph are on, and GardenRX, BRUH Bambu Studio, BRUH
-Print, BRight, BRUH Minecraft, BRUH Cooking, BRUH Task Manager and BRUH Browser are off
-until you switch them on. A look is one Claude run from the daily limit, so
-an app you do not use costs nothing. An app is looked at when its version
+Print, BRight, BRUH Minecraft, BRUH Cooking, BRUH Task Manager, BRUH Twinkly,
+Boxes, BRUH Browser and BRUH Books are off until you switch them on. A look
+is one Claude run from the daily limit, so an app you do not use costs nothing. An app is looked at when its version
 is one brAIn has not looked at, the app looked at longest ago first, and
 what the day's limit does not cover is first the next day. **Look now**
 beside each app looks once, switch on or off, and says so when the day's
@@ -84,7 +87,8 @@ Nothing is kept or sent, so it works with the loop switched off; a report
 it files from what it saw carries `ui: true`. The *What do you want to
 fix?* run can use it too.
 
-**Autopilot** (the switch at the top of the section) is the one choice
+**Autopilot** (**Report everything without asking**, the switch at the top
+of the section) is the one choice
 for somebody handing brAIn's development to the loop: every stream on, on
 its own schedule, nothing waiting for you to press Send, and at least 8
 Claude runs a day. It leaves **Apps brAIn looks at** as you set it.
@@ -104,8 +108,9 @@ Two daily limits, in ⚙ › Developer › Daily limits:
   out on the next pass, all of them. Set a number only if you want one;
   past it, new reports wait for the next day rather than being dropped.
   Leave the field empty for no limit.
-- **Claude runs a day** (default 4): covers Gaps, Ideas and *What do you
-  want to fix?*.
+- **Claude runs a day** (default 4): covers Gaps, Ideas, Design review, the
+  Walkthrough (one run for each app it looks at) and *What do you want to
+  fix?*.
   Scheduled runs also stop when automatic insights are paused or the usage
   budget is spent. A **Run** press skips the budget but still counts
   against this cap.
@@ -118,7 +123,11 @@ For each finding brAIn:
 2. **Waits for you first.** With *Ask before sending each new report* on (the
    default), a new report sits in ⚙ until you press **Send** or **Delete**.
    **View** shows exactly the text that would be sent. **Delete** means that
-   finding is never reported.
+   finding is never reported. The one exception is **Canary**, whose issue
+   goes out without a press. It quotes a new fault only once that fault's own
+   report has been released; until then it says that there is one and
+   nothing about it. Switch the stream off if you want nothing to go out
+   unasked.
 3. **After that, only says when.** For faults and wrongs, brAIn adds short
    comments that contain only dates and version numbers, and these are posted
    without asking:
@@ -151,7 +160,7 @@ For each finding brAIn:
 4. **Asks you whether your own request was fixed.** A *What do you want to
    fix?* report (or an unmet request from the chat) has no fault that
    stops on its own, so once the release that fixed it is installed here,
-   ONE question appears on Today: *brAIn x.y.z was meant to fix this. Is it
+   ONE question appears in **Insights › Needs you**: *brAIn x.y.z was meant to fix this. Is it
    fixed here?* Yes puts *The owner confirms this is fixed* on the issue;
    No sends what you type back with it and reopens it, so the next run
    looks again. Nothing is written to memory either way, it is asked once
@@ -170,10 +179,10 @@ For each finding brAIn:
 6. **Listens to the answer.** Whoever works through your reports closes each
    issue with a label: fixed, declined, not brAIn's, or a duplicate. Once an
    hour brAIn reads those back, using the same issue listing it already
-   reads, and shows the tally beside each stream. A Gaps, Ideas, *What do you want to fix?* or
-   Unmet report closed as declined, not brAIn's or a duplicate is never filed
-   again, even reworded. The first line of the comment it was closed with
-   is kept beside the verdict, and the next Gaps, Ideas and Design review
+   reads, and shows the tally beside each stream. A Gaps, Ideas, Design
+   review, Walkthrough or Unmet report closed as declined, not brAIn's or a
+   duplicate is not filed again for 90 days, even reworded. The first line
+   of the comment it was closed with is kept beside the verdict, and the next Gaps, Ideas and Design review
    run is shown what was closed and why, so it learns from the reason and
    not only from the title. If 6 of a stream's last 8 closed reports were noise
    like that, the stream runs half as often (but at least once a
@@ -206,8 +215,17 @@ The same controls are in the terminal as `brain devloop status`,
   by who it was for;
 - for the **Walkthrough**, what the Claude run wrote about the screens it
   opened, and which app it was looking at;
-- for **Gaps** and **Ideas**, what the Claude run wrote; for *What do you
-  want to fix?*, your words and what the run wrote;
+- for **Gaps**, **Ideas** and **Design review**, what the Claude run wrote;
+  for *What do you want to fix?*, your words and what the run wrote;
+- for the **Canary**, the release, how many new faults it brought and what
+  those already released to the repository said, which fixed reports came
+  back, which house checks got less right and by how much, and whether it
+  kept restarting;
+- for the **Corpus**, what one of brAIn's first looks was shown: the changes
+  in the house it was judging, the lines of memory it was given about them,
+  the cards open at the time and your earlier answers about the same things.
+  It is the most detailed thing the loop can send, which is why it is off
+  and also needs the copies switched on;
 - brAIn's version and health verdict;
 - an abridged diagnostics summary: versions, run counts by outcome, the last
   checks pass, and which background services are up;
@@ -268,7 +286,9 @@ becomes *Room 3*, and so on.
 **Never sent:**
 
 - credentials of any kind: Claude, Home Assistant or GitHub tokens, and
-  anything else credential-shaped;
+  anything else brAIn recognises as one. It finds them by their shape and by
+  the word in front of them, so read a report with **View** before you send
+  it;
 - `secrets.yaml`;
 - camera images (a camera picture on a screen is covered);
 - calendar events and addresses (blacked out of every picture);
@@ -292,9 +312,9 @@ public one.
      repository (under `screens/`). Add nothing else.
    - **Expiration:** your choice. When the token lapses, brAIn shows the
      error in ⚙ and stops sending until you paste a new one.
-3. In brAIn, open ⚙ › Diagnostics › **Developer** › **Help develop brAIn**.
-   Switch it on, enter `owner/repo` and the token, and press **Save**, then
-   **Recheck**.
+3. In brAIn, switch on **Development loop** in ⚙ › **Features**. Then, in
+   ⚙ › **Developer** under **Development loop**, enter `owner/repo` and the
+   token, press **Save**, then **Recheck**.
 
 Where the token is kept:
 
@@ -322,18 +342,19 @@ This repository ships the cloud half:
 
 - `.claude/skills/fix-from-house/SKILL.md`: instructions for a scheduled
   [Claude Code routine](https://code.claude.com/docs/en/claude-code-on-the-web).
-  Each run works until every open issue is closed: it reproduces each one as
-  a failing test, fixes them in a few pull requests grouped by area, and
-  merges each when CI is green. An issue it should not fix is closed with
-  the reason. It also watches the house's *Back again* comments and reverts
+  Each run works until every open issue is closed: it reproduces each one,
+  fixes them in a few pull requests grouped by area, and merges each when CI
+  is green and an independent reviewer agrees. An issue it should not fix is
+  closed with the reason. It also watches the house's *Back again* comments and reverts
   a fix that did not hold.
-- `.claude/devloop.json`: names the reports repository and the manifests
-  an automated pull request may change only the version line of. No file
-  is off limits to the fixer, the loop's own included.
+- `.claude/devloop.json`: names the reports repository, the manifests an
+  automated pull request may change only the version line of, and the files
+  that judge a fix.
 - `devloop-guard`: a CI check that fails any `devloop/` pull request that
-  changes more than the version in `config.yaml`, skips or deletes a test,
-  or changes code with no test change. The fixer reads the failure and
-  fixes it; nothing waits for a person.
+  changes more than the version in a manifest, or touches one of the files
+  that judge it (the guard itself, the workflows, the instructions above and
+  the tests in `tests/`). The fixer reads the failure and changes its fix;
+  nothing waits for a person.
 
 With the add-on's **Auto update** on in Home Assistant, a merged fix reaches
 the house that reported it. The house's next *Not seen since* or *Back

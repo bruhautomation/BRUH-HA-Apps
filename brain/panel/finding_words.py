@@ -39,9 +39,11 @@ import house_words
 # `checks.automations._label` writes a row's key ("Automation 'X' failed …").
 # The alias ends at a quote followed by a space and a lower-case word, a
 # punctuation mark or the end, so an apostrophe inside it ("it's") is part
-# of the name.
+# of the name. A model writes the word before it too ("The automation 'X'",
+# "your script 'Y'"), which the words said instead already hold.
 _QUOTED_ALIAS_RE = re.compile(
-    r"\b(?P<kind>Automation|Script|automation|script) '(?P<alias>.+?)'"
+    r"\b(?:(?P<det>[Tt]he|[Aa]n?|[Yy]our|[Tt]his|[Tt]hat)\s+)?"
+    r"(?P<kind>Automation|Script|automation|script) '(?P<alias>.+?)'"
     r"(?=\s+[a-z]|[.,:;]|$)")
 # The closed list of phrases brAIn's own writers emitted, each with the
 # household words the display says instead. First match wins; anchored
@@ -117,9 +119,11 @@ def alias_name(alias) -> str:
 def _alias_said(m: re.Match) -> str:
     kind = m.group("kind").lower()
     alias = alias_name(m.group("alias"))
+    det = (m.group("det") or "").lower()
+    own = det if det in ("your", "this", "that") else ""
     if alias and len(alias) <= ALIAS_NAME_MAX:
-        return f"the “{alias}” {kind}"
-    return f"an {kind}" if kind == "automation" else f"a {kind}"
+        return f"{own or 'the'} “{alias}” {kind}"
+    return f"{own or ('an' if kind == 'automation' else 'a')} {kind}"
 
 
 def household(text) -> str:
@@ -132,7 +136,7 @@ def household(text) -> str:
     out = _QUOTED_ALIAS_RE.sub(_alias_said, text)
     for pattern, said in _WRITER_PHRASES:
         out = pattern.sub(lambda m, s=said: s.format(**m.groupdict()), out)
-    if out != text:
+    if out != text and not out.startswith("brAIn"):
         out = out[:1].upper() + out[1:]
     return out
 

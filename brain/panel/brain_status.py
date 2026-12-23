@@ -99,7 +99,7 @@ def derive(*, signed_in: bool, auth_state: str = "", auth_checked_at: float = 0,
     try:
         if not signed_in:
             return done("signed_out",
-                        "Not signed in to Claude — sign in under ⚙ › Account")
+                        "Not signed in to Claude — sign in on brAIn's Insights tab")
         if auth_state == "failed":
             return done("signed_out",
                         "Claude sign-in stopped working — sign in again "

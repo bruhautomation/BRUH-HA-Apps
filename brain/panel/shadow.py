@@ -81,6 +81,13 @@ REPLAYABLE = frozenset({"time", "state", "numeric_state", "template"})
 NOT_RECORDED = frozenset({"webhook", "mqtt", "event", "tag", "conversation",
                           "persistent_notification", "homeassistant"})
 
+# The domains whose history has a row for every update. For any other one
+# Core returns only the rows where the STATE changed (the recorder's
+# `SIGNIFICANT_DOMAINS`), so an attribute that moved in between, a light's
+# brightness or the weather's temperature, is not there to be read back.
+ATTRIBUTE_DOMAINS = frozenset({"climate", "device_tracker", "humidifier",
+                               "thermostat", "water_heater"})
+
 # Core's own names for the states these read.
 _UNAVAILABLE = frozenset({"unavailable", "unknown"})
 _HVAC_ON = frozenset({"auto", "cool", "dry", "fan_only", "heat", "heat_cool"})
@@ -265,6 +272,25 @@ def kind_of(block: dict) -> str:
     return str(block.get("platform") or block.get("trigger") or "").lower()
 
 
+def _enabled(block: dict) -> bool | None:
+    """Whether HA reads this block: False for one switched off in the
+    editor, None when `enabled:` is a template only HA can answer."""
+    value = block.get("enabled", True)
+    if isinstance(value, str):
+        return {"true": True, "yes": True, "on": True, "false": False,
+                "no": False, "off": False}.get(value.strip().lower())
+    return bool(value)
+
+
+def _live(blocks: list[dict]) -> list[dict]:
+    """The triggers or conditions that are switched on, as HA reads them."""
+    if any(_enabled(b) is None for b in blocks):
+        raise Refused(
+            "part of this automation is switched on and off by a template "
+            "in `enabled:`, and which it was at the time is not recorded")
+    return [b for b in blocks if _enabled(b)]
+
+
 def check_replayable(config: dict) -> list[dict]:
     """The triggers, or `Refused` naming the first kind that is not.
 
@@ -273,7 +299,7 @@ def check_replayable(config: dict) -> list[dict]:
     and reporting only the first is a number that is wrong in the
     direction of looking reasonable.
     """
-    blocks = triggers_of(config)
+    blocks = _live(triggers_of(config))
     if not blocks:
         raise Refused("this automation has no triggers to replay")
     for block in blocks:
@@ -387,11 +413,15 @@ def _ensure_list(raw) -> list[dict]:
     block, so a reader that only understands a list answers an `and`/`not`
     written that way with "no conditions at all" — which is `True` at
     every instant, silently, in a module whose whole promise is that it
-    never returns a plausible wrong number.
+    never returns a plausible wrong number. A bare string is the template
+    shorthand, and anything else becomes a condition with no kind, which
+    `passes` refuses: dropped, it was a condition that always held.
     """
-    if isinstance(raw, dict):
-        raw = [raw]
-    return [c for c in (raw or []) if isinstance(c, dict)]
+    if not isinstance(raw, (list, tuple)):
+        raw = [raw] if raw else []
+    return [c if isinstance(c, dict)
+            else {"condition": "template", "value_template": c}
+            if isinstance(c, str) else {} for c in raw]
 
 
 def _conditions_of(config: dict) -> list[dict]:
@@ -412,7 +442,7 @@ def _condition_entities(cond: dict) -> set[str]:
     out |= set(_target_ids(cond))
     for key in ("conditions", "condition"):
         nested = cond.get(key)
-        if isinstance(nested, (list, dict)):
+        if isinstance(nested, (list, dict)) or key == "conditions":
             for c in _ensure_list(nested):
                 out |= _condition_entities(c)
     return out
@@ -470,7 +500,7 @@ def bounds_of(config: dict) -> tuple[list[dict] | None, list[dict]]:
     conditions (an AND), each of which has to hold for the rule to act.
     """
     trig: list[dict] | None = []
-    triggers = triggers_of(config)
+    triggers = [b for b in triggers_of(config) if _enabled(b) is not False]
     if not triggers:
         trig = None
     for block in triggers:
@@ -481,7 +511,8 @@ def bounds_of(config: dict) -> tuple[list[dict] | None, list[dict]]:
         trig += found
     cond: list[dict] = []
     for block in _conditions_of(config):
-        if str(block.get("condition") or "").lower() == "numeric_state":
+        if str(block.get("condition") or "").lower() == "numeric_state" \
+                and _enabled(block):
             cond += _bounds(block) or []
     return trig, cond
 
@@ -697,28 +728,57 @@ def _held_for(points, index: int, seconds: float, until: float,
 
 
 def _seconds(spec) -> float:
-    """A HA duration — `"00:05:00"`, `{minutes: 5}`, or a number."""
-    if spec is None:
+    """A HA duration — `"00:05:00"`, `{minutes: 5}`, or a number.
+
+    Two parts are hours and minutes, as `cv.time_period_str` reads them.
+    `Refused` for a template: a `for:` read as nothing is a trigger that
+    fires on every blip."""
+    if spec is None or spec == "":
         return 0.0
     if isinstance(spec, (int, float)):
         return float(spec)
+    units = {"days": 86400, "hours": 3600, "minutes": 60, "seconds": 1,
+             "milliseconds": 0.001}
     if isinstance(spec, dict):
-        return (float(spec.get("hours") or 0) * 3600
-                + float(spec.get("minutes") or 0) * 60
-                + float(spec.get("seconds") or 0))
-    parts = str(spec).split(":")
-    try:
-        nums = [float(p) for p in parts]
-    except ValueError:
-        return 0.0
-    while len(nums) < 3:
-        nums.insert(0, 0.0)
-    return nums[0] * 3600 + nums[1] * 60 + nums[2]
+        parts = [(_num(v or 0), units.get(k)) for k, v in spec.items()]
+    else:
+        nums = [_num(p) for p in str(spec).split(":")]
+        parts = list(zip(nums, (1,) if len(nums) == 1 else (3600, 60, 1)))
+        if len(nums) > 3:
+            parts = [(None, None)]
+    if any(n is None or unit is None for n, unit in parts):
+        raise Refused(
+            f"`for: {spec}` is not a plain length of time, so brAIn would "
+            "be guessing how long it had to last"[:200])
+    return sum(n * unit for n, unit in parts)
+
+
+def _plain(block: dict, what: str) -> None:
+    """`Refused` when a state or numeric block reads more than the state.
+
+    Read as if the rest were not there, each of these is a different
+    automation, and its count looks as good as the right one."""
+    if block.get("attribute"):
+        raise Refused(
+            f"{what} reads the attribute `{block['attribute']}`, and brAIn "
+            "replays what a state did, not its attributes")
+    if block.get("value_template"):
+        raise Refused(
+            f"{what} works its number out with a template, which brAIn does "
+            "not know how to replay yet")
+    for side in ("above", "below"):
+        spec = block.get(side)
+        if spec not in (None, "") and _num(spec) is None:
+            raise Refused(
+                f"{what} compares with `{spec}`, and brAIn does not know how "
+                "to replay a limit that another entity sets yet")
 
 
 def _state_firings(block: dict, timeline: dict, start: float,
                    end: float) -> list[float]:
     """Instants a `state` trigger would have fired."""
+    _plain(block, "a state trigger")
+    not_from, not_to = block.get("not_from"), block.get("not_to")
     raw = block.get("entity_id")
     ids = [raw] if isinstance(raw, str) else list(raw or [])
     hold = _seconds(block.get("for"))
@@ -735,6 +795,10 @@ def _state_firings(block: dict, timeline: dict, start: float,
                 continue
             if not _match(block.get("to"), state):
                 continue
+            if not_from is not None and _match(not_from, was):
+                continue
+            if not_to is not None and _match(not_to, state):
+                continue
             if hold and not _held_for(points, i, hold, end):
                 continue
             out.append(ts + hold)
@@ -749,6 +813,7 @@ def _numeric_firings(block: dict, timeline: dict, start: float,
     range and not for every sample it spends inside one, so a replay that
     reported the level would report a reading rather than a trigger.
     """
+    _plain(block, "a numeric_state trigger")
     raw = block.get("entity_id")
     ids = [raw] if isinstance(raw, str) else list(raw or [])
     above = _num(block.get("above"))
@@ -883,6 +948,15 @@ def _purpose_firings(block: dict, timeline: dict, start: float,
     return out
 
 
+def _on_weekday(spec, local: dt.datetime) -> bool:
+    """Whether a `weekday:` covers this local day. Absent covers all."""
+    if not spec:
+        return True
+    names = ["mon", "tue", "wed", "thu", "fri", "sat", "sun"]
+    want = [spec] if isinstance(spec, str) else list(spec)
+    return names[local.weekday()] in [str(w)[:3].lower() for w in want]
+
+
 def _time_firings(block: dict, start: float, end: float, tz) -> list[float]:
     """Every occurrence of a `time` trigger's `at:` inside the window."""
     raw = block.get("at")
@@ -905,7 +979,7 @@ def _time_firings(block: dict, start: float, end: float, tz) -> list[float]:
         while day <= last:
             fire = day.replace(hour=hour, minute=minute, second=second)
             ts = fire.timestamp()
-            if start <= ts <= end:
+            if start <= ts <= end and _on_weekday(block.get("weekday"), fire):
                 out.append(ts)
             day += dt.timedelta(days=1)
     return out
@@ -915,8 +989,13 @@ def _time_firings(block: dict, start: float, end: float, tz) -> list[float]:
 # Templates, against the world as it was
 # ---------------------------------------------------------------------------
 
-def render_template(text: str, timeline: dict, when: float) -> bool:
+def render_template(text: str, timeline: dict, when: float,
+                    tz=None) -> bool:
     """Whether a template was truthy at `when`, over the rebuilt world.
+
+    `tz` is the house's: `now()` is local time in Home Assistant, and a
+    template asking for the hour of a UTC clock is asked about another
+    part of the day.
 
     `Refused` when the template reaches past `TEMPLATE_ALLOWED`, and
     `Refused` when any entity it names has no history before that
@@ -948,6 +1027,11 @@ def render_template(text: str, timeline: dict, when: float) -> bool:
         return got in ([value] if isinstance(value, str) else list(value or []))
 
     def _state_attr(eid: str, attr: str):
+        if str(eid).split(".", 1)[0] not in ATTRIBUTE_DOMAINS:
+            raise Refused(
+                f"this template reads the attribute `{attr}` of `{eid}`, and "
+                "Home Assistant's history only says what that was when the "
+                "state itself last changed")
         return world.get(eid, ("", {}))[1].get(attr)
 
     env = {
@@ -956,7 +1040,8 @@ def render_template(text: str, timeline: dict, when: float) -> bool:
         "state_attr": _state_attr,
         "is_state_attr": lambda e, a, v: _state_attr(e, a) == v,
         "has_value": lambda e: _states(e) not in ("", "unknown", "unavailable"),
-        "now": lambda: dt.datetime.fromtimestamp(when, dt.timezone.utc),
+        "now": lambda: dt.datetime.fromtimestamp(
+            when, tz or dt.timezone.utc),
         "utcnow": lambda: dt.datetime.fromtimestamp(when, dt.timezone.utc),
         "as_timestamp": lambda d: d.timestamp() if hasattr(d, "timestamp")
         else _num(d),
@@ -985,6 +1070,8 @@ def render_template(text: str, timeline: dict, when: float) -> bool:
     env_jinja = SandboxedEnvironment(autoescape=True)
     try:
         rendered = env_jinja.from_string(body).render(**env)
+    except Refused:
+        raise
     except Exception as exc:  # noqa: BLE001 — a template that will not render
         # against the rebuilt world is refused, never read as false.
         raise Refused(f"this template would not render: {exc}"[:160]) from None
@@ -997,10 +1084,20 @@ def _template_firings(block: dict, timeline: dict, start: float,
 
     An **edge**, like Home Assistant's own: a template trigger fires when
     the result becomes true, not for every moment it stays true, so the
-    sample instants are every recorded change to any entity it reads.
+    sample instants are every recorded change to any entity it reads. How
+    the window began is read first and is not a change.
+
+    A template that reads the clock can also become true with nothing
+    changing — HA renders it again every minute — and those moments are
+    not in the timeline, so it is refused.
     """
     body = block.get("value_template")
     check_template(body)
+    if {"now", "utcnow"} & set(_JINJA_NAME_RE.findall(str(body or ""))):
+        raise Refused(
+            "this template trigger reads the clock, which Home Assistant "
+            "checks every minute whether or not anything changed. With the "
+            "hours in a time condition instead, brAIn can replay it.")
     names = sorted(template_entities(body))
     # Checked here rather than left to `render_template`, which is only
     # reached once there is a sample instant to render at. An entity with
@@ -1010,16 +1107,27 @@ def _template_firings(block: dict, timeline: dict, start: float,
     # replay scope exists to prevent.
     for eid in names:
         _require_history(timeline, eid, "this template reads")
+    # From the moment every entity it reads is on record. A millisecond in,
+    # because Core stamps the row that says how the window began with
+    # `start` rounded to a microsecond, which can land just before it.
+    begin = max([start + 0.001] + [timeline[eid][0][0] for eid in names])
     instants = sorted({ts for eid in names
-                       for ts, _s, _a in (timeline.get(eid) or [])
-                       if start <= ts <= end})
+                       for ts, _s, _a in timeline[eid]
+                       if begin < ts <= end})
     hold = _seconds(block.get("for"))
-    out, was = [], False
+    out, since = [], None
+    was = render_template(body, timeline, begin)
     for ts in instants:
         now_true = render_template(body, timeline, ts)
         if now_true and not was:
-            out.append(ts + hold)
+            since = ts
+        elif not now_true and since is not None:
+            if ts - since >= hold:
+                out.append(since + hold)
+            since = None
         was = now_true
+    if since is not None and end - since >= hold:
+        out.append(since + hold)
     return out
 
 
@@ -1046,7 +1154,7 @@ def passes(cond: dict, timeline: dict, when: float, tz) -> bool:
     """Whether one condition held at an instant."""
     kind = str(cond.get("condition") or "").lower()
     if kind in ("and", "or", "not"):
-        inner = _ensure_list(cond.get("conditions"))
+        inner = _live(_ensure_list(cond.get("conditions")))
         results = [passes(c, timeline, when, tz) for c in inner]
         if kind == "and":
             return all(results)
@@ -1054,13 +1162,27 @@ def passes(cond: dict, timeline: dict, when: float, tz) -> bool:
             return any(results)
         return not any(results)
     if kind == "state":
+        _plain(cond, "a state condition")
+        if _seconds(cond.get("for")):
+            raise Refused("a state condition with `for:` is a stretch of "
+                          "history, which brAIn does not replay yet")
+        want = cond.get("state")
+        for value in [want] if isinstance(want, str) else list(want or []):
+            if re.match(r"input_[a-z]+\.", str(value)):
+                # Core compares with what the helper reads, not its name.
+                raise Refused(
+                    f"a state condition compares with `{value}`, and brAIn "
+                    "does not know how to replay that yet")
         raw = cond.get("entity_id")
         ids = [raw] if isinstance(raw, str) else list(raw or [])
         for e in ids:
             _require_history(timeline, str(e), "this condition reads")
-        return all(_match(cond.get("state"), state_at(timeline, str(e), when)[0])
-                   for e in ids)
+        held = [_match(cond.get("state"), state_at(timeline, str(e), when)[0])
+                for e in ids]
+        return (any(held) if str(cond.get("match") or "all").lower() == "any"
+                else all(held))
     if kind == "numeric_state":
+        _plain(cond, "a numeric_state condition")
         raw = cond.get("entity_id")
         ids = [raw] if isinstance(raw, str) else list(raw or [])
         above, below = _num(cond.get("above")), _num(cond.get("below"))
@@ -1075,7 +1197,8 @@ def passes(cond: dict, timeline: dict, when: float, tz) -> bool:
                 return False
         return True
     if kind == "template":
-        return render_template(cond.get("value_template"), timeline, when)
+        return render_template(cond.get("value_template"), timeline, when,
+                               tz)
     if kind == "time":
         local = dt.datetime.fromtimestamp(when, tz)
         after, before = cond.get("after"), cond.get("before")
@@ -1116,13 +1239,7 @@ def passes(cond: dict, timeline: dict, when: float, tz) -> bool:
                 return False
             if end is not None and minute >= end:
                 return False
-        weekdays = cond.get("weekday")
-        if weekdays:
-            names = ["mon", "tue", "wed", "thu", "fri", "sat", "sun"]
-            want = [weekdays] if isinstance(weekdays, str) else list(weekdays)
-            if names[local.weekday()] not in [str(w)[:3].lower() for w in want]:
-                return False
-        return True
+        return _on_weekday(cond.get("weekday"), local)
     if kind in PURPOSE_CONDITIONS:
         return _purpose_passes(kind, cond, timeline, when)
     raise Refused(
@@ -1305,7 +1422,7 @@ def replay(config: dict, history: dict, start: float, end: float,
 
     blocks = check_replayable(config)
     timeline = build_timeline(history)
-    conditions = _conditions_of(config)
+    conditions = _live(_conditions_of(config))
 
     fired: list[float] = []
     for block in blocks:

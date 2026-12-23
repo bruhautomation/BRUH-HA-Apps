@@ -362,7 +362,12 @@ def contract_block(plan: dict) -> str:
         lines.append(f"- call {call['domain']}.{call['service']} on {who}")
     for path in contract["files"]:
         lines.append(f"- edit {path}")
-    done = [plan_ops.describe(op) for op in ops if op.get("op") != "agentic"]
+    first, after = plan_ops.around_agentic(ops)
+    done = [plan_ops.describe(op) for op in first if op.get("op") != "agentic"]
+    if after:
+        lines.append("brAIn makes these itself, once this run is done — leave "
+                     "them to it:")
+        lines += [f"- {plan_ops.describe(op)}" for op in after]
     if done:
         lines.append("brAIn makes these itself, before this run — do not "
                      "make them again:")
@@ -463,6 +468,10 @@ def build_prompt(finding: dict, memory: str = "", context: str = "",
 _NOTE_ID_RE = re.compile(r"(?<![\w.])([a-z_]{2,})\.([a-z0-9_]+)(?![\w.])")
 _FILE_SUFFIXES = frozenset({"yaml", "yml", "json", "py", "js", "txt", "log",
                             "db", "md", "html", "sh", "csv", "conf"})
+# `light.turn_on` in a note is a service, which no list of entities holds.
+_SERVICE_NAME_RE = re.compile(
+    r"(?:turn|set|select|open|close|stop|volume|media|play|send|alarm)_[a-z_]+"
+    r"|toggle|reload|trigger|press|lock|unlock|start|stop|pause|apply|create")
 # The run talking about itself: "I changed only the ids", "We left it".
 _FIRST_PERSON_RE = re.compile(
     r"(?:^|(?<=[\s(\"“]))(?:I(?=\s+[a-z])|I['’](?:m|ve|d|ll)\b"
@@ -479,7 +488,7 @@ def house_problems(notes, known=None) -> list[str]:
     the ids the last checks pass saw — is about a device already deleted.
     With `known` None nothing is checked for the second: "I could not
     look" must not drop a real problem. A file name (`automations.yaml`)
-    has an id's shape and is not judged."""
+    and a service (`light.turn_on`) have an id's shape and are not judged."""
     out: list[str] = []
     for note in notes or []:
         text = str(note or "").strip()
@@ -487,7 +496,8 @@ def house_problems(notes, known=None) -> list[str]:
             continue
         if known:
             named = [f"{d}.{o}" for d, o in _NOTE_ID_RE.findall(text)
-                     if o not in _FILE_SUFFIXES]
+                     if o not in _FILE_SUFFIXES
+                     and not _SERVICE_NAME_RE.fullmatch(o)]
             if any(eid not in known for eid in named):
                 continue
         out.append(text)

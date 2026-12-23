@@ -1,10 +1,12 @@
 #!/usr/bin/env python3
-"""PreToolUse hook: snapshot a file before Claude overwrites it.
+"""PreToolUse and PostToolUse hook: copy a file before Claude overwrites it,
+and once more as Claude left it.
 
 Registered against Write|Edit|NotebookEdit in /config/.claude/settings.local.json.
 Claude Code pipes the tool call in as JSON on stdin; we copy the file's
 CURRENT contents aside and append one line to an index, so `brain undo`
-can put it back.
+can put it back. The copy from after the edit is how an undo tells Claude's
+text from what a person saved since, however soon after it they did.
 
 This is the narrow replacement for the old git auto-backup. It records
 only what Claude itself touched — not the whole of /config — and it lives
@@ -36,6 +38,9 @@ from pathlib import Path
 JOURNAL_DIR = Path(os.environ.get("BRAIN_EDIT_JOURNAL", "/data/.brain/edits"))
 SNAP_DIR = JOURNAL_DIR / "snapshots"
 INDEX = JOURNAL_DIR / "index.jsonl"
+# The ids of the edits that were made, one to a line. The index gets its line
+# before a person is asked, so a line there may be of an edit they refused.
+MADE = JOURNAL_DIR / "made.txt"
 
 # Only /config is worth journalling — edits under /data or /tmp are the
 # add-on's own scratch, and snapshotting them would balloon the journal.
@@ -64,6 +69,20 @@ def watched(path: Path) -> bool:
     return any(str(resolved).startswith(root) for root in WATCH_ROOTS)
 
 
+def taken_at(path: Path, mtime: float) -> float:
+    """When a snapshot was taken: the stamp its name starts with.
+
+    Never the copy's own mtime, which `copy2` carries over from the source.
+    Read as an age, that deleted the copy of any file nobody had touched for
+    RETAIN_DAYS in the very run that took it. `mtime` is only the answer for
+    a file here that nothing of brAIn's named.
+    """
+    try:
+        return float(path.name.split("-", 1)[0])
+    except ValueError:
+        return mtime
+
+
 def prune() -> None:
     """Drop snapshots past the retention window, then oldest-first while the
     journal is over its size cap."""
@@ -74,10 +93,11 @@ def prune() -> None:
             st = p.stat()
         except OSError:
             continue
-        if st.st_mtime < cutoff:
+        taken = taken_at(p, st.st_mtime)
+        if taken < cutoff:
             p.unlink(missing_ok=True)
         else:
-            snaps.append((st.st_mtime, st.st_size, p))
+            snaps.append((taken, st.st_size, p))
 
     total = sum(size for _, size, _ in snaps)
     for _, size, p in sorted(snaps):
@@ -101,6 +121,37 @@ def make_writable(path: Path) -> None:
         pass
 
 
+def note_after(path: Path, call: str) -> None:
+    """Say that this edit was made, and copy the file as it left it beside the
+    copy from before (`automation_writer.after_name` is the name the panel
+    looks for). The copy can fail or be pruned: it is not what says so."""
+    if RETAIN_DAYS <= 0 or not watched(path):
+        return
+    with MADE.open("a", encoding="utf-8") as fh:
+        # On a line of its own whatever a full disk left of the one before.
+        fh.write(f"\n{call}\n")
+    with INDEX.open("rb") as fh:
+        fh.seek(max(0, fh.seek(0, os.SEEK_END) - 65536))
+        lines = fh.read().decode("utf-8", "replace").splitlines()
+    for line in reversed(lines):
+        try:
+            entry = json.loads(line)
+        except ValueError:
+            continue
+        if isinstance(entry, dict) and entry.get("call") == call:
+            if path.stat().st_size <= MAX_FILE_BYTES:
+                before = entry.get("snapshot") \
+                    or f"{entry['ts']:.6f}-created-{path.name}"
+                # Whole or not at all: an undo takes it for what Claude left.
+                part = SNAP_DIR / f"{entry['ts']:.6f}-{os.getpid()}.part"
+                try:
+                    shutil.copy2(path, part)
+                    part.replace(SNAP_DIR / f"{before}.after")
+                finally:
+                    part.unlink(missing_ok=True)
+            return
+
+
 def main() -> int:
     try:
         payload = json.load(sys.stdin)
@@ -119,6 +170,11 @@ def main() -> int:
     if not raw:
         return 0
     path = Path(str(raw))
+    call = "".join(str(payload.get("tool_use_id") or "").split())
+    if payload.get("hook_event_name") == "PostToolUse":
+        if call:
+            note_after(path, call)
+        return 0
     # Before the snapshot and before the journal's own early exits — the
     # journal switched off, a file it never snapshots — because a file
     # nobody journals still has to be writable for the edit to land.
@@ -141,7 +197,9 @@ def main() -> int:
             if path.stat().st_size > MAX_FILE_BYTES:
                 return 0
             digest = hashlib.sha256(str(path).encode()).hexdigest()[:10]
-            snapshot = f"{int(ts)}-{digest}-{path.name}"
+            # Not whole seconds: two edits of one file inside a second would
+            # share a name, and the second copy would replace the original.
+            snapshot = f"{ts:.6f}-{digest}-{path.name}"
             shutil.copy2(path, SNAP_DIR / snapshot)
         except OSError:
             return 0
@@ -154,6 +212,8 @@ def main() -> int:
         # A brand-new file has nothing to restore — undo deletes it instead.
         "existed": existed,
     }
+    if call:
+        entry["call"] = call
     # Which face asked for the edit, so History › Changes brAIn made can
     # say "from the chat" or "from a fix" beside it. `brain undo` reads the
     # fields it knows and ignores this one.

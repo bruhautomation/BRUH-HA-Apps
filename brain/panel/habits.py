@@ -118,14 +118,26 @@ def eligible_days(shape: str, first: float, last: float, tz) -> int:
     one press a day and a divisor counting whole days from the first
     stamp would lose one of them to the drift.
     """
-    start = dt.datetime.fromtimestamp(first, tz).date()
-    end = dt.datetime.fromtimestamp(last, tz).date()
+    return _days_between(shape, dt.datetime.fromtimestamp(first, tz).date(),
+                         dt.datetime.fromtimestamp(last, tz).date())
+
+
+def _days_between(shape: str, start: dt.date, end: dt.date) -> int:
     n, day = 0, start
     while day <= end:
         if in_shape(day, shape):
             n += 1
         day += dt.timedelta(days=1)
     return n
+
+
+def _day_of(when: dt.datetime, centre: float) -> dt.date:
+    """The day this press belongs to, for something done at about `centre`:
+    the one whose own `centre` is nearest. A lamp switched off at about
+    23:55 is Friday's at 23:50 on Friday and at 00:05 on Saturday. Away
+    from midnight it is the date on the calendar."""
+    return (when.replace(tzinfo=None) - dt.timedelta(minutes=centre)
+            + dt.timedelta(hours=12)).date()
 
 
 def observed_shape(whens: list) -> str:
@@ -240,24 +252,38 @@ def grade(stamps: list[float], tz=None, now: float | None = None, *,
     """
     tz = tz or dt.timezone.utc
     now = time.time() if now is None else now
-    kept = []
-    for ts in _stamps(stamps):
-        when = dt.datetime.fromtimestamp(ts, tz)
-        if shape and not in_shape(when, shape):
-            continue
-        kept.append((ts, when))
+    kept = [(ts, dt.datetime.fromtimestamp(ts, tz)) for ts in _stamps(stamps)]
     if not kept:
         return None
 
+    def middle(rows) -> float:
+        return circular.circular_median([w.hour * 60 + w.minute
+                                         for _ts, w in rows])
+
+    centre = middle(kept)
+    if shape:
+        # Which days they fell on is read around the time itself, and which
+        # of them are in the shape can move that time across midnight, so
+        # it is read again until the two agree.
+        every = kept
+        for _ in range(3):
+            around = centre
+            kept = [r for r in every if in_shape(_day_of(r[1], around), shape)]
+            if not kept:
+                return None
+            centre = middle(kept)
+            if abs(centre - around) < circular.MINUTES_PER_DAY / 2:
+                break
+        fell_on = [_day_of(w, around) for _ts, w in kept]
+    else:
+        fell_on = [w.date() for _ts, w in kept]
+
     whens = [w for _ts, w in kept]
-    days = {w.date() for w in whens}
+    days = set(fell_on)
     if len(days) < min_days:
         return None
 
     minutes = [w.hour * 60 + w.minute for w in whens]
-    centre = circular.circular_median(minutes)
-    if centre is None:
-        return None
     spread = circular.circular_spread(minutes, centre)
     if max_spread_min is not None and spread > max_spread_min:
         return None
@@ -266,7 +292,7 @@ def grade(stamps: list[float], tz=None, now: float | None = None, *,
     last = max(ts for ts, _w in kept)
     # Claimed, never observed — see the header. An observed label used as
     # its own denominator scores every set of presses at 100%.
-    eligible = eligible_days(shape or EVERY_DAY, first, last, tz)
+    eligible = _days_between(shape or EVERY_DAY, min(days), max(days))
     if eligible <= 0:
         return None
     share = len(days) / eligible

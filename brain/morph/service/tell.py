@@ -25,12 +25,11 @@ rather than a text box that sends a sentence somewhere:
   before anything else, because "this" means what is on the screen and the
   YAML only says what is configured. A picture that could not be taken is
   said, and the panel's own text of the card is sent instead.
-* **The dashboard, not the house.** A Tell changes /config/morph. Home
+* **The dashboard, and what it needs.** A Tell changes /config/morph. Home
   Assistant itself (entity ids, names, automations, helpers) is changed
-  only when the words ask for that in as many words; otherwise brAIn does
-  the dashboard half and says what the house half would be. The one caller
-  that may change the house without being asked in words is Undo's
-  follow-up, which is putting back a house change a Tell made.
+  when the words ask for it, or when the result cannot work without it (a
+  template sensor the card reads). Each such change is listed in
+  ``home_assistant``, so Undo's follow-up can put it back.
 * **What brAIn is doing, while it does it.** brAIn's task-progress hook
   writes a line per tool call; this turns them into steps the panel shows.
 * **Morph's own code is the house's to change too.** When the request needs
@@ -801,6 +800,32 @@ def activity() -> list[dict]:
     return out
 
 
+def end_abandoned() -> int:
+    """At start: a Tell or a conversation that was running when Morph stopped
+    has nobody left to finish it, and the page asks after it until it reads
+    as ended. A card's versions round is picked up instead
+    (`versions.resume`). Returns how many were ended."""
+    n = 0
+    for f in sorted(paths.TELLS.glob("*.json")) if paths.TELLS.is_dir() else []:
+        st = paths.read_json(f)
+        if not isinstance(st, dict) or st.get("id") != f.stem or st.get("phase") in ("done", "failed") \
+                or st.get("mode") == "versions" or f.stem in _RUNNING:
+            continue
+        # A task nothing claimed is taken back, or brAIn runs it once it is up.
+        waiting = brain.withdraw(f.stem) or st.get("phase") == "sending"
+        st["phase"] = "failed"
+        if st.get("kind") == "conversation":
+            st["say"] = "brAIn restarted before it had answered. Ask again."
+        elif waiting:
+            st["say"] = "brAIn restarted before it started on this, so nothing was changed. Ask again."
+        else:
+            st["say"] = ("brAIn restarted while it was working on this. What it had already changed is kept, "
+                         "and is in the dashboard's history. Ask again for the rest.")
+        _save(st)
+        n += 1
+    return n
+
+
 async def _run(state: dict) -> None:
     tid = state["id"]
     try:
@@ -1236,10 +1261,11 @@ def undo(tid: str) -> dict:
         message = (f"Undid the version “{(state.get('used') or {}).get('label') or ''}”" if state.get("mode") == "use"
                    else f"Undid brAIn: {state.get('say') or state.get('text')}")
         ok, detail = gitrepo.revert(state["commit"], message[:200])
-        if not ok:
+        if ok:
+            state["undone"] = out["commit"] = detail
+        # Nothing left of the dashboard half is no reason to leave the house half.
+        elif detail != gitrepo.NOTHING_LEFT or not state.get("house") or state.get("house_undo"):
             return {"ok": False, "error": detail}
-        state["undone"] = detail
-        out["commit"] = detail
     if state.get("house") and not state.get("house_undo"):
         follow = start({"kind": "dashboard", "path": "Putting back Home Assistant changes"},
                        "Put back the Home Assistant changes you made for Morph task "

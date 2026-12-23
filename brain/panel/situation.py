@@ -342,6 +342,13 @@ def build_frame(states, *, now: float, tz, tz_name: str = "",
             continue
         watts = _num(st.get("state"))
         threshold = _num(shape.get("threshold_w"))
+        if watts is not None:
+            # The shape is in watts whatever unit the meter reports in.
+            import appliances  # noqa: PLC0415
+
+            watts *= appliances.WATTS_PER.get(str(
+                (st.get("attributes") or {}).get("unit_of_measurement")
+                or "W"), 1.0)
         if watts is None or threshold is None or watts < threshold:
             continue
         running.append({"entity_id": eid,

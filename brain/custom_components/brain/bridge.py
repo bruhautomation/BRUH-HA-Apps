@@ -757,10 +757,18 @@ class ClaudeBridge:
 
     @staticmethod
     def _remove_session_files(sessions_dir: str, conversation_id: str | None) -> None:
-        """Remove the add-on's Claude session mapping file(s)."""
+        """Remove the add-on's Claude session mapping file(s).
+
+        The id is whatever the caller of `brain.clear_conversation` wrote,
+        and any signed-in user may call it, so it is never used as a path:
+        it is reduced by the rule both listeners name the file with.
+        """
         try:
             if conversation_id:
-                os.remove(os.path.join(sessions_dir, conversation_id))
+                name = "".join(
+                    c for c in str(conversation_id) if c.isalnum() or c in "_-")
+                if name:
+                    os.remove(os.path.join(sessions_dir, name))
             else:
                 for name in os.listdir(sessions_dir):
                     try:

@@ -1702,7 +1702,7 @@ for (const width of WIDTHS) {
       buttons: [...doc.querySelectorAll('button, a.btn')].filter(vis).map((b) => b.textContent.trim()),
       exportHref: document.getElementById('kDocExport').getAttribute('href'),
       count: document.getElementById('kDocCount').textContent,
-      queue: [...document.querySelectorAll('#kDocQueue .kdocitem')].map((r) => r.textContent),
+      queue: [...document.querySelectorAll('#kDocQueue .fbitem')].map((r) => r.textContent),
       kinds: [...document.querySelectorAll('#kCtxKinds .pill')].map((b) => ({ t: b.textContent, h: h(b) })),
       parts: [...document.querySelectorAll('#kCtxRun .kctxpart')].map((li) => ({
         key: li.dataset.part, text: li.textContent,

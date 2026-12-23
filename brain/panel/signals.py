@@ -660,6 +660,32 @@ def routine_end(entity_id: str, was: str, now_state: str) -> bool:
         and str(now_state or "").lower() in pair[1]
 
 
+# Home Assistant's units for the `gas` class on a `sensor`: gas used.
+GAS_VOLUME_UNITS = frozenset({"m³", "ft³", "l", "ccf", "mcf"})
+
+
+def _figure(entity_id: str, attrs: dict, value: str) -> str:
+    """"meter" for a `sensor` counting up (Home Assistant's `total` state
+    classes, energy, gas used), "soil" for one saying how wet something is,
+    else "". Each moves all day and no tick of it is news, though `gas` and
+    `moisture` are also the classes of the detectors, which are
+    `binary_sensor`s or report a word. A gas concentration (ppm, %) is
+    neither."""
+    if domain_of(entity_id) != "sensor":
+        return ""
+    try:
+        float(value)
+    except ValueError:
+        return ""
+    klass = str(attrs.get("device_class") or "").strip().lower()
+    unit = str(attrs.get("unit_of_measurement") or "").strip().lower()
+    if (str(attrs.get("state_class") or "") in ("total", "total_increasing")
+            or klass == "energy"
+            or (klass == "gas" and unit in GAS_VOLUME_UNITS)):
+        return "meter"
+    return "soil" if klass == "moisture" else ""
+
+
 def from_state_change(event: dict, ctx: RegistryContext, now: float,
                       rhythm_payload: dict | None = None,
                       tz: dt.tzinfo | None = None,
@@ -703,7 +729,15 @@ def from_state_change(event: dict, ctx: RegistryContext, now: float,
     ctx = ctx or EMPTY_CONTEXT
     protected = ctx.is_protected(entity)
     person = ctx.is_person(entity)
-    safety_class = ctx.safety_class_of(entity, attrs)
+    # A meter counting up has no usual to be outside of, so nothing further
+    # on ever let a tick go, and it was in every look of the day. Soil is
+    # judged against its usual (`server._measurement_signals`), not on each
+    # reading as a leak detector is.
+    figure = _figure(entity, attrs, value)
+    if figure == "meter" and not protected:
+        return None
+    safety_class = (ctx.added_safety.get(entity, "") if figure
+                    else ctx.safety_class_of(entity, attrs))
     closure = ctx.is_closure(entity, attrs)
     known = ctx.is_known(entity)
     if not (protected or person or safety_class or closure or known):

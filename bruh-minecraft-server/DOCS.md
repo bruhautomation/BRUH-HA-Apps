@@ -765,7 +765,7 @@ it. brAIn's **Can ask for anything** (⚙ › Minecraft, per grown-up, off by
 default) depends on it: a grown-up with it on gets brAIn's chat from the game
 — game modes, items, teleports, any console command, `companion_edit`
 anywhere, and the house the way brAIn's own chat would (acting with brAIn's
-*act without asking* on; otherwise waiting for a Yes in brAIn › Today and on
+*act without asking* on; otherwise waiting for a Yes in brAIn › Needs you and on
 the phone) — but only while the server checks their name. Unchecked, the
 toggle is not used, and brAIn's ⚙ row says so.
 

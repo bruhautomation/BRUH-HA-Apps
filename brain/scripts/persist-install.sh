@@ -20,6 +20,18 @@ NC='\033[0m'
 
 PERSIST_CONFIG="/data/persistent-packages.json"
 
+# Packages are installed as root. Claude, and a `!` command inside it, runs as
+# the `claude` user: apk and pip fail there with an error that names neither
+# the cause nor the way round it.
+need_root() {
+    if [ "$(id -u)" != "0" ]; then
+        echo -e "${RED}Error:${NC} persist-install has to run as root, and this is the $(id -un) user."
+        echo "Open a root shell in the terminal (a new window with Ctrl-b then c, or Bash shell"
+        echo "in the session picker) and run it there."
+        exit 1
+    fi
+}
+
 init_config() {
     if [ ! -f "$PERSIST_CONFIG" ]; then
         echo '{"apk_packages": [], "pip_packages": []}' > "$PERSIST_CONFIG"
@@ -44,8 +56,6 @@ show_help() {
 }
 
 list_packages() {
-    init_config
-
     echo -e "${BLUE}Persistent Packages${NC}"
     echo "==================="
     echo ""
@@ -139,8 +149,8 @@ install_pip() {
 remove_package() {
     init_config
 
-    local pkg_type="$1"
-    local pkg_name="$2"
+    local pkg_type="${1:-}"
+    local pkg_name="${2:-}"
 
     if [ -z "$pkg_type" ] || [ -z "$pkg_name" ]; then
         echo -e "${RED}Error:${NC} Missing arguments"
@@ -150,12 +160,22 @@ remove_package() {
 
     case "$pkg_type" in
         apk)
+            if ! jq -e --arg p "$pkg_name" '.apk_packages | index($p)' "$PERSIST_CONFIG" > /dev/null 2>&1; then
+                echo -e "${YELLOW}!${NC} '$pkg_name' was not in the persistent APK packages"
+                exit 1
+            fi
             jq "del(.apk_packages[] | select(. == \"$pkg_name\"))" "$PERSIST_CONFIG" > "${PERSIST_CONFIG}.tmp"
             mv "${PERSIST_CONFIG}.tmp" "$PERSIST_CONFIG"
             echo -e "${GREEN}-${NC} Removed '$pkg_name' from persistent APK packages"
             ;;
         pip)
-            jq "del(.pip_packages[] | select(. == \"$pkg_name\"))" "$PERSIST_CONFIG" > "${PERSIST_CONFIG}.tmp"
+            # The list is added to without regard to case, so it is matched so.
+            pkg_name=$(echo "$pkg_name" | tr '[:upper:]' '[:lower:]')
+            if ! jq -e --arg p "$pkg_name" '.pip_packages | map(ascii_downcase) | index($p)' "$PERSIST_CONFIG" > /dev/null 2>&1; then
+                echo -e "${YELLOW}!${NC} '$pkg_name' was not in the persistent pip packages"
+                exit 1
+            fi
+            jq "del(.pip_packages[] | select(ascii_downcase == \"$pkg_name\"))" "$PERSIST_CONFIG" > "${PERSIST_CONFIG}.tmp"
             mv "${PERSIST_CONFIG}.tmp" "$PERSIST_CONFIG"
             echo -e "${GREEN}-${NC} Removed '$pkg_name' from persistent pip packages"
             ;;
@@ -171,10 +191,10 @@ main() {
     shift || true
 
     case "$command" in
-        apk) install_apk "$@" ;;
-        pip) install_pip "$@" ;;
+        apk) need_root; install_apk "$@" ;;
+        pip) need_root; install_pip "$@" ;;
         list) list_packages ;;
-        remove) remove_package "$@" ;;
+        remove) need_root; remove_package "$@" ;;
         help|--help|-h) show_help ;;
         *)
             echo -e "${RED}Error:${NC} Unknown command '$command'"

@@ -18,12 +18,12 @@ own buttons use. One ending, one implementation, three front doors.
 from __future__ import annotations
 
 import logging
-import os
 from functools import partial
 
 import voluptuous as vol
 
 from homeassistant import data_entry_flow
+from homeassistant.config import async_check_ha_config_file
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers import issue_registry as ir
 
@@ -93,11 +93,20 @@ class RestartRequiredRepairFlow(RepairsFlow):
     ) -> data_entry_flow.FlowResult:
         """Handle the confirm step - restart HA when user clicks the button."""
         if user_input is not None:
-            # Clean up the marker file
-            marker = self.hass.config.path(".brain", "restart_required")
-            await self.hass.async_add_executor_job(_remove_file, marker)
+            # Home Assistant refuses to restart on an error in its
+            # configuration, and says so only in its log. Asked first, so the
+            # person is told and the issue stays. (Waiting for the restart
+            # call instead would never answer: under the Supervisor it
+            # returns after Home Assistant has gone.)
+            problem = await async_check_ha_config_file(self.hass)
+            if problem:
+                return self.async_abort(
+                    reason="invalid_config",
+                    description_placeholders={"error": problem[:500]},
+                )
 
-            # Trigger the restart
+            # The marker is left for the next start, which clears it once the
+            # new version is the one running.
             try:
                 await self.hass.services.async_call("homeassistant", "restart")
             except Exception:
@@ -252,16 +261,6 @@ def _finding_ts(issue_id: str) -> int | None:
         return int(issue_id[len(ISSUE_PREFIX):])
     except (TypeError, ValueError):
         return None
-
-
-def _remove_file(path: str) -> None:
-    """Remove a file if it exists."""
-    try:
-        os.remove(path)
-    except OSError:
-        # Removing a file that is already gone is this function's goal, not
-        # its failure.
-        pass
 
 
 async def async_create_fix_flow(

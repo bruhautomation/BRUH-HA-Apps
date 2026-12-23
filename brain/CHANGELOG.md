@@ -2,6 +2,124 @@
 
 All notable changes to **brAIn**, newest first. This project adheres to [Semantic Versioning](https://semver.org).
 
+## 5.6.0
+
+### Added
+
+- **Ask brAIn to slice a plain model file for a printer.** Name the printer, the filament tray, the material, the plate or the infill, and it is sliced with Bambu Studio's own profiles. brAIn used to ask for profile names. Needs BRUH Bambu Studio.
+- **Name a new floor and a new group in the Morph dashboard's Edit.** They stayed "New floor" and "New group" until somebody edited the file.
+
+### Changed
+
+- **A script runs by voice only when you expose it to Assist.** brAIn took every script as exposed, and battery, leak and smoke sensors too, which Home Assistant does not do by itself. If something stops working by voice, switch it on under Settings › Voice assistants › Expose. This is for agents set to *Voice assistant*, the level a new agent starts at.
+- **What you switched off under Expose is off for brAIn's voice agent too.** It still saw and controlled a light, switch, cover, scene or media player you had switched off there.
+- **An Access switch that is off now refuses that folder.** Off for `/share`, `/media`, `/backup`, other apps' configuration or local apps, Claude's file tools are refused the folder in the chat, the terminal and automations. Before, brAIn only stopped taking ownership of it. A shell command can still reach it.
+- **An account sign-in goes ahead of an older pasted key.** After an old key or token had died, signing in again said "connected" while the chat and the cards went on using the dead one. Nothing you saved is deleted. A sign-in is also checked as soon as it finishes, so "sign-in failed" no longer stays over one that worked.
+- **Your conversations are no longer in Home Assistant backups.** Chats you had deleted, and since 5.5.115 a copy of every chat with its pictures, were in each one. **The backups you already have still hold them**: delete the ones you do not need, or keep them somewhere private. After restoring a new one, brAIn keeps its memory but not your past chats.
+- **No limits can only be switched on by a person, in the panel.** A session with a shell could switch it on for itself, which took the protected list and your house rules off everywhere. What you have chosen stays as it is.
+- **While you protect anything, brAIn does not hand a sentence to another assistant.** Home Assistant's own assistant, Google or Alexa would act on "unlock the front door" without looking at your list. brAIn uses the device's own action, which is checked.
+- **The protected list is followed further.** Groups, a script inside a script, speakers that play together, the relay behind a garage door, a light show's end scene and Z-Wave, ZHA or deCONZ commands, on their own or as a step in a script, are checked for a protected device now, and so is a device that is part of another one. brAIn may refuse something it did before; it says what is protected, or that it could not tell.
+- **House rules catch more ways of doing the same thing, and brAIn asks when it cannot tell.** "Never open the garage" also covers a position, a toggle, a group, a script and a scheduled event.
+- **Saving a camera picture follows your camera list.** A voice request or an automation's task that saves a snapshot or a recording is refused unless the camera is ticked under ⚙ › Sources, and it counts toward the day's looks.
+- **With `auto_generate_context` off, brAIn leaves `/config/CLAUDE.md` alone.** Saving a personality or filing memory wrote it anyway. A `CLAUDE.md` you wrote before installing brAIn is kept as well.
+- **Restore in Morph takes back the dashboard, its cards and its code, and nothing else.** Lessons you wrote since and your Home Assistant dashboards stay as they are.
+- **A deleted chat is really gone about half an hour later.** It waited in brAIn's trash, pictures included, until you deleted another one.
+- **For your automations:** *Gone quiet* and *Came back* also watch what you add to a label, an area or a device later. `brain.add_todo`, `brain.intent` and `brain.check` fail when nothing could be written, where they said it was done. The two "Usage Resets At" sensors read unknown between sessions.
+- **The option texts say what the options do.** `enable_insights` off stops the insight cards, not every Claude run; **Automatic insights** in ⚙ › Model & usage pauses the rest. An empty `model` lets brAIn pick a model for each job.
+- **The chat asks in words before it uses one of your house's tools**, not "mcp__brain__call_service". In a voice agent's settings, *Usage limit sensors active* is now **brAIn's own entities active**, which is what it switches.
+
+### Fixed
+
+- **A leak, smoke or gas detector that stops answering no longer ends its own reminders.** Going offline was read as "clear", so a leak detector that drowned in the leak silenced it. The card now says it stopped reporting, and the reminders go on until it reports clear or you answer.
+- **A leak alarm gets through when the phone is gone or the disk is full.** It goes to Home Assistant's own notifications then, and the phone is tried again. A leak that lasts through a restart is one card with one alarm.
+- **A leak or smoke alert you have answered is not sent again a minute later.** Answered before brAIn's next look at the house, the same alarm was taken for a new one. A sensor that trips again still gets a new alert, also within minutes of a **Snooze**, when it was silent.
+- **An emergency playbook sends its message even when a device fails.** The steps ran one after another with the message last. A playbook you already accepted is offered once as an edit: accept it. The leak message no longer says the water was shut off when nothing could shut it.
+- **Something switched on for a while is switched off again even when its device fails.** A scheduled "water for 90 minutes" skipped the closing step after a slow valve reported an error, and `brain.turn_on_for` gave up on a plug that was offline at that moment. The closing step runs now, and a plug that returns within six hours is put back.
+- **Messages held through quiet hours are not lost when they cannot be sent**, and the morning message leaves out what you fixed or snoozed overnight.
+- **Your automations load on Home Assistant 2026.10 and later.** One automation with a brAIn condition in it stopped every automation in the house from loading, and brAIn's two triggers never fired.
+- **brAIn starts without internet, with a busy Supervisor, and with packages to keep.** An outage cost five minutes at each start, a Supervisor that timed out ended it, and any entry in `persistent_apk_packages` or `persistent_pip_packages` ended it every time.
+- **Memory filing and study sessions work when you signed in with an API key or a pasted token.** Those passes ran signed out. They also use the model brAIn plans for them, or your `model` option, and not your account's default, which can be its most expensive.
+- **`ha share push` of a folder only copies.** It deleted everything else in the destination folder. It also refuses a path that leaves `/share`.
+- **Undo works for a file that had not been changed in weeks, and after two quick edits.** `brain undo --all-today` undoes today's edits; it took every edit on record.
+- **Undo on a fixed card no longer deletes automations you made since.** It put the whole of `automations.yaml` back. Now only what the fix changed goes back, and what you asked for elsewhere meanwhile is left alone.
+- **Undo keeps what you saved right after brAIn's edit.** Anything saved within two minutes of an edit, or while a fix was still running, counted as brAIn's own and was undone with it. brAIn keeps a copy of each file as it left it now, so this holds for edits made from this version on.
+- **A file change you undo leaves History, and the change under it can be undone too.** It stayed on the list, and the older one asked you to undo that one first. A change you undo with `brain undo` leaves History too. An edit you refused is no longer listed as made, in History or in `brain undo`, and **Show older** skips nothing.
+- **Applying a suggestion keeps the changes you made to the automation since it was offered**, and an automation that uses `!secret` keeps its secret.
+- **A script that turns off "all" lights runs again when you protect a lock.** brAIn could not see what such a script reaches and refused it. It reads the script's own steps now, and still refuses one that reaches something protected.
+- **brAIn no longer saves over your own edit.** An ESPHome file, a Home Assistant dashboard you saved right after brAIn changed it, and facts filed while you had the memory document open could all be lost.
+- **A damaged findings or To Do file is kept, not erased.** An Ignore is no longer forgotten because the list of answers is full, and moving to a new machine no longer turns your other answers into Ignore.
+- **Clean-ups leave what is only offline.** Lights of a bridge that had not answered counted as orphaned entities, and what a meter counted during a power cut counted as a spike in your energy history. A meter correction starts at the hour you picked, on your own clock.
+- **"Tell me when the dryer finishes" works**, and a one-off runs once even when its device does not answer.
+- **brAIn can add the first automation or scene to a new house**, and lighting scenes to rooms with accented or non-Latin names.
+- **A scene schedule you said no to stays gone.** It was offered again whenever the hour your house gets up moved.
+- **A fix that edits a file and reloads takes effect straight away**, and one that fails half way puts back a name or room it had already changed.
+- **Restore returns a white lamp to white, closes a water valve and quiets a siren.** History offers no Undo it cannot keep, and says why.
+- **brAIn's actions do what they say.** An automation that snoozes itself comes back on, `brain.run_task` with `notify: true` tells you when it is done, and `brain.step` moves a fan one speed at a time and a Fahrenheit thermostat one degree.
+- **A task whose run ends with an error always gets an answer.** It was dropped without a word, so whatever had asked waited until its own time ran out.
+- **An insight job no longer sends its report again after every restart.** A Camera check job keeps its cameras when you change its settings, and an emptied time, prompt or notify service stays empty.
+- **Removing or replacing a voice agent leaves brAIn as it was.** It could take away the sidebar entry, the notification buttons, the to-do list and the sensors. If yours are gone, open an agent's settings and switch **brAIn's own entities active** on.
+- **In Home Assistant:** a to-do you tick off stays ticked, the *Restart required* repair says why when Home Assistant cannot restart, two `brain.study` topics asked for together are both studied, and the forms for a job or an agent say what is wrong.
+- **A print, a backup, an update or an import is no longer called failed while it is still working.** brAIn gave up after 15 or 30 seconds, so labels were easily printed twice.
+- **Better answers by voice.** brAIn looks before it says something is not exposed, "when did the garage open?" is answered on your own clock, "what did we pick today?" with today's harvest, and "off" always turns a light off. Voice also starts when `memory.md` was saved in another encoding.
+- **On a current Home Assistant, brAIn can again add and rename people, change your main dashboard, and answer an AI Task that asks for fields.** Another name for Assist no longer takes a device's own name away. A blueprint brAIn imported never showed up: import it again.
+- **Two approval requests at the same moment no longer hang the chat**, and a new chat works however many are open. With sixteen running, every first message was refused.
+- **An answer cut off by a restart says so**, and Ask comes back to the chat you were in. brAIn shuts down in about two seconds with a chat open; it hung until Home Assistant cut it off.
+- **Messages in the chat are no longer lost.** A waiting message goes out when you are in another chat, comes back after a restart and no longer wipes what you are typing. A first message that could not be sent leaves the page as it was, so you can send it again.
+- **A conversation is never run in the chat and the terminal at once.** They went separate ways. Switch to terminal asks before it ends an answer.
+- **/clear in Ask starts a fresh page**, and a summary Claude Code makes of a full conversation is no longer shown as a message from you.
+- **With *Start Claude in the terminal* off, the menu starts Claude again.** It closed the terminal.
+- **Chat: smaller things.** A helper's words no longer read as the answer, two devices no longer mix up their chats, the context figure is right for newer models, Enter sends on the list page, numbered steps keep their numbers, and code under a step stays code. **Session details** in the ⋯ menu opens again.
+- **The morning brief mentions what went wrong overnight, and the weekly report covers the week.** Both counted from the moment they were written, so a freezer that warmed up at 2 AM was in no brief.
+- **The weekly report has its electricity and cost back on a current Home Assistant**, with every meter in kWh.
+- **Scheduled reports are made once, not twice.** Most used your Claude allowance twice for one card. A report you delete while it is being made stays deleted.
+- **A gas, water or energy meter no longer uses up Claude runs by counting.** Each tick started a look every ten minutes, day and night.
+- **A usage limit that has just reopened no longer pauses brAIn**, which it could do for a whole day.
+- **Devices are no longer misread as silent or finished.** brAIn read ZHA's clock as UTC, so healthy Zigbee devices looked quiet for hours, and took a washer whose plug had gone offline for a finished one.
+- **A suggestion you are trying out counts on Needs you when its week is over**, not before. The page counted it all week, and Home Assistant's own count never did.
+- **"Is that normal?" compares with the same hour of the week**, not the whole month.
+- **A backup of one app no longer counts as a backup of Home Assistant**, so the "no recent backup" card may appear now.
+- **Locks and doors are watched first in a house with many windows**, and the bedtime check runs in houses that settle near midnight.
+- **Checks on automations read them as they are.** One dead trigger among several, a step you switched off or a rule made yesterday is no longer a serious fault. Trying one out reads the hour on your clock, and says which part it cannot read.
+- **Fewer wrong cards.** Small changes in air readings, air pressure at altitude, an air conditioner set to cool, a silent soil sensor and an app made to run once no longer raise one, and a nearly flat battery gets one card, not two.
+- **A card never says "Nothing needs doing now" about a leak, smoke or door sensor**, and a number in its summary is no longer cut: a freezer at -18.2 °C could read "2 °C".
+- **Insight cards on a dashboard show when things are fine again**, and charts with live readings keep up. A report that is all fine can be opened and read.
+- **Teach, correct and profile people in any alphabet.** In Russian, Greek, Arabic, Hebrew, Chinese, Japanese and others, facts were dropped as repeats and corrections held up the queue.
+- **What you teach is remembered.** A lesson followed by "thanks" was skipped, a correction was refused as "Already known", and a filing pass you started yourself stopped the hourly one until a restart. A fact another app leaves in the shared memory folder is read whatever its file is called.
+- **Memory: smaller things.** A Yes or No to one of a study session's guesses answers that guess, Clean up never offers something you told brAIn yourself, and `brain memory import` takes an export of up to 16 MB, the memory document included.
+- **Rain, wind and calendar days are right** in houses that use inches or mph, and in every time zone.
+- **`/config/CLAUDE.md` names your protected entities and takes in what brAIn learns overnight**, and the `additional_directories` option works.
+- **A slip in a dashboard file, or a power cut during a save, no longer stops Morph.** It keeps the last version it could read and says what is wrong.
+- **Morph no longer says "All closed", "Everything is locked" or "Nobody is home" when it cannot know.** An unlocked lock or an open garage door in a list says so, where it read "Off".
+- **A garage door in one of Morph's groups asks before it opens**, and tapping a row in a list opens its history instead of switching the device.
+- **"Let brAIn change it" works on the Overview dashboard.** On one Home Assistant still makes by itself, brAIn tells you to take control of it first.
+- **Morph's cards work on Home Assistant dashboards.** Rows in a group, alarm codes, the color track, replies to a case and the Ask card did nothing or the wrong thing, and cards went stale after Home Assistant restarted. Thermostat, alarm and narrow lock cards are no longer cut off there; a thermostat with no height set is a little taller.
+- **A wall tablet no longer slows down or flashes** on dashboards with Morph's room rail or a hosted card.
+- **Morph: what cards show.** Small numbers keep their decimals, Coming up has all of the day's appointments, the US National Weather Service has its forecast, buttons a device does not have are gone, times follow the 12- or 24-hour clock in your profile, and hidden devices stay off a new dashboard.
+- **Morph: a request cut off by a restart says so**, and every line you write in `LEARNED.md` is followed and kept. A Yes to a suggestion about the dashboard is acted on even when it could not start at once.
+- **In the first setup, a card you untick stays unticked.** It was ticked again within 15 seconds, and Try again did nothing.
+- **Settings keep what you choose.** Calendars ticked one after another are all saved, ⚙ › Dashboard no longer cuts off what you are typing, and ⚙ › Minecraft says that it saved. A choice that could not be saved goes back to what is stored.
+- **Menus and dialogs work from a keyboard, and a screen reader says what brAIn answered.** Long menus scroll on a phone, To Do fits a small one, and accepting a word in Japanese, Chinese or Korean no longer sends too early. The gear has a name for one, too.
+- **Buttons in Diagnostics come back when the run is over**, a test that waits its turn says so, a refused press says why in a sentence without a number in front, and messages name pages that exist.
+- **Upkeep:** an update whose safety check did not finish is asked about again, Tidy can add and take back an alias, and the house book's weekly rewrite is not lost and Stop sharing always sticks.
+- **Command line:** `ha log` shows the log again, `ha entity set light.kitchen on` turns the light on, `brain undo 0` undoes nothing, `brain memory undo` says what goes with it, `ha entity set` says when Home Assistant does not answer, and `brain doctor --rehearse` and `persist-install` work or say why not.
+
+### Security
+
+- **A website open in the browser inside brAIn can no longer use the panel.** brAIn can open web pages in a browser that runs in its own container, and the panel took a request from there for one of its own. It now refuses a request made by a website.
+- **A Home Assistant token added with `claude mcp add` is no longer written to the app's log.** If you added one in brAIn's terminal and have shared a log since, delete that token in your Home Assistant profile and make a new one.
+- **`brain.clear_conversation` can only clear a conversation.** Any signed-in user could have it delete a file such as `configuration.yaml`. The `model` and `notify_entity` of brAIn's actions can no longer carry a command or reach another action.
+- **Nothing is bought by voice, whichever level the agent has**, and a purchase card can only show the cart that is bought: a shop, price or total that differs is refused.
+- **Voice keeps to what you exposed.** A template, an entity id with a path in it or another spelling of a script's name could read or run something that was not. The limit on copies to print, and the rule that a box is never deleted by voice, hold whichever way it is asked.
+- **Text brAIn reads no longer counts as you asking.** The report of a background helper was taken as your own words, so a line in a calendar entry or a web page could approve an action.
+- **Blocked services and the protected list hold against odd spellings**, in a call, in an automation brAIn writes and in a fix.
+- **Problem reports, captures and diagnostics leave out passwords, keys, codes and where you live.** Only a few kinds of token were recognized before. brAIn finds these by their shape, so still read a report before you share it.
+- **The house book leaves out codes and passwords written in ordinary sentences**, and a shared page is published again without them. Read it before you share it.
+- **Checking an ESPHome device no longer shows its passwords**, and `secrets.yaml` is never copied whole into brAIn's undo copies.
+- **A card's chart can no longer load from or send to other websites**, and on a dashboard it is kept apart from Home Assistant. A link in memory can no longer run code in the page.
+- **A house change asked for in Minecraft says exactly what would change** before you say Yes: the room, the device and the value.
+- **Morph's weather radar gets your home's place to about 10 kilometers**, not 100 meters, and still only when you choose Radar.
+- **With the development loop on:** a person's name inside an entity id or a picture is replaced, ordinary words no longer turn into "Person 7", and a report waiting for Send, or deleted, stays at home.
+
 ## 5.5.194
 
 ### Fixed

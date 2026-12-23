@@ -205,14 +205,7 @@ def build(sentence: str, answer: dict, ts: int,
             "there is nothing to show you about a rule that has never run.")
         return out
 
-    named = set()
-    for call in shadow.would_do(config):
-        raw = call.get("entity_id")
-        named |= {str(e) for e in intents._listify(raw) if e}
-        if any(call.get(f"{k}_id")
-               for k in ("area", "device", "label", "floor")):
-            named.add("a target")
-    if not named:
+    if not any(map(intents.does_something, shadow.would_do(config))):
         out["refused"] = ("that sentence did not name anything in this "
                           "house that brAIn could act on, so the automation "
                           "would have done nothing.")

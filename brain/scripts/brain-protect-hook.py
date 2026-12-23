@@ -5,7 +5,7 @@
 MCP server — and every Claude path that reaches the house through a TOOL
 meets it there. Two routes never touch a tool. A shell can call a service
 directly (`ha service call …`, which is `ha-service.sh` curling Core with
-the Supervisor token, or a curl of its own), and an edit can write an
+the Supervisor token, `ha entity set …`, or a curl of its own), and an edit can write an
 automation or a script that acts on the entity the next time it runs. Both
 were open in the terminal, the chat and a Fix it run, and DOCS.md said so.
 
@@ -66,6 +66,7 @@ YAML_SUFFIXES = (".yaml", ".yml")
 # is a read.
 SHELL_CALL_RES = (
     re.compile(r"\bha(?:-|\s+)service(?:\.sh)?\s+call\b"),
+    re.compile(r"\bha(?:-|\s+)entity(?:\.sh)?\s+set\b"),
     re.compile(r"/api/services/[A-Za-z0-9_]+/[A-Za-z0-9_]+"),
     # Core's WebSocket call, from a script written into the command line.
     re.compile(r"call_service[\s\S]*(?:/api/websocket|/core/websocket)"
@@ -181,7 +182,7 @@ def make_writable(payload) -> None:
 
 # YOLO mode: the owner's opt-in to no restrictions. The panel writes "on"
 # here; this file is spelled the same in the panel and the MCP server.
-YOLO_FILE = os.environ.get("BRAIN_YOLO_FILE", "/config/.brain/yolo")
+YOLO_FILE = os.environ.get("BRAIN_YOLO_FILE", "/data/brain-yolo")
 
 
 def yolo_mode() -> bool:

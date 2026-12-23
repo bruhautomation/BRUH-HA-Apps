@@ -266,7 +266,7 @@ class BruhClaudeUsageLimitSensor(SensorEntity):
     def extra_state_attributes(self) -> dict[str, Any]:
         """Expose extra detail from the usage limits data."""
         attrs: dict[str, Any] = {}
-        period_data = self._usage_data.get(self._period_key, {})
+        period_data = self._period(self._usage_data)
 
         # Include the complementary field as an attribute
         if self._value_key == "utilization":
@@ -303,13 +303,17 @@ class BruhClaudeUsageLimitSensor(SensorEntity):
             self._attr_native_value = None
             return
         self._usage_data = data
-        period_data = data.get(self._period_key, {})
-        value = period_data.get(self._value_key)
-        if value is not None:
-            if self._is_timestamp:
-                self._attr_native_value = _parse_timestamp(value)
-            else:
-                self._attr_native_value = value
+        value = self._period(data).get(self._value_key)
+        # No value is no value: between two session windows Anthropic sends
+        # no reset time, and the last one kept here was a time gone by.
+        if value is not None and self._is_timestamp:
+            value = _parse_timestamp(value)
+        self._attr_native_value = value
+
+    def _period(self, data: dict) -> dict:
+        """This sensor's window, which the account may answer with null."""
+        found = data.get(self._period_key)
+        return found if isinstance(found, dict) else {}
 
     def _read_usage(self) -> dict | None:
         """Read the usage limits JSON file from disk."""
@@ -606,7 +610,7 @@ class BrainHealthSensor(SensorEntity):
         Settings → Repairs is where Home Assistant puts the things that
         need a person, and it is read by people who never open the brAIn
         panel. Not fixable — the fix is on the other side, in the panel's
-        ⚙ → Problems section, where the add-on has already written a file
+        ⚙ → Diagnostics section, where the add-on has already written a file
         about it. A mirror that has never been published raises nothing:
         a stopped add-on is a decision, and a repair about it would be
         permanent for anybody who keeps the integration without the add-on.

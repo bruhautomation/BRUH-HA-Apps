@@ -578,6 +578,12 @@ def real_session_utilization() -> float | None:
     return _pct((_fresh_limits() or {}).get("utilization"))
 
 
+def _rolled(resets_at: int | None, now: float) -> bool:
+    """Whether a window named a reset that has since passed: its figure is
+    the last window's, and the tracker has not read the new one yet."""
+    return resets_at is not None and resets_at <= now
+
+
 def budget_state(settings: dict, now: float | None = None) -> dict:
     """Everything the scheduler and the panel need to know about budget.
 
@@ -610,6 +616,14 @@ def budget_state(settings: dict, now: float | None = None) -> dict:
         used_pct = real
         source = "account"
         resets_at = _parse_iso_epoch(five.get("resets_at"))
+        if _rolled(resets_at, now):
+            # Held on the old percentage, brAIn would wait for a poll (up
+            # to half an hour, longer when polls fail) after the account
+            # reopened. All that is known of the new window is what brAIn
+            # has spent in it.
+            used_pct = min(100.0, sum(r["tokens"] for r in runs if r["ts"] >= resets_at)
+                           / PLAN_SESSION_TOKENS[plan] * 100.0)
+            resets_at = None
     else:
         allowance = PLAN_SESSION_TOKENS[plan]
         used_pct = min(100.0, spent / allowance * 100.0)
@@ -617,6 +631,9 @@ def budget_state(settings: dict, now: float | None = None) -> dict:
         if runs:
             resets_at = int(min(r["ts"] for r in runs) + SESSION_HOURS * 3600)
     week_pct = _pct(week.get("utilization"))
+    week_resets_at = _parse_iso_epoch(week.get("resets_at"))
+    if week_pct is not None and _rolled(week_resets_at, now):
+        week_pct, week_resets_at = 0.0, None
     return {
         "used_percent": round(used_pct, 1),
         "budget_percent": budget_pct,
@@ -631,7 +648,7 @@ def budget_state(settings: dict, now: float | None = None) -> dict:
         "window_tokens": spent,
         "resets_at": resets_at,
         "week_percent": None if week_pct is None else round(week_pct, 1),
-        "week_resets_at": _parse_iso_epoch(week.get("resets_at")),
+        "week_resets_at": week_resets_at,
         "plan": plan,
         "plan_label": PLAN_LABELS[plan],
         "plan_session_tokens": PLAN_SESSION_TOKENS[plan],

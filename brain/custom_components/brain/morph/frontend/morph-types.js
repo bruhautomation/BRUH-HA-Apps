@@ -16,6 +16,7 @@
 // so a card Morph's panel could draw draws on a Home Assistant dashboard.
 
 import { floorFields } from './floor.js';
+import { followMorph } from './util.js';
 
 export const PREFIX = 'morph-type-';
 const REG = new Map(); // slug -> type row
@@ -176,11 +177,13 @@ export class MorphTypeCard extends HTMLElement {
         const h = await helpers();
         const cfg = expand(def.card, vars);
         const ctag = String((cfg && cfg.type) || '');
-        const madeEarly = ctag.startsWith('custom:') && !customElements.get(ctag.slice(7));
+        const undefinedAtMake = ctag.startsWith('custom:') && !customElements.get(ctag.slice(7));
         el = h ? h.createCardElement(cfg) : null;
         if (!el) throw new Error('Home Assistant’s card helpers did not load.');
-        // Only a stand-in made before its card was defined has anything to
-        // rebuild; anything else would redraw this card on every mount.
+        // Only a card made before its code was defined (a stand-in, or one of
+        // Home Assistant's own still loading) has anything to rebuild;
+        // anything else would redraw this card on every mount.
+        const madeEarly = undefinedAtMake || !customElements.get(el.localName);
         el.addEventListener('ll-rebuild', (e) => { e.stopPropagation(); if (madeEarly && this._inner === el) this.build(); });
       }
     } catch (e) {
@@ -282,12 +285,9 @@ export async function start() {
   const conn = await connection();
   if (!conn) return;
   const load = async () => {
-    try { apply(await conn.sendMessagePromise({ type: 'morph/types' })); } catch (e) { LOADED = true; }
+    try { apply(await conn.sendMessagePromise({ type: 'morph/types' })); return true; } catch (e) { LOADED = true; return false; }
   };
-  await load();
-  try {
-    await conn.subscribeMessage((ev) => { if (ev && (ev.parts || []).includes('types')) load(); }, { type: 'morph/subscribe' });
-  } catch (e) { /* an older integration: types load once per page */ }
+  await followMorph(conn, load, (ev) => { if (ev && (ev.parts || []).includes('types')) load(); });
 }
 
 if (typeof window !== 'undefined' && window.customElements && !window.__morphTypes) {

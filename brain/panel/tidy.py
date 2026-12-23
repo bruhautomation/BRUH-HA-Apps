@@ -616,9 +616,12 @@ async def _current(session, updates: dict) -> dict[tuple[str, str], dict | None]
     out: dict[tuple[str, str], dict | None] = {}
     for eid, answer in zip(entity_ids, answers):
         row = answer.get("result") if answer.get("ok") else None
+        # The aliases as Core gave them, in its order: newer versions put a
+        # null in the list for the entity's own name, and it goes back with
+        # the rest.
         out[("entity", eid)] = ({"name": row.get("name"),
                                  "area_id": row.get("area_id"),
-                                 "aliases": sorted(row.get("aliases") or [])}
+                                 "aliases": list(row.get("aliases") or [])}
                                 if isinstance(row, dict) else None)
     if any(t == "device" for (t, _s) in updates):
         listing = answers[-1].get("result") if answers and answers[-1].get("ok") else None

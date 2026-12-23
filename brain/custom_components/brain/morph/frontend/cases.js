@@ -123,7 +123,7 @@ export function caseFace(c, ui) {
 <span class="casechip" data-chip="${chip}" style="--chip:${CHIP_COLORS[chip]}"><i></i>${esc(CHIP_WORDS[chip])}</span>
 <p class="claim">${esc(named(fullClaim(c), u.name))}</p>${detail}${c.ask ? `<p class="caseask">${esc(named(c.ask, u.name))}</p>` : ''}${phase ? `<p class="small">${esc(phase)}</p>` : ''}${plan}
 ${thread.length ? `<div class="thread">${earlier ? `<details class="earlier"><summary>earlier</summary>${thread.slice(0, earlier).map(turnHtml).join('')}</details>` : ''}${shown.map(turnHtml).join('')}</div>` : ''}${busy}
-<div class="replyrow">${reply}<span class="casewords">${words.join('')}</span></div></div>`;
+<div class="replyrow" data-k="reply">${reply}<span class="casewords">${words.join('')}</span></div></div>`;
 }
 
 // The friendly name brAIn's sentence uses; the panel's own lookup is the

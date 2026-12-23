@@ -1085,7 +1085,9 @@ def due(now: float, minute_now: int, wake_minute: float | None,
     if now - last_sent < 12 * 3600:
         return False
     target = wake_minute if wake_minute is not None else fallback_hour * 60
-    return 0 <= (minute_now - target) <= grace_min
+    # Round the clock: the bedtime pass asks this too, and a house that
+    # settles at 23:57 has its window run into tomorrow.
+    return (minute_now - target) % 1440 <= grace_min
 
 
 # How long before the brief's window opens a held message waits for it

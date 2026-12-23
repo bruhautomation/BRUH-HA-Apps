@@ -1,10 +1,12 @@
 """The Walkthrough's per-app switches are what decides where Claude runs
-are spent, and a Screens pass that could not look must say so.
+are spent, a Screens pass that could not look must say so, and a report
+waiting for Send stays in the house.
 
-Two of the development loop's own gates: an app the owner did not switch
+Three of the development loop's own gates: an app the owner did not switch
 on is never looked at on a schedule (autopilot included), and a stream
 that failed to look leaves a row the Faults stream files rather than a
-silence that reads as a clean result.
+silence that reads as a clean result, and the canary, which waits for
+nobody's press, never carries the words of a report that does.
 """
 from __future__ import annotations
 
@@ -17,7 +19,7 @@ BASE_DIR = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(BASE_DIR / "brain" / "panel"))
 
 import devloop  # noqa: E402
-from devloop import upstream  # noqa: E402
+from devloop import canary, upstream  # noqa: E402
 
 APPS = [{"key": "brain", "installed": True, "version": "9.9.9"},
         {"key": "morph", "installed": True, "version": "9.9.9"},
@@ -63,6 +65,25 @@ class TestWalkSwitches(DevloopCase):
     def test_an_unknown_app_is_refused(self):
         with self.assertRaises(ValueError):
             devloop.save_settings({"walks": {"somebody-elses-addon": True}})
+
+
+class TestAReportWaitingForSend(DevloopCase):
+    def canary_body(self, state: str) -> tuple[dict, str]:
+        items = {"f1": {"fp": "f1", "stream": "faults", "state": state, "seen": 3,
+                        "first_seen": 200.0, "what": "Runs of the nursery study keep failing"}}
+        data = {"products": {}, "starts": []}
+        canary.observe(data, {"brAIn": "1.0.0"}, 50.0)
+        canary.observe(data, {"brAIn": "1.0.1"}, 100.0)
+        rows = canary.rows_for(data, items=items, settled=[], window_s=86400.0, now=400.0)
+        return rows[0]["canary"], rows[0]["body"]
+
+    def test_the_canary_counts_the_fault_and_leaves_its_words_at_home(self):
+        block, body = self.canary_body("pending")
+        self.assertEqual((block["verdict"], [f["fp"] for f in block["new_faults"]]),
+                         ("regressed", ["f1"]))
+        self.assertNotIn("nursery", body + str(block))
+        block, body = self.canary_body("sent")
+        self.assertIn("nursery", body)
 
 
 class TestAScreensPassThatCouldNotLook(DevloopCase):

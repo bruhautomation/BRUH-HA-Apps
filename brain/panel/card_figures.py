@@ -87,7 +87,9 @@ def measure(spec: dict, rows, now: float,
     for row in rows or ():
         if not isinstance(row, dict):
             continue
-        when = _epoch(row.get("last_changed") or row.get("last_updated"))
+        # An attribute moves while the state, and so `last_changed`, stands.
+        when = _epoch((attribute and row.get("last_updated"))
+                      or row.get("last_changed") or row.get("last_updated"))
         if when is None or when > now:
             continue
         raw = _value(row, attribute)

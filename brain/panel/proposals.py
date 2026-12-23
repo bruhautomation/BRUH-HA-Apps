@@ -161,8 +161,26 @@ def _same_playbook(entry: dict, obj: dict) -> bool:
     return not theirs or theirs == playbook_sensors(obj)
 
 
+def _same_schedule(entry: dict, obj: dict) -> bool:
+    """Is this row or ledger entry the same room's scene schedule as `obj`?
+
+    A room is asked once. Its config moves with the measured wake time and
+    with how Home Assistant spelled the scenes' ids, and neither makes one
+    somebody answered a new question.
+    """
+    return (str(entry.get("source") or "") == obj.get("source") == "scene"
+            and str(entry.get("kind") or "") == obj.get("kind") == "automation"
+            and bool(obj.get("title"))
+            and entry.get("title") == obj.get("title"))
+
+
 def _normalise(text: str) -> str:
-    return re.sub(r"[^a-z0-9]+", " ", str(text or "").lower()).strip()
+    text = str(text or "").lower()
+    if any(c >= "\u0250" and c.isalpha() for c in text):
+        # A title naming a room in another alphabet: the letters a to z alone
+        # made "Four scenes for the …" one proposal whichever room it was.
+        return " ".join(text.split())
+    return re.sub(r"[^a-z0-9]+", " ", text).strip()
 
 
 # ---------------------------------------------------------------------------
@@ -234,14 +252,13 @@ def _knows(key: str, rows: list[dict]) -> bool:
 
 def _known(obj: dict, rows: list[dict]) -> bool:
     """`_knows` for a whole proposal: its key, and for a playbook the same
-    class under any key an older build gave it."""
+    class (for a scene schedule the same room) under any key an older build
+    gave it."""
     if _knows(key_for(obj), rows):
         return True
-    if not playbook_class(obj):
-        return False
-    return (any(_same_playbook(r, obj) for r in rows)
-            or any(_same_playbook(e, obj)
-                   for e in _read(SETTLED_FILE, "settled")))
+    same = _same_playbook if playbook_class(obj) else _same_schedule
+    return (any(same(r, obj) for r in rows)
+            or any(same(e, obj) for e in _read(SETTLED_FILE, "settled")))
 
 
 def knows(obj: dict) -> bool:
@@ -368,6 +385,53 @@ def rebase(ts: int, config: dict) -> dict | None:
             _write(rows)
             return row
     return None
+
+
+def refresh_playbook(obj: dict) -> bool:
+    """Bring an unanswered playbook card up to how it is composed now.
+
+    Only when every device in the new one is already on the card in the
+    same group, so nothing is ever added to what somebody is reading.
+    """
+    def targets(book) -> dict:
+        return {g.get("service"): {t.get("entity_id") for t in
+                                   g.get("targets") or []}
+                for g in (book or {}).get("groups") or []}
+
+    rows = listing()
+    for row in rows:
+        if row.get("status") not in OPEN_STATUSES or \
+                not _same_playbook(row, obj) or \
+                row.get("config") == obj.get("config"):
+            continue
+        had, has = targets(row.get("playbook")), targets(obj.get("playbook"))
+        if any(not ids <= had.get(service, set())
+               for service, ids in has.items()):
+            return False
+        if had != has:
+            row["why"] = textclip.clip(_said(obj.get("why")), 1000)
+        row["config"], row["playbook"] = obj.get("config"), obj.get("playbook")
+        _write(rows)
+        return True
+    return False
+
+
+def refresh_schedule(obj: dict) -> bool:
+    """Point an unanswered schedule card at the scenes Home Assistant has:
+    one composed before their ids were read off the registry names scenes
+    that do not exist in a room called "Café" or "Sam's Room"."""
+    rows = listing()
+    for row in rows:
+        config = row.get("config")
+        if row.get("status") != "proposed" or not _same_schedule(row, obj) \
+                or not isinstance(config, dict) \
+                or config.get("actions") == obj["config"]["actions"]:
+            continue
+        row["config"], row["key"] = obj["config"], key_for(obj)
+        row["why"] = textclip.clip(_said(obj.get("why")), 1000)
+        _write(rows)
+        return True
+    return False
 
 
 def get(ts: int) -> dict | None:
@@ -564,5 +628,6 @@ __all__ = [
     "MAX_OPEN", "MAX_ROWS", "OPEN_STATUSES", "SETTLED_FILE", "SHARED",
     "STATUSES", "STORE", "TRIAL_DAYS", "add", "counts", "decide", "get",
     "key_for", "knows", "listing", "memory_line", "publish_state",
-    "record_trial", "reopen", "settled_keys", "start_trial", "trial_due",
+    "record_trial", "refresh_playbook",
+    "refresh_schedule", "reopen", "settled_keys", "start_trial", "trial_due",
 ]

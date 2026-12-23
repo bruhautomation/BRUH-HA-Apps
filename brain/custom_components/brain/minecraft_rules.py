@@ -243,8 +243,8 @@ def claims_a_stop(text: Any) -> bool:
 # it ended. The panel files it and says the ending; the words are here so
 # the prompt, the gate and the panel say the same sentence.
 APPROVAL_LINES = {
-    "sent_phone": "I've sent that to your phone and to brAIn › Today to approve.",
-    "sent_today": "I've put that in brAIn › Today for you to approve.",
+    "sent_phone": "I've sent that to your phone and to brAIn › Needs you to approve.",
+    "sent_today": "I've put that in brAIn › Needs you for you to approve.",
     "done": "Done: {what}.",
     "failed": "That was approved, but it didn't work: {what}.",
     "denied": "That wasn't approved in brAIn: {what}.",
@@ -681,11 +681,16 @@ def choice_of(text: Any) -> int | None:
     """The idea a typed line picks ("2", "#2", "two", "the second one"), as
     an index, or None when the line is not a pick."""
     words = re.sub(r"[^a-z0-9 ]", " ", str(text or "").lower()).split()
-    words = [w for w in words if w not in ("the", "number", "no", "one", "please", "pick",
-                                           "i", "want")] or words
-    if len(words) != 1:
+    left = [w for w in words if w not in ("the", "number", "no", "please", "pick",
+                                          "i", "want")]
+    if left == ["one"]:
+        # "number one" and "one please" are the first idea; "pick one", "no
+        # one" and "I want one" are not.
+        return 0 if words[0] == "one" or "number" in words else None
+    left = [w for w in left if w != "one"]
+    if len(left) != 1:
         return None
-    return _CHOICES.get(words[0])
+    return _CHOICES.get(left[0])
 
 
 def journal_name(persona: str) -> str:

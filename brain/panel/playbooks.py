@@ -118,12 +118,12 @@ SYSTEM = prompt_kit.assemble(
     "house it was written for. They are about to decide whether to have it.",
     inputs=(
         "You are given exactly what it does: what sets it off, every entity "
-        "it acts on in order, and what was deliberately left out."),
+        "it acts on, and what was deliberately left out."),
     tools="none",
     good=(
         "One paragraph of plain sentences, 60 to 400 characters, in this "
-        "order: what sets it off, then what it does in the order it does "
-        "it, then what was deliberately left out and why."),
+        "order: what sets it off, then what it does, then what was "
+        "deliberately left out and why."),
     example=(
         "\"If the hall or kitchen smoke alarm goes off, this turns on every "
         "light in the house, switches off the heating and the bathroom fan, "
@@ -245,6 +245,33 @@ def _split(rows: list[dict], patterns: list[str]) -> tuple[list[dict], list[dict
     return kept, skipped
 
 
+# `water_heater.WaterHeaterEntityFeature.ON_OFF`: without it Home Assistant
+# refuses `turn_off` on that heater.
+WATER_HEATER_ON_OFF = 8
+
+
+def _can_turn_off(house: House, eid: str) -> bool:
+    """Whether Home Assistant would take "off" for this thermostat or water
+    heater. A radiator valve often offers only `heat`, and calling one that
+    cannot be switched off is an error, not a closed valve. An entity that
+    does not say is kept."""
+    attrs = (house.states.get(eid) or {}).get("attributes") or {}
+    if eid.startswith("climate."):
+        modes = attrs.get("hvac_modes")
+        return "off" in modes if isinstance(modes, (list, tuple)) and modes \
+            else True
+    features = attrs.get("supported_features")
+    return bool(features & WATER_HEATER_ON_OFF) if isinstance(features, int) \
+        else True
+
+
+def _without_off(house: House,
+                 rows: list[dict]) -> tuple[list[dict], list[dict]]:
+    """`(kept, skipped)`: `_split`'s shape, for "it has no off"."""
+    kept = [r for r in rows if _can_turn_off(house, r["entity_id"])]
+    return kept, [{**r, "reason": "no_off"} for r in rows if r not in kept]
+
+
 def _ids(rows: list[dict]) -> list[str]:
     return [r["entity_id"] for r in rows]
 
@@ -290,6 +317,27 @@ def _notify_steps(targets: list[str], title: str, message: str) -> list[dict]:
             for svc in targets]
 
 
+def _at_once(steps: list[dict]) -> list[dict]:
+    """The steps as one `parallel` action, so none waits for another.
+
+    In a sequence Home Assistant stops at the first step that fails, and
+    the message was the last one: one bulb that did not answer meant nobody
+    was told about the smoke. `continue_on_error` is not enough, because it
+    does not cover a notifier that no longer exists (a phone that was
+    replaced) or an error an integration raises that is not Home Assistant's
+    own. A `parallel` action starts every step whatever the others do.
+    """
+    return [{"parallel": steps}] if len(steps) > 1 else steps
+
+
+def _doing(parts: list[str]) -> str:
+    """"Home Assistant is a, b and c." The message goes out while the calls
+    do, so it says what is being done and never that it worked."""
+    said = parts[0] if len(parts) == 1 else \
+        ", ".join(parts[:-1]) + " and " + parts[-1]
+    return f"Home Assistant is {said}."
+
+
 def _where(rows: list[dict]) -> str:
     """The template that names the area the sensor that fired is in.
 
@@ -328,28 +376,32 @@ def _smoke(house: House, snap: dict, patterns: list[str],
                          patterns)
     covers, s3 = _split(
         _pick(house, _domain_class("cover", OPENABLE_COVERS)), patterns)
-    skipped += s2 + s3
+    climate, s4 = _without_off(house, climate)
+    skipped += s2 + s3 + s4
 
     groups = []
+    doing = []
     if lights:
         groups.append(_group("Every light to full brightness",
                              "light.turn_on", lights, "on",
                              {"brightness_pct": 100}))
+        doing.append("turning every light on full")
     if climate:
         groups.append(_group("Heating and cooling off",
                              "climate.set_hvac_mode", climate, "off",
                              {"hvac_mode": "off"}))
+        doing.append("turning the heating and cooling off")
     if covers:
         groups.append(_group("Blinds and curtains open",
                              "cover.open_cover", covers, "open"))
+        doing.append("opening the blinds and curtains")
     if not groups:
         return None
 
     where = _where(sensors)
     steps = [_step(g) for g in groups] + _notify_steps(
         notify, "Smoke or CO alarm",
-        f"Smoke or CO detected in {where}. Lights are on full, heating is "
-        "off, blinds are open.")
+        f"Smoke or CO detected in {where}. {_doing(doing)}")
     return {
         "class": "smoke",
         "title": "Emergency playbook: smoke or carbon monoxide",
@@ -361,7 +413,7 @@ def _smoke(house: House, snap: dict, patterns: list[str],
         "config": {
             "triggers": [{"trigger": "state",
                           "entity_id": _ids(sensors), "to": "on"}],
-            "actions": steps,
+            "actions": _at_once(steps),
             "mode": "single",
             "id": "brain_playbook_smoke",
         },
@@ -381,7 +433,8 @@ def _leak(house: House, snap: dict, patterns: list[str],
                                patterns)
     heaters, s2 = _split(
         _pick(house, lambda e, a: e.startswith("water_heater.")), patterns)
-    skipped += s2
+    heaters, s3 = _without_off(house, heaters)
+    skipped += s2 + s3
 
     valves = [r for r in shutoffs if r["entity_id"].startswith("valve.")]
     switches = [r for r in shutoffs if r["entity_id"].startswith("switch.")]
@@ -413,9 +466,15 @@ def _leak(house: House, snap: dict, patterns: list[str],
         return None
 
     where = _where(sensors)
+    # What the message says is what this house can do: a heater switched off
+    # stops no leak, and a shutoff left out as protected is still open.
+    shuts = bool(valves or switches or closes_on)
+    doing = (["closing the water shutoff"] if shuts else []) + \
+        (["turning the water heater off"] if heaters else [])
     steps = [_step(g) for g in groups] + _notify_steps(
         notify, "Water leak",
-        f"Water detected in {where}. The water has been shut off.")
+        f"Water detected in {where}. {_doing(doing)}"
+        + ("" if shuts else " The water is still on: shut it off yourself."))
     return {
         "class": "leak",
         "title": "Emergency playbook: water leak",
@@ -429,7 +488,7 @@ def _leak(house: House, snap: dict, patterns: list[str],
         "config": {
             "triggers": [{"trigger": "state",
                           "entity_id": _ids(sensors), "to": "on"}],
-            "actions": steps,
+            "actions": _at_once(steps),
             "mode": "single",
             "id": "brain_playbook_leak",
         },
@@ -536,7 +595,7 @@ def _freeze(house: House, snap: dict, patterns: list[str],
                  "attribute": "hvac_action", "state": idle,
                  "for": {"minutes": IDLE_MINUTES}},
             ],
-            "actions": _notify_steps(notify, "Freeze risk", message),
+            "actions": _at_once(_notify_steps(notify, "Freeze risk", message)),
             "mode": "single",
             "id": "brain_playbook_freeze",
         },
@@ -565,11 +624,17 @@ def _why(spec: dict) -> str:
         parts.append(f"{group['verb']} ({n})." if n != 1
                      else f"{group['verb']} (1).")
     if spec["notify"]:
-        parts.append("Then it tells you, naming the room.")
-    if spec["skipped"]:
+        parts.append("And it tells you, naming the room.")
+    protected = [s for s in spec["skipped"] if s["reason"] == "protected"]
+    if protected:
         parts.append("{} protected entit{} left out.".format(
-            len(spec["skipped"]), "y is" if len(spec["skipped"]) == 1
-            else "ies are"))
+            len(protected), "y is" if len(protected) == 1 else "ies are"))
+    if len(protected) < len(spec["skipped"]):
+        rest = len(spec["skipped"]) - len(protected)
+        parts.append("{} heater{} left out, because Home Assistant cannot "
+                     "switch {} off.".format(
+                         rest, " is" if rest == 1 else "s are",
+                         "it" if rest == 1 else "them"))
     return " ".join(parts)
 
 
@@ -632,6 +697,94 @@ def build(snap: dict, patterns: list[str] | None = None,
 
 
 # ---------------------------------------------------------------------------
+# One already in somebody's file, from before the steps ran together
+# ---------------------------------------------------------------------------
+
+# The message those carried whatever they had really done, by class.
+_OLD_CLAIMS = {"smoke": "Lights are on full, heating is off, blinds are open.",
+               "leak": "The water has been shut off."}
+_DOING = (("light.turn_on", "turning every light on full"),
+          ("climate.set_hvac_mode", "turning the heating and cooling off"),
+          ("cover.open_cover", "opening the blinds and curtains"),
+          ("valve.close_valve", "closing the water shutoff"),
+          ("switch.turn_off", "closing the water shutoff"),
+          ("switch.turn_on", "closing the water shutoff"),
+          ("water_heater.turn_off", "turning the water heater off"))
+
+
+def steadier(config: dict, name: str) -> dict | None:
+    """A playbook brAIn wrote as one step after another, with its steps run
+    together (`_at_once`), or None when there is nothing to change.
+
+    Only the shape brAIn itself wrote is touched, a flat list of plain
+    calls with a notification among them: one the household has rebuilt is
+    theirs.
+    """
+    key = "actions" if "actions" in (config or {}) else "action"
+    steps = (config or {}).get(key)
+    if not isinstance(steps, list) or len(steps) < 2:
+        return None
+    calls = [str(s.get("action") or s.get("service") or "")
+             if isinstance(s, dict) else "" for s in steps]
+    if not all(calls) or any("continue_on_error" in s for s in steps) or \
+            not any(c.startswith("notify.") for c in calls):
+        return None
+    doing = list(dict.fromkeys(said for call, said in _DOING if call in calls))
+    old = _OLD_CLAIMS.get(name) or ""
+    new = _doing(doing) if doing else ""
+    if name == "leak" and "closing the water shutoff" not in doing:
+        new += " The water is still on: shut it off yourself."
+    out = []
+    for step in steps:
+        data = step.get("data")
+        said = data.get("message") if isinstance(data, dict) else None
+        if old and new and isinstance(said, str) and said.endswith(old):
+            step = {**step, "data": {**data, "message":
+                                     said[:-len(old)] + new.strip()}}
+        out.append(step)
+    return {**config, key: _at_once(out)}
+
+
+def repairs(snap: dict, patterns: list[str] | None = None) -> list[dict]:
+    """An edit to offer for each playbook already accepted that still stops
+    at its first failing step. Never written without a press."""
+    import automation_writer  # noqa: PLC0415 — see `_split`
+
+    out = []
+    for name in CLASSES:
+        entry_id = f"brain_playbook_{name}"
+        entry = next((a for a in snap.get("automations") or []
+                      if isinstance(a, dict) and a.get("id") == entry_id), None)
+        config = steadier(entry, name) if entry else None
+        entity = next((eid for eid, st in (snap.get("states") or {}).items()
+                       if eid.startswith("automation.")
+                       and (st.get("attributes") or {}).get("id") == entry_id),
+                      "")
+        if not config or not entity or automation_writer._protected_refusal(
+                config, automation_writer.protected_patterns(patterns or []),
+                before=entry):
+            continue
+        alias = str(entry.get("alias") or entry_id)
+        out.append({
+            "kind": "automation",
+            "source": "playbook",
+            "title": f"Let “{alias}” finish even if one device fails",
+            "why": ("brAIn wrote this playbook as one step after another, and "
+                    "Home Assistant stops at the first step that fails. One "
+                    "device that does not answer would keep the message from "
+                    "being sent. This runs the steps together, so you are "
+                    "told whatever the devices do. It acts on the same "
+                    "devices."),
+            "config": config,
+            "before_config": entry,
+            "edits": entry_id,
+            "automation": {"entity_id": entity, "alias": alias,
+                           "id": entry_id},
+        })
+    return out
+
+
+# ---------------------------------------------------------------------------
 # Rehearsal — what it would do, against what is true right now
 # ---------------------------------------------------------------------------
 
@@ -685,7 +838,7 @@ def describe_prompt(obj: dict) -> str:
         where = f" in the {sensor['area']}" if sensor.get("area") else ""
         lines.append(f"- {sensor['name']}{where}")
     lines.append("")
-    lines.append("What it then does, in order:")
+    lines.append("What it then does, all at once:")
     for group in book.get("groups") or []:
         names = ", ".join(t["name"] for t in group["targets"][:8])
         more = len(group["targets"]) - 8
@@ -693,11 +846,15 @@ def describe_prompt(obj: dict) -> str:
                      + (f", and {more} more" if more > 0 else ""))
     if book.get("notify"):
         lines.append("- Sends a notification naming the room it happened in.")
-    if book.get("skipped"):
-        lines.append("")
-        lines.append("Deliberately left out, because they are on the "
-                     "protected entities list: "
-                     + ", ".join(s["name"] for s in book["skipped"][:8]))
+    for reason, why in (("protected", "they are on the protected entities "
+                         "list"),
+                        ("no_off", "Home Assistant cannot switch them off")):
+        left = [s["name"] for s in book.get("skipped") or []
+                if s.get("reason", "protected") == reason]
+        if left:
+            lines.append("")
+            lines.append(f"Deliberately left out, because {why}: "
+                         + ", ".join(left[:8]))
     lines += ["", "Write the paragraph and nothing else."]
     return "\n".join(lines)
 
@@ -718,5 +875,5 @@ __all__ = [
     "FREEZE_C", "FREEZE_F", "IDLE_MINUTES", "LOCK_DOMAINS", "NO_TRIAL",
     "NO_UNLOCK", "SYSTEM", "WATER_WORDS", "build", "coldest_room",
     "describe_prompt", "is_lock", "notify_targets", "rehearsal",
-    "tidy_description",
+    "repairs", "steadier", "tidy_description",
 ]

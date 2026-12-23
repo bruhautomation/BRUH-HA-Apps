@@ -131,10 +131,10 @@ def build(house: dict) -> dict:
         if not isinstance(ent, dict):
             continue
         eid = ent.get("entity_id") or ""
+        seen.add(eid)  # left out below or not, it has a registry row
         if (not eid or eid not in states or ent.get("hidden_by") or ent.get("disabled_by")
                 or ent.get("entity_category") or ent.get("platform") in SELF_PLATFORMS):
             continue
-        seen.add(eid)
         area = ent.get("area_id") or (devices.get(ent.get("device_id") or "") or {}).get("area_id")
         if area in areas:
             by_area.setdefault(area, []).append(eid)

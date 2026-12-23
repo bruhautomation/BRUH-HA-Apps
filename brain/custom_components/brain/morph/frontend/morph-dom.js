@@ -137,6 +137,11 @@ function morphChildren(from, to, active) {
     if (match && match.nodeType === 1 && (match.tagName !== w.tagName || !sameKind(match, w))) match = null;
     if (match) {
       used.add(match);
+      if (match !== cursor && active && /^(INPUT|TEXTAREA|SELECT)$/.test(active.tagName) && match.contains(active)) {
+        // Moving a node takes the keyboard from the box in it, so what stands
+        // in front of it is put behind it instead.
+        for (let at = match; cursor && cursor !== match;) { const n = cursor; cursor = n.nextSibling; at.after(n); at = n; }
+      }
       if (match !== cursor) from.insertBefore(match, cursor);
       else cursor = cursor.nextSibling;
       morphNode(match, w, active);

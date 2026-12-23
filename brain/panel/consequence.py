@@ -167,6 +167,10 @@ class View:
     protected: list = field(default_factory=list)       # patterns
     exposed: set | None = None                          # None: not asked
     honeytokens: set = field(default_factory=set)
+    unread: list = field(default_factory=list)          # what no read can tell
+    inner: list = field(default_factory=list)   # calls the scripts run here make
+    grouped: dict = field(default_factory=dict)  # group → [eid], for house rules
+    rooms_unread: bool = False                  # which room is a guess
 
 
 def tool_kind(full: str) -> tuple[str, str]:
@@ -291,6 +295,17 @@ def calls_for(short: str, args: dict) -> list[dict]:
                           "subject": args.get("subject")}}]
     if short == "calendar_add":
         return [{"domain": "calendar", "service": "create_event", "data": args}]
+    if short == "timed_action":
+        # Each step is a call brAIn makes itself, later; the tool stays in
+        # the list, so a scheduled step is never one call on its own.
+        steps = args.get("steps") if isinstance(args.get("steps"), list) else []
+        return [{"domain": "timed", "service": short, "data": args}] + [
+            {"domain": str(s.get("domain") or ""),
+             "service": str(s.get("service") or ""),
+             "data": {**(s["data"] if isinstance(s.get("data"), dict) else {}),
+                      "entity_id": s.get("entities")},
+             "later": s.get("after_minutes")}
+            for s in steps if isinstance(s, dict)]
     if short == "todo_edit":
         service = {"add": "add_item", "remove": "remove_item"}.get(
             str(args.get("action") or "").strip().lower(), "update_item")
@@ -313,6 +328,66 @@ def shown_state(row) -> str:
         return "(not shown)"
 
 
+# What a scene written into a call does to a thing, as the service that would.
+_STATE_SERVICE = {"open": "open", "closed": "close", "on": "turn_on",
+                  "off": "turn_off", "true": "turn_on", "false": "turn_off",
+                  "locked": "lock", "unlocked": "unlock",
+                  "playing": "media_play", "paused": "media_pause",
+                  "disarmed": "alarm_disarm"}
+
+
+def acts_of(call: dict, blind: bool = False) -> list[dict]:
+    """One call as the acts a house rule is about, with the values as given:
+    `[{domain, service, data, entities, later, blind}]`.
+
+    `entities` is None when the call does not name all it acts on (a room, a
+    label). `blind` is a call whose targets could not be worked out at all.
+    A scene in the call is one act for each thing it sets, because the values
+    are per thing. What a script does is its own steps' (`View.inner`), so
+    the script itself is not one of the entities here.
+    """
+    domain = str(call.get("domain") or "").strip().lower()
+    service = str(call.get("service") or "").strip().lower()
+    data = call.get("data") if isinstance(call.get("data"), dict) else {}
+    if domain == "timed":
+        return []                   # its steps are the acts, each at its time
+    try:
+        later = max(0, int(call.get("later") or 0))
+    except (TypeError, ValueError, OverflowError):
+        later = 0
+    act = {"later": later, "blind": False}
+    if domain == "scene" and service in ("apply", "create") \
+            and isinstance(data.get("entities"), dict):
+        out = []
+        for eid, want in data["entities"].items():
+            eid = str(eid).strip().lower()
+            kind = eid.split(".", 1)[0]
+            attrs = want if isinstance(want, dict) else {"state": want}
+            state = str(attrs.get("state")).strip().lower()
+            does = _STATE_SERVICE.get(state, state)
+            if does in ("open", "close"):
+                does += f"_{kind}"
+            elif kind == "climate" and state not in ("off", "none"):
+                does, attrs = "set_hvac_mode", {**attrs, "hvac_mode": state}
+            act = {**act, "domain": kind, "data": attrs, "entities": [eid]}
+            out.append({**act, "service": does})
+            if kind == "climate":
+                out.append({**act, "service": "set_temperature"})
+        return out
+    named, loose = payload_entities(data)
+    ids = [i.lower() for i in named + loose]
+    target = data.get("target") if isinstance(data.get("target"), dict) else {}
+    scoped = any(data.get(k) or target.get(k) for k in SCOPE_KEYS)
+    # `homeassistant.turn_off` with no target is the whole house.
+    every = "all" in ids or (
+        domain == "homeassistant" and not ids and not scoped
+        and service in ("turn_on", "turn_off", "toggle"))
+    own = [i for i in ids if i.split(".", 1)[0] not in CONTAINER_DOMAINS]
+    return [{**act, "domain": domain, "service": service, "data": data,
+             "entities": None if scoped or every else own,
+             "blind": blind or every}]
+
+
 def _is_protected(eid: str, patterns) -> bool:
     eid = eid.lower()
     for raw in patterns or []:
@@ -330,7 +405,7 @@ def resolve(full_tool: str, args: dict, view: View) -> dict:
     """The consequence set: calls, entities (expanded), what is unresolved."""
     kind, short = tool_kind(full_tool)
     out: dict = {"tool": short, "kind": kind, "calls": [], "entities": [],
-                 "unresolved": [], "scopes": []}
+                 "unresolved": [], "scopes": [], "acts": []}
     if kind != "mcp":
         return out
     calls = calls_for(short, args)
@@ -343,9 +418,12 @@ def resolve(full_tool: str, args: dict, view: View) -> dict:
         if len(seen) >= MAX_ENTITIES:
             out["unresolved"].append("more entities than the gate lists")
             return
+        seen[eid] = row(eid, via)
+
+    def row(eid: str, via: str) -> dict:
         area = view.entity_area.get(eid) or ""
         state = view.states.get(eid)
-        seen[eid] = {
+        return {
             "entity_id": eid, "domain": eid.split(".", 1)[0],
             "area": view.area_names.get(area, area) if area else "",
             "state": shown_state(state),
@@ -363,6 +441,7 @@ def resolve(full_tool: str, args: dict, view: View) -> dict:
             "domain": call["domain"], "service": call["service"],
             "data": _shown_data(data)})
         named, loose = payload_entities(data)
+        could_not = len(out["unresolved"])
         for eid in named:
             add(eid, "named")
         for eid in loose:
@@ -383,23 +462,49 @@ def resolve(full_tool: str, args: dict, view: View) -> dict:
                         out["unresolved"].append(
                             f"{key.replace('_id', '')} {sid} could not be "
                             "resolved to entities")
+        out["acts"] += acts_of(call, len(out["unresolved"]) > could_not)
         # A bare `script.<name>` service runs that script.
         if call["domain"] == "script" and call["service"] not in (
                 "turn_on", "turn_off", "toggle", "reload"):
             add(f"script.{call['service']}", "the script this runs")
     # Expand containers: what a scene, a script, an automation or a group
-    # reaches without naming it.
-    for eid in list(seen):
-        if seen[eid]["domain"] in CONTAINER_DOMAINS:
-            members = view.members.get(eid)
-            if members is None:
+    # reaches without naming it, and what those reach in turn.
+    named_here = set(seen)
+    queue = list(seen)
+    for eid in queue:
+        members = view.members.get(eid)
+        if members is None:
+            if eid in named_here and seen[eid]["domain"] in CONTAINER_DOMAINS:
                 out["unresolved"].append(f"what {eid} reaches could not be "
                                          "read")
-                continue
-            for member in members:
-                add(member, f"reached through {eid}")
+            continue
+        for member in members:
+            before = len(seen)
+            add(member, f"reached through {eid}")
+            if len(seen) > before:
+                queue.append(str(member).strip().lower())
+    out["unresolved"] += view.unread
+    for call in view.inner:
+        out["acts"] += acts_of(call, _unsaid(call["data"]))
+    # What each act reaches through a group it names. Beside the entities and
+    # not among them: a light group is one light to the floors and the model.
+    for act in out["acts"] if view.grouped else ():
+        for eid in act["entities"] or ():
+            act["entities"] += [e for e in view.grouped.get(eid, ())
+                                if e not in act["entities"]]
+    out["grouped"] = [row(e, f"in {via}") for via, held in view.grouped.items()
+                      for e in held if e not in seen]
+    out["rooms_unread"] = view.rooms_unread
     out["entities"] = list(seen.values())
     return out
+
+
+def _unsaid(data: dict) -> bool:
+    """Whether only the run of a script's step tells what it acts on: a label,
+    a floor or a template."""
+    return bool(data.get("label_id") or data.get("floor_id")) or any(
+        "{{" in str(data.get(k)) or "{%" in str(data.get(k))
+        for k in ("entity_id", *SCOPE_KEYS))
 
 
 MAX_SHOWN_VALUE = 60

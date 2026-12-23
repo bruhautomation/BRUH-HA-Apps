@@ -80,13 +80,42 @@ show_banner() {
     echo ""
 }
 
+# run.sh starts this picker inside tmux, in a session of its own
+# (`claude-picker`), and tmux refuses to attach or start a session from
+# inside one. So there a session starts in this window, in the picker's
+# place: when it ends the window closes, and the terminal shows the picker
+# again. Everything below that names $TMUX_SESSION_NAME is for a picker
+# run outside tmux, and names it exactly (`=`): a bare name also matches
+# `claude-picker`, and killing that closed the picker itself.
+in_tmux() {
+    [ -n "${TMUX:-}" ]
+}
+
+# start_session <command>: does not return.
+start_session() {
+    if in_tmux; then
+        sleep 1
+        cd "$CLAUDE_PROJECT_DIR" 2>/dev/null || true
+        exec bash -c "exec $1"
+    fi
+
+    if check_existing_session; then
+        echo "   (closing previous session)"
+        tmux kill-session -t "=$TMUX_SESSION_NAME" 2>/dev/null
+    fi
+
+    sleep 1
+    exec tmux new-session -s "$TMUX_SESSION_NAME" -c "$CLAUDE_PROJECT_DIR" "$1"
+}
+
 check_existing_session() {
-    tmux has-session -t "$TMUX_SESSION_NAME" 2>/dev/null
+    in_tmux && return 1
+    tmux has-session -t "=$TMUX_SESSION_NAME" 2>/dev/null
 }
 
 count_tmux_windows() {
     if check_existing_session; then
-        tmux list-windows -t "$TMUX_SESSION_NAME" 2>/dev/null | wc -l
+        tmux list-windows -t "=$TMUX_SESSION_NAME" 2>/dev/null | wc -l
     else
         echo "0"
     fi
@@ -121,7 +150,11 @@ show_menu() {
     echo "  2) Continue most recent conversation (-c)"
     echo "  3) Resume from conversation list (-r)"
     echo "  4) Custom Claude command (manual flags)"
-    echo "  5) New window in existing session"
+    if in_tmux; then
+        echo "  5) New session in a window of its own"
+    else
+        echo "  5) New window in existing session"
+    fi
     echo "  6) Background task (Claude works autonomously)"
     echo "  7) Authentication helper"
     echo "  8) Bash shell"
@@ -154,41 +187,22 @@ get_user_choice() {
 attach_existing_session() {
     echo "Reconnecting to existing Claude session..."
     sleep 1
-    exec tmux attach-session -t "$TMUX_SESSION_NAME"
+    exec tmux attach-session -t "=$TMUX_SESSION_NAME"
 }
 
 launch_claude_new() {
     echo "Starting new Claude session..."
-
-    if check_existing_session; then
-        echo "   (closing previous session)"
-        tmux kill-session -t "$TMUX_SESSION_NAME" 2>/dev/null
-    fi
-
-    sleep 1
-    exec tmux new-session -s "$TMUX_SESSION_NAME" -c "$CLAUDE_PROJECT_DIR" "${TERMINAL_START} --no-handoff"
+    start_session "${TERMINAL_START} --no-handoff"
 }
 
 launch_claude_continue() {
     echo "Continuing most recent conversation..."
-
-    if check_existing_session; then
-        tmux kill-session -t "$TMUX_SESSION_NAME" 2>/dev/null
-    fi
-
-    sleep 1
-    exec tmux new-session -s "$TMUX_SESSION_NAME" -c "$CLAUDE_PROJECT_DIR" "${TERMINAL_START} --no-handoff -c"
+    start_session "${TERMINAL_START} --no-handoff -c"
 }
 
 launch_claude_resume() {
     echo "Opening conversation list..."
-
-    if check_existing_session; then
-        tmux kill-session -t "$TMUX_SESSION_NAME" 2>/dev/null
-    fi
-
-    sleep 1
-    exec tmux new-session -s "$TMUX_SESSION_NAME" -c "$CLAUDE_PROJECT_DIR" "${TERMINAL_START} --no-handoff -r"
+    start_session "${TERMINAL_START} --no-handoff -r"
 }
 
 launch_claude_custom() {
@@ -210,27 +224,26 @@ launch_claude_custom() {
         fi
 
         echo "Running: claude $custom_args"
-
-        if check_existing_session; then
-            tmux kill-session -t "$TMUX_SESSION_NAME" 2>/dev/null
-        fi
-
-        sleep 1
-        exec tmux new-session -s "$TMUX_SESSION_NAME" -c "$CLAUDE_PROJECT_DIR" "claude-run $custom_args"
+        start_session "claude-run $custom_args"
     fi
 }
 
 launch_new_window() {
+    if in_tmux; then
+        # Beside this one, which stays the picker.
+        tmux new-window -c "$CLAUDE_PROJECT_DIR" "${TERMINAL_START} --no-handoff"
+        return
+    fi
+
     if ! check_existing_session; then
         echo "No existing session. Starting new session..."
-        sleep 1
-        exec tmux new-session -s "$TMUX_SESSION_NAME" -c "$CLAUDE_PROJECT_DIR" "${TERMINAL_START} --no-handoff"
+        start_session "${TERMINAL_START} --no-handoff"
     fi
 
     echo "Opening new Claude window in existing session..."
-    tmux new-window -t "$TMUX_SESSION_NAME" -c "$CLAUDE_PROJECT_DIR" "${TERMINAL_START} --no-handoff"
+    tmux new-window -t "=$TMUX_SESSION_NAME:" -c "$CLAUDE_PROJECT_DIR" "${TERMINAL_START} --no-handoff"
     sleep 1
-    exec tmux attach-session -t "$TMUX_SESSION_NAME"
+    exec tmux attach-session -t "=$TMUX_SESSION_NAME"
 }
 
 launch_background_task() {
@@ -279,7 +292,7 @@ launch_auth_helper() {
 
 launch_bash_shell() {
     echo "Dropping to bash shell..."
-    echo "Tip: Run 'tmux new-session -A -s claude \"claude\"' to start with persistence"
+    in_tmux || echo "Tip: Run 'tmux new-session -A -s claude \"claude\"' to start with persistence"
     sleep 1
     exec bash
 }

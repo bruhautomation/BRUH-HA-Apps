@@ -1,7 +1,9 @@
 #!/bin/bash
 
 # Claude Authentication Helper
-# Provides alternative authentication methods when clipboard paste doesn't work
+# For when the sign-in code will not paste into the terminal. The way round it
+# is the panel, whose sign-in has an ordinary box for the code. Piping a code
+# into `claude` does not sign in: the CLI reads piped text as a prompt.
 
 show_auth_menu() {
     clear
@@ -11,113 +13,35 @@ show_auth_menu() {
     echo ""
     echo "Having trouble pasting the authentication code?"
     echo ""
-    echo "Options:"
-    echo "  1) Manual input (type or paste the code)"
-    echo "  2) Read code from file (/config/auth-code.txt)"
-    echo "  3) Retry standard authentication"
-    echo "  4) Exit"
+    echo "Sign in from brAIn's panel instead. It has an ordinary box for the code,"
+    echo "and the terminal uses the same sign-in:"
+    echo "  - Signed out: the Insights tab, Sign in to your Claude account"
+    echo "  - Signed in already: Settings (the gear) > Account > Sign in again"
     echo ""
-}
-
-manual_auth_input() {
-    echo ""
-    echo "Please enter your authentication code:"
-    echo "(You can try pasting with Ctrl+Shift+V, right-click, or type manually)"
-    echo ""
-    echo -n "Code: "
-    read -r auth_code
-
-    if [ -z "$auth_code" ]; then
-        echo "No code provided"
-        return 1
-    fi
-
-    # Save temporarily with restricted permissions, clean up after
-echo "$auth_code" > /tmp/claude-auth-code
-chmod 600 /tmp/claude-auth-code
-trap 'rm -f /tmp/claude-auth-code' EXIT
-    echo ""
-    echo "Code saved. Starting Claude authentication..."
-    sleep 1
-
-    echo "$auth_code" | claude-run
-}
-
-read_auth_from_file() {
-    local auth_file="/config/auth-code.txt"
-
-    echo ""
-    echo "Looking for authentication code in: $auth_file"
-
-    if [ -f "$auth_file" ]; then
-        auth_code=$(cat "$auth_file")
-        if [ -z "$auth_code" ]; then
-            echo "File exists but is empty"
-            return 1
-        fi
-
-        echo "Code found. Starting Claude authentication..."
-        sleep 1
-
-        echo "$auth_code" | claude-run
-
-        rm -f "$auth_file"
-        echo "Cleaned up auth code file"
-    else
-        echo "File not found: $auth_file"
-        echo ""
-        echo "To use this method:"
-        echo "1. Create the file in Home Assistant's config directory"
-        echo "2. Paste your authentication code in the file"
-        echo "3. Save the file and try again"
-        return 1
-    fi
-}
-
-retry_standard_auth() {
-    echo ""
-    echo "Starting standard Claude authentication..."
-    echo ""
-    echo "Tips for pasting in the web terminal:"
-    echo "  - Try Ctrl+Shift+V"
-    echo "  - Try right-clicking"
+    echo "Or try again here. To paste in the web terminal:"
+    echo "  - Try Ctrl+Shift+V, or right-click"
     echo "  - Try the browser's Edit menu > Paste"
-    echo "  - On mobile, long-press may show paste option"
+    echo "  - On mobile, long-press may show a paste option"
     echo ""
-    sleep 2
-    exec claude-run
+    echo "Options:"
+    echo "  1) Sign in here"
+    echo "  2) Exit"
+    echo ""
 }
 
 main() {
     while true; do
         show_auth_menu
 
-        echo -n "Enter your choice [1-4]: "
-        read -r choice
+        echo -n "Enter your choice [1-2]: "
+        read -r choice || exit 0
 
         case "$choice" in
             1)
-                manual_auth_input
-                if [ $? -eq 0 ]; then
-                    exit 0
-                fi
                 echo ""
-                echo "Press Enter to continue..."
-                read -r
+                exec claude-run auth login
                 ;;
             2)
-                read_auth_from_file
-                if [ $? -eq 0 ]; then
-                    exit 0
-                fi
-                echo ""
-                echo "Press Enter to continue..."
-                read -r
-                ;;
-            3)
-                retry_standard_auth
-                ;;
-            4)
                 echo "Exiting..."
                 exit 0
                 ;;

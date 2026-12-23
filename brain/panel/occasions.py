@@ -124,12 +124,24 @@ def untrusted(text, limit: int = MAX_SUMMARY) -> str:
     return re.sub(r"\s+", " ", joined).strip()[:limit]
 
 
-def _ts(value) -> float | None:
+_DAY_RE = re.compile(r"\d{4}-\d{2}-\d{2}")
+
+
+def _ts(value, tz=None) -> float | None:
+    """A moment. A bare date (an all-day event, a daily forecast row) is
+    the start of that day in the HOUSE's zone: read as midnight UTC, a
+    visit on the 25th began on the 24th in New York."""
     if value is None or value == "":
         return None
     if isinstance(value, dict):
         value = value.get("dateTime") or value.get("date")
     text = str(value).strip()
+    if tz is not None and _DAY_RE.fullmatch(text):
+        try:
+            return dt.datetime.combine(dt.date.fromisoformat(text), dt.time(),
+                                       tzinfo=tz).timestamp()
+        except ValueError:
+            return None
     if text.endswith("Z"):
         text = text[:-1] + "+00:00"
     try:
@@ -143,6 +155,16 @@ def _ts(value) -> float | None:
     if parsed.tzinfo is None:
         parsed = parsed.replace(tzinfo=dt.timezone.utc)
     return parsed.timestamp()
+
+
+def _daily_ts(value, tz) -> float | None:
+    """A DAILY forecast row's moment. Some providers (Open-Meteo) stamp a
+    day as exactly midnight UTC, which is a calendar date and not an hour:
+    west of Greenwich it reads as the evening before."""
+    text = str(value or "").strip()
+    if re.fullmatch(r"\d{4}-\d{2}-\d{2}T00:00(:00(\.0+)?)?(Z|\+00:00)", text):
+        text = text[:10]
+    return _ts(text, tz)
 
 
 def _date(ts: float, tz) -> str:
@@ -273,19 +295,50 @@ def _response(result) -> dict:
 # Weather — arithmetic, no model
 # ---------------------------------------------------------------------------
 
+_TO_MM = {"in": 25.4, "cm": 10.0}
+_TO_KMH = {"mph": 1.609344, "m/s": 3.6, "kn": 1.852, "ft/s": 1.09728}
+
+
+def metric_rows(rows, attributes: dict | None):
+    """Forecast rows with rain in millimetres and wind in km/h, which is
+    what the thresholds are in. Home Assistant answers in the units the
+    entity's attributes name: 2.5 (inches) was read as 2.5 mm, and a storm
+    in m/s or mph as a breeze. A row that was in inches says so
+    (``rain_unit``), so the line about it is in the house's own unit."""
+    attributes = attributes if isinstance(attributes, dict) else {}
+    rain = str(attributes.get("precipitation_unit") or "")
+    to_mm = _TO_MM.get(rain, 1.0)
+    to_kmh = _TO_KMH.get(str(attributes.get("wind_speed_unit") or ""), 1.0)
+    if to_mm == to_kmh == 1.0 or not isinstance(rows, list):
+        return rows
+    out = []
+    for row in rows:
+        if isinstance(row, dict):
+            row = dict(row)
+            for key, factor in (("precipitation", to_mm), ("wind_speed", to_kmh)):
+                value = _num(row.get(key))
+                if value is not None:
+                    row[key] = value * factor
+            if rain == "in":
+                row["rain_unit"] = rain
+        out.append(row)
+    return out
+
+
 def forecast_days(daily, hourly, *, now: float, tz, unit: str = "°C") -> list[dict]:
     """Per local day in the window: low, high, rain, wind, condition.
 
     Built from the daily forecast where a provider gives one and from the
     hourly where it does not (many give only one of the two); a day both
-    describe takes the colder low and the hotter high.
+    describe takes the colder low and the hotter high. Hourly rain is added
+    up over its day; the larger of that and the daily figure is the day's.
     """
     end = now + WINDOW_H * 3600
     today = _date(now, tz)
     days: dict[str, dict] = {}
 
-    def fold(row: dict) -> None:
-        when = _ts(row.get("datetime"))
+    def fold(row: dict, whole_day: bool) -> None:
+        when = (_daily_ts if whole_day else _ts)(row.get("datetime"), tz)
         if when is None or when > end:
             return
         # A daily row is stamped at the start of its day, so today's is
@@ -295,7 +348,7 @@ def forecast_days(daily, hourly, *, now: float, tz, unit: str = "°C") -> list[d
             return
         day = days.setdefault(date, {"date": date, "low": None, "high": None,
                                      "rain_mm": 0.0, "wind": None,
-                                     "condition": ""})
+                                     "condition": "", "hours_mm": 0.0})
         hi = _num(row.get("temperature"))
         lo = _num(row.get("templow"))
         for value in (v for v in (hi, lo) if v is not None):
@@ -303,7 +356,12 @@ def forecast_days(daily, hourly, *, now: float, tz, unit: str = "°C") -> list[d
             day["high"] = value if day["high"] is None else max(day["high"], value)
         rain = _num(row.get("precipitation"))
         if rain is not None:
-            day["rain_mm"] = max(day["rain_mm"], rain)
+            if whole_day:
+                day["rain_mm"] = max(day["rain_mm"], rain)
+            else:
+                day["hours_mm"] += rain
+            if row.get("rain_unit"):
+                day["rain_unit"] = row["rain_unit"]
         wind = _num(row.get("wind_speed"))
         if wind is not None:
             day["wind"] = wind if day["wind"] is None else max(day["wind"], wind)
@@ -312,14 +370,15 @@ def forecast_days(daily, hourly, *, now: float, tz, unit: str = "°C") -> list[d
 
     for row in daily or []:
         if isinstance(row, dict):
-            fold(row)
+            fold(row, True)
     for row in hourly or []:
         if isinstance(row, dict):
-            fold(row)
+            fold(row, False)
     fahrenheit = "f" in str(unit or "").lower()
     out = []
     for date in sorted(days):
         day = days[date]
+        day["rain_mm"] = round(max(day["rain_mm"], day.pop("hours_mm")), 2)
         for key in ("low", "high"):
             if day[key] is not None:
                 day[key] = round(day[key], 1)
@@ -352,24 +411,25 @@ def forecast_hours(hourly, *, now: float, tz, unit: str = "°C",
     off a daily row has no hour of its own, and says none (``daily``)."""
     out = _hour_rows(hourly, now, tz)
     if not out:
-        return _low_rows(daily, now, tz) or _low_rows(hourly, now, tz)
+        return (_low_rows(daily, now, tz, _daily_ts)
+                or _low_rows(hourly, now, tz))
     coldest: dict[str, float] = {}
     for row in out:
         coldest[row["date"]] = min(row["temp"],
                                    coldest.get(row["date"], row["temp"]))
-    extra = [row for row in _low_rows(daily, now, tz)
+    extra = [row for row in _low_rows(daily, now, tz, _daily_ts)
              if row["date"] in coldest and row["temp"] < coldest[row["date"]]]
     return sorted(out + extra, key=lambda r: r["t"]) if extra else out
 
 
-def _low_rows(rows, now: float, tz) -> list[dict]:
+def _low_rows(rows, now: float, tz, moment=_ts) -> list[dict]:
     end = now + HOURS_KEPT * 3600
     zone = tz or dt.timezone.utc
     out = []
     for row in rows or []:
         if not isinstance(row, dict):
             continue
-        when, low = _ts(row.get("datetime")), _num(row.get("templow"))
+        when, low = moment(row.get("datetime"), tz), _num(row.get("templow"))
         if when is None or low is None:
             continue
         day = dt.datetime.fromtimestamp(when, zone)
@@ -396,7 +456,7 @@ def _hour_rows(hourly, now: float, tz) -> list[dict]:
     for row in hourly or []:
         if not isinstance(row, dict):
             continue
-        when, temp = _ts(row.get("datetime")), _num(row.get("temperature"))
+        when, temp = _ts(row.get("datetime"), tz), _num(row.get("temperature"))
         if when is None or temp is None or when < now - 3600 or when > end:
             continue
         local = dt.datetime.fromtimestamp(when, tz or dt.timezone.utc)
@@ -433,8 +493,10 @@ def notable_weather(days: list[dict]) -> list[dict]:
                         "kind": "weather", "starts": day["date"],
                         "ends": day["date"], "source": f"forecast:{day['date']}"})
         if (day.get("rain_mm") or 0) >= HEAVY_RAIN_MM:
-            out.append({"text": f"Heavy rain forecast, {_fmt(day['rain_mm'])} mm "
-                                f"({when})",
+            amount = (f"{_fmt(day['rain_mm'] / 25.4)} in"
+                      if day.get("rain_unit") == "in" else
+                      f"{_fmt(day['rain_mm'])} mm")
+            out.append({"text": f"Heavy rain forecast, {amount} ({when})",
                         "kind": "weather", "starts": day["date"],
                         "ends": day["date"], "source": f"forecast:{day['date']}"})
         if (day.get("wind") or 0) >= GALE_KMH:
@@ -457,7 +519,7 @@ def calendar_events(response: dict, *, now: float, tz) -> list[dict]:
         for ev in events or []:
             if not isinstance(ev, dict):
                 continue
-            start, end = _ts(ev.get("start")), _ts(ev.get("end"))
+            start, end = _ts(ev.get("start"), tz), _ts(ev.get("end"), tz)
             if start is None:
                 continue
             end = end if end is not None and end >= start else start
@@ -709,6 +771,27 @@ def lines(store: dict, today: str) -> list[str]:
     return [line(o) for o in current(store, today)][:MAX_OCCASIONS]
 
 
+# The sentences `notable_weather` writes, as they stand in the facts store.
+_WEATHER_LINE = re.compile(
+    r"(?:−?[\d.]+ °[CF] forecast|Heavy rain forecast, [\d.]+ (?:mm|in)"
+    r"|Strong wind forecast) \(")
+
+
+def forget_replaced(rows: list[dict]) -> int:
+    """Take out the weather facts an earlier read filed and this one does
+    not say. The forecast moves twice a day, and every run was handed −3 °C,
+    −1 °C and 2 °C for the same Friday until Friday had passed. Only for a
+    read the forecast answered: a refusal takes nothing back."""
+    import facts_store  # noqa: PLC0415 — panel-local
+
+    said = {line(row) for row in rows}
+    return facts_store.forget_ids(
+        r.get("id") for r in facts_store._load()
+        if r.get("source") == "occasion"
+        and _WEATHER_LINE.match(str(r.get("text") or ""))
+        and r.get("text") not in said)
+
+
 def file_facts(rows: list[dict], *, run_id: str = "") -> int:
     """Each occasion as a fact that expires on its last day. Returns how
     many were filed; a store that cannot be written files none and says
@@ -734,6 +817,7 @@ __all__ = [
     "DOWN_REPORT_S", "INTERVAL_S", "JOB", "RETRY_S", "WEATHER_DOWN",
     "WEATHER_GONE", "down_since", "down_too_long", "retry_due", "weather_down", "KINDS", "SCHEMA", "SYSTEM", "calendar_events",
     "commands", "current", "due", "fence", "file_facts", "forecast_days",
-    "line", "lines", "load", "notable_weather", "parse", "prompt", "save",
-    "untrusted",
+    "forget_replaced",
+    "line", "lines", "load", "metric_rows", "notable_weather", "parse",
+    "prompt", "save", "untrusted",
 ]

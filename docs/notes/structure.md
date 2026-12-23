@@ -138,13 +138,15 @@ BRUH-HA-Apps/
 │   │   ├── ha-context-gen.sh    # CLAUDE.md context generator
 │   │   ├── brain.sh / ha.sh     # The two CLI dispatchers everything else hangs off
 │   │   ├── brain-memory.sh / brain-ask.sh / brain-undo.sh  # brain subcommands
-│   │   ├── brain-edit-snapshot.py    # PreToolUse hook: hand back an unwritable file, then snapshot before Claude edits
+│   │   ├── brain-edit-snapshot.py    # PreToolUse + PostToolUse hook: hand back an unwritable file, snapshot before Claude edits and as it left it
 │   │   ├── brain-arecord.py     # `arecord` for Claude Code's /voice: the phone's mic, via the panel
 │   │   ├── brain_own.py         # `brain own` and both hooks' ask: make a config file writable, no sudo
 │   │   ├── brain-action-gate.py      # PreToolUse hook: an acting call, asked of the gate
 │   │   ├── brain-memory-extract.py   # Stop hook: what a person taught the terminal or chat, into the inbox
 │   │   ├── brain_exposed.py     # What HA exposes to Assist, for the voice map and the MCP gate
+│   │   ├── brain_reach.py       # What a script, scene, automation or group acts on, for the MCP server and the panel
 │   │   ├── brain-memory-consolidate.sh / brain-study-watcher.sh  # background passes
+│   │   ├── brain-as-claude.sh   # One pass of a root daemon, as the claude user with the current sign-in
 │   │   ├── brain-run-source.sh  # Sourced, not run: claim a session id for a face
 │   │   ├── brain-permissions.sh # Sourced, not run: whether a terminal session starting now may act without asking
 │   │   ├── brain-memory-lock.sh # Sourced, not run: the one flock the hypothesis queue's writers share

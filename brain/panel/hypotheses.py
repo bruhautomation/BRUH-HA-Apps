@@ -76,6 +76,9 @@ MAX_NOTE_CHARS = 400
 
 _WS_RE = re.compile(r"\s+")
 _PUNCT_RE = re.compile(r"[^\w\s]")
+# How a study session ends a guess: "The fridge runs all day — right?". The
+# asking, not part of what a Yes files as a fact.
+_RIGHT_RE = re.compile(r"\s*[—–,-]+\s*right\?\s*$", re.I)
 
 
 def normalize(text: str) -> str:
@@ -146,7 +149,7 @@ def absolute_days(text: str, now: float | None = None) -> str:
 
 def _read() -> list[dict]:
     try:
-        raw = HYPOTHESES_FILE.read_text(encoding="utf-8")
+        raw = HYPOTHESES_FILE.read_text(encoding="utf-8", errors="replace")
     except OSError:
         return []
     out = []
@@ -236,6 +239,27 @@ def asleep(entry: dict, now: float | None = None) -> bool:
                                                 else now)
 
 
+def _separate(entries: list[dict]) -> bool:
+    """Give every entry an id of its own. Returns True if changed.
+
+    A study session used to file all its guesses under one ts, and an
+    answer is by ts: No to the second rejected the first. The later of two
+    moves forward, in file order, so every reader comes to the same ids."""
+    taken = {int(_num(e.get("ts"))) for e in entries}
+    seen: set[int] = set()
+    changed = False
+    for e in entries:
+        ts = int(_num(e.get("ts")))
+        if ts in seen:
+            while ts in taken:
+                ts += 1
+            e["ts"] = ts
+            taken.add(ts)
+            changed = True
+        seen.add(ts)
+    return changed
+
+
 def _expire(entries: list[dict], now: float | None = None) -> bool:
     """Retire anything nobody answered in time. Returns True if changed."""
     if TTL_DAYS <= 0:
@@ -251,14 +275,14 @@ def _expire(entries: list[dict], now: float | None = None) -> bool:
 
 def list_all(status: str | None = None) -> list[dict]:
     entries = _read()
-    if _expire(entries):
+    if _separate(entries) | _expire(entries):
         # Only now is this read a write. Re-read under the lock rather than
         # writing back the copy taken outside it: between the two, a study
         # session may have appended a guess this list has never seen, and
         # writing our copy would delete it.
         with _locked():
             entries = _read()
-            if _expire(entries):
+            if _separate(entries) | _expire(entries):
                 _write(entries)
     out = []
     for e in entries:
@@ -478,6 +502,7 @@ def _settle(ts: int, status: str, note: str = "") -> dict | None:
     note = str(note or "").strip()[:MAX_NOTE_CHARS]
     with _locked():
         entries = _read()
+        _separate(entries)
         for e in entries:
             if int(e.get("ts") or 0) == ts and e.get("status") == "open":
                 e["status"] = status
@@ -487,7 +512,8 @@ def _settle(ts: int, status: str, note: str = "") -> dict | None:
                 _write(entries)
                 return {"ts": ts, "text": e["text"], "status": status,
                         "note": note, "subject": str(e.get("subject") or ""),
-                        "fact": str(e.get("fact") or "")}
+                        "fact": str(e.get("fact") or "")
+                        or _RIGHT_RE.sub("", str(e["text"]))}
     return None
 
 
@@ -502,6 +528,7 @@ def snooze(ts: int, until: float) -> dict | None:
     """
     with _locked():
         entries = _read()
+        _separate(entries)
         for e in entries:
             if int(e.get("ts") or 0) == ts and _status_of(e) == "open":
                 e["snoozed_until"] = int(until)
@@ -548,6 +575,7 @@ def reopen(ts: int) -> dict | None:
     """
     with _locked():
         entries = _read()
+        _separate(entries)
         for e in entries:
             if int(e.get("ts") or 0) == ts and e.get("status") in (
                     "confirmed", "rejected", "not_applicable"):
@@ -569,15 +597,17 @@ def reopen(ts: int) -> dict | None:
 DEAD_END_SEP = " — they said: "
 
 
+def dead_end_line(entry: dict) -> str:
+    """One rejected claim, with the homeowner's reason when they gave one."""
+    note = entry.get("note") or ""
+    return f"{entry['text']}{DEAD_END_SEP}{note}" if note else entry["text"]
+
+
 def dead_ends(limit: int = 20) -> list[str]:
     """Rejected claims, newest last — the only part of this queue worth
     putting in a prompt. A claim the homeowner explained comes with their
     explanation: the correction is the part that generalises."""
-    out = []
-    for e in list_all("rejected")[-limit:]:
-        note = e.get("note") or ""
-        out.append(f"{e['text']}{DEAD_END_SEP}{note}" if note else e["text"])
-    return out
+    return [dead_end_line(e) for e in list_all("rejected")[-limit:]]
 
 
 def prompt_block(limit: int = MAX_OPEN * 2) -> str:

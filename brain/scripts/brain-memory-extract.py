@@ -77,6 +77,7 @@ import shutil
 import subprocess
 import sys
 import time
+import unicodedata
 import uuid
 from pathlib import Path
 
@@ -94,9 +95,15 @@ MEMORY_INBOX_DIR = Path(os.environ.get(
     "BRAIN_MEMORY_INBOX_DIR", "/config/.brain/memory/inbox"))
 # One marker per conversation: when it was last extracted, and the digest of
 # what was extracted. Under /data because it is bookkeeping about our own
-# passes, not something a person edits or backs up.
+# passes, not something a person edits; under .brain there because run.sh
+# hands that tree to the claude user, which every pass runs as. /data itself
+# is root's: a marker beside it could never be written, and each pass read
+# the latest exchange alone, again.
 STATE_DIR = Path(os.environ.get(
-    "BRAIN_EXTRACT_STATE_DIR", "/data/memory-extract"))
+    "BRAIN_EXTRACT_STATE_DIR", "/data/.brain/memory-extract"))
+# A conversation nobody has added to for this long gives its marker up; one
+# picked up again later is read from its latest exchange.
+STATE_KEEP_S = 30 * 86400
 # A conversation the panel chat is holding has a scrollback of its own under
 # this directory, named for the session id. That file existing is the one
 # signal that tells the chat from the terminal without guessing at a cwd.
@@ -348,7 +355,9 @@ def read_messages(path: str) -> list[dict]:
     carrying the ``uuid`` the CLI gave it — which is what a window is
     measured from. Sidechains are a subagent's conversation, not the
     person's, and are dropped whole; a line with no prose (a tool result,
-    a tool call) is the turn's machinery and is dropped too.
+    a tool call) is the turn's machinery and is dropped too, and so is what
+    the CLI files as a user turn itself (a caveat, the summary it writes
+    when a conversation is full).
     """
     try:
         size = os.path.getsize(path)
@@ -373,7 +382,8 @@ def read_messages(path: str) -> list[dict]:
             continue
         if entry.get("type") not in ("user", "assistant"):
             continue
-        if entry.get("isSidechain"):
+        if entry.get("isSidechain") or entry.get("isMeta") \
+                or entry.get("isCompactSummary"):
             continue
         message = entry.get("message")
         if not isinstance(message, dict):
@@ -527,6 +537,39 @@ def spacing_ok(session_id: str, text: str, now: float | None = None) -> bool:
     return state.get("hash") != _digest(text)
 
 
+def wait_out_spacing(session_id: str) -> bool:
+    """Sleep until this conversation may be read again. False when there is
+    nothing to wait for (it was held for its text, not the clock) or another
+    pass is waiting already, which will read what this one would have.
+
+    The last thing said in a conversation has no later turn to pick it up,
+    so a pass the clock holds waits here, in the detached child, instead of
+    leaving it for one that never comes."""
+    path = _state_path(session_id)
+    try:
+        last = float(_read_state(session_id).get("ts") or 0)
+    except (TypeError, ValueError):
+        return False
+    left = min(last + MIN_SPACING_S - time.time(), MIN_SPACING_S)
+    if path is None or left <= 0:
+        return False
+    waiting = path.with_suffix(".waiting")
+    try:
+        if time.time() - waiting.stat().st_mtime > 2 * MIN_SPACING_S:
+            waiting.unlink()        # left by a pass that was stopped
+    except OSError:
+        pass
+    try:
+        waiting.touch(exist_ok=False)
+    except OSError:
+        return False
+    try:
+        time.sleep(left + 1)
+    finally:
+        waiting.unlink(missing_ok=True)
+    return True
+
+
 def _read_state(session_id: str) -> dict:
     path = _state_path(session_id)
     if path is None:
@@ -546,6 +589,9 @@ def _write_state(session_id: str, state: dict) -> None:
         path.parent.mkdir(parents=True, exist_ok=True)
         path.write_text(json.dumps(state, separators=(",", ":")),
                         encoding="utf-8")
+        for old in path.parent.iterdir():
+            if time.time() - old.stat().st_mtime > STATE_KEEP_S:
+                old.unlink()
     except OSError:
         # Losing the marker costs one extra extraction, never a wrong one.
         pass
@@ -769,7 +815,8 @@ def turn_source(session_id: str) -> str:
 # and is filed under `assistant`, which the memory check files
 # "(unverified)" and the facts store never reads to every run (plan 2.3).
 GROUNDED_SHARE = 0.5
-_GROUND_WORD = re.compile(r"[a-z0-9]+")
+_GROUND_JOINED = re.compile("[\u0e00-\u0eff\u1000-\u109f\u1780-\u17ff"
+                            "\u3040-\u30ff\u3400-\u9fff\uac00-\ud7a3]")
 _GROUND_STOP = frozenset((
     "the", "and", "for", "that", "this", "with", "are", "was", "were", "has",
     "have", "had", "not", "but", "its", "from", "into", "our", "you", "your",
@@ -781,8 +828,15 @@ _GROUND_STOP = frozenset((
 
 
 def _ground_tokens(text: str) -> set[str]:
+    """A text's words in any script (`memory_history.tokens`' rule): pairs
+    of characters where the script puts no space between words."""
     out = set()
-    for word in _GROUND_WORD.findall(str(text or "").lower()):
+    text = unicodedata.normalize("NFKC", str(text or "").lower())
+    for word in "".join(c if c.isalnum() or unicodedata.category(c)[0] == "M"
+                        else " " for c in text).split():
+        if _GROUND_JOINED.search(word):
+            out.update(word[i:i + 2] for i in range(max(1, len(word) - 1)))
+            continue
         if len(word) < 3 or word in _GROUND_STOP or word.isdigit():
             continue
         for suffix in ("ing", "ed", "es", "s", "ly"):
@@ -875,9 +929,14 @@ def extract(session_id: str, transcript: str, cwd: str) -> int:
         advance(session_id, window["last_uuid"])
         return 0
     if not spacing_ok(session_id, window["text"]):
-        # Held, not dropped: the marker stays where it was, so what was
-        # said here is read by the next pass this conversation earns.
-        return 0
+        # Held, not dropped: the marker stays where it was, and one pass
+        # waits the spacing out and reads the window as it is then.
+        if not wait_out_spacing(session_id) or not learning_enabled():
+            return 0
+        window = read_new_turns(transcript, marker(session_id))
+        if not worth_extracting(window["said"], window["new_users"]) \
+                or not spacing_ok(session_id, window["text"]):
+            return 0
     # Stamped before the run, not after: a pass that hangs for its whole
     # timeout must not let the next Stop start a second one over the same
     # exchange.

@@ -119,9 +119,8 @@ _FIELD_RE = re.compile(
 def redact(text: str) -> str:
     """`journal.scrub` plus the JSON-field rule the shell has always applied.
 
-    One function for the whole file. The shell's `redact()` in
-    `brain-report.sh` is the same five rules in sed, and
-    `tests/test_reports.py` drives both over one fixture set.
+    One function for the whole file, and the one `brain-report.sh` runs over
+    the file it writes itself.
     """
     return _FIELD_RE.sub(r'\1[redacted]"', journal.scrub(text))
 
@@ -338,7 +337,8 @@ def _sentence(*parts) -> str:
         part = str(part or "").strip()
         if not part:
             continue
-        part = part[:1].upper() + part[1:]
+        if not part.startswith("brAIn"):
+            part = part[:1].upper() + part[1:]
         if part[-1] not in ".!?…)":
             part += "."
         out.append(part)
@@ -1117,11 +1117,11 @@ def _faults(diag) -> list[dict]:
             _row(out, "Rehearsal", "left something behind",
                  "a `brain_test_*` automation, entity or helper is still in "
                  "the house — `brain doctor` names it and `brain doctor "
-                 "--sweep` takes it out (⚙ → Diagnostics → Clear up what "
-                 "was left). It creates nothing and spends nothing.",
+                 "--sweep` takes it out (or Delete, under ⚙ → Developer → "
+                 "Rehearse spotting problems). It creates nothing and spends nothing.",
                  sentence="A test run left a test automation or helper in "
-                          "the house. Press Delete under Rehearsal in ⚙ › "
-                          "Developer; it creates nothing and spends nothing.")
+                          "the house. Press Delete under Rehearse spotting problems "
+                          "in ⚙ › Developer; it creates nothing and spends nothing.")
         if reh.get("swept"):
             _row(out, "Rehearsal", "had to clear up after an earlier run",
                  "took out: " + ", ".join(str(x) for x in reh["swept"][:8]))
@@ -1717,14 +1717,14 @@ def describe_run(row: dict) -> tuple[str, str, str]:
         "crash": "The add-on log below carries the CLI's own last line. If it "
                  "mentions the credential, sign in again under ⚙.",
         "unparseable": "Usually a model that wrote prose around its JSON. Regenerate "
-                       "the card; if it repeats, pick a larger model under ⚙ → Model.",
-        "auth": "Sign in again under ⚙ → Claude account. If the terminal still "
+                       "the card; if it repeats, pick a larger model under ⚙ → Model & usage.",
+        "auth": "Sign in again under ⚙ → Account. If the terminal still "
                 "works, the panel is reading a different store — `ha login --status` "
                 "names all three.",
         "no_cli": "Restart the add-on; run.sh installs the CLI at startup. If it "
                   "persists, the add-on log names the install error.",
-        "max_turns": f"Raise the turn cap for this source, or narrow what it was "
-                     f"asked (a {source} run re-sends its conversation every turn).",
+        "max_turns": f"The cap only stops a run that keeps repeating itself. Narrow what "
+                     f"it was asked (a {source} run re-sends its conversation every turn).",
         "heal_failed": "The finding stays in Needs you; the next checks pass "
                        "says whether the house fixed itself. Press Fix it to try "
                        "with Claude watching.",

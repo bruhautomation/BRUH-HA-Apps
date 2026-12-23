@@ -102,6 +102,7 @@ MAX_WORDS = 6
 MAX_WORD_CHARS = 1200
 # Text a harness puts in a user turn that is not the person typing.
 NOT_THE_PERSON = ("<system-reminder", "<command-", "<local-command",
+                  "<task-notification",
                   "Caveat: The messages below", "[Request interrupted")
 
 
@@ -196,6 +197,12 @@ def person_words(path: str) -> list[str]:
         if row.get("isMeta") or row.get("isCompactSummary") \
                 or row.get("toolUseResult") is not None:
             continue
+        # A sub-agent's own rows, and what the CLI writes itself when a
+        # background task ends: its report carries whatever that task read.
+        origin = row.get("origin")
+        if row.get("isSidechain") or (isinstance(origin, dict) and
+                                      origin.get("kind") not in (None, "human")):
+            continue
         message = row.get("message") if isinstance(row.get("message"), dict) \
             else {}
         if message.get("role") not in (None, "user"):
@@ -232,7 +239,7 @@ def unreachable(chan: str, why: str) -> int:
 
 # YOLO mode: the owner's opt-in to no restrictions. The panel writes "on"
 # here; this file is spelled the same in the panel and the MCP server.
-YOLO_FILE = os.environ.get("BRAIN_YOLO_FILE", "/config/.brain/yolo")
+YOLO_FILE = os.environ.get("BRAIN_YOLO_FILE", "/data/brain-yolo")
 
 
 def yolo_mode() -> bool:

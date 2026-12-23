@@ -473,7 +473,8 @@ def learning_progress(now: float | None = None) -> dict:
     studied = _studied_topics()
     done = [t for t in FIRST_TOPICS if t in studied]
     try:
-        document = MEMORY_FILE.read_text(encoding="utf-8")
+        document = MEMORY_FILE.read_text(encoding="utf-8",
+                                         errors="replace")
     except OSError:
         document = ""
     lines = len(shipped_categories.document_lines(document))

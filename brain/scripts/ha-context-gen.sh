@@ -1,14 +1,25 @@
-#!/usr/bin/with-contenv bashio
+#!/usr/bin/env bashio
 
 # ha-context-gen - Generate CLAUDE.md with Home Assistant system context
 # This gives Claude Code immediate knowledge of your HA installation
+#
+# `env bashio` and not `with-contenv bashio`: with-contenv EMPTIES the
+# environment before it fills it from the container's, so nothing run.sh
+# exports arrived here, and the file never named a protected entity or an
+# extra folder. Everything that starts this script inherits run.sh's
+# exports; a root shell that did not reads them from the env file.
 
 set -e
 
-SUPERVISOR_TOKEN="${SUPERVISOR_TOKEN:-}"
+if [ -r /data/.brain_env ]; then
+    # shellcheck source=/dev/null
+    . /data/.brain_env
+fi
+
+SUPERVISOR_TOKEN="${SUPERVISOR_TOKEN:-$(cat /run/s6/container_environment/SUPERVISOR_TOKEN 2>/dev/null || true)}"
 HA_API="http://supervisor/core/api"
 SUPERVISOR_API="http://supervisor"
-OUTPUT_FILE="/config/CLAUDE.md"
+OUTPUT_FILE="${BRAIN_CONTEXT_FILE:-/config/CLAUDE.md}"
 
 # API helper
 api_get() {
@@ -135,6 +146,13 @@ memory_excerpt() {
 personality_section() {
     python3 "${BRAIN_PANEL_DIR:-/opt/panel}/personality.py" section \
         "${BRAIN_PERSONALITY_FILE:-/config/.brain/personality.json}" 2>/dev/null || true
+}
+
+# Did brAIn write this file? Its header, or the notes markers for one whose
+# header somebody edited.
+is_ours() {
+    grep -qF -e '# CLAUDE.md - Auto-generated Home Assistant Context' \
+        -e '<!-- bruh:user-notes:start -->' "$1" 2>/dev/null
 }
 
 generate_context() {
@@ -285,7 +303,6 @@ PYEOF
     local addon_list
     addon_list=$(echo "$addons_info" | jq -r '
         .data.addons[]? |
-        select(.installed == true or .state == "started") |
         "  - \(.name) v\(.version) [\(.state)]"
     ' 2>/dev/null || echo "  - Unable to retrieve add-on list")
 
@@ -368,7 +385,17 @@ PYEOF
     # regenerations — everything else in this file is overwritten.
     local user_notes=""
     if [ -f "$OUTPUT_FILE" ]; then
-        user_notes=$(sed -n '/<!-- bruh:user-notes:start -->/,/<!-- bruh:user-notes:end -->/p' "$OUTPUT_FILE" 2>/dev/null | sed '1d;$d')
+        if is_ours "$OUTPUT_FILE"; then
+            user_notes=$(sed -n '/<!-- bruh:user-notes:start -->/,/<!-- bruh:user-notes:end -->/p' "$OUTPUT_FILE" 2>/dev/null | sed '1d;$d')
+        else
+            # A CLAUDE.md somebody wrote before brAIn came: all of it is
+            # their notes, and the file itself is kept beside the new one.
+            user_notes=$(cat "$OUTPUT_FILE")
+            if [ -n "$user_notes" ] && [ ! -e "${OUTPUT_FILE}.before-brain" ]; then
+                cp -p "$OUTPUT_FILE" "${OUTPUT_FILE}.before-brain"
+                bashio::log.info "Your own CLAUDE.md is kept as ${OUTPUT_FILE}.before-brain, and its text is now the User Notes section of the new one"
+            fi
+        fi
     fi
     if [ -z "$user_notes" ]; then
         user_notes="<!-- Anything inside this marked section survives regeneration.
@@ -401,14 +428,15 @@ $(memory_excerpt "$memory_file")
     # in /config, which makes it the only route those two faces have to
     # the list. Read from the same environment variable the MCP server
     # parses, so there is one source and not two.
-    local protected_section=""
+    # A list holding only blank lines is no list, and no reason to stop here.
+    local protected_section="" protected_rows=""
     if [ -n "${BRAIN_PROTECTED_ENTITIES:-}" ]; then
-        local protected_rows
         protected_rows=$(printf '%s' "$BRAIN_PROTECTED_ENTITIES" \
             | tr ',' '\n' \
-            | sed 's/^[[:space:]]*//; s/[[:space:]]*$//' \
-            | grep -v '^$' \
+            | sed 's/^[[:space:]]*//; s/[[:space:]]*$//; /^$/d' \
             | sed 's/^/- `/; s/$/`/')
+    fi
+    if [ -n "$protected_rows" ]; then
         protected_section="## Protected Entities — do not act on these
 
 The homeowner has told brAIn to leave these alone. **Read them freely; never
@@ -441,7 +469,7 @@ PYEOF
     # YOLO mode is opt-in (⚙ › Permissions › YOLO mode). The panel writes
     # "on" to this file; anything else is off.
     local yolo_state="off" yolo_word=""
-    read -r yolo_word < "${BRAIN_YOLO_FILE:-/config/.brain/yolo}" 2>/dev/null || true
+    read -r yolo_word 2>/dev/null < "${BRAIN_YOLO_FILE:-/data/brain-yolo}" || true
     if [ "$yolo_word" = "on" ]; then
         yolo_state="on"
     fi
@@ -449,8 +477,35 @@ PYEOF
     local personality_section=""
     personality_section=$(personality_section)
 
-    # Generate the CLAUDE.md file
-    cat > "$OUTPUT_FILE" << CLAUDEMD
+    # The other folders, by the variable run.sh exports while each one's
+    # access switch is on, and the extra ones it accepted.
+    local directories="" i=0 extra
+    [ -n "${SHARE_DIR:-}" ] && directories+='- `/share/` - Shared storage accessible by other add-ons (read-write)'$'\n'
+    [ -n "${MEDIA_DIR:-}" ] && directories+='- `/media/` - Media files for images, audio, video (read-write)'$'\n'
+    [ -n "${BACKUP_DIR:-}" ] && directories+='- `/backup/` - Backup snapshots (read-only)'$'\n'
+    [ -n "${ADDON_CONFIG_DIR:-}" ] && directories+='- `/addon_configs/` - Add-on config directories (read-write)'$'\n'
+    [ -n "${ADDONS_DIR:-}" ] && directories+='- `/addons/` - Your own add-ons under development (read-write)'$'\n'
+    while extra="ADDITIONAL_DIR_${i}"; [ -n "${!extra:-}" ]; do
+        directories+="- \`${!extra}\` - A folder the household added"$'\n'
+        i=$((i + 1))
+    done
+    if [ -n "${ACCESS_OFF_DIRS:-}" ]; then
+        directories+="
+The household switched these folders off for you: ${ACCESS_OFF_DIRS}. They
+are still there to a shell command. Do not read, list or change anything in
+them by any route; say the folder is switched off instead."
+    fi
+
+    # Generate the CLAUDE.md file. Written beside the target and renamed
+    # over it: the boot half runs as root and the memory filing and
+    # `ha context` as the claude user, who owns the folder and not root's
+    # file, and a session never reads half of one.
+    local target scratch
+    target=$(readlink -f "$OUTPUT_FILE" 2>/dev/null) || target="$OUTPUT_FILE"
+    scratch=$(mktemp "$(dirname "$target")/.CLAUDE.md.XXXXXX")
+    # shellcheck disable=SC2064
+    trap "rm -f '$scratch'" EXIT
+    cat > "$scratch" << CLAUDEMD
 # CLAUDE.md - Auto-generated Home Assistant Context
 
 > This file is auto-generated by brAIn on startup.
@@ -595,20 +650,7 @@ ${memory_section}
 ## Available Directories
 
 - \`/config/\` - Home Assistant configuration (read-write)
-$([ -d "/share" ] && echo '- `/share/` - Shared storage accessible by other add-ons (read-write)')
-$([ -d "/media" ] && echo '- `/media/` - Media files for images, audio, video (read-write)')
-$([ -d "/backup" ] && echo '- `/backup/` - Backup snapshots (read-only)')
-$([ -d "/addon_configs" ] && echo '- `/addon_configs/` - Add-on config directories (read-write)')
-$([ -n "${ADDONS_DIR:-}" ] && echo '- `/addons/` - Installed add-on files (read-write)')
-$(
-    # List any additional user-configured directories
-    for env_var in $(env | grep '^ADDITIONAL_DIR_' | sort); do
-        dir_path="${env_var#*=}"
-        if [ -d "$dir_path" ]; then
-            echo "- \\\`${dir_path}\\\` - User-configured directory (read-write)"
-        fi
-    done
-)
+${directories}
 
 ## File Structure
 
@@ -627,10 +669,10 @@ for the full list.
 
 **\`ha\` — Home Assistant operations**
 - \`ha reload <target>\` - Reload HA config (automations, scripts, scenes, groups, core, all)
-- \`ha log [core|supervisor|addons]\` - View HA logs in real-time
+- \`ha log [core|supervisor|errors|addon <slug>]\` - Read a log (\`-n <lines>\`; \`-f\` follows it)
 - \`ha check [path]\` - Validate YAML configuration
 - \`ha context\` - Regenerate this context file
-- \`ha entity <action> <id>\` - Get/set entity states (get, set, list, search)
+- \`ha entity <action> <id>\` - Read entities, or set one to on/off, a number or an option (get, set, list, search)
 - \`ha service call <domain>.<service>\` - Call HA services
 - \`ha addon <action> <slug>\` - Manage add-ons (list, info, restart, stop, start, logs, options)
 - \`ha notify "msg"\` - Send notifications (persistent or mobile push)
@@ -650,7 +692,8 @@ for the full list.
 - \`brain login\` - Same as \`ha login\` (sign in, --status, --share)
 
 **Other**
-- \`persist-install apk|pip <packages>\` - Install persistent packages
+- \`persist-install apk|pip <packages>\` - Install packages that survive a restart. It needs root and you are not root:
+  give the person the command to run in a root shell in the terminal (\`Ctrl-b\` then \`c\`)
 
 There is no backup command. Home Assistant's own backups cover the config;
 \`brain undo\` covers the files you edit.
@@ -842,7 +885,9 @@ what exists.
   \`hide_entity\`, \`unhide_entity\`, \`set_entity_aliases\` (voice names),
   \`set_entity_icon\` (omit icon to clear), \`delete_orphaned_entities\` (R, dry-run by
   default; optional entity_id list scopes the cleanup — always dry-run first,
-  then delete with the reviewed entity_id list, never blind-delete all)
+  then delete with the reviewed entity_id list, never blind-delete all; those of
+  an integration that is off or not connected are \`skipped_not_loaded\`, and
+  come back with it)
 - Device types (the entity dialog's "Show as"): use the MCP tools.
   \`set_device_class\` shows a binary sensor as a door, window, motion,
   moisture…, a cover as a garage, blind, shutter…, a switch as an outlet
@@ -915,6 +960,11 @@ ${protected_section}
 - **Files under /config (or /addon_configs, /share, /media) not writable?** Run \`brain own <path>\` — Home Assistant saves automations.yaml, scripts.yaml and scenes.yaml as root, and the edit and shell hooks usually hand them back before you notice. Never ask the person to run sudo or chown
 - **Test templates** with the \`render_template\` MCP tool before using them in automations
 CLAUDEMD
+    chmod 644 "$scratch"
+    if [ "$(id -u)" = "0" ]; then
+        chown claude:claude "$scratch" 2>/dev/null || true
+    fi
+    mv -f "$scratch" "$target"
 
     bashio::log.info "Context file generated: $OUTPUT_FILE"
 }

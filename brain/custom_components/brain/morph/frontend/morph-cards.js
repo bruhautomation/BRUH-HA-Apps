@@ -27,9 +27,9 @@
 // is open (the cell is HA's `.card.fit-rows`; when it cannot be found the
 // opened part scrolls inside the card instead).
 
-import { TYPES } from './cards.js';
+import { TYPES, hueColor, memberCall, memberSlides } from './cards.js';
 import { CSS as STYLES, FIELD_FLOOR } from './styles.js';
-import { esc, friendly, clamp, hue, HUES } from './util.js';
+import { esc, friendly, clamp, hue, HUES, setClock } from './util.js';
 import { morph } from './morph-dom.js';
 import * as history from './history.js';
 
@@ -68,9 +68,9 @@ export const KINDS = {
 // The size each kind starts at in a sections view (12 columns; a row is
 // 56px and the gap 8px, so n rows is 64n - 8 px), and how small it may go.
 // Measured off the faces in real Home Assistant (tests/realha): a strip is
-// one row (an alarm too); a reading, a thermostat or a player two; a camera or a forecast three. A list's
-// length is the house's, so it keeps HA's automatic height until somebody
-// sets one.
+// one row (an alarm too); a reading or a player two; a camera or a forecast three. A list's
+// length is the house's, and a thermostat's row of modes wraps with the room it
+// has, so both keep HA's automatic height until somebody sets one.
 export const SIZES = {
   strip: { columns: 6, min_columns: 3, rows: 1, min_rows: 1 },
   light_group: { columns: 12, min_columns: 6, rows: 1, min_rows: 1 },
@@ -78,7 +78,7 @@ export const SIZES = {
   meter: { columns: 6, min_columns: 3, rows: 2, min_rows: 1 },
   media: { columns: 12, min_columns: 6, rows: 2, min_rows: 1 },
   alarm: { columns: 12, min_columns: 6, rows: 1, min_rows: 1 },
-  climate: { columns: 12, min_columns: 6, rows: 2, min_rows: 2 },
+  climate: { columns: 12, min_columns: 6, rows: 'auto', min_rows: 2 },
   camera: { columns: 12, min_columns: 6, rows: 3, min_rows: 2 },
   weather: { columns: 12, min_columns: 6, rows: 3, min_rows: 1 },
   readings: { columns: 12, min_columns: 6, rows: 4, min_rows: 2 },
@@ -142,6 +142,8 @@ ha-card>div,.morph.mc,.mc .mtile,.mc .tc,.mc .face{height:100%}
 :host([grid]) .mc .box>.cols:last-child{height:auto!important;align-items:flex-end}
 :host([grid]) .mc .box>svg:last-child{height:auto!important}
 :host([grid]) .mc .box>:last-child{margin-top:auto}
+/* As high switched off as on: its cell is its own height, and the cards under it would move. */
+:host([grid]) .mc .cl-main{min-height:59px}
 :host([grid]) .mc .box.ov .ovrow{flex:1 1 auto;min-height:60px}
 :host([grid]) .mc .box.ov .ovplot,:host([grid]) .mc .box.ov .ovplot svg{height:100%!important}
 :host([grid]) .mc .camtile{display:flex;flex-direction:column}
@@ -152,13 +154,16 @@ ha-card>div,.morph.mc,.mc .mtile,.mc .tc,.mc .face{height:100%}
 :host([grid]) .mc.open .more{flex:1 1 auto;min-height:0;overflow:auto}
 :host([opened]) ha-card>div,:host([opened]) .morph.mc,:host([opened]) .mc .mtile,:host([opened]) .mc .tc{height:auto}
 :host([opened]) .mc.open .more{overflow:visible}
-.mc[data-h="s"] .box>.row.small:last-child{display:none}
+.mc[data-h="s"] .box>.row.small:last-child,.mc[data-h="s"] .box>.cl-ctl{display:none}
 :host([grid]) .mc .chart svg{max-height:none}
 .mc[data-h="s"] .box>svg:last-child,.mc[data-h="s"] .box>.cols:last-child{min-height:8px}
 .mc[data-h="xs"] .box{flex-direction:row;align-items:center;gap:12px;padding:0 16px}
 .mc[data-h="xs"] .box>*:not(:first-child):not(.rowb){display:none}
 .mc[data-h="xs"] .box>:first-child{flex:1 1 auto;min-width:0}
 .mc[data-h="xs"] .box>.rowb{flex:0 0 auto}
+:host([grid]) .mc[data-h="xs"] .box>:last-child{margin-top:0}
+/* One row of a narrow tile holds its name on one line and its button under it (the whole strip is the button). */
+@container (max-width:220px){.mc[data-h="xs"] .sline.act{gap:0 8px}.mc[data-h="xs"] .sline.act>.nv>b{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}.mc[data-h="xs"] .sline.act>.actword{min-height:26px}}
 .mc[data-h="xs"] .box .mid,.mc[data-h="xs"] .box .big{font-size:20px}
 .mc[data-h="xs"] .camhead{display:none}
 .mc[data-w="narrow"] .sline .nv span,.mc[data-w="narrow"] .box .sm{display:none}
@@ -237,6 +242,11 @@ const INTERACTIONS = {
   ],
 };
 
+// Faces with no icon to swap, and with no one colour to set: a field that
+// changes nothing reads as a broken editor.
+const NO_ICON = ['camera', 'person', 'readings', 'scenes'];
+const NO_COLOR = ['readings', 'scenes'];
+
 // HA's visual editor draws this (ha-form): the same editor every good card
 // has, and EVERY key a Morph card reads is in it, so nothing is YAML-only.
 export function configForm(kind) {
@@ -252,12 +262,12 @@ export function configForm(kind) {
     schema.push({ name: 'entity', required: !k.house, selector: { entity: { ...filter } } });
     schema.push({ name: 'name', selector: { text: {} } });
   }
-  if (!k.note) schema.push({ name: 'icon', selector: { icon: {} }, context: { icon_entity: 'entity' } });
+  if (!k.note && !NO_ICON.includes(kind)) schema.push({ name: 'icon', selector: { icon: {} }, context: { icon_entity: 'entity' } });
   if (k.actions) schema.push({ name: 'actions', selector: { entity: { multiple: true, filter: [{ domain: ['script', 'scene', 'button', 'input_button'] }] } } });
   if (!k.note) {
     schema.push({ type: 'grid', name: '', schema: [
       { name: 'room', selector: { text: {} } },
-      { name: 'color', selector: { select: { mode: 'dropdown', options: HUES.map((h) => ({ value: h, label: h[0].toUpperCase() + h.slice(1) })) } } },
+      ...(NO_COLOR.includes(kind) ? [] : [{ name: 'color', selector: { select: { mode: 'dropdown', options: HUES.map((h) => ({ value: h, label: h[0].toUpperCase() + h.slice(1) })) } } }]),
     ] });
   }
   if (!k.note) {
@@ -318,6 +328,11 @@ export class MorphCard extends HTMLElement {
     this._H = {};
     this._confirm = null;
     this._g = null;
+    this._m = null;
+    this._level = null;
+    this._c = null;
+    this._spectrum = {};
+    this._onData = () => { if (this.kind === 'weather') this._draw(); };
     this._raf = 0;
     this._layout = '';
     this._detail = null;
@@ -340,7 +355,7 @@ export class MorphCard extends HTMLElement {
     const on = (n, f, o) => this.shadowRoot.addEventListener(n, f.bind(this), o);
     on('pointerdown', this._down); on('pointermove', this._move); on('pointerup', this._up); on('pointercancel', this._cancel);
     on('click', this._click); on('change', this._change); on('keydown', this._key);
-    on('contextmenu', (e) => { if (this._g) e.preventDefault(); });
+    on('contextmenu', (e) => { if (this._g || this._m) e.preventDefault(); });
   }
 
   get kind() { return this.constructor.kind; }
@@ -354,7 +369,10 @@ export class MorphCard extends HTMLElement {
     const r = this._haCard.getBoundingClientRect();
     const box = this._root.firstElementChild;
     if (!box || !r.height) return;
-    const fixed = this._layout === 'grid' && !this._open;
+    // Only a cell of a set height drops lines: an automatic one is as high as
+    // the card, so there is nothing to fit.
+    const rows = (this._config && this._config.grid_options || {}).rows || this.getGridOptions().rows;
+    const fixed = this._layout === 'grid' && !this._open && rows !== 'auto';
     const h = !fixed ? '' : r.height < 80 ? 'xs' : r.height < 136 ? 's' : '';
     const w = r.width && r.width < 180 ? 'narrow' : '';
     if ((box.dataset.h || '') !== h) { if (h) box.dataset.h = h; else delete box.dataset.h; }
@@ -372,6 +390,7 @@ export class MorphCard extends HTMLElement {
   set hass(h) {
     const prev = this._hass;
     this._hass = h;
+    setClock(h);
     if (this._detail && this._detail.el) this._detail.el.hass = h;
     if (!this._card) return;
     if (!prev || prev.themes !== h.themes || [...watched(this._card, h)].some((e) => prev.states[e] !== h.states[e])) {
@@ -384,11 +403,17 @@ export class MorphCard extends HTMLElement {
 
   connectedCallback() {
     if (!this._unlisten) this._unlisten = history.listen(() => this._draw());
+    window.addEventListener('morph-data', this._onData); // a forecast arrived
+    // What a face says that moves with the clock: a camera's picture, and
+    // "12 min ago" on a device that has not changed since.
+    if (!this._tick) this._tick = setInterval(() => { if (!document.hidden) this._draw(); }, this.kind === 'camera' ? 10000 : 60000);
     this._draw();
   }
 
   disconnectedCallback() {
     if (this._unlisten) { this._unlisten(); this._unlisten = null; }
+    window.removeEventListener('morph-data', this._onData);
+    clearInterval(this._tick); this._tick = 0;
     if (this._open) this._shrink();
   }
 
@@ -413,8 +438,8 @@ export class MorphCard extends HTMLElement {
     const st = card.entity ? hass.states[card.entity] || null : null;
     const name = card.name || (card.entity ? friendly(hass, card.entity) : kindInfo(this.kind).name || '');
     const ctx = { hass, card, st, sec: { title: this._config.room || '' }, name, open: this._open, member: this._member,
-      H: this._H, preview: this._preview, memberPreview: null,
-      confirm: this._confirm && this._confirm.until > Date.now() ? this._confirm.text : '', night: false };
+      H: this._H, preview: this._preview, memberPreview: this._level, asks: (e) => this._asking(e), spectrum: this._spectrum,
+      confirm: this._asking(''), night: false };
     ctx.accent = card.color ? hue(card.color) : T.accent(ctx);
     ctx.hint = '';
     return { T, ctx };
@@ -504,7 +529,7 @@ export class MorphCard extends HTMLElement {
     const T = TYPES[this.kind] || TYPES.entity;
     if (T.noOpen) return;
     this._open = force == null ? !this._open : !!force;
-    if (!this._open) { this._H = {}; this._member = null; }
+    if (!this._open) { this._H = {}; this._member = null; this._spectrum = {}; }
     this._render();
     if (this._open) this._grow(); else this._shrink();
     this._fire('iron-resize');
@@ -600,11 +625,19 @@ export class MorphCard extends HTMLElement {
   tap() {
     if (this._action('tap')) return;
     const { T, ctx } = this.ctx();
-    const t = T.tap ? T.tap(ctx) : null;
+    // An opened group's rows are its lights; what is left of the face folds it.
+    const t = T.tap && !this._rows() ? T.tap(ctx) : null;
     if (!t) { this.toggleOpen(); return; }
+    this._do(t, '');
+  }
+
+  // What a tap does, once it has asked where it asks first ("Open?"): for
+  // the card ('') or for one row of an opened group (its entity).
+  _do(t, of) {
+    if (!t || t.noop) return; // "turn all media off" when nothing is on
     if (t.confirm) {
-      if (this._confirm && this._confirm.until > Date.now()) { this._confirm = null; this._call(t); this._haptic('success'); this._render(); return; }
-      this._confirm = { text: t.confirm, until: Date.now() + 4000 };
+      if (this._asking(of)) { this._confirm = null; this._call(t); this._haptic('success'); this._render(); return; }
+      this._confirm = { of, text: t.confirm, until: Date.now() + 4000 };
       this._haptic('warning');
       this._render();
       setTimeout(() => this._render(), 4100);
@@ -614,17 +647,135 @@ export class MorphCard extends HTMLElement {
     this._call(t);
   }
 
+  _asking(of) { const c = this._confirm; return c && c.of === of && c.until > Date.now() ? c.text : ''; }
+
+  _rows() { return this._open && !!this._root.querySelector('[data-member]:not([data-act])'); }
+
+  // One row of an opened group, as on Morph's own page: a tap is that light's
+  // own, a slide sets its level, a hold shows its options under the group.
+  _rowDown(el, e) {
+    const m = { id: el.dataset.member, x: e.clientX, y: e.clientY, pid: e.pointerId, el, r: el.getBoundingClientRect(), slides: memberSlides(this._hass, el.dataset.member), sliding: false, held: false };
+    m.timer = setTimeout(() => {
+      m.held = true;
+      this._haptic('medium');
+      this._member = this._member === m.id ? null : m.id; this._H = { depth: 0 };
+      this._render();
+    }, 500);
+    this._m = m;
+  }
+
+  _rowMove(e) {
+    const m = this._m; const dx = e.clientX - m.x, dy = e.clientY - m.y;
+    if (e.pointerId !== m.pid || m.held) return;
+    if (!m.sliding) {
+      if (m.slides && Math.abs(dx) > 6 && Math.abs(dx) > Math.abs(dy)) {
+        m.sliding = true; clearTimeout(m.timer);
+        try { m.el.setPointerCapture(m.pid); } catch (err) { /* capture is a nicety */ }
+      } else if (Math.hypot(dx, dy) > 10) { clearTimeout(m.timer); this._m = null; return; }
+    }
+    if (m.sliding) {
+      e.preventDefault();
+      this._level = { id: m.id, v: Math.round(clamp((e.clientX - m.r.left) / m.r.width * 100, 0, 100)) };
+      this._render();
+    }
+  }
+
+  _rowUp(e) {
+    const m = this._m;
+    if (e.pointerId !== m.pid) return;
+    clearTimeout(m.timer);
+    this._m = null;
+    if (m.held) return;
+    if (!m.sliding) { this._do(memberCall(this._hass, m.id), m.id); return; }
+    const level = this._level;
+    this._call(memberCall(this._hass, m.id, level.v)); this._haptic('selection');
+    // The level it was slid to stays drawn until the light has answered.
+    setTimeout(() => { if (this._level === level) { this._level = null; this._render(); } }, 1600);
+  }
+
+  // The colour track (cards.js lightMore), as on Morph's own page: a tap
+  // lands on the nearest point, a slide is drawn as it goes and sent when it
+  // is let go, and the rainbow dot opens the whole spectrum in its place.
+  _hueDown(row, e) { this._c = { row, ent: row.dataset.entity, x: e.clientX, y: e.clientY, pid: e.pointerId, on: false, at: null, data: null }; }
+
+  _hueMove(e) {
+    const c = this._c; const dx = e.clientX - c.x, dy = e.clientY - c.y;
+    if (e.pointerId !== c.pid) return;
+    if (!c.on) {
+      if (Math.abs(dy) > 10 && Math.abs(dy) > Math.abs(dx)) { this._c = null; return; }
+      if (Math.abs(dx) <= 5) return;
+      c.on = true;
+      try { c.row.setPointerCapture(c.pid); } catch (err) { /* capture is a nicety */ }
+      c.row.classList.add('drag');
+    }
+    e.preventDefault();
+    this._hueAt(e.clientX, false);
+  }
+
+  _hueAt(x, snap) {
+    const c = this._c; const r = c.row.getBoundingClientRect();
+    let pts; try { pts = JSON.parse(c.row.dataset.pts); } catch (err) { return; }
+    const n = pts.length; if (!n) return;
+    const k = clamp((x - r.left) / (r.width || 1), 0, 1) * n - 0.5;
+    let i = clamp(Math.round(k), 0, n - 1);
+    if (pts[i][0] === 'r') {
+      c.data = null; c.at = x;
+      this._spectrum[c.ent] = true;
+      // A redraw leaves a dragged or just-set row as it is; this one is for it.
+      c.row.classList.remove('drag'); c.row.removeAttribute('data-pin');
+      this._render();
+      if (c.on) c.row.classList.add('drag');
+      this._haptic('medium');
+      return;
+    }
+    // Just opened under the finger: nothing is picked until it moves on.
+    if (c.at != null && Math.abs(x - c.at) < 8) return;
+    c.at = null;
+    let color;
+    if (!snap && pts[i][0] === 'h') {
+      i = clamp(k, pts.findIndex((p) => p[0] === 'h'), n - 1); // between two colours
+      const a = pts[Math.floor(i)][1], b = pts[Math.ceil(i)][1];
+      const h = Math.round(a + (b - a) * (i % 1));
+      c.data = { hs_color: [h, 90] }; color = hueColor(h);
+    } else {
+      const p = pts[i];
+      c.data = p[0] === 'k' ? { color_temp_kelvin: p[1] } : { hs_color: [p[1], 90] };
+      color = p[0] === 'k' ? p[2] : hueColor(p[1]);
+    }
+    const thr = c.row.querySelector('.thr'); const th = c.row.querySelector('.th');
+    if (thr) thr.style.setProperty('--f', ((i + 0.5) / n).toFixed(4));
+    if (th) { th.classList.remove('none'); th.style.backgroundColor = color; }
+  }
+
+  _hueUp(e) {
+    const c = this._c;
+    if (e.pointerId !== c.pid) return;
+    if (!c.on) this._hueAt(c.x, true);
+    this._c = null;
+    c.row.classList.remove('drag');
+    if (!c.data) return;
+    // Drawn where it was let go until the light has answered.
+    c.row.setAttribute('data-pin', String(Date.now() + 2500));
+    setTimeout(() => this._render(), 2600);
+    this._call({ domain: 'light', service: 'turn_on', data: { entity_id: c.ent, ...c.data } });
+    this._haptic('selection');
+  }
+
   _inControl(e) {
     const p = e.composedPath ? e.composedPath() : [];
     return p.some((n) => n && n.dataset && (n.dataset.ctl || n.dataset.act)) || p.some((n) => n && n.classList && n.classList.contains('more'));
   }
 
   _down(e) {
+    const hues = e.button > 0 ? null : e.target.closest && e.target.closest('[data-huerow]');
+    if (hues) { this._hueDown(hues, e); return; }
     if (e.button > 0 || this._inControl(e)) return;
+    const row = e.target.closest && e.target.closest('[data-member]');
+    if (row) { this._rowDown(row, e); return; }
     const face = this.shadowRoot.querySelector('[data-face]');
     if (!face) return;
     const { T, ctx } = this.ctx();
-    const slide = T.slide ? T.slide(ctx) : null;
+    const slide = T.slide && !this._rows() ? T.slide(ctx) : null;
     this._g = { x: e.clientX, y: e.clientY, id: e.pointerId, w: face.getBoundingClientRect().width || 200, slide, from: slide ? slide.get() : 0, moved: false, sliding: false, held: false };
     this._g.timer = setTimeout(() => {
       if (!this._g || this._g.moved) return;
@@ -635,6 +786,8 @@ export class MorphCard extends HTMLElement {
   }
 
   _move(e) {
+    if (this._c) { this._hueMove(e); return; }
+    if (this._m) { this._rowMove(e); return; }
     const g = this._g;
     if (!g || e.pointerId !== g.id) return;
     const dx = e.clientX - g.x, dy = e.clientY - g.y;
@@ -655,6 +808,8 @@ export class MorphCard extends HTMLElement {
   }
 
   _up(e) {
+    if (this._c) { this._hueUp(e); return; }
+    if (this._m) { this._rowUp(e); return; }
     const g = this._g;
     if (!g || e.pointerId !== g.id) return;
     clearTimeout(g.timer);
@@ -675,14 +830,18 @@ export class MorphCard extends HTMLElement {
 
   _cancel() {
     if (this._g) clearTimeout(this._g.timer);
-    this._g = null;
+    if (this._m) clearTimeout(this._m.timer);
+    if (this._c) this._c.row.classList.remove('drag');
+    const drawn = this._c || this._level;
+    this._c = this._g = this._m = this._level = null;
+    if (drawn) this._render(); // the level it had been slid to, not set
   }
 
   _key(e) {
     if (e.target.closest && e.target.closest('[data-act],input,textarea,select')) return;
     const { T, ctx } = this.ctx();
     const slide = T.slide ? T.slide(ctx) : null;
-    if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); this.tap(); return; }
+    if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); if (!e.target.closest('[data-huerow]')) this.tap(); return; }
     if (e.key === 'Escape' && this._open) { this.toggleOpen(false); return; }
     if (slide && (e.key === 'ArrowRight' || e.key === 'ArrowLeft')) {
       e.preventDefault();
@@ -746,6 +905,12 @@ export class MorphCard extends HTMLElement {
           data = { entity_id: this._card.entity, target_temp_low: r1(lo), target_temp_high: r1(hi) };
         }
         this._call({ domain: 'climate', service: 'set_temperature', data });
+        return;
+      }
+      case 'alarm': {
+        const code = this._root.querySelector('[data-alarm-code]');
+        this._call({ domain: 'alarm_control_panel', service: el.dataset.service, data: { entity_id: this._card.entity, ...(code && code.value ? { code: code.value } : {}) } });
+        if (code) code.value = '';
         return;
       }
       case 'member': this._member = v; this._H = { depth: 0 }; this.toggleOpen(true); return;

@@ -69,6 +69,11 @@ SHARED_AUTH_FILE = os.environ.get(
 # holds the two together — a rename on one side only is otherwise silent.
 AUTH_BACKUP_FILE = os.environ.get(
     "BRAIN_AUTH_BACKUP", "/data/.brain_auth_backup/.credentials.json")
+# When an account sign-in was last finished in the panel, as {"at": epoch}.
+# That sign-in writes only the CLI's own file, whose mtime says when it was
+# last renewed and not when somebody signed in, so this is what tells
+# `get_auth` that the token it finds first is the older of the two.
+ACCOUNT_SIGNIN_FILE = os.path.join(SECRETS_DIR, "account_sign_in.json")
 # Touched while the guided sign-in is running and removed when it settles.
 # The usage tracker renews the CLI's credential file itself now, and the
 # flow below reads that file CHANGING as the code exchange having
@@ -333,7 +338,28 @@ def _read_shared_auth() -> dict | None:
         return None
     if not isinstance(value, str) or not value.strip():
         return None
-    return {"type": data["type"], "value": value.strip()}
+    return {"type": data["type"], "value": value.strip(),
+            "saved_at": data.get("saved_at")}
+
+
+def _account_signed_in_at() -> float:
+    """When the account sign-in was last finished here; 0 when it never was,
+    or when what it left is no longer a login the CLI can use."""
+    try:
+        with open(ACCOUNT_SIGNIN_FILE, "r", encoding="utf-8") as f:
+            stamp = float(json.load(f)["at"])
+    except (OSError, ValueError, TypeError, KeyError):
+        return 0.0
+    return stamp if _cli_credentials_present() else 0.0
+
+
+def _note_account_sign_in() -> None:
+    try:
+        os.makedirs(SECRETS_DIR, exist_ok=True)
+        with open(ACCOUNT_SIGNIN_FILE, "w", encoding="utf-8") as f:
+            json.dump({"at": int(time.time())}, f)
+    except OSError as exc:
+        log.warning("could not record the account sign-in: %s", exc)
 
 
 def get_auth() -> dict | None:
@@ -341,12 +367,22 @@ def get_auth() -> dict | None:
     'source': 'local'|'shared'|'cli'} or None.
 
     Resolution order: locally stored credential → credential shared by the
-    terminal login → the CLI's own saved login.
+    terminal login → the CLI's own saved login. A stored token older than
+    the last account sign-in made in the panel is passed over: signing in
+    again because that token died used to change nothing.
     """
+    signed_in_at = _account_signed_in_at()
+
+    def older(data: dict) -> bool:
+        stamp = data.get("saved_at")
+        # An early version wrote a date string here, which is older.
+        return signed_in_at > 0 and not (
+            isinstance(stamp, (int, float)) and stamp >= signed_in_at)
+
     try:
         with open(AUTH_FILE, "r", encoding="utf-8") as f:
             data = json.load(f)
-        if data.get("value"):
+        if data.get("value") and not older(data):
             data["source"] = "local"
             return data
     except (OSError, ValueError):
@@ -354,7 +390,7 @@ def get_auth() -> dict | None:
         # store below rather than reporting a failure here.
         pass
     shared = _read_shared_auth()
-    if shared:
+    if shared and not older(shared):
         shared["source"] = "shared"
         return shared
     if _cli_credentials_present():
@@ -406,7 +442,7 @@ def clear_auth(include_shared: bool = False) -> None:
     been published from the terminal by somebody else — and it is the one
     credential of the three that other add-ons read.
     """
-    paths = [AUTH_FILE, _credentials_path(), AUTH_BACKUP_FILE]
+    paths = [AUTH_FILE, ACCOUNT_SIGNIN_FILE, _credentials_path(), AUTH_BACKUP_FILE]
     if include_shared:
         paths.append(SHARED_AUTH_FILE)
     for path in paths:
@@ -1909,8 +1945,12 @@ class SetupTokenFlow:
         front of it: a file deleted or corrupted mid-flow has changed too,
         and a change is only success when what is there now is usable.
         """
-        return _cli_credentials_present() and (
-            _credential_fingerprint() != self._cred_before)
+        if not (_cli_credentials_present()
+                and _credential_fingerprint() != self._cred_before):
+            return False
+        # Before any caller says "done": the panel reads `get_auth` next.
+        _note_account_sign_in()
+        return True
 
     def _reader(self) -> None:
         fd = self._fd

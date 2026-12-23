@@ -133,7 +133,8 @@ def safe_entity_ids(ids) -> list[str]:
 
 def history_params(ids, end: dt.datetime, *,
                    minimal: bool = False,
-                   no_attributes: bool = False) -> dict[str, str]:
+                   no_attributes: bool = False,
+                   attribute_changes: bool = False) -> dict[str, str]:
     """Core's `/history/period` query, as params rather than as a string.
 
     The flags are valueless in Core's API, and aiohttp will not send a
@@ -171,6 +172,10 @@ def history_params(ids, end: dt.datetime, *,
         params["minimal_response"] = ""
     if no_attributes:
         params["no_attributes"] = ""
+    if attribute_changes:
+        # Without it Core leaves out a row where only an attribute moved,
+        # for every domain but climate and a few like it.
+        params["significant_changes_only"] = "0"
     return params
 
 
@@ -687,8 +692,20 @@ async def get_registries(session: aiohttp.ClientSession) -> dict[str, dict]:
     ent_area_id: dict[str, str] = {}
     ent_device: dict[str, str] = {}
     hidden: set[str] = set()
+    by_uuid = {e.get("id"): e.get("entity_id") for e in entities or []}
+    twins: dict[str, list[str]] = {}
+    on_device: dict[str, list[str]] = {}
     for e in entities or []:
         eid = e.get("entity_id", "")
+        if e.get("device_id"):
+            on_device.setdefault(e["device_id"], []).append(eid)
+        if e.get("platform") == "switch_as_x":
+            switch = ((e.get("options") or {}).get("switch_as_x") or {}
+                      ).get("entity_id")
+            switch = by_uuid.get(switch, switch)
+            if switch:
+                twins.setdefault(switch, []).append(eid)
+                twins.setdefault(eid, []).append(switch)
         if e.get("disabled_by") or e.get("hidden_by"):
             hidden.add(eid)
             continue
@@ -708,6 +725,15 @@ async def get_registries(session: aiohttp.ClientSession) -> dict[str, dict]:
         "entity_device": ent_device,
         "device_names": device_names,
         "hidden": hidden,
+        # A switch shown as a lock or a cover, and that lock or cover.
+        "switch_twins": twins,
+        # What a call straight to a radio device writes to: everything on
+        # each device, hidden or not, and the address each device answers to.
+        "on_device": on_device,
+        "radio": {str(pair[-1]).lower(): d["id"] for d in devices or []
+                  for pair in [*(d.get("connections") or []),
+                               *(d.get("identifiers") or [])]
+                  if pair and isinstance(pair, (list, tuple))},
         "areas": sorted(area_names.values()),
     }
 

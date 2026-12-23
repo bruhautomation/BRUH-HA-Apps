@@ -29,9 +29,11 @@ the admin gate, the audit log and the voice refusal with every other
 from __future__ import annotations
 
 import logging
+import math
 from datetime import datetime, timedelta, timezone
 from typing import Any
 
+from homeassistant.const import UnitOfTemperature
 from homeassistant.core import HomeAssistant, ServiceCall, callback
 from homeassistant.exceptions import HomeAssistantError
 
@@ -70,6 +72,15 @@ _NO_STATE = frozenset({"unavailable", "unknown"})
 
 MAX_HOLD = timedelta(days=31)
 
+# When the time is up and the thing cannot be put back at that moment. One
+# that is offline is put back when it returns, for this long: a restart or an
+# outage is over by then, and a bulb switched back on at the wall the next
+# evening is somebody wanting light. One that did not take the command is
+# asked again.
+OFFLINE_WAIT = timedelta(hours=6)
+RETRY_AFTER = timedelta(minutes=1)
+RETRIES = 5
+
 
 def _is_on(state: str) -> bool:
     return state not in _OFF_STATES
@@ -93,6 +104,7 @@ class Holds:
         self._timers: dict[str, Any] = {}
         self._watch = None
         self._loaded = False
+        self._since = _utcnow()
 
     async def async_load(self) -> None:
         if self._loaded:
@@ -112,21 +124,21 @@ class Holds:
         self.store.async_delay_save(lambda: {"holds": self.holds}, 1)
 
     @callback
-    def _schedule(self, entity_id: str, after_restart: bool = False) -> None:
+    def _schedule(self, entity_id: str, after_restart: bool = False,
+                  at: datetime | None = None) -> None:
         old = self._timers.pop(entity_id, None)
         if old:
             old()
         hold = self.holds.get(entity_id)
         if hold is None:
             return
-        try:
-            until = datetime.fromisoformat(hold["until"])
-        except (TypeError, ValueError):
+        until = self._until(hold)
+        if until is None:
             self.holds.pop(entity_id, None)
             self._save()
             return
-        if until.tzinfo is None:
-            until = until.replace(tzinfo=timezone.utc)
+        if at is not None:
+            until = at
         if after_restart:
             # A hold that ran out while Home Assistant was down ends a few
             # seconds after start, once the entity has had a chance to load.
@@ -137,13 +149,27 @@ class Holds:
         @callback
         def _due(_now) -> None:
             self._timers.pop(entity_id, None)
-            self.hass.async_create_task(self._async_end(entity_id))
+            self.hass.async_create_task(self._async_end(entity_id, timed=True))
 
         self._timers[entity_id] = async_track_point_in_utc_time(self.hass, _due, until)
 
+    @staticmethod
+    def _until(hold: dict[str, Any]) -> datetime | None:
+        try:
+            until = datetime.fromisoformat(hold["until"])
+        except (KeyError, TypeError, ValueError):
+            return None
+        return until if until.tzinfo else until.replace(tzinfo=timezone.utc)
+
     @callback
     def _rewatch(self) -> None:
-        """Listen to the held entities, so a change by hand ends the hold."""
+        """Listen to the held entities, so a change by hand ends the hold.
+
+        A change by hand is one away from the held side, so it can only
+        follow the entity having reported that side (`seen`): a television
+        told to turn off goes on saying "playing", and clears its title,
+        for as long as it takes to shut down. And an entity that comes back
+        after its time was up is put back then."""
         if self._watch:
             self._watch()
             self._watch = None
@@ -158,7 +184,15 @@ class Holds:
             new = event.data.get("new_state")
             if hold is None or new is None or new.state in _NO_STATE:
                 return
-            if _is_on(new.state) != (hold["set"] == "on"):
+            old = event.data.get("old_state")
+            until = self._until(hold)
+            if (old is None or old.state in _NO_STATE) and until and until <= _utcnow():
+                self.hass.async_create_task(self._async_end(entity_id, timed=True))
+            elif _is_on(new.state) == (hold["set"] == "on"):
+                if not hold.get("seen", True):
+                    hold["seen"] = True
+                    self._save()
+            elif hold.get("seen", True):
                 _LOGGER.info("brAIn hold on %s ended: it was changed by hand", entity_id)
                 self._drop(entity_id)
 
@@ -173,21 +207,41 @@ class Holds:
             self._save()
             self._rewatch()
 
-    async def _async_switch(self, entity_id: str, on: bool) -> None:
+    async def _async_switch(self, entity_id: str, on: bool,
+                            by_person: bool = True) -> None:
         domain = entity_id.split(".", 1)[0]
+        data: dict[str, Any] = {"entity_id": entity_id}
+        if domain == "automation" and not on and not by_person:
+            # Left out, turn_off stops the automation's running actions, and
+            # an automation that snoozes itself is one of them: it would end
+            # here, before its hold was written, and stay off for good. An
+            # automation's run never carries a user; for a person's call the
+            # actions stop, which is what somebody snoozing a siren wants.
+            data["stop_actions"] = False
         await self.hass.services.async_call(
-            domain, "turn_on" if on else "turn_off",
-            {"entity_id": entity_id}, blocking=True,
+            domain, "turn_on" if on else "turn_off", data, blocking=True,
         )
 
-    async def _async_end(self, entity_id: str, restore: bool = True) -> str:
+    async def _async_end(self, entity_id: str, restore: bool = True,
+                         timed: bool = False) -> str:
+        """End a hold. `timed` is the hold running out: nobody is waiting on
+        the answer, so what cannot be put back now is kept and tried again."""
         hold = self.holds.get(entity_id)
         if hold is None:
             return "not_held"
+        state = self.hass.states.get(entity_id)
+        if timed and (state is None or state.state in _NO_STATE):
+            # From this start of Home Assistant at the earliest: a hold that
+            # ran out while it was off for a night still waits for the mesh.
+            give_up = max(self._until(hold) or _utcnow(), self._since) + OFFLINE_WAIT
+            if _utcnow() < give_up:
+                # `_changed` ends it when the entity is back; this timer is
+                # for one that never is.
+                self._schedule(entity_id, at=give_up)
+                return "waiting"
         self._drop(entity_id)
         if not restore:
             return "dropped"
-        state = self.hass.states.get(entity_id)
         if state is None or state.state in _NO_STATE:
             _LOGGER.info("brAIn hold on %s ended with nothing to put back: it is %s",
                          entity_id, state.state if state else "gone")
@@ -196,12 +250,20 @@ class Holds:
             return "changed_by_hand"
         try:
             await self._async_switch(entity_id, hold["set"] != "on")
-        except HomeAssistantError as err:
+        except Exception as err:  # noqa: BLE001 — an integration raises whatever its library does
+            tries = hold.get("tries", 0) + 1
+            if timed and tries < RETRIES and entity_id not in self.holds:
+                self.holds[entity_id] = {**hold, "tries": tries}
+                self._save()
+                self._schedule(entity_id, at=_utcnow() + RETRY_AFTER)
+                self._rewatch()
+                return "retrying"
             _LOGGER.warning("brAIn could not put %s back: %s", entity_id, err)
             return "failed"
         return "put_back"
 
-    async def async_start(self, entity_id: str, on: bool, duration: timedelta) -> dict:
+    async def async_start(self, entity_id: str, on: bool, duration: timedelta,
+                          by_person: bool = True) -> dict:
         state = self.hass.states.get(entity_id)
         if state is None:
             raise ServiceValidationError(f"{entity_id} does not exist.")
@@ -223,8 +285,10 @@ class Holds:
                     "reason": f"it is already {want}, so there is nothing to put back"}
         until = _utcnow() + duration
         if held is None:
-            await self._async_switch(entity_id, on)
-        self.holds[entity_id] = {"set": want, "until": until.isoformat(),
+            await self._async_switch(entity_id, on, by_person)
+            state = self.hass.states.get(entity_id) or state
+        seen = _is_on(state.state) == on and state.state not in _NO_STATE
+        self.holds[entity_id] = {"set": want, "until": until.isoformat(), "seen": seen,
                                  "started": (held or {}).get("started") or _utcnow().isoformat()}
         self._save()
         self._schedule(entity_id)
@@ -286,7 +350,8 @@ async def _hold(hass: HomeAssistant, call: ServiceCall, on: bool) -> dict:
             "panels are left to a person on purpose.")
     duration = _duration(call)
     holds = await async_holds(hass)
-    results = [await holds.async_start(e, on, duration) for e in entities]
+    by_person = call.context.user_id is not None
+    results = [await holds.async_start(e, on, duration, by_person) for e in entities]
     return {"results": results}
 
 
@@ -339,8 +404,11 @@ STEPS: dict[str, dict[str, dict[str, Any]]] = {
                               "needs_on": True, "integer": True},
     },
     "climate": {
+        # A thermostat that names no step of its own takes the one its card in
+        # Home Assistant does: whole degrees in Fahrenheit, where half of one
+        # is rounded back to where it was.
         "temperature": {"read": "temperature", "step": "target_temp_step",
-                        "default_step": 0.5, "lo": "min_temp", "hi": "max_temp",
+                        "default_step": 0.5, "default_step_f": 1, "lo": "min_temp", "hi": "max_temp",
                         "service": "set_temperature", "key": "temperature"},
         "humidity": {"read": "humidity", "step": 5, "lo": "min_humidity",
                      "hi": "max_humidity", "service": "set_humidity", "key": "humidity",
@@ -370,7 +438,7 @@ STEPS: dict[str, dict[str, dict[str, Any]]] = {
     "fan": {
         "percentage": {"read": "percentage", "step": "percentage_step", "default_step": 10,
                        "lo": 0, "hi": 100, "service": "set_percentage", "key": "percentage",
-                       "needs_on": True, "integer": True},
+                       "needs_on": True, "integer": True, "speeds": True},
     },
     "media_player": {
         "volume": {"read": "volume_level", "scale": 100, "step": 5, "lo": 0, "hi": 100,
@@ -444,12 +512,23 @@ async def step(hass: HomeAssistant, call: ServiceCall) -> dict:
         current *= spec.get("scale", 1)
         size = _num(amount)
         if size is None:
-            size = _bound(attrs, spec["step"], spec.get("default_step"))
+            default = spec.get("default_step")
+            if hass.config.units.temperature_unit == UnitOfTemperature.FAHRENHEIT:
+                default = spec.get("default_step_f", default)
+            size = _bound(attrs, spec["step"], default)
         if not size or size <= 0:
             raise ServiceValidationError("amount must be more than zero.")
         lo = _bound(attrs, spec["lo"], None)
         hi = _bound(attrs, spec["hi"], None)
         target = current + sign * size
+        if spec.get("speeds") and amount is None and size <= 100:
+            # One speed, not one share of a hundred: Home Assistant reports
+            # speed k of n as the whole part of 100k/n and reads a percentage
+            # as the speed at or above it, so 67 is still a three-speed fan's
+            # top speed and 66 is its middle one.
+            speeds = round(100 / size)
+            speed = math.ceil(current * speeds / 100 - 1e-9) + sign
+            target = max(0, min(speeds, speed)) * 100 // speeds
         if lo is not None:
             target = max(lo, target)
         if hi is not None:
@@ -637,6 +716,7 @@ async def ignore_repairs(hass: HomeAssistant, call: ServiceCall) -> dict:
 # asked for by name or with include_system.
 SYSTEM_UPDATES = ("home_assistant_core_update", "home_assistant_supervisor_update",
                   "home_assistant_operating_system_update")
+UPDATE_FEATURE_INSTALL = 1
 UPDATE_FEATURE_BACKUP = 8
 
 
@@ -660,6 +740,10 @@ async def install_updates(hass: HomeAssistant, call: ServiceCall) -> dict:
             continue
         if state.attributes.get("in_progress") not in (None, False):
             skipped.append({"entity_id": state.entity_id, "reason": "already installing"})
+            continue
+        if not int(state.attributes.get("supported_features") or 0) & UPDATE_FEATURE_INSTALL:
+            skipped.append({"entity_id": state.entity_id,
+                            "reason": "a notice only: cannot be installed from Home Assistant"})
             continue
         if _is_system(state.entity_id) and not include_system and not named:
             skipped.append({"entity_id": state.entity_id,

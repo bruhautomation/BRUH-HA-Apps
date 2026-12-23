@@ -297,7 +297,7 @@ async def ws_personality(hass: HomeAssistant, connection, msg) -> None:
 async def ws_yaml(hass: HomeAssistant, connection, msg) -> None:
     def _read() -> str:
         try:
-            return DASHBOARD.read_text(encoding="utf-8")
+            return DASHBOARD.read_text(encoding="utf-8", errors="replace")
         except OSError:
             return ""
     connection.send_result(msg["id"], {"text": await hass.async_add_executor_job(_read)})
@@ -647,7 +647,8 @@ def start_watcher(hass: HomeAssistant) -> Callable[[], None]:
     data["mtimes"] = {}
 
     async def _tick(_now=None) -> None:
-        if not data.get("subs"):
+        # Nobody listening: only the first look, which later ones compare with.
+        if data.get("mtimes") and not data.get("subs"):
             return
         now = await hass.async_add_executor_job(_mtimes)
         last = data.get("mtimes") or {}

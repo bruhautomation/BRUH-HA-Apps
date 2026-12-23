@@ -54,6 +54,18 @@ warn() { WARN=$((WARN + 1)); record warn "$1"; [ "$JSON_MODE" = "1" ] || printf 
 info() { record info "$1"; [ "$JSON_MODE" = "1" ] || printf '    %s%s%s\n' "$C_DIM" "$1" "$C_RST"; }
 hdr()  { CUR_SECTION="$1"; [ "$JSON_MODE" = "1" ] || printf '\n%s%s%s\n' "$C_DIM" "$1" "$C_RST"; }
 
+# A stored ISO stamp as epoch seconds, or 0. BusyBox's `date -d` refuses the
+# "T", the fraction and the offset the usage tracker writes.
+iso_epoch() {
+    python3 - "$1" 2>/dev/null <<'PYISO' || echo 0
+import datetime, sys
+at = datetime.datetime.fromisoformat(sys.argv[1].replace("Z", "+00:00"))
+if at.tzinfo is None:
+    at = at.replace(tzinfo=datetime.timezone.utc)
+print(int(at.timestamp()))
+PYISO
+}
+
 # The verdict as one JSON object. python3 is in the image and is what
 # every other script here reaches for to emit JSON safely.
 emit_json() {
@@ -652,7 +664,7 @@ brain_test_leftovers() {
         return
     fi
     warn "a rehearsal left something behind: ${found}"
-    info "Fix: run 'brain doctor --sweep' — it takes these out and creates nothing (or ⚙ → Diagnostics → Clear up what was left)"
+    info "Fix: run 'brain doctor --sweep' — it takes these out and creates nothing (or press Delete under ⚙ → Developer → Rehearse spotting problems)"
 }
 brain_test_leftovers
 
@@ -800,7 +812,7 @@ if [ -f "$USAGE_FILE" ]; then
         # sign-in worked, and the command that performed it is what cannot
         # mint a token the usage endpoint accepts.
         warn "Usage sensors: this sign-in has no permission to read usage limits"
-        info "Fix: in the panel, Settings -> Claude account -> Sign in again -> 'Sign in to your Claude account' — 'ha login' is built on 'claude setup-token', which cannot ask for that permission"
+        info "Fix: in the panel, Settings -> Account -> Sign in again -> 'Sign in to your Claude account' — 'ha login' is built on 'claude setup-token', which cannot ask for that permission"
     elif [ "$uerr" = "oauth_token_awaiting_refresh" ]; then
         # The one status here whose remedy is to do nothing — for a poll or
         # two: the access token lapsed and the tracker renews it itself on
@@ -809,7 +821,7 @@ if [ -f "$USAGE_FILE" ]; then
         # people learn to skim. Past a few hours it is the tracker unable to
         # renew, which IS a warning, and the clock is the tracker's own.
         usince=$(jq -r '.error_since // empty' "$USAGE_FILE" 2>/dev/null)
-        usince_s=$(date -d "$usince" +%s 2>/dev/null || echo 0)
+        usince_s=$(iso_epoch "$usince")
         if [ "$usince_s" -gt 0 ] && [ $(( $(date +%s) - usince_s )) -gt 10800 ]; then
             warn "Usage sensors: the sign-in's access token lapsed and the tracker has not managed to renew it for $(( ($(date +%s) - usince_s) / 3600 ))h — the add-on log says what the renewal ran into"
         else
@@ -819,7 +831,9 @@ if [ -f "$USAGE_FILE" ]; then
         # The renewal's own rate limit: a promise of quiet the tracker
         # keeps, not a sign-in problem, and the next attempt is on disk.
         unext=$(jq -r '.next_attempt_at // empty' "$USAGE_FILE" 2>/dev/null)
-        unext_at=$(date -d "$unext" '+%H:%M' 2>/dev/null || echo "")
+        unext_s=$(iso_epoch "$unext")
+        unext_at=""
+        [ "$unext_s" -gt 0 ] && unext_at=$(date -d "@$unext_s" '+%H:%M' 2>/dev/null)
         info "Usage sensors: Anthropic is rate limiting the renewal of the sign-in's access token${unext_at:+ — the tracker tries again at ${unext_at}}; signing in again will not help"
     elif [ -n "$uerr" ]; then
         warn "Usage sensors unavailable: ${uerr}"

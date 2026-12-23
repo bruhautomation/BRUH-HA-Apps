@@ -89,16 +89,20 @@ async def async_setup_entry(
 def json_schema_for(structure) -> dict | None:
     """Home Assistant's voluptuous structure as a JSON Schema, or None.
 
-    Converted the way Home Assistant's own LLM integrations convert one
-    (`voluptuous_openapi` with the LLM helper's selector serializer). A
-    structure that cannot be converted is asked for as JSON in words and
-    still validated afterwards — the conversion is a hint to the CLI, the
+    Converted the way Home Assistant's own LLM integrations convert one:
+    `probatio` on a current core, `voluptuous_openapi` before it, each with
+    the LLM helper's selector serializer. A structure that cannot be
+    converted is asked for in words, by its fields (`prompt_for`), and still
+    validated afterwards — the conversion is a hint to the CLI, the
     validation is the guarantee.
     """
     if structure is None:
         return None
     try:
-        from voluptuous_openapi import convert  # noqa: PLC0415
+        try:
+            from probatio import to_openapi as convert  # noqa: PLC0415
+        except ImportError:
+            from voluptuous_openapi import convert  # noqa: PLC0415
 
         try:
             from homeassistant.helpers.llm import selector_serializer  # noqa: PLC0415
@@ -107,7 +111,7 @@ def json_schema_for(structure) -> dict | None:
         schema = convert(structure, custom_serializer=selector_serializer) \
             if selector_serializer else convert(structure)
     except Exception as exc:  # noqa: BLE001 — a hint we could not build
-        _LOGGER.debug("could not convert the AI Task structure: %s", exc)
+        _LOGGER.warning("could not convert the AI Task structure: %s", exc)
         return None
     return schema if isinstance(schema, dict) else None
 
@@ -154,7 +158,20 @@ def discard(paths: list[str]) -> None:
             pass  # already read and deleted by the listener, which is the usual end
 
 
-def prompt_for(task, images: int = 0, skipped: int = 0) -> str:
+def _fields_in_words(structure) -> str:
+    """The structure's fields, one to a line, from the structure itself."""
+    fields = getattr(structure, "schema", None)
+    if not isinstance(fields, dict):
+        return ""
+    lines = []
+    for key in fields:
+        about = str(getattr(key, "description", None) or "").strip()
+        lines.append(f"- {key}" + (f": {about}" if about else "")
+                     + (" (required)" if type(key).__name__ == "Required" else ""))
+    return "\n".join(lines)
+
+
+def prompt_for(task, images: int = 0, skipped: int = 0, schema: dict | None = None) -> str:
     """The instruction as brAIn is asked it."""
     lines = [str(getattr(task, "instructions", "") or "")[:MAX_INSTRUCTIONS]]
     if images:
@@ -164,7 +181,11 @@ def prompt_for(task, images: int = 0, skipped: int = 0) -> str:
         lines.append(f"\n({skipped} attachment(s) were not pictures brAIn can "
                      "read and were left out.)")
     if getattr(task, "structure", None) is not None:
-        lines.append("\nAnswer with JSON only, in exactly the shape asked for.")
+        shape = json.dumps(schema, ensure_ascii=False) if schema else ""
+        if not 0 < len(shape) <= MAX_INSTRUCTIONS:
+            shape = _fields_in_words(task.structure)
+        lines.append("\nAnswer with JSON only, in exactly the shape asked for"
+                     + (f". Its fields:\n{shape}" if shape else "."))
     return "\n".join(lines)
 
 
@@ -216,7 +237,7 @@ class BrainAITaskEntity(AITaskEntity):
             bridge.task_image_dir)
         try:
             answer = await bridge.async_send_task_full(
-                prompt=prompt_for(task, len(images), skipped),
+                prompt=prompt_for(task, len(images), skipped, schema),
                 timeout=TASK_TIMEOUT_S, tools="read_only", schema=schema,
                 memory=True, images=images, image_cameras=cameras,
                 # An AI Task is an automation's question; nobody is at a

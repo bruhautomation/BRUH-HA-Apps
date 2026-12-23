@@ -145,6 +145,12 @@ def is_power(eid: str, attrs: dict) -> bool:
     return attrs.get("state_class") == "measurement"
 
 
+# What a live state has to be multiplied by to be in watts, the unit every
+# stored shape is in (`fetch` asks the recorder for it). As Home Assistant
+# writes them: mW and MW differ by case alone.
+WATTS_PER = {"mW": 0.001, "W": 1.0, "kW": 1000.0, "MW": 1e6}
+
+
 def _chore_kind(eid: str, st: dict, device: dict | None = None,
                 siblings=()) -> str:
     """Which of the three chore machines this sensor is, or "".
@@ -525,6 +531,10 @@ def state_at(shape: dict, points: list, now: float | None = None) -> dict:
     whole reason the phase is measured. Until then it is still
     `running`, dry cycle and all.
 
+    An empty state is "not known": the readings end inside a run or
+    before its quiet phase was over, because the recorder writes nothing
+    while the meter is offline, and nobody saw the machine stop.
+
     There is no `unloaded`, deliberately: see the module docstring.
     """
     now = time.time() if now is None else now
@@ -548,6 +558,15 @@ def state_at(shape: dict, points: list, now: float | None = None) -> dict:
         # Inside its own quiet phase: still running, however low the
         # draw is right now.
         return {"state": RUNNING, "since": last_start, "finished_at": 0.0,
+                "watts": watts}
+    read_to = readings[-1][0] + BUCKET_S
+    if read_to - last_end < settle_s:
+        # The statistics are written a bucket behind; further behind than
+        # that, the meter is offline.
+        if now - read_to <= 2 * BUCKET_S:
+            return {"state": RUNNING, "since": last_start,
+                    "finished_at": 0.0, "watts": watts}
+        return {"state": "", "since": last_end, "finished_at": 0.0,
                 "watts": watts}
     return {"state": FINISHED, "since": last_end, "finished_at": last_end,
             "watts": watts}
@@ -701,6 +720,9 @@ async def fetch(session, ids: list[str], start: dt.datetime,
         "statistic_ids": [],
         "period": "5minute",
         "types": ["mean"],
+        # Every figure here is in watts, and without this a meter that
+        # reports kW answers in kW and is taken for a constant 0.4 W.
+        "units": {"power": "W"},
     }
     if end is not None:
         command["end_time"] = end.isoformat()

@@ -45,11 +45,11 @@ MIN_LEFT_S = 5 * 60          # a token with less than this left is not worth len
 MAX_NEED_S = 4 * 3600        # the longest a caller may ask a token to last
 NOT_ACCOUNT = (
     "brAIn is signed in with a token that can run Claude but cannot drive Chrome. "
-    "In brAIn, open Settings, Claude account, and sign in with your Claude account "
+    "In brAIn, open Settings, Account, and sign in with your Claude account "
     "(not a token); BRUH Browser then uses that sign-in by itself.")
 NOT_SIGNED_IN = (
     "brAIn is not signed in to Claude with an account. In brAIn, open Settings, "
-    "Claude account, and sign in with your Claude account; BRUH Browser then uses "
+    "Account, and sign in with your Claude account; BRUH Browser then uses "
     "that sign-in by itself.")
 EXPIRED = (
     "brAIn's Claude sign-in has run out and could not be renewed just now. Ask brAIn "
@@ -63,7 +63,7 @@ EXPIRED_WHY = {
         "another way, then try again."),
     "rejected": (
         "brAIn's Claude sign-in has ended and Anthropic will not renew it. In brAIn, "
-        "open Settings, Claude account, and press Sign in again."),
+        "open Settings, Account, and press Sign in again."),
 }
 
 

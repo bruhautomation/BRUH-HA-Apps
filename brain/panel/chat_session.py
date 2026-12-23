@@ -90,10 +90,10 @@ TRANSCRIPT_FILE = os.environ.get(
     "BRAIN_CHAT_TRANSCRIPT", "/data/chat_transcript.json")
 MAX_EVENTS = 600
 MAX_TRANSCRIPTS = 40
-# How many sessions the registry keeps track of at all, live or not. Larger
-# than any cap: what a stopped entry buys is an instant switch back and the
-# notice saying why its process went, which is worth a few hundred events of
-# memory and nothing else.
+# How many conversations WITHOUT a process the registry keeps. What a
+# stopped entry buys is an instant switch back and the notice saying why its
+# process went, which is worth a few hundred events of memory and nothing
+# else. Live ones are not counted: they have no limit of their own.
 MAX_TRACKED = 16
 
 # Which conversation the view was attached to, so a restart comes back where
@@ -210,6 +210,21 @@ def prune_transcripts(keep: int = MAX_TRANSCRIPTS) -> None:
         except OSError:
             # Another prune got there first; nothing more to do.
             pass
+
+
+def _forget_transcript(session_id: str) -> None:
+    """The scrollback of a conversation deleted for good."""
+    path = transcript_path(session_id)
+    if path is None:
+        return
+    try:
+        path.unlink(missing_ok=True)
+    except OSError:
+        # Still there: it goes with the oldest ones (`prune_transcripts`).
+        pass
+
+
+conversations.on_gone = _forget_transcript
 
 
 def _write_attached(session_id: str | None) -> None:
@@ -356,6 +371,8 @@ def _clean_meta(meta: object) -> dict:
     ts = meta.get("finding_ts")
     if isinstance(ts, int) and not isinstance(ts, bool) and ts > 0:
         out["finding_ts"] = ts
+    if meta.get("answering") is True:
+        out["answering"] = True
     return out
 
 
@@ -385,6 +402,10 @@ def row_state_payload(state: str, cap: int | None = None) -> dict:
             "hint": hint.format(cap=cap)}
 
 
+# Said where an answer was cut off by brAIn itself going down.
+CUT_OFF = ("brAIn restarted while Claude was answering. Send a message to "
+           "carry on.")
+
 PAUSED_FOR_MEMORY = ("brAIn put this one to sleep while memory was short. "
                      "Sending picks it back up")
 
@@ -404,10 +425,24 @@ WINDOW_1M = 1_000_000
 WINDOW_200K = 200_000
 
 # Families whose window depends on the version, and the version at which
-# they went to 1M. Haiku is deliberately absent: 4.5 is 200K and there is no
-# published 1M Haiku, so it is handled as a flat 200K below.
-LONG_CONTEXT_FAMILIES = ("opus", "sonnet", "fable", "mythos")
+# they went to 1M. Haiku went later than the others.
+LONG_CONTEXT_FAMILIES = ("opus", "sonnet", "fable", "mythos", "haiku")
 LONG_CONTEXT_SINCE = (4, 6)
+LONG_CONTEXT_SINCE_HAIKU = (5, 0)
+
+# What the CLI itself says a model's window is (`modelUsage` on a turn's
+# result), by model id. It outranks the table: the table is only the answer
+# before the first turn, and for a CLI that does not say.
+_CLI_WINDOWS: dict[str, int] = {}
+
+
+def note_cli_window(model: str, usage: object) -> None:
+    """Keep the window a `result` event reports for the chat's own model."""
+    row = usage.get(model) if isinstance(usage, dict) and model else None
+    window = row.get("contextWindow") if isinstance(row, dict) else None
+    if isinstance(window, int) and window > 0:
+        _CLI_WINDOWS[model] = window
+
 
 _FAMILIES = "opus|sonnet|haiku|fable|mythos"
 # Two orders exist in the wild and both have to parse: `claude-opus-4-8`,
@@ -470,9 +505,9 @@ def context_window(model: str) -> int:
     """The context window for a resolved model id, or 0 if we don't know."""
     if WINDOW_OVERRIDE > 0:
         return WINDOW_OVERRIDE
+    if model in _CLI_WINDOWS:
+        return _CLI_WINDOWS[model]
     lowered = (model or "").lower()
-    if "haiku" in lowered:
-        return WINDOW_200K
     if not any(family in lowered for family in LONG_CONTEXT_FAMILIES):
         return 0
     version = model_version(lowered)
@@ -480,7 +515,9 @@ def context_window(model: str) -> int:
         # A family we know and a version we cannot read is still a guess, and
         # the two candidate answers are 5× apart.
         return 0
-    return WINDOW_1M if version >= LONG_CONTEXT_SINCE else WINDOW_200K
+    since = LONG_CONTEXT_SINCE_HAIKU if "haiku" in lowered \
+        else LONG_CONTEXT_SINCE
+    return WINDOW_1M if version >= since else WINDOW_200K
 
 # A single tool result can be a whole file. The panel shows a preview and
 # offers the rest on request, so what we keep is bounded too.
@@ -1070,6 +1107,16 @@ class ChatSession:
         # cap). The next send restarts with --resume first, so the counter
         # resets and the conversation carries on.
         self._respawn_pending = False
+        # Whether THIS process has finished a turn, and how many tasks it has
+        # running in the background (helpers, long commands): it answers on
+        # its own when they end, and they die with it.
+        self._answered = False
+        self.background = 0
+        # The conversation `/clear` left behind: an event or two still carries
+        # its id before the new one is named.
+        self._cleared_id: str | None = None
+        # The tool calls of helpers (sub-agents) that are on screen.
+        self._helper_tools: set[str] = set()
         # Set when the person pressed Stop on the turn in flight, and cleared
         # when that turn's result arrives or the next turn is sent. The CLI
         # closes an interrupted turn as `error_during_execution`, the same
@@ -1089,6 +1136,11 @@ class ChatSession:
         # tool's schema, so the clipped display copy must never go).
         self.pending_permission: dict | None = None
         self._pending_input: dict = {}
+        # The requests that arrived while a card was up, in order. The CLI
+        # runs tools side by side and asks about each at once, and it waits
+        # for every one of them: each gets its card when the one before it
+        # is done with.
+        self._permission_queue: list[dict] = []
         self._permission_timer: asyncio.Task | None = None
         # Cleared when the CLI rejects `--permission-prompt-tool stdio` at
         # startup (a version from before the value existed): the chat then
@@ -1122,6 +1174,8 @@ class ChatSession:
         # a test constructing one directly gets.
         self._on_change = None
         self._on_ask = None
+        # When the CLI gives this conversation an id, or another one.
+        self._on_id = None
         # When a reply has landed: the server names a person's chat by its
         # topic after the first one (`server._title_after_reply`, #1119).
         self._on_reply = None
@@ -1161,6 +1215,25 @@ class ChatSession:
                 self._seq = max((e.get("seq") or 0) for e in self.events) if self.events else 0
             self.meta = _clean_meta(data.get("meta"))
             self.finding_ts = int(self.meta.get("finding_ts") or 0)
+            if self.meta.pop("answering", None):
+                self._cut_off()
+
+    def _cut_off(self) -> None:
+        """brAIn went down in the middle of an answer here, with no moment
+        to write it: what Claude Code had filed of it is added, and a line
+        says why it stops, instead of a question nobody answered."""
+        asked = max((i for i, e in enumerate(self.events)
+                     if e.get("type") == "user"), default=-1)
+        kept = conversations.transcript(WORK_DIR, self.session_id or "")
+        last = max((i for i, e in enumerate(kept)
+                    if e.get("type") == "user"), default=-1)
+        if asked >= 0 and last >= 0 and str(kept[last].get("text")).strip() \
+                == str(self.events[asked].get("text")).strip():
+            del self.events[asked + 1:]
+            for event in conversations._pair_up(kept[last + 1:]):
+                self._emit(event)
+        self._emit({"type": "notice", "text": CUT_OFF})
+        self._persist()
 
     def _persist(self) -> None:
         """Write this conversation's scrollback, if it has a name yet.
@@ -1221,6 +1294,17 @@ class ChatSession:
             self._on_reply(self)
         except Exception:  # noqa: BLE001 — same rule
             pass
+
+    def _identified(self) -> None:
+        if self.events:
+            # The first message of a new chat had no id to be kept under.
+            self._persist()
+        if self._on_id is not None:
+            try:
+                self._on_id(self)
+            except Exception:  # noqa: BLE001 — same rule
+                pass
+        self._changed()
 
     def _asked(self) -> None:
         if self._on_ask is None:
@@ -1351,6 +1435,48 @@ class ChatSession:
             return
         self.context = {"tokens": tokens, "window": window}
         self._emit({"type": "context", **self.context}, keep=False)
+
+    def _helper_step(self, norm: dict) -> bool:
+        """Whether something a helper (sub-agent) did is shown here.
+
+        What it says is said to Claude, not to the person, and what it sent
+        is not this conversation's context: its words drawn as text were a
+        second answer beside the real one. Its tool calls are steps of the
+        turn that waits for it, and of no turn once that one is over; a
+        result is shown when its call was, so a step never stays open."""
+        if norm["type"] == "tool" and self.state == "busy":
+            self._helper_tools.add(norm["id"])
+            return True
+        return norm["type"] == "tool_result" and norm["id"] in self._helper_tools
+
+    def _conversation_cleared(self) -> None:
+        """`/clear`: the CLI has started a new conversation in this process.
+
+        The one before it is kept as it was, under its own id, and this
+        pane starts again: the id comes with the `init` that follows. That
+        one is answered: `answering` was set by the `/clear` itself."""
+        self.meta.pop("answering", None)
+        self._persist()
+        self._cleared_id = self.session_id
+        self.session_id = None
+        self.named = ""
+        self.events = []
+        self.context = {}
+        self.meta = {}
+        self.about(self.finding_ts)
+        self._emit({"type": "cleared"}, keep=False)
+        self._emit({"type": "context", "tokens": 0, "window": 0}, keep=False)
+        self._emit({"type": "notice", "text":
+                    "Started fresh. What was said before /clear is still in "
+                    "your chats."})
+
+    def _compacted(self, facts: object) -> None:
+        """The CLI summed up the older part of the conversation, by itself
+        when it filled up or because somebody asked with `/compact`."""
+        self._emit({"type": "notice", "text": conversations.COMPACTED})
+        tokens = facts.get("post_tokens") if isinstance(facts, dict) else None
+        if isinstance(tokens, int) and tokens > 0:
+            self._take_context({"input_tokens": tokens})
 
     def _set_commands(self, commands: list) -> None:
         clean = []
@@ -1648,8 +1774,13 @@ class ChatSession:
 
     async def _spawn(self) -> None:
         self._first_event = asyncio.Event()
+        self._permission_queue.clear()
         self._drop_pending_permission()
         self._respawn_pending = False
+        self._answered = False
+        self._cleared_id = None
+        self.background = 0
+        self._helper_tools.clear()
         self.proc = await asyncio.create_subprocess_exec(
             *self._argv(),
             cwd=WORK_DIR if os.path.isdir(WORK_DIR) else None,
@@ -1711,6 +1842,12 @@ class ChatSession:
                     continue
                 if not isinstance(event, dict):
                     continue
+                if event.get("startup_failure_reason") \
+                        == "resume_target_not_found":
+                    # The one event that is not the process coming up: it
+                    # says it has no such conversation, and exits. `start`
+                    # falls back on a process that died without a word.
+                    continue
                 # Any parsed event proves the process came up. Not just
                 # init: which event a given CLI version sends first is its
                 # business, and the watcher only asks "did it speak". Bound
@@ -1718,8 +1855,10 @@ class ChatSession:
                 # vouch for a process it never read.
                 first_event.set()
                 sid = event.get("session_id")
-                if isinstance(sid, str) and sid:
+                if isinstance(sid, str) and sid \
+                        and sid not in (self.session_id, self._cleared_id):
                     self.session_id = sid
+                    self._identified()
                 # The permission round-trip rides the control channel, not
                 # the transcript: the CLI asks, a person answers, and only
                 # the tool call's eventual result is conversation.
@@ -1740,9 +1879,15 @@ class ChatSession:
                     # interrupted, usually). A card for it would be a
                     # question nobody is asking anymore.
                     rid = str(event.get("request_id") or "")
+                    self._permission_queue = [
+                        e for e in self._permission_queue
+                        if str(e.get("request_id")) != rid]
                     if self.pending_permission \
                             and self.pending_permission.get("id") == rid:
                         self._drop_pending_permission()
+                    continue
+                if event.get("type") == "conversation_reset":
+                    self._conversation_cleared()
                     continue
                 # Two events describe the session rather than the
                 # conversation. They are state, not transcript — kept on the
@@ -1750,6 +1895,15 @@ class ChatSession:
                 # snapshot instead of waiting for the CLI to repeat itself.
                 if event.get("type") == "system":
                     if event.get("subtype") == "init":
+                        if self.state == "ready" and self._answered:
+                            # A turn nobody sent: something Claude left
+                            # running in the background has finished and it
+                            # carries on by itself. Every turn opens with an
+                            # init and closes with a result. Only after one
+                            # result, because an older CLI also says init as
+                            # it starts, with no turn behind it.
+                            self._busy_since = time.time()
+                            self._set_state("busy")
                         self.info = _session_info(event)
                         self._emit({"type": "info", "session_id": self.session_id,
                                     **self.info}, keep=False)
@@ -1760,13 +1914,20 @@ class ChatSession:
                                 if isinstance(name, str)])
                     elif event.get("subtype") == "commands_changed":
                         self._set_commands(event.get("commands") or [])
-                if event.get("type") == "assistant":
+                    elif event.get("subtype") == "background_tasks_changed":
+                        self.background = len(event.get("tasks") or [])
+                    elif event.get("subtype") == "compact_boundary":
+                        self._compacted(event.get("compact_metadata"))
+                helper = bool(event.get("parent_tool_use_id"))
+                if event.get("type") == "assistant" and not helper:
                     # Per-call usage — see _take_context on why the turn's
                     # own total is the wrong number here.
                     self._take_context(
                         (event.get("message") or {}).get("usage"))
                 for norm in _normalise(
                         event, interrupted=self._interrupt_requested):
+                    if helper and not self._helper_step(norm):
+                        continue
                     if norm["type"] == "resolutions":
                         # Never the model's own idea of which finding: it is
                         # not asked, so it cannot name the wrong one. A zero
@@ -1780,6 +1941,9 @@ class ChatSession:
                     # transcript a reload repaints.
                     self._emit(norm, keep=norm.pop("_keep", True))
                 if event.get("type") == "result":
+                    note_cli_window(self.info.get("model") or "",
+                                    event.get("modelUsage"))
+                    self._rewindow()
                     self._interrupt_requested = False
                     if event.get("subtype") == "error_max_turns":
                         # The cap spans this process, however this CLI counts
@@ -1787,6 +1951,8 @@ class ChatSession:
                         # applied by the next send(): a restart with --resume
                         # resets the counter and the conversation carries on.
                         self._respawn_pending = True
+                    self._answered = True
+                    self.meta.pop("answering", None)
                     self._busy_since = 0.0
                     self._set_state("ready")
                     self._persist()
@@ -1798,6 +1964,7 @@ class ChatSession:
             if proc is self.proc:
                 was_busy = self.state == "busy"
                 self._busy_since = 0.0
+                self._permission_queue.clear()
                 self._drop_pending_permission()
                 if was_busy:
                     # An exit while the user was waiting is a failed turn and
@@ -1815,6 +1982,7 @@ class ChatSession:
                 else:
                     # An exit while idle is just a session that ended.
                     self._set_state("idle")
+                self.meta.pop("answering", None)
                 self._persist()
 
     # -- turns -----------------------------------------------------------
@@ -1864,6 +2032,9 @@ class ChatSession:
             # one the process holds, and the row stops saying otherwise.
             self.meta.pop("context_lost", None)
             self.meta.pop("lost_from", None)
+            # Until the answer is written down: a start that reads this
+            # back knows brAIn went down in between (`_cut_off`).
+            self.meta["answering"] = True
             self._persist()
             payload = json.dumps({
                 "type": "user",
@@ -1888,17 +2059,19 @@ class ChatSession:
     def _take_permission_request(self, event: dict) -> None:
         """A `can_use_tool` control request: the CLI is asking a person.
 
-        One at a time by construction — the CLI blocks the turn on the
-        answer — so a second request while one is pending simply replaces
-        it (the first has by then been cancelled or answered).
+        One card at a time: a request that arrives while a card is up waits
+        its turn (`_permission_queue`). Tools the CLI runs side by side ask
+        at the same moment, and it goes on waiting for an answer to each.
         """
         request = event.get("request") or {}
         request_id = str(event.get("request_id") or "")
         if not request_id:
             return
+        if self.pending_permission:
+            self._permission_queue.append(event)
+            return
         args = request.get("input") if isinstance(request.get("input"), dict) \
             else {}
-        self._drop_pending_permission()
         # The raw input is kept aside for the allow answer: the CLI
         # validates `updatedInput` against the tool's schema, so the clipped
         # display copy below must never be what goes back.
@@ -2070,7 +2243,8 @@ class ChatSession:
     def _drop_pending_permission(self, answered: bool = False,
                                  allowed: bool = False,
                                  always: bool = False) -> None:
-        """Clear the card everywhere a viewer might still be holding it."""
+        """Clear the card everywhere a viewer might still be holding it,
+        and put up the next one that is waiting."""
         timer, self._permission_timer = self._permission_timer, None
         if timer is not None:
             try:
@@ -2088,6 +2262,8 @@ class ChatSession:
                         "answered": answered, "allow": allowed,
                         "always": always}, keep=False)
             self._changed()
+        if self._permission_queue:
+            self._take_permission_request(self._permission_queue.pop(0))
 
     async def interrupt(self) -> dict:
         """Politely, then not.
@@ -2129,6 +2305,7 @@ class ChatSession:
     async def stop(self) -> None:
         proc, self.proc = self.proc, None
         # A question the killed process asked can never be answered now.
+        self._permission_queue.clear()
         self._drop_pending_permission()
         if self._reader:
             self._reader.cancel()
@@ -2142,6 +2319,9 @@ class ChatSession:
                 # outcome being asked for.
                 pass
         self._busy_since = 0.0
+        if self.meta.pop("answering", None):
+            # Stopped mid-answer: what was said so far is what there is.
+            self._persist()
         self._set_state("idle")
 
     async def handoff(self) -> dict:
@@ -2211,7 +2391,8 @@ class ChatSession:
             # What the conversation was about, if we kept it: a discussion
             # reopened from the rail after a restart is still a discussion,
             # with its subject on its cards and its acting tools asking.
-            self.about(_kept_meta(session_id).get("finding_ts") or 0)
+            before = _kept_meta(session_id)
+            self.about(before.get("finding_ts") or 0)
             self._seq = 0
             # Live viewers repaint from here: clear first, then the history.
             self._emit({"type": "cleared"}, keep=False)
@@ -2221,6 +2402,8 @@ class ChatSession:
                 self._emit({"type": "notice", "text":
                             "Claude has this conversation's history — this "
                             "pane starts from here."})
+            if before.get("answering"):
+                self._emit({"type": "notice", "text": CUT_OFF})
             self._persist()
             if not spawn:
                 self.resume_fell_back = False
@@ -2980,6 +3163,12 @@ def terminal_tmux_check() -> dict:
 # The registry: many sessions, one attached
 # ---------------------------------------------------------------------------
 
+def _quietest(session: "ChatSession") -> tuple:
+    """Which idle conversation to stop first: the least recently active one
+    with nothing running in the background, which would die with it."""
+    return (session.background > 0, session.last_activity)
+
+
 class SessionRegistry:
     """Every conversation the panel is holding open, and which one is in front.
 
@@ -3038,8 +3227,10 @@ class SessionRegistry:
         # The same, for "Let brAIn act without asking". False until the
         # server says otherwise, which is asking.
         self.skip_permissions = False
-        # Called with a session whose reply has just landed; the server's.
+        # Called with a session whose reply has just landed, and with one
+        # the CLI has just given an id; the server's.
         self.on_reply = None
+        self.on_id = None
         _migrate_legacy()
         prune_transcripts()
 
@@ -3051,26 +3242,43 @@ class SessionRegistry:
         session.model = self.model
         session.skip_permissions = self.skip_permissions
         session._on_change = lambda _s: self._broadcast()
+        session._on_id = self._named
         session._on_ask = self._announce_ask
         session._on_reply = lambda s: self.on_reply(s) if self.on_reply else None
         # The registry's conversations are the person's at the panel.
         session.reads_conversations = True
         self._sessions.append(session)
-        self._trim_idle()
+        self._trim_idle(keep=session)
         return session
 
-    def _trim_idle(self) -> None:
+    def _named(self, session: ChatSession) -> None:
+        """The CLI has said which conversation this session is: a new chat
+        has no id until its first message, and one that fell back gets
+        another. The pointer a restart comes back to follows it."""
+        if session is self._attached:
+            _write_attached(session.session_id)
+        if self.on_id is not None:
+            self.on_id(session)
+
+    def _trim_idle(self, keep: ChatSession) -> None:
         """Forget sessions we are no longer holding a process for.
 
         The cap above is on processes; this one is on bookkeeping. A
         forgotten session loses nothing that matters — its transcript is on
         disk and its conversation is Claude Code's — it just reopens by
         replay instead of instantly.
+
+        Never ``keep``, the one just added: with enough live sessions it
+        was the only one without a process, so every new chat was dropped as
+        it opened. Nor one somebody's stream is on, whose next message would
+        be answered by an object their page is not watching.
         """
         spare = [s for s in self._sessions
-                 if not s.alive() and s is not self._attached]
+                 if not s.alive() and s.state != "starting"
+                 and s is not self._attached and s is not keep
+                 and not s._subs]
         for session in sorted(spare, key=lambda s: s.last_activity)[
-                :max(0, len(self._sessions) - MAX_TRACKED)]:
+                :max(0, len(spare) - MAX_TRACKED)]:
             self._sessions.remove(session)
 
     def get(self, session_id: str) -> ChatSession | None:
@@ -3398,7 +3606,7 @@ class SessionRegistry:
                     continue
                 raise SessionCapReached(len(others) + len(windows), cap)
             await self._evict(
-                min(idle, key=lambda s: s.last_activity),
+                min(idle, key=_quietest),
                 "brAIn closed this chat's session to make room for "
                 f"another one — it keeps {cap} alive at once "
                 "(chat_max_sessions in Settings). Claude Code still "
@@ -3419,7 +3627,7 @@ class SessionRegistry:
                     "and all %d open conversations are busy — starting "
                     "another anyway", free, MEM_FLOOR_MB, len(others))
                 return
-            victim = min(idle, key=lambda s: s.last_activity)
+            victim = min(idle, key=_quietest)
             log.info("chat: memory is short (%d MB available, floor %d MB) "
                      "— putting the quietest idle conversation (%s) to sleep",
                      free, MEM_FLOOR_MB, victim.session_id or "unnamed")
@@ -3583,10 +3791,31 @@ class SessionRegistry:
             self._broadcast()
             return True
 
+    def end_streams(self) -> None:
+        """Shutdown: every page's stream ends now, the way one that fell
+        behind does (`_emit`), and the page connects again by itself. A
+        stream never ends of its own accord, and the web server waits for
+        every open answer before it lets the rest of the shutdown run."""
+        for session in self._sessions:
+            for q in list(session._subs):
+                try:
+                    q.put_nowait({"event": "__overflow__"})
+                except asyncio.QueueFull:
+                    # Nobody is reading it: the server's own limit ends it.
+                    pass
+
     async def stop_all(self) -> None:
         """Shutdown: our children do not outlive us."""
         for session in list(self._sessions):
+            busy = session.state == "busy"
             await session.stop()
+            if busy:
+                # Left as a power cut leaves it, so whatever opens this
+                # conversation next says the answer was cut off (`_load`,
+                # `resume`). A line written here went unseen: `resume`
+                # draws the conversation from Claude Code's own record.
+                session.meta["answering"] = True
+                session._persist()
 
 
 # One registry per add-on, created lazily so importing this module (which the

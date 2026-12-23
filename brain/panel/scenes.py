@@ -53,7 +53,9 @@ dedupes, the panel renders and a person answers. The same split
 """
 from __future__ import annotations
 
+import hashlib
 import re
+import unicodedata
 
 import prompt_kit
 import routines
@@ -129,6 +131,31 @@ SYSTEM = prompt_kit.assemble(
 
 def _slug(text: str) -> str:
     return re.sub(r"[^a-z0-9]+", "_", str(text or "").lower()).strip("_")
+
+
+def _key(text: str) -> str:
+    """A name to compare two names by: `_slug` for a name in plain letters,
+    and every letter kept in any other. A slug drops them, so "Спальня" and
+    "Кухня" were one room, and the room of a light that is in none."""
+    folded = unicodedata.normalize("NFKC", str(text or "")).casefold()
+    return re.sub(r"_+", "_", "".join(
+        c if unicodedata.category(c)[0] in "LMN" else "_"
+        for c in folded)).strip("_")
+
+
+# The longest room part an id can carry and still fit what
+# `automation_writer._scene_entries` keeps as it is.
+ROOM_ID_MAX = 44
+
+
+def room_id(area: str) -> str:
+    """The room's part of its scenes' ids: its slug, with a mark of the whole
+    name after it when the slug lost a letter or is too long to keep."""
+    slug, key = _slug(area), _key(area)
+    if slug == key and len(slug) <= ROOM_ID_MAX:
+        return slug
+    mark = hashlib.sha256(key.encode()).hexdigest()[:8]
+    return f"{slug[:ROOM_ID_MAX - 9].strip('_')}_{mark}".strip("_")
 
 
 # ---------------------------------------------------------------------------
@@ -268,12 +295,12 @@ def lights_in(snap, area: str, patterns: list[str] | None = None) -> tuple:
 
     house = _house(snap)
     patterns = list(patterns or [])
-    wanted = _slug(area)
+    wanted = _key(area)
     lights, skipped = [], []
     for eid, state in sorted((house.states or {}).items()):
         if not eid.startswith("light."):
             continue
-        if _slug(house.area_of(eid)) != wanted:
+        if not wanted or _key(house.area_of(eid)) != wanted:
             continue
         row = {"entity_id": eid, "name": house.name(eid),
                "capability": capability(state)}
@@ -398,13 +425,13 @@ def covered_moods(snap, area: str) -> dict[str, str]:
     a second scene for the same room and the same mood."""
     house = _house(snap)
     areas = _area_names(house)
-    want = _slug(area)
+    want = _key(area)
     out: dict[str, str] = {}
     for mood, name in existing_scenes(house, area).items():
         out[mood] = name
     for name in house_scene_names(house):
         split = _split(name, areas)
-        if not split or _slug(split[0]) != want:
+        if not split or _key(split[0]) != want:
             continue
         mood = mood_of(split[1])
         if mood and mood not in out:
@@ -438,7 +465,7 @@ def compose(area: str, lights: list[dict],
                                                      on)
         label = str(names.get(mood) or DEFAULT_NAMES[mood]).strip()[:40]
         out.append({
-            "id": f"{ID_PREFIX}{_slug(area)}_{mood}",
+            "id": f"{ID_PREFIX}{room_id(area)}_{mood}",
             "name": scene_name(area, mood, label, pattern),
             "entities": entities,
             # Read by the card and by nothing else. It is not part of the
@@ -551,7 +578,7 @@ def build(snap, area: str, patterns: list[str] | None = None,
 
     have = covered_moods(house, area)
     missing = tuple(m for m in MOODS if m not in have)
-    taken = {_slug(n) for n in house_scene_names(house)}
+    taken = {_key(n) for n in house_scene_names(house)}
     pattern = name_pattern(house)
     if not missing:
         out["refused"] = (
@@ -561,7 +588,7 @@ def build(snap, area: str, patterns: list[str] | None = None,
     entries = [e for e in compose(area, lights, names, pattern, missing)
                # A name already taken would be Home Assistant's `_2`, which
                # is a second scene for the same thing.
-               if _slug(e["name"]) not in taken]
+               if _key(e["name"]) not in taken]
     if not entries:
         out["refused"] = (f"the {area}'s scenes already carry the names brAIn "
                           "would use, so it made none.")
@@ -643,7 +670,7 @@ def read_names(text: str) -> dict[str, str]:
     # accept path waits for an id it finds, and the schedule walks the
     # room through three moods and a repeat. Same "all four or none" this
     # function already keeps: the plain names are a good answer.
-    if len({_slug(line) for line in lines}) != len(MOODS):
+    if len({_key(line) for line in lines}) != len(MOODS):
         return {}
     return dict(zip(MOODS, lines))
 
@@ -683,12 +710,10 @@ def existing_scenes(snap, area: str) -> dict[str, str]:
     schedule is offered because the four moods exist, and somebody who
     copied the card's YAML in by hand has earned it exactly as much as
     somebody who pressed the button. The **name** is what comes back
-    rather than the id, because the schedule turns on an entity id Home
-    Assistant derived from that name — and if Claude named them, the
-    default names are not what is in the file.
+    rather than the id, because the name is what a person sees.
     """
     house = _house(snap)
-    prefix = f"{ID_PREFIX}{_slug(area)}_"
+    prefix = f"{ID_PREFIX}{room_id(area)}_"
     found: dict[str, str] = {}
     for cfg in house.snap.get("scenes") or []:
         if not isinstance(cfg, dict):
@@ -700,18 +725,41 @@ def existing_scenes(snap, area: str) -> dict[str, str]:
     return {m: found[m] for m in MOODS if m in found}
 
 
+def scene_entity(snap, area: str, mood: str, name: str) -> str:
+    """The entity Home Assistant has for one of the room's scenes, or "".
+
+    Read off the registry by the id brAIn wrote, because the entity id is
+    Home Assistant's own spelling of the name (*Küche* is `kuche`) and
+    somebody may have changed it since. The name slugged here is the answer
+    only where that entity exists."""
+    house = _house(snap)
+    cid = f"{ID_PREFIX}{room_id(area)}_{mood}"
+    for eid, row in house.registry.items():
+        if (eid.startswith("scene.") and row.get("platform") == "homeassistant"
+                and str(row.get("unique_id") or "") == cid):
+            return eid
+    guess = f"scene.{_slug(name)}"
+    return guess if guess in (house.states or {}) else ""
+
+
 def schedule(snap, area: str, wake_minutes: float | None = None,
-             settle_minutes: float | None = None) -> dict | None:
+             settle_minutes: float | None = None,
+             called: str = "") -> dict | None:
     """The automation that walks the room through its four scenes.
 
     An ordinary automation, through 1.44.0's path unchanged — so it gets a
     replay, a trial week and the same accept. Only offered once all four
     scenes exist, because a schedule naming a scene that is not there is
-    an automation that errors at 07:00 every morning.
+    an automation that errors at 07:00 every morning. ``called`` is the
+    room's name where ``area`` is only the room part of an id.
     """
     written = existing_scenes(snap, area)
     if len(written) != len(MOODS):
         return None
+    entities = {m: scene_entity(snap, area, m, written[m]) for m in MOODS}
+    if not all(entities.values()):
+        return None
+    area = called or area
     times = {
         "morning": _clock(wake_minutes) if wake_minutes is not None else None,
         "day": FIXED["day"],
@@ -729,10 +777,7 @@ def schedule(snap, area: str, wake_minutes: float | None = None,
             "conditions": [{"condition": "trigger", "id": mood}],
             "sequence": [{
                 "service": "scene.turn_on",
-                # The name Home Assistant really has, slugged the way Core
-                # slugs it — never the default, which a Claude-named set
-                # is not.
-                "target": {"entity_id": f"scene.{_slug(written[mood])}"},
+                "target": {"entity_id": entities[mood]},
             }],
         })
     config = {
@@ -766,9 +811,8 @@ def scene_name(area: str, mood: str, label: str | None = None,
                pattern: tuple[str, str] | None = None) -> str:
     """The name a scene is written under, and the one the schedule calls.
 
-    One implementation, because the automation names an entity id derived
-    from the scene's name — and a second answer to "what is this scene
-    called" is a schedule that turns on nothing. ``pattern`` is the
+    One implementation, because a second answer to "what is this scene
+    called" is a card naming a scene nobody has. ``pattern`` is the
     house's own naming (`name_pattern`); without one it is brAIn's own.
     """
     label = label or DEFAULT_NAMES[mood]
@@ -787,5 +831,6 @@ __all__ = [
     "mood_of", "name_pattern",
     "build", "capability", "compose", "existing_scenes", "is_nightlight",
     "kelvin_to_rgb", "lights_in", "name_prompt", "preview", "read_names",
-    "rgb_to_hsv", "scene_name", "schedule", "strip", "why_for",
+    "rgb_to_hsv", "room_id", "scene_entity", "scene_name", "schedule",
+    "strip", "why_for",
 ]

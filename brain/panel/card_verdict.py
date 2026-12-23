@@ -82,8 +82,9 @@ _FINE = re.compile(
     r"no (?:issues|problems|concerns|faults))\b", re.I)
 _NEGATED = re.compile(r"\b(?:not|isn'?t|aren'?t|never|no longer)\s+(?:\w+\s+)?"
                       r"(?:fine|ok|okay|healthy|normal)\b", re.I)
-# Where the opening clause ends.
-_CLAUSE_END = re.compile(r"\s*(?:[.;:!?]|\s[—–-]\s|,)\s*")
+# Where the opening clause ends. A mark between two digits is part of a
+# number ("3.5 °C", "6:42 PM", "1,204 W") and ends nothing.
+_CLAUSE_END = re.compile(r"\s*(?:[;!?]|[.:,](?!(?<=\d.)\d)|\s[—–-]\s)\s*")
 
 # The card's own words for "nothing has been read since". Deliberately the
 # card's admission and not a guess about the data: these are sentences in
@@ -116,9 +117,18 @@ _ZERO_COUNT = re.compile(
 _REASSURE = re.compile(
     r"\b(?:nothing (?:to (?:fix|do|worry about|act on|report|change)|"
     r"(?:needs|requires) (?:action|attention|fixing|doing|changing))|"
-    r"no (?:action|change|fix|attention)(?: is)?(?: needed| required)?|"
+    r"no (?:action|change|fix|attention)(?: is)?(?: needed| required)?"
+    r"(?!\s+for\b)|"
     r"no need to (?:act|worry|do anything|change anything)|"
     r"all (?:good|clear|normal|fine))\b", re.I)
+# A figure that is only the stretch of time a reassurance is about ("all
+# normal over the last 7 days"): any other figure in it is a reading.
+_SPAN = re.compile(r"\b\d+[ -]?(?:h|hours?|days?|nights?|weeks?|months?)\b",
+                   re.I)
+# The word that joined what follows to a reassurance now taken off. An
+# "although" with its own main clause after a comma joined nothing.
+_JOINER = re.compile(r"\A\s*(?:but|and|(?:al)?though(?![^.!?]*,)|"
+                     r"so(?!\s+(?:far|much|many|long|few|little)\b))\s+", re.I)
 # A clause that is a verdict word and nothing else ("Normal", "Fine").
 _BARE_VERDICT = re.compile(
     r"\s*(?:all\s+)?(?:normal|fine|ok|okay|healthy|good|clear|steady)\s*",
@@ -451,15 +461,20 @@ def is_reassurance(clause: str) -> bool:
 def strip_reassurance(text: str) -> tuple[str, bool]:
     """The summary with its OPENING reassurance taken off, when something
     follows it; `(text, False)` when it opens with something else or is
-    nothing but an all-clear (which the contract allows)."""
+    nothing but an all-clear (which the contract allows). A reassurance
+    that carries a reading ("healthy at -18.2 °C") stays: the reading is
+    the card's news and is said nowhere else."""
     rest, stripped = text or "", False
     while True:
         clause, after = lead_clause(rest)
         if (clause == rest or not after.strip() or _because(after)
-                or not is_reassurance(clause)):
+                or not is_reassurance(clause)
+                or re.search(r"\d", _SPAN.sub("", clause))):
             break
         rest, stripped = after, True
-    return (_capital(rest), True) if stripped else (text, False)
+    if not stripped:
+        return text, False
+    return _capital(_JOINER.sub("", rest)), True
 
 
 # A duration of hours and minutes is one figure, the hours it rounds to:

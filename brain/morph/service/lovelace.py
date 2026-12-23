@@ -83,8 +83,8 @@ def load_text(text: str) -> tuple[dict | None, str]:
     """(config, problem). A file that does not parse, or is not a mapping, is
     a problem in words and no config."""
     try:
-        cfg = yaml.safe_load(text)
-    except yaml.YAMLError as exc:
+        cfg = store.parse(text)
+    except store.BAD_YAML as exc:
         mark = getattr(exc, "problem_mark", None)
         where = f" (line {mark.line + 1})" if mark is not None else ""
         return None, f"The dashboard file could not be read{where}: {getattr(exc, 'problem', None) or exc}"
@@ -101,6 +101,8 @@ def read(key: str) -> tuple[dict | None, str, str]:
         text = file_of(key).read_text(encoding="utf-8")
     except OSError:
         return None, "missing", ""
+    except UnicodeDecodeError:
+        return None, "The dashboard file could not be read: it is not saved as UTF-8 text.", ""
     cfg, problem = load_text(text)
     return cfg, problem, text
 
@@ -136,17 +138,37 @@ def remirror(key: str, cfg: dict, st: dict) -> dict | None:
     return None if config_hash(new) == config_hash(cfg) else new
 
 
+# What each dashboard's pass last failed with, so it is said once.
+_FAILED: dict[str, str] = {}
+
+
 def sync(now: float | None = None) -> list[dict]:
-    """One pass over every Morphed dashboard. Returns what happened, one row
+    """One pass over every Morphed dashboard (`_sync`), each on its own: one
+    that goes wrong costs only itself, and never Morph's own page."""
+    events: list[dict] = []
+    for key in morphed():
+        try:
+            events += _sync([key], now)
+            _FAILED.pop(key, None)
+        except Exception as exc:  # noqa: BLE001 — said once below; the other dashboards go on
+            said = f"{type(exc).__name__}: {exc}"[:300]
+            if _FAILED.get(key) != said:
+                _FAILED[key] = said
+                events.append({"key": key, "title": key, "what": "held", "problem": said})
+    return events
+
+
+def _sync(keys: list[str], now: float | None = None) -> list[dict]:
+    """One pass over these dashboards. Returns what happened, one row
     per dashboard that moved: ``{key, title, what}`` where ``what`` is
     ``new`` (first kept), ``outside`` (HA's editor), ``both`` (HA's editor,
     over an edit here), ``apply`` (sent to HA), ``held`` (the file does not
     read), ``sections`` (Morph's views became HA's sections views, once) or
     ``mirror`` (a mirror written again from dashboard.yaml, then sent)."""
     now = time.time() if now is None else now
-    state = _state()
+    state, before = _state(), _state()
     events: list[dict] = []
-    for key in morphed():
+    for key in keys:
         m = mirror(key)
         ha_cfg = m.get("config")
         if not isinstance(ha_cfg, dict):
@@ -190,7 +212,11 @@ def sync(now: float | None = None) -> list[dict]:
         if fh == ha_h:
             st.update(hash=fh, applying="")
             continue
-        if st.get("applying") == fh:
+        if st.get("applying") and ha_h == st["applying"]:
+            # What was sent has arrived, and the file has moved again since.
+            last = ha_h
+            st.update(hash=ha_h, applying="")
+        if st.get("applying") == fh and ha_h == last:
             if now - float(st.get("applying_at") or 0) > RESEND_S:
                 _apply(key, cfg, fh)
                 st["applying_at"] = now
@@ -205,7 +231,8 @@ def sync(now: float | None = None) -> list[dict]:
         paths.hand_to_brain(file_of(key))
         st.update(hash=ha_h, applying="")
         events.append({"key": key, "title": title, "what": "both" if file_moved else "outside"})
-    paths.write_json(paths.LL_SYNC, state)
+    if state != before:  # a pass runs every couple of seconds, for ever
+        paths.write_json(paths.LL_SYNC, state)
     return events
 
 
@@ -230,8 +257,12 @@ def _view_name(view: dict, i: int) -> str:
     return str((view or {}).get("title") or (view or {}).get("path") or f"view {i + 1}")
 
 
+def _list(value) -> list:
+    return value if isinstance(value, list) else []
+
+
 def _section_name(sec: dict, j: int) -> str:
-    for c in (sec or {}).get("cards") or []:
+    for c in _list((sec or {}).get("cards")):
         if isinstance(c, dict) and c.get("type") == "heading" and c.get("heading"):
             return str(c["heading"])
     return str((sec or {}).get("title") or f"section {j + 1}")
@@ -244,13 +275,13 @@ def places(cfg: dict) -> list[tuple[str, dict]]:
         if not isinstance(view, dict):
             continue
         vn = _view_name(view, i)
-        for c in view.get("cards") or []:
+        for c in _list(view.get("cards")):
             out.append((vn, c))
-        for j, sec in enumerate(view.get("sections") or []):
+        for j, sec in enumerate(_list(view.get("sections"))):
             if not isinstance(sec, dict):
                 continue
             sn = _section_name(sec, j)
-            for c in sec.get("cards") or []:
+            for c in _list(sec.get("cards")):
                 out.append((f"{vn} › {sn}", c))
     return out
 

@@ -70,6 +70,11 @@ REPLAY_EVENTS = 400
 # back. Tool calls are how it got there, and on a working session there are
 # roughly ten of them for every sentence — see _budget.
 SPEECH = ("user", "text", "thinking")
+
+# What the page says where Claude Code summed a conversation up, live
+# (`chat_session`) and read back here.
+COMPACTED = ("Claude Code summed up the conversation so far, to make room "
+             "for more.")
 # How far back to read before budgeting. Bounded so a 10 MB transcript can't
 # be held in memory whole on a Pi; comfortably more than REPLAY_EVENTS can
 # spend, so the budget is what decides what you see, not this.
@@ -269,6 +274,10 @@ def _message_text(entry: dict) -> str:
 
 def _is_prompt(entry: dict) -> bool:
     if entry.get("type") != "user" or entry.get("isMeta") or entry.get("isSidechain"):
+        return False
+    if entry.get("isCompactSummary"):
+        # What Claude Code wrote when it summed the conversation up, filed
+        # as the person's turn: pages of it, under their name.
         return False
     text = _message_text(entry).strip()
     if not text:
@@ -1106,6 +1115,9 @@ TRASH_DIR = os.environ.get("BRAIN_CHAT_TRASH", "/data/chat-trash")
 # button promises not to quietly keep.
 TRASH_TTL_S = 30 * 60
 TRASH_MAX = 40
+# Called with the id of a conversation that has left the trash for good, so
+# the chat's own scrollback of it goes too (`chat_session` sets it).
+on_gone = None
 
 _SESSION_ID_RE = re.compile(r"[A-Za-z0-9._-]{1,120}")
 
@@ -1133,7 +1145,7 @@ def delete(cwd: str, session_id: str) -> dict | None:
     trash = Path(TRASH_DIR)
     try:
         trash.mkdir(parents=True, exist_ok=True)
-        _prune_trash(trash)
+        _prune_trash(trash, TRASH_MAX - 1)     # room for this one
         target = trash / f"{session_id}.jsonl"
         mtime = path.stat().st_mtime
         shutil.move(str(path), str(target))
@@ -1176,8 +1188,14 @@ def restore_deleted(entry: dict) -> bool:
     return True
 
 
-def _prune_trash(trash: Path) -> None:
-    """Expired entries out, and the oldest beyond the cap with them."""
+def prune_trash() -> None:
+    """The panel's loop's pass, so what was deleted is gone soon after its
+    Undo is, and not when the next conversation is deleted."""
+    _prune_trash(Path(TRASH_DIR), TRASH_MAX)
+
+
+def _prune_trash(trash: Path, keep: int) -> None:
+    """Expired entries out, and the oldest beyond ``keep`` with them."""
     try:
         entries = sorted(trash.glob("*.jsonl"),
                          key=lambda p: p.stat().st_mtime, reverse=True)
@@ -1186,8 +1204,10 @@ def _prune_trash(trash: Path) -> None:
     now = time.time()
     for i, path in enumerate(entries):
         try:
-            if i >= TRASH_MAX - 1 or path.stat().st_mtime + TRASH_TTL_S < now:
+            if i >= keep or path.stat().st_mtime + TRASH_TTL_S < now:
                 path.unlink()
+                if on_gone is not None:
+                    on_gone(path.stem)
         except OSError:
             # A file another prune got to first needs nothing more done.
             pass
@@ -1391,6 +1411,8 @@ def _replay(entry: dict, pictures: bool = True) -> list[dict]:
         return []
     etype = entry.get("type")
 
+    if etype == "user" and entry.get("isCompactSummary"):
+        return [{"type": "notice", "text": COMPACTED}]
     if etype == "user":
         content = (entry.get("message") or {}).get("content")
         blocks = content if isinstance(content, list) else []

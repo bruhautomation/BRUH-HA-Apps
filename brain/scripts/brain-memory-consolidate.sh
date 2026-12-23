@@ -338,6 +338,18 @@ pending_inbox_files() {
     done
 }
 
+# The queued lines of the files listed, one name per line. A file another
+# add-on dropped in the shared folder may have a space in its name, and one
+# that ends without a newline must not run into the next.
+read_inbox_files() {
+    local f
+    while IFS= read -r f; do
+        [ -n "$f" ] || continue
+        cat "$f" 2>/dev/null
+        echo
+    done <<< "$1"
+}
+
 count_pending_lines() {
     local files count
     files=$(pending_inbox_files)
@@ -345,8 +357,7 @@ count_pending_lines() {
         echo 0
         return
     fi
-    # shellcheck disable=SC2086
-    count=$(cat $files 2>/dev/null | grep -c . || true)
+    count=$(read_inbox_files "$files" | grep -c . || true)
     echo "${count:-0}"
 }
 
@@ -615,27 +626,41 @@ claude_pass() {
 # fact the document already states word for word, cost a full pass to be
 # merged into nothing (the "filed nothing" log line below is that case). This
 # drops exactly two kinds of line and nothing else: a repeat inside the
-# batch (the newest copy stays) and a fact whose words already appear in
-# memory.md. FORGET requests and corrections are never touched, a line it
-# cannot parse is kept, and any failure here hands back the batch whole —
-# the filter may only make a pass cheaper, never decide what is true.
+# batch (the newest copy stays) and a fact that is, word for word, a whole
+# line of memory.md. A whole line and not words somewhere in it: "It is not
+# true that the hall sensor is broken" holds every word of the opposite.
+# A person's words are not a repeat of an (unverified) line or of another
+# add-on's either: they are what confirms it. FORGET requests and
+# corrections are never touched, a line it cannot parse or read a word of
+# (any script counts) is kept, and any failure here hands back the batch
+# whole — the filter may only make a pass cheaper, never decide what is true.
 prefilter_inbox() {
     local lines="$1" memory="$2" kept
     if ! kept=$(printf '%s\n' "$lines" | jq -Rrs --arg mem "$memory" '
-        def norm: ascii_downcase | gsub("[^a-z0-9]+"; " ") | gsub("^ +| +$"; "");
-        ($mem | norm) as $m
+        def norm: ascii_downcase | gsub("[^\\p{L}\\p{M}\\p{N}]+"; " ") | gsub("^ +| +$"; "");
+        def person: IN("person", "homeowner", "confirmed", "hypothesis-confirmed",
+                       "you", "user", "panel", "terminal");
+        ($mem | split("\n")
+         | map({key: (gsub("\\((unverified|observed [0-9-]+)\\)"; " ") | norm),
+                plain: (contains("(unverified)") | not)})) as $m
         | split("\n") | map(select(length > 0))
         | map({raw: ., rec: (try fromjson catch null)})
         | map(.key = (if (.rec | type) == "object"
                          and ((.rec.fact | type) == "string")
                          and (.rec.source != "correction")
                          and ((.rec.fact | startswith("FORGET:")) | not)
-                      then (.rec.fact | norm) else null end))
+                      then (.rec.fact | norm) else null end)
+               | if .key == "" then .key = null else . end)
         | . as $all
         | [range(0; length) as $i | $all[$i] | . as $e
            | select($e.key == null or (
-               (($e.key | length) < 12 or ((" " + $m + " ") | contains(" " + $e.key + " ") | not))
-               and (([$all[$i + 1:][] | .key] | any(. == $e.key)) | not)))]
+               (($e.key | length) < 12
+                or ([$m[] | select(.key == $e.key
+                                   and (.plain or ($e.rec.source | person | not)))]
+                    | length) == 0)
+               and (([$all[$i + 1:][]
+                      | select((.rec.source | person) or ($e.rec.source | person | not))
+                      | .key] | any(. == $e.key)) | not)))]
         | .[].raw' 2>/dev/null); then
         printf '%s\n' "$lines"
         return 0
@@ -668,8 +693,7 @@ consolidate_once() {
     fi
 
     local inbox_lines current_memory
-    # shellcheck disable=SC2086
-    inbox_lines=$(cat $files 2>/dev/null | grep . || true)
+    inbox_lines=$(read_inbox_files "$files" | grep . || true)
     current_memory=$(cat "$MEMORY_FILE" 2>/dev/null || echo "")
     local read_fingerprint
     read_fingerprint=$(memory_fingerprint)
@@ -857,13 +881,21 @@ consolidate_once() {
         [ "$over" -gt 0 ] && evict_args=(--evict)
         if mh_available; then
             check_rc=0
-            rm -f "$NEXT_DIFF"
-            printf '%s\n' "$new_memory" > "$NEXT_FILE" 2>/dev/null || true
-            check_out=$(mh check --memory "$MEMORY_FILE" --next "$NEXT_FILE" \
-                            --inbox-dir "$INBOX_DIR" \
-                            --max-bytes "$((MEMORY_MAX_KB * 1024))" \
-                            --diff "$NEXT_DIFF" "${evict_args[@]}" 2>"${out_file}.check") \
-                || check_rc=$?
+            # The last pass's proposal goes first, and one that cannot be
+            # written is never read back: the check would judge the OLD
+            # proposal, that would be applied, and the inbox archived over
+            # facts nobody filed.
+            rm -f "$NEXT_DIFF" "$NEXT_FILE"
+            if { printf '%s\n' "$new_memory" > "$NEXT_FILE"; } 2>/dev/null; then
+                check_out=$(mh check --memory "$MEMORY_FILE" --next "$NEXT_FILE" \
+                                --inbox-dir "$INBOX_DIR" \
+                                --max-bytes "$((MEMORY_MAX_KB * 1024))" \
+                                --diff "$NEXT_DIFF" "${evict_args[@]}" 2>"${out_file}.check") \
+                    || check_rc=$?
+            else
+                check_rc=1
+                echo "could not write ${NEXT_FILE##*/}" > "${out_file}.check"
+            fi
             case "$check_rc" in
                 0)
                     new_memory=$(cat "$NEXT_FILE" 2>/dev/null)
@@ -994,9 +1026,9 @@ consolidate_once() {
     # waiting to see the effect of.
     local queued_n corrections_n
     queued_n=$(printf '%s
-' "$inbox_lines" | grep -c . 2>/dev/null || echo 0)
+' "$inbox_lines" | grep -c . 2>/dev/null || true)
     corrections_n=$(printf '%s
-' "$inbox_lines"         | grep -c '"source"[[:space:]]*:[[:space:]]*"correction"' 2>/dev/null || echo 0)
+' "$inbox_lines"         | grep -c '"source"[[:space:]]*:[[:space:]]*"correction"' 2>/dev/null || true)
     if [ "$queued_n" -gt 0 ] && [ "$current_memory" = "$new_memory" ]; then
         log "filed nothing from ${queued_n} queued line(s) (${corrections_n} correction(s)) — the pass read them and the document is unchanged; that is a judgement, not a failure, but a run of these means memory has stopped growing"
     fi
@@ -1081,8 +1113,8 @@ selfcheck_step() {
     local now="$1" last
     last=$(stat -c %Y "$SELFCHECK_MARKER" 2>/dev/null || echo 0)
     [ $((now - last)) -ge "$DAILY_INTERVAL" ] || return 0
-    with_lock selfcheck_once || true
-    touch "$SELFCHECK_MARKER" 2>/dev/null || true
+    as_claude bash "${BASH_SOURCE[0]}" --selfcheck || true
+    as_claude touch "$SELFCHECK_MARKER" 2>/dev/null || true
     return 0
 }
 
@@ -1101,6 +1133,8 @@ selfcheck_step() {
 # leave the inbox pending over a copy.
 refresh_context() {
     local gen
+    # `auto_generate_context` off: the file there is the household's own.
+    [ "${BRAIN_AUTO_CONTEXT:-true}" = "true" ] || return 0
     for gen in "${BRAIN_CONTEXT_GEN:-/usr/local/bin/ha-context-gen.sh}" \
                /opt/scripts/ha-context-gen.sh; do
         [ -x "$gen" ] || continue
@@ -1141,6 +1175,12 @@ retry_wait() {
 PASS_FAILS=0
 PASS_NEXT_TRY=0
 
+# One command of the daemon's, as the claude user with the current sign-in
+# (brain-as-claude.sh says why the loop itself is root's).
+as_claude() {
+    bash "$(dirname "${BASH_SOURCE[0]}")/brain-as-claude.sh" "$@"
+}
+
 daemon_step() {
     local now="$1" pending last_run age rc=0 wait
     [ "$now" -ge "$PASS_NEXT_TRY" ] || return 0
@@ -1148,7 +1188,7 @@ daemon_step() {
     last_run=$(stat -c %Y "$MARKER_FILE" 2>/dev/null || echo 0)
     age=$((now - last_run))
     if [ "$pending" -gt "$INBOX_TRIGGER_LINES" ] || [ "$age" -ge "$DAILY_INTERVAL" ]; then
-        with_lock consolidate_once || rc=$?
+        as_claude bash "${BASH_SOURCE[0]}" --once || rc=$?
         case "$rc" in
             0|"$LOCK_BUSY_RC"|"$MEMORY_EDITED_RC") PASS_FAILS=0; PASS_NEXT_TRY=0 ;;
             *)
@@ -1223,18 +1263,41 @@ flock_usable() {
     return "$rc"
 }
 
+# The daemon runs as `claude`; the panel's and the terminal's passes run as
+# root, and what they create here is root's. The daemon could then not write
+# the next proposal, the log or its own lock file until a restart chowned
+# the folder. So a root pass hands everything in it to the folder's owner.
+hand_over() {
+    [ "$(id -u)" = "0" ] || return 0
+    local owner
+    owner=$(stat -c '%u:%g' "$MEMORY_DIR" 2>/dev/null) || return 0
+    [ "${owner%%:*}" != "0" ] || return 0
+    find "$MEMORY_DIR" ! -user "${owner%%:*}" -exec chown -h "$owner" {} + \
+        2>/dev/null || true
+}
+
+run_pass() {
+    "$@"
+    local rc=$?
+    hand_over
+    return "$rc"
+}
+
 with_lock() {
     mkdir -p "$MEMORY_DIR"
     if ! flock_usable; then
         # No usable flock: running is better than refusing, and it is said
         # out loud rather than inferred from a pass that never happens.
         log "no usable flock in this image — running without a lock"
-        "$@"
+        run_pass "$@"
         return $?
     fi
-    if ! exec 9> "$LOCK_FILE"; then
+    # Read-only is enough for flock, and is all this user may have on a lock
+    # file root made.
+    if ! { exec 9> "$LOCK_FILE"; } 2>/dev/null \
+       && ! { exec 9< "$LOCK_FILE"; } 2>/dev/null; then
         log "could not open the lock file — running without a lock"
-        "$@"
+        run_pass "$@"
         return $?
     fi
 
@@ -1252,7 +1315,7 @@ with_lock() {
         waited=$((waited + LOCK_POLL_S))
     done
     : > "$RUNNING_MARKER" 2>/dev/null || true
-    "$@"
+    run_pass "$@"
     local rc=$?
     rm -f "$RUNNING_MARKER" 2>/dev/null || true
 

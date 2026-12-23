@@ -38,7 +38,7 @@ brAIn keeps the things somebody here does by hand and, once a day at most,
 spends one Claude run working out WHY — the weather and the sun at that
 moment, the season, the history around it. What it works out becomes a
 plain fact in memory; what it can only guess at becomes one short question
-on the Findings tab. It never asks twice about the same thing, and it will
+in Needs you. It never asks twice about the same thing, and it will
 not ask about locks, alarms or where anybody is.
 
 `ask` ignores the one-a-day budget, because that budget is about what an
@@ -124,7 +124,7 @@ if learned:
         name = row.get("name") or row.get("subject") or "?"
         filed = row.get("filed")
         where = {"memory": "into memory",
-                 "hypothesis": "asked you on the Findings tab",
+                 "hypothesis": "a question for you in Needs you",
                  "hypothesis-refused": "not asked — the question queue is full",
                  }.get(filed, "nothing filed")
         print(f"  - {name}: {row.get('because') or row.get('error') or '?'}")

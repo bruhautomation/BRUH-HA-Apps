@@ -267,7 +267,7 @@ ERROR_DETAIL = {
         "usage limits: `claude setup-token`, which `ha login` is built on, "
         "mints a token without the `user:profile` scope this endpoint "
         "requires. Retrying cannot clear it and neither can running "
-        "`ha login` again. In the panel, open Settings -> Claude account -> "
+        "`ha login` again. In the panel, open Settings -> Account -> "
         "Sign in again and choose \"Sign in to your Claude account\": that "
         "one asks for the scope, and the numbers come back on the next poll. "
         "No terminal is needed — it is `claude auth login`, run for you."
@@ -293,13 +293,13 @@ ERROR_DETAIL = {
     "http_401": (
         "Anthropic refused the saved credential: the session has expired "
         "or been revoked, or its renewal was rejected. Signing in again "
-        "from the panel's Settings -> Claude account -> Sign in again is "
+        "from the panel's Settings -> Account -> Sign in again is "
         "what restores the real numbers."
     ),
     "http_403": (
         "Anthropic refused this credential permission to read usage limits "
         "and did not say why. Signing in again from the panel's Settings -> "
-        "Claude account -> Sign in again is what usually fixes it."
+        "Account -> Sign in again is what usually fixes it."
     ),
     "http_429": (
         "Anthropic rate-limited the usage endpoint itself — this is not your "
@@ -1038,7 +1038,7 @@ def _renew(path, state):
                 "usage-limits-tracker: Anthropic refused to renew the "
                 "signed-in account credential — that session has been "
                 "revoked or has expired for good; sign in again from the "
-                "panel's Settings -> Claude account -> Sign in again\n")
+                "panel's Settings -> Account -> Sign in again\n")
         return None, outcome
     renewed = _renewed(oauth, payload, time.time() * 1000)
     if not _write_credentials(path, renewed, refresh):
@@ -1724,7 +1724,7 @@ def run_once(state):
             _say_once(
                 state, error,
                 f"usage-limits-tracker: no usable OAuth credential ({error}) — "
-                + ("sign in from the panel's Settings -> Claude account -> "
+                + ("sign in from the panel's Settings -> Account -> "
                    "Sign in again; `ha login` cannot mint a token with the "
                    "usage scope"
                    if error == SCOPE_ERROR else

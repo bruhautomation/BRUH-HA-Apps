@@ -13,6 +13,11 @@ Plain code, no Claude run.
 
 New-style integration conditions (`async_get_conditions`). Home Assistant
 imports this module only when an automation uses one of them.
+
+Each class answers both generations of Home Assistant's API: `_async_check`
+is what 2026.10 and later call, and abstract there, so a class without it
+stops every automation in the house from loading; `async_get_checker` is
+what older cores ask for and hands back the same method.
 """
 
 from __future__ import annotations
@@ -72,15 +77,15 @@ class CooldownCondition(Condition):
         self._period: timedelta = (config.options or {})["period"]
         self._last: datetime | None = None
 
-    async def async_get_checker(self) -> ConditionChecker:
-        def check(**kwargs) -> bool:
-            now = dt_util.utcnow()
-            if self._last is not None and now - self._last < self._period:
-                return False
-            self._last = now
-            return True
+    def _async_check(self, **kwargs) -> bool:
+        now = dt_util.utcnow()
+        if self._last is not None and now - self._last < self._period:
+            return False
+        self._last = now
+        return True
 
-        return check
+    async def async_get_checker(self) -> ConditionChecker:
+        return self._async_check
 
 
 class ChanceCondition(Condition):
@@ -94,11 +99,11 @@ class ChanceCondition(Condition):
         super().__init__(hass, config)
         self._percentage: float = (config.options or {})["percentage"]
 
-    async def async_get_checker(self) -> ConditionChecker:
-        def check(**kwargs) -> bool:
-            return random.random() * 100 < self._percentage  # noqa: S311 — not security
+    def _async_check(self, **kwargs) -> bool:
+        return random.random() * 100 < self._percentage  # noqa: S311 — not security
 
-        return check
+    async def async_get_checker(self) -> ConditionChecker:
+        return self._async_check
 
 
 class IsAvailableCondition(Condition):
@@ -113,22 +118,21 @@ class IsAvailableCondition(Condition):
         self._selection = TargetSelection(config.target or {})
         self._behavior: str = (config.options or {}).get("behavior", "all")
 
-    async def async_get_checker(self) -> ConditionChecker:
+    def _async_check(self, **kwargs) -> bool:
         hass = self._hass
+        found = async_extract_referenced_entity_ids(hass, self._selection, expand_group=False)
+        entities = set(found.referenced) | set(found.indirectly_referenced)
+        if not entities:
+            return False
+        up = [
+            (state := hass.states.get(e)) is not None
+            and state.state not in (STATE_UNAVAILABLE, STATE_UNKNOWN)
+            for e in entities
+        ]
+        return any(up) if self._behavior == "any" else all(up)
 
-        def check(**kwargs) -> bool:
-            found = async_extract_referenced_entity_ids(hass, self._selection, expand_group=False)
-            entities = set(found.referenced) | set(found.indirectly_referenced)
-            if not entities:
-                return False
-            up = [
-                (state := hass.states.get(e)) is not None
-                and state.state not in (STATE_UNAVAILABLE, STATE_UNKNOWN)
-                for e in entities
-            ]
-            return any(up) if self._behavior == "any" else all(up)
-
-        return check
+    async def async_get_checker(self) -> ConditionChecker:
+        return self._async_check
 
 
 CONDITIONS: dict[str, type[Condition]] = {

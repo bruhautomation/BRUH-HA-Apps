@@ -21,6 +21,7 @@ from __future__ import annotations
 
 import copy
 import hashlib
+import json
 import re
 import time
 
@@ -86,25 +87,119 @@ def clip_lines(text: str, limit: int, rest: str) -> str:
     return "\n".join(kept + [f"# … {cut} more line{'' if cut == 1 else 's'} cut; {rest}"])
 
 
+_STR, _BOOL = "tag:yaml.org,2002:str", "tag:yaml.org,2002:bool"
+_PLAIN = (_BOOL, "tag:yaml.org,2002:int", "tag:yaml.org,2002:float", "tag:yaml.org,2002:null")
+_STATE_KEYS = ("state", "state_not", "running", "not_running")
+
+
+class _Loader(yaml.SafeLoader):
+    """A dashboard file read the way Home Assistant's own editor reads one,
+    where PyYAML's rules answer with something JSON cannot hold, or with
+    true and false for a word: a date stays the text it was written as, so
+    does a key (``on: green``), and a bare on or off as the state of an
+    entity named beside it is that state (``{entity: …, state: on}``)."""
+
+    def flatten_mapping(self, node):
+        super().flatten_mapping(node)
+        keys = [k for k, _ in node.value if isinstance(k, yaml.ScalarNode)]
+        for k in keys:
+            if k.tag in _PLAIN:
+                k.tag = _STR
+        if not any(k.value in ("entity", "entities") for k in keys):
+            return
+        for k, v in node.value:
+            if isinstance(k, yaml.ScalarNode) and k.value in _STATE_KEYS:
+                for n in v.value if isinstance(v, yaml.SequenceNode) else [v]:
+                    if isinstance(n, yaml.ScalarNode) and n.tag == _BOOL and n.value.lower() in ("on", "off"):
+                        n.tag, n.value = _STR, n.value.lower()
+
+
+_Loader.yaml_implicit_resolvers = {
+    first: [(tag, rx) for tag, rx in rows if tag != "tag:yaml.org,2002:timestamp"]
+    for first, rows in yaml.SafeLoader.yaml_implicit_resolvers.items()}
+
+# What ``parse`` raises for a file that cannot be used.
+BAD_YAML = (yaml.YAMLError, ValueError, TypeError, RecursionError)
+
+
+def parse(text: str):
+    """Every dashboard, card and card type Morph reads goes through here.
+    What comes back can be written as JSON: a value that cannot (a set, a
+    ``!!binary``) is one of ``BAD_YAML`` here, not a mirror that fails to
+    write on every pass."""
+    raw = yaml.load(text, Loader=_Loader)
+    json.dumps(raw)
+    return raw
+
+
 def load_text(text: str) -> tuple[dict, list[str]]:
     """Parse and normalise. Never raises: an unreadable file comes back as
     an empty dashboard and the parser's own sentence."""
     try:
-        raw = yaml.safe_load(text) if text and text.strip() else {}
-    except yaml.YAMLError as exc:
+        raw = parse(text) if text and text.strip() else {}
+    except BAD_YAML as exc:
         mark = getattr(exc, "problem_mark", None)
         where = f" (line {mark.line + 1})" if mark is not None else ""
         return empty(), [f"{UNREADABLE}{where}: {exc}"]
     return normalize(raw)
 
 
-def read() -> tuple[dict, list[str], str]:
+def file_text() -> str:
+    """dashboard.yaml's text, "" when there is none. A byte that is not
+    UTF-8 reads as a replacement mark, so the file still has a revision."""
     try:
-        text = paths.DASHBOARD.read_text(encoding="utf-8")
+        return paths.DASHBOARD.read_text(encoding="utf-8", errors="replace")
     except OSError:
-        return empty(), [], ""
+        return ""
+
+
+def read() -> tuple[dict, list[str], str]:
+    text = file_text()
+    if "\ufffd" in text:
+        try:
+            paths.DASHBOARD.read_text(encoding="utf-8")
+        except UnicodeDecodeError as exc:
+            line = exc.object.count(b"\n", 0, exc.start) + 1
+            return empty(), [f"{UNREADABLE} (line {line}): it is not saved as UTF-8 text"], text
+        except OSError:
+            pass  # gone since it was read; its text is what is judged
     dash, problems = load_text(text)
     return dash, problems, text
+
+
+def _rows(value, problems: list[str], where: str) -> list:
+    """A list the file gives, or nothing and a line saying so."""
+    if isinstance(value, list):
+        return value
+    if value:
+        problems.append(f"{where} must be a list")
+    return []
+
+
+def _state_words(value) -> list[str]:
+    """The states a file names, as Home Assistant spells them. ``true`` is
+    on to whoever wrote it, and an earlier release wrote a bare on or off
+    back as 'True' or 'False'; a template sensor's state really can be
+    True, so that word is kept beside it."""
+    out: list[str] = []
+    for v in value if isinstance(value, list) else [value]:
+        if str(v) in ("True", "False"):
+            out.append("on" if str(v) == "True" else "off")
+        out.append(str(v))
+    return list(dict.fromkeys(out))
+
+
+def _when(raw) -> dict | None:
+    """``when: {entity, state | state_not}``, or None when it asks nothing."""
+    if not isinstance(raw, dict) or not isinstance(raw.get("entity"), str) or not ENTITY_RE.match(raw["entity"]):
+        return None
+    when: dict = {"entity": raw["entity"]}
+    for key in ("state", "state_not"):
+        v = raw.get(key)
+        v = [v] if isinstance(v, (str, int, float, bool)) else v
+        if isinstance(v, list) and v:
+            when[key] = _state_words(v)[:8]
+    return when if len(when) > 1 else None
 
 
 def _entities(value) -> list[str]:
@@ -112,6 +207,7 @@ def _entities(value) -> list[str]:
         value = [value]
     if not isinstance(value, list):
         return []
+    value = [v.get("entity") if isinstance(v, dict) else v for v in value]  # a Lovelace row: {entity: …}
     return [str(v).strip() for v in value if isinstance(v, str) and ENTITY_RE.match(v.strip())]
 
 
@@ -160,6 +256,10 @@ def _card(raw, problems: list[str], where: str, extra: tuple = ()) -> dict | Non
                 card["entity"] = ents[0]
             else:
                 card["entities"] = ents
+                if card["type"] not in ("scenes", "list", "readings", *extra):
+                    card["entity"] = ents[0]  # the rest stay in the file: nothing written there is dropped
+                    problems.append(f"{where}: a {card['type']} card shows one entity, so only {ents[0]} is drawn. "
+                                    "Write a card for each of the others.")
     for key in ("name", "icon", "unit"):
         if raw.get(key):
             card[key] = str(raw[key])[:80]
@@ -177,6 +277,9 @@ def _card(raw, problems: list[str], where: str, extra: tuple = ()) -> dict | Non
         card["color"] = raw["color"]
     if isinstance(raw.get("options"), dict):
         card["options"] = raw["options"]
+        when = _when(raw["options"].get("when"))
+        if when:
+            card["options"] = {**raw["options"], "when": when}
     # Keep here (vision §11): a pin keeps the card in the Now band, always
     # (`true`) or while it is on (`active`, the written form of "always show
     # the printer while it runs").
@@ -224,7 +327,7 @@ def normalize(raw, where: dict | None = None) -> tuple[dict, list[str]]:
             v = lane.get(key)
             v = [v] if isinstance(v, (str, int, float, bool)) else v
             if isinstance(v, list) and v:
-                row[key] = [str(s) for s in v][:12]
+                row[key] = _state_words(v)[:12]
         for key in ("attribute", "word", "color", "id"):
             if isinstance(lane.get(key), str) and lane[key]:
                 row[key] = lane[key][:40]
@@ -250,7 +353,7 @@ def normalize(raw, where: dict | None = None) -> tuple[dict, list[str]]:
     if floors is None and isinstance(raw.get("sections"), list):
         floors = [{"title": out["title"], "sections": raw["sections"]}]
         top = ()
-    for fi, fraw in enumerate(floors if isinstance(floors, list) else []):
+    for fi, fraw in enumerate(_rows(floors, problems, "`floors`")):
         if not isinstance(fraw, dict):
             problems.append(f"floor {fi + 1}: must be a mapping")
             continue
@@ -259,7 +362,7 @@ def normalize(raw, where: dict | None = None) -> tuple[dict, list[str]]:
                  "sections": []}
         if fraw.get("heading") is False:
             floor["heading"] = False
-        for si, sraw in enumerate(fraw.get("sections") or []):
+        for si, sraw in enumerate(_rows(fraw.get("sections"), problems, f"{ftitle}: `sections`")):
             if not isinstance(sraw, dict):
                 problems.append(f"{ftitle} › section {si + 1}: must be a mapping")
                 continue
@@ -285,10 +388,10 @@ def normalize(raw, where: dict | None = None) -> tuple[dict, list[str]]:
             groups = sraw.get("groups")
             spath = (*top, fi, "sections", si) if top else ("sections", si)
             grouped = True
-            if groups is None and isinstance(sraw.get("cards"), list):
+            if groups is None and sraw.get("cards"):
                 groups = [{"cards": sraw["cards"]}]
                 grouped = False
-            for gi, graw in enumerate(groups if isinstance(groups, list) else []):
+            for gi, graw in enumerate(_rows(groups, problems, f"{ftitle} › {stitle}: `groups`")):
                 if not isinstance(graw, dict):
                     continue
                 group = {"cards": []}
@@ -298,17 +401,10 @@ def normalize(raw, where: dict | None = None) -> tuple[dict, list[str]]:
                     group["note"] = str(graw["note"])[:80]
                 # `when: {entity, state}`: the group shows only while that
                 # entity is in that state (or one of a list of states).
-                w = graw.get("when")
-                if isinstance(w, dict) and isinstance(w.get("entity"), str) and ENTITY_RE.match(w["entity"]):
-                    when = {"entity": w["entity"]}
-                    for key in ("state", "state_not"):
-                        v = w.get(key)
-                        v = [v] if isinstance(v, (str, int, float, bool)) else v
-                        if isinstance(v, list) and v:
-                            when[key] = [str(s) for s in v][:8]
-                    if len(when) > 1:
-                        group["when"] = when
-                for ci, craw in enumerate(graw.get("cards") or []):
+                when = _when(graw.get("when"))
+                if when:
+                    group["when"] = when
+                for ci, craw in enumerate(_rows(graw.get("cards"), problems, f"{ftitle} › {stitle}: `cards`")):
                     card = _card(craw, problems, f"{ftitle} › {stitle} › card {ci + 1}", extra)
                     if not card:
                         continue
@@ -320,7 +416,9 @@ def normalize(raw, where: dict | None = None) -> tuple[dict, list[str]]:
                     group["cards"].append({"id": cid, **card})
                     if where is not None:
                         where[cid] = (*spath, *(("groups", gi) if grouped else ()), "cards", ci)
-                if group["cards"]:
+                # One with a heading is kept empty: somebody named it in Edit
+                # and has yet to put a card in it. The page draws it in Edit only.
+                if group["cards"] or group.get("label"):
                     sec["groups"].append(group)
             floor["sections"].append(sec)
         out["floors"].append(floor)
@@ -407,12 +505,12 @@ def splice_card(text: str, card_id: str, card: dict) -> str | None:
     shapes it, or the result would not read as the same dashboard with
     only that card changed). The caller then writes the whole file."""
     try:
-        raw = yaml.safe_load(text)
+        raw = parse(text)
         where: dict = {}
         before, problems = normalize(raw, where)
         path = where.get(card_id)
         root = yaml.compose(text, Loader=yaml.SafeLoader)
-    except yaml.YAMLError:
+    except BAD_YAML:
         return None
     if not path or root is None:
         return None

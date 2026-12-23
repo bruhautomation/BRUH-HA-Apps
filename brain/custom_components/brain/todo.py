@@ -80,6 +80,7 @@ from homeassistant.components.todo import (
 )
 from homeassistant.config_entries import ConfigEntry
 from homeassistant.core import HomeAssistant
+from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers.device_registry import DeviceInfo
 from homeassistant.helpers.entity_platform import AddEntitiesCallback
 
@@ -105,6 +106,12 @@ WAITING_STATUSES = ("open",)
 # property to answer somebody's chores with.
 FINDING_UID = "f:"
 TODO_UID = "t:"
+
+
+# How long an answered row stays off the list while the mirror still names
+# it. The add-on drains a request in seconds; one it never applied (it was
+# down, or it refused) has to come back rather than look done.
+ANSWERED_FOR = 120
 
 
 def split_uid(uid: str) -> tuple[str, int] | None:
@@ -256,11 +263,15 @@ class BrainTodoList(TodoListEntity):
     def __init__(self, hass: HomeAssistant) -> None:
         self.hass = hass
         self._attr_unique_id = f"{DOMAIN}_work_list"
+        # Asked for by name: newer versions of Home Assistant put the
+        # device's name in front of it, `todo.brain_system_brain_to_do`.
+        self.entity_id = "todo.brain_to_do"
         self._attr_todo_items: list[TodoItem] = []
         # Kept apart so one mirror failing to read keeps the other half
         # rather than emptying the list — see `async_update`.
         self._chores: list[TodoItem] = []
         self._findings: list[TodoItem] = []
+        self._answered: dict[str, float] = {}
         self._read_one = False
 
     @property
@@ -292,21 +303,35 @@ class BrainTodoList(TodoListEntity):
         now = time.time()
         rows = [item_for_todo(t) for t in chores.get("items") or []
                 if _listed(t, now)]
-        self._chores = [i for i in rows if i is not None]
+        # Home Assistant reads the list again right after a tick, before the
+        # add-on has seen it: without this the row is straight back.
+        listed = {i.uid for i in rows if i is not None}
+        self._answered = {uid: at for uid, at in self._answered.items()
+                          if uid in listed and 0 <= now - at < ANSWERED_FOR}
+        self._chores = [i for i in rows
+                        if i is not None and i.uid not in self._answered]
         self._findings = []
         self._attr_todo_items = list(self._chores)
         self._read_one = True
 
     async def _answer_finding(self, ts: int, action: str,
                               note: str = "") -> None:
-        await self.hass.async_add_executor_job(
-            write_request, self.hass, ts, action, note, "todo", 0)
+        self._landed(await self.hass.async_add_executor_job(
+            write_request, self.hass, ts, action, note, "todo", 0))
 
     async def _answer_todo(self, action: str, *, item_id: int = 0,
                            text: str = "", note: str = "") -> None:
-        await self.hass.async_add_executor_job(
+        self._landed(await self.hass.async_add_executor_job(
             partial(write_todo_request, self.hass, action,
-                    item_id=item_id, text=text, note=note, via="todo"))
+                    item_id=item_id, text=text, note=note, via="todo")))
+
+    @staticmethod
+    def _landed(written: bool) -> None:
+        """An answer nothing recorded is an error on the list, not a tick."""
+        if not written:
+            raise HomeAssistantError(
+                "brAIn could not record that — /config/.brain is not "
+                "writable. Nothing was changed.")
 
     def _forget(self, uid: str) -> None:
         """Drop a row from the local list at once.
@@ -315,6 +340,7 @@ class BrainTodoList(TodoListEntity):
         whole poll interval, and an item that stays ticked-but-present
         for half a minute is one people tick again.
         """
+        self._answered[uid] = time.time()
         self._chores = [i for i in self._chores if i.uid != uid]
         self._findings = [i for i in self._findings if i.uid != uid]
         self._attr_todo_items = self._chores + self._findings

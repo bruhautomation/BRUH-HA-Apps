@@ -615,27 +615,41 @@ fi
 # panel or another session may have filled the queue while this one was
 # thinking — which is exactly how a queue whose whole design is that it
 # holds three comes to hold five.
+#
+# Each guess gets an id of its own (`ts`, moved forward past every one in the
+# file): the panel settles a guess by it, and two that shared one meant a No
+# to the second answered the first.
 file_hypotheses() {
-    local room open_now h
+    local room open_now h ts
     open_now=$(open_hypothesis_count)
     room=$((MAX_OPEN_HYPOTHESES - open_now))
     [ "$room" -lt 0 ] && room=0
     for h in "${hypotheses[@]}"; do
         [ -n "${h//[[:space:]]/}" ] || continue
         [ "$queued" -lt "$room" ] || break
-        # Don't re-ask something already pending or already settled.
-        if [ -s "$HYPOTHESES_FILE" ] && \
-           jq -e --arg t "$h" 'select(.text == $t)' "$HYPOTHESES_FILE" > /dev/null 2>&1; then
-            continue
-        fi
-        jq -cn --arg text "$h" --arg topic "${topic_id:-adhoc}" --argjson ts "$now" \
+        # Don't re-ask something already pending or already settled, whatever
+        # its capitals and punctuation (hypotheses.py's `normalize`). Prints
+        # the id to file it under, or nothing for one already asked.
+        ts=$(cat "$HYPOTHESES_FILE" 2>/dev/null | jq -Rsr --arg t "$h" --argjson now "$now" '
+            def norm: tostring | ascii_downcase
+                | gsub("[^\\p{L}\\p{M}\\p{N}_]+"; " ") | gsub("^ | $"; "");
+            [split("\n")[] | fromjson? | objects] as $rows
+            | if any($rows[]; (.text // "" | norm) == ($t | norm)) then empty
+              else [$rows[] | (.ts // 0) | numbers | floor] as $used
+                | first(range($now; infinite)
+                        | select(. as $id | $used | index($id) | not))
+              end' 2>/dev/null)
+        [ -n "$ts" ] || continue
+        jq -cn --arg text "$h" --arg topic "${topic_id:-adhoc}" --argjson ts "$ts" \
             '{"ts": $ts, "text": $text, "topic": $topic, "status": "open"}' \
-            >> "$HYPOTHESES_FILE"
+            >> "$HYPOTHESES_FILE" || continue
         queued=$((queued + 1))
+        filed_guesses+=("$h")
     done
 }
 
 queued=0
+filed_guesses=()
 if [ "${#hypotheses[@]}" -gt 0 ] && [ "$remaining" -gt 0 ]; then
     mkdir -p "$MEMORY_DIR"
     brain_with_store_lock "$HYPOTHESES_FILE" file_hypotheses
@@ -667,7 +681,7 @@ fi
 
 if [ "$found" -gt 0 ]; then
     echo ""
-    echo -e "${YELLOW}${found} problem(s) found${NC} ${DIM}— on the Findings tab of the panel${NC}"
+    echo -e "${YELLOW}${found} problem(s) found${NC} ${DIM}— in Needs you in the panel${NC}"
     for f in "${findings[@]}"; do
         printf '  ! %s\n' "$(printf '%s' "$f" | jq -r '.text // ""')"
     done
@@ -676,7 +690,7 @@ fi
 if [ "$queued" -gt 0 ]; then
     echo ""
     echo -e "${YELLOW}${queued} guess(es) waiting on you:${NC}"
-    printf '%s\n' "${hypotheses[@]:0:$queued}" | sed 's/^/  ? /'
+    printf '%s\n' "${filed_guesses[@]}" | sed 's/^/  ? /'
     echo -e "  ${DIM}Answer with: brain memory confirm \"<text>\" / reject \"<text>\"${NC}"
 elif [ "$remaining" -eq 0 ] && [ "${#hypotheses[@]}" -gt 0 ]; then
     echo ""

@@ -58,6 +58,9 @@ MAX_RELEASES = 12
 RECENT = 5
 NEW_FAULT_MIN_SEEN = 2
 BRAIN = "brAIn"
+# A canary waits for nobody's press, and the fault it counts may: the words
+# of a report still waiting for Send stay in the house until it is pressed.
+HELD_WHAT = "a fault whose own report is still waiting for Send on this house"
 
 
 def state_file():
@@ -184,8 +187,9 @@ def new_faults(items: dict, product: str, since: float, until: float) -> list[di
                 or int(entry.get("seen") or 0) < NEW_FAULT_MIN_SEEN):
             continue
         if since <= float(entry.get("first_seen") or 0) < until:
+            held = entry.get("state") == "pending"
             out.append({"fp": str(entry.get("fp") or ""),
-                        "what": str(entry.get("what") or "")[:200]})
+                        "what": HELD_WHAT if held else str(entry.get("what") or "")[:200]})
     out.sort(key=lambda r: r["fp"])
     return out[:20]
 

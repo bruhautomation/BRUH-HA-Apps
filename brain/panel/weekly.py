@@ -323,7 +323,7 @@ def metered_lines(power: dict, where: dict) -> list[str]:
     named = []
     for sid, used in sorted(devices.items(), key=lambda kv: -float(kv[1])):
         name = str(((where or {}).get(sid) or {}).get("name") or "").strip()
-        if name and float(used) > 0:
+        if name and round(float(used), 1) > 0:
             named.append(f"{name} {round(float(used), 1)} {unit}")
     if not named:
         return []

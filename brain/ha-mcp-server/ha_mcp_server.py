@@ -388,6 +388,7 @@ def _intervention_id():
 # Activity visit, so this is a short list on purpose.
 BEFORE_ATTRS = frozenset({
     "brightness", "color_mode", "color_temp_kelvin", "hs_color", "rgb_color",
+    "rgbw_color", "rgbww_color",
     "xy_color", "effect", "current_position", "current_tilt_position",
     "temperature", "target_temp_high", "target_temp_low", "hvac_mode",
     "preset_mode", "fan_mode", "swing_mode", "humidity", "percentage",
@@ -398,6 +399,10 @@ BEFORE_ATTRS = frozenset({
 # this the row says how many it did not read rather than holding up a
 # person waiting on a light.
 MAX_BEFORE_STATES = 20
+# How long a call waits for what is only looked up before it. Home Assistant
+# answers these in milliseconds or is not answering at all, and somebody who
+# asked for a light is waiting.
+LOOKUP_TIMEOUT_S = 10
 BEFORE_TIMEOUT_S = 3
 _BEFORE = {"states": None}
 
@@ -408,7 +413,7 @@ def _short(value):
         return value
     if isinstance(value, str):
         return value[:64]
-    if isinstance(value, (list, tuple)) and len(value) <= 4 and all(
+    if isinstance(value, (list, tuple)) and len(value) <= 5 and all(
             isinstance(v, (int, float)) for v in value):
         return list(value)
     return None
@@ -420,13 +425,17 @@ def _read_before(entity_ids):
     Never raises: accounting must not fail the call it is accounting for.
     """
     out = {}
+    silent = False
     for eid in list(entity_ids)[:MAX_BEFORE_STATES]:
         if not ENTITY_ID_RE.match(str(eid).lower()):
             continue
         try:
-            result = ha_api_request(f"/api/states/{eid}")
+            # One that never answered is not asked nineteen times more.
+            result = None if silent else ha_api_request(
+                f"/api/states/{eid}", timeout=LOOKUP_TIMEOUT_S)
         except Exception:  # noqa: BLE001 — "could not see" is recorded as such
             result = None
+        silent = silent or bool(isinstance(result, dict) and result.get("timed_out"))
         if not isinstance(result, dict) or "error" in result \
                 or "state" not in result:
             out[eid] = {"unknown": True}
@@ -797,7 +806,7 @@ def _protected_scopes():
     return _PROTECTED_SCOPES["areas"], _PROTECTED_SCOPES["devices"], True
 
 
-def _refresh_registry():
+def _refresh_registry(timeout=15):
     """Read the entity and device registries into the shared cache.
 
     One read serves two questions: which areas and devices hold a protected
@@ -811,24 +820,40 @@ def _refresh_registry():
     if now - _PROTECTED_SCOPES["at"] < _PROTECTED_SCOPES_TTL:
         return True
     try:
-        entities = _ws_command({"type": "config/entity_registry/list"})
-        device_rows = _ws_command({"type": "config/device_registry/list"})
+        entities = _ws_command({"type": "config/entity_registry/list"}, timeout)
+        device_rows = _ws_command({"type": "config/device_registry/list"}, timeout)
     except Exception:  # noqa: BLE001 — an unreadable registry fails closed in the callers
         return False
     if not (isinstance(entities, list) and isinstance(device_rows, list)):
         return False
     device_area = {d.get("id"): d.get("area_id") for d in device_rows
                    if isinstance(d, dict) and d.get("id")}
+    radio = {str(pair[-1]).lower(): d["id"] for d in device_rows
+             if isinstance(d, dict) and d.get("id")
+             for pair in [*(d.get("connections") or []),
+                          *(d.get("identifiers") or [])]
+             if pair and isinstance(pair, (list, tuple))}
     entity_map = {}
     areas, devices = set(), set()
+    by_uuid = {str(e["id"]): str(e["entity_id"]).lower() for e in entities
+               if isinstance(e, dict) and e.get("id") and e.get("entity_id")}
+    twins = {}
     for e in entities:
         if not isinstance(e, dict) or not e.get("entity_id"):
             continue
         eid = str(e["entity_id"]).lower()
+        switch = _switch_as_source(e, by_uuid)
+        if switch and e.get("platform") == SWITCH_AS_X:
+            twins.setdefault(switch, []).append(eid)
+            twins.setdefault(eid, []).append(switch)
         entity_map[eid] = {
+            "platform": e.get("platform"),
             "device_id": e.get("device_id"),
             "area_id": e.get("area_id") or device_area.get(e.get("device_id")),
             "labels": [str(x) for x in e.get("labels") or []],
+            # What an area or device target leaves out.
+            "passed_over": bool(e.get("hidden_by") or e.get("disabled_by")
+                                or e.get("entity_category")),
         }
         if not _entity_protected(eid):
             continue
@@ -838,12 +863,27 @@ def _refresh_registry():
         if area:
             areas.add(area)
     _PROTECTED_SCOPES.update(at=now, areas=areas, devices=devices,
-                             entities=entity_map, device_area=device_area)
+                             entities=entity_map, device_area=device_area,
+                             twins=twins, radio=radio)
     return True
 
 
+def _switch_twins(entity_ids):
+    """{entity: [the other half]} for switches shown as another kind of
+    device. The registry is read only where that half could be on the
+    protected list, once for all of them, and one that cannot be read is no
+    answer: the entity itself was checked."""
+    halves = [e for e in entity_ids
+              if _reach_rules().has_covered_half(e, PROTECTED_ENTITIES)]
+    if not halves or not _refresh_registry(LOOKUP_TIMEOUT_S):
+        return {}
+    twins = _PROTECTED_SCOPES.get("twins") or {}
+    return {e: list(twins[e]) for e in halves if e in twins}
+
+
 def _registry_maps():
-    """(entity → {device_id, area_id, labels}, device → area_id), or None."""
+    """(entity → its registry row's device_id, area_id, labels and
+    passed_over, device → area_id), or None."""
     if not _refresh_registry():
         return None
     return (_PROTECTED_SCOPES.get("entities") or {},
@@ -929,6 +969,15 @@ def _protected_target(payload, empty_is_all=False, extra=()):
         for d in device_ids:
             if d in devices:
                 return f"device {d} is a protected entity's device"
+        # And what Home Assistant finds there: a device that is part of
+        # another has no room of its own and is reached through both, and an
+        # id from before a device was split still reaches its parts.
+        for key, sids in (("area_id", area_ids), ("device_id", device_ids)):
+            for sid in sids:
+                held = next((e for e in _held_by(key, sid) or ()
+                             if _entity_protected(e)), None)
+                if held:
+                    return f"{key[:-3]} {sid} holds {held}, a protected entity"
     return None
 
 
@@ -1106,6 +1155,14 @@ PROTECTED_REFUSAL = (
     "and nothing brAIn does may act on what is on it. Tell the user; do not "
     "retry or look for another route."
 )
+# Services that hand a sentence to an assistant, which acts on whatever the
+# sentence names: "unlock the front door" is no entity id anywhere in the call.
+SENTENCE_REFUSAL = (
+    "{what} is refused because an assistant acts on whatever the sentence "
+    "names, and that cannot be checked against the homeowner's protected "
+    "list. Call the service of the thing itself instead, with call_service; "
+    "do not hand the sentence to an assistant another way."
+)
 
 
 # The domains Home Assistant keeps entities in. A LOOSE string is asked
@@ -1281,6 +1338,38 @@ def _listed(table, domain, service):
     return allowed is None or service in allowed
 
 
+def _boxes_list(entity_id):
+    """Whether a to-do list is the Boxes app's: by its name, or by its
+    platform where the list was renamed and the registry can be read."""
+    eid = str(entity_id).strip().lower()
+    if eid.startswith("todo.boxes"):
+        return True
+    return (_refresh_registry()
+            and (_PROTECTED_SCOPES["entities"].get(eid) or {}).get("platform") == "boxes")
+
+
+def _voice_copies_refusal(d, s, payload):
+    """The tools' own limits on what a misheard number prints, held where
+    `call_service` cannot walk round them."""
+    if d == "bruh_print":
+        said, most = payload.get("copies"), PRINT_VOICE_MAX_COPIES
+    elif d == "bruh_bambu" and s in ("print_part", "print_file"):
+        settings = payload.get("settings")
+        inside = settings.get("copies") if isinstance(settings, dict) else None
+        said, most = payload.get("copies"), BAMBU_VOICE_MAX_COPIES
+        said = inside if said in (None, "") else said
+    else:
+        return None
+    if said in (None, ""):
+        return None
+    try:
+        if float(said) <= most:
+            return None
+    except (TypeError, ValueError):
+        pass
+    return f"it asks for {said} copies, and voice prints at most {most} at once"
+
+
 def _voice_service_refusal(domain, service, payload, extra=()):
     """Why a voice-level agent may not make this call at all, or None."""
     if not EXPOSED_ONLY:
@@ -1289,6 +1378,17 @@ def _voice_service_refusal(domain, service, payload, extra=()):
     if d in VOICE_REFUSED_DOMAINS:
         return f"{d} services administer Home Assistant itself"
     payload = payload if isinstance(payload, dict) else {}
+    copies = _voice_copies_refusal(d, s, payload)
+    if copies:
+        return copies
+    if d == "todo" and s in ("remove_item", "remove_completed_items"):
+        named = _top_named(payload)
+        if not named or "all" in [n.lower() for n in named] or any(
+                scope.get(k) for scope in (payload, payload.get("target"))
+                if isinstance(scope, dict) for k in _SCOPE_KEYS):
+            return "it has to name the to-do list it takes something off"
+        if any(_boxes_list(eid) for eid in named):
+            return "it deletes a box, and a box is only finished by voice"
     untargeted_ok = _listed(VOICE_UNTARGETED, d, s)
     # The service's OWN targets, never an entity riding in a payload's
     # passengers: `hassio.addon_stop` with a light tucked into `data` names
@@ -1337,13 +1437,12 @@ def _voice_service_refusal(domain, service, payload, extra=()):
 # areas, devices and floors are asked about only when they are not
 # explained by a referenced entity (`_direct_scopes`): what is left is what
 # the script or automation targets by area, device, label or floor itself.
-_RUNS_MEMBERS = {
-    "script": frozenset({("script", "turn_on"), ("script", "toggle"),
-                         ("homeassistant", "turn_on"), ("homeassistant", "toggle")}),
-    "scene": frozenset({("scene", "turn_on"), ("homeassistant", "turn_on"),
-                        ("homeassistant", "toggle")}),
-    "automation": frozenset({("automation", "trigger")}),
-}
+#
+# It also stops at the first script: one whose step is `script.goodnight`
+# references nothing as far as it is concerned, and a group names itself and
+# not its members. So the steps are read too and followed into whatever they
+# run, and a group's members are read off its state (`scripts/brain_reach.py`,
+# the reader the panel's own writes use).
 # The services of the script domain itself; any other `script.<name>` is
 # the script of that object id, run directly.
 _SCRIPT_OWN_SERVICES = frozenset({"turn_on", "turn_off", "toggle", "reload"})
@@ -1359,13 +1458,83 @@ def _script_service_target(domain, service):
 
 def _containers(domain, service, payload, extra=()):
     """The scripts, scenes and automations this call would RUN."""
-    pair = (str(domain).lower(), str(service).lower())
-    out = [str(x).lower() for x in extra]
-    for eid in _target_ids(payload):
-        kind = eid.split(".", 1)[0].lower()
-        if pair in _RUNS_MEMBERS.get(kind, ()):
-            out.append(eid.lower())
-    return _dedupe(out)
+    return _dedupe([str(x).lower() for x in extra]
+                   + _reach_rules().containers(domain, service,
+                                               _target_ids(payload)))
+
+
+def _reach_rules():
+    """`scripts/brain_reach.py`, a sibling directory in the image and the repo."""
+    scripts = os.path.join(os.path.dirname(os.path.abspath(__file__)),
+                           "..", "scripts")
+    if scripts not in sys.path:
+        sys.path.insert(0, scripts)
+    import brain_reach  # noqa: PLC0415 — on sys.path as of now
+    return brain_reach
+
+
+def _own_steps(container):
+    """A script's or an automation's own config, or None when Home Assistant
+    would not give it (a container it does not know included)."""
+    try:
+        result = _ws_command({"type": f"{container.split('.', 1)[0]}/config",
+                              "entity_id": container})
+    except Exception:  # noqa: BLE001 — None is "could not look"
+        return None
+    config = result.get("config") if isinstance(result, dict) else None
+    return config if isinstance(config, dict) else None
+
+
+def _group_members(entity_ids):
+    """{entity: [members]} off each one's state (`brain_reach.members_of`),
+    and a switch shown as a lock or a cover is one thing with it. None is a
+    state nobody could read."""
+    out = dict.fromkeys(entity_ids, [])
+    entity_ids = [e for e in entity_ids
+                  if _reach_rules().could_hold(e, PROTECTED_ENTITIES)]
+    if not entity_ids:
+        return out
+    if len(entity_ids) == 1:
+        rows = [ha_api_request(f"/api/states/{entity_ids[0]}",
+                               timeout=LOOKUP_TIMEOUT_S)]
+    else:
+        rows = ha_api_request("/api/states", timeout=LOOKUP_TIMEOUT_S)
+    states = {str(r["entity_id"]).lower(): r for r in rows
+              if isinstance(r, dict) and r.get("entity_id")} \
+        if isinstance(rows, list) else {}
+    twins = _switch_twins(entity_ids)
+    for eid in entity_ids:
+        row = states.get(eid)
+        out[eid] = None if row is None else \
+            _reach_rules().members_of(row.get("attributes"))
+        out[eid] = (out[eid] or []) + twins.get(eid, []) or out[eid]
+    return out
+
+
+def _closure(start, entities):
+    """`brain_reach.closure`, answered over this process's own sockets."""
+    walk = _reach_rules().closure(start, entities)
+    waited = 0.0
+
+    def ask(kind, what):
+        """One question; once Home Assistant has let one time out, the rest
+        are "could not look" without waiting for each of them too."""
+        nonlocal waited
+        if waited > LOOKUP_TIMEOUT_S:
+            return None
+        began = time.monotonic()
+        answer = _related(what) if kind == "related" else _own_steps(what)
+        waited = time.monotonic() - began
+        return answer
+
+    try:
+        asks = next(walk)
+        while True:
+            members = _group_members([e for kind, e in asks if kind == "members"])
+            asks = walk.send([members.get(what) if kind == "members"
+                              else ask(kind, what) for kind, what in asks])
+    except StopIteration as done:
+        return done.value
 
 
 def _related(item_id, item_type=None):
@@ -1384,6 +1553,18 @@ def _related(item_id, item_type=None):
         return None
     return {str(k): [str(x) for x in v] for k, v in result.items()
             if isinstance(v, (list, tuple, set))}
+
+
+def _held_by(key, sid):
+    """The entities Home Assistant finds under an area, device, label or floor,
+    or None when it would not say (a version from before it could be asked)."""
+    try:
+        result = _ws_command({"type": "extract_from_target",
+                              "target": {key: [sid]}})
+    except Exception:  # noqa: BLE001 — None is "could not look"
+        return None
+    held = result.get("referenced_entities") if isinstance(result, dict) else None
+    return [str(e).lower() for e in held] if isinstance(held, list) else None
 
 
 def _direct_scopes(container, related):
@@ -1415,17 +1596,41 @@ def _direct_scopes(container, related):
     return areas, devices, labels, floors
 
 
+def _scope_entities(domain, payload):
+    """The entities in the areas and on the devices a call targets, of the
+    kind it acts on."""
+    target = payload.get("target") if isinstance(payload, dict) else None
+    areas, devices = set(), set()
+    for scope in (payload, target):
+        if isinstance(scope, dict):
+            areas.update(_entity_values(scope.get("area_id")))
+            devices.update(_entity_values(scope.get("device_id")))
+    maps = _registry_maps() if areas or devices else None
+    kind = str(domain).lower()
+    return [eid for eid, row in (maps[0] if maps else {}).items()
+            if (row["area_id"] in areas or row["device_id"] in devices)
+            and kind in ("homeassistant", eid.split(".", 1)[0])]
+
+
 def _member_refusal(domain, service, payload, extra=()):
-    """("protected" | "exposure", why) when a script, scene or automation
-    this call runs reaches something it may not, else None."""
+    """("protected" | "exposure", why) when a script, scene, automation or
+    group this call reaches acts on something it may not, else None."""
     if not (PROTECTED_ENTITIES or EXPOSED_ONLY):
         return None
     kind = "protected" if PROTECTED_ENTITIES else "exposure"
-    for container in _containers(domain, service, payload, extra):
-        related = _related(container)
-        if related is None:
+    # A group is exposed as one thing, so its members are the protected
+    # list's question and not voice's.
+    found = _closure(_containers(domain, service, payload, extra),
+                     _top_named(payload) + _scope_entities(domain, payload)
+                     if PROTECTED_ENTITIES else ())
+    rules = _reach_rules()
+    for container, related in found["related"].items():
+        if (rules.untold(found, container) or container in found["no_steps"]
+                or (related is None and EXPOSED_ONLY)):
             return kind, (f"what {container} acts on could not be read from "
                           "Home Assistant, so it cannot be checked")
+        if related is None:
+            continue                # its steps are read below
         entities = [e.lower() for e in related.get("entity", [])]
         for eid in entities:
             if _entity_protected(eid):
@@ -1457,10 +1662,55 @@ def _member_refusal(domain, service, payload, extra=()):
         if EXPOSED_ONLY and (areas or devices or labels or floors):
             return "exposure", (f"{container} acts through an area, device, label or "
                                 "floor, and voice may only reach the entities exposed to it")
-    return None
+    # A step's own area, device, label or floor. `search/related` gives it in
+    # the same list as the room of a lamp the script also names, where
+    # `_direct_scopes` cannot tell the two apart.
+    inside = []
+    for key, sid, acts, container in found["scopes"]:
+        maps = _registry_maps()
+        if maps is None:
+            return kind, (f"the registry could not be read to check what "
+                          f"{container} reaches")
+        held = _held_by(key, sid)
+        if key in ("area_id", "device_id"):
+            held = _dedupe([eid for eid, row in maps[0].items()
+                            if row[key] == sid] + (held or []))
+        if held is None:
+            return kind, (f"{container} targets a label or floor, whose members "
+                          "cannot be checked")
+        held = [eid for eid in held if rules.acts_on(acts, eid)]
+        for eid in held:
+            if _entity_protected(eid):
+                return "protected", (f"{container} acts on a whole {key[:-3]} with "
+                                     f"{eid} in it, a protected entity")
+            if EXPOSED_ONLY \
+                    and not (maps[0].get(eid) or {}).get("passed_over") \
+                    and not _entity_exposed(eid):
+                return "exposure", (f"{container} acts on a whole {key[:-3]} with "
+                                    f"{eid} in it, which is not exposed to voice "
+                                    "assistants in Home Assistant")
+        inside += held
+    if not PROTECTED_ENTITIES:
+        return None
+    for container, name, data in found["radio"]:
+        why = _radio_refusal(name, data)
+        if why:
+            return "protected", f"{container} calls {name}: {why}"
+    twins = None
+    if rules.wants_halves(found, PROTECTED_ENTITIES):
+        if not _refresh_registry():
+            return kind, ("the registry could not be read to check what "
+                          f"{found['unread'][0][0]} reaches")
+        twins = _PROTECTED_SCOPES.get("twins")
+    why = rules.protected_in(found, PROTECTED_ENTITIES, _entity_protected, twins)
+    if not why and inside:
+        # And the groups in it.
+        why = rules.protected_in(_closure((), inside), PROTECTED_ENTITIES,
+                                 _entity_protected)
+    return ("protected", why) if why else None
 
 
-def ha_api_request(endpoint, method="GET", data=None, accept=None):
+def ha_api_request(endpoint, method="GET", data=None, accept=None, timeout=30):
     """Make a request to the Home Assistant API."""
     if endpoint.startswith("/api/"):
         url = f"{HA_BASE_URL}{endpoint[4:]}"
@@ -1480,7 +1730,7 @@ def ha_api_request(endpoint, method="GET", data=None, accept=None):
     req = urllib.request.Request(url, data=body, headers=headers, method=method)
 
     try:
-        with urllib.request.urlopen(req, timeout=30) as response:
+        with urllib.request.urlopen(req, timeout=timeout) as response:
             raw = response.read().decode()
             try:
                 return json.loads(raw)
@@ -1490,6 +1740,10 @@ def ha_api_request(endpoint, method="GET", data=None, accept=None):
     except urllib.error.HTTPError as e:
         error_body = e.read().decode() if e.fp else ""
         return {"error": f"HTTP {e.code}: {e.reason}", "details": error_body}
+    except TimeoutError as e:
+        # The request went out and only the answer is missing (one that never
+        # connected is a URLError): what it did is unknown.
+        return {"error": str(e), "timed_out": True}
     except Exception as e:
         return {"error": str(e)}
 
@@ -1523,7 +1777,12 @@ def _ws_command(payload, timeout=15):
 
     url = HA_BASE_URL.replace("http://", "ws://").replace("https://", "wss://")
     url = url.rsplit("/api", 1)[0] + "/websocket"
-    with connect(url, open_timeout=timeout, close_timeout=5, max_size=None) as ws:
+    try:
+        opened = connect(url, open_timeout=min(timeout, 15), close_timeout=5, max_size=None)
+    except TimeoutError as e:
+        # Not a TimeoutError to a caller: that one means "sent, no answer".
+        raise ConnectionError("Home Assistant's WebSocket did not open in time") from e
+    with opened as ws:
         json.loads(ws.recv(timeout=timeout))  # auth_required
         ws.send(json.dumps({"type": "auth", "access_token": SUPERVISOR_TOKEN}))
         auth = json.loads(ws.recv(timeout=timeout))
@@ -1545,6 +1804,10 @@ def _ws_command(payload, timeout=15):
 
 def get_entity_state(entity_id):
     """Get the current state of a specific entity."""
+    # The id goes into the address, where `light.x/../lock.front` is the lock.
+    entity_id = str(entity_id or "").strip().lower()
+    if not ENTITY_ID_RE.match(entity_id):
+        return {"error": NOT_AN_ENTITY_ID.format(eid=entity_id[:80])}
     if not _entity_exposed(entity_id):
         return {"error": UNEXPOSED_READ.format(eid=entity_id)}
     result = ha_api_request(f"/api/states/{entity_id}")
@@ -1555,8 +1818,8 @@ def get_entity_state(entity_id):
             "entity_id": result.get("entity_id"),
             "state": tag_state(result.get("state")),
             "attributes": tag_attributes(result.get("attributes", {})),
-            "last_changed": result.get("last_changed"),
-            "last_updated": result.get("last_updated"),
+            "last_changed": _local_time(result.get("last_changed")),
+            "last_updated": _local_time(result.get("last_updated")),
         }
         # The unit beside the reading, and a temperature in the house's
         # unit too (#2046): it sat only among the attributes, and a °F
@@ -1631,7 +1894,7 @@ def get_all_states(domain=None, name_filter=None):
     return result
 
 
-YOLO_FILE = os.environ.get("BRAIN_YOLO_FILE", "/config/.brain/yolo")
+YOLO_FILE = os.environ.get("BRAIN_YOLO_FILE", "/data/brain-yolo")
 
 
 def yolo_mode():
@@ -1643,6 +1906,38 @@ def yolo_mode():
             return fh.read().strip() == "on"
     except OSError:
         return False
+
+
+def _radio_refusal(domain, data):
+    """Why a call straight to a radio device would act on a protected
+    entity's, or None. Only asked while a protected list exists."""
+    rules = _reach_rules()
+    if not PROTECTED_ENTITIES or domain.lower() not in rules.RADIO_DOMAINS:
+        return None
+    data = data if isinstance(data, dict) else {}
+    named = [e.lower() for e in _top_named(data) + _entity_values(data.get("entity"))]
+    unsaid = rules.radio_unsaid(data, named)
+    if unsaid:
+        return unsaid
+    address = str(data.get("ieee") or "").strip().lower()
+    if not (named or address):
+        return None
+    inside = _closure((), named)            # a group is sent to its members
+    for what, _domain, why in inside["unread"]:
+        return f"{what} {why}"
+    named += [e for e in inside["entities"] if e not in named]
+    _areas, devices, ok = _protected_scopes()
+    known = _PROTECTED_SCOPES.get("radio") or {}
+    if not ok or (address and address not in known):
+        return ("the registry could not say which device it writes to, so it "
+                "cannot be checked against the protected list")
+    if address and known[address] in devices:
+        return f"{address} is a protected entity's device"
+    rows = _PROTECTED_SCOPES.get("entities") or {}
+    for eid in named:
+        if (rows.get(eid) or {}).get("device_id") in devices:
+            return f"it writes to the device of {eid}, which is a protected entity's"
+    return None
 
 
 def _call_refusal(domain, service, data, script, extra):
@@ -1696,6 +1991,12 @@ def _call_refusal(domain, service, data, script, extra):
     if pair:
         return {"error": PROTECTED_REFUSAL.format(
             what=f"{domain}.{service}", why=pair)}
+    if PROTECTED_ENTITIES and _reach_rules().is_a_sentence(domain, service, data):
+        return {"error": SENTENCE_REFUSAL.format(what=f"{domain}.{service}")}
+    radio = _radio_refusal(domain, data)
+    if radio:
+        return {"error": PROTECTED_REFUSAL.format(
+            what=f"{domain}.{service}", why=radio)}
     if EXPOSED_ONLY and (domain.lower(), service.lower()) in VOICE_ADMIN_SERVICES:
         return {"error": ADDON_VOICE_REFUSAL.format(what=f"{domain}.{service}")}
     # Exposure first: "that lock is not exposed" is the sentence a person can
@@ -1719,7 +2020,20 @@ def _call_refusal(domain, service, data, script, extra):
     if off_contract:
         return {"error": CONTRACT_REFUSAL.format(what=f"{domain}.{service}",
                                                  why=off_contract)}
-    return None
+    # Last, because the panel counts the look it allows.
+    camera = _camera_call_refusal(domain, service, data)
+    return {"error": camera} if camera else None
+
+
+SERVICE_NAME_RE = re.compile(r"^[a-z0-9_]+\Z")
+
+
+def _handed_scenes(domain, data):
+    """The scene a BRight call names for the end of a show: BRight turns it
+    on itself, so it is asked about as the scene it is."""
+    if str(domain).lower() != "bright" or not isinstance(data, dict):
+        return []
+    return [str(data[k]).strip().lower() for k in ("scene", "end_scene") if data.get(k)]
 
 
 def call_service(domain, service, data=None, return_response=False, timeout=None):
@@ -1732,11 +2046,21 @@ def call_service(domain, service, data=None, return_response=False, timeout=None
     With return_response the call goes over the WebSocket API, which is the
     only transport that returns service response data (e.g. the area_id
     from brain.create_area, or the orphan list from
-    brain.delete_orphaned_entities). `timeout` (seconds, response calls
-    only) is for a service that answers late: BRUH Minecraft's `set_skin`
-    waits up to 45 s for SkinsRestorer.
+    brain.delete_orphaned_entities). `timeout` (seconds) is for a service
+    that answers late, which is otherwise `SERVICE_WAIT_S`'s to know. A call
+    that got no answer in time comes back with `timed_out` and a sentence
+    that says it may still be running, never that it failed.
     """
-    domain, service = str(domain or ""), str(service or "")
+    domain = str(domain or "").strip().lower()
+    service = str(service or "").strip().lower()
+    # Both go into the address, where a `?` or a percent code is read by Home
+    # Assistant as the service without it: `unlock?` is `unlock` there and
+    # was no rule's `unlock` here.
+    if not (SERVICE_NAME_RE.match(domain) and SERVICE_NAME_RE.match(service)):
+        return {"error": (
+            f"{domain[:60]}.{service[:60]} is not a service name: a domain and "
+            "a service are lowercase letters, digits and underscores. Nothing "
+            "was called.")}
     # `script.<object_id>` runs that script exactly as `script.turn_on` on it
     # does, with no entity id anywhere in the payload — so every check below
     # was looking at an empty target. It is checked as the script it runs.
@@ -1750,7 +2074,8 @@ def call_service(domain, service, data=None, return_response=False, timeout=None
     # YOLO mode (the panel's opt-in switch, a file brAIn writes) stands
     # every rule down: the call goes to Home Assistant as asked.
     if not yolo_mode():
-        refusal = _call_refusal(domain, service, data, script, extra)
+        refusal = _call_refusal(domain, service, data, script,
+                                extra + _handed_scenes(domain, data))
         if refusal:
             return refusal
     payload = data or {}
@@ -1767,6 +2092,9 @@ def call_service(domain, service, data=None, return_response=False, timeout=None
         record_action(domain, service, payload, extra)
     finally:
         _BEFORE["states"] = None
+    timeout = timeout or _service_wait(domain, service)
+    if EXPOSED_ONLY and timeout:
+        timeout = min(timeout, VOICE_WAIT_S)
     if return_response:
         try:
             result = _ws_command({
@@ -1778,17 +2106,20 @@ def call_service(domain, service, data=None, return_response=False, timeout=None
             }, **({"timeout": timeout} if timeout else {}))
         except ImportError:
             return {"error": "websockets package not available in this environment"}
-        except TimeoutError as e:
+        except TimeoutError:
             # The call went out and no answer came back in time: what it did
             # is unknown, and the caller may say so rather than "it failed".
-            return {"error": str(e) or "Home Assistant did not answer in time",
+            return {"error": _late_answer(domain, service, timeout or 15),
                     "timed_out": True}
         except Exception as e:  # noqa: BLE001
             return {"error": str(e)}
         if isinstance(result, dict) and "error" in result:
             return result
         return {"response": (result or {}).get("response")}
-    result = ha_api_request(f"/api/services/{domain}/{service}", method="POST", data=payload)
+    result = ha_api_request(f"/api/services/{domain}/{service}", method="POST", data=payload,
+                            **({"timeout": timeout} if timeout else {}))
+    if isinstance(result, dict) and result.get("timed_out"):
+        result["error"] = _late_answer(domain, service, timeout or 30)
     return result
 
 
@@ -1824,13 +2155,17 @@ def _window(result):
         return None
 
 
-def get_baseline(entity_id):
+def get_baseline(entity_id, reading=None, unit=""):
     """What is normal for one entity, and how far outside it the reading is.
 
     This is what turns "unusual" from a word into a number. Without it a
     model asked whether a reading is odd has to invent a threshold, and
     the threshold it invents is the same one for a freezer and a water
     meter.
+
+    ``reading`` (in ``unit``) is `what_is_normal`'s: the panel compares it
+    with this hour of the week, the way the house check does, and the
+    answer rides as ``now``.
     """
     if not re.match(r"^[a-z0-9_]+\.[a-z0-9_]+$", str(entity_id or "")):
         return {"error": (
@@ -1838,7 +2173,11 @@ def get_baseline(entity_id):
             "sensor.hall_temperature."
         )}
     quoted = urllib.parse.quote(str(entity_id), safe="")
-    result = _panel_get(f"/api/baselines?entity_id={quoted}")
+    ask = f"/api/baselines?entity_id={quoted}"
+    if reading is not None:
+        ask += "&" + urllib.parse.urlencode({"value": reading,
+                                             "unit": unit or ""})
+    result = _panel_get(ask)
     if isinstance(result, dict) and result.get("error"):
         return result
     baseline = (result or {}).get("baseline")
@@ -1859,7 +2198,8 @@ def get_baseline(entity_id):
         )}
     overall = baseline.get("overall") if isinstance(
         baseline.get("overall"), dict) else {}
-    return _with_unit({
+    now = (result or {}).get("now") if reading is not None else None
+    return ({"now": now} if isinstance(now, dict) else {}) | _with_unit({
         "entity_id": entity_id,
         "measured_over_days": (result or {}).get("days"),
         "timezone": (result or {}).get("tz"),
@@ -1989,39 +2329,62 @@ def what_is_normal(entity_id):
     bad = _entity_or_error(entity_id, "sensor.freezer_temp")
     if bad:
         return bad
-    base = get_baseline(entity_id)
-    if base.get("error") or not base.get("baseline", True):
-        return base
     quoted = urllib.parse.quote(str(entity_id), safe="")
     state = ha_api_request(f"/api/states/{quoted}")
-    reading = None
+    reading, reads_in = None, ""
     try:
         reading = float((state or {}).get("state"))
+        reads_in = str((state.get("attributes") or {}).get(
+            "unit_of_measurement") or "")
     except (TypeError, ValueError, AttributeError):
         # `unavailable`, `unknown` or a Core that did not answer: the reading
         # stays None and the answer says so beside the baseline.
         pass
+    if reading is not None and not math.isfinite(reading):
+        reading = None
+    base = get_baseline(entity_id, reading, reads_in)
+    if base.get("error") or not base.get("baseline", True):
+        return base
     overall = base.get("overall") or {}
+    # The comparison is the panel's (`baselines.deviation`), so this tool
+    # and the house check give one answer. The band of every hour together
+    # calls an ordinary evening odd, and a solar panel dead at noon normal.
+    now = base.get("now") or {}
+    this_hour = now.get("source") == "hour"
+    if now:
+        # In the unit the band was measured in, which is the `unit` below.
+        reading = round(float(now.get("value", reading)), 4)
     out = {
         "entity_id": entity_id,
         "reading_now": reading,
         "unit": base.get("unit"),
-        "usual": overall,
+        "usual": ({k: now.get(k) for k in ("median", "spread", "n")}
+                  if this_hour else overall),
+        "usual_for": ("this hour of this day of the week" if this_hour
+                      else "every hour of the month together"),
         "trend": base.get("trend"),
         "measured_over_days": base.get("measured_over_days"),
         "stale": base.get("stale"),
     }
-    median = overall.get("median")
-    spread = overall.get("spread")
+    if this_hour:
+        out["usual_all_hours"] = overall
+    median = out["usual"].get("median")
+    spread = out["usual"].get("spread")
     unit = out.pop("unit", None)
     _with_unit(out, unit, {"reading_now": reading, "usual_median": median})
     if reading is not None and median is not None and spread:
         out["spreads_from_usual"] = round((reading - median) / spread, 2)
         out["note"] = ("`spreads_from_usual` is how far outside its own "
                        "normal the reading is, in its own median absolute "
-                       "deviations; past about six is unusual for this "
-                       "house. Ask `get_baseline` for the hour-of-week "
-                       "buckets when the time of day matters.")
+                       "deviations. " + (
+                           "It is compared with this hour of this day of "
+                           "the week; past about six is unusual for this "
+                           "house. `usual_all_hours` is the whole month."
+                           if this_hour else
+                           "It is compared with the whole month, because "
+                           "this hour of the week has too few readings yet: "
+                           "past about nine is unusual, and a reading that "
+                           "belongs to this time of day can look far off."))
     else:
         out["note"] = ("No live reading to compare, or no spread to compare "
                        "it against — see `usual` and `trend`.")
@@ -2099,14 +2462,16 @@ def appliance_status(entity_id):
                     "now": live, "name": row.get("name"),
                     "chore_kind": row.get("chore_kind"),
                     "thresholds": {k: row.get(k) for k in
-                                   ("idle_w", "running_w", "threshold_w",
-                                    "settle_min", "cycles") if k in row},
+                                   ("idle_w", "busy_w", "threshold_w",
+                                    "settle_min", "draws",
+                                    "typical_run_min") if k in row},
                     "live_error": (result or {}).get("live_error"),
                     "note": (
                 "`state` is idle / running / finished from the machine's own "
                 "power shape; `finished` means the draw dropped past its "
                 "measured settle and nothing has run since — not that it "
-                "has been emptied, which no power reading can see.")}
+                "has been emptied, which no power reading can see. An empty "
+                "`state` is not known: its meter has stopped reporting.")}
     return {"entity_id": entity_id, "state": None, "note": (
         "brAIn has no power profile for this entity. It profiles power "
         "sensors whose draw is clearly two-level (idle and running) from "
@@ -2196,7 +2561,8 @@ def simulate_automation(config, days=7):
                          "triggers can be replayed from the recorder; the "
                          "refusal is whole, never a partial count.")}
     return {**result, "note": (
-        "`replay.count` is how many times it would have fired; "
+        "`replay.would_run` is how many times it would have run "
+        "(`triggered` counts the ones its conditions stopped too); "
         "`against_you` grades each firing against what a person did "
         "within a few minutes: agreed (the same change), contradicted "
         "(the opposite), disagreed (nothing).")}
@@ -2955,6 +3321,17 @@ def esphome_list_devices(refresh=False):
     }
 
 
+# When each device file was last read or written here, so a save can say which
+# version it is replacing. One server process per session.
+_ESPHOME_READ = {}
+
+
+def _esphome_stamped(configuration, answer):
+    if isinstance(answer, dict) and answer.get("ok") and answer.get("mtime"):
+        _ESPHOME_READ[_esphome_name(configuration)] = answer["mtime"]
+    return answer
+
+
 def esphome_get_config(configuration):
     """One device's YAML, exactly as it is on disk."""
     if str(configuration or "").strip() in ("secrets.yaml", "secrets"):
@@ -2963,23 +3340,36 @@ def esphome_get_config(configuration):
                          "passwords. Its keys are listed here; set one with "
                          "esphome_set_secret.",
                 "keys": (keys or {}).get("keys", [])}
-    return _panel_send("GET", f"/api/esphome/config/{_esphome_name(configuration)}")
+    return _esphome_stamped(configuration, _panel_send(
+        "GET", f"/api/esphome/config/{_esphome_name(configuration)}"))
 
 
 def esphome_write_config(configuration, content, create=False):
     """Save a device's YAML (the old file is snapshotted first, so `brain
     undo` puts it back). Validate afterwards; install to put it on the
-    device."""
-    return _panel_send(
-        "PUT", f"/api/esphome/config/{_esphome_name(configuration)}",
-        {"content": content, "create": bool(create)})
+    device. Refused when the file changed since it was read here, or was
+    never read here: somebody may have it open in the ESPHome dashboard."""
+    where = f"/api/esphome/config/{_esphome_name(configuration)}"
+    stamp = _ESPHOME_READ.get(_esphome_name(configuration))
+    if stamp is None and not create:
+        there = _panel_send("GET", where) or {}
+        if there.get("ok"):
+            return {"error": f"read {configuration} with esphome_get_config "
+                             "first, so a change somebody made to it is not "
+                             "lost"}
+        if not there.get("missing"):
+            return there
+    return _esphome_stamped(configuration, _panel_send(
+        "PUT", where, {"content": content, "create": bool(create),
+                       "mtime": stamp}))
 
 
 def esphome_create_device(name, platform="esp32", board="", friendly_name=""):
     """Start a new device file the way the dashboard's wizard does."""
-    return _panel_send("POST", "/api/esphome/create",
-                       {"name": name, "platform": platform, "board": board,
-                        "friendly_name": friendly_name})
+    return _esphome_stamped(name, _panel_send(
+        "POST", "/api/esphome/create",
+        {"name": name, "platform": platform, "board": board,
+         "friendly_name": friendly_name}))
 
 
 def esphome_delete_device(configuration):
@@ -3223,6 +3613,63 @@ ADDON_NAMES = {
 
 
 ADDON_TOO_OLD = "is older than this action"
+
+# How long a service that is slow by nature is waited for, in seconds, a
+# little over what the app behind it allows itself ("" is the rest of its
+# domain). A call given up on early is reported as failed while it carries
+# on, and a print, a backup or an install is then done twice. A caller's own
+# `timeout` wins; a service that is not here keeps the transport's default.
+SERVICE_WAIT_S = {
+    "bruh_print": {"get_status": 30, "": 155},
+    "bright": {"get_status": 60, "start_show": 60, "start_party": 60,
+               "party_mode": 60, "import_show": 110, "": 30},
+    # A print or a slice may take a quarter of an hour; the rest of it is
+    # read with bambu_status.
+    "bruh_bambu": {"print_file": 120, "print_part": 120, "slice_file": 120,
+                   "design_part": 120, "import_url": 120, "": 45},
+    "bruh_minecraft": {"backup_now": 125, "install_addon": 185,
+                       "companion_edit": 185, "render_maps": 305,
+                       "undo_action": 155, "rename_world": 155, "": 65},
+    "gardenrx": {"": 30}, "boxes": {"": 30},
+    "bruh_cooking": {"": 45}, "bruh_twinkly": {"": 30},
+    "brain": {"create_backup": 110, "install_updates": 110},
+    "hassio": {"": 110},
+    "backup": {"create": 110, "create_automatic": 110},
+    "update": {"install": 110},
+}
+# A whole voice turn has 105 seconds, the thinking included.
+VOICE_WAIT_S = 75
+# Where to look before sending it again.
+LATE_LOOK = {
+    "bruh_minecraft": "minecraft_status", "bright": "bright_status",
+    "bruh_print": "label_printer_status, and with the person at the printer",
+    "bruh_bambu": "bambu_status", "gardenrx": "garden_status or garden_harvests",
+    "bruh_cooking": "cooking_status", "bruh_twinkly": "twinkly_status",
+    "boxes": "boxes_status", "backup": "brain.list_backups",
+    "hassio.backup_full": "brain.list_backups",
+    "hassio.backup_partial": "brain.list_backups",
+    "brain.create_backup": "brain.list_backups",
+    "brain.install_updates": "each update entity's state and in_progress",
+    "update": "the update entity's state and in_progress",
+}
+
+
+def _service_wait(domain, service):
+    waits = SERVICE_WAIT_S.get(domain, {})
+    return waits.get(service, waits.get(""))
+
+
+def _late_answer(domain, service, seconds):
+    """What to say of a call that was sent and not answered in time."""
+    name = ADDON_NAMES.get(domain, ("Home Assistant",))[0]
+    if re.match(r"(?:get|list|search|look)_|design_status$", service):
+        return (f"{name} did not answer {domain}.{service} within {seconds:g} seconds. "
+                "It may be busy or not running.")
+    look = LATE_LOOK.get(f"{domain}.{service}") or LATE_LOOK.get(domain)
+    return (f"{domain}.{service} was sent, and {name} had not finished it after "
+            f"{seconds:g} seconds. It is probably still running, so do not say it "
+            "failed and do not send it again before checking"
+            + (f" with {look}." if look else " what it did."))
 
 
 def _addon_call(domain, service, data=None, timeout=None):
@@ -4522,7 +4969,8 @@ def bambu_control(action, printer="", value=None, target=""):
             **{k: v for k, v in result.items() if k in ("note", "printer", "acknowledged")}}
 
 
-def bambu_slice(file, plate=0, machine="", process="", filaments=None):
+def bambu_slice(file, plate=0, machine="", process="", filaments=None,
+                printer="", slot=None, material="", plate_type="", settings=None):
     """Slice a file in /share/bambu with Bambu Studio; the print file lands in sliced/."""
     refusal = _voice_admin_refusal("Slicing a 3D model")
     if refusal:
@@ -4539,6 +4987,21 @@ def bambu_slice(file, plate=0, machine="", process="", filaments=None):
             data[key] = str(value).strip()
     if isinstance(filaments, list) and filaments:
         data["filaments"] = [str(f) for f in filaments][:16]
+    data.update(_printer_arg(printer))
+    if slot not in (None, ""):
+        if str(slot).strip().lower() == "external":
+            data["slot"] = "external"
+        else:
+            try:
+                data["slot"] = max(0, int(slot))
+            except (TypeError, ValueError):
+                return {"error": "slot is an AMS tray number (0 for the first) or external."}
+    if str(material or "").strip():
+        data["material"] = str(material).strip().upper()
+    if str(plate_type or "").strip():
+        data["plate_type"] = str(plate_type).strip().lower()
+    if isinstance(settings, dict) and settings:
+        data["settings"] = settings
     result = _addon_call("bruh_bambu", "slice_file", data)
     if result.get("error"):
         return result
@@ -4600,6 +5063,10 @@ def bambu_design(action, description="", part="", message="", name="",
                 data["version"] = max(1, int(version))
             except (TypeError, ValueError):
                 return {"error": "version is a number (left out, the current one)."}
+        if isinstance(settings, dict) and "copies" in settings:
+            settings = dict(settings)
+            inside = settings.pop("copies")
+            copies = inside if copies in (None, "") else copies
         if copies not in (None, ""):
             try:
                 copies = max(1, int(copies))
@@ -4975,9 +5442,12 @@ def garden_harvests(crop="", start="", end=""):
     if str(crop or "").strip():
         data["crop"] = str(crop).strip()[:80]
     for field, value in (("start", start), ("end", end)):
+        # Here a missing bound is no bound, so today has to be said.
+        if str(value or "").strip().lower() == "today":
+            value = time.strftime("%Y-%m-%d")
         day, problem = _garden_date(value, field)
         if problem:
-            return problem
+            return {"error": f"{field} is a date as YYYY-MM-DD, today or yesterday."}
         if day:
             data[field] = day
     result = _addon_call("gardenrx", "get_harvests", data)
@@ -5491,7 +5961,7 @@ def _browser_next(task):
         return ("The cart is ready and NOTHING has been bought. Read the person the "
                 "store, items, quantities, substitutions, fees, delivery and total. Only "
                 "if they say to buy it, call browser_purchase with this task's id, the "
-                "total and the items exactly as listed here. They can also press Buy "
+                "total, items, store and delivery exactly as listed here. They can also press Buy "
                 "this on BRUH Browser's page.")
     if state == "done" and isinstance(task.get("profile_saved"), dict):
         return ("It read the household's order history and saved their shopping profile "
@@ -5505,7 +5975,8 @@ def _browser_next(task):
         return ("Tell the person what it reported. If they want more done in the same "
                 "place (\"also add bananas\", \"try the other store page\"), pass their "
                 "words to browser_task with continue_task set to this task's id: it "
-                "carries on in the same tab instead of starting over.")
+                "carries on from what this errand found (with the extension, in "
+                "the same tab) instead of starting over.")
     return "Tell the person what it reported."
 
 
@@ -5677,12 +6148,14 @@ def _browser_view(task, offset=0):
     cart = task.get("cart")
     if isinstance(cart, dict):
         out["cart"] = {
-            "store": cart.get("store"),
+            "store": untrusted(cart["store"]) if cart.get("store") else None,
             "items": [{"name": untrusted(i.get("name")), "quantity": i.get("quantity"),
                        "price": i.get("price")} for i in cart.get("items") or []],
             "substitutions": [untrusted(s) for s in cart.get("substitutions") or []],
             "left_out": [untrusted(s) for s in cart.get("left_out") or []],
-            "fees": cart.get("fees") or [], "delivery": cart.get("delivery"),
+            "fees": [{**f, "name": untrusted(f.get("name"))}
+                     for f in cart.get("fees") or [] if isinstance(f, dict)],
+            "delivery": untrusted(cart["delivery"]) if cart.get("delivery") else None,
             "total": cart.get("total"), "currency": cart.get("currency")}
     out["next"] = _browser_next(task)
     return out
@@ -5735,7 +6208,7 @@ def browser_task(errand, browser="", make_default=False, history=False, profile=
     whose words name no store. replace: stop whatever is running or waiting
     first, so this errand is next (stopping is not voice's to do).
     continue_task: the id of a finished errand to carry on with these words,
-    in the same tab, instead of starting a new one. control: "direct" (the
+    from what it knows, instead of starting a new one. control: "direct" (the
     screen, mouse and keyboard) or "extension" (Claude in Chrome); left out,
     BRUH Browser's own default."""
     words = str(errand or "").strip()
@@ -5880,26 +6353,53 @@ def browser_stop(task=""):
     return _browser_view(answer.get("task"))
 
 
+def _cart_words(value):
+    """A name off a cart for comparing: out of its untrusted wrapper."""
+    value = value.get("text") if isinstance(value, dict) else value
+    return " ".join(str(value or "").lower().split())
+
+
+def _cart_row(item):
+    if not isinstance(item, dict):
+        return _cart_words(item), None
+    try:
+        return _cart_words(item.get("name")), round(float(item.get("quantity") or 1), 3)
+    except (TypeError, ValueError):
+        return _cart_words(item.get("name")), None
+
+
 def _cart_key(items):
-    rows = []
+    return sorted((_cart_row(item) for item in items or []),
+                  key=lambda r: (r[0], r[1] if r[1] is not None else -1))
+
+
+def _cart_prices_differ(items, held):
+    """Whether a price this call names is not the cart's own for that row."""
+    there = {}
+    for item in held or []:
+        if isinstance(item, dict):
+            there.setdefault(_cart_row(item), []).append(item.get("price"))
     for item in items or []:
-        if not isinstance(item, dict):
+        price = item.get("price") if isinstance(item, dict) else None
+        if price is None:
             continue
-        name = item.get("name")
-        name = name.get("text") if isinstance(name, dict) else name
         try:
-            quantity = round(float(item.get("quantity") or 1), 3)
+            if not any(p is not None and abs(float(price) - float(p)) <= 0.005
+                       for p in there.get(_cart_row(item), [])):
+                return True
         except (TypeError, ValueError):
-            quantity = None
-        rows.append((" ".join(str(name or "").lower().split()), quantity))
-    return sorted(rows, key=lambda r: (r[0], r[1] if r[1] is not None else -1))
+            return True
+    return False
 
 
 def browser_purchase(cart_task, total, items, store="", delivery=""):
     """Buy a cart a person has seen and approved: the second errand after a cart."""
-    refusal = _voice_admin_refusal("Buying something on the web")
-    if refusal:
-        return refusal
+    if _is_voice():
+        # At every level: a voice agent set to Whole house runs without the
+        # hook that asks (assist_settings.json has none), and nobody is there
+        # to be shown the cart.
+        return {"error": "Nothing is bought by voice. Tell the user to approve the cart "
+                         "in brAIn's chat, or to press Buy this on BRUH Browser's page."}
     ident = re.sub(r"[^0-9a-f]", "", str(cart_task or "").lower())[:24]
     if not ident:
         return {"error": "Name the cart errand (its id from browser_task or browser_status)."}
@@ -5913,19 +6413,25 @@ def browser_purchase(cart_task, total, items, store="", delivery=""):
                 "error": ("That errand is not a finished cart with a total, so there is "
                           "nothing to buy. Build the cart first with browser_task.")}
     try:
-        said = float(total)
+        said, held = float(total), float(cart["total"])
     except (TypeError, ValueError):
+        said = held = math.nan
+    if not (math.isfinite(said) and math.isfinite(held)):
+        # Every comparison with a NaN is false, "they differ" included.
         return {"error": "total is the cart's total as the person saw it, a number."}
-    if abs(said - float(cart["total"])) > 0.005 or _cart_key(items) != _cart_key(cart.get("items")):
+    if (abs(said - held) > 0.005 or _cart_key(items) != _cart_key(cart.get("items"))
+            or _cart_prices_differ(items, cart.get("items"))
+            or any(_cart_words(given) not in ("", _cart_words(cart.get(key)))
+                   for key, given in (("store", store), ("delivery", delivery)))):
         # The approval card showed what this call was handed; if that is not
         # the cart as it stands, the person did not approve this cart.
         return {**_browser_view(task),
                 "error": ("What was approved is not the cart as it stands: show the "
-                          "person this cart (items, quantities and total exactly as "
-                          "below) and ask again before buying.")}
+                          "person this cart (store, delivery, items, quantities, prices "
+                          "and total exactly as below) and ask again before buying.")}
     answer = _browser_request("POST", "/api/tasks", {
         "purchase": True, "source": _browser_source(),
-        "approval": {"cart_task": ident, "total": float(cart["total"])}})
+        "approval": {"cart_task": ident, "total": held}})
     if answer.get("error"):
         return answer
     return _browser_view(answer.get("task"))
@@ -5999,6 +6505,7 @@ def control_light(entity_id, action, brightness=None, brightness_pct=None,
                   color_name=None, effect=None, transition=None, flash=None,
                   white=None):
     """Control a light entity."""
+    action = {"on": "turn_on", "off": "turn_off"}.get(action, action)
     if action == "turn_off":
         data = {"entity_id": entity_id}
         if transition is not None:
@@ -6008,7 +6515,9 @@ def control_light(entity_id, action, brightness=None, brightness_pct=None,
     if action == "toggle":
         return call_service("light", "toggle", {"entity_id": entity_id})
 
-    # turn_on
+    if action != "turn_on":
+        return {"error": f"Unknown light action: {action}"}
+
     data = {"entity_id": entity_id}
     if brightness is not None:
         data["brightness"] = brightness
@@ -6039,6 +6548,7 @@ def control_climate(entity_id, action, temperature=None, target_temp_high=None,
                     target_temp_low=None, hvac_mode=None, fan_mode=None,
                     preset_mode=None, humidity=None, swing_mode=None):
     """Control a climate entity."""
+    action = {"on": "turn_on", "off": "turn_off"}.get(action, action)
     if action == "turn_off":
         return call_service("climate", "turn_off", {"entity_id": entity_id})
     if action == "turn_on":
@@ -6069,7 +6579,9 @@ def control_climate(entity_id, action, temperature=None, target_temp_high=None,
             "entity_id": entity_id, "swing_mode": swing_mode
         })
 
-    # Default: set_temperature
+    if action != "set_temperature":
+        return {"error": f"Unknown climate action, or one without its value: {action}"}
+
     data = {"entity_id": entity_id}
     if temperature is not None:
         data["temperature"] = temperature
@@ -6382,6 +6894,28 @@ CAMERA_GOVERNED_CHANNELS = ("voice", "task")
 CAMERA_GRANT_ENV = "BRAIN_CAMERA_GRANT"
 
 
+def _camera_governed():
+    return not yolo_mode() and bool(
+        os.environ.get(CAMERA_GRANT_ENV, "").strip()
+        or _channel() in CAMERA_GOVERNED_CHANNELS)
+
+
+def _camera_call_refusal(domain, service, data):
+    """`camera.snapshot` and `camera.record` write the frame to a file, which
+    is the same look as `get_camera_snapshot`. `play_stream` puts it on a
+    screen for the person and shows brAIn nothing, so it is not one."""
+    if domain.lower() != "camera" or service.lower() not in ("snapshot", "record") \
+            or not _camera_governed():
+        return ""
+    named = [e.lower() for e in _top_named(data)]
+    blocks = [b for b in (data, (data or {}).get("target")) if isinstance(b, dict)]
+    if not named or any(not e.startswith("camera.") for e in named) \
+            or any(b.get(k) for b in blocks for k in _SCOPE_KEYS):
+        return ("brAIn can only look through a camera named by its own entity id, "
+                "so the ones it may use can be checked.")
+    return next((why for why in map(_camera_refusal, named) if why), "")
+
+
 def _camera_refusal(entity_id):
     """Why this process may not take this frame, or "" when it may.
 
@@ -6390,12 +6924,10 @@ def _camera_refusal(entity_id):
     nobody can count is no cap, and a frame is the one read here a wrong
     yes cannot take back.
     """
-    if yolo_mode():
+    if not _camera_governed():
         return ""
     grant = os.environ.get(CAMERA_GRANT_ENV, "").strip()
     channel = _channel()
-    if not grant and channel not in CAMERA_GOVERNED_CHANNELS:
-        return ""
     reply = _panel_send("POST", "/api/camera/permit",
                         {"entity_id": entity_id,
                          "channel": channel or "resident",
@@ -6412,8 +6944,9 @@ def _camera_refusal(entity_id):
 
 def get_camera_snapshot(entity_id, max_dim=1024):
     """Fetch a camera snapshot and return it as an MCP image."""
-    if not entity_id.startswith("camera."):
-        return {"error": f"Not a camera entity: {entity_id}"}
+    entity_id = str(entity_id or "").strip().lower()
+    if not (entity_id.startswith("camera.") and ENTITY_ID_RE.match(entity_id)):
+        return {"error": f"Not a camera entity: {entity_id[:80]}"}
     refusal = _camera_refusal(entity_id)
     if refusal:
         return {"error": refusal}
@@ -6463,7 +6996,8 @@ def get_automations():
                 "id": (a.get("attributes") or {}).get("id"),
                 "state": a.get("state"),
                 "friendly_name": (a.get("attributes") or {}).get("friendly_name", ""),
-                "last_triggered": (a.get("attributes") or {}).get("last_triggered"),
+                "last_triggered": _local_time(
+                    (a.get("attributes") or {}).get("last_triggered")),
             }.items() if v is not None}
             for a in automations
         ]
@@ -6535,8 +7069,8 @@ def _trace_time(row):
 def _run_summary(row):
     """A `trace/list` row (Core's short dict) as one line of a run list."""
     stamp = row.get("timestamp") or {}
-    out = {"run_id": row.get("run_id"), "start": stamp.get("start"),
-           "finish": stamp.get("finish"), "state": row.get("state"),
+    out = {"run_id": row.get("run_id"), "start": _local_time(stamp.get("start")),
+           "finish": _local_time(stamp.get("finish")), "state": row.get("state"),
            "script_execution": row.get("script_execution"),
            "trigger": row.get("trigger"), "last_step": row.get("last_step"),
            "error": row.get("error")}
@@ -6553,6 +7087,9 @@ def _trim_trace(trace, detail=True):
     out = {k: trace.get(k) for k in ("run_id", "state", "script_execution",
                                      "timestamp", "trigger", "error", "last_step")
            if trace.get(k) not in (None, "")}
+    if isinstance(out.get("timestamp"), dict):
+        out["timestamp"] = {k: _local_time(v, "milliseconds")
+                            for k, v in out["timestamp"].items()}
     user = (trace.get("context") or {}).get("user_id") if isinstance(
         trace.get("context"), dict) else None
     if user:
@@ -6568,6 +7105,8 @@ def _trim_trace(trace, detail=True):
             row = {k: el.get(k) for k in ("timestamp", "result", "error",
                                           "template_errors", "child_id")
                    if el.get(k) not in (None, "", {}, [])}
+            if "timestamp" in row:
+                row["timestamp"] = _local_time(row["timestamp"], "milliseconds")
             if detail and isinstance(el.get("changed_variables"), dict):
                 variables = {k: v for k, v in el["changed_variables"].items()
                              if k != "this"}
@@ -6599,7 +7138,7 @@ def get_automation_trace(automation_id, run_id=None):
         "id": subject["item_id"],
         "state": state.get("state"),
         "friendly_name": attrs.get("friendly_name"),
-        "last_triggered": attrs.get("last_triggered"),
+        "last_triggered": _local_time(attrs.get("last_triggered")),
         "mode": attrs.get("mode"),
         "current": attrs.get("current"),
     }.items() if v is not None}
@@ -6894,7 +7433,10 @@ def get_entity_counts():
 # MCP server cannot import the panel (a different process, a different
 # user), so the rule is written here and the two are held together by
 # tests/test_mcp_history_query.py driving this one against a real server.
-ENTITY_ID_RE = re.compile(r"^[a-z0-9_]+\.[a-z0-9_]+$")
+ENTITY_ID_RE = re.compile(r"^[a-z0-9_]+\.[a-z0-9_]+\Z")
+NOT_AN_ENTITY_ID = ("{eid!r} is not an entity id. One looks like light.kitchen: "
+                    "a domain, a dot and a name in lowercase letters, digits "
+                    "and underscores.")
 
 
 def _query(params):
@@ -6938,7 +7480,7 @@ def _trim_logbook_row(row):
     context chain says caused it — never the context ids, which cost a
     reader tokens and say nothing a person or a model can use.
     """
-    out = {"when": row.get("when"), "entity_id": row.get("entity_id"),
+    out = {"when": _local_time(row.get("when")), "entity_id": row.get("entity_id"),
            "name": row.get("name")}
     if row.get("state") is not None:
         out["state"] = tag_state(row.get("state"))
@@ -6996,7 +7538,7 @@ def get_logbook(hours=1, entity_id=None):
     return out
 
 
-def _local_time(value):
+def _local_time(value, timespec="seconds"):
     """A Core timestamp in the house's own zone, offset kept.
 
     Core answers history in UTC; a person asks "when did the door open"
@@ -7013,7 +7555,7 @@ def _local_time(value):
         return value
     if when.tzinfo is None:
         return value
-    return when.astimezone().isoformat(timespec="seconds")
+    return when.astimezone().isoformat(timespec=timespec)
 
 
 # The house's temperature unit, as run.sh caches it off Home Assistant's
@@ -8710,9 +9252,7 @@ def _exposure_assistants(listed):
 
 
 def _exposure_default(eid, row, expose_new):
-    sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)),
-                                    "..", "scripts"))
-    import brain_exposed  # noqa: PLC0415 — sibling directory, see `_exposure`
+    import brain_exposed  # noqa: PLC0415 — on sys.path once assistant_exposure ran
     return brain_exposed.default_exposed(
         eid, expose_new=expose_new, hidden=bool((row or {}).get("hidden_by")),
         category=(row or {}).get("entity_category"),
@@ -8776,6 +9316,9 @@ def _homekit_bridges():
 def assistant_exposure():
     """What each assistant and each HomeKit Bridge can reach, and what is
     missing or stale."""
+    sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)),
+                                    "..", "scripts"))
+    import brain_exposed  # noqa: PLC0415 — sibling directory, see `_exposure`
     listed = _ws_command({"type": "homeassistant/expose_entity/list"})
     if not isinstance(listed, dict) or "exposed_entities" not in listed:
         return {"error": "Home Assistant would not say what is exposed to its "
@@ -8809,12 +9352,22 @@ def assistant_exposure():
         new = _ws_command({"type": "homeassistant/expose_new_entities/get",
                            "assistant": assistant})
         expose_new = bool(new.get("expose_new")) if isinstance(new, dict) else False
+        stored = brain_exposed.stored_settings(assistant)
+        if stored is None:
+            report["notes"].append(
+                f"Home Assistant's own exposure file could not be read, so an entity set in "
+                f"YAML that is switched off for {EXPOSURE_ASSISTANTS[assistant]} may be "
+                "counted as reachable.")
 
-        def exposed(eid, assistant=assistant, expose_new=expose_new):
+        def exposed(eid, assistant=assistant, expose_new=expose_new, stored=stored or {}):
             settings = rows.get(eid)
             if isinstance(settings, dict) and assistant in settings:
                 return bool(settings[assistant])
-            return _exposure_default(eid, registry.get(eid), expose_new)
+            # Core's list leaves out what is switched off, so a missing row
+            # is not yet "nobody has said".
+            row = registry.get(eid)
+            said = brain_exposed.own_setting(row, assistant) if row else stored.get(eid)
+            return said if said is not None else _exposure_default(eid, row, expose_new)
 
         missing = [e for e in live if not exposed(e)]
         stale = []
@@ -9427,7 +9980,7 @@ def fire_event(event_type, event_data=None):
             "another route."
         )}
     result = ha_api_request(
-        f"/api/events/{event_type}",
+        f"/api/events/{urllib.parse.quote(str(event_type or ''), safe='')}",
         method="POST",
         data=event_data or {}
     )
@@ -9925,7 +10478,7 @@ TOOLS = [
             "and any print — or every part when left out. action message: part "
             "and message, what to change. action print: part, optional printer, "
             "version, copies, slot (AMS tray, 0 first, or external), settings "
-            "(print options such as infill_density, layer_height). To \"design "
+            "(print options such as infill_percent, walls, layer_height). To \"design "
             "a hook and print it\": put the print in the description (\"… and "
             "print it\", with the printer if they named one) and the design "
             "conversation prints it itself once it has built, choosing the "
@@ -9955,15 +10508,25 @@ TOOLS = [
             "Slice a file in /share/bambu with Bambu Studio's own command line; "
             "the print file is saved in /share/bambu/sliced and returned as "
             "job.output. A Bambu Studio project (.3mf) slices with its own "
-            "settings; a bare model (.stl/.step/.obj) needs machine and process "
-            "profile names. plate 0 slices every plate. Takes minutes."
+            "settings; a bare model (.stl/.step/.obj) is sliced for a printer: "
+            "name it (printer, left out when there is one), and optionally slot "
+            "(AMS tray, 0 first, or external), material, plate_type and settings "
+            "(print options such as infill_percent, walls, layer_height). machine, "
+            "process and filaments are Bambu Studio profile names, for choosing "
+            "them by hand. plate 0 slices every plate. Takes minutes."
         ),
         "inputSchema": {"type": "object", "properties": {
             "file": {"type": "string"},
             "plate": {"type": "integer"},
             "machine": {"type": "string"},
             "process": {"type": "string"},
-            "filaments": {"type": "array", "items": {"type": "string"}}},
+            "filaments": {"type": "array", "items": {"type": "string"}},
+            "printer": {"type": "string"},
+            "slot": {"type": "string"},
+            "material": {"type": "string"},
+            "plate_type": {"type": "string", "enum": [
+                "auto", "textured_pei", "smooth_pei", "cool", "engineering"]},
+            "settings": {"type": "object"}},
             "required": ["file"]},
     },
     {
@@ -10013,7 +10576,8 @@ TOOLS = [
         "name": "garden_harvests",
         "description": (
             "What was picked in GardenRX, with totals per crop and unit: one "
-            "crop or all, between start and end (YYYY-MM-DD, both optional). "
+            "crop or all, between start and end (YYYY-MM-DD, today or "
+            "yesterday, both optional; today alone is start and end today). "
             "Read-only."
         ),
         "inputSchema": {"type": "object", "properties": {
@@ -10304,7 +10868,8 @@ TOOLS = [
             "up, around, outward. Types: solid; gradient (axis, turns -8-8, "
             "repeat 1-12, sharpness 0 melts-100 stripes, cycles -30-30); wave "
             "(bands or a chase: axis, turns, repeat 1-40, width 2-100, "
-            "sharpness, cycles); noise (flowing colour, aurora: scale 1-10, "
+            "sharpness, cycles -30-30: with several colors they go to the next "
+            "multiple of the number of colors); noise (flowing colour, aurora: scale 1-10, "
             "flow 0-12, axis + cycles -6-6 drift, contrast, coverage 0-100); "
             "twinkle (density, cycles 1-30); sparkle (glints, fireflies: "
             "density, fade 10-100 tenths of a second). Modifiers dim what is "
@@ -10378,8 +10943,10 @@ TOOLS = [
             "whatever is running or waiting first so this one is next: only "
             "when the person says to drop the other errand. continue_task: "
             "the id of a finished errand (can_follow_up in browser_status) to "
-            "carry on with these words in the same tab (\"also add bananas\") "
-            "instead of starting over; it still never buys, and it reports "
+            "carry on with these words from what it knows (\"also add bananas\") "
+            "instead of starting over; only the extension keeps the same tab, "
+            "and driven like a person it opens the shop again. It still never "
+            "buys, and it reports "
             "the whole cart again. control: how it drives the browser. "
             "\"direct\": it looks at the screen and uses the mouse and "
             "keyboard like a person, in BRUH Browser's own Chrome; no "
@@ -10470,7 +11037,8 @@ TOOLS = [
             "total and items (name, quantity, price) are the cart exactly as "
             "browser_status gave them, store and delivery too: the person is "
             "asked to approve with them in front of them, and a call whose "
-            "items or total differ from the cart as it stands is refused. The "
+            "store, delivery, items, prices or total differ from the cart as it "
+            "stands is refused. The "
             "cart must be under 30 minutes old and is bought once; the errand "
             "re-reads the checkout and stops if anything changed."
         ),
@@ -10642,7 +11210,9 @@ TOOLS = [
     {
         "name": "esphome_write_config",
         "description": (
-            "Save an ESPHome device's YAML (the whole file). The previous file "
+            "Save an ESPHome device's YAML (the whole file). Read it with "
+            "esphome_get_config first: a file that changed since, or was never "
+            "read, is refused. The previous file "
             "is snapshotted into the edit journal first, so `brain undo` "
             "restores it. A file that does not parse is still saved and the "
             "answer says so. This changes nothing on the device until it is "
@@ -10768,7 +11338,7 @@ TOOLS = [
         "description": (
             "Set one key in ESPHome's secrets.yaml (e.g. wifi_ssid, "
             "wifi_password). Only that line changes; the value is never "
-            "read back."
+            "read back, and no copy of the old one is kept."
         ),
         "inputSchema": {"type": "object", "properties": {
             "key": {"type": "string"}, "value": {"type": "string"}},
@@ -10991,7 +11561,8 @@ TOOLS = [
             "reach, in bulk. entity_ids with expose true or false sets "
             "Settings → Voice assistants → Expose for the named assistants "
             "(conversation, cloud.alexa, cloud.google_assistant; Assist when "
-            "none is named). homekit_add and homekit_remove change one "
+            "none is named). homekit_add_entity_ids and "
+            "homekit_remove_entity_ids change one "
             "HomeKit Bridge's list through its own settings (name it with "
             "homekit_bridge when there is more than one). Entities on the "
             "protected list are refused. Only expose a lock, an alarm or a "
@@ -11880,8 +12451,9 @@ TOOLS = [
     {
         "name": "what_is_normal",
         "description": (
-            "What one numeric entity normally reads, how far from that it is "
-            "RIGHT NOW in its own spreads, and which way it has been heading "
+            "What one numeric entity normally reads at this hour of the week, "
+            "how far from that it is RIGHT NOW in its own spreads, and which "
+            "way it has been heading "
             "over the month. The first thing to call before saying a reading "
             "is high, low or odd: a threshold you would guess is the same one "
             "for a freezer and a water meter, and this is measured from this "
@@ -12252,7 +12824,7 @@ TOOLS = [
         "name": "get_findings",
         "description": (
             "What brAIn has found wrong with this house and is waiting on the "
-            "homeowner about: the Findings tab, as rows — each with what is "
+            "homeowner about: the Needs you list, as rows — each with what is "
             "wrong, the detail, what to do, the entity, who raised it and "
             "what the look before it was shown concluded. Use it for 'what "
             "needs attention', 'is anything broken', 'what should I do "
@@ -12280,7 +12852,7 @@ TOOLS = [
         "name": "end_finding",
         "description": (
             "End one of brAIn's findings the way the person just told you to, "
-            "as their own answer on the Findings tab: 'done' (they handled it "
+            "as their own answer in Needs you: 'done' (they handled it "
             "themselves; put what they did in note), 'not_a_problem' (brAIn is "
             "wrong about this home; note is why, and brAIn learns from it), or "
             "'todo' (real, and onto brAIn's To Do list). Use only on the "
@@ -12895,42 +13467,59 @@ VOICE_ENTITY_TOOLS = frozenset({
 VOICE_WIDER = (" This voice agent only reaches what Home Assistant exposes to "
                "Assist; its access can be raised in the brAIn agent's settings. "
                "Tell the user that; do not try another way.")
-_TEMPLATE_ID_RE = re.compile(r"\b([a-z_]+\.[a-z0-9_]+)\b")
-# A template that reaches entities without naming them: enumerating a
-# domain or the whole state machine, expanding a group, walking an area,
-# device, label, floor or integration, or looking an id up from a variable.
-_TEMPLATE_DYNAMIC_RE = re.compile(
-    r"states\s*(\||\[|\(\s*\)|\.\s*[a-z_]+\s*(?![.\w]))"
-    r"|\bexpand\s*\("
-    r"|\b(area|device|label|floor|integration)_entities\s*\("
-    r"|\b(states|is_state|state_attr|is_state_attr|has_value|state_translated)"
-    r"\s*\(\s*[^'\"\s)]")
+# A template is read the other way round: every name in Jinja that reaches an
+# entity is refused, except in the two spellings that say which one, a call
+# whose first argument is one quoted id (`states('light.hall')`) and
+# `states.light.hall`. A list of the ways to reach one without naming it is
+# never complete: `{% for s in states %}`, `states('lock' ~ '.front')` and
+# `{% set f = states %}` each were.
+#
+# The words are looked for everywhere, inside strings and between the tags
+# too, because `map('states')` names a filter in a string and a reader that
+# takes strings out has to find where they end exactly as Jinja does.
+_TEMPLATE_READS = (
+    r"state_attr_translated|state_translated|states|is_state_attr|state_attr"
+    r"|is_state|has_value|is_device_attr|device_attr|device_id|device_name"
+    r"|entity_name|config_entry_id|is_hidden_entity")
+_TEMPLATE_CALL_RE = re.compile(
+    r"(?<![\w.])(?:" + _TEMPLATE_READS + r")\s*\(\s*"
+    r"(?:'([^'\\]*)'|\"([^\"\\]*)\")"
+    # and the attribute's own name after it: one word may be any name, more
+    # than one are looked through like the rest, because Jinja runs what stands
+    # between two quotes that close and open strings (`" and states or "`)
+    r"(?:\s*,\s*(?:'([\w ]*)'|\"([\w ]*)\"))?\s*(?=[,)])")
+_TEMPLATE_PATH_RE = re.compile(r"(?<![\w.])states\s*\.\s*(\w+)\s*\.\s*(\w+)")
+_TEMPLATE_UNNAMED_RE = re.compile(
+    r"(?<![\w.])(?:" + _TEMPLATE_READS + r"|expand|closest|distance"
+    r"|config_entry_attr|(?:area|device|floor|label|integration)_entities"
+    r"|(?:area|label)_devices)\b"
+    # `map` and the selects take a filter or a test by its name, as text.
+    r"|\b(?:map|select|reject|selectattr|rejectattr)\s*\((?!\s*attribute\s*=)"
+    r"|\{%[-+]?\s*(?:import|from|include|extends)\b")
+_TEMPLATE_QUOTED_RE = re.compile(r"['\"]\s*([A-Za-z_]+\.[A-Za-z0-9_]+)\s*['\"]")
 
 
 def _template_refusal(template):
     text = str(template or "")
-    if _TEMPLATE_DYNAMIC_RE.search(text):
-        return ("this template reaches entities without naming them, and "
-                "voice may only read the entities exposed to it — name each "
-                "entity id in quotes")
     if _exposure() is None:
         return ("Home Assistant's exposure settings could not be read, and "
                 "voice may only read what is exposed to it")
-    for eid in _TEMPLATE_ID_RE.findall(text):
-        domain = eid.split(".", 1)[0]
-        if domain in _TEMPLATE_NOT_ENTITY:
-            continue
+    named = [call[0] or call[1] for call in _TEMPLATE_CALL_RE.findall(text)]
+    named += [f"{domain}.{name}" for domain, name in _TEMPLATE_PATH_RE.findall(text)]
+    rest = _TEMPLATE_PATH_RE.sub(" ", _TEMPLATE_CALL_RE.sub(
+        lambda m: f" ( {attr} " if " " in (attr := m[3] or m[4] or "") else " ( ", text))
+    named += [q for q in _TEMPLATE_QUOTED_RE.findall(rest)
+              if q.split(".", 1)[0].lower() in ENTITY_DOMAINS]
+    for eid in named:
         if not _entity_exposed(eid):
             return UNEXPOSED_READ.format(eid=eid)
+    unnamed = _TEMPLATE_UNNAMED_RE.search(rest)
+    if unnamed:
+        return (f"this template uses {unnamed.group(0).strip()!r} without naming the "
+                "entity, and voice may only read the entities exposed to it — "
+                "write each one out, as states('light.hall') or "
+                "state_attr('light.hall', 'brightness')")
     return None
-
-
-# Dotted names in a template that are not entity ids: filters, attribute
-# access on loop variables and the like never start with these.
-_TEMPLATE_NOT_ENTITY = frozenset({
-    "states", "state", "trigger", "this", "now", "ns", "loop", "self",
-    "value", "value_json", "item", "x", "e", "s", "a", "attr", "attributes",
-})
 
 
 def _voice_refusal(name, kwargs):
@@ -12973,8 +13562,9 @@ VOICE_HIDDEN_TOOLS = frozenset({
     "set_device_class", "show_switch_as", "stop_showing_switch_as",
     "set_sensor_display",
     # Refused for voice in full (VOICE_ADMIN_SERVICES): the garden's stock,
-    # crops and spray queue are changed by typing.
-    "garden_queue_spray", "garden_adjust_inventory", "garden_add_crop",
+    # crops and spray queue are changed by typing, and a slice is asked for
+    # by typing.
+    "bambu_slice", "garden_queue_spray", "garden_adjust_inventory", "garden_add_crop",
     # Refused for voice in full (`_voice_admin_refusal`): voice may start a
     # cart errand and ask how it is going, never buy and never stop one.
     "browser_purchase", "browser_stop",

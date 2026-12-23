@@ -56,7 +56,7 @@ from .const import (
     DOMAIN,
     ENTRY_TYPE_INSIGHT,
 )
-from .insight_format import INSIGHT_TEMPLATES
+from .insight_format import INSIGHT_TEMPLATES, own_prompt
 
 try:
     from homeassistant.helpers.selector import (
@@ -190,6 +190,11 @@ def _valid_daily_at(value: str) -> bool:
     return 0 <= hour <= 23 and 0 <= minute <= 59
 
 
+def _valid_interval(value: int | None) -> bool:
+    """Nothing starts a timer shorter than five minutes; 0 is no timer."""
+    return not value or value >= 5
+
+
 class BruhClaudeConfigFlow(ConfigFlow, domain=DOMAIN):
     """Handle a config flow for brAIn."""
 
@@ -243,9 +248,13 @@ class BruhClaudeConfigFlow(ConfigFlow, domain=DOMAIN):
                 errors["base"] = "addon_not_running"
             elif daily_at and not _valid_daily_at(daily_at):
                 errors["base"] = "invalid_daily_at"
+            elif not _valid_interval(user_input.get(CONF_INSIGHT_INTERVAL)):
+                errors[CONF_INSIGHT_INTERVAL] = "invalid_interval"
+            elif self._taken(unique_id := (
+                    f"{DOMAIN}_insight_{user_input[CONF_NAME].lower().replace(' ', '_')}")):
+                errors[CONF_NAME] = "name_in_use"
             else:
                 name = user_input[CONF_NAME]
-                unique_id = f"{DOMAIN}_insight_{name.lower().replace(' ', '_')}"
                 await self.async_set_unique_id(unique_id)
                 self._abort_if_unique_id_configured()
                 return self.async_create_entry(
@@ -269,7 +278,8 @@ class BruhClaudeConfigFlow(ConfigFlow, domain=DOMAIN):
 
         return self.async_show_form(
             step_id="add_insight",
-            data_schema=vol.Schema(
+            # What was typed stays on the form beside an error.
+            data_schema=self.add_suggested_values_to_schema(vol.Schema(
                 {
                     vol.Required(CONF_NAME): str,
                     vol.Optional(
@@ -286,9 +296,12 @@ class BruhClaudeConfigFlow(ConfigFlow, domain=DOMAIN):
                         CONF_TIMEOUT, default=DEFAULT_INSIGHT_TIMEOUT
                     ): vol.All(int, vol.Range(min=30, max=600)),
                 }
-            ),
+            ), user_input),
             errors=errors,
         )
+
+    def _taken(self, unique_id: str) -> bool:
+        return any(e.unique_id == unique_id for e in self._async_current_entries())
 
     # ------------------------------------------------------------------
     # First setup: minimal — just name, auto-enable everything
@@ -352,9 +365,11 @@ class BruhClaudeConfigFlow(ConfigFlow, domain=DOMAIN):
             )
             if not dir_exists:
                 errors["base"] = "addon_not_running"
+            elif self._taken(unique_id := (
+                    f"{DOMAIN}_{user_input[CONF_NAME].lower().replace(' ', '_')}")):
+                errors[CONF_NAME] = "name_in_use"
             else:
-                name = user_input.get(CONF_NAME, "brAIn Agent")
-                unique_id = f"{DOMAIN}_{name.lower().replace(' ', '_')}"
+                name = user_input[CONF_NAME]
                 await self.async_set_unique_id(unique_id)
                 self._abort_if_unique_id_configured()
                 return self.async_create_entry(
@@ -378,7 +393,7 @@ class BruhClaudeConfigFlow(ConfigFlow, domain=DOMAIN):
             self.hass, list(NEW_AGENT_DENIED_SERVICES))
         return self.async_show_form(
             step_id="add_agent",
-            data_schema=vol.Schema(
+            data_schema=self.add_suggested_values_to_schema(vol.Schema(
                 {
                     vol.Required(CONF_NAME): str,
                     vol.Optional(
@@ -395,7 +410,7 @@ class BruhClaudeConfigFlow(ConfigFlow, domain=DOMAIN):
                         CONF_TIMEOUT, default=DEFAULT_TIMEOUT
                     ): vol.All(int, vol.Range(min=10, max=600)),
                 }
-            ),
+            ), user_input),
             errors=errors,
         )
 
@@ -462,9 +477,15 @@ class BruhClaudeOptionsFlowHandler(OptionsFlow):
         if self._config_entry.data.get(CONF_ENTRY_TYPE) == ENTRY_TYPE_INSIGHT:
             return await self.async_step_insight(user_input)
 
-        # Only show the sensor toggle if this is the sole entry
-        all_entries = self.hass.config_entries.async_entries(DOMAIN)
-        is_only_entry = len(all_entries) <= 1
+        # The account-wide sensors are one agent's to carry, so the toggle is
+        # shown unless another one has them. (An insight job never does, and
+        # counting it hid the only way to switch them back on.)
+        show_sensors = not any(
+            {**e.data, **e.options}.get(CONF_ENABLE_SENSORS, True)
+            for e in self.hass.config_entries.async_entries(DOMAIN)
+            if e.entry_id != self._config_entry.entry_id and not e.disabled_by
+            and e.data.get(CONF_ENTRY_TYPE) != ENTRY_TYPE_INSIGHT
+        )
 
         if user_input is not None:
             enable_conv = user_input.get(
@@ -473,21 +494,24 @@ class BruhClaudeOptionsFlowHandler(OptionsFlow):
             )
             enable_sens = user_input.get(
                 CONF_ENABLE_SENSORS,
-                current.get(CONF_ENABLE_SENSORS, is_only_entry),
+                current.get(CONF_ENABLE_SENSORS, show_sensors),
             )
 
-            if is_only_entry and not enable_conv and not enable_sens:
+            if show_sensors and not enable_conv and not enable_sens:
                 errors["base"] = "no_features"
-            elif (not is_only_entry and not enable_conv
+            elif (not show_sensors and not enable_conv
                   and not current.get(CONF_ENABLE_SENSORS, False)):
-                # In a multi-entry install the sensors toggle is hidden and
+                # Where another agent has the sensors the toggle is hidden and
                 # carried forward from `current` — an entry that still owns
                 # the sensors keeps a feature when conversation goes, so
                 # only refuse when nothing at all would remain.
                 errors["base"] = "no_features"
             else:
                 data = {**user_input}
-                if not is_only_entry:
+                # Emptied, so left out of the submission: said, or the old
+                # words in the entry's data would come back through the merge.
+                data.setdefault(CONF_SYSTEM_PROMPT, "")
+                if not show_sensors:
                     data[CONF_ENABLE_SENSORS] = current.get(
                         CONF_ENABLE_SENSORS, False
                     )
@@ -500,7 +524,7 @@ class BruhClaudeOptionsFlowHandler(OptionsFlow):
             ): bool,
         }
 
-        if is_only_entry:
+        if show_sensors:
             schema_fields[vol.Optional(
                 CONF_ENABLE_SENSORS,
                 default=current.get(CONF_ENABLE_SENSORS, True),
@@ -511,9 +535,12 @@ class BruhClaudeOptionsFlowHandler(OptionsFlow):
             default=current.get(CONF_MODEL, DEFAULT_MODEL),
         )] = MODEL_FIELD
 
+        # A suggestion and not a default: a default is put back when the
+        # field is emptied.
         schema_fields[vol.Optional(
             CONF_SYSTEM_PROMPT,
-            default=current.get(CONF_SYSTEM_PROMPT, DEFAULT_SYSTEM_PROMPT),
+            description={"suggested_value": current.get(
+                CONF_SYSTEM_PROMPT, DEFAULT_SYSTEM_PROMPT)},
         )] = MULTILINE_FIELD
 
         # An agent created before access levels existed never chose one, and
@@ -555,17 +582,30 @@ class BruhClaudeOptionsFlowHandler(OptionsFlow):
             daily_at = (user_input.get(CONF_INSIGHT_DAILY_AT) or "").strip()
             if daily_at and not _valid_daily_at(daily_at):
                 errors["base"] = "invalid_daily_at"
+            elif not _valid_interval(user_input.get(CONF_INSIGHT_INTERVAL)):
+                errors[CONF_INSIGHT_INTERVAL] = "invalid_interval"
             else:
-                return self.async_create_entry(title="", data=user_input)
+                # An emptied field is left out of the submission; it is
+                # stored as empty, or the entry's data would answer for it.
+                return self.async_create_entry(title="", data={
+                    **user_input,
+                    CONF_INSIGHT_PROMPT: own_prompt(
+                        user_input.get(CONF_INSIGHT_PROMPT),
+                        user_input.get(CONF_INSIGHT_TEMPLATE)),
+                    CONF_INSIGHT_DAILY_AT: daily_at,
+                    CONF_INSIGHT_NOTIFY: (
+                        user_input.get(CONF_INSIGHT_NOTIFY) or "").strip(),
+                })
+            # What was typed stays on the form beside the error.
+            current.update({CONF_INSIGHT_PROMPT: "", CONF_INSIGHT_DAILY_AT: "",
+                            CONF_INSIGHT_NOTIFY: "", **user_input})
 
         # Preview: pre-fill the prompt with the selected template's full text
         # so the user can read exactly what runs (and tweak it — saving
-        # stores the text as this job's prompt).
-        default_prompt = current.get(CONF_INSIGHT_PROMPT, "")
-        if not default_prompt:
-            default_prompt = INSIGHT_TEMPLATES.get(
-                current.get(CONF_INSIGHT_TEMPLATE, "daily_briefing"), ""
-            )
+        # changed text stores it as this job's prompt).
+        template = current.get(CONF_INSIGHT_TEMPLATE, "daily_briefing")
+        default_prompt = (own_prompt(current.get(CONF_INSIGHT_PROMPT), template)
+                          or INSIGHT_TEMPLATES.get(template, ""))
 
         return self.async_show_form(
             step_id="insight",
@@ -573,11 +613,11 @@ class BruhClaudeOptionsFlowHandler(OptionsFlow):
                 {
                     vol.Optional(
                         CONF_INSIGHT_TEMPLATE,
-                        default=current.get(CONF_INSIGHT_TEMPLATE, "daily_briefing"),
+                        default=template,
                     ): TEMPLATE_FIELD,
                     vol.Optional(
                         CONF_INSIGHT_PROMPT,
-                        default=default_prompt,
+                        description={"suggested_value": default_prompt},
                     ): MULTILINE_FIELD,
                     vol.Optional(
                         CONF_INSIGHT_INTERVAL,
@@ -585,11 +625,11 @@ class BruhClaudeOptionsFlowHandler(OptionsFlow):
                     ): vol.All(int, vol.Range(min=0, max=1440)),
                     vol.Optional(
                         CONF_INSIGHT_DAILY_AT,
-                        default=current.get(CONF_INSIGHT_DAILY_AT, ""),
+                        description={"suggested_value": current.get(CONF_INSIGHT_DAILY_AT, "")},
                     ): str,
                     vol.Optional(
                         CONF_INSIGHT_NOTIFY,
-                        default=current.get(CONF_INSIGHT_NOTIFY, ""),
+                        description={"suggested_value": current.get(CONF_INSIGHT_NOTIFY, "")},
                     ): str,
                     vol.Optional(
                         CONF_MODEL, default=current.get(CONF_MODEL, "default")

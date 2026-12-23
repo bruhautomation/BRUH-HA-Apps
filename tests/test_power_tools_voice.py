@@ -19,6 +19,7 @@ import os
 import sys
 import unittest
 from pathlib import Path
+from unittest.mock import patch
 
 BASE = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(BASE / "brain" / "ha-mcp-server"))
@@ -94,6 +95,15 @@ class TestVoiceMayShopButNeverBuy(unittest.TestCase):
             with self.subTest(tool=name):
                 answer = ha_mcp_server.handle_tool_call(name, args)
                 self.assertIn("error", answer)
+        self.assertEqual(self.calls, [])
+
+    def test_a_voice_agent_that_sees_the_whole_house_cannot_buy_either(self):
+        ha_mcp_server.EXPOSED_ONLY = False
+        with patch.dict(os.environ, {"BRAIN_CHANNEL": "voice"}):
+            answer = ha_mcp_server.handle_tool_call(
+                "browser_purchase", {"cart_task": "abc123", "total": 3.0,
+                                     "items": [{"name": "oat milk", "quantity": 1}]})
+        self.assertIn("error", answer)
         self.assertEqual(self.calls, [])
 
     def test_voice_cannot_stop_an_errand_by_starting_one_in_its_place(self):

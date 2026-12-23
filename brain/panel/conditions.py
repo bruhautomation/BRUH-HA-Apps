@@ -235,10 +235,25 @@ def with_condition(config: dict, condition: dict) -> dict:
                and "triggers" not in out and "actions" not in out
                else "conditions")
     existing = out.get(key)
-    if isinstance(existing, dict):
+    if isinstance(existing, (dict, str)):
+        # One condition written on its own; a string is a template.
         existing = [existing]
     out[key] = list(existing or []) + [condition]
     return out
+
+
+def rederived(offered: dict, live: dict) -> dict | None:
+    """A condition proposal's config made again from the automation as it is
+    now: the condition it adds is the last one it holds. None when it holds
+    none, or the live automation already has it."""
+    def held(config: dict) -> list:
+        got = config.get("conditions", config.get("condition")) or []
+        return list(got) if isinstance(got, list) else [got]
+
+    adds = held(offered)[-1:]
+    if not adds or adds[0] in held(live):
+        return None
+    return with_condition(live, adds[0])
 
 
 # ---------------------------------------------------------------------------
@@ -350,7 +365,8 @@ def _refusal(entry: dict, pattern: dict, days: list[str],
     if band_hours(pattern["from_hour"], pattern["to_hour"]) <= blocked:
         return ("this automation already stands down over those hours, so "
                 "there is nothing to add")
-    refusal = automation_writer._protected_refusal(entry["config"], patterns)
+    refusal = automation_writer._protected_refusal(entry["config"], patterns,
+                                                   before=entry["config"])
     return refusal or ""
 
 
@@ -417,5 +433,5 @@ def build(snap: dict, rows: list[dict] | None = None, tz=None,
 
 __all__ = ["ALL_HOURS", "DAY_SETS", "MAX_ROWS", "SOURCE", "WEEKDAYS",
            "WEEKENDS", "band_hours", "blocked_hours", "build",
-           "index_automations", "time_condition", "title_for",
+           "index_automations", "rederived", "time_condition", "title_for",
            "why_for", "with_condition"]

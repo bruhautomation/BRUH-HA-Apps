@@ -122,6 +122,7 @@ STATE_MAX_ROWS = MAX_FINDINGS
 # Far more than the list, because it is one short line each and losing the
 # oldest entry is how a problem you answered in spring comes back in autumn.
 MAX_SETTLED = 1000
+SETTLED_NEWEST = 250        # never pruned, whatever they are
 MAX_TEXT = 200
 MAX_DETAIL = 600
 MAX_FIX = 600
@@ -315,6 +316,9 @@ def normalize(text: str) -> str:
 # holds this lock across its whole load→mutate→write; an RLock because
 # settle_and_clear writes both files through nested helpers.
 _LOCK = threading.RLock()
+# Set in the thread that is changing the store: what it cannot read, it may
+# not write over (`atomic_write.read_json`).
+_CHANGING = threading.local()
 
 
 def _mutates(fn):
@@ -322,15 +326,28 @@ def _mutates(fn):
     @functools.wraps(fn)
     def wrapped(*args, **kwargs):
         with _LOCK:
-            return fn(*args, **kwargs)
+            outer = getattr(_CHANGING, "on", False)
+            _CHANGING.on = True
+            try:
+                return fn(*args, **kwargs)
+            finally:
+                _CHANGING.on = outer
     return wrapped
 
 
+def _read(path: Path):
+    return atomic_write.read_json(path,
+                                  for_write=getattr(_CHANGING, "on", False))
+
+
+def readable() -> bool:
+    """Whether an empty list means no findings, rather than a file that is
+    there and could not be read."""
+    return _read(FINDINGS_FILE) is not None or not FINDINGS_FILE.exists()
+
+
 def _load() -> list[dict]:
-    try:
-        data = json.loads(FINDINGS_FILE.read_text(encoding="utf-8"))
-    except (OSError, ValueError):
-        return []
+    data = _read(FINDINGS_FILE)
     items = data.get("findings") if isinstance(data, dict) else None
     if not isinstance(items, list):
         return []
@@ -841,7 +858,12 @@ def publish_state() -> None:
     when nothing has changed since the last boot — the alternative is a
     sensor reporting last week until the first new finding lands.
     """
-    _publish_state(_load())
+    try:
+        rows = _load()
+    except OSError as exc:
+        log.warning("could not read %s: %s", FINDINGS_FILE, exc)
+        return
+    _publish_state(rows)
 
 
 def _unique_ts(used: set[int]) -> int:
@@ -1176,6 +1198,24 @@ def shown_words(entry: dict) -> dict:
     return out
 
 
+def _costs(row: dict) -> str:
+    """`importance.class_of` with the names map's device classes, read as
+    the card's own word is (`server._importance_of`): without them a leak
+    or smoke sensor, or a freezer, is a feature like any other."""
+    import corrections  # noqa: PLC0415 — the store imports no producer eagerly
+    names = _names_now()
+
+    def of(eid: str, key: str) -> str:
+        own = names.get(eid)
+        return str(own.get(key) or "") if isinstance(own, dict) else ""
+
+    return importance.class_of(
+        row, lambda eid: of(eid, "class"),
+        lambda eid: (eid.split(".", 1)[0] == "sensor"
+                     and bool(corrections.record_floor(
+                         eid, name=of(eid, "name")))))
+
+
 def shown(entry: dict) -> dict:
     """``entry`` as every surface the household reads shows it: its words
     through `shown_words` and its step through `shown_fix`. The one door
@@ -1184,7 +1224,15 @@ def shown(entry: dict) -> dict:
     "nothing is needed") is shown by none of them."""
     entry = entry if isinstance(entry, dict) else {}
     out = {**entry, **shown_words(entry)}
-    out["fix"] = shown_fix(out)
+    fix = shown_fix(out)
+    waiting = (out.get("status") in ("open", "needs_you", "triaging")
+               and str(out.get("kind") or "problem") == "problem"
+               and out.get("source") not in PLAIN_EXEMPT)
+    if waiting and not str(fix or "").strip():
+        # The look answered the check's errand and wrote no step of its own:
+        # the check's still stands, and "no step" below would be untrue.
+        fix = shown_fix({**out, "triage": {}})
+    out["fix"] = fix
     # A card that says brAIn can fix it carries the change it would make
     # (#1686): with no step left to show, it is not offered as fixable.
     if not str(out["fix"] or "").strip():
@@ -1192,10 +1240,8 @@ def shown(entry: dict) -> dict:
             out["fixable"] = False
         # And an open problem never leaves "what to do" blank (#1683): when
         # nothing is to be done, it says so and which choices there are.
-        if (out.get("status") in ("open", "needs_you", "triaging")
-                and str(out.get("kind") or "problem") == "problem"
-                and out.get("source") not in PLAIN_EXEMPT):
-            cls = importance.class_of(out)
+        if waiting:
+            cls = _costs(out)
             if str(out.get("severity") or "") == "critical" \
                     or cls in ("security", "safety"):
                 out["fix"] = NO_STEP_AT_STAKE.format(
@@ -2549,7 +2595,13 @@ def sweep_inbox(shape=None) -> list[dict]:
     # One write for the whole sweep, not one per finding: a study session
     # that files five would otherwise rewrite the store five times, which on
     # an SD card is five erase cycles for one batch of results.
-    added = add_many(shape(pending) if shape else pending)
+    try:
+        added = add_many(shape(pending) if shape else pending)
+    except OSError as exc:
+        # The disk will not give the list or take it. The files wait, and
+        # whoever only came to read the list still gets an answer.
+        log.warning("could not file the findings inbox: %s", exc)
+        return []
     for path in swept:
         try:
             path.unlink()
@@ -2898,14 +2950,15 @@ def coerce(obj: dict) -> dict | None:
 
 
 def _prune(items: list[dict]) -> list[dict]:
-    """Cap the store, dropping oldest SETTLED entries first: an open finding
-    is live work, and losing it silently is how a real problem disappears
-    without ever being fixed."""
+    """Cap the store, dropping oldest SETTLED entries first, then the oldest
+    ones brAIn set aside: an open finding is live work, and losing it
+    silently is how a real problem disappears without ever being fixed."""
     if len(items) <= MAX_FINDINGS:
         return items
-    settled = [f for f in items if f.get("status") in ("fixed", "ignored")]
-    settled.sort(key=lambda f: int(f.get("settled_at") or f.get("ts") or 0))
-    drop = {id(f) for f in settled[:len(items) - MAX_FINDINGS]}
+    spare = [f for f in items if f.get("status") in ("fixed", "ignored", "held")]
+    spare.sort(key=lambda f: (f.get("status") == "held",
+                              int(f.get("settled_at") or f.get("ts") or 0)))
+    drop = {id(f) for f in spare[:len(items) - MAX_FINDINGS]}
     return [f for f in items if id(f) not in drop][-MAX_FINDINGS:]
 
 
@@ -5451,7 +5504,8 @@ def settled_title(entry: dict) -> str:
 
 def _remember_settled(shaped: dict, kind: str, when: int = 0,
                       note: str = "", key: str = "",
-                      release: str | None = None, answers: int = 0) -> None:
+                      release: str | None = None, answers: int = 0,
+                      at_level: float | None = None) -> None:
     """Write the answer into the ledger, replacing anything under that key.
 
     ``key`` is normally derived from the text, which is the only key any
@@ -5491,18 +5545,20 @@ def _remember_settled(shaped: dict, kind: str, when: int = 0,
             causes = sorted({*(clean_cause(c) for c in earlier), cause} - {""})
     # The level a battery was acknowledged at, read off the check's own
     # sentence ("8% as of …"): going further down than that is news
-    # (`checks/devices.battery_low`).
-    at_level = None
+    # (`checks/devices.battery_low`). ``at_level`` is the one the answer it
+    # replaces was given at, when there is no row left to read it off.
+    if kind not in RIGHT_KINDS:
+        at_level = None
     if kind == "accepted" and str(shaped.get("source") or "") == "check:dev.battery_low":
         m = re.match(r"\s*(\d+(?:\.\d+)?)%", str(shaped.get("detail") or ""))
-        at_level = float(m.group(1)) if m else None
+        at_level = float(m.group(1)) if m else at_level
     # And the signal a faint Bluetooth device was answered at ("hears it at
     # -95 dBm"): much fainter than that is news.
     if (kind in RIGHT_KINDS
             and str(shaped.get("source") or "") == "check:net.bluetooth_faint"):
         m = re.search(r"hears it at (-?\d+(?:\.\d+)?) dBm",
                       str(shaped.get("detail") or ""))
-        at_level = float(m.group(1)) if m else None
+        at_level = float(m.group(1)) if m else at_level
     ledger.append({
         **recurrence,
         **({"at_level": at_level} if at_level is not None else {}),
@@ -5563,7 +5619,7 @@ def _remember_settled(shaped: dict, kind: str, when: int = 0,
         new = clean_items(ledger[-1].get("items"))
         if old and any(i.startswith("entry:") for i in new):
             ledger[-1]["items"] = clean_items(new + old)
-    _write_settled(ledger[-MAX_SETTLED:])
+    _write_settled(_prune_settled(ledger))
 
 
 def answered_checks() -> dict[str, dict[str, dict]]:
@@ -5814,16 +5870,30 @@ def lapse_settled(sources: set[str], keep_keys: set[str],
 
 
 def _load_settled() -> list[dict]:
-    try:
-        data = json.loads(SETTLED_FILE.read_text(encoding="utf-8"))
-    except (OSError, ValueError):
-        return []
+    data = _read(SETTLED_FILE)
     items = data.get("settled") if isinstance(data, dict) else None
     return [e for e in items if isinstance(e, dict)] if isinstance(items, list) else []
 
 
 def _write_settled(items: list[dict]) -> None:
     atomic_write.write_json(SETTLED_FILE, {"settled": items})
+
+
+def _prune_settled(ledger: list[dict]) -> list[dict]:
+    """Cap the ledger. An Ignore is for good, so what goes first is the
+    oldest answer that no longer holds anything back, then the oldest Done
+    or To Do, and an Ignore last. The newest answers stay whatever they
+    are: they are what the next pass, and each rule's record, read."""
+    over = len(ledger) - MAX_SETTLED
+    if over <= 0:
+        return ledger
+    now = time.time()
+    oldest = sorted(ledger, key=lambda e: int(e.get("ts") or 0))
+    old = oldest[:-SETTLED_NEWEST]
+    old.sort(key=lambda e: (_suppresses(e, now),
+                            e.get("kind") not in RIGHT_KINDS))
+    drop = {id(e) for e in old[:over]}
+    return [e for e in ledger if id(e) not in drop]
 
 
 def scorecard(release: str | None = None, keep=None) -> list[dict]:
@@ -5988,8 +6058,13 @@ def remember_answer(key: str, text: str, kind: str, *, note: str = "",
     text = str(text or "").strip()
     if not key or not text or kind not in SETTLE_KINDS:
         return False
+    # What the answer it replaces was about: the caller has the words only.
+    prior = next((e for e in _load_settled() if e.get("key") == key), None) or {}
     _remember_settled({"text": text, "source": source,
-                       "source_title": source_title}, kind, note=note, key=key)
+                       "source_title": source_title,
+                       "entity_id": prior.get("entity_id") or "",
+                       "items": prior.get("items")}, kind, note=note, key=key,
+                      at_level=prior.get("at_level"))
     return True
 
 
@@ -6057,7 +6132,15 @@ def merge_settled(entries: list[dict]) -> int:
     The ledger is what stops the analyst re-reporting an answered problem,
     so a migration that dropped it would replay every dismissal the old
     install had already bought off.
+
+    Each answer keeps its own kind and what it was about, because the kind
+    is how long it holds (`_suppresses`): "it is on my To Do" read as Wrong
+    silences the check for good. An answer still waiting on a chore comes
+    in already over, since the To Do list is not in the export: the
+    problem is raised again here if it is still there, rather than hidden
+    behind a chore this install does not have.
     """
+    now = int(time.time())
     ledger = _load_settled()
     known = {str(e.get("key") or "") for e in ledger}
     added = 0
@@ -6068,25 +6151,42 @@ def merge_settled(entries: list[dict]) -> int:
         if not key or key in known:
             continue
         kind = entry.get("kind")
+        kind = kind if kind in SETTLE_KINDS else "ignored"
+        lapsed = int(entry.get("lapsed_at") or 0) \
+            or (now if kind == "accepted" else 0)
+        causes = entry.get("causes")
+        causes = [c for c in map(clean_cause, causes) if c] \
+            if isinstance(causes, list) else []
         ledger.append({
             "key": key,
             "text": textclip.clip(str(entry.get("text") or ""), MAX_TEXT),
-            "kind": kind if kind in ("fixed", "ignored") else "ignored",
-            "ts": int(entry.get("ts") or 0) or int(time.time()),
+            "kind": kind,
+            "ts": int(entry.get("ts") or 0) or now,
             "note": str(entry.get("note") or "").strip()[:MAX_NOTE],
             # The release it was answered under there, when it said one;
             # never this install's, which it was not answered under.
             **({"release": release_of(entry)}
                if release_of(entry) != UNKNOWN_RELEASE else {}),
             **({"wrong_at": _wrong_at(entry) or int(entry.get("ts") or 0)
-                or int(time.time())}
-               if (kind if kind in ("fixed", "ignored") else "ignored")
-               == "ignored" else {}),
+                or now, "wrong_count": int(entry.get("wrong_count") or 1)}
+               if kind == "ignored" else {}),
+            **({"lapsed_at": lapsed} if lapsed and kind in RIGHT_KINDS
+               else {}),
+            **({"causes": causes} if causes and kind == "ignored" else {}),
+            "source": str(entry.get("source") or "")[:64],
+            "source_title": str(entry.get("source_title") or "")[:120],
+            "entity_id": str(entry.get("entity_id") or "")[:255],
+            **({"items": clean_items(entry.get("items"))}
+               if clean_items(entry.get("items")) else {}),
+            **({"headline": textclip.clip(str(entry["headline"]), MAX_TEXT)}
+               if entry.get("headline") else {}),
+            **({"at_level": float(entry["at_level"])}
+               if isinstance(entry.get("at_level"), (int, float)) else {}),
         })
         known.add(key)
         added += 1
     if added:
-        _write_settled(ledger[-MAX_SETTLED:])
+        _write_settled(_prune_settled(ledger))
     return added
 
 
@@ -6560,8 +6660,10 @@ def annotate(ts: int, line: str) -> dict | None:
     the safety lane's "the sensor reported dry at 03:14" — where rewriting
     the detail would lose what the row first said and a second row would
     be a second card about one event. Capped at the store's own detail
-    limit by dropping from the FRONT of what came after the original, so
-    the first sentence (what happened) is the one that survives.
+    limit by dropping what is already there from its END, so the first
+    sentence (what happened) and this one (how it stands now) both survive:
+    a leak sensor that kept dropping off the network filled the card, and
+    "reported dry" was the sentence that did not fit.
     """
     line = str(line or "").strip()
     if not line:
@@ -6572,6 +6674,9 @@ def annotate(ts: int, line: str) -> dict | None:
             continue
         detail = str(entry.get("detail") or "").strip()
         merged = f"{detail} {line}".strip() if detail else line
+        if len(merged) > MAX_DETAIL:
+            head = textclip.shorten(detail, MAX_DETAIL - len(line) - 1)
+            merged = f"{head} {line}".strip()
         entry["detail"] = textclip.shorten(merged, MAX_DETAIL)
         _write(items)
         return _shape(entry)

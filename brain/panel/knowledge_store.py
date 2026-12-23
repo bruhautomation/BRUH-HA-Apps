@@ -470,20 +470,22 @@ def prompt_block() -> str:
     carries the homeowner's reason after ``DEAD_END_SEP``, which is the
     same rejection said at more length, not a second one).
     """
-    lines: list[str] = [q["text"] for q in
-                        reversed(list_questions("dismissed")[-PROMPT_DEAD_ENDS:])]
+    rows = [(q["last_asked"], q["text"])
+            for q in list_questions("dismissed")[-PROMPT_DEAD_ENDS:]]
     try:
-        # Newest last there, newest first here, so the two halves interleave
-        # in one order rather than one of them reading backwards.
-        lines += list(reversed(hypotheses.dead_ends(PROMPT_DEAD_ENDS)))
+        rows += [(e["settled_at"] or e["ts"], hypotheses.dead_end_line(e))
+                 for e in hypotheses.list_all("rejected")]
     except OSError:
         # An unreadable queue is a thinner prompt, never a card that failed
         # to generate: this is the half that has another half.
         pass
 
+    # Newest first over both halves, and cut to the cap only after they are
+    # merged: twenty dismissed questions used to fill it before the queue,
+    # the half with the reasons, was read at all.
     at: dict[str, int] = {}
     kept: list[str] = []
-    for line in lines:
+    for _when, line in sorted(rows, key=lambda r: -r[0]):
         key = normalize(line.split(hypotheses.DEAD_END_SEP, 1)[0])
         if not key:
             continue
@@ -499,8 +501,7 @@ def prompt_block() -> str:
             continue
         at[key] = len(kept)
         kept.append(line)
-        if len(kept) >= PROMPT_DEAD_ENDS:
-            break
+    kept = kept[:PROMPT_DEAD_ENDS]
     if not kept:
         return ""
 

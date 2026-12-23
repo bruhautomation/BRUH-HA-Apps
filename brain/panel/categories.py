@@ -431,6 +431,29 @@ def refresh_styles(html: str) -> str:
     return _STYLE_RE.sub(lambda _m: STYLE_TAG, text, count=1)
 
 
+# No network for a card's document, wherever it is drawn: the sandbox keeps
+# it out of the page around it and does not stop a request, and a card is
+# written by a run that read the house's own words.
+CARD_CSP = ('<meta http-equiv="Content-Security-Policy" content="default-src '
+            "'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; "
+            'img-src data: blob:; font-src data:">')
+_DOCTYPE_RE = re.compile(r"(?:\s|<!--(?:(?!-->).)*-->)*<!doctype[^>]*>",
+                         re.I | re.S)
+
+
+def sealed(html: str) -> str:
+    """The card's HTML for a dashboard, CARD_CSP before anything the card
+    wrote (only its doctype comes first, or the card is drawn in quirks
+    mode). `cardDoc` in app.js does the same for the card in the panel.
+    `brainLive` is there and does nothing: no reading reaches a dashboard,
+    and a card's script that calls it must not stop at the call."""
+    text = str(html or "")
+    match = _DOCTYPE_RE.match(text)
+    at = match.end() if match else 0
+    return (text[:at] + CARD_CSP
+            + "<script>window.brainLive=function(){};</script>" + text[at:])
+
+
 def inject_styles(html: str) -> str:
     """The card's HTML with CARD_STYLES prepended, once.
 

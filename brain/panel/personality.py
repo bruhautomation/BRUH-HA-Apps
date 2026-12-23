@@ -249,8 +249,12 @@ def normalise(data) -> dict:
     # A stored voice that no longer reads as one (an older parser stored
     # "says so" off "…the persona now says so.") is re-read from the
     # household's own notes, newest first, or dropped — every prompt and
-    # finding quotes this field (#640).
-    if out["voice"] and not _voice_holds(out["voice"]):
+    # finding quotes this field (#640). One typed in ⚙ (`voice_typed`) is
+    # the household's words and stands: "Google UK English Female (Natural)"
+    # is a name no test of its shape would pass.
+    if out["voice"] and data.get("voice_typed") is True:
+        out["voice_typed"] = True
+    elif out["voice"] and not _voice_holds(out["voice"]):
         out["voice"] = _voice_from_growth(out["growth"])
     stamp = data.get("updated_at")
     if isinstance(stamp, (int, float)) and not isinstance(stamp, bool) and stamp > 0:
@@ -390,6 +394,7 @@ def _set_voice(data: dict, voice: str) -> None:
                              if v.lower() != before.lower()]
                             + [before])[-REPLACED_MAX:]
     data["voice"] = voice
+    data.pop("voice_typed", None)
 
 
 def save(name, persona, path: str | None = None, voice=None) -> dict:
@@ -423,6 +428,7 @@ def save(name, persona, path: str | None = None, voice=None) -> dict:
         data["persona"] = _block(persona, PERSONA_MAX)
         if isinstance(voice, str):
             _set_voice(data, _one_line(voice, VOICE_MAX))
+            data["voice_typed"] = True
         data["updated_at"] = int(time.time())
         data["morph_import"] = False
         _write(data, target)

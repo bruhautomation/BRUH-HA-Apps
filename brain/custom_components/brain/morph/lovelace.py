@@ -52,7 +52,9 @@ EVENT = "lovelace_updated"
 
 
 def key_of(url_path: str | None) -> str:
-    return url_path or "default"
+    """The default dashboard is `lovelace` once Home Assistant has moved it
+    to an entry of its own (`_dashboard`), and one key here either way."""
+    return "default" if url_path in (None, "", "lovelace") else url_path
 
 
 def url_of(key: str) -> str | None:
@@ -101,13 +103,12 @@ def dashboards(hass: HomeAssistant) -> dict:
 
 def _dashboard(hass: HomeAssistant, key: str):
     boards = dashboards(hass)
-    url = url_of(key)
-    if url in boards:
-        return boards[url]
-    # The default dashboard migrated to a "lovelace" entry on newer cores.
+    # Newer cores move a customised default dashboard to a "lovelace" entry.
+    # The one under None is still there, empty and never shown, so the entry
+    # is asked first, as Home Assistant's own commands do.
     if key == "default" and "lovelace" in boards:
         return boards["lovelace"]
-    return None
+    return boards.get(url_of(key))
 
 
 def mode_of(board) -> str:
@@ -118,7 +119,10 @@ def describe(hass: HomeAssistant) -> list[dict]:
     """Every dashboard, for the layer's menu and brAIn's ⚙ › Dashboard."""
     morphed = set(read_morphed())
     out = []
-    for url, board in dashboards(hass).items():
+    boards = dashboards(hass)
+    for url, board in boards.items():
+        if url is None and "lovelace" in boards:
+            continue  # the empty one left behind (`_dashboard`)
         key = key_of(url)
         cfg = getattr(board, "config", None) or {}
         title = (cfg.get("title") if isinstance(cfg, dict) else None) or ("Overview" if url in (None, "lovelace") else url)
@@ -200,6 +204,10 @@ async def set_morphed(hass: HomeAssistant, key: str, on: bool) -> dict:
     if on and mode_of(board) != "storage":
         return {"ok": False, "error": "This dashboard is kept in YAML files, which Home Assistant cannot "
                                       "save. brAIn can change dashboards made in Home Assistant's own editor."}
+    if on and await load_config(hass, key) is None:
+        return {"ok": False, "error": "Home Assistant still makes this dashboard by itself, so there is nothing "
+                                      "here to change yet. Edit it with the pencil at the top, choose Take "
+                                      "control, and then let brAIn change it."}
     keys = set(await hass.async_add_executor_job(read_morphed))
     keys.add(key) if on else keys.discard(key)
     await hass.async_add_executor_job(write_morphed, sorted(keys))

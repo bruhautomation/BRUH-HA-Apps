@@ -107,6 +107,27 @@ def house_tz() -> dt.tzinfo:
         return dt.timezone.utc
 
 
+def zha_devices(rows: list) -> list:
+    """``zha/devices``'s rows with each ``last_seen`` in its own zone. ZHA
+    writes it as the house's clock with no offset (`time.localtime`), while
+    every other bare stamp Home Assistant gives is UTC, which is how
+    `parse_ts` reads one: in Los Angeles a device heard five minutes ago
+    read as silent for eight hours. Called where the rows are read."""
+    tz = house_tz()
+    out = []
+    for row in rows:
+        seen = row.get("last_seen") if isinstance(row, dict) else None
+        if isinstance(seen, str) and seen:
+            try:
+                at = dt.datetime.fromisoformat(seen.replace("Z", "+00:00"))
+            except ValueError:
+                at = None
+            if at is not None and at.tzinfo is None:
+                row = {**row, "last_seen": at.replace(tzinfo=tz).isoformat()}
+        out.append(row)
+    return out
+
+
 def clock(value: Any) -> str:
     """A time of day for a `detail` line ('2:20 PM' or '14:20'), in the
     house's zone and clock."""
@@ -2163,13 +2184,18 @@ def load_yaml_file(path: str) -> Any:
     nothing, which is the honest answer, not a crash.
     """
     try:
-        import yaml
-    except ImportError:
-        return None
-    try:
         with open(path, "r", encoding="utf-8") as fh:
             text = fh.read()
     except OSError:
+        return None
+    return load_yaml_text(text, path)
+
+
+def load_yaml_text(text: str, path: str = "the text") -> Any:
+    """`load_yaml_file` for text already in hand."""
+    try:
+        import yaml
+    except ImportError:
         return None
 
     class _Loader(yaml.SafeLoader):

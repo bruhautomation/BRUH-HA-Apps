@@ -34,11 +34,10 @@ Samba can reach it — and that copy is the only route out.
 
 **Redacted at write time, never at export time.** A redaction applied on
 the way out is a redaction that never ran for the file somebody found by
-another route. The rules are `brain-report.sh`'s, and
-`tests/test_capture.py` drives the shell's `redact()` and this module's
-against the same fixture strings, because two implementations of "what a
-credential looks like" is one too many and the one nobody runs is the one
-that drifts.
+another route. The rules for a string are `journal.scrub`'s, the one rule
+set every report, issue and picture reads, because two implementations of
+"what a credential looks like" is one too many and the one nobody runs is
+the one that drifts.
 
 **Capped, oldest first.** `CAPTURE_MAX_FILES` runs, because this is a
 sample and not an archive: fifty houses' worth of prompt is plenty to see
@@ -63,6 +62,7 @@ import time
 from pathlib import Path
 
 import atomic_write
+import journal
 
 log = logging.getLogger("brain.capture")
 
@@ -95,19 +95,6 @@ MAX_NOTE = 400
 # Redaction
 # ---------------------------------------------------------------------------
 
-# The same shapes `brain-report.sh`'s `redact()` and `journal.scrub`
-# look for, kept as one list so a fourth can only be added in one place.
-_TEXT_RULES = (
-    (re.compile(r"sk-ant-[A-Za-z0-9_\-]{8,}"), "[redacted]"),
-    (re.compile(r"(Bearer[ =:]+)[A-Za-z0-9._\-]{8,}"), r"\1[redacted]"),
-    (re.compile(r"eyJ[A-Za-z0-9_\-]{20,}\.[A-Za-z0-9_\-]{10,}"
-                r"\.[A-Za-z0-9_\-]{10,}"), "[redacted]"),
-    # A cloud account's id ("accountId: 884213"): `journal.ACCOUNT_ID_RE`.
-    (re.compile(r'(^|[^A-Za-z0-9_.])((?:account|user|customer|client|member'
-                r'|subscriber|tenant)[_-]?id"?[ \t]*[:=][ \t]*"?)'
-                r'[A-Za-z0-9][A-Za-z0-9._@-]*', re.I), r"\1\2[redacted]"),
-)
-
 # The shell does this one textually, over `"token": "…"` in a JSON file.
 # Here the object is still an object, so it is done structurally — which
 # catches the same fields and cannot be fooled by whitespace. The names are
@@ -116,10 +103,36 @@ SECRET_KEYS = frozenset((
     "access_token", "refresh_token", "token", "api_key", "oauth_token",
     "value",
 ))
+# Keys whose value is blanked whatever its length or type: a password is as
+# short as somebody made it, and a coordinate is a number.
+ALWAYS_SECRET_KEYS = frozenset((
+    "password", "passwd", "passphrase", "passcode", "client_secret", "secret",
+    "webhook_id", "latitude", "longitude",
+))
+_SECRET_ENDINGS = ("_password", "_passphrase", "_passcode", "_secret", "_psk")
 # A short string under a secret-shaped key is a setting, not a credential
 # ("value": "on"), and blanking it would make the entry unreadable for
 # nothing. The shell's own rule is the same number.
 SECRET_MIN = 8
+
+
+def _named(value: dict) -> set:
+    """The keys of one object whose value gives itself away only by its name:
+    `"code": "4821"`, a lock's `usercode`, a mesh's `network_key`. The text
+    rules read the name beside the value, so the object is written the way a
+    report would write it and read back."""
+    flat = {k: v for k, v in value.items() if isinstance(k, str) and (
+        (isinstance(v, str) and 0 < len(v) <= 200)
+        or (isinstance(v, (int, float)) and not isinstance(v, bool))
+        or (isinstance(v, list) and 4 <= len(v) <= 64
+            and all(isinstance(n, int) for n in v)))}
+    if not flat:
+        return set()
+    try:
+        seen = json.loads(journal.scrub(json.dumps(flat, ensure_ascii=False)))
+    except (TypeError, ValueError):
+        return set()
+    return {k for k in flat if seen.get(k) == "[redacted]"}
 
 
 def redact(value):
@@ -132,19 +145,25 @@ def redact(value):
     """
     if isinstance(value, dict):
         out = {}
+        named = _named(value)
         for key, item in value.items():
             if (isinstance(key, str) and key.lower() in SECRET_KEYS
                     and isinstance(item, str) and len(item) >= SECRET_MIN):
                 out[key] = "[redacted]"
                 continue
-            out[key] = redact(item)
+            if (isinstance(key, str)
+                    and (key.lower() in ALWAYS_SECRET_KEYS
+                         or key.lower().endswith(_SECRET_ENDINGS))
+                    and isinstance(item, (str, int, float))
+                    and not isinstance(item, bool) and item != ""):
+                out[key] = "[redacted]"
+                continue
+            out[key] = "[redacted]" if key in named else redact(item)
         return out
     if isinstance(value, list):
         return [redact(v) for v in value]
     if isinstance(value, str):
-        for pattern, replacement in _TEXT_RULES:
-            value = pattern.sub(replacement, value)
-        return value
+        return journal.scrub(value)
     return value
 
 
@@ -218,7 +237,7 @@ def record(run_id: str, *, source: str, category: str = "",
         "run_id": run_id,
         "source": str(source or "")[:32],
         "category": str(category or "")[:64],
-        "question": str(question or "")[:600],
+        "question": redact(str(question or ""))[:600],
         "model": str(model or "")[:64],
         "gather_mode": str(gather_mode or "")[:32],
         "prompt_chars": int(prompt_chars or 0),

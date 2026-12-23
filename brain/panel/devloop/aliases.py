@@ -70,9 +70,10 @@ name: a card given `name:` in dashboard.yaml, "Ben" out of "Ben's room",
 the first word of the person "Ben Smith", or the word left of "Ben door"
 once the device words are gone; and brAIn's brief writes the same name
 in free text ("ben's door is open"). So the map also holds every word of
-a person's name, the owner in a possessive name, the words of a sleep,
-door, window or room-presence sensor's name that are neither Home
-Assistant's vocabulary nor common English, and the names Morph's own
+a person's name, the owner in a possessive name, the words of a
+tracker's or a zone's name and of a sleep, door, window or room-presence
+sensor's name that are neither Home Assistant's vocabulary, common
+English nor a gadget's (`_DEVICE_WORDS`), and the names Morph's own
 configuration gives (a card's or a section's name, a group's label, and
 any `person`/`sleeper`/`people` value). A common English word is never
 learnt from these, so "Doors", "People" and "Kids" stay readable.
@@ -91,6 +92,7 @@ from __future__ import annotations
 import json
 import os
 import re
+import unicodedata
 from pathlib import Path
 
 import atomic_write
@@ -151,6 +153,9 @@ ENTITY_RE = re.compile(r"\b([a-z_]+)\.([a-z0-9_]+)\b")
 # The person-ish identifiers notify services carry, and the companion
 # app's own prefix: `notify.mobile_app_brians_phone` is a name in an id.
 _MOBILE_RE = re.compile(r"\bmobile_app_[a-z0-9_]+\b")
+# A snake_case word outside an entity id: an object id on its own, an
+# ESPHome event, a topic. Home Assistant makes them out of names.
+_SLUG_RE = re.compile(r"(?<![A-Za-z0-9_])[a-z0-9]+(?:_[a-z0-9]+)+(?![A-Za-z0-9_])")
 
 
 def is_generic(name: str, kind: str) -> bool:
@@ -209,10 +214,13 @@ _PART_RE = re.compile(r"[^\W\d_]{3,}")
 
 
 # Our own products, which a report names to say what it is about: the
-# vendor word, each BRUH add-on's name and slug, brAIn and Morph.
+# vendor word, each BRUH add-on's name and slug, brAIn and Morph. And Home
+# Assistant, whose `zone.home` is called "Home" in every house that never
+# changed it: read as a household's, it turned the product into "Zone 1
+# Assistant".
 PRODUCT_NAMES = frozenset(
     " ".join(str(w).split()).casefold()
-    for w in ("BRUH", "brAIn", "Morph",
+    for w in ("BRUH", "brAIn", "Morph", "Home", "Home Assistant",
               *(s["name"] for s in CATALOG), *(s["key"] for s in CATALOG)))
 
 
@@ -222,24 +230,40 @@ def is_product(name: str) -> bool:
     return " ".join(str(name or "").split()).casefold() in PRODUCT_NAMES
 
 
+# What a router calls the things on its network, and Home Assistant itself:
+# a maker's or a gadget's word, which says nothing about who lives here. A
+# word that is also a person's or a pet's name (Alexa, Echo, Pixel) is not
+# on it.
+_DEVICE_WORDS = frozenset("""
+    android apple assistant bambu chromecast esp esphome espressif galaxy
+    gateway google home hue ikea ipad iphone ipod lan macbook mini nas nest
+    playstation raspberry ring roku samsung shelly sonos synology tplink
+    tuya unifi wlan xbox xiaomi zigbee
+""".split())
+
+
 def _common(word: str) -> bool:
     """A word that names nothing in particular: Home Assistant's own
-    vocabulary, a common English word or one of our product names."""
-    return is_generic(word, "thing") or is_ordinary(word, "thing") or is_product(word)
+    vocabulary, a common English word, a gadget's or a maker's, or one of
+    our product names."""
+    return (is_generic(word, "thing") or is_ordinary(word, "thing") or is_product(word)
+            or word.casefold() in _DEVICE_WORDS)
 
 
 def name_parts(name: str, kind: str, eid: str = "", klass: str = "") -> list[tuple[str, str]]:
     """The words inside a name that are a person's or a room's own, as
     ``(word, kind)``: every word of a person's name; the owner of a
-    possessive ("Ben" in "Ben's room"); and what a sleep, door, window or
-    presence sensor's name says beyond the device ("Ben" in "Ben door").
+    possessive ("Ben" in "Ben's room"); and what a tracker's, a zone's, or a
+    sleep, door, window or presence sensor's name says beyond the device
+    ("Ben" in "Ben door" and "Ben phone").
     Never a common English word or Home Assistant's vocabulary."""
     name = str(name or "")
     out: list[tuple[str, str]] = []
     if kind == "person":
         out += [(w, "person") for w in _PART_RE.findall(name) if not is_generic(w, "thing")]
     out += [(w, "person") for w in _POSSESSIVE_RE.findall(name) if not _common(w)]
-    if klass in _ABOUT_CLASSES or _SLEEP_RE.search(f"{eid} {name}"):
+    if (klass in _ABOUT_CLASSES or kind in ("device_tracker", "zone")
+            or _SLEEP_RE.search(f"{eid} {name}")):
         out += [(w, "name") for w in _PART_RE.findall(_POSSESSIVE_RE.sub("", name))
                 if not _common(w)]
     return [(w, k) for w, k in out if w.casefold() != name.casefold()]
@@ -358,6 +382,21 @@ def _used_as_name(text: str, start: int, end: int, kinds: frozenset) -> bool:
     return bool(_LINE_LEAD_RE.fullmatch(head) and _LINE_TAIL_RE.fullmatch(tail))
 
 
+# Names that are also words code is written with (`grace_period`, `will_topic`,
+# `page_size`): inside an id they are somebody only when the house has that id.
+_CODE_WORDS = frozenset("""
+    ace art bell blue chance chip field frost grace grant gray grey hunter
+    king lane major mark may moon page park pat price rain ray reed snow star
+    victor will
+""".split())
+
+
+def _slug(name: str) -> str:
+    """A one-word name the way an id spells it: lower case, no accents."""
+    plain = unicodedata.normalize("NFKD", name)
+    return "".join(c for c in plain if not unicodedata.combining(c)).casefold()
+
+
 def _file() -> Path:
     return data_dir() / "aliases.json"
 
@@ -440,8 +479,7 @@ class Aliases:
             row = names.get(eid) or {}
             if isinstance(row, dict):
                 domain = eid.split(".", 1)[0]
-                found += name_parts(str(row.get("name") or ""),
-                                    "person" if domain in PERSONAL_KINDS else domain,
+                found += name_parts(str(row.get("name") or ""), domain,
                                     eid, str(row.get("class") or ""))
                 found += name_parts(str(row.get("area") or ""), "room")
         for real, kind in house_config_names():
@@ -455,6 +493,24 @@ class Aliases:
                     and not is_generic(real, kind) and not is_product(real):
                 known.add(real.casefold())
                 self.name(real, kind)
+        self._unlearn(names or {}, found)
+
+    def _unlearn(self, names: dict, found: list[tuple[str, str]]) -> None:
+        """Forget the ordinary words an earlier release took for a person:
+        every word of a router's "The Print Server" was learnt as one, and
+        the map is kept. Only where the people can be read, so a word that
+        IS somebody's name stays while Home Assistant is away."""
+        people = {str((row or {}).get("name") or "").strip().casefold()
+                  for eid, row in names.items()
+                  if str(eid).startswith("person.") and isinstance(row, dict)}
+        if not people:
+            return
+        keep = people | {w.casefold() for w, _ in found}
+        for key in [k for k in self.names if k.startswith("person:")]:
+            word = key.split(":", 1)[1]
+            if _PART_RE.fullmatch(word) and _common(word) and word.casefold() not in keep:
+                del self.names[key]
+                self.dirty = True
 
     # -- applying ----------------------------------------------------------
 
@@ -490,12 +546,24 @@ class Aliases:
         # it names (their domain words are where it stands as a name).
         ordinary: dict[str, set] = {}
         strict_names: set[str] = set()
+        # Who lives here, as an id spells them: {word: (alias, common word)}.
+        people: dict[str, tuple[str, bool]] = {}
         for key, alias in self.names.items():
             kind, real = key.split(":", 1)
             if len(real) >= MIN_NAME and not is_generic(real, kind) \
                     and not is_product(real):
-                folded = real.casefold()
+                folded = real.casefold().replace("\u2019", "'")
                 lookup.setdefault(folded, alias)
+                if kind in ("person", "name") and _PART_RE.fullmatch(real):
+                    word = _common(real) or folded in _CODE_WORDS
+                    people.setdefault(_slug(real), (alias, word))
+                    if not word:  # "Zoes bike", "Bens room"
+                        lookup.setdefault(_slug(real), alias)
+                        for owner in (folded + "s", _slug(real) + "s"):
+                            if not _common(owner):
+                                lookup.setdefault(owner, alias)
+                elif kind == "person" and len(joined := "".join(folded.split())) > 5:
+                    lookup.setdefault(joined, alias)
                 if is_ordinary(real, kind):
                     ordinary.setdefault(folded, set()).add(kind)
                 else:
@@ -505,7 +573,7 @@ class Aliases:
 
         def _name(m: re.Match) -> str:
             word = m.group(1)
-            folded = word.casefold()
+            folded = word.casefold().replace("\u2019", "'")
             if folded in PRODUCT_NAMES:
                 return word
             if (folded in kinds and word.islower()
@@ -516,8 +584,22 @@ class Aliases:
 
         if len(lookup) > len(PRODUCT_NAMES):
             pattern = re.compile(
-                r"(?<![\w])(" + "|".join(re.escape(r) for r in sorted(
+                r"(?<![\w])(" + "|".join(re.escape(r).replace("'", "['\u2019]") for r in sorted(
                     lookup, key=len, reverse=True)) + r")(?![\w])", re.IGNORECASE)
             text = pattern.sub(_name, text)
+        if people and "_" in text:
+            objects = {eid.split(".", 1)[1] for eid in self.ids if "." in eid}
+
+            def _in_slug(m: re.Match) -> str:
+                # A common word ("will", "grace") in an id is code's own
+                # unless the house has that very id.
+                parts = m.group(0).split("_")
+                for i, part in enumerate(parts):
+                    alias, common = people.get(part) or people.get(
+                        part.removesuffix("s")) or ("", False)
+                    if alias and (not common or m.group(0) in objects):
+                        parts[i] = alias.casefold().replace(" ", "_")
+                return "_".join(parts)
+            text = _SLUG_RE.sub(_in_slug, text)
         text = _MOBILE_RE.sub("mobile_app_device", text)
         return re.sub(r"\x00(\d+)\x00", lambda m: parked[int(m.group(1))], text)

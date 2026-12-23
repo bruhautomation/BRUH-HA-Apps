@@ -56,6 +56,7 @@ import logging
 import os
 import re
 import time
+import unicodedata
 
 import atomic_write
 import onboarding
@@ -151,7 +152,15 @@ def fingerprint(title: str) -> str:
     the failure "never re-propose an answered idea" exists to prevent.
     `proposals.key_for` makes the same call for the same reason one store
     over, on the config rather than the sentence.
+
+    A title in another alphabet keeps its own letters: the letters a to z
+    alone left nothing of it, so every such idea was the same card.
     """
+    text = unicodedata.normalize("NFKC", str(title or "")).lower()
+    if any(c >= "\u0250" and c.isalpha() for c in text):
+        return " ".join("".join(
+            c if unicodedata.category(c)[0] in "LMN" else " "
+            for c in text).split())
     return _WORD.sub(" ", str(title or "").lower()).strip()
 
 
@@ -176,8 +185,11 @@ def _existing_keys() -> set[str]:
 
 
 def _answered_keys(data: dict) -> set[str]:
-    return {str(e.get("key") or "") for e in data.get("answered") or []
-            if isinstance(e, dict)}
+    """The key each was answered under, and the one its title has now: a row
+    from before a title kept its other letters holds only the a to z of it."""
+    rows = [e for e in data.get("answered") or [] if isinstance(e, dict)]
+    return ({str(e.get("key") or "") for e in rows}
+            | {fingerprint(e.get("title") or "") for e in rows}) - {""}
 
 
 def known_keys() -> set[str]:

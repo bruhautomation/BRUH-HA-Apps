@@ -405,7 +405,8 @@ def closest_action(service: str, services, domains=None) -> str:
 def _steps_calling(config: dict, service: str) -> list[tuple[int, bool, dict]]:
     """Every step of an automation's or script's actions that calls
     ``service``: ``(top-level step index, is that step itself, the step)``,
-    so a card can name the step a person counts to."""
+    so a card can name the step a person counts to. A step that is switched
+    off is counted and never named."""
     steps = config.get("actions", config.get("action",
                                              config.get("sequence")))
     steps = [steps] if isinstance(steps, dict) else steps
@@ -413,6 +414,9 @@ def _steps_calling(config: dict, service: str) -> list[tuple[int, bool, dict]]:
         return []
     out = []
     for i, step in enumerate(steps):
+        if _disabled(step):
+            continue
+        step = _enabled_only(step)
         for node in walk(step):
             if isinstance(node, dict) and str(
                     node.get("action") or node.get("service") or ""
@@ -464,6 +468,7 @@ def _top_step_calling(config: dict, missing: list[str]) -> str:
     if not isinstance(steps, list):
         return ""
     hits = [i for i, st in enumerate(steps) if isinstance(st, dict)
+            and not _disabled(st)
             and str(st.get("action") or st.get("service") or "").strip()
             .lower() in missing]
     return f"action/{hits[0]}" if len(hits) == 1 else ""
@@ -494,7 +499,8 @@ def dead_service(snap: dict, now: float) -> list[dict]:
     for kind, items in (("Automation", _automations(house)),
                         ("Script", _scripts(house))):
         for item in items:
-            missing = sorted(s for s in _service_calls(item["config"])
+            missing = sorted(s for s in
+                             _service_calls(_enabled_only(item["config"]))
                              if s not in services)
             if not missing:
                 continue
@@ -2019,7 +2025,10 @@ def condition_never_passes(snap: dict, now: float) -> list[dict]:
         if state.get("state") == "off":
             continue
         last_ran = (state.get("attributes") or {}).get("last_triggered")
-        ran_age = age_days(last_ran, now) if last_ran else None
+        # One that has never run is as old as its registry entry: a rule made
+        # yesterday for an empty house has not had its day yet.
+        ran_age = age_days(last_ran or (house.registry.get(eid) or {})
+                           .get("created_at"), now)
         if ran_age is not None and ran_age < CONDITION_PASSED_DAYS:
             continue
         config = configs.get(item["key"].split(".", 1)[1]) or {}
@@ -2637,7 +2646,9 @@ def forgotten_off(snap: dict, now: float) -> list[dict]:
         out.append({
             "text": f"{_label('Automation', item)} has been switched off "
                     "for a long time",
-            "detail": f"Off since {when(state.get('last_changed'))}. "
+            # A restart of Home Assistant stamps `last_changed` afresh.
+            "detail": "Off since at least "
+                      f"{when(state.get('last_changed'))}. "
                       "Automations get disabled to debug something and "
                       "forgotten.",
             "fix": "Turn it back on, or delete it if it is not coming back.",
@@ -2673,12 +2684,18 @@ def duplicate(snap: dict, now: float) -> list[dict]:
             continue
         if not house.should_report(item["entity_id"], "auto.duplicate"):
             continue
+        off = [i for i in (first, item) if (house.states.get(i["entity_id"])
+                                            or {}).get("state") == "off"]
         out.append({
             "text": f"{_label('Automation', item)} is a copy of "
                     f"'{first['alias']}'",
-            "detail": "Same triggers, conditions and actions. Both run every "
-                      "time, which doubles notifications and races on "
-                      "anything that toggles.",
+            "detail": "Same triggers, conditions and actions. "
+                      + ("Both run every "
+                         "time, which doubles notifications and races on "
+                         "anything that toggles." if not off else
+                         "One of them is switched off, so only the other "
+                         "runs." if len(off) == 1 else
+                         "Both are switched off, so neither runs."),
             "fix": "Delete one, or change what makes them different.",
             "severity": "info",
             "fixable": True,
@@ -2778,10 +2795,25 @@ def trigger_unavailable(snap: dict, now: float) -> list[dict]:
             continue  # a switched-off automation is auto.forgotten_off's
         broken: dict[str, float] = {}
         retired: dict[str, str] = {}
+        # Whether something else can still start it: a trigger that watches
+        # no entity (a time, an event), one watching an entity that is
+        # there and answering or a whole area or device, or one written
+        # for an entity going away or coming back.
+        starts = False
         for trig in _triggers(item["config"]):
-            if _waits_on_unavailable(trig):
+            if _disabled(trig):
                 continue
-            for eid in _watched(house, trig):
+            watched = _watched(house, trig)
+            target = trig.get("target")
+            starts = starts or not watched or any(
+                (house.states.get(e) or {}).get("state")
+                not in (None, "unavailable") for e in watched) or (
+                isinstance(target, dict)
+                and any(v for k, v in target.items() if k != "entity_id"))
+            if _waits_on_unavailable(trig):
+                starts = True
+                continue
+            for eid in watched:
                 if "." not in eid:
                     continue
                 st = house.states.get(eid)
@@ -2841,13 +2873,20 @@ def trigger_unavailable(snap: dict, now: float) -> list[dict]:
         out.append({
             "text": f"{_label('Automation', item)} is triggered by an "
                     "entity that is not reporting",
-            "detail": _sentence(join_names(said) + ", so this automation "
-                                "cannot fire. It is switched on, so nothing "
-                                "else will tell you."),
+            "detail": _sentence(join_names(said) + (
+                f", so {'it' if len(names) == 1 else 'they'} cannot start "
+                "this automation. Whatever else starts it is not affected."
+                if starts else
+                ", so this automation cannot fire. It is switched on, so "
+                "nothing else will tell you.")),
             "fix": "Fix or replace the device behind that entity, or point "
                    "the trigger at one that works."
                    + (" " + _retired_fix(house, retired) if retired else ""),
-            "severity": "serious",
+            # A leak or smoke sensor that starts nothing is serious however
+            # many others are still listened to.
+            "severity": "serious" if not starts or any(
+                house._never_covered(e, "auto.trigger_unavailable")
+                for e in names) else "warning",
             "fixable": True,
             "entity_id": subject,
             "evidence": evidence_for(names, "unavailable for days"),

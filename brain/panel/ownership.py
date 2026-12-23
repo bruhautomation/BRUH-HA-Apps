@@ -598,6 +598,25 @@ def from_loopback(request) -> bool:
     return peer_is_loopback(_peer(request))
 
 
+# What this container calls itself when it asks the panel something.
+_OWN_NAMES = frozenset(("127.0.0.1", "localhost", "[::1]"))
+
+
+def from_a_website(request) -> bool:
+    """Is a loopback caller a page the container's own Chromium has open?
+
+    A run here can open any website, and that page's requests to
+    http://127.0.0.1:8099 arrive over loopback like a hook's. A browser says
+    which page is asking (Origin) on every write and every websocket, and a
+    name a website points at this container is in Host. A hook, a script and
+    the MCP server send neither; the panel's own page, opened in here for a
+    picture, sends its own."""
+    host = request.headers.get("Host", "")
+    origin = request.headers.get("Origin")
+    return (host.rsplit(":", 1)[0] not in _OWN_NAMES
+            or (origin is not None and origin != f"http://{host}"))
+
+
 # The Supervisor's address on the hassio network: Home Assistant's ingress
 # proxy, which every request from the panel page comes through (HA's add-on
 # docs: an ingress server allows 172.30.32.2 and nothing else). Nothing in

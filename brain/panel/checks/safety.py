@@ -56,6 +56,8 @@ def _since(value, now: float) -> str:
     hours = max(0.0, now - ts) / 3600
     if hours < 1:
         return " for under an hour"
+    if hours < 1.5:
+        return " for about an hour"
     if hours < 48:
         return f" for about {int(round(hours))} hours"
     return f" for about {int(round(hours / 24))} days"

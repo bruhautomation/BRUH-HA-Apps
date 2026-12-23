@@ -14,22 +14,23 @@ configuration:
   enable_insights:
     name: Insights tab
     description: >-
-      Show the Insights tab, and let cards regenerate on their schedule.
-      Turning this off stops every scheduled Claude run. Findings and
-      Proposals stay either way: the house checks cost nothing to run and
-      still file there.
+      Show your insight cards, and let them regenerate on their schedule.
+      Needs you stays either way, and brAIn still runs Claude for what the
+      house checks and your devices raise. To pause that too, switch off
+      Automatic insights in brAIn's Settings, Model & usage.
   auto_launch_claude:
     name: Start Claude in the terminal
     description: >-
-      Open Claude Code automatically when you open the classic terminal on
-      the Ask tab. Off
-      gives you a plain shell, with `claude` available to run yourself.
+      Open Claude Code automatically when you open the terminal on the Ask
+      tab. Off opens a menu instead, which starts Claude, goes back to an
+      earlier conversation or gives you a plain shell.
   auto_generate_context:
     name: Write CLAUDE.md for your config
     description: >-
       Keep /config/CLAUDE.md up to date with a summary of your entities,
       areas and integrations, so Claude starts every conversation already
-      knowing the shape of your home.
+      knowing the shape of your home. Off, brAIn leaves the file as it is,
+      your own included.
   enable_ha_mcp_server:
     name: Home Assistant tools
     description: >-
@@ -98,8 +99,8 @@ configuration:
     description: >-
       A notify service (like notify.mobile_app_your_phone) that gets a
       message whenever brAIn files a new finding — something it thinks is
-      broken in your home. Leave empty for no notifications; the Findings
-      tab and the brain_finding event work either way.
+      broken in your home. Leave empty for no notifications; Needs you
+      and the brain_finding event work either way.
   findings_notify_min_severity:
     name: Notify from severity
     description: >-
@@ -107,8 +108,8 @@ configuration:
       service. "critical" (the default) keeps your phone for the things
       that cannot wait — a leak, a freeze, a hub that has stopped
       answering, which are also the only ones brAIn will remind you about
-      a second time. Everything else waits in Insights › Needs you, in your
-      to-do list and in Home Assistant's Repairs. Set it back to
+      a second time. Everything else waits in Insights › Needs you and in
+      Home Assistant's Repairs. Set it back to
       "serious" for the old behaviour, where a dying battery is pushed
       once as well.
   notify_quiet_start:
@@ -243,7 +244,7 @@ configuration:
     name: Protected entities
     description: >-
       Entities brAIn may never act on, from any face — the terminal, the
-      chat, Fix it, voice and automations. One entity id per line
+      chat, a fix you apply, voice and automations. One entity id per line
       (lock.front_door), or a whole domain (alarm_control_panel.*). They can
       still be looked at; a service call that targets one, or an area or
       device that contains one, is refused, and while the list is set Claude
@@ -272,37 +273,47 @@ configuration:
   model:
     name: Claude model
     description: >-
-      Model to use, e.g. claude-opus-5 or claude-sonnet-5. Leave blank to
-      use whatever your Claude Code login defaults to.
+      Leave blank and brAIn picks a model for each job. A model typed here,
+      e.g. claude-opus-5 or claude-sonnet-5, runs every job instead.
   generation_timeout_minutes:
     name: Insight timeout
     description: >-
       How long a single insight run may take before it is abandoned.
   access_share:
     name: Access /share
-    description: Let brAIn read and write Home Assistant's share folder.
+    description: >-
+      Let brAIn read and write Home Assistant's share folder. Off, the
+      folder stays mounted, but brAIn is told to leave it alone and
+      Claude's file tools are refused it. A shell command could still
+      reach it.
   access_media:
     name: Access /media
-    description: Let brAIn read and write your media folder.
+    description: >-
+      Let brAIn read and write your media folder. Off works as it does for
+      /share.
   access_backup:
     name: Read backups
     description: >-
       Let brAIn read (never write) your backup folder, so it can tell you
-      what is in a backup and when it was taken.
+      what is in a backup and when it was taken. Off works as it does for
+      /share.
   access_addon_configs:
     name: Access other add-on configs
     description: >-
       Let brAIn read and edit the configuration folders of your other
-      add-ons — needed to debug them, and a wide door.
+      add-ons — needed to debug them, and a wide door. Off works as it does
+      for /share.
   access_addons:
     name: Access local add-ons
     description: >-
-      Let brAIn read and edit add-ons you are developing locally.
+      Let brAIn read and edit add-ons you are developing locally. Off works
+      as it does for /share.
   additional_directories:
     name: Extra folders
     description: >-
-      Additional paths to mount into the add-on, one per line, for config
-      that lives outside the usual places.
+      Folders to point brAIn at, one per line, such as /share/projects or
+      /media/nas. Each has to be inside /config or one of the folders
+      switched on above; a folder elsewhere on the machine cannot be added.
   persistent_apk_packages:
     name: Alpine packages to keep
     description: >-
@@ -323,5 +334,5 @@ network:
     Web terminal, direct access. Off by default and not needed for normal
     use — the terminal is already a tab in the panel. Assign a port only
     for something like a wall tablet that opens the terminal directly. It
-    is password-protected either way; the password is in the add-on log
-    and at /data/terminal-credential.
+    is password-protected either way: the user is brain, and the password
+    is kept in /data/terminal-credential inside the add-on.

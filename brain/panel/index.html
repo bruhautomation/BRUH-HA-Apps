@@ -3,6 +3,8 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<!-- A card's chart cannot take its frame to another site (`cardDoc`). -->
+<meta http-equiv="Content-Security-Policy" content="frame-src 'self'">
 <title>brAIn</title>
 <link rel="icon" href="favicon.svg" type="image/svg+xml">
 <link rel="stylesheet" href="style.css?v={{VERSION}}">
@@ -170,7 +172,7 @@
   <button id="statusDot" class="btn icon statusdot" data-state="watching"
           aria-expanded="false" aria-label="brAIn status"><span class="sdot" aria-hidden="true"></span></button>
 
-  <button id="settingsBtn" class="btn icon hidden" data-tip="Settings">
+  <button id="settingsBtn" class="btn icon hidden" data-tip="Settings" aria-label="Settings">
     <svg viewBox="0 0 24 24" class="ico" aria-hidden="true"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.6 1.6 0 0 0 .3 1.8l.1.1a2 2 0 1 1-2.8 2.8l-.1-.1a1.6 1.6 0 0 0-2.7 1.1V21a2 2 0 1 1-4 0v-.1A1.6 1.6 0 0 0 8.9 19a1.6 1.6 0 0 0-1.8.3l-.1.1a2 2 0 1 1-2.8-2.8l.1-.1a1.6 1.6 0 0 0-1.1-2.7H3a2 2 0 1 1 0-4h.1A1.6 1.6 0 0 0 4.6 6.9a1.6 1.6 0 0 0-.3-1.8l-.1-.1a2 2 0 1 1 2.8-2.8l.1.1a1.6 1.6 0 0 0 1.8.3H9a1.6 1.6 0 0 0 1-1.5V3a2 2 0 1 1 4 0v.1a1.6 1.6 0 0 0 2.7 1.1l.1-.1a2 2 0 1 1 2.8 2.8l-.1.1a1.6 1.6 0 0 0-.3 1.8V9a1.6 1.6 0 0 0 1.5 1H21a2 2 0 1 1 0 4h-.1a1.6 1.6 0 0 0-1.5 1z"/></svg>
   </button>
 </header>
@@ -235,7 +237,7 @@
   <section id="setup" class="setup hidden">
     <!-- Shown as the first-run gate when there is no credential, AND on
          demand when there is one — from the auth chip and from
-         ⚙ Settings → Claude account. It used to be gated on `authenticated`
+         ⚙ Settings → Account. It used to be gated on `authenticated`
          alone, so the moment a credential existed there was no route back to
          it: a token that died on a Tuesday left the chip saying "Claude auth
          failed" and the panel offering nothing to press. -->
@@ -247,9 +249,9 @@
     <p class="sub">brAIn uses your Claude subscription (Pro or Max) to analyze your home and
       generate live interactive visualizations. Connect once — the credential is stored only inside
       this add-on.</p>
-    <p class="hint">Tip: you can also sign in from the <b>Terminal</b> tab — run
-      <code>ha login</code> (or just <code>claude</code>) there once and brAIn picks the login
-      up automatically.</p>
+    <p class="hint">Tip: you can also sign in from the terminal on the <b>Ask</b> tab — run
+      <code>claude</code> there if it has not started by itself. brAIn picks the login up
+      automatically. If Ask shows the chat, its ⋯ menu has <b>Switch to terminal</b>.</p>
 
     <div class="tabs">
       <button class="btn small tab active" data-pane="guided">Guided sign-in</button>
@@ -293,8 +295,8 @@
     </div>
 
     <div class="pane" data-pane="paste">
-      <p class="hint">Simpler: open the <b>Terminal</b> tab and run <code>claude</code>
-        once — brAIn picks that login up automatically, no pasting. Otherwise run
+      <p class="hint">Simpler: open <b>Ask</b> and sign in to Claude Code in the terminal
+        there — brAIn picks that login up automatically, no pasting. Otherwise run
         <code>claude setup-token</code> anywhere Claude Code is installed and paste the resulting
         <code>sk-ant-oat…</code> token here. It uses your subscription, not API credits.</p>
       <label for="pasteToken">Long-lived token</label>
@@ -437,7 +439,7 @@
             <div class="obcardwhy" id="obTryWhy"></div>
             <div class="obcardfocus">brAIn simulates it over your recorded history first,
               then watches it for a week beside what you actually do. Nothing is written to
-              your house until you apply it on Today.</div>
+              your house until you apply it on Needs you.</div>
           </div>
         </label>
       </div>
@@ -781,7 +783,7 @@
          somebody who opens Ask came to ask. Sending starts a new chat with
          the message; the chats above stay one scroll away. -->
     <form id="chatRailForm" class="chatbar crnewchat">
-      <textarea id="chatRailInput" rows="1" enterkeyhint="send" autocomplete="off"
+      <textarea id="chatRailInput" rows="1" enterkeyhint="enter" autocomplete="off"
                 placeholder="Ask brAIn…" aria-label="Ask brAIn in a new chat"></textarea>
       <button type="submit" class="chatsend" aria-label="Send in a new chat">
         <svg viewBox="0 0 24 24" class="ico" aria-hidden="true"><path d="M12 19V5M6 11l6-6 6 6"/></svg>
@@ -827,7 +829,7 @@
     <div id="chatFinding" class="chatfinding hidden">
       <div class="cfhead">
         <button id="chatFindingText" class="cftext" type="button"
-                title="Show this card on Today"></button>
+                title="Show this card on Needs you"></button>
         <button id="chatFindingClose" class="btn icon" type="button" aria-label="Stop discussing it">
           <svg viewBox="0 0 24 24" class="ico" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18"/></svg>
         </button>
@@ -867,7 +869,7 @@
       </button>
       <input type="file" id="chatFile" class="hidden" accept="image/*" multiple
              aria-label="Choose pictures" tabindex="-1">
-      <textarea id="chatInput" rows="1" enterkeyhint="send" autocomplete="off"
+      <textarea id="chatInput" rows="1" enterkeyhint="enter" autocomplete="off"
                 placeholder="Message brAIn…" aria-label="Message brAIn"></textarea>
       <!-- The mic (#2242): tap to talk, tap again and the words land in the
            box above to edit before sending. The capture is the terminal's
@@ -1234,14 +1236,15 @@
           <h2 class="setsecname">Features</h2>
         </header>
         <div class="setsecbody">
-          <p class="hint">Each switch takes effect at once. Only the development loop and the
-            Claude connector send anything out of this house.</p>
+          <p class="hint">Each switch takes effect at once. Beyond Claude runs, which go to
+            Anthropic, only the development loop and the Claude connector send anything out
+            of this house.</p>
 
           <div class="setgroup featlist">
             <div class="setrow top">
               <label class="check bigcheck"><input id="featMorph" class="tog" type="checkbox" data-feature="morph">
                 <span><b>Morph dashboard</b>
-                <span class="subtext">A dashboard laid out by what matters now, which brAIn designs
+                <span class="subtext">A dashboard of your floors and rooms, which brAIn designs
                   with you. Experimental: actively developed, may be unstable.</span></span></label>
             </div>
 
@@ -1523,9 +1526,8 @@
           <div class="setrow top">
             <label class="check bigcheck"><input id="setTalkFirst" class="tog" type="checkbox">
               <span><b>Talk it through in chat</b>
-              <span class="subtext">When you ask for a timer, an automation change or new scenes,
-              brAIn does it in the conversation. Off, it writes a draft for you to
-              approve.</span></span></label>
+              <span class="subtext">When you ask for a rule, a one-off or new scenes, brAIn does it
+              in a conversation. Off, it writes a draft for you to approve.</span></span></label>
           </div>
           </div>
 
@@ -2123,7 +2125,7 @@
 
 </main>
 
-<div id="modal" class="modal" role="dialog" aria-modal="true">
+<div id="modal" class="modal" role="dialog" aria-modal="true" aria-labelledby="modalTitle">
   <div class="box">
     <header>
       <span id="modalIcon"></span>
@@ -2131,11 +2133,14 @@
       <div class="spacer"></div>
       <button id="modalClose" class="btn icon" data-tip="Close" aria-label="Close">✕</button>
     </header>
-    <iframe id="modalFrame" sandbox="allow-scripts" title="Insight visualization"></iframe>
+    <div id="modalBody">
+      <div id="modalText"></div>
+      <iframe id="modalFrame" sandbox="allow-scripts" title="Insight visualization"></iframe>
+    </div>
   </div>
 </div>
 
-<div id="editModal" class="modal" role="dialog" aria-modal="true">
+<div id="editModal" class="modal" role="dialog" aria-modal="true" aria-labelledby="editTitle">
   <div class="box edit">
     <header>
       <span id="editIcon"></span>
@@ -2172,7 +2177,7 @@
         <textarea id="editPromptText" rows="14" readonly spellcheck="false"></textarea>
       </div>
       <label class="check"><input id="editEnabled" type="checkbox">
-        Enabled — include in auto-refresh and “Refresh all”</label>
+        Enabled: brAIn makes it again on its schedule</label>
       <label for="editHours">Refresh every N hours (empty = the default from ⚙ Settings, 0 = manual only)</label>
       <input id="editHours" type="number" min="0" max="168" step="1" placeholder="default">
       <label for="editTimes">…or run at fixed times daily (overrides the interval — saves tokens)</label>
@@ -2192,7 +2197,7 @@
   </div>
 </div>
 
-<div id="newModal" class="modal" role="dialog" aria-modal="true">
+<div id="newModal" class="modal" role="dialog" aria-modal="true" aria-labelledby="newTitleBar">
   <div class="box edit">
     <header>
       <span>✨</span>
@@ -2223,7 +2228,7 @@
       <input id="newTimes" type="text" maxlength="60" autocomplete="off"
              placeholder="e.g. 07:00, 19:00 (empty = use the interval)">
       <label class="check hidden" id="newEnabledRow"><input id="newEnabled" type="checkbox">
-        Enabled — include in auto-refresh and “Refresh all”</label>
+        Enabled: brAIn makes it again on its schedule</label>
       <div class="row">
         <button id="newSave" class="btn primary">Create &amp; generate</button>
         <button id="newDelete" class="btn ghost danger hidden">Delete insight</button>
@@ -2232,7 +2237,7 @@
   </div>
 </div>
 
-<div id="nameModal" class="modal" role="dialog" aria-modal="true">
+<div id="nameModal" class="modal" role="dialog" aria-modal="true" aria-labelledby="nameTitleBar">
   <div class="box edit">
     <header>
       <span id="nameIcon">✎</span>
@@ -2243,7 +2248,7 @@
     <div class="edit-body">
       <p class="hint">This card came from a question you asked, so it has no recurring prompt to
         edit — just the heading over its title and its icon. To change what the card says, press
-        <b>✎ Refine</b> on it.</p>
+        <b>⋯ › Edit</b> on it.</p>
       <div class="row nowrap">
         <div class="grow">
           <label for="nameName">Name</label>
@@ -2254,8 +2259,8 @@
           <input id="nameIconIn" type="text" maxlength="4" class="iconin" placeholder="✨">
         </div>
       </div>
-      <p class="hint">Want it to keep updating on a schedule? Press <b>＋ Make recurring</b> at
-        the bottom of the card and this question becomes a scheduled insight.</p>
+      <p class="hint">Want it to keep updating on a schedule? Press <b>⋯ › Edit</b> on the card,
+        then <b>Make it recurring</b>, and this question becomes a scheduled insight.</p>
       <div class="row">
         <button id="nameSave" class="btn primary">Save</button>
         <button id="nameDelete" class="btn ghost danger">Delete card</button>
@@ -2268,7 +2273,7 @@
      sent to Claude about the house and what came back — their turns ran
      under the analyst's read-only scoping (or the fixer's), so the chat
      never resumes one; this reader is the whole surface. -->
-<div id="convViewModal" class="modal" role="dialog" aria-modal="true">
+<div id="convViewModal" class="modal" role="dialog" aria-modal="true" aria-labelledby="convViewTitle">
   <div class="box edit">
     <header>
       <span>▤</span>
@@ -2426,7 +2431,7 @@
   </div>
 </div>
 
-<div id="toast" class="toast"></div>
+<div id="toast" class="toast" role="status" aria-live="polite"></div>
 
 <script src="docs.js?v={{VERSION}}"></script>
 <script src="app.js?v={{VERSION}}"></script>

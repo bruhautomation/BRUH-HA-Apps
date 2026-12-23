@@ -177,7 +177,7 @@ import os
 import time
 from typing import Any
 
-from ._util import load_yaml_file
+from ._util import load_yaml_file, zha_devices
 
 log = logging.getLogger("brain.checks")
 
@@ -950,7 +950,7 @@ async def collect(now: float | None = None) -> dict:
 
         try:
             zha = (await ha_data._ws_commands(session, [{"type": "zha/devices"}]))[0]
-            snap["zha_devices"] = zha if isinstance(zha, list) else []
+            snap["zha_devices"] = zha_devices(zha) if isinstance(zha, list) else []
             # ZHA not installed answers with an error, which _ws_commands
             # hands back as None — no ZHA is not an unhealthy ZHA.
             _mark("zha_devices", isinstance(zha, list),

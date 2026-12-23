@@ -42,68 +42,62 @@ house can ask for help before you notice anything's wrong.
 One install, one sidebar panel, one login. Runs on the Claude **Pro** or **Max**
 subscription — or your own API key.
 
-![The brAIn Insights tab: an ask bar, tag filters, and two insight cards — "Why did the
+![Insights › Cards: + New insight and two insight cards — "Why did the
 hallway light come on at 3 am?" with a trace timeline, and "Downstairs dries 15 min before it
-cools" with humidity and temperature charts](https://raw.githubusercontent.com/bruhautomation/BRUH-HA-Apps/main/docs/images/panel-insights.webp)
+cools" with number tiles and humidity and temperature charts](https://raw.githubusercontent.com/bruhautomation/BRUH-HA-Apps/main/docs/images/panel-insights.webp)
 
 ## What it does
 
 | | |
 | --- | --- |
-| **Runs Home Assistant** | 115 native tools for reading and controlling (ESPHome devices, Music Assistant, BRUH Minecraft, BRight, BRUH Print, BRUH Bambu Studio, GardenRX and BRUH Cooking included), 102 administration services for the parts that normally live behind the Settings UI, plus `brain.*` actions, triggers and conditions for your own automations (turn on for a while, snooze, step, cycle, gone quiet, cooldown), and a real shell in `/config` for everything that's still YAML. Areas, floors, labels, devices, entities, integrations, helpers, zones, people, users, backups, dashboards, blueprints, statistics, the energy dashboard — create, rename, move, disable, delete. |
-| **Finds what's broken** | A dead battery, a sensor that quietly stopped reporting, a device stuck unavailable, an automation that can never fire. Every card takes the same answers: **Fix it** (it shows you the plan first and changes nothing until **Apply**, and **Undo** puts the files back), **Add to To Do**, **Dismiss** and **Not a problem** — say why, and it never makes that mistake again in new words. Every one waiting on you is also on Home Assistant's own Repairs page and your phone, with the same buttons. |
-| **Explains your house** | Ask anything and get a card: the answer first, the numbers it rests on, and a chart drawn for your data. **Refine** a card by saying what should change; **Share** it as a picture or add it to a dashboard in one press. **Ideas** suggests the cards your house is missing. |
+| **Runs Home Assistant** | 132 native tools for reading and controlling (ESPHome devices, Music Assistant, BRUH Minecraft, BRight, BRUH Print, BRUH Bambu Studio, GardenRX and BRUH Cooking included), 102 administration services for the parts that normally live behind the Settings UI, plus `brain.*` actions, triggers and conditions for your own automations (turn on for a while, snooze, step, cycle, gone quiet, cooldown), and a real shell in `/config` for everything that's still YAML. Areas, floors, labels, devices, entities, integrations, helpers, zones, people, users, backups, dashboards, blueprints, statistics, the energy dashboard — create, rename, move, disable, delete. |
+| **Finds what's broken** | A dead battery, a sensor that quietly stopped reporting, a device stuck unavailable, an automation that can never fire. Every card leads with the answer that fits it: **Go ahead** where brAIn could make the change itself (it shows you the plan first and changes nothing until **Apply**, and **Undo** puts the files back), or **Add to To Do**. **Snooze** and **Ignore** sit beside it — say why you ignored it, and it does not make that mistake again in new words. Every one waiting on you is also on Home Assistant's own Repairs page and your phone, with the same buttons. |
+| **Explains your house** | Ask anything and keep the answer as a card: the answer first, the numbers it rests on, and a chart drawn for your data. **Edit** a card by saying what should change; **Share** it as a picture or add it to a dashboard. **Suggested reports** lists the cards your house is missing. |
 | **Remembers** | One editable document of durable facts about your home — nicknames, household rhythms, the devices that are meant to behave oddly. Learned from conversations, insight runs and study sessions, and read by every part of brAIn. |
-| **Measures** | Seven things it works out for itself, overnight, from what Home Assistant already records and with no Claude run at all: when the house gets up, what each reading normally is at this hour of this week, how fast each room loses heat, how much of each hour a door is open, what each machine's own power looks like, what you keep doing by hand, and what the electricity did. The **Knowledge** tab shows all seven and how far along each one is — because every one has a floor under it, and weeks of honest silence looks exactly like something being broken. |
-| **Says when it breaks** | The moment a run fails, a daemon dies or a notification cannot be delivered, brAIn writes the evidence down by itself — one plain-text file under `/share/brain/reports/`, redacted, listed under ⚙ → **Problems** with a Copy button, and mirrored as an entry on Home Assistant's own Repairs page. |
+| **Measures** | Seven things it works out for itself, overnight, from what Home Assistant already records and with no Claude run at all: when the house gets up, what each reading normally is at this hour of this week, how fast each room loses heat, how much of each hour a door is open, what each machine's own power looks like, what you keep doing by hand, and what the electricity did. **⚙ › Diagnostics › Measurements** shows all seven and how far along each one is — because every one has a floor under it, and weeks of honest silence looks exactly like something being broken. |
+| **Says when it breaks** | The moment a run fails, a daemon dies or a notification cannot be delivered, brAIn writes the evidence down by itself — one plain-text file under `/share/brain/reports/`, redacted, listed under **⚙ › Diagnostics › Report a problem** with a Share button, and mirrored as an entry on Home Assistant's own Repairs page. |
 | **Talks** | A conversation agent for Assist, answering in a few seconds from a pool of pre-warmed workers, with your memory and an area map already in the prompt. |
 | **Runs your devices** | **ESPHome**: edit, validate, flash over the air and stream logs for every device, from the panel or by asking. **Music Assistant**: control players and clear out the stale speakers Home Assistant can't delete. |
-| **Has a dashboard** | Switch on the **Morph dashboard** in ⚙ › Features and brAIn's sidebar entry opens on **Home**: a dashboard laid out by what matters in the house right now, that you change by holding anything and saying what you want. Any Lovelace card can be hosted, and every change is one commit you can undo. Morph was an app of its own until 4.0; brAIn stops the old app for you and your dashboard, its history and your changes come with it. Experimental. |
-| **Is yours** | ⚙ › Features: **Personality** gives brAIn the name and voice you choose, everywhere; the **Learning loop** lets it improve itself here (nothing leaves the house); the **Development loop** sends its own faults, redacted, to your private repository so its code is fixed upstream. |
-| **Has a terminal** | The real Claude Code CLI in your browser, in two shapes: **Chat** renders it as a conversation that reflows to a phone, **Classic** is a true terminal for anything that draws its own screen. Same session behind both. |
+| **Has a dashboard** | Switch on the **Morph dashboard** in ⚙ › Features and brAIn's sidebar entry opens on **Morph UI**: a dashboard of your floors and rooms that says in a sentence what is going on right now, and that you change by holding anything and saying what you want. Any Lovelace card can be hosted, and every change is one commit you can undo. Morph was an app of its own until 4.0; brAIn stops the old app for you and your dashboard, its history and your changes come with it. Experimental. |
+| **Is yours** | ⚙ › Features: **Personality** gives brAIn the name and voice you choose, everywhere; the **Learning loop** lets it improve itself here (what it learns stays in your house); the **Development loop** sends its own faults, redacted, to your private repository so its code is fixed upstream. |
+| **Has a terminal** | The real Claude Code CLI in your browser, in two shapes: **Terminal**, the one Ask opens as, is a true terminal for anything that draws its own screen, and **Chat** renders it as a conversation that reflows to a phone. Same session behind both. |
 
-![The Findings tab, headed "What's waiting on you": a "Back door battery has reported nothing
+![Insights › Needs you, headed "8 things need you": a "Back door battery has reported nothing
 since 26 July" card and a "Two loft sensors never rejoined after the Zigbee channel change"
-card, each with its evidence, how you'd fix it, and Add to To Do, Dismiss and Not a
-problem](https://raw.githubusercontent.com/bruhautomation/BRUH-HA-Apps/main/docs/images/panel-findings.webp)
+card, each with its evidence, a fix, and Add to To Do, Snooze and
+Ignore](https://raw.githubusercontent.com/bruhautomation/BRUH-HA-Apps/main/docs/images/panel-findings.webp)
 
 ## Try it in one line
 
-In the ask bar on **Home → Insights**:
+On the **Ask** tab, as a chat or in the terminal:
 
 ```
-how quickly does downstairs dry out when the AC turns on?   → a card with the answer
-which of my sensors have stopped reporting?                 → the same, and anything
-                                                              broken lands in Findings
-whenever the front door opens after dark, turn on the hall  → a rule, replayed over the
-light                                                         last month before it's offered
-learn about my energy usage                                 → a study session, filed
-                                                              into memory
-```
-
-![An insight card, "Downstairs dries 15 min before it cools": the answer in bold, five
-number tiles and two charts of humidity and temperature over three cooling
-cycles](https://raw.githubusercontent.com/bruhautomation/BRUH-HA-Apps/main/docs/images/insight-card.webp)
-
-Not quite right? **✎ Refine** → *"compare it with upstairs"*. Want it elsewhere? **↗ Share**
-copies it as a picture or adds it to a dashboard:
-
-![The Share dialog: the card drawn as a picture with Copy picture and Download, and an "On a
-dashboard" section with Dashboard, View and Show pickers and an Add card
-button](https://raw.githubusercontent.com/bruhautomation/BRUH-HA-Apps/main/docs/images/insight-share.webp)
-
-In **Ask** (the chat, or a real terminal), or out loud to Assist:
-
-```
+how quickly does downstairs dry out when the AC turns on?
+which of my sensors have stopped reporting?
 build me a dashboard for the garage with the door, the freezer and the lights
 rename every "Sonoff Switch 3" to what it actually is
 add a DHT22 on GPIO4 to the garage ESPHome sensor and install it
 why didn't the porch light automation fire last night?
 ```
 
-![The Ask tab in chat mode, tracing a 3 am light through the logbook and an automation
-trace, then editing the automation, validating the YAML and reloading the
-domain](https://raw.githubusercontent.com/bruhautomation/BRUH-HA-Apps/main/docs/images/panel-terminal.webp)
+**Save as report** under an answer in the chat keeps it as a card under **Insights › Cards**:
+
+![An insight card, "Downstairs dries 15 min before it cools": the answer in bold, five
+number tiles and two charts of humidity and temperature over three cooling
+cycles](https://raw.githubusercontent.com/bruhautomation/BRUH-HA-Apps/main/docs/images/insight-card.webp)
+
+Not quite right? **⋯ › Edit** → *"compare it with upstairs"*. Want it elsewhere? **⋯ › Share**
+copies it as a picture or adds it to a dashboard:
+
+![The Share dialog: the card drawn as a picture with Copy picture and Download, and an "On a
+dashboard" section with Dashboard, View and Show pickers and an Add card
+button](https://raw.githubusercontent.com/bruhautomation/BRUH-HA-Apps/main/docs/images/insight-share.webp)
+
+The chat shows its working, then the answer:
+
+![The Ask tab in chat mode: a question about a 3 am light, a folded "Worked through 6
+steps", and the answer: the missing brightness, the automation edited, the YAML validated and
+the automations reloaded, with Save as report under it](https://raw.githubusercontent.com/bruhautomation/BRUH-HA-Apps/main/docs/images/panel-terminal.webp)
 
 ## The CLI
 
@@ -143,8 +137,8 @@ documentation — a page per feature with worked examples, the configuration ref
 the changelog.
 
 Two offline copies ship with the add-on and say the same things: [DOCS.md](DOCS.md), which
-Home Assistant renders on the add-on's **Documentation** tab, and the panel's own **Help**
-tab, which is searchable and works with no internet at all.
+Home Assistant renders on the add-on's **Documentation** tab, and the panel's own guide,
+**⚙ › Guide**, which is searchable and works with no internet at all.
 
 ## Credits
 

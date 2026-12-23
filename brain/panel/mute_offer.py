@@ -128,8 +128,8 @@ def plan(scorecard: list[dict], state: dict, now: float, live_ts: set[int],
 # Where a stopped rule is started again, in the panel's own words
 # (`today.FILTER_LABELS`, the History row `today.history` writes for a
 # muted rule). "From the scorecard" named a word the person never sees.
-WHERE_TO_RESTORE = ("To start it again, open History, choose Ignored and "
-                    "press Restore on “Everything like this: {name}”.")
+WHERE_TO_RESTORE = ("To start it again, open History, choose You ignored "
+                    "and press Restore on “Everything like this: {name}”.")
 
 
 def _detail(name: str, wrong: int, total: int, example: str) -> str:
