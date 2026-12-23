@@ -1,5 +1,24 @@
 # Changelog
 
+## 0.6.1
+
+### Changed
+
+- When a printer's camera stops, its box says since when, what to check and offers Try again, instead of an old picture with a Pause button. (#2652)
+- The nozzle and bed temperature sensors show whole degrees. During a print, the details on the Status sensor can be a minute behind; its state and errors are not. (#2678)
+
+### Fixed
+
+- A print that is starting or ending says what it is doing, such as Preparing, Finishing or Paused, instead of "Stage 255". (#2829)
+- A print adds far fewer rows to Home Assistant's history. State changes and errors still show at once. (#2678)
+- How long ago a print ended stays right after the printer drops off the network or the app restarts, and the card and Printers screen agree. (#2651)
+- Every printer temperature on the card and the Printers screen now says °C, and a phone shows the names of all four readings in full. (#2650)
+- Beige, tan and brown filament in the trays is named beige or brown instead of orange, yellow or red. Bright orange is still orange. (#2649)
+- A printer camera that connects but sends nothing now shows as unavailable in Home Assistant, the Status sensor says what to check, and it comes back by itself. (#2735)
+- On printers that only send whole files, such as the A1, jobs stored on the printer now show their picture, get planned looks at named layers, and print. (#2734)
+- Stopping the app no longer logs a shell error, and temporary files left behind by a stop are cleaned up at the next start. (#2796)
+- Installing the app for the first time no longer puts an "integration not found" error in Home Assistant's log. The setup tile still appears after Home Assistant restarts. (#2797)
+
 ## 0.6.0
 
 ### Added
