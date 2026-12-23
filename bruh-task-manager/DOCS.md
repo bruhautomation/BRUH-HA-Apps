@@ -12,8 +12,10 @@ before you do.
 ## The top bar
 
 Four figures for the whole machine: **CPU** (with the last few minutes as a
-line), **Memory** (used of total), **Load** (the 1-minute load average beside
-the number of CPUs), and how long the machine has been **Up**.
+line), **Memory** (used of total, and the same for **Swap**, the space the
+machine moves memory to when it runs short; a machine without swap shows none),
+**Load** (the 1-minute load average beside the number of CPUs), and how long
+the machine has been **Up**.
 
 ## Level 1: every app
 
@@ -121,33 +123,38 @@ and recovering. A measurement on its own is not logged.
 An app using at least the **threshold** share of the machine's CPU (default
 80%) for at least the **time** (default 10 minutes) is marked as running away:
 a banner on the panel, a mark on its row, and the **Runaway app** binary
-sensor turns on. A short burst, like an update or a backup, does not count,
-and a reading the Supervisor could not take does not reset the clock.
+sensor turns on. Every reading in that time has to be that high, and one below
+starts the time again. So a short burst, like an update or a backup, does not
+count, and neither does an app that works in bursts, even when its average is
+high; the sensor's `not_counted` attribute names such an app and says so. A
+reading the Supervisor could not take does not reset the clock.
 
 Every figure is a share of the WHOLE machine, so on a machine with several
 cores an app stuck in a loop on one core is a small share (12.5% on eight
 cores) and would never reach the threshold. So an app that keeps one core
-busy for the same time is marked as running away too, and the reason says
-which of the two it was. The threshold still means what it says.
+busy for the same time is marked as running away too. The reason says which
+of the two it was, and how much of the machine the app used at its most. The
+threshold still means what it says.
 **Nothing is stopped automatically.** What to do is your decision, or an
 automation's.
 
 ## Home Assistant integration
 
 With **Home Assistant integration** on (the default), the add-on installs the
-`bruh_task_manager` integration and Home Assistant offers to set it up. It
-adds, on one *BRUH Task Manager* device:
+`bruh_task_manager` integration. Restart Home Assistant once after installing,
+and it offers to set it up. The integration adds, on one *BRUH Task Manager* device:
 
 | Entity | What it is |
 |---|---|
 | Machine CPU | The whole machine's CPU, %, not this add-on's own |
 | Machine memory used | The whole machine's memory, % (used and total bytes as attributes) |
+| Machine swap used | The whole machine's swap, % (used and total bytes as attributes). 0% on a machine without swap |
 | Busiest app | The app using the most CPU, averaged over the last five minutes, held steady: another app takes its place only after its average leads clearly for a few minutes, and when no app averages 5% of the machine it reads *Nothing notably busy* (short spikes over 5% do not count). Its slug, average CPU and memory, and the top ten by the same average (not kept in history), as attributes; while the app named is not the top of that list, a `note` says who is higher and why the name has not changed yet |
 | Busiest app CPU | That app's CPU averaged over the same five minutes, % (while nothing is notably busy, the highest app's), with the app's name as an attribute |
 | Most memory | The app using the most memory, with its size in MB and its share of the machine's memory, and the top ten by memory (not kept in history), as attributes |
-| Runaway app | On while an app is running away; the apps (with their slugs and why), the threshold and the time as attributes. When off, the last app that ran away (peak, start, end), or since when none has, and when the add-on last checked |
+| Runaway app | On while an app is running away; the apps (with their slugs and why), the threshold, the time and the `rule` in words as attributes, and `not_counted`: any app whose average is over the limit but that is not running away, when it was last below the limit, and why it does not count. When off, the last app that ran away (peak, start, end), or since when none has, and when the add-on last checked |
 
-The names say whose figures they are: Machine CPU and Machine memory used are the whole
+The names say whose figures they are: Machine CPU, Machine memory used and Machine swap used are the whole
 machine's, the app sensors are about your other apps. A new install gets ids like
 `sensor.bruh_task_manager_cpu`; an entity set up earlier keeps the id Home Assistant
 gave it then (which can start with the device's area, if the device has one) until
