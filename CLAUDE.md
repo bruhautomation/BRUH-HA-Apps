@@ -92,7 +92,7 @@ podman build -t local/brain ./brain
 
 ### Run locally
 ```bash
-podman run -p 8099:8099 -p 7681:7681 -v $(pwd)/config:/config local/brain
+podman run --network host -v $(pwd)/config:/config local/brain   # the panel answers only ingress and loopback: http://127.0.0.1:8099
 ```
 
 ### Checks and tests

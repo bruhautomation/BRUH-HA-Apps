@@ -37,7 +37,10 @@ configuration, and the Home Assistant API as an admin. It signs in to your
 Anthropic account and stores that credential in the add-on's `/data`. It
 is, by design, an agent that can change your home. The security boundary
 is Home Assistant's own authentication: nothing brAIn exposes should be
-reachable without it.
+reachable without it. Its panel answers Home Assistant's ingress proxy and its
+own container, and refuses every other add-on on the internal network, reads
+included. The exceptions are the watchdog's `/api/health` and two routes that
+lend BRUH Browser the sign-in, which check that add-on's token.
 Capture (off by default) records what the analyst was sent and what it
 answered, redacted as it is written, and keeps it in `/data`; nothing reaches
 `/share` until a person presses Export, and nothing leaves the machine at all.
@@ -261,7 +264,7 @@ Things that are working as intended, and are documented rather than fixed:
   take away the one capability the add-on exists for.
 - The brAIn terminal port is unpublished by default and requires HTTP
   Basic auth when published.
-- The panels of BRUH Minecraft, BRight, BRUH Print, BRUH Bambu Studio, BRUH
+- The panels of brAIn, BRUH Minecraft, BRight, BRUH Print, BRUH Bambu Studio, BRUH
   Browser, BRUH Twinkly, BRUH Boxes, BRUH Task Manager and GardenRX take a
   change only from Home Assistant's ingress proxy (or their own container),
   read off the connection's peer address. Being on the add-ons' internal
