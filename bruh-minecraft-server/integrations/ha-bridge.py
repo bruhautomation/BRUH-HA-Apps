@@ -203,12 +203,14 @@ async def skinsrestorer(command: str, received: float | None = None) -> dict[str
 # takes a few more than this and refuses the rest).
 COMMANDS_AT_ONCE = 4
 _COMMANDS = asyncio.Semaphore(COMMANDS_AT_ONCE)
-_LIFE, _HANDS, _ADDONS, _SCRIPTS, _BUILDS, _WORDS = (asyncio.Lock() for _ in range(6))
+_LIFE, _HANDS, _ADDONS, _SCRIPTS, _BUILDS, _PLACES, _WORDS = (asyncio.Lock() for _ in range(7))
 _TURNS = {"backup": _LIFE, "restart": _LIFE, "stop": _LIFE, "rename_world": _LIFE,
           "companion_build": _HANDS, "companion_edit": _HANDS, "companion_undo": _HANDS,
           "addon_install": _ADDONS, "addon_remove": _ADDONS,
           "script_write": _SCRIPTS, "script_remove": _SCRIPTS,
           "build_save": _BUILDS, "build_delete": _BUILDS,
+          "companion_zone": _PLACES, "atlas_label": _PLACES,
+          "companion_identity": _WORDS, "companion_appear": _WORDS, "companion_ask": _WORDS,
           "companion_say": _WORDS, "companion_progress": _WORDS, "companion_bar": _WORDS,
           "companion_thought": _WORDS,
           "command": _COMMANDS, "say": _COMMANDS, "player_action": _COMMANDS}

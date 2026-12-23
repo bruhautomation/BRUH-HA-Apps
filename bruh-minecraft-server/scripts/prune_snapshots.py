@@ -20,8 +20,12 @@ How it changes history, and why it is safe (#2002: the old prune moved
 * The branch moves only when the new newest commit's tree is identical to
   the old one's, and only if the branch has not moved meanwhile.
 * The old branch tip is kept as `refs/bruh-minecraft/before-prune` until
-  the next run, and git's reflog keeps it too, for a day. Nothing is garbage
-  collected here: tidy-backups.sh does that, and leaves what either names.
+  the next run, and git's reflog keeps it too, for a day. A run that drops
+  over `BIG` snapshots also keeps it for a week, under
+  `refs/bruh-minecraft/before-big-prune/<when>`: the first run after an
+  update, a much lower keep count or a clock that was wrong takes out what a
+  person could still restore the day before. Nothing is garbage collected
+  here: tidy-backups.sh does that, and leaves what any of them names.
 * The working tree and the index are never touched: the tree HEAD names is
   the same before and after.
 
@@ -36,10 +40,14 @@ import importlib.util
 import os
 import subprocess
 import sys
+import time
 from pathlib import Path
 
 PRUNED_REF = "refs/bruh-minecraft/pruned"
 BACKUP_REF = "refs/bruh-minecraft/before-prune"
+WEEK_REF = "refs/bruh-minecraft/before-big-prune"
+BIG = 48                 # more dropped at once than an ordinary run ever does
+WEEK_S = 7 * 86400
 
 
 def _load_snapshots():
@@ -110,6 +118,23 @@ def show(commits: list[dict], why: list[str | None], branch: str) -> None:
         print(f"  {c['sha'][:10]}  {when}  {c['kind'] or '-':<22} players={who:<3} {state}")
 
 
+def week_copy(repo: str) -> bool:
+    """Whether a week-long copy is still there, after letting go of one that
+    has had its week. When it was made is in its name, in seconds."""
+    now, there = int(time.time()), False
+    for ref in git(repo, "for-each-ref", "--format=%(refname)", WEEK_REF, check=False).split():
+        made = ref.rsplit("/", 1)[-1]
+        if made.isdigit() and 0 <= now - int(made) < WEEK_S:
+            there = True
+            continue
+        if made.isdigit() and int(made) > now:
+            # Made while the clock was ahead: its week starts now.
+            git(repo, "update-ref", f"{WEEK_REF}/{now}", ref)
+            there = True
+        git(repo, "update-ref", "-d", ref, check=False)
+    return there
+
+
 def rewrite(repo: str, branch: str, tip: str, commits: list[dict],
             why: list[str | None]) -> str:
     oldest_first = list(zip(reversed(commits), reversed(why)))
@@ -142,6 +167,8 @@ def rewrite(repo: str, branch: str, tip: str, commits: list[dict],
         if git(repo, "rev-list", "--count", new_tip).strip() != str(kept):
             raise Refused("the rewritten history does not hold every kept snapshot; nothing was changed")
         git(repo, "update-ref", "-m", "bruh-minecraft: before pruning", BACKUP_REF, tip)
+        if len(commits) - kept > BIG and not week_copy(repo):
+            git(repo, "update-ref", f"{WEEK_REF}/{int(time.time())}", tip)
         # Compare-and-swap: refused if a snapshot landed on the branch meanwhile.
         git(repo, "update-ref", "-m", "bruh-minecraft: pruned old snapshots",
             branch, new_tip, tip)
@@ -163,12 +190,14 @@ def main() -> int:
             return 0
         # The previous run's backup has served its time: one run's worth.
         git(a.repo, "update-ref", "-d", BACKUP_REF, check=False)
+        week_copy(a.repo)
         dropped = sum(1 for w in why if w is None)
         if not dropped:
             return 0
         rewrite(a.repo, branch, tip, commits, why)
         print(f"Pruned {dropped} old snapshot{'' if dropped == 1 else 's'} from {branch[len('refs/heads/'):]}; "
-              f"kept {len(commits) - dropped}. The history before pruning is {BACKUP_REF} until the next prune.")
+              f"kept {len(commits) - dropped}. The history before pruning is "
+              + (f"{WEEK_REF} for a week." if dropped > BIG else f"{BACKUP_REF} until the next prune."))
         return 0
     except Refused as e:
         print(f"Pruning skipped: {e}", file=sys.stderr)

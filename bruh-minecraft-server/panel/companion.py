@@ -674,6 +674,7 @@ class Zones:
 
     def __init__(self, path: Path):
         self.path = Path(path)
+        self._lock = threading.Lock()
 
     def list(self) -> list[dict[str, Any]]:
         data = _read_json(self.path, [])
@@ -699,17 +700,19 @@ class Zones:
         kind = kind if kind in ("family", "companion") else "family"
         clean = {"name": name, "x": x, "z": z, "radius": radius, "dimension": dim,
                  "protect": bool(zone.get("protect", kind != "companion")), "kind": kind}
-        places = [p for p in self.list() if p.get("name") != name]
-        places.append(clean)
-        _atomic_write_json(self.path, places)
+        with self._lock:        # two at once would lose one, a protected one too
+            places = [p for p in self.list() if p.get("name") != name]
+            places.append(clean)
+            _atomic_write_json(self.path, places)
         return clean
 
     def delete(self, name: str) -> bool:
-        places = self.list()
-        kept = [p for p in places if p.get("name") != name]
-        if len(kept) == len(places):
-            return False
-        _atomic_write_json(self.path, kept)
+        with self._lock:
+            places = self.list()
+            kept = [p for p in places if p.get("name") != name]
+            if len(kept) == len(places):
+                return False
+            _atomic_write_json(self.path, kept)
         return True
 
     def protected_at(self, x: float, z: float, dim: str) -> str | None:
