@@ -1159,6 +1159,10 @@ same `/config`, with the same permissions — what differs is only how you see i
   on a phone Ask opens on it, a row opens the conversation, and the back button at
   the top of a conversation returns to it. It holds every conversation you started,
   here or in the classic terminal; picking one replays it and carries on.
+- **Search your chats** in the box over the list: every word you type, anywhere in what
+  you wrote or brAIn answered, in the chat and the terminal alike. It reads the newest
+  200 conversations kept on your Home Assistant and uses no Claude run. Select a result
+  to open that chat.
 - **⋯ holds the rest** — *New chat*, *Your chats* (on a phone), *Session details*,
   *Model*, and the switch to Classic. One button floats over the terminal, *Chat
   options*, not a column of them. Nothing on the page hides brAIn's header.

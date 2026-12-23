@@ -18033,6 +18033,7 @@ async function deleteConversation(c, btn) {
 // The one list, wherever it is on screen.
 function refreshConversationLists() {
   refreshChatRail();
+  if (convFind.q) convSearch();
 }
 
 // The list: a rail beside the transcript on a wide screen, and the page Ask
@@ -18123,9 +18124,15 @@ function renderConvKinds() {
   // it says which kind is showing, and the pills open under it on a press.
   const filter = $("#chatRailFilter");
   const open = chatState.convFilterOpen === true && kinds.length > 1;
-  host.hidden = kinds.length < 2 || !open;
+  host.hidden = kinds.length < 2 || !open || !!convFind.q;
+  // Your own chats are what is searched, so the box is there with them.
+  const find = $("#chatRailSearch");
+  if (find) {
+    find.hidden = !convFind.q
+      && (chatState.convSource !== "you" || !chatState.convs.length);
+  }
   if (filter) {
-    filter.hidden = kinds.length < 2;
+    filter.hidden = kinds.length < 2 || !!convFind.q;
     filter.textContent = "";
     filter.appendChild(el("span", "crfilterlabel", "Filter"));
     filter.appendChild(el("span", "crfiltercur",
@@ -18261,10 +18268,178 @@ function railWelcome() {
   return w;
 }
 
+// One conversation in the list, or among a search's results (`hits`: the
+// lines that matched, and the words to mark in them).
+function convRow(c, hits, words) {
+  // The one you are in is marked rather than hidden: a list that silently
+  // omits the current item makes you wonder where it went. On the list
+  // page it is also the way back into it.
+  const here = !!chatState.sessionId && c.id === chatState.sessionId;
+  const row = el("div", "crrow");
+  const btn = el("button", "critem" + (here ? " active" : ""));
+  btn.type = "button";
+  btn.appendChild(el("span", "ctitle", c.title));
+  (hits || []).forEach((h) => {
+    const line = el("span", "crhit", h.who === "you" ? "You: " : "brAIn: ");
+    markWords(line, convHitText(h.text, words), words);
+    btn.appendChild(line);
+  });
+  const foot = el("div", "crfoot");
+  const mark = c.terminal ? el("span", "crlive", "In the terminal") : convMark(c);
+  if (mark) foot.appendChild(mark);
+  foot.appendChild(el("span", "cwhen", c.age));
+  btn.appendChild(foot);
+  if (here) btn.setAttribute("aria-current", "true");
+  if (c.view_only) {
+    // A card or fix run: a record to read, never a place to type.
+    btn.addEventListener("click", () => viewConversation(c));
+  } else if (c.terminal && chatState.session !== "classic") {
+    // A terminal window is running it: a second process would fork it,
+    // so the row takes you to that window instead.
+    btn.addEventListener("click", () => openTerminalWindow(c.terminal.window_id));
+  } else if (chatState.session === "classic") {
+    // Claude Code's own terminal: the conversation opens in a new window
+    // there, resumed, and whatever the terminal was doing stays put.
+    btn.addEventListener("click", () => openInTerminal({ session_id: c.id }));
+  } else if (here) {
+    btn.addEventListener("click", () => askShow("chat"));
+  } else {
+    btn.addEventListener("click", () => resumeConversation(c));
+  }
+  row.appendChild(btn);
+  // Card and fix runs live in the engine's own store, which this list's
+  // delete cannot reach.
+  if (!c.view_only) row.appendChild(convRowMenu(c));
+  return row;
+}
+
+// ------------------------------------------------- searching your chats
+//
+// The box over the list asks the search Claude itself uses
+// (`conversation_digest.search`): every word, anywhere in what you typed or
+// brAIn wrote back, the terminal's conversations included. It reads files
+// on the house and runs no model. Results take the list's place until the
+// box is cleared, and a chat opened from one leaves them there to go back to.
+const convFind = { q: "", rows: null, failed: false, timer: 0, gen: 0 };
+const CONV_FIND_MAX = 20;   // the route's own ceiling
+
+function convWords(q) {
+  return q.toLowerCase().split(/\s+/).filter(Boolean).slice(0, 8);
+}
+
+// A match can sit anywhere in the server's snippet; a row shows about two
+// lines of it, so the line starts just before the word.
+function convHitText(text, words) {
+  const low = text.toLowerCase();
+  const at = Math.min(...words.map((w) => low.indexOf(w)).filter((i) => i >= 0));
+  if (!Number.isFinite(at)) return clipWords(text, 110);
+  const cut = at > 40 ? text.lastIndexOf(" ", at - 24) + 1 : 0;
+  return (cut ? "…" : "") + clipWords(text.slice(cut), 110);
+}
+
+function markWords(node, text, words) {
+  const low = text.toLowerCase();
+  let at = 0;
+  while (at < text.length) {
+    let next = -1;
+    let len = 0;
+    words.forEach((w) => {
+      const i = low.indexOf(w, at);
+      if (i >= 0 && (next < 0 || i < next || (i === next && w.length > len))) {
+        next = i;
+        len = w.length;
+      }
+    });
+    if (next < 0) break;
+    node.appendChild(document.createTextNode(text.slice(at, next)));
+    node.appendChild(el("mark", null, text.slice(next, next + len)));
+    at = next + len;
+  }
+  node.appendChild(document.createTextNode(text.slice(at)));
+}
+
+async function convSearch() {
+  clearTimeout(convFind.timer);
+  const gen = ++convFind.gen;
+  const q = convFind.q;
+  if (!q) return;
+  let rows = null;
+  try {
+    const out = await api(`api/conversations/search?where=here&limit=${CONV_FIND_MAX}`
+      + `&q=${encodeURIComponent(q)}`, { timeout: 60000 });
+    rows = out.conversations || [];
+  } catch { /* said in the list */ }
+  if (gen !== convFind.gen) return;   // a later search, or the box was cleared
+  convFind.rows = rows;
+  convFind.failed = !rows;
+  renderChatRail();
+}
+
+function renderConvFound(list) {
+  const { rows, failed, q } = convFind;
+  if (failed) {
+    const box = el("div", "crempty");
+    box.appendChild(el("p", null, "The search did not finish."));
+    const again = el("button", "btn small", "Try again");
+    again.type = "button";
+    again.addEventListener("click", () => {
+      convFind.failed = false;
+      renderChatRail();
+      convSearch();
+    });
+    box.appendChild(again);
+    list.appendChild(box);
+    return;
+  }
+  if (!rows) { list.appendChild(el("div", "crempty", "Searching…")); return; }
+  if (!rows.length) {
+    list.appendChild(el("div", "crempty", "Nothing you or brAIn said has all of those words."));
+    return;
+  }
+  list.appendChild(el("h3", "crday", rows.length >= CONV_FIND_MAX
+    ? `The newest ${rows.length}` : rows.length === 1 ? "1 chat" : `${rows.length} chats`));
+  const words = convWords(q);
+  rows.forEach((r) => {
+    // The list's own row where it has one, for what the chat is doing now.
+    const known = chatState.convs.find((c) => c.id === r.id);
+    const d = new Date(r.ended * 1000);
+    list.appendChild(convRow(known || { id: r.id, title: r.title, modified: r.ended,
+      age: d.toLocaleDateString([], { day: "numeric", month: "short",
+        ...(d.getFullYear() === new Date().getFullYear() ? {} : { year: "numeric" }) }) },
+    r.matches, words));
+  });
+}
+
+function convFindSet(value) {
+  let q = value.trim().replace(/\s+/g, " ");
+  if (q.length < 2) q = "";   // one letter is in every chat
+  if (q === convFind.q) return;
+  clearTimeout(convFind.timer);
+  convFind.gen += 1;
+  convFind.q = q;
+  convFind.failed = false;
+  convFind.rows = null;
+  renderConvKinds();
+  renderChatRail();
+  if (q) convFind.timer = setTimeout(convSearch, 450);
+}
+
+$("#chatRailSearch").addEventListener("input", (ev) => convFindSet(ev.target.value));
+$("#chatRailSearch").addEventListener("keydown", (ev) => {
+  if (ev.key === "Enter" && !ev.isComposing) { ev.preventDefault(); convSearch(); }
+  if (ev.key === "Escape" && ev.target.value) {
+    ev.preventDefault();
+    ev.stopPropagation();
+    ev.target.value = "";
+    convFindSet("");
+  }
+});
+
 function renderChatRail() {
   const list = $("#chatRailList");
   if (!list) return;
   list.textContent = "";
+  if (convFind.q) { renderConvFound(list); return; }
   // The list could not be read: said first, over the welcome, so its Try
   // again is on screen above the message box on a phone rather than under
   // it at the foot of the starters.
@@ -18305,41 +18480,7 @@ function renderChatRail() {
       heading = label;
       list.appendChild(el("h3", "crday", label));
     }
-    // The one you are in is marked rather than hidden: a list that silently
-    // omits the current item makes you wonder where it went. On the list
-    // page it is also the way back into it.
-    const here = !!chatState.sessionId && c.id === chatState.sessionId;
-    const row = el("div", "crrow");
-    const btn = el("button", "critem" + (here ? " active" : ""));
-    btn.type = "button";
-    btn.appendChild(el("span", "ctitle", c.title));
-    const foot = el("div", "crfoot");
-    const mark = c.terminal ? el("span", "crlive", "In the terminal") : convMark(c);
-    if (mark) foot.appendChild(mark);
-    foot.appendChild(el("span", "cwhen", c.age));
-    btn.appendChild(foot);
-    if (here) btn.setAttribute("aria-current", "true");
-    if (c.view_only) {
-      // A card or fix run: a record to read, never a place to type.
-      btn.addEventListener("click", () => viewConversation(c));
-    } else if (c.terminal && chatState.session !== "classic") {
-      // A terminal window is running it: a second process would fork it,
-      // so the row takes you to that window instead.
-      btn.addEventListener("click", () => openTerminalWindow(c.terminal.window_id));
-    } else if (chatState.session === "classic") {
-      // Claude Code's own terminal: the conversation opens in a new window
-      // there, resumed, and whatever the terminal was doing stays put.
-      btn.addEventListener("click", () => openInTerminal({ session_id: c.id }));
-    } else if (here) {
-      btn.addEventListener("click", () => askShow("chat"));
-    } else {
-      btn.addEventListener("click", () => resumeConversation(c));
-    }
-    row.appendChild(btn);
-    // Card and fix runs live in the engine's own store, which this list's
-    // delete cannot reach.
-    if (!c.view_only) row.appendChild(convRowMenu(c));
-    list.appendChild(row);
+    list.appendChild(convRow(c));
   }));
   // brAIn's terminal windows on a conversation the list has no row for
   // yet (one a card's Ask started there): Claude processes too, so they

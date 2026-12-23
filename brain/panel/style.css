@@ -2940,6 +2940,15 @@ body.kb-lift:not(.term-classic) #viewTerminal.active {
   .pillseg.crkinds { gap: var(--sp-1) var(--sp-1); padding-bottom: var(--sp-2); }
   .pillseg.crkinds .pill { flex: none; }
 }
+/* The list's search, and a result: the title, then where the words are. */
+.crsearch { flex: none; min-height: 44px; margin: var(--sp-2) var(--sp-3); padding: 0 var(--sp-3);
+  border: 1px solid var(--hairline); border-radius: var(--control-radius);
+  background: var(--surface); color: var(--ink); font: inherit; font-size: 16px; min-width: 0; }
+.crsearch[hidden] { display: none; }
+.crsearch:focus { outline: none; border-color: var(--accent); }
+.crhit { display: block; margin-top: 2px; font-size: var(--fs-meta); line-height: var(--lh-meta);
+  color: var(--ink-2); overflow-wrap: anywhere; }
+.crhit mark { background: color-mix(in srgb, var(--accent) 24%, transparent); color: inherit; }
 /* The one row that stands for every kind: what is showing, and a press to
    change it. The pills open beneath it. */
 .crfilter { flex: none; display: flex; align-items: center; gap: var(--sp-2); width: 100%;

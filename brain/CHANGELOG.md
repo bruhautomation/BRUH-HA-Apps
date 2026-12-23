@@ -2,6 +2,16 @@
 
 All notable changes to **brAIn**, newest first. This project adheres to [Semantic Versioning](https://semver.org).
 
+## 5.5.190
+
+### Added
+
+- Search your chats: a box over the list finds every word you type, anywhere in what you wrote or brAIn answered, in the chat and the terminal alike, and shows the line it was in. It uses no Claude run.
+
+### Changed
+
+- When you ask brAIn about a past conversation, it also finds one by its title, and the search is faster in a house with many long chats.
+
 ## 5.5.189
 
 ### Added
