@@ -69,6 +69,10 @@ class Tree:
         self.device_name = entry.get("name") or "Twinkly"
         if "given_name" in entry:
             self.given_name = entry.get("given_name") or ""
+            # 0.1.x saved the stand-in below as if somebody had typed it, so
+            # lights added then kept it over the name they carry.
+            if self.given_name == "Twinkly" and self.details.get("device_name"):
+                self.given_name = ""
         else:
             # Saved before the two were kept apart: a name that is not the
             # device's own was a Rename here.
@@ -260,7 +264,8 @@ class Trees:
             existing.client = Twinkly(host, self.session)
             tree = existing
         else:
-            tree = Tree({"id": tree_id, "host": host, "details": details}, self.session)
+            tree = Tree({"id": tree_id, "host": host, "details": details, "given_name": "",
+                         "name": details.get("device_name")}, self.session)
             self.items[tree_id] = tree
         await tree.refresh_identity()
         self.save()
