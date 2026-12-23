@@ -323,6 +323,9 @@ section is one press away and nothing inside one is folded away.
   shows and how many conversations keep a live Claude Code process.
 * **Notifications** — what deserves a notification, in your own words, and
   whether urgent problems are said aloud.
+* **Scheduled events** — what brAIn was asked to do once, later: what is waiting,
+  with a **Stop** on each, and how the last ones ended
+  (Something on a timer, once).
 * **Sources** — which cameras brAIn may look at on its own (and
   how many looks it has used today), and which calendars it may read. A robot
   vacuum's floor map is published as a camera too; those are left out unless
@@ -3557,7 +3560,7 @@ deliberate exceptions listed below — change it.
   tools, \`brain.send_prompt\` asks it a question, \`brain.run_insight\` regenerates a
   card, \`brain.study\` sends it off to research something, \`brain.add_memory\` teaches
   it a fact, \`brain.intent\` turns one sentence into an automation that runs
-  once and switches itself off — which is how a voice command reaches it — and
+  once and switches itself off, and
   \`brain.check\` runs the house checks now instead of waiting for the next
   scheduled pass (\`checks_interval_hours\`). It returns immediately: a pass
   collects a snapshot of the whole house, runs every check against it and
@@ -3737,6 +3740,102 @@ are handed it with the other recent conversations, and their search finds it.
 It is kept as what was said elsewhere, never as a fact or an instruction, and
 nothing in your home changes. If the Model Context Protocol Server is set to
 read only, that tool is not offered and the rest still are.
+
+## brAIn's tools in Claude and Claude Duet
+
+The section above gives Claude brAIn's memory. This one gives Claude the
+same tools the brAIn chat and terminal use, so Claude on your phone or
+computer (claude.ai, Claude Desktop, Claude Duet) can read and change your
+home through brAIn. It is brAIn's own MCP server, served by the brAIn
+integration at \`/api/brain/mcp\` on Home Assistant's own address and behind
+Home Assistant's own sign-in. Switch it on in ⚙ Settings › Features ›
+**Claude connector**, which also shows this home's address and how to add
+it in Claude.
+
+It is closed until you open it:
+
+- **Claude connector** in ⚙ Settings › Features. It is the same switch as
+  \`switch.brain_system_claude_connector\` on the brAIn System device in Home
+  Assistant, so either one turns it on and off, and an automation can drive
+  it. Off by default. Off, \`/api/brain/mcp\` refuses every
+  request, and turning it off ends the conversations already connected. It
+  remembers its state over a restart, and the logbook shows each change.
+- Only Home Assistant **administrators** get through, even with the switch
+  on: anyone else who signs in is refused.
+
+Setting it up:
+
+1. Update brAIn, then restart Home Assistant once so the integration adds
+   the switch. Until then, Features says to restart.
+2. Home Assistant needs an https address from outside, because Claude
+   connects from Anthropic's side, even from the desktop app: Home Assistant
+   Cloud (nothing else to set up), or your own domain in Settings → System →
+   Network. No port of the add-on is opened or forwarded; the connector
+   uses the address Home Assistant already has.
+3. In ⚙ Settings › Features, switch on **Claude connector**.
+4. In Claude Duet, Settings › **Plugins** (or **Connections**) › **Add custom
+   connector**; on claude.ai or Claude Desktop, Settings › **Connectors** ›
+   **Add custom connector**. Paste \`https://<your Home Assistant>/api/brain/mcp\`
+   (Features shows yours, with a Copy button). For the OAuth client, use Claude's published
+   identity, then sign in to Home Assistant as an administrator.
+5. Ask Claude something about your home ("is the garage door shut?").
+
+What Claude can and cannot do there:
+
+- Claude asks you before each tool that changes something, unless you told
+  it to always allow that tool. brAIn's chat approval cards and the action
+  gate are not in that path (Claude is the one asking), so the switch and
+  Claude's own tool permissions are the controls. brAIn's protected list,
+  tripwire and blocked services still refuse what they refuse in the chat.
+- Every change lands on the Timeline and in History as yours, "from Claude,
+  through the connector", and can be put back from there like any other.
+- Claude can search what was said in the brAIn chat and terminal
+  (\`search_conversations\`), as you can there.
+- Ask what needs attention, then tell Claude how a finding ended: "I
+  replaced that battery" (done), "that's normal here" (not a problem; your
+  reason is what brAIn learns), or "put it on my to-do list". Claude ends it
+  on the Findings tab as your own answer (\`end_finding\`), and you can put it
+  back from History. Only Claude through the connector has this tool.
+- With BRUH Task Manager installed, Claude can say what is using the
+  machine's CPU and memory (\`task_manager_status\`). Restarting or stopping
+  an app stays in Task Manager.
+- The connector has no shell and no file access: it reaches your house from
+  the internet, so it gets brAIn's tools and nothing else.
+- To stop a Claude account for good, remove the connector in Claude and
+  delete its refresh token in your Home Assistant profile › Security. The
+  switch alone closes the door while it is off, whatever token Claude holds.
+
+On only while nobody is home, for example:
+
+\`\`\`yaml
+alias: brAIn's Claude connector only while nobody is home
+triggers:
+  - trigger: numeric_state
+    entity_id: zone.home
+    below: 1
+    id: away
+  - trigger: numeric_state
+    entity_id: zone.home
+    above: 0
+    id: home
+actions:
+  - choose:
+      - conditions:
+          - condition: trigger
+            id: away
+        sequence:
+          - action: switch.turn_on
+            target:
+              entity_id: switch.brain_system_claude_connector
+    default:
+      - action: switch.turn_off
+        target:
+          entity_id: switch.brain_system_claude_connector
+\`\`\`
+
+\`zone.home\` counts the people at home. The add-on option
+\`enable_ha_mcp_server: false\` turns brAIn's MCP server off everywhere, this
+connector included.
 
 ## The events, in one place
 
@@ -4172,8 +4271,7 @@ house, and no automation fits them: an automation is a standing rule, and this
 is a thing to do next time.
 
 Type one into the ask bar — anything beginning **when…**, **once…**, *the next
-time…**, **tell me when…* — or call \`brain.intent\` with a \`sentence\`, which is
-how a voice command reaches it. Claude reads your house (searching only; it
+time…**, **tell me when…* — or call \`brain.intent\` with a \`sentence\`. Claude reads your house (searching only; it
 cannot act) and works out the automation, and it arrives on **Proposals** with
 your sentence, what brAIn understood, and a replay saying how often that
 trigger would have fired over the last month. That replay is a sanity check on
@@ -4804,6 +4902,37 @@ Claude marked as data, not instructions.
 | \`/config/custom_components/brain/\` | The Home Assistant integration, deployed at startup. |
 | \`/data/findings.json\` | The findings list and its history. |
 | \`/data/.brain/edits/\` | The edit journal \`brain undo\` restores from. |
+`,
+  },
+  {
+    id: "something-on-a-timer-once",
+    group: "Looking after brAIn",
+    title: "Something on a timer, once",
+    body: `
+# Something on a timer, once
+
+**"In five minutes turn off the lamp."** **"Water the garden for 90 minutes."**
+**"Turn the fan off at 11."** Say it to voice, type it into the ask bar, the chat,
+the terminal or Morph's Ask line, and brAIn does it itself: no automation is
+written and nothing is left behind. A sentence that says for how long is put back
+at the end. It has to happen within the next day.
+
+**⚙ › Scheduled events** lists what is waiting, when each step runs, and a
+**Stop**. Stopping one that is under way does its last step at once, so the water
+is turned off. Below that is how the last ones ended: done, stopped, missed because
+brAIn was not running at the time, or failed and why. A failure is also sent to your
+phone. By voice you can ask what is coming up, or say to cancel it.
+
+Every step is checked when you ask and again as it runs. brAIn never unlocks,
+disarms or opens a garage, door or gate on a timer, never acts on a protected
+entity, and does not run scripts or scenes this way. A voice agent set to *Voice
+assistant* can only schedule what it could do right now, on entities exposed to
+Assist, and does not hear about or stop anything else.
+
+Something that repeats (**"every evening"**) or that waits for something to happen
+(**"when the guests leave"**) is an automation instead, as below. \`brain.intent\`
+starts a timer only when a person makes the call; the same sentence sent by an
+automation is drafted for you to accept.
 `,
   },
   {

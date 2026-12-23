@@ -7,8 +7,8 @@ module the interpreter read them as a one-off and brAIn drafted a run-once
 automation that waited on a card for somebody to accept it — a file
 written into `automations.yaml`, a reload, a verification and a press,
 for something the person had already said in as many words. These are
-**timed actions**: a short list of steps brAIn runs itself, listed in the
-panel and in Morph, each one stoppable.
+**timed actions**: a short list of steps brAIn runs itself, listed in ⚙ ›
+Scheduled events (the name a person reads), each one stoppable.
 
 (The automation listener's task folder is "tasks"; these are not those.)
 
@@ -78,6 +78,7 @@ from pathlib import Path
 
 import atomic_write
 import automation_writer
+import consequence
 import plan_ops
 import prompt_kit
 import textclip
@@ -233,9 +234,14 @@ def candidates(states: dict, sentence: str,
     return [(eid, name) for _h, eid, name in scored[:cap]]
 
 
-def prompt(sentence: str, offered: list[tuple[str, str]]) -> str:
-    lines = [f"They asked: “{str(sentence or '')[:MAX_SAID]}”",
-             "The devices (entity id — name):"]
+def prompt(sentence: str, offered: list[tuple[str, str]],
+           clock: str = "") -> str:
+    """The run's input. `clock` is the house's local time now, without
+    which "at 11pm" has no answer in minutes from now."""
+    lines = [f"They asked: “{str(sentence or '')[:MAX_SAID]}”"]
+    if clock:
+        lines.append(f"It is {clock} now.")
+    lines.append("The devices (entity id — name):")
     lines += [f"- {eid} — {name or 'no name'}" for eid, name in offered]
     if not offered:
         lines.append("- none")
@@ -251,6 +257,14 @@ def _cover_class(row: dict | None) -> str:
     return str((attrs or {}).get("device_class") or "").lower()
 
 
+def _reached(step: dict) -> list[str]:
+    """Every entity a step touches: the ones it acts on, and any its data
+    names (the speakers a `join` groups), which the service reaches too."""
+    named, loose = consequence.payload_entities(step.get("data") or {})
+    return list(dict.fromkeys(str(e).strip().lower() for e in
+                              [*(step.get("entities") or []), *named, *loose]))
+
+
 def check_step(step: dict, states: dict, protected=None,
                honeytokens=()) -> dict:
     """One step, normalised and checked against the house, or `Refused`.
@@ -260,6 +274,12 @@ def check_step(step: dict, states: dict, protected=None,
     entities. An entity missing from it does not exist (or could not be
     seen), and a step about something brAIn cannot see is not taken.
     """
+    pair = tuple(str(step.get(k) or "").strip().lower()
+                 for k in ("domain", "service"))
+    if pair in plan_ops.SECURITY_REDUCING:
+        # `clean_op` refuses these too; this is the sentence a person hears.
+        raise Refused("that makes the house less secure, and brAIn never does "
+                      "that on a timer")
     op = plan_ops.clean_op({"op": "call_service",
                             "domain": step.get("domain"),
                             "service": step.get("service"),
@@ -279,15 +299,17 @@ def check_step(step: dict, states: dict, protected=None,
                 and _cover_class(row) in OPENING_COVER_CLASSES:
             raise Refused(f"{_name_of(row) or _spoken(eid)} is a way into the house, "
                           "and brAIn only ever closes one on a timer")
-    why = plan_ops.protected_refusal([op], protected, honeytokens)
+    reached = _reached(op)
+    why = plan_ops.protected_refusal([{**op, "entities": reached}], protected,
+                                     honeytokens)
     if why:
         # `protected_refusal` is the rule; the sentence is this module's,
         # because a person reads it: the device by its name, and the
         # tripwire by nothing at all.
         tokens = {str(t).lower() for t in honeytokens or ()}
-        if any(e in tokens for e in op["entities"]):
+        if any(e in tokens for e in reached):
             raise Refused("that is a device brAIn never acts on")
-        named = next((e for e in op["entities"]
+        named = next((e for e in reached
                       if automation_writer.is_protected(
                           e, automation_writer.protected_patterns(protected))),
                      "")
@@ -316,7 +338,7 @@ def build(answer, sentence: str, states: dict, *, protected=None,
     if not isinstance(raw, list) or not raw:
         return None
     if len(raw) > MAX_STEPS:
-        raise Refused(f"a timed action has at most {MAX_STEPS} steps")
+        raise Refused(f"a scheduled event has at most {MAX_STEPS} steps")
     steps = []
     for item in raw:
         if not isinstance(item, dict):
@@ -325,7 +347,7 @@ def build(answer, sentence: str, states: dict, *, protected=None,
         if isinstance(after, bool) or not isinstance(after, (int, float)):
             return None
         if not 0 <= after <= MAX_AFTER_MIN:
-            raise Refused("a timed action happens within the next day; "
+            raise Refused("a scheduled event happens within the next day; "
                           "anything longer is a rule brAIn can write as an "
                           "automation")
         try:
@@ -573,6 +595,20 @@ def describe_step(step: dict, names: dict | None = None) -> str:
     return f"{verb} {', '.join(things)}".strip()
 
 
+def _ended_at(row: dict) -> int | None:
+    """When a finished one ended: the step that failed for a failure, else
+    the last thing that happened. A step nobody ran happened at no time."""
+    if row.get("status") in LIVE:
+        return None
+    failed = row.get("status") == "failed"
+    stamps = [int(s.get("when") or 0) for s in row["steps"]
+              if s.get("status") == "failed"
+              or not failed and s.get("status") != "skipped"]
+    if not failed:
+        stamps.append(int(row.get("stopped_at") or 0))
+    return (min(stamps, default=0) if failed else max(stamps, default=0)) or None
+
+
 def summary(row: dict, now: float, names: dict | None = None) -> dict:
     """A task as the panel and Morph draw it, with the time left."""
     pending = [s for s in row["steps"] if s.get("status") == "pending"]
@@ -581,6 +617,10 @@ def summary(row: dict, now: float, names: dict | None = None) -> dict:
     out = {"id": row["id"], "title": row.get("title") or "",
            "said": row.get("said") or "", "status": row.get("status"),
            "created": row.get("created"), "via": row.get("via") or "",
+           # Every entity it touches, so a caller that may only hear about
+           # some of the house can tell whether this is one of them.
+           "entities": sorted({e for s in row["steps"] for e in _reached(s)}),
+           "ended_at": _ended_at(row),
            "next_at": nxt or None, "ends_at": last or None,
            "left_s": max(0, int(last - now)) if row.get("status") in LIVE
            else 0,
@@ -606,6 +646,14 @@ def listing(now: float | None = None, names: dict | None = None) -> dict:
     return {"tasks": live, "finished": done[:10], "max": MAX_LIVE}
 
 
+def waiting() -> dict:
+    """How many are waiting and when the next step is: ⚙'s row."""
+    live = [r for r in load() if r.get("status") in LIVE]
+    at = [int(s["at"]) for r in live for s in r["steps"]
+          if s.get("status") == "pending"]
+    return {"waiting": len(live), "next_at": min(at, default=None)}
+
+
 STOP_REQUEST_KIND = "timed"
 
 
@@ -618,8 +666,8 @@ def morph_payload(now: float | None = None, names: dict | None = None) -> dict:
     for row in listing(now, names)["tasks"]:
         # Morph counts down from the stamps itself: a file rewritten every
         # second to move a number would be a write nobody needs.
-        row = {k: v for k, v in row.items() if k not in ("left_s",
-                                                          "next_in_s")}
+        row = {k: v for k, v in row.items()
+               if k not in ("left_s", "next_in_s", "entities", "ended_at")}
         tasks.append({**row, "stop": {"kind": STOP_REQUEST_KIND,
                                       "action": "stop", "id": row["id"]}})
     return {"v": 1, "at": int(now), "tasks": tasks}
@@ -631,4 +679,4 @@ __all__ = ["CONTROLLABLE", "LATE_S", "LIVE", "MAX_AFTER_MIN", "MAX_LIVE",
            "add", "build", "candidates", "check_step", "decide",
            "describe_step", "due", "finish_stop", "get", "listing", "load",
            "mark_notified", "mark_step", "morph_payload", "prompt", "stop",
-           "summary"]
+           "summary", "waiting"]

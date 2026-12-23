@@ -5076,7 +5076,13 @@ async def _service_routes(req: dict, now: float) -> int | None:
     `auto_enabled` and the budget as well as a credential. A rule (one-off
     or standing) goes to `_one_intent` with the words the reader picked
     out; a fact to keep, a study and a change to an automation go where
-    the ask bar sends them. Returns how many routes produced something.
+    the ask bar sends them. Something to do on a timer is taken on only when
+    a person made the call (`person`, set by the integration from the call's
+    own user): sent by an automation nobody is there, so it is drafted for
+    somebody to accept. A person's one-off is tried as a timer first, as the
+    ask bar does, since the reader may call a plain delay either; one that
+    waits for a condition is not a timer and is drafted as before. Returns
+    how many routes produced something.
     """
     routes = await _interpret(req["sentence"], "service")
     if routes is None:
@@ -5084,7 +5090,16 @@ async def _service_routes(req: dict, now: float) -> int | None:
     done = 0
     for route in routes:
         kind, text = route["kind"], route["text"]
-        if kind in ("one_off", "standing_rule"):
+        started = await _start_timed(text, "service") \
+            if kind in ("timed", "one_off") and req.get("person") is True \
+            else None
+        if started is not None:
+            done += 1
+            if started.get("refused"):
+                # The service call returned long ago: this is the answer.
+                await _timed_notice("brAIn will not do that",
+                                    f"{text}: {started['refused']}")
+        elif kind in ("timed", "one_off", "standing_rule"):
             if await _one_intent({**req, "sentence": text}, now):
                 done += 1
             now += 0.001
@@ -5183,14 +5198,15 @@ def _timed_sentence(row: dict) -> str:
         ends = summary["steps"][-1]["at"]
         said += (f", and {summary['stop_runs'][:1].lower()}"
                  f"{summary['stop_runs'][1:]} {_when_words(ends)}")
-    return said + ". It is on brAIn's list of timed actions, where you can stop it."
+    return said + (". It is in brAIn's settings under Scheduled events, where "
+                   "you can stop it.")
 
 
 async def _add_timed(task: dict) -> dict:
     row = await asyncio.to_thread(timed_actions.add, task)
     if row is None:
-        return {"refused": (f"brAIn already has {timed_actions.MAX_LIVE} timed "
-                            "actions waiting. Stop one and ask again.")}
+        return {"refused": (f"brAIn already has {timed_actions.MAX_LIVE} "
+                            "scheduled events waiting. Stop one and ask again.")}
     TIMED_STATE["started"] += 1
     log.info("timed action taken on: %s", log_safe(row["title"]))
     await _timed_publish()
@@ -5221,7 +5237,8 @@ async def _start_timed(text: str, via: str) -> dict | None:
         return None
     try:
         result = await _claude(
-            engine.run_claude, timed_actions.prompt(text, offered),
+            engine.run_claude, timed_actions.prompt(
+                text, offered, f"{_local_now(time.time()):%A %H:%M}"),
             timed_actions.SYSTEM, eff_model(), timed_actions.TIMEOUT_S, 2,
             "timed", job="timed", schema=timed_actions.SCHEMA,
             priority=run_queue.PRESS)
@@ -5314,19 +5331,24 @@ async def _run_timed_step(task: dict, index: int) -> tuple[bool, str]:
     return bool(out.get("ok")), str(out.get("error") or "")
 
 
+async def _timed_notice(title: str, body: str) -> None:
+    """Tell somebody who is not looking at a screen of brAIn's. Never raises."""
+    try:
+        await _send_notification(
+            [{"text": title, "severity": "warning", "source": "timed"}],
+            message=(title, body), buttons=[])
+    except Exception as exc:  # noqa: BLE001 — the list or the log has it too
+        log.warning("could not say what happened to a scheduled event: %s", exc)
+
+
 async def _timed_failed(task: dict | None) -> None:
     """Say a failed step once per task. Never raises."""
     if not task or task.get("notified"):
         return
     await asyncio.to_thread(timed_actions.mark_notified, task["id"])
-    title = "brAIn could not finish a timed action"
-    body = f"{task.get('title')}: {task.get('error') or 'a step failed'}"
-    try:
-        await _send_notification(
-            [{"text": title, "severity": "warning", "source": "timed"}],
-            message=(title, body), buttons=[])
-    except Exception as exc:  # noqa: BLE001 — recorded on the task already
-        log.warning("could not say a timed action failed: %s", exc)
+    await _timed_notice(
+        "brAIn could not finish a scheduled event",
+        f"{task.get('title')}: {task.get('error') or 'a step failed'}")
 
 
 async def _timed_tick(now: float | None = None) -> int:
@@ -5378,14 +5400,14 @@ async def _stop_timed(task_id: int) -> tuple[dict, int]:
     async with _timed_lock():
         before = await asyncio.to_thread(timed_actions.get, task_id)
         if before is None:
-            return {"error": "there is no such timed action"}, 404
+            return {"error": "there is no such scheduled event"}, 404
         row, index = (before, -1) if before.get("status") not in \
             timed_actions.LIVE else await asyncio.to_thread(
                 timed_actions.stop, task_id)
         if row is None:
-            return {"error": "there is no such timed action"}, 404
+            return {"error": "there is no such scheduled event"}, 404
         if before.get("status") not in timed_actions.LIVE:
-            return {"error": "that timed action has already finished",
+            return {"error": "that has already finished",
                     **timed_actions.listing(names=_timed_names())}, 409
         say = "Stopped."
         if index >= 0:
@@ -5399,7 +5421,8 @@ async def _stop_timed(task_id: int) -> tuple[dict, int]:
             if ok:
                 say = f"Stopped — {does[:1].lower() + does[1:]}."
             else:
-                say = f"Stopped, but brAIn could not {does.lower()}: {why}"
+                say = ("Stopped, but brAIn could not "
+                       f"{does[:1].lower() + does[1:]}: {why}")
                 await _timed_failed(row)
     await _timed_publish()
     return {"ok": True, "say": say,
@@ -5484,7 +5507,8 @@ async def h_timed_stop(request: web.Request) -> web.Response:
     try:
         task_id = int(request.match_info["id"])
     except ValueError:
-        return web.json_response({"error": "not a timed action"}, status=404)
+        return web.json_response({"error": "there is no such scheduled event"},
+                                 status=404)
     payload, status = await _stop_timed(task_id)
     return web.json_response(payload, status=status)
 
@@ -33263,6 +33287,7 @@ def _settings_payload(settings: dict) -> dict:
                      "notify_min_severity": _findings_notify_target()[1]},
         "model_label": chat_session.pretty_model(options["model"]),
         "personality_summary": _personality_row(),
+        "scheduled": timed_actions.waiting(),
         "usage": _usage_for_panel(settings),
         "addon_defaults": addon_defaults(),
         "options_synced": addon_options.snapshot() is not None,
@@ -33626,6 +33651,8 @@ CHAT_IDENTITY = """You are brAIn — the resident intelligence of this home, run
 Do what you are asked. Make the change directly — edit the automation, script, scene or dashboard, call the service — then say in a sentence what you changed (a file you edited can be put back with `brain undo`). If the household's settings ask for approval first, an approval card appears; that is the person deciding, not a reason to stop or to send them somewhere else.
 
 Ask brAIn's own measurements before you guess: what_is_normal (is a reading unusual for this house at this hour), room_physics (how a room gains and loses heat), appliance_status, house_rhythm, door_habits and habits; recall for what brAIn remembers about something; get_findings for what it has already raised and get_health for whether brAIn itself is working. simulate_automation replays any automation config over the last month in seconds — use it before you write one.
+
+Something to do once — after a delay, at a time in the next day, or for a while ("in five minutes turn off the lamp") — is timed_action, never an automation, a helper or a shell sleep: brAIn runs it and lists it in ⚙ › Scheduled events. Something that repeats, or that waits for something to happen, is an automation.
 
 For a NEW standing automation you can also offer brAIn's replay: describe it in one sentence to the brain.intent service (call_service, domain "brain", service "intent", data {"sentence": "..."}) and brAIn drafts it, replays it over the last month, grades it against what this household actually did and offers it as a card to accept or trial. Offer that when seeing how it would have behaved helps; when they ask you to just make it, make it.
 

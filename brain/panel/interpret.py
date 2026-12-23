@@ -95,8 +95,8 @@ ALLOWED = {
     "reply": frozenset({"case_ending", "defer", "remember", "explain",
                         "timed", "one_off", "standing_rule", "chat"}),
     "repairs": frozenset({"case_ending", "defer", "remember"}),
-    "service": frozenset({"one_off", "standing_rule", "automation_edit",
-                          "remember", "study"}),
+    "service": frozenset({"timed", "one_off", "standing_rule",
+                          "automation_edit", "remember", "study"}),
     # The ask bar's kinds, every case ending, and the Tell's two. A case
     # ending needs a case, which a reply under a card has and Morph's Ask
     # line does not — the server drops what the request cannot carry
@@ -369,7 +369,8 @@ def prompt(words: str, surface: str, case: dict | None = None) -> str:
         "reply": "They typed this as a reply to a notification about a report.",
         "repairs": "They typed this into the reason box under “Not a "
                    "problem” on a report.",
-        "service": "An automation sent this sentence.",
+        "service": "Home Assistant sent this sentence: a button somebody "
+                   "pressed, or an automation.",
         "morph": ("They typed this into Morph, their dashboard — under the "
                   "report below when there is one, otherwise into its Ask "
                   "line."),

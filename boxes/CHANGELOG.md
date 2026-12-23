@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.1.1
+
+### Fixed
+
+- **A spreadsheet's own dates are read on import.** 1/7/2027 was left out without a word. A file with a date like 13/2/2027 in it is read day first. Dates that still cannot be read are counted before you select Import.
+
 ## 0.1.0
 
 ### Added
