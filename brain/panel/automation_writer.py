@@ -69,6 +69,7 @@ CONFIG_DIR = os.environ.get("BRAIN_CONFIG_DIR", "/config")
 JOURNAL_DIR = Path(os.environ.get("BRAIN_EDIT_JOURNAL", "/data/.brain/edits"))
 SNAP_DIR = JOURNAL_DIR / "snapshots"
 INDEX = JOURNAL_DIR / "index.jsonl"
+MADE = JOURNAL_DIR / "made.txt"
 # How long the edit-snapshot hook keeps a copy (`edit_journal_days`, which
 # run.sh exports; the hook script reads the same variable the same way and
 # cannot import this module). 0 is the journal switched off.

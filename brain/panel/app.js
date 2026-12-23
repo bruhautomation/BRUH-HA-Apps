@@ -822,10 +822,14 @@ function renderAuth() {
   document.querySelectorAll('.subtab[data-view="insights"], #segNav .segbtn[data-view="insights"]')
     .forEach((b) => b.classList.toggle("gone", !insightsOn));
   document.querySelectorAll('.viewtab[data-group="insights"]')
-    .forEach((b) => { b.dataset.view = insightsOn ? "insights" : "findings"; });
+    .forEach((b) => { b.dataset.view = insightsOn && ready ? "insights" : "findings"; });
   // Signing in and the first run live where the decisions go (Needs you),
   // so a panel that is not ready yet lands there rather than on an empty
-  // grid of cards.
+  // grid of cards — from another tab too, where the last pane is remembered.
+  // Until it has been ready for a moment: being sent there is not a choice
+  // of a pane, so the first press on Insights after signing in opens the cards.
+  if (!(ready && renderAuth.was) && groupOf(currentView) !== "insights") delete groupLast.insights;
+  renderAuth.was = ready;
   if ((!insightsOn || !ready) && currentView === "insights") {
     switchView("findings");
   } else {

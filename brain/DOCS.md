@@ -270,7 +270,8 @@ first, and none of the things that pause brAIn's thinking can hold it back: not
 being signed in, automatic runs being paused, the usage budget being spent. With
 no notification service set, or one that did not take the message, it appears in
 Home Assistant's own notifications instead. Each trip is its own card — dismissing Tuesday's leak does not silence
-Friday's — and a detector chattering on and off within five minutes is one card.
+Friday's — and a detector chattering on and off within five minutes is one card,
+until you answer or snooze it: a trip after that is a new one.
 When the sensor reports clear again the card says so and the reminders stop, but
 the card stays until you answer it: water that dried by itself still came from
 somewhere. A sensor that stops answering has not reported clear: the card says so
@@ -3274,8 +3275,10 @@ the wrong sign-in for the usage scope — is still a fault and still says so.
 ### Everything it does can be undone
 
 Before Claude writes to any file under `/config`, brAIn snapshots the previous
-contents. `brain undo` lists what changed and puts any of it back — one edit, or
-everything from today. `secrets.yaml` is never snapshotted.
+contents, and once more what Claude left there. `brain undo` lists what changed and
+puts any of it back — one edit, or everything from today: the whole file, as it was
+just before that edit. The panel's **Undo** uses the second copy to keep what you
+saved since. `secrets.yaml` is never snapshotted.
 
 That covers Claude's edits, and not a file a shell command changed: that has no
 snapshot. The service calls an **Apply** made are set back
@@ -5075,7 +5078,7 @@ the Ask tab itself), because it changes nothing about how the add-on runs.
 | `checks_interval_hours` | 0–168 | `6` | How often the deterministic house checks run. They read Home Assistant and the Supervisor directly and never call Claude, so they cost nothing. `0` means never on a timer; `brain check` and the tab's button still run them. |
 | `ask_why` | bool | `true` | Once a day at most, one Claude run works out why somebody did something by hand, and records it or asks one short question on Needs you. Three a week at most, never twice about the same thing, and never about locks, alarms or where anybody is. |
 | `self_healing` | bool | `false` | Let brAIn make up to three repairs a night, inside your quiet hours: start an add-on that was set to run at boot, ping a dead Z-Wave node, reload an integration that failed to set up. Nothing else, never on a protected entity, and never on a finding you have already answered. See **The house acts**. |
-| `protected_entities` | list | `[]` | Entity ids (`lock.front_door`) or whole domains (`alarm_control_panel.*`) that brAIn may never act on. Enforced at the one place every Home Assistant tool call passes through, so it covers voice, automations, insight runs, the fixer, the overnight healer and anything the panel writes into `automations.yaml`; a call aimed at an area or device containing one is refused too, and so is a label or floor target, which cannot be resolved there. The check reads every entity a call names, a scene's `entities` map included, and so is every member of a group or a light-group helper, and the other half of a switch shown as a lock or a cover. A Z-Wave, ZHA or deCONZ service is refused when the device it writes to has a protected entity on it, or when it does not say which device that is. Running a scene, script or automation is refused when it, or a script it runs, acts on something protected — or, while the list is non-empty, when what it acts on cannot be read: a step that fires an event, or takes a lock's id from a template. A shell command or a file edit does not go through that chokepoint, so a second guard refuses a service call typed as a shell command and a YAML edit naming a protected entity, and names the tool to use instead. Protected entities can always be looked at. |
+| `protected_entities` | list | `[]` | Entity ids (`lock.front_door`) or whole domains (`alarm_control_panel.*`) that brAIn may never act on. Enforced at the one place every Home Assistant tool call passes through, so it covers voice, automations, insight runs, the fixer, the overnight healer and anything the panel writes into `automations.yaml`; a call aimed at an area or device containing one is refused too, and so is a label or floor target, which cannot be resolved there. The check reads every entity a call names, a scene's `entities` map included, and so is every member of a group or a light-group helper, and the other half of a switch shown as a lock or a cover. A Z-Wave, ZHA or deCONZ service, called directly or as a step in a script, is refused when the device it writes to has a protected entity on it, or when it does not say which device that is. Running a scene, script or automation is refused when it, or a script it runs, acts on something protected — or, while the list is non-empty, when what it acts on cannot be read: a step that fires an event, or takes a lock's id from a template. Not checked: an MQTT message, a `shell_command` or `rest_command` of your own, and a template switch, button or lock with actions of its own, because Home Assistant does not say which device any of them reaches. If a template switch opens your front door, put that switch on the list as well. A shell command or a file edit does not go through that chokepoint, so a second guard refuses a service call typed as a shell command and a YAML edit naming a protected entity, and names the tool to use instead. Protected entities can always be looked at. |
 
 ### Undo and access
 

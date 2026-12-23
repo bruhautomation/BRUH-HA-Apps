@@ -694,8 +694,11 @@ async def get_registries(session: aiohttp.ClientSession) -> dict[str, dict]:
     hidden: set[str] = set()
     by_uuid = {e.get("id"): e.get("entity_id") for e in entities or []}
     twins: dict[str, list[str]] = {}
+    on_device: dict[str, list[str]] = {}
     for e in entities or []:
         eid = e.get("entity_id", "")
+        if e.get("device_id"):
+            on_device.setdefault(e["device_id"], []).append(eid)
         if e.get("platform") == "switch_as_x":
             switch = ((e.get("options") or {}).get("switch_as_x") or {}
                       ).get("entity_id")
@@ -724,6 +727,13 @@ async def get_registries(session: aiohttp.ClientSession) -> dict[str, dict]:
         "hidden": hidden,
         # A switch shown as a lock or a cover, and that lock or cover.
         "switch_twins": twins,
+        # What a call straight to a radio device writes to: everything on
+        # each device, hidden or not, and the address each device answers to.
+        "on_device": on_device,
+        "radio": {str(pair[-1]).lower(): d["id"] for d in devices or []
+                  for pair in [*(d.get("connections") or []),
+                               *(d.get("identifiers") or [])]
+                  if pair and isinstance(pair, (list, tuple))},
         "areas": sorted(area_names.values()),
     }
 

@@ -50,7 +50,8 @@ class JournalCase(unittest.TestCase):
         for module in (self.hook, automation_writer):
             for name, value in (("JOURNAL_DIR", journal),
                                 ("SNAP_DIR", journal / "snapshots"),
-                                ("INDEX", journal / "index.jsonl")):
+                                ("INDEX", journal / "index.jsonl"),
+                                ("MADE", journal / "made.txt")):
                 p = patch.object(module, name, value)
                 p.start()
                 self.addCleanup(p.stop)
@@ -61,13 +62,26 @@ class JournalCase(unittest.TestCase):
             p.start()
             self.addCleanup(p.stop)
 
-    def edit(self, path: Path, text: str) -> None:
-        """One Claude edit: the hook runs, then the file changes."""
-        call = json.dumps({"tool_name": "Edit",
-                           "tool_input": {"file_path": str(path)}})
-        with patch.object(sys, "stdin", io.StringIO(call)):
-            self.assertEqual(self.hook.main(), 0)
-        path.write_text(text)
+    # Off: an edit from before the hook ran again once the edit was made.
+    copies_after = True
+
+    def edit(self, path: Path, text: str | None) -> None:
+        """One Claude edit: the hook, the change, the hook again. None is one
+        a person refused."""
+        self.calls = getattr(self, "calls", 0) + 1
+        call = {"tool_name": "Edit", "tool_input": {"file_path": str(path)}}
+        if self.copies_after:
+            call["tool_use_id"] = f"toolu_{self.calls}"
+        for event in ("PreToolUse", "PostToolUse"):
+            if event == "PostToolUse":
+                if text is None:
+                    return
+                path.write_text(text)
+                if not self.copies_after:
+                    return
+            with patch.object(sys, "stdin", io.StringIO(
+                    json.dumps({**call, "hook_event_name": event}))):
+                self.assertEqual(self.hook.main(), 0)
 
     def undo_all(self) -> dict:
         return unfix.revert_edits(unfix.journal_entries(1, time.time() + 1))
@@ -275,6 +289,32 @@ class TestAnUndoLeavesLaterWorkAlone(JournalCase):
         self.assertTrue(self.undo()["failed"])
         self.assertEqual(script.read_text(), "a: 2\nb: mine\n")
 
+    def test_a_save_while_the_fix_still_ran_stays(self):
+        self.edit(self.path, self.before.replace("light.hall", "light.new"))
+        self.path.write_text(self.path.read_text() + entry("3", "Mine", "mine"))
+        self.fix()
+        self.assertEqual(self.undo()["failed"], [])
+        self.assertEqual(self.path.read_text(),
+                         self.before + entry("3", "Mine", "mine"))
+
+    def test_a_save_a_moment_after_a_chat_edit_stays(self):
+        script = self.config / "scripts.yaml"
+        script.write_text("a: 1\n")
+        self.edit(script, "a: 2\n")
+        script.write_text("a: 2\nb: mine\n")
+        self.assertTrue(self.undo_all()["failed"])
+        self.assertEqual(script.read_text(), "a: 2\nb: mine\n")
+
+    def test_an_edit_somebody_refused_is_not_a_change(self):
+        script = self.config / "scripts.yaml"
+        script.write_text("a: 1\n")
+        self.edit(script, None)
+        script.write_text("a: mine\n")
+        self.undo_all()
+        self.assertEqual(script.read_text(), "a: mine\n")
+        [line] = map(json.loads, automation_writer.INDEX.read_text().splitlines())
+        self.assertEqual(unfix.nothing_left([line]), {line["ts"]})
+
     def test_a_chat_beside_the_fix_keeps_its_edit(self):
         self.edit(self.path, self.before.replace("light.hall", "light.new"))
         with patch.dict(os.environ, {"BRAIN_CHANNEL": "chat"}):
@@ -312,6 +352,27 @@ class TestTheChangeUnderAnUndoneOne(JournalCase):
     def test_what_a_person_wrote_between_them_stays(self):
         self.assertEqual(self.two_edits("b: mine\n"),
                          (False, "a: 2\nb: mine\n"))
+
+
+class TestTheSameWithOlderEdits(TestTheChangeUnderAnUndoneOne):
+    copies_after = False
+
+
+class TestUndoneInTheTerminal(JournalCase):
+    def test_history_does_not_offer_it_again(self):
+        path = self.config / "scripts.yaml"
+        path.write_text("a: 1\n")
+        for ago, text in ((300, "a: 2\n"), (200, "a: 3\n")):
+            self.edit(path, text)
+            os.utime(path, (time.time() - ago,) * 2)
+        for number in ("1", "2"):
+            subprocess.run(["bash", str(HOOK.with_name("brain-undo.sh")), number],
+                           check=True, capture_output=True, env={
+                               **os.environ,
+                               "BRAIN_EDIT_JOURNAL": str(automation_writer.JOURNAL_DIR)})
+        self.assertEqual(path.read_text(), "a: 1\n")
+        edits = unfix.journal_entries(1, time.time())
+        self.assertEqual(unfix.nothing_left(edits), {e["ts"] for e in edits})
 
 
 class TestAppliedToWhatIsThereNow(JournalCase):

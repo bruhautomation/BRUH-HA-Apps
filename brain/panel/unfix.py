@@ -138,6 +138,22 @@ def is_fixes_own(row: dict) -> bool:
     return str(row.get("channel") or "").strip().lower() in FIX_CHANNELS
 
 
+def _calls_made() -> set[str]:
+    """The ids the edit hook wrote down once each edit was made."""
+    try:
+        return set(automation_writer.MADE.read_text(
+            encoding="utf-8", errors="replace").split())
+    except OSError:
+        return set()
+
+
+def never_made(entry: dict, made: set[str]) -> bool:
+    """Whether this edit was refused or failed. The hook writes its line
+    before a person is asked, so a line that names its call (``call``) is a
+    change only once that call is among ``made`` (`_calls_made`)."""
+    return bool(entry.get("call")) and entry["call"] not in made
+
+
 def journal_entries(started: float, ended: float,
                     also: tuple | list | set = (),
                     everyone: bool = False) -> list[dict]:
@@ -148,7 +164,7 @@ def journal_entries(started: float, ended: float,
     whose lines carry `TOOL` rather than a hook's tool name — so the one
     Undo reverses both halves of one approved plan and nothing else the
     panel wrote in the same minute. ``everyone`` keeps every line instead,
-    whoever wrote it.
+    whoever wrote it. An edit that was `never_made` is not among them.
 
     A malformed line is skipped rather than taking the read down: the
     index is appended to by a hook running inside a process that can be
@@ -160,6 +176,7 @@ def journal_entries(started: float, ended: float,
     wanted = {round(float(t), 3) for t in also or ()
               if isinstance(t, (int, float))}
     out: list[dict] = []
+    made = _calls_made()
     try:
         with open(_index_path(), "r", encoding="utf-8") as fh:
             for line in fh:
@@ -185,7 +202,8 @@ def journal_entries(started: float, ended: float,
                         and round(ts, 3) in wanted):
                     continue
                 row["ts"] = ts
-                out.append(row)
+                if not never_made(row, made):
+                    out.append(row)
     except OSError:
         return []
     out.sort(key=lambda r: r["ts"], reverse=True)
@@ -225,29 +243,33 @@ def call_line(row: dict) -> str:
 def note_left(started: float, ended: float, also=()) -> None:
     """Copy each file the fix edited as the fix left it, at the end of its
     run, for the newest edit of that file and only where nobody else edited
-    it after: a later line's own copy already is that text."""
+    it after: a later line's own copy already is that text. An edit that has
+    its copy keeps it: a person may have saved the file since."""
     mine = {e["ts"] for e in journal_entries(started, ended, also)}
     seen = set()
     for entry in journal_entries(started, ended, everyone=True):
         path = str(entry.get("path") or "")
-        if path not in seen and entry["ts"] in mine:
+        if path not in seen and entry["ts"] in mine and not (
+                automation_writer.SNAP_DIR
+                / automation_writer.after_name(entry)).exists():
             automation_writer.note_after(entry)
         seen.add(path)
 
 
 def _left_as(entry: dict, ended: float) -> str | None:
-    """The file as this edit left it, or None when no copy says: the copy
-    the next edit in the window took, or the one taken at its end."""
+    """The file as this edit left it, or None when no copy says: its own,
+    or for an edit without one the copy the next edit in the window took."""
+    own = automation_writer._read_text(
+        automation_writer.SNAP_DIR / automation_writer.after_name(entry))
     ts = float(entry.get("ts") or 0)
-    if ended > ts > 0:
+    if own is None and ended > ts > 0:
         later = [e for e in journal_entries(ts, ended, everyone=True)
                  if e["ts"] > ts and e.get("path") == entry.get("path")]
         if later:
             return automation_writer._read_text(
                 automation_writer.SNAP_DIR / str(later[-1].get("snapshot")
                                                  or "-"))
-    return automation_writer._read_text(
-        automation_writer.SNAP_DIR / automation_writer.after_name(entry))
+    return own
 
 
 def _time_of(path, gone: int | None = 0) -> int | None:
@@ -280,7 +302,7 @@ def _undone_log() -> list[dict]:
                                  "ts": float(row["ts"]), "was": int(row["was"]),
                                  "now": int(row["now"]),
                                  "then": int(row.get("then") or 0)})
-                except (ValueError, TypeError, KeyError):
+                except (ValueError, TypeError, KeyError, OverflowError):
                     continue
     except OSError:
         pass
@@ -325,10 +347,11 @@ def changed_at(path: str) -> float | None:
 
 def nothing_left(entries: list[dict]) -> set[float]:
     """The stamps of the edits History has nothing to list for: undone, or
-    never made. The hook writes its line before a person is asked, so an edit
-    they refused has one too: the file was as old after it as before it."""
-    log = _undone_log()
-    out = {row["ts"] for row in log}
+    `never_made`. A line from before that could be told (no ``call``) goes by
+    the clock: the file was as old after it as before it."""
+    log, made = _undone_log(), _calls_made()
+    out = {row["ts"] for row in log} | {
+        entry["ts"] for entry in entries if never_made(entry, made)}
     was = {(row["path"], row["now"]): row["was"] for row in log}
     after: dict[str, int | None] = {}
     for entry in sorted(entries, key=lambda e: e["ts"], reverse=True):
@@ -338,7 +361,7 @@ def nothing_left(entries: list[dict]) -> set[float]:
         while state is not None and state not in seen:
             seen.add(state)
             state = was.get((path, state))
-        if before in seen:
+        if before in seen and not entry.get("call"):
             out.add(entry["ts"])
         after[path] = before
     return out

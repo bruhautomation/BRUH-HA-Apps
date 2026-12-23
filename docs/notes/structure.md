@@ -138,7 +138,7 @@ BRUH-HA-Apps/
 │   │   ├── ha-context-gen.sh    # CLAUDE.md context generator
 │   │   ├── brain.sh / ha.sh     # The two CLI dispatchers everything else hangs off
 │   │   ├── brain-memory.sh / brain-ask.sh / brain-undo.sh  # brain subcommands
-│   │   ├── brain-edit-snapshot.py    # PreToolUse hook: hand back an unwritable file, then snapshot before Claude edits
+│   │   ├── brain-edit-snapshot.py    # PreToolUse + PostToolUse hook: hand back an unwritable file, snapshot before Claude edits and as it left it
 │   │   ├── brain-arecord.py     # `arecord` for Claude Code's /voice: the phone's mic, via the panel
 │   │   ├── brain_own.py         # `brain own` and both hooks' ask: make a config file writable, no sudo
 │   │   ├── brain-action-gate.py      # PreToolUse hook: an acting call, asked of the gate

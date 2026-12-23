@@ -9914,7 +9914,9 @@ async def _gate_registry() -> dict | None:
         device_entities.setdefault(did, []).append(eid)
     maps = {"entity_area": area_ids, "area_names": names,
             "area_entities": area_entities, "device_entities": device_entities,
-            "twins": regs.get("switch_twins") or {}}
+            "twins": regs.get("switch_twins") or {},
+            "on_device": regs.get("on_device") or {},
+            "radio": regs.get("radio") or {}}
     _GATE_REGISTRY.update(at=now, maps=maps)
     return maps
 
@@ -9979,21 +9981,24 @@ async def _reach(start: list, entities: list) -> dict:
 def _radio_reaches(ids: list, data: dict, maps: dict | None, patterns) -> str:
     """Why a call straight to a radio device writes to a protected entity's,
     or ""."""
-    if not maps or data.get("ieee"):
+    address = str(data.get("ieee") or "").strip().lower()
+    own = ((maps or {}).get("radio") or {}).get(address)
+    if not maps or (address and not own):
         return ("brAIn could not check which device it writes to against the "
                 "protected list")
-    for eid, others in ((e, d) for d in (maps.get("device_entities") or {}).values()
-                        for e in d if e in ids):
-        held = next((o for o in others
-                     if automation_writer.is_protected(o, patterns)), "")
+    for device, there in (maps.get("on_device") or {}).items():
+        if device != own and not any(e in ids for e in there):
+            continue
+        held = next((e for e in there
+                     if automation_writer.is_protected(e, patterns)), "")
         if held:
-            return f"it writes to the device of {eid}, which is also {held}'s"
+            return f"it writes to the device of {held}, a protected entity"
     return ""
 
 
 async def _held_by(key: str, sid: str) -> list | None:
-    """The entities Home Assistant finds under a label or on a floor, or None
-    when it would not say (a version from before it could be asked)."""
+    """The entities Home Assistant finds under an area, device, label or floor,
+    or None when it would not say (a version from before it could be asked)."""
     import aiohttp  # noqa: PLC0415
     import ha_data  # noqa: PLC0415
 
@@ -10024,6 +10029,15 @@ async def _reach_refusal(calls=(), configs=()) -> str:
     rules = automation_writer.reach_rules()
     start: list = []
     entities: list = []
+
+    async def radio(data: dict, ids: list) -> str:
+        ids = [str(e).lower() for e in [*ids, *rules.values(data.get("entity"))]]
+        inside = await _reach([], ids)      # a group is sent to its members
+        return (rules.radio_unsaid(data, ids)
+                or next((f"{what} {why}" for what, _, why in inside["unread"]), "")
+                or _radio_reaches([*ids, *inside["entities"]], data,
+                                  await _gate_registry(), patterns))
+
     for call in calls:
         data = call.get("data") or {}
         what = f"{call.get('domain')}.{call.get('service')}"
@@ -10033,14 +10047,17 @@ async def _reach_refusal(calls=(), configs=()) -> str:
         named, _loose = consequence.payload_entities(data)
         ids = [*(call.get("entities") or []), *named]
         if str(call.get("domain")).lower() in rules.RADIO_DOMAINS:
-            why = rules.radio_unsaid(data, ids) or _radio_reaches(
-                ids, data, await _gate_registry(), patterns)
+            why = await radio(data, ids)
             if why:
                 return f"{what}: {why}"
         start += rules.containers(call.get("domain"), call.get("service"), ids)
         entities += ids
     for new, old in configs:
         now = rules.read(new, old)
+        for name, data in now["radio"]:
+            why = await radio(data, rules.values(data["entity_id"]))
+            if why:
+                return f"A {name} step: {why}"
         start += now["runs"]
         entities += now["entities"]
     if not (start or entities):
@@ -10056,17 +10073,26 @@ async def _reach_refusal(calls=(), configs=()) -> str:
             return (f"brAIn could not read what {container} acts on from Home "
                     "Assistant, so it cannot be checked against the protected "
                     "list")
+    for container, name, data in found["radio"]:
+        why = await radio(data, rules.values(data["entity_id"]))
+        if why:
+            return f"{container} calls {name}: {why}"
     inside: list = []
     for key, sid, kind, container in found["scopes"]:
         reached = ((maps or {}).get({"area_id": "area_entities",
                                      "device_id": "device_entities"}
                                     .get(key, "")) or {}).get(sid)
-        if reached is None and key in ("label_id", "floor_id"):
-            reached = await _held_by(key, sid)
+        # A device that is part of another is in its room without saying so.
+        told = await _held_by(key, sid)
+        if told is not None:
+            reached = list(dict.fromkeys([*(reached or []), *told]))
         if reached is None:
             return (f"{container} acts on a whole {key.replace('_id', '')} "
                     "brAIn cannot check against the protected list")
         reached = [e for e in reached if rules.acts_on(kind, e)]
+        if kind in rules.RADIO_DOMAINS:     # the whole device, hidden or not
+            reached += [e for d, there in ((maps or {}).get("on_device") or {}).items()
+                        if d == sid or set(there) & set(reached) for e in there]
         inside += reached
         held = next((e for e in reached
                      if automation_writer.is_protected(e, patterns)), "")
@@ -16651,7 +16677,7 @@ SAFETY_FIX = ("Go and look. brAIn does not act on smoke, water or gas on its "
 
 
 def _safety_case_row(entity: str, klass: str, state: dict,
-                     when: float) -> dict:
+                     when: float, clock: str = "%H:%M") -> dict:
     """The case one trip files, written deterministically.
 
     The TEXT carries the local date and time, which is what makes each trip
@@ -16666,7 +16692,7 @@ def _safety_case_row(entity: str, klass: str, state: dict,
     local = _local_now(when)
     # Spelled out rather than `%-d`, which glibc understands and musl —
     # the image's libc — does not promise to.
-    stamp = f"{local:%a} {local.day} {local:%b}, {local:%H:%M}"
+    stamp = f"{local:%a} {local.day} {local:%b}, {local:{clock}}"
     label = SAFETY_LABELS.get(klass, "Safety sensor tripped")
     text = f"{label} detected by {name} ({stamp})"
     return {
@@ -16721,13 +16747,14 @@ async def _safety_again(entity: str, row: dict, state: dict,
     SAFETY_STATE["repeats"] += 1
     (SAFETY_TRIPS.get(entity) or {}).pop("over", None)
     ts = int(row["ts"])
+    # The reminders first: a full disk refuses the note on the card.
+    if row.get("status") == "open" and _findings_notify_target()[0]:
+        await asyncio.to_thread(notify_router.begin_escalation, [row],
+                                float(ts))
     await asyncio.to_thread(
         findings_store.annotate, ts,
         f"The sensor reported {state.get('state')} again at "
         f"{_clock_at(when)}.")
-    if row.get("status") == "open" and _findings_notify_target()[0]:
-        await asyncio.to_thread(notify_router.begin_escalation, [row],
-                                float(ts))
 
 
 async def _safety_trip(entity: str, klass: str, state: dict,
@@ -16744,13 +16771,14 @@ async def _safety_trip(entity: str, klass: str, state: dict,
     reason for a leak to be reported to nobody. Neither is a card that could
     not be written (`_safety_unfiled`).
     """
-    filed = None
+    filed, new = None, False
     try:
         prior = SAFETY_TRIPS.get(entity)
         if prior and when - float(prior.get("at") or 0) < SAFETY_DEBOUNCE_S:
             row = await asyncio.to_thread(findings_store.get,
                                           int(prior.get("ts") or 0))
-            if row is not None:
+            # A snooze put off that trip, not the next one.
+            if row is not None and float(row.get("snoozed_until") or 0) <= when:
                 await _safety_again(entity, row, state, when)
                 return None
         if back:
@@ -16762,10 +16790,16 @@ async def _safety_trip(entity: str, klass: str, state: dict,
                     < notify_router.ESCALATION_S[-1]:
                 await _safety_again(entity, row, state, when)
                 return None
-        filed = await asyncio.to_thread(
-            findings_store.add_case,
-            _safety_case_row(entity, klass, state, when), when=when)
-        if filed is None:
+        new = True
+        for clock in ("%H:%M", "%H:%M:%S", "%H:%M:%S.%f"):
+            # This minute can be on a card already: one somebody answered, or
+            # another sensor's of the same name.
+            filed = await asyncio.to_thread(
+                findings_store.add_case,
+                _safety_case_row(entity, klass, state, when, clock), when=when)
+            if filed is not None:
+                break
+        else:
             SAFETY_STATE["repeats"] += 1
             return None
         SAFETY_TRIPS[entity] = {"at": when, "ts": int(filed["ts"])}
@@ -16781,8 +16815,9 @@ async def _safety_trip(entity: str, klass: str, state: dict,
     except Exception as exc:  # noqa: BLE001 — never let a pump task raise
         SAFETY_STATE["last_error"] = str(exc)[:200]
         log.warning("safety lane failed for %s: %s", entity, exc)
-        said_at = float((SAFETY_TRIPS.get(entity) or {}).get("at") or 0)
-        if filed is None and when - said_at >= SAFETY_DEBOUNCE_S:
+        said = SAFETY_TRIPS.get(entity) or {}
+        if filed is None and ((new and said.get("ts")) or when
+                              - float(said.get("at") or 0) >= SAFETY_DEBOUNCE_S):
             SAFETY_TRIPS[entity] = {"at": when, "ts": 0}
             await _safety_unfiled(_safety_case_row(entity, klass, state, when),
                                   when)

@@ -118,7 +118,7 @@ def containers(domain: str, service: str, entity_ids) -> list[str]:
 
 def covered(domain: str | None, patterns) -> bool:
     """Whether something in this domain could be on the protected list."""
-    if domain is None or domain in ANY_DOMAIN:
+    if domain is None or domain in ANY_DOMAIN or domain in RADIO_DOMAINS:
         return bool(patterns)
     return any(p == "*" or p.split(".", 1)[0] == domain for p in patterns)
 
@@ -195,9 +195,11 @@ def read(config, before=None) -> dict:
     same door.
 
     ``{"entities": [...], "runs": [...], "scopes": [(key, id, domain or None)],
-    "unread": [(domain or None, why)]}``. `unread` is what only a run would
-    tell: a target from a template, an event other automations hear. The
-    domain says what such a step could reach; None is anything.
+    "unread": [(domain or None, why)], "radio": [(domain, data)]}``. `unread`
+    is what only a run would tell: a target from a template, an event other
+    automations hear. The domain says what such a step could reach; None is
+    anything. `radio` is what each `RADIO_DOMAINS` step sends, for the caller
+    to look up which device that is.
     """
     held: set = set()
     if before is not None:
@@ -206,7 +208,8 @@ def read(config, before=None) -> dict:
 
 
 def _read(config, before, held: set, said: set) -> dict:
-    out: dict = {"entities": [], "runs": [], "scopes": [], "unread": []}
+    out: dict = {"entities": [], "runs": [], "scopes": [], "unread": [],
+                 "radio": []}
     if isinstance(config, (list, tuple)):
         config = {"sequence": list(config)}
     if not isinstance(config, dict):
@@ -218,7 +221,7 @@ def _read(config, before, held: set, said: set) -> dict:
                    if isinstance(before, dict) else None, out)
     for top in tops:
         _walk(top, out, 0, held, said)
-    for key in out:
+    for key in ("entities", "runs", "scopes", "unread"):
         out[key] = list(dict.fromkeys(out[key]))
     return out
 
@@ -321,6 +324,7 @@ def _call(step: dict, name: str, out: dict) -> None:
                                         "a template"))
         service = ""
     named = values(step.get("entity_id"))
+    sends: dict = {}
     for block in (step.get("target"), step.get("data"),
                   step.get("data_template")):
         if templated(block):
@@ -328,6 +332,7 @@ def _call(step: dict, name: str, out: dict) -> None:
                                           "template"))
         if not isinstance(block, dict):
             continue
+        sends.update(block)
         for key, value in block.items():
             if is_entity_key(key):
                 named += values(value)
@@ -339,6 +344,8 @@ def _call(step: dict, name: str, out: dict) -> None:
                     else:
                         out["scopes"].append((key, sid, domain))
     _targets(domain, service, named, out)
+    if domain in RADIO_DOMAINS:
+        out["radio"].append((domain, {**sends, "entity_id": named}))
 
 
 def _targets(domain: str | None, service: str, named: list, out: dict) -> None:
@@ -379,7 +386,7 @@ def closure(start, entities=()):
 
         {"related": {container: answer}, "entities": {entity: via},
          "scopes": [(key, id, domain, container)],
-         "unread": [(what, domain, why)],
+         "unread": [(what, domain, why)], "radio": [(container, domain, data)],
          "steps": {container: config}, "no_steps": [container]}
 
     A container whose related answer is None is in `related` as None, and a
@@ -387,7 +394,7 @@ def closure(start, entities=()):
     asked decides what either means.
     """
     found: dict = {"related": {}, "entities": {}, "scopes": [], "unread": [],
-                   "steps": {}, "no_steps": []}
+                   "radio": [], "steps": {}, "no_steps": []}
     todo = list(dict.fromkeys(str(c).lower() for c in start))
     fresh = [e for e in dict.fromkeys(str(x).lower() for x in entities)
              if ID_RE.match(e)]
@@ -434,6 +441,7 @@ def closure(start, entities=()):
                                 for scope in steps["scopes"]]
             found["unread"] += [(container, d, why)
                                 for d, why in steps["unread"]]
+            found["radio"] += [(container, *sent) for sent in steps["radio"]]
         for eid in fresh:
             members = answers.get(("members", eid))
             if members is None:

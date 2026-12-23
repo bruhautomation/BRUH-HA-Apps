@@ -831,7 +831,8 @@ def _refresh_registry(timeout=15):
     radio = {str(pair[-1]).lower(): d["id"] for d in device_rows
              if isinstance(d, dict) and d.get("id")
              for pair in [*(d.get("connections") or []),
-                          *(d.get("identifiers") or [])] if pair}
+                          *(d.get("identifiers") or [])]
+             if pair and isinstance(pair, (list, tuple))}
     entity_map = {}
     areas, devices = set(), set()
     by_uuid = {str(e["id"]): str(e["entity_id"]).lower() for e in entities
@@ -968,6 +969,15 @@ def _protected_target(payload, empty_is_all=False, extra=()):
         for d in device_ids:
             if d in devices:
                 return f"device {d} is a protected entity's device"
+        # And what Home Assistant finds there: a device that is part of
+        # another has no room of its own and is reached through both, and an
+        # id from before a device was split still reaches its parts.
+        for key, sids in (("area_id", area_ids), ("device_id", device_ids)):
+            for sid in sids:
+                held = next((e for e in _held_by(key, sid) or ()
+                             if _entity_protected(e)), None)
+                if held:
+                    return f"{key[:-3]} {sid} holds {held}, a protected entity"
     return None
 
 
@@ -1546,8 +1556,8 @@ def _related(item_id, item_type=None):
 
 
 def _held_by(key, sid):
-    """The entities Home Assistant finds under a label or on a floor, or None
-    when it would not say (a version from before it could be asked)."""
+    """The entities Home Assistant finds under an area, device, label or floor,
+    or None when it would not say (a version from before it could be asked)."""
     try:
         result = _ws_command({"type": "extract_from_target",
                               "target": {key: [sid]}})
@@ -1661,8 +1671,10 @@ def _member_refusal(domain, service, payload, extra=()):
         if maps is None:
             return kind, (f"the registry could not be read to check what "
                           f"{container} reaches")
-        held = [eid for eid, row in maps[0].items() if row[key] == sid] \
-            if key in ("area_id", "device_id") else _held_by(key, sid)
+        held = _held_by(key, sid)
+        if key in ("area_id", "device_id"):
+            held = _dedupe([eid for eid, row in maps[0].items()
+                            if row[key] == sid] + (held or []))
         if held is None:
             return kind, (f"{container} targets a label or floor, whose members "
                           "cannot be checked")
@@ -1680,6 +1692,10 @@ def _member_refusal(domain, service, payload, extra=()):
         inside += held
     if not PROTECTED_ENTITIES:
         return None
+    for container, name, data in found["radio"]:
+        why = _radio_refusal(name, data)
+        if why:
+            return "protected", f"{container} calls {name}: {why}"
     twins = None
     if rules.wants_halves(found, PROTECTED_ENTITIES):
         if not _refresh_registry():
@@ -1906,6 +1922,10 @@ def _radio_refusal(domain, data):
     address = str(data.get("ieee") or "").strip().lower()
     if not (named or address):
         return None
+    inside = _closure((), named)            # a group is sent to its members
+    for what, _domain, why in inside["unread"]:
+        return f"{what} {why}"
+    named += [e for e in inside["entities"] if e not in named]
     _areas, devices, ok = _protected_scopes()
     known = _PROTECTED_SCOPES.get("radio") or {}
     if not ok or (address and address not in known):

@@ -809,17 +809,18 @@ setup_claude_user() {
         chmod 664 "$f" 2>/dev/null || true
     done
     # The edit journal has the same two writers in the same two users: the
-    # PreToolUse hook (`brain-edit-snapshot.py`, under the claude user
+    # edit hook (`brain-edit-snapshot.py`, under the claude user
     # every Claude edit runs as) and the panel's automation_writer (root,
     # on an accepted proposal). A first write by the panel would leave a
     # root-owned index.jsonl and a root-owned snapshot, and every later
     # hook would fail its append — silently, because a hook that fails
     # must not fail the edit — so nothing after that could be undone.
     mkdir -p /data/.brain/edits/snapshots 2>/dev/null || true
-    touch /data/.brain/edits/index.jsonl 2>/dev/null || true
+    # undone.jsonl is the panel's Undo and `brain undo`, the same pair.
+    touch /data/.brain/edits/{index.jsonl,undone.jsonl,made.txt} 2>/dev/null || true
     chown -R claude:claude /data/.brain/edits 2>/dev/null || true
     chmod 775 /data/.brain/edits /data/.brain/edits/snapshots 2>/dev/null || true
-    chmod 664 /data/.brain/edits/index.jsonl 2>/dev/null || true
+    chmod 664 /data/.brain/edits/{index.jsonl,undone.jsonl,made.txt} 2>/dev/null || true
 
     # Claude Code needs write access to /config for editing HA configuration.
     # This is safe within the add-on container; HA Core runs in its own container.
@@ -1687,7 +1688,8 @@ setup_claude_settings() {
     # only governs whether an already-loaded tool may run without a prompt.
     #
     # The hooks: brain-edit-snapshot.py snapshots a file before Claude edits
-    # it (what `brain undo` and a fix's undo put back), brain-protect-hook.py
+    # it (what `brain undo` and a fix's undo put back) and as the edit left it
+    # (what tells an undo that a person saved it since), brain-protect-hook.py
     # refuses a shell service call or a YAML edit that would reach a
     # `protected_entities` entity around the MCP chokepoint, and the Stop
     # hook teaches memory from the terminal and the chat. The headless file
@@ -1745,6 +1747,18 @@ setup_claude_settings() {
           {
             "type": "command",
             "command": "python3 /opt/scripts/brain-protect-hook.py",
+            "timeout": 10
+          }
+        ]
+      }
+    ],
+    "PostToolUse": [
+      {
+        "matcher": "Write|Edit|MultiEdit|NotebookEdit",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "python3 /opt/scripts/brain-edit-snapshot.py",
             "timeout": 10
           }
         ]
@@ -1845,6 +1859,18 @@ SETTINGS
             "type": "command",
             "command": "/opt/scripts/brain-task-progress.sh",
             "timeout": 5
+          }
+        ]
+      }
+    ],
+    "PostToolUse": [
+      {
+        "matcher": "Write|Edit|MultiEdit|NotebookEdit",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "python3 /opt/scripts/brain-edit-snapshot.py",
+            "timeout": 10
           }
         ]
       }

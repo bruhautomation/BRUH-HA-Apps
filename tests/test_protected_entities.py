@@ -302,6 +302,7 @@ class TestWhatACallReaches(ProtectedCase):
 
     # Home Assistant's own answer for a label; one it does not know has none.
     LABELS = {"lamps": ["light.hall", "light.den"], "bedtime": ["light.den", LOCK]}
+    UNDER: dict = {}
 
     def in_the_house(self, domain, service, data, steps=(), related=None, voice=()):
         def ws(payload, timeout=15):
@@ -309,8 +310,9 @@ class TestWhatACallReaches(ProtectedCase):
                     "config/device_registry/list": self.DEVICES,
                     "search/related": related or {},
                     "script/config": {"config": {"sequence": list(steps)}},
-                    "extract_from_target": {"referenced_entities": self.LABELS.get(
-                        (payload.get("target") or {}).get("label_id", [""])[0])},
+                    "extract_from_target": {"referenced_entities": {
+                        **self.LABELS, **self.UNDER}.get(next(iter(
+                            (payload.get("target") or {"": [""]}).values()))[0])},
                     }.get(payload["type"], [])
 
         def api(endpoint, method="GET", data=None, accept=None, timeout=30):
@@ -318,6 +320,8 @@ class TestWhatACallReaches(ProtectedCase):
                 return {"ok": True}
             rows = [{"entity_id": r["entity_id"], "state": "on", "attributes": {}}
                     for r in self.REGISTRY]
+            rows.append({"entity_id": "group.batteries", "state": "on",
+                         "attributes": {"entity_id": ["sensor.front_door_battery"]}})
             return rows if endpoint == "/api/states" else next(
                 (r for r in rows if endpoint.endswith("/" + r["entity_id"])), {})
 
@@ -394,13 +398,31 @@ class TestWhatACallReaches(ProtectedCase):
         for domain, data, ok in (
                 ("zwave_js", {"entity_id": "sensor.front_door_battery"}, False),
                 ("zwave_js", {"entity_id": "light.hall"}, True),
+                ("zwave_js", {"entity_id": "group.batteries"}, False),
                 ("zwave_js", {"broadcast": True}, False),
                 ("zha", {"ieee": "00:11"}, False), ("zha", {"ieee": "00:22"}, True),
                 ("zha", {"ieee": "00:99"}, False), ("zha", {"group": 1}, False),
                 ("deconz", {"field": "/lights/1/state"}, False),
-                ("deconz", {"entity": "light.hall", "field": "/state"}, True)):
-            why = self.in_the_house(domain, "set_value", data)
-            self.assertEqual(why == "", ok, (domain, data, why))
+                ("deconz", {"entity": "light.hall", "field": "/state"}, True),
+                ("zwave_js", {"entity_id": "{{ x }}"}, None)):
+            if ok is not None:
+                why = self.in_the_house(domain, "set_value", data)
+                self.assertEqual(why == "", ok, (domain, data, why))
+            why = self.in_the_house("script", "evening", {}, [
+                {"action": f"{domain}.set_value", "data": data}])
+            self.assertEqual(why == "", bool(ok), ("script", domain, data, why))
+
+    def test_a_device_that_is_part_of_another_is_in_its_room(self):
+        """The door of a garage hub: Home Assistant finds it under the hub and
+        in the hub's room, and its own registry row says neither."""
+        self.enterContext(patch.object(self, "UNDER", {"hub": [self.LOCK],
+                                                       "garage": [self.LOCK]}))
+        for target in ({"area_id": "garage"}, {"device_id": ["hub"]}):
+            self.assertIn(self.LOCK, self.in_the_house(
+                "lock", "unlock", {"target": target}), target)
+            self.assertIn(self.LOCK, self.in_the_house("script", "evening", {}, [
+                {"action": "lock.unlock", "target": target}]), target)
+        self.assertEqual(self.in_the_house("light", "turn_on", {"area_id": "den"}), "")
 
     def test_a_group_is_its_members(self):
         for domain, eid in (("lock", "lock.all_locks"),
@@ -588,8 +610,9 @@ class TestThePanelsOwnDoors(unittest.TestCase):
     def test_a_step_is_checked_by_the_device_it_reaches(self):
         async def registry():
             return {"twins": {"switch.relay": [self.LOCK]},
-                    "device_entities": {"d": [self.LOCK, "sensor.battery"],
-                                        "l": ["light.hall"]}}
+                    "on_device": {"d": [self.LOCK, "sensor.battery"],
+                                  "l": ["light.hall"]},
+                    "radio": {"00:11": "d", "00:22": "l"}}
         with patch.object(self.server, "_gate_registry", registry):
             for domain, eid, data, ok in (
                     ("switch", "switch.relay", {}, False),
@@ -601,6 +624,17 @@ class TestThePanelsOwnDoors(unittest.TestCase):
                     "service": "process" if data else "set_value",
                     "entities": [eid] if eid else [], "data": data}]))
                 self.assertEqual(why == "", ok, f"{domain} {eid}: {why}")
+            for data, ok in (({"ieee": "00:11"}, False), ({"ieee": "00:22"}, True),
+                             ({"ieee": "00:99"}, False),
+                             ({"entity_id": "sensor.battery"}, False),
+                             ({"entity_id": "light.hall"}, True)):
+                step = {"action": "zha.issue_zigbee_cluster_command", "data": data}
+                for config in ({"actions": [step]},
+                               {"actions": [{"action": "script.radio"}]}):
+                    with patch.dict(self.STEPS, {"script.radio": [step]}):
+                        why = asyncio.run(self.server._reach_refusal(
+                            configs=[(config, None)]))
+                    self.assertEqual(why == "", ok, f"{config} {data}: {why}")
 
     def test_a_scheduled_event_through_a_group_is_refused(self):
         with patch("timed_actions.add") as add:

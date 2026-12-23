@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import asyncio
 import sys
+import time
 from pathlib import Path
 from unittest import mock
 
@@ -123,6 +124,22 @@ class TestATripIsTold(SafetyLaneCase):
         self.server.SAFETY_TRIPS.clear()
         self.change("off", "on")
         self.assertEqual(len(self.notices), 1)
+
+    def test_a_trip_after_the_last_one_was_answered_is_told(self):
+        """Within the same minute too, whose card has been answered."""
+        def wrong(ts):
+            return findings_store.settle_and_clear(ts, "ignored")
+
+        def snooze(ts):
+            return findings_store.snooze(ts, time.time() + 9e4)
+        for sent, answer in enumerate((wrong, wrong, snooze), 1):
+            self.change("off", "on")
+            self.assertEqual(len(self.sent), sent)
+            self.assertTrue(answer(findings_store.list_all()[0]["ts"]))
+            self.change("on", "off")
+        self.fill_the_disk()
+        self.change("off", "on")
+        self.assertEqual(len(self.sent), 4)
 
 
 class TestWhatEndsTheReminders(SafetyLaneCase):

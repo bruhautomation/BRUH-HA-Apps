@@ -23,6 +23,7 @@ NC='\033[0m'
 
 JOURNAL_DIR="${BRAIN_EDIT_JOURNAL:-/data/.brain/edits}"
 INDEX="$JOURNAL_DIR/index.jsonl"
+MADE="$JOURNAL_DIR/made.txt"
 SNAPSHOTS="$JOURNAL_DIR/snapshots"
 LIST_LIMIT="${BRAIN_UNDO_LIST_LIMIT:-20}"
 
@@ -49,9 +50,17 @@ require_journal() {
     fi
 }
 
-# The journal's lines, without one that was cut off while it was written.
+# The journal's lines, without one that was cut off while it was written and
+# without an edit that was refused: that one names its call, and the hook never
+# wrote the call down as made.
 journal_lines() {
-    jq -cR 'fromjson? | select(type == "object")' "$INDEX" 2>/dev/null
+    local made="$MADE"
+    [ -r "$made" ] || made=/dev/null
+    jq -cnR --rawfile made "$made" '
+        INDEX($made | split("\n")[]; .) as $done
+        | inputs | fromjson? | select(type == "object")
+        | select((.call // "" | tostring) as $c | $c == "" or ($done | has($c)))
+    ' "$INDEX" 2>/dev/null
 }
 
 # Newest-first slice of the journal, numbered for the user.
@@ -82,18 +91,37 @@ cmd_list() {
     echo -e "Revert one with: ${CYAN}brain undo <n>${NC}"
 }
 
+# A file's modification time in nanoseconds, 0 where there is no file.
+time_of() {
+    python3 -c 'import os, sys; print(os.stat(sys.argv[1]).st_mtime_ns)' "$1" 2>/dev/null || echo 0
+}
+
+# Say in the panel's own log (`unfix._note_undone`) that this edit is undone,
+# so History stops listing it. Best-effort.
+note_undone() {
+    python3 - "$1" "$2" "$(time_of "$3")" "$JOURNAL_DIR/undone.jsonl" << 'PY' 2>/dev/null || true
+import json, sys
+entry, was, now, log = json.loads(sys.argv[1]), *sys.argv[2:]
+with open(log, "a", encoding="utf-8") as fh:
+    fh.write(json.dumps({"path": entry["path"], "ts": entry["ts"],
+                         "was": int(was), "now": int(now)}) + "\n")
+PY
+}
+
 # Restore a single journal entry (JSON object on stdin).
 restore_entry() {
     local entry="$1"
-    local path snapshot existed
+    local path snapshot existed was
     path=$(printf '%s' "$entry" | jq -r '.path')
     snapshot=$(printf '%s' "$entry" | jq -r '.snapshot // ""')
     existed=$(printf '%s' "$entry" | jq -r '.existed')
+    was=$(time_of "$path")
 
     if [ "$existed" = "false" ]; then
         # The edit created this file, so undoing it means removing the file.
         if [ -e "$path" ]; then
-            rm -f "$path" && echo -e "${GREEN}Removed${NC} $path ${DIM}(it was created by that edit)${NC}"
+            rm -f "$path" && echo -e "${GREEN}Removed${NC} $path ${DIM}(it was created by that edit)${NC}" \
+                && note_undone "$entry" "$was" "$path"
         else
             echo -e "${YELLOW}Already gone:${NC} $path"
         fi
@@ -109,6 +137,7 @@ restore_entry() {
     mkdir -p "$(dirname "$path")"
     if cp -a "$SNAPSHOTS/$snapshot" "$path"; then
         echo -e "${GREEN}Restored${NC} $path"
+        note_undone "$entry" "$was" "$path"
     else
         echo -e "${RED}Could not write${NC} $path" >&2
         return 1
