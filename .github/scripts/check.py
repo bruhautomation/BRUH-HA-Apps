@@ -12,6 +12,8 @@ It answers one question: would this change break an install? In order:
             integration's manifest and the changelog agree on the version
   bump      (with --base) an add-on whose files changed has a new version,
             or Home Assistant never offers the update
+  docs      brAIn's in-panel guide (panel/docs.js) is the one its DOCS.md
+            builds
   ui        the shared UI token block matches branding/ui/tokens.css, and no
             stylesheet uses more distinct spacing, radius, font-size or
             media-query values than .github/scripts/ui_baseline.json allows
@@ -144,6 +146,14 @@ def bump(base: str) -> None:
                             "and the changelog")
 
 
+def docs() -> None:
+    done = run(sys.executable, "brain/panel/build-docs.py", "--check")
+    if done.returncode:
+        problems.append("brain/panel/docs.js is not what brain/DOCS.md builds; run "
+                        "python3 brain/panel/build-docs.py\n"
+                        + (done.stdout + done.stderr).strip()[-600:])
+
+
 def tests() -> None:
     done = run(sys.executable, "-m", "pytest")
     if done.returncode:
@@ -169,6 +179,7 @@ def main() -> int:
     step("manifests", manifests)
     if args.base:
         step("bump", lambda: bump(args.base))
+    step("docs", docs)
     step("ui", ui)
     step("tests", tests)
     print(f"{'FAILED' if problems else 'passed'} in {time.monotonic() - started:.1f}s")

@@ -252,7 +252,7 @@ BRUH-HA-Apps/
 ├── bruh-twinkly/                # Calm looks for Twinkly lights, written into the lights' memory
 │   ├── config.yaml              # no host network; hassio_api for /network/info (the scan)
 │   ├── panel/                   # effects (numpy engine: styles, seamless loops, encode),
-│   │                            #   looks (20 built-in + the user's), twinkly (the local API client:
+│   │                            #   looks (40 built-in + the user's), twinkly (the local API client:
 │   │                            #   HTTP + UDP real time), trees (registry, play/upload, managed
 │   │                            #   memory, live preview), discovery (gestalt sweep), store, server
 │   └── custom_components/bruh_twinkly/  # a light + a look select per set of lights; services
@@ -269,7 +269,7 @@ BRUH-HA-Apps/
 │   │                            #   repeats), importer (CSV/JSON in and out), server (routes, guard),
 │   │                            #   app.js (list, calendar, totals, dialogs, dragging)
 │   └── custom_components/boxes/ # todo, calendar, sensors, actions, events; frontend/boxes-cards.js
-├── tests/                       # Only what must never break (~240 tests); run by check.py
+├── tests/                       # Only what must never break (~350 tests); run by check.py
 │   ├── test_*.py                # Action gate, protected entities, tripwire, house rules, camera
 │   │                            #   policy, service gates, redaction, Minecraft hashes, devloop gates
 │   ├── corpus/                  # Houses and what was true of them — the frozen entries,
