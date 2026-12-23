@@ -149,7 +149,7 @@ class TestTheCodeIsNeverWhereBrainCanReadIt(Base):
                 res = await client.request(method, path, json=body,
                                            headers={"Authorization": header} if header else {})
                 return res.status, await res.text()
-        peers = server.INGRESS_PEERS if ingress else frozenset()
+        peers = frozenset({"127.0.0.1", "::1"}) if ingress else frozenset()
         with patch.object(server, "INGRESS_PEERS", peers), \
                 patch.object(server, "TOKEN_FILE", token_file), \
                 patch.object(server, "click_human_check",

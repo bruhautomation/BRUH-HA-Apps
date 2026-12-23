@@ -98,12 +98,16 @@ one file under `/config/www/bruh_print/` (the Lovelace card).
 container. The VNC server that reads that screen listens on **loopback
 only** and has no password of its own, because the only route to it is the
 panel's websocket bridge, which answers Home Assistant's ingress proxy only,
-with `panel_admin: true`. No port is published and there is no host
+with `panel_admin: true`. Bambu Studio itself opens websites (MakerWorld),
+so the panel also refuses a request that a web page in its own container
+sends it. No port is published and there is no host
 networking; another add-on on the internal network may read the panel, and can
 neither open the screen nor change anything. It holds one kind of
 credential: each printer's LAN **access code**, kept in
 `/data/secrets/printers.json` (mode 0600) and excluded from Home Assistant
-backups. It talks to the printers outbound only (MQTT on 8883 and FTPS on
+backups. What a person types inside Bambu Studio itself (a printer's code, a
+Bambu sign-in) is part of that program's own settings in `/data/home`, which
+are in the backup. It talks to the printers outbound only (MQTT on 8883 and FTPS on
 990, both TLS; the printers' certificates are self-signed per device and are
 not verified, the access code being what authenticates). It downloads Bambu
 Studio from Bambu Lab's GitHub releases over HTTPS and unpacks it without
@@ -124,10 +128,11 @@ come from an admin, in a panel only an admin can open.
 
 **BRUH Browser** runs a real Google Chrome that the household signs in to
 its shops with, and Claude Code signed in with a Claude account, both in its
-`/data` (left out of backups). Errands come only from brAIn, with a bearer
-token in `/config/.bruh_browser/api_token` (mode 0600, UID 1000); the live
-screen and its websocket answer Home Assistant's ingress (admin-only) and
-nothing else. A purchase needs a person's approval twice over: brAIn's action
+`/data` (left out of backups). Errands come from a person on its page, or
+from brAIn with a bearer token in `/config/.bruh_browser/api_token` (mode
+0600, UID 1000); the live screen and its websocket answer Home Assistant's
+ingress (admin-only) and nothing else. The container itself is not trusted
+either, because the Chrome that opens websites runs in it. A purchase needs a person's approval twice over: brAIn's action
 gate always asks before `browser_purchase` (in every mode, YOLO included),
 and the add-on refuses a purchase errand without a finished, recent, unused
 cart and its exact total. The model's tools are the Claude in Chrome tools
