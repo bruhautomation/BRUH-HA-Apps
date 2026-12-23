@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.2.34
+
+### Fixed
+
+- The dashboard cards no longer show "Custom element doesn't exist" on some page loads. They now wait for Home Assistant's page to start before they register, as the Boxes cards do.
+
 ## 0.2.33
 
 ### Security

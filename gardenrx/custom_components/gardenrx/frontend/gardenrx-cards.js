@@ -521,9 +521,17 @@ const ELEMENTS = [
   ['morph-gardenrx-spray', MorphGardenSpray],
   ['morph-gardenrx-inventory', MorphGardenInventory],
 ];
-for (const [name, cls] of ELEMENTS) {
-  if (!customElements.get(name)) customElements.define(name, cls);
-}
+// Only once Home Assistant's root element exists: the frontend swaps in its own
+// element registry while it starts, and a card defined before that is lost
+// ("Custom element doesn't exist"). The timer is for a page that has no root.
+Promise.race([
+  customElements.whenDefined('home-assistant'),
+  new Promise((done) => { setTimeout(done, 10000); }),
+]).then(() => {
+  for (const [name, cls] of ELEMENTS) {
+    if (!customElements.get(name)) customElements.define(name, cls);
+  }
+});
 
 window.customCards = window.customCards || [];
 for (const [type, name, description] of [

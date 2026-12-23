@@ -702,10 +702,18 @@ class MorphBambuPrinter extends BruhBambuCard {
   static morph = true;
 }
 
-// Guarded: a file loaded twice (Morph reloads a changed card) may define a
-// name only once.
-if (!customElements.get('bruh-bambu-card')) customElements.define('bruh-bambu-card', BruhBambuCard);
-if (!customElements.get('morph-bambu-printer')) customElements.define('morph-bambu-printer', MorphBambuPrinter);
+// Only once Home Assistant's root element exists: the frontend swaps in its own
+// element registry while it starts, and a card defined before that is lost
+// ("Custom element doesn't exist"). The timer is for a page that has no root.
+// Guarded: a file loaded twice may define a name only once.
+Promise.race([
+  customElements.whenDefined('home-assistant'),
+  new Promise((done) => { setTimeout(done, 10000); }),
+]).then(() => {
+  for (const [name, cls] of [['bruh-bambu-card', BruhBambuCard], ['morph-bambu-printer', MorphBambuPrinter]]) {
+    if (!customElements.get(name)) customElements.define(name, cls);
+  }
+});
 
 window.customCards = window.customCards || [];
 if (!window.customCards.some((c) => c.type === 'bruh-bambu-card')) {
