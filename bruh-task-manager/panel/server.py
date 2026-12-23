@@ -48,6 +48,7 @@ from ending import Ender  # noqa: E402
 from machine import MachineSampler  # noqa: E402
 import busiest as busiest_mod  # noqa: E402
 from busiest import BusiestPicker  # noqa: E402
+from ingress_guard import ingress_guard  # noqa: E402
 from runaway import RunawayTracker  # noqa: E402
 
 PANEL_DIR = os.path.dirname(os.path.abspath(__file__))
@@ -524,7 +525,7 @@ async def h_settings_post(request):
 
 
 def build_app(monitor: Monitor) -> web.Application:
-    app = web.Application()
+    app = web.Application(middlewares=[ingress_guard("BRUH Task Manager")])
     app[MONITOR] = monitor
     for path in STATIC:
         app.router.add_get(path, static_handler(path))

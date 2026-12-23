@@ -56,6 +56,7 @@ from bambu import camera as cameras  # noqa: E402
 from bambu import ftps, protocol, threemf  # noqa: E402
 from bambu.client import PrinterClient  # noqa: E402
 from design import brain_link, designer, options, painting, parts, profiles, runner  # noqa: E402
+from ingress_guard import ingress_guard  # noqa: E402
 from studio import Studio  # noqa: E402
 from watch.watcher import Watcher  # noqa: E402
 
@@ -1817,8 +1818,13 @@ async def _ticker(app):
     task.cancel()
 
 
+# Another app may read. The screen's socket is a GET that hands over Bambu
+# Studio's mouse and keyboard, so it is not a read.
+GUARD = ingress_guard("BRUH Bambu Studio", never_readers=(r"/websockify/?",))
+
+
 def build_app(panel: Panel | None = None, *, ticker: bool = True) -> web.Application:
-    app = web.Application(middlewares=[json_errors],
+    app = web.Application(middlewares=[GUARD, json_errors],
                           client_max_size=library.MAX_UPLOAD + (1 << 20))
     app[PANEL_KEY] = panel or Panel()
     # The conversation reads the printers and starts the prints brAIn chose.

@@ -12,11 +12,18 @@
  * which calls `/api/ha/*` with a bearer token the app checks. Nothing here is
  * published to the LAN: `ports:` in config.yaml is empty.
  *
+ * It is on the Supervisor's network though, with every other app in the house,
+ * and none of those signed in. So the ingress proxy and this container may do
+ * anything, another app may only read (brAIn photographs the screens), and
+ * nobody else is answered. The screens read through POST /api/db, which writes
+ * too, so a reader's body has to say it is a select.
+ *
  * Plain node:http, no dependencies: a proxy is the one part of an add-on that
  * must keep working when everything above it is wrong.
  */
 
 import http from 'node:http';
+import net from 'node:net';
 
 const LISTEN = Number(process.env.GARDENRX_PORT || 8101);
 const UPSTREAM = Number(process.env.GARDENRX_APP_PORT || 3000);
@@ -27,6 +34,28 @@ const HOP = new Set([
   'te', 'trailer', 'transfer-encoding', 'upgrade',
 ]);
 
+const INGRESS_PROXY = '172.30.32.2';
+const APPS_NETWORK = new net.BlockList();
+APPS_NETWORK.addSubnet('172.30.32.0', 23, 'ipv4');
+/** More than any select the screens send. */
+const MAX_READ_BODY = 256 * 1024;
+
+/**
+ * Who is asking, by the connection's own address and never a header:
+ * 'full' (ingress, or this container), 'reader' (another app) or null.
+ */
+export function callerOf(address) {
+  const ip = (address || '').replace(/^::ffff:/i, '');
+  if (ip === INGRESS_PROXY || ip === '::1' || ip.startsWith('127.')) return 'full';
+  return net.isIPv4(ip) && APPS_NETWORK.check(ip, 'ipv4') ? 'reader' : null;
+}
+
+/** What a reader may send: 'yes', 'select' (only with such a body) or 'no'. */
+export function readerMay(method, path) {
+  if (method === 'GET' || method === 'HEAD') return 'yes';
+  return method === 'POST' && path === '/api/db' ? 'select' : 'no';
+}
+
 /** The path Next expects for the one the Supervisor forwarded. */
 export function upstreamPath(url, base = BASE) {
   const raw = url || '/';
@@ -36,18 +65,42 @@ export function upstreamPath(url, base = BASE) {
   return base + raw;
 }
 
-export function createGateway({ base = BASE, upstream = UPSTREAM } = {}) {
-  return http.createServer((req, res) => {
+export function createGateway({
+  base = BASE, upstream = UPSTREAM, who = (req) => callerOf(req.socket.remoteAddress),
+} = {}) {
+  const server = http.createServer((req, res) => {
     const target = upstreamPath(req.url, base);
     if (target === null) {
       res.writeHead(400, { 'content-type': 'text/plain' });
       res.end('bad request path');
       return;
     }
+    // Resolved first: `/api/ha/../db` is /api/db by the time the app routes it.
+    const path = new URL('http://app' + target.slice(base.length)).pathname;
+    const open = path === '/api/health' || /^\/api\/ha\/[a-z-]+$/.test(path);
+    const caller = who(req);
+    const may = open || caller === 'full' ? 'yes'
+      : caller === 'reader' ? readerMay(req.method, path) : 'no';
+    if (may === 'no') {
+      refuse(req, res);
+      return;
+    }
+    if (may === 'select') {
+      readSelect(req, (body) => {
+        if (body === null) refuse(req, res);
+        else forward(req, res, target, body);
+      });
+      return;
+    }
+    forward(req, res, target);
+  });
+
+  function forward(req, res, target, body) {
     const headers = {};
     for (const [k, v] of Object.entries(req.headers)) {
       if (!HOP.has(k.toLowerCase())) headers[k] = v;
     }
+    if (body) headers['content-length'] = body.length;
     headers.host = `127.0.0.1:${upstream}`;
     const up = http.request(
       { host: '127.0.0.1', port: upstream, method: req.method, path: target, headers },
@@ -68,7 +121,37 @@ export function createGateway({ base = BASE, upstream = UPSTREAM } = {}) {
       res.writeHead(502, { 'content-type': 'application/json' });
       res.end(JSON.stringify({ ok: false, error: `GardenRX is not answering: ${e.message}` }));
     });
-    req.pipe(up);
+    if (body) up.end(body);
+    else req.pipe(up);
+  }
+  return server;
+}
+
+function refuse(req, res) {
+  req.resume();
+  res.writeHead(403, { 'content-type': 'application/json' });
+  res.end(JSON.stringify({ ok: false, error: "Open GardenRX from Home Assistant's sidebar." }));
+}
+
+/** The body, if it is a select small enough to have come from a screen. */
+function readSelect(req, done) {
+  const parts = [];
+  let size = 0;
+  let over = false;
+  req.on('data', (part) => {
+    size += part.length;
+    if (size > MAX_READ_BODY) over = true;
+    else parts.push(part);
+  });
+  req.on('error', () => done(null));
+  req.on('end', () => {
+    if (over) return done(null);
+    const body = Buffer.concat(parts);
+    try {
+      return done(JSON.parse(body.toString('utf8'))?.action === 'select' ? body : null);
+    } catch {
+      return done(null);
+    }
   });
 }
 
