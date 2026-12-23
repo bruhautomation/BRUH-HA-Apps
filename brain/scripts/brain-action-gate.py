@@ -77,6 +77,7 @@ GATED_MCP = frozenset({
     "cooking_control",
     "twinkly_control", "twinkly_design",
     "boxes_edit",
+    "calendar_add", "todo_edit",
     "browser_task", "browser_answer", "browser_stop", "browser_purchase",
     "report_bug", "timed_action", "note_personality_change",
     "set_assistant_exposure", "edit_dashboard",

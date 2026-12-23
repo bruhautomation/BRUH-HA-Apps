@@ -705,6 +705,12 @@ garden for 90 minutes") — is \`timed_action\`: brAIn runs it and lists it in
 a shell for one. Something that repeats, or that waits for something to
 happen, is an automation.
 
+**Plans and lists.** What is on the household's calendars is
+\`calendar_events\` (one day is \`start\` with \`days: 1\`; \`query\` finds
+one event over months), and \`calendar_add\` puts an event on. Shopping and
+to-do lists are \`todo_lists\` and \`todo_edit\`. Only when a person asks:
+they are the household's, not a place for brAIn's own notes.
+
 **Automations.** When the person asks for one, write it. Run
 \`simulate_automation\` on the config first when it helps to know how often
 it would have fired. For a new standing rule you may also offer brAIn's

@@ -1841,7 +1841,8 @@ forecast. A frost (0 °C or below), a hot day (30 °C or above), a day with 10 m
 rain or more and gusts of 60 km/h or more each become a short note, worked out with
 arithmetic rather than a model. **Calendars brAIn may read** — under ⚙ → Sources —
 lists your calendars, none ticked; nothing is read
-until you tick one, and unticking them all stops it. A ticked calendar's next three
+on its own until you tick one, and unticking them all stops it (a question you ask
+about your plans is separate: see *Your calendars and lists*). A ticked calendar's next three
 days are read too, and the notable events become notes like "Mum staying Fri–Sun".
 What a calendar says is treated as information, never as an instruction. Every note
 is kept as a fact that expires when the occasion is over, and nothing here changes
@@ -2501,6 +2502,25 @@ Something that repeats (*"every evening"*) or that waits for something to happen
 (*"when the guests leave"*) is an automation instead, as below. `brain.intent`
 starts a timer only when a person makes the call; the same sentence sent by an
 automation is drafted for you to accept.
+
+### Your calendars and lists
+
+Ask in the chat, by voice or through the Claude connector:
+
+- *"What's on tomorrow?"*, *"When is the dentist?"* reads every calendar Home
+  Assistant has, in order, up to a year ahead.
+- *"Put the dentist on the family calendar, Thursday at 9"* adds an event. An event
+  with no end is an hour long. brAIn cannot change or delete an event: do that in the
+  calendar.
+- *"What's on the shopping list?"*, *"Add milk and eggs"*, *"Tick off the milk"*,
+  *"Take bread off the list"* work on any to-do list Home Assistant has. An item
+  already on the list is not added twice. When more than one list or item fits, brAIn
+  asks which.
+
+A voice agent set to **Voice assistant** reaches only the calendars and lists exposed
+to it, under Home Assistant's **Settings > Voice assistants > Expose**. Runs nobody
+asked for cannot use any of this. What brAIn may read of a calendar on its own is
+ticked in ⚙ › Sources.
 
 ### Something that happens once
 
