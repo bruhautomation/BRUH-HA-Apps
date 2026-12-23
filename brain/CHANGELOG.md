@@ -2,6 +2,13 @@
 
 All notable changes to **brAIn**, newest first. This project adheres to [Semantic Versioning](https://semver.org).
 
+## 5.5.193
+
+### Fixed
+
+- The dashboard's learning pass is no longer told to shorten its list of lessons when every line on it is one of yours, which it may never change. Only the lines brAIn wrote count toward the limit. (#2587)
+- The dashboard's press counts credit a scene, a picker, an alarm key, a title-row switch and a hosted Home Assistant card to the card they are on, and a section's count is the sum of its cards'. A card is no longer called untouched when its presses were only lost, and presses no card can take are counted as such. (#2588)
+
 ## 5.5.192
 
 ### Security
