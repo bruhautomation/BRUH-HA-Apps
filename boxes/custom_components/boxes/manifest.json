@@ -1,6 +1,6 @@
 {
   "domain": "boxes",
-  "name": "Boxes",
+  "name": "BRUH Boxes",
   "codeowners": ["@bruhautomation"],
   "config_flow": true,
   "dependencies": ["http", "frontend"],
@@ -10,5 +10,5 @@
   "issue_tracker": "https://github.com/bruhautomation/BRUH-HA-Apps/issues",
   "requirements": [],
   "single_config_entry": true,
-  "version": "0.1.1"
+  "version": "0.2.0"
 }

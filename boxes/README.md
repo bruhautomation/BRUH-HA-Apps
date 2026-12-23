@@ -1,4 +1,4 @@
-# Boxes
+# BRUH Boxes
 
 **📖 Full documentation: [bruhautomation.com/boxes](https://www.bruhautomation.com/boxes/)**
 
@@ -9,15 +9,19 @@ is one thing to do: fix the tap, build the shed, buy the paint. Give it a due
 date, the hours it should take and what it should cost, and Boxes adds up what
 is left by month, by label and for the whole house.
 
-- **A list by month** with hours and cost on every heading. Drag a box to
-  another month, or group by label or room instead
-- **Active boxes** at the top, each with a progress slider. Reach 100% and the
+- **A list that starts with what matters**: overdue, today, the next 7 days,
+  then month by month, with hours and cost on every heading. Drag a box to
+  move it, or group by label, room or person instead
+- **Add in one line**: *"Paint the fence Saturday $40 3h #yard"*
+- **Many at once**: select several boxes and move, label, finish or delete them
+- **Active boxes** beside the list, each with a progress slider. Reach 100% and the
   box is finished
 - **Steps, notes and repeats**: tick the steps and the progress follows. A
   repeating box makes its next one when you finish it
 - **Calendar and Totals**: what is due when, what you finished each month, and
   what you planned against what you spent
 - **Undo for everything**, with a History that says who changed what
+- **A morning reminder** on your phone of what is due and overdue
 - **Home Assistant**: a to-do list, a calendar, seven sensors, eleven actions,
   two events and two dashboard cards
 - **brAIn**: with brAIn installed, ask *"how much is left to spend on the

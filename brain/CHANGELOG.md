@@ -2,6 +2,16 @@
 
 All notable changes to **brAIn**, newest first. This project adheres to [Semantic Versioning](https://semver.org).
 
+## 5.5.187
+
+### Added
+
+- brAIn can set who a box is for, and list one person's boxes. Needs BRUH Boxes 0.2.0.
+
+### Fixed
+
+- BRUH BRight and BRUH Boxes are still recognised after their store names gained "BRUH". Without this, brAIn stopped watching them for errors.
+
 ## 5.5.186
 
 ### Added

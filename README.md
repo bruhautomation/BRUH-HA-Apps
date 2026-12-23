@@ -234,7 +234,7 @@ leaves your home network.
 
 📖 **[bruhautomation.com/bruh-books](https://www.bruhautomation.com/bruh-books/)** · [add-on README](bruh-books/)
 
-### [Boxes](boxes/)
+### [BRUH Boxes](boxes/)
 
 > ⚠️ **Experimental.**
 
@@ -243,9 +243,12 @@ is one thing to do: fix the tap, build the shed, buy the paint. Give it a date,
 the hours it should take and what it should cost, and Boxes adds up what is
 left.
 
-- **A list by month, label or room** with hours and cost on every heading, a
-  calendar, and totals by month, label and year
+- **A list that starts with what matters**: overdue, today, the next 7 days.
+  Group it by label, room or person, or see it as a calendar and totals
+- **Add in one line**: *"Paint the fence Saturday $40 3h #yard"*, and change
+  many boxes at once
 - **Active boxes** with a progress slider, steps to tick, notes and repeats
+- **A morning reminder** on your phone of what is due and overdue
 - **Undo for everything**, and a History that says who changed what
 - **Home Assistant and brAIn**: a to-do list, a calendar, sensors, actions and
   dashboard cards, and *"how much is left to spend on the yard?"* with brAIn

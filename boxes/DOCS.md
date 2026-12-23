@@ -1,6 +1,6 @@
-# Boxes
+# BRUH Boxes
 
-Boxes keeps the projects around your house: what to do, when, how long it
+BRUH Boxes keeps the projects around your house: what to do, when, how long it
 should take and what it should cost. It opens in the sidebar as **Boxes**, for
 everybody who signs in to Home Assistant.
 
@@ -8,44 +8,68 @@ everybody who signs in to Home Assistant.
 
 1. Install the app and select **Start**.
 2. Restart Home Assistant, so it loads the Boxes integration the app added.
-3. Go to **Settings > Devices & services** and select **Add** on the Boxes tile
+3. Go to **Settings > Devices & services** and select **Add** on the BRUH Boxes tile
    under Discovered.
 
 The page works before steps 2 and 3. They add the to-do list, calendar,
 sensors, actions and cards.
 
-## Boxes
+## The list
 
-Type a name and select **Add**. Select **Details** to fill in the rest first,
-or select a box later to open it.
+Type a name and select **Add**. Say more in the same line and Boxes reads it:
+
+> Paint the fence Saturday $40 3h #yard @garden
+
+| Write | It becomes |
+| --- | --- |
+| `Saturday`, `tomorrow`, `next week`, `Jan 5`, `2027-01-05` | The due date |
+| `$40` | The planned cost |
+| `3h`, `30 min` | The planned hours |
+| `#yard` | A label you have |
+| `@garden`, `@sam` | A room, or a person |
+
+What it read is shown under the line. Select one of those to keep it as words.
+Select **Details** to fill in the rest first, or select a box later to open it.
+
+The list starts with what is overdue, then today, the next 7 days, later months
+and boxes with no date. **Finished** shows what is done, newest first. The
+button beside the search groups by label, room or person instead, and sorts by
+cost, hours, newest or name.
 
 | Field | What it does |
 | --- | --- |
-| Label | One of your labels. It colors the box |
+| Label | One of your labels. It colors the ring you tick |
 | Room | A Home Assistant area, or any words |
-| Due | The day. A box past it is marked Overdue |
+| Who | A person in Home Assistant, or any name |
+| Due | The day. A box past it is Overdue |
 | Repeat | Every so many days, weeks, months or years |
 | Hours and cost, planned | Added up on every heading and in Totals |
 | Hours and cost, actual | What it really took |
 | Progress | 0 to 100% |
 | Steps | A list to tick. The progress follows the ticks |
-| Notes | Anything else |
+| Notes | Anything else. A web address becomes a link |
 
-**Active.** A box with progress moves to Active at the top, where it has a
-slider. Select **Start** to put one there at 0%, and **Set aside** to take it
+**Active.** A box with progress moves to Active, where it has a slider. Select
+**⋯ > Start** on a box to put it there at 0%, and **⋯ > Set aside** to take it
 back out. Its progress stays.
 
-**Finished.** Tick a box, move its slider to 100%, or tick its last step.
-**Show finished** brings finished boxes back into the list. Clear the tick to
-open one again.
+**Finished.** Tick a box, move its slider to 100%, or tick its last step. Clear
+the tick under Finished to open it again.
 
 **Repeating.** Finishing a repeating box makes the next one. It counts from the
 due date and skips dates already past, or from the day you finished when you
 choose that in the box.
 
-**Moving.** Drag a box onto another to give it that box's date and place, onto a
-month's heading, or onto the bar at the bottom of the screen. On a phone, drag
-by the dots. With a keyboard, Alt and an arrow key moves the box you are on.
+**Moving.** Select **⋯** on a box for today, tomorrow, next week, next month or a
+date you choose. Or drag it: onto another box to give it that box's date and
+place, onto a heading, onto the bar at the bottom of the screen, or onto a day in
+the calendar. On a phone, hold a box for a moment and then drag. With a keyboard,
+Alt and an arrow key moves the box you are on. **Move all to today** is on the
+Overdue heading.
+
+**Several at once.** Select **Select**, choose the boxes, then move, start,
+finish, label or delete them together, or give them a room or a person. With a
+mouse, Shift selects everything in between. One Undo takes the whole change back.
 
 **Undo.** The arrows at the top, Ctrl+Z and Ctrl+Y, and Undo on each message.
 **⋯ > History** lists the last 40 changes and who made them. The last 200 can be
@@ -57,11 +81,14 @@ Deleting a label keeps its boxes.
 **View only.** **⋯ > View only on this device** hides everything that changes a
 box, for a wall tablet. It guards against stray taps. It is not a lock.
 
+**Keys.** `n` adds a box, `/` searches, and `1`, `2` and `3` open List, Calendar
+and Totals.
+
 ## Import and export
 
 **⋯ > Import a file** takes a Boxes export, or any CSV or JSON list whose first
-row names its columns. It knows `name`, `due`, `label`, `room`, `cost`,
-`hours`, `done`, `notes` and their usual other names. You see what is in the
+row names its columns. It knows `name`, `due`, `label`, `room`, `person`,
+`cost`, `hours`, `done`, `notes` and their usual other names. You see what is in the
 file before anything changes, and Undo takes the whole import back. A box with
 an id that is already here is replaced, so importing a file twice adds nothing.
 
@@ -83,6 +110,10 @@ an id that is already here is replaced, so importing a file twice adds nothing.
 
 Finished boxes cannot be deleted from the to-do list, so **Clear completed
 items** does not erase your record. Open the box in Boxes to delete it.
+
+**A morning reminder.** Go to **Settings > Devices & services > BRUH Boxes** and
+select the gear. Turn on **Send a reminder**, choose a time and the phones. It
+names what is due today and what is overdue. A day with neither sends nothing.
 
 **Actions**: `boxes.add_box`, `update_box`, `complete_box`, `reopen_box`,
 `set_progress`, `check_step`, `set_active`, `delete_box`, `undo`, `get_boxes`

@@ -19,5 +19,5 @@
   "documentation": "https://www.bruhautomation.com/brain/",
   "integration_type": "service",
   "iot_class": "local_polling",
-  "version": "5.5.186"
+  "version": "5.5.187"
 }
