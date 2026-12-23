@@ -207,18 +207,22 @@ Each printer is one card:
 
 - **Camera.** The printer's own camera, over your network. A P1 or A1 sends
   pictures on port 6000; an X1, P2S or H2 streams RTSPS on port 322 and only
-  with **LAN mode live view** switched on in the printer's own settings (the
-  card says so when it is off). The camera runs while somebody is looking and
-  stops a little after. Buttons on the picture switch the chamber light,
-  pause the camera, and show it full screen.
+  with **LAN mode live view** switched on in the printer's own settings. The
+  camera runs while somebody is looking and stops a little after. Buttons on
+  the picture switch the chamber light, pause the camera, and show it full
+  screen. When no picture comes, the box says since when and what to check,
+  with **Try again**.
 - **The print.** State and stage (levelling, heating, changing filament…),
   a progress ring, time left and the clock time it finishes, the layer, and
   the picture of the job when it was sent from here. Pause/Resume and Stop
   (press twice) beside it, and the speed under it.
 - **A finished print** stays on the card until its part is off the plate:
   the add-on notices the plate being cleared by itself (see *Plate clear*
-  below), or press **Plate is clear**. The printer then says *Ready*.
-- **Readings.** Nozzle, bed and chamber temperatures and the fans.
+  below), or press **Plate is clear**. The printer then says *Ready*. The
+  line under the printer's name says how long ago the print ended. One that
+  ended while the add-on was stopped, or while the printer was off the
+  network, shows no time.
+- **Readings.** Nozzle, bed and chamber temperatures (always in °C) and the fans.
 - **AMS.** Every tray as a spool showing its colour, material, name and how
   much is left, the one feeding the nozzle marked *in use*, the AMS humidity
   (4 or 5 of 5 is worth drying), and the spool on the holder. Press a tray to
@@ -230,7 +234,9 @@ Each printer is one card:
   **Remove printer**.
 - **Printer messages** link each HMS code to Bambu Lab's page about it.
 - **On the printer** lists the print jobs on its storage, newest first, with
-  their size and date, to print again or (from **⋯**) delete.
+  their size and date, to print again or (from **⋯**) delete. Some printers
+  (the A1 is one) send only whole files, so with those a big job's settings or
+  the start of its print waits while the file is copied to Home Assistant.
 
 While Home Assistant owes a restart to load the integration, a banner at the
 top of the tab offers it.
@@ -455,6 +461,15 @@ everything else as attributes, and *offline* when it is not reporting),
 filament…), **Progress**, **Time left**, **Nozzle temperature** and **Bed
 temperature**.
 
+When the printer's camera sends no picture, **Camera** is unavailable and the
+Status sensor's `camera_problem` attribute says what to check. The add-on tries
+the camera again every few minutes, so it comes back by itself.
+
+On the Status sensor, the attributes that move all through a print (progress,
+time left, layer, stage, the tray in use, temperatures and fans) can be a
+minute behind and are not kept in the history. For a graph or an automation,
+use the other sensors.
+
 Every printer's device also has **Failure detection** (off, idle, watching,
 looking, unsure, basic, warning, failure, covered, dark, frozen, no_camera —
 with the last look, the next one, any open alert and, after a blind look,
@@ -524,8 +539,10 @@ house** or **Full admin** is not held to these limits.
 - **No sensors, services or card in Home Assistant.** Restart Home Assistant
   once (the Printers tab and Settings have the button). The add-on sets the integration up
   by itself after that.
-- **The camera says it was refused.** On an X1, P2S or H2, switch on LAN mode
+- **The camera shows no picture.** On an X1, P2S or H2, switch on LAN mode
   live view in the printer's settings. On a P1 or A1, check LAN mode is on.
+  If there is still none after an hour, the printer's camera is stuck: once
+  nothing is printing, turn the printer off and on.
 - **A slice fails with "the file carries a setting value it rejects".** The
   message now ends with the setting Bambu Studio named; please report it.
 
