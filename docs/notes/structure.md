@@ -95,6 +95,7 @@ BRUH-HA-Apps/
 │   │   ├── extract_requests.py  # The memory passes the Stop hook could not sign in, run by the panel
 │   │   ├── unfix.py             # A fix put back: the journal reverted, the calls listed
 │   │   ├── voice_mic.py         # The phone's mic for Claude Code's /voice: page in, arecord stand-in out
+│   │   ├── chat_pictures.py     # Pictures attached to a chat message: kept by hash, sent as image blocks
 │   │   ├── dictation.py         # The chat's mic: recorded speech to the house's Assist speech-to-text, words back to the box
 │   │   ├── ownership.py         # Hand config files (every mapped tree) to the claude user — loopback route, checks, the sweep
 │   │   ├── permission_mode.py   # "Let brAIn act without asking": the word the terminal reads, and the sessions that kept an old one

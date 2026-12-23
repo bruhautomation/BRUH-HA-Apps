@@ -3915,6 +3915,30 @@ body:not(.term-classic) #viewTerminal.active #termFrame { display: none; }
   animation: crpulse 1.6s ease-in-out infinite; }
 .chatsend.mic.wait { opacity: .6; }
 @media (prefers-reduced-motion: reduce) { .chatsend.mic.on { animation: none; } }
+/* Pictures: a tray of thumbnails over the box before sending, and the same
+   thumbnails over the words once sent, where a tap shows one whole. */
+.chatpics { list-style: none; margin: 0; padding: var(--sp-2) var(--sp-4);
+  flex: none; display: flex; gap: var(--sp-2); overflow-x: auto; }
+.chatpics.hidden { display: none; }
+.chatpics li { position: relative; flex: none; width: 92px; height: 92px; }
+.chatpics img { width: 100%; height: 100%; object-fit: cover; display: block;
+  border: 1px solid var(--hairline); border-radius: var(--card-radius); background: var(--surface-2); }
+.chatpics li.wait img { opacity: .5; }
+.chatpics button { position: absolute; top: 0; right: 0; width: 44px; height: 44px;
+  padding: 0; border: 0; background: none; cursor: pointer; }
+.chatpics button span { position: absolute; top: 4px; right: 4px; width: 26px; height: 26px;
+  display: grid; place-items: center; border-radius: 50%; font-size: 16px; line-height: 1;
+  background: var(--surface); color: var(--ink); border: 1px solid var(--hairline); }
+.chat.dropping .chatbar textarea { border-color: var(--accent); border-style: dashed; }
+.msg.user.pics { flex-direction: column; align-items: flex-end; gap: var(--sp-1); }
+.msgpics { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: var(--sp-1); max-width: 85%; }
+.msgpic { padding: 0; border: 0; background: none; cursor: zoom-in; border-radius: var(--card-radius);
+  max-width: 100%; }
+.msgpic img { display: block; width: 140px; height: 140px; object-fit: cover;
+  border: 1px solid var(--hairline); border-radius: var(--card-radius); }
+.msgpic.whole { cursor: zoom-out; }
+.msgpic.whole img { width: auto; height: auto; max-width: 100%; max-height: 70vh; object-fit: contain; }
+.msgpicgone { font-size: var(--fs-meta); line-height: var(--lh-meta); color: var(--ink-3); }
 /* Messages queued while brAIn answers (#2241): a row each over the box,
    the words clamped to two lines, Edit and Remove at 44px. */
 .chatqueue { list-style: none; margin: 0; padding: var(--sp-2) var(--sp-4) 0;

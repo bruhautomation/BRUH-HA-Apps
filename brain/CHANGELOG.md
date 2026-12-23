@@ -2,6 +2,12 @@
 
 All notable changes to **brAIn**, newest first. This project adheres to [Semantic Versioning](https://semver.org).
 
+## 5.5.189
+
+### Added
+
+- Send brAIn a picture in the chat: press the picture button beside the message box, paste a screenshot, or drop a file on the conversation. Up to 4 to a message, with or without words, and a tap shows one whole. Pictures are made smaller on your device first, which also removes the location a phone writes inside a photo. Deleting the conversation deletes brAIn's copies.
+
 ## 5.5.188
 
 ### Added

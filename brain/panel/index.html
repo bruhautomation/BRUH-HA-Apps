@@ -856,7 +856,17 @@
     <!-- Messages sent while brAIn is still answering (#2241): each waits
          here, with Edit and Remove, and goes by itself when the turn ends. -->
     <ol id="chatQueue" class="chatqueue hidden" aria-label="Queued messages"></ol>
+    <!-- Pictures waiting to go with the next message, each with a Remove. -->
+    <ul id="chatPics" class="chatpics hidden" aria-label="Pictures to send"></ul>
     <form id="chatForm" class="chatbar">
+      <!-- A photo or a screenshot: chosen here, pasted into the box, or
+           dropped on the conversation. -->
+      <button type="button" id="chatAttach" class="chatsend mic" aria-label="Add a picture"
+              title="Add a picture">
+        <svg viewBox="0 0 24 24" class="ico" aria-hidden="true"><rect x="3" y="5" width="18" height="14" rx="3"/><circle cx="8.5" cy="10" r="1.5"/><path d="M4 17l5-4 3 2.5 4-4.5 4 4"/></svg>
+      </button>
+      <input type="file" id="chatFile" class="hidden" accept="image/*" multiple
+             aria-label="Choose pictures" tabindex="-1">
       <textarea id="chatInput" rows="1" enterkeyhint="send" autocomplete="off"
                 placeholder="Message brAIn…" aria-label="Message brAIn"></textarea>
       <!-- The mic (#2242): tap to talk, tap again and the words land in the

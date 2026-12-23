@@ -15829,6 +15829,41 @@ function chatReportable(text) {
 // reply under it.
 const LONG_TURN = 1500;
 
+// The pictures a message carried, over its words. A tap shows one whole,
+// in place. A copy brAIn no longer keeps says so rather than drawing a
+// broken image.
+function chatPicturesNode(ids) {
+  const box = el("div", "msgpics");
+  ids.forEach((id, i) => {
+    const btn = el("button", "msgpic");
+    btn.type = "button";
+    btn.setAttribute("aria-label", `Picture ${i + 1}: show it whole`);
+    btn.setAttribute("aria-expanded", "false");
+    const img = el("img");
+    img.alt = "";
+    img.addEventListener("error", () => btn.replaceWith(
+      el("span", "msgpicgone", "A picture was here. brAIn no longer keeps a copy.")));
+    img.src = `api/chat/picture/${encodeURIComponent(id)}`;
+    btn.appendChild(img);
+    btn.addEventListener("click", () => {
+      const whole = btn.classList.toggle("whole");
+      btn.setAttribute("aria-expanded", String(whole));
+      btn.setAttribute("aria-label",
+        `Picture ${i + 1}: ${whole ? "make it small" : "show it whole"}`);
+    });
+    box.appendChild(btn);
+  });
+  return box;
+}
+
+function chatWithPictures(row, ids) {
+  if (Array.isArray(ids) && ids.length) {
+    row.classList.add("pics");
+    row.insertBefore(chatPicturesNode(ids), row.firstChild);
+  }
+  return row;
+}
+
 function chatUserNode(text) {
   const row = el("div", "msg user");
   const t = String(text || "");
@@ -16293,7 +16328,7 @@ function chatRender(ev) {
       chatState.question = chatReportable(ev.text)
         ? String(ev.text).trim().slice(0, 500) : "";
       chatState.answerNode = null;
-      chatAppend(chatUserNode(ev.text), true);
+      chatAppend(chatWithPictures(chatUserNode(ev.text), ev.pictures), true);
       chatScroll(true);
       chatStatus();
       break;
@@ -16429,6 +16464,7 @@ function chatRender(ev) {
         $("#chatInput").value = ev.text;
         chatGrow();
       }
+      chatPicsBack(ev.pictures);
       toast(ev.reason ? `Not sent: ${ev.reason}` : "That message was not sent");
       break;
     case "session_asks": {
@@ -16563,9 +16599,9 @@ function chatQueueMine() {
   return chatState.queue.filter((q) => q.key === chatState.key);
 }
 
-function chatEnqueue(text) {
+function chatEnqueue(text, pictures) {
   chatState.queue.push({ id: `q${Date.now()}${Math.random().toString(36).slice(2, 6)}`,
-    key: chatState.key, text });
+    key: chatState.key, text, pictures });
   renderChatQueue();
 }
 
@@ -16591,7 +16627,8 @@ function chatQueueToComposer() {
   const mine = chatQueueMine();
   if (!mine.length) return;
   chatState.queue = chatState.queue.filter((q) => q.key !== chatState.key);
-  chatQueueIntoBox(mine.map((q) => q.text));
+  chatQueueIntoBox(mine.map((q) => q.text).filter(Boolean));
+  mine.forEach((q) => chatPicsBack(q.pictures));
   renderChatQueue();
 }
 
@@ -16601,7 +16638,7 @@ function chatQueueFlush() {
   const next = chatQueueMine()[0];
   if (!next) return;
   chatQueueTake(next.id);
-  chatSend(next.text);
+  chatSend(next.text, next.pictures);
 }
 
 function renderChatQueue() {
@@ -16614,7 +16651,9 @@ function renderChatQueue() {
     const li = el("li", "chatqrow");
     const words = el("div", "chatqwords");
     words.appendChild(el("span", "chatqlabel", i ? "Queued" : "Next"));
-    words.appendChild(el("span", "chatqtext", q.text));
+    if (q.text) words.appendChild(el("span", "chatqtext", q.text));
+    const n = q.pictures.length;
+    if (n) words.appendChild(el("span", "chatqlabel", n === 1 ? "1 picture" : `${n} pictures`));
     li.appendChild(words);
     const acts = el("div", "chatqacts");
     const edit = el("button", "btn small", "Edit");
@@ -16622,7 +16661,8 @@ function renderChatQueue() {
     edit.addEventListener("click", () => {
       const item = chatQueueTake(q.id);
       if (!item) return;
-      chatQueueIntoBox([item.text]);
+      if (item.text) chatQueueIntoBox([item.text]);
+      chatPicsBack(item.pictures);
       $("#chatInput").focus();
     });
     const drop = el("button", "btn small ghost", "Remove");
@@ -16640,7 +16680,7 @@ function renderChatQueue() {
 // line's own labelled Stop stays either way.
 function chatSyncSendStop() {
   const busy = chatState.runState === "busy";
-  const typed = !!$("#chatInput").value.trim();
+  const typed = !!$("#chatInput").value.trim() || chatPics.length > 0;
   $("#chatSend").classList.toggle("hidden", busy && !typed);
   $("#chatStop").classList.toggle("hidden", !busy || typed);
 }
@@ -16848,9 +16888,9 @@ function chatDisconnect() {
   chatState.es = null;
 }
 
-async function chatSend(text) {
+async function chatSend(text, pictures = []) {
   text = (text || "").trim();
-  if (!text) return;
+  if (!text && !pictures.length) return;
   // The first message makes a conversation: there is a list to go back to.
   document.body.classList.remove("ask-empty");
   const input = $("#chatInput");
@@ -16860,7 +16900,7 @@ async function chatSend(text) {
   chatSyncSendStop();
   // Still answering, or a send not yet answered: it waits its turn (#2241).
   if (chatState.runState === "busy" || chatSendInFlight()) {
-    chatEnqueue(text);
+    chatEnqueue(text, pictures);
     return;
   }
   // The busy state hasn't landed yet, but the person has let go of the
@@ -16869,16 +16909,163 @@ async function chatSend(text) {
   chatStatus("Sending…");
   try {
     const out = await api("api/chat/send", {
-      method: "POST", body: JSON.stringify({ text, ...chatWho() }) });
+      method: "POST", body: JSON.stringify({ text, pictures, ...chatWho() }) });
     if (out && out.key) chatState.key = out.key;
     if (out && out.pending) chatStatus("Starting Claude…");
   } catch (e) {
     chatState.pendingSend = 0;
     chatStatusClear();
     // Put it back rather than losing what they typed.
-    chatQueueIntoBox([text]);
+    if (text) chatQueueIntoBox([text]);
+    chatPicsBack(pictures);
     toast(e.message);
   }
+}
+
+// ------------------------------------------------- pictures in a message
+//
+// Chosen with the button, pasted into the box, or dropped on the
+// conversation. Each is redrawn here at Claude's own useful size (1568 px on
+// its long side) as a JPEG, so a 12 MB phone photo goes up as a few hundred
+// KB, any format the browser can open is accepted, and the place a photo was
+// taken, which phones write inside the file, never leaves the device. It is
+// uploaded at once and the message names it by id.
+const PIC_MAX_SIDE = 1568;
+const PIC_MAX = 4;   // chat_pictures.MAX_PER_MESSAGE
+const chatPics = []; // {id, src, ready}: `ready` settles when it is uploaded
+
+async function picShrink(file) {
+  const src = URL.createObjectURL(file);
+  try {
+    const img = new Image();
+    img.src = src;
+    try { await img.decode(); }
+    catch (e) { throw new Error("That file is not a picture this browser can open."); }
+    const scale = Math.min(1, PIC_MAX_SIDE / Math.max(img.naturalWidth, img.naturalHeight));
+    const canvas = document.createElement("canvas");
+    canvas.width = Math.max(1, Math.round(img.naturalWidth * scale));
+    canvas.height = Math.max(1, Math.round(img.naturalHeight * scale));
+    const ctx = canvas.getContext("2d");
+    ctx.fillStyle = "#fff";   // a see-through PNG would turn black as a JPEG
+    ctx.fillRect(0, 0, canvas.width, canvas.height);
+    ctx.drawImage(img, 0, 0, canvas.width, canvas.height);
+    const blob = await new Promise((done) => canvas.toBlob(done, "image/jpeg", 0.88));
+    if (!blob) throw new Error("That picture could not be read.");
+    return blob;
+  } finally {
+    URL.revokeObjectURL(src);
+  }
+}
+
+function picsRender() {
+  const box = $("#chatPics");
+  box.textContent = "";
+  box.classList.toggle("hidden", !chatPics.length);
+  chatPics.forEach((pic, i) => {
+    const li = el("li", pic.id ? "" : "wait");
+    const img = el("img");
+    img.alt = `Picture ${i + 1}`;
+    if (pic.src) img.src = pic.src;
+    const drop = el("button");
+    drop.type = "button";
+    drop.setAttribute("aria-label", `Remove picture ${i + 1}`);
+    drop.appendChild(el("span", "", "×"));
+    drop.addEventListener("click", () => picDrop(pic));
+    li.append(img, drop);
+    box.appendChild(li);
+  });
+  chatSyncSendStop();
+}
+
+function picDrop(pic) {
+  const at = chatPics.indexOf(pic);
+  if (at < 0) return;
+  chatPics.splice(at, 1);
+  picsRender();
+}
+
+async function picUpload(pic, file) {
+  try {
+    const blob = await picShrink(file);
+    const out = await api("api/chat/picture", {
+      method: "POST", headers: { "Content-Type": blob.type }, body: blob, timeout: 60000 });
+    pic.id = out.id;
+    pic.src = `api/chat/picture/${encodeURIComponent(out.id)}`;
+    picsRender();
+  } catch (e) {
+    picDrop(pic);
+    toast(e.message);
+  }
+}
+
+function picsAdd(files) {
+  const pictures = [...files].filter((f) => f.type.startsWith("image/"));
+  if (!pictures.length) {
+    if (files.length) toast("Only pictures can be added to a message.");
+    return;
+  }
+  const room = PIC_MAX - chatPics.length;
+  if (pictures.length > room) toast(`A message takes up to ${PIC_MAX} pictures.`);
+  pictures.slice(0, Math.max(0, room)).forEach((file) => {
+    const pic = { id: "", src: "", ready: null };
+    chatPics.push(pic);
+    pic.ready = picUpload(pic, file);
+  });
+  picsRender();
+}
+
+// Pictures of a message that did not go, or that is being edited, back in
+// the tray.
+function chatPicsBack(ids) {
+  (ids || []).forEach((id) => {
+    if (chatPics.length >= PIC_MAX || chatPics.some((p) => p.id === id)) return;
+    chatPics.push({ id, src: `api/chat/picture/${encodeURIComponent(id)}`,
+      ready: Promise.resolve() });
+  });
+  picsRender();
+}
+
+// The box and the tray, sent together. A picture still on its way up is
+// waited for: sending without it would ask about nothing.
+let chatSubmitting = false;
+async function chatSubmit() {
+  if (chatSubmitting) return;
+  chatSubmitting = true;
+  try {
+    const before = chatPics.length;
+    await Promise.all(chatPics.map((p) => p.ready));
+    // One failed to upload and said so; the message waits for a person.
+    if (chatPics.length < before) return;
+    const ids = chatPics.map((p) => p.id);
+    chatPics.length = 0;
+    picsRender();
+    chatSend($("#chatInput").value, ids);
+  } finally {
+    chatSubmitting = false;
+  }
+}
+
+$("#chatAttach").addEventListener("click", () => $("#chatFile").click());
+$("#chatFile").addEventListener("change", (ev) => {
+  picsAdd(ev.target.files);
+  ev.target.value = "";   // the same file can be chosen again
+});
+$("#chatInput").addEventListener("paste", (ev) => {
+  const files = [...((ev.clipboardData && ev.clipboardData.files) || [])]
+    .filter((f) => f.type.startsWith("image/"));
+  // Words win when the clipboard has both: a cell copied from a spreadsheet
+  // carries a picture of itself beside its text.
+  if (!files.length || ev.clipboardData.getData("text/plain")) return;
+  ev.preventDefault();
+  picsAdd(files);
+});
+for (const type of ["dragover", "dragleave", "drop"]) {
+  $("#termChat").addEventListener(type, (ev) => {
+    if (!ev.dataTransfer || ![...ev.dataTransfer.types].includes("Files")) return;
+    ev.preventDefault();   // or the browser opens the file over the panel
+    $("#termChat").classList.toggle("dropping", type === "dragover");
+    if (type === "drop") picsAdd(ev.dataTransfer.files);
+  });
 }
 
 // Grow with the text, up to the CSS cap. Reset first so deleting a line
@@ -16891,7 +17078,7 @@ function chatGrow() {
 
 $("#chatForm").addEventListener("submit", (ev) => {
   ev.preventDefault();
-  chatSend($("#chatInput").value);
+  chatSubmit();
 });
 
 $("#chatInput").addEventListener("input", () => {
@@ -16943,7 +17130,7 @@ $("#chatInput").addEventListener("keydown", (ev) => {
   if (ev.key !== "Enter" || ev.shiftKey || ev.isComposing) return;
   if (window.matchMedia && window.matchMedia("(pointer: coarse)").matches) return;
   ev.preventDefault();
-  chatSend($("#chatInput").value);
+  chatSubmit();
 });
 
 // On an iPhone in the companion app the
@@ -18403,7 +18590,7 @@ function renderReplayInto(host, events) {
   const tools = new Map();
   events.forEach((ev) => {
     if (ev.type === "user") {
-      host.appendChild(replayUserNode(ev.text));
+      host.appendChild(chatWithPictures(replayUserNode(ev.text), ev.pictures));
     } else if (ev.type === "text") {
       host.appendChild(chatMarkdown(ev.text));
     } else if (ev.type === "background") {
