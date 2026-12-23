@@ -11,7 +11,6 @@
 ### Fixed
 
 - Book titles on the shelf show in full: a title of about 45 characters is no longer cut short under a narrow cover. (#2617)
-- On a phone, the shelf's header takes two tidy lines, while the bar at the top of an open book stays on one line. (#1)
 
 ## 0.1.12
 
