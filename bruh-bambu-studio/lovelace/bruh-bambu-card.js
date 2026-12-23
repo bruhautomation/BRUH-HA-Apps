@@ -76,16 +76,16 @@ function duration(min) {
   return h ? `${h} h ${m} min` : `${m} min`;
 }
 
-// How long ago a print ended: the panel's own stamp (`ended_at`, seconds)
-// when it saw the print end, else when the sensor's state last changed.
-function endedAgo(endedAt, since) {
-  const t = endedAt ? endedAt * 1000 : since ? Date.parse(since) : NaN;
-  if (!Number.isFinite(t)) return '';
-  const s = Math.max(0, (Date.now() - t) / 1000);
+// How long ago a print ended, from the panel's own stamp (`ended_at`,
+// seconds; none when it did not see the end), in the words the panel uses
+// (`ago`). Never from when the sensor last changed: a printer that drops off
+// the network for a moment changes it.
+function endedAgo(endedAt) {
+  const s = Math.max(0, Date.now() / 1000 - endedAt);
   if (s < 60) return 'just now';
-  if (s < 3600) return `${Math.round(s / 60)} min ago`;
-  if (s < 86400) return `${Math.floor(s / 3600)} h ${Math.round((s % 3600) / 60)} min ago`;
-  const days = Math.round(s / 86400);
+  if (s < 3600) return `${Math.floor(s / 60)} min ago`;
+  if (s < 86400) return `${Math.floor(s / 3600)} h ${Math.floor((s % 3600) / 60)} min ago`;
+  const days = Math.floor(s / 86400);
   return `${days} day${days > 1 ? 's' : ''} ago`;
 }
 
@@ -251,9 +251,11 @@ function plateLast(text) {
   return m ? `${m[2]} · Plate ${m[1]}` : text;
 }
 
+// Every temperature is the printer's own, in °C, and says so whatever unit
+// Home Assistant is set to (the panel does the same).
 function temp(now, target) {
   if (now == null) return '–';
-  return target ? `${Math.round(now)}°/${Math.round(target)}°` : `${Math.round(now)}°`;
+  return `${Math.round(now)}${target ? `/${Math.round(target)}` : ''}°C`;
 }
 
 const css = (morph) => `
@@ -421,7 +423,7 @@ class BruhBambuCard extends HTMLElement {
         && hass.states[id].attributes && hass.states[id].attributes.bruh_bambu_printer
         && hass.states[id].state !== 'removed');
     return ids.map((id) => hass.states[id]).filter(Boolean)
-      .map((s) => ({ entity: s.entity_id, state: s.state, attrs: s.attributes, since: s.last_changed }));
+      .map((s) => ({ entity: s.entity_id, state: s.state, attrs: s.attributes }));
   }
 
   _detectionOf(p) {
@@ -621,12 +623,12 @@ class BruhBambuCard extends HTMLElement {
       const done = a.remaining_min != null && live ? finishAt(a.remaining_min) : '';
       const job = ended ? `<div class="job">
           ${this._titleHtml(a, live)}
-          <span class="muted"><span class="nw">Last print</span>${endedAgo(a.ended_at, p.since) ? ` · <span class="nw">ended ${esc(endedAgo(a.ended_at, p.since))}</span>` : ''}</span>
+          <span class="muted"><span class="nw">Last print</span>${a.ended_at ? ` · <span class="nw">ended ${esc(endedAgo(a.ended_at))}</span>` : ''}</span>
         </div>`
         : live || pct != null ? `<div class="job">
           <span class="pct">${pct != null ? `${pct}%` : ''}${left ? `<small class="nw">${esc(left)}</small>` : ''}</span>
           ${a.file ? this._titleHtml(a, live) : ''}
-          <span class="muted">${[a.layer != null && a.total_layers ? `layer ${a.layer}/${a.total_layers}` : '', done ? `done ${done}` : '', live ? a.stage : ''].filter(Boolean).map((t) => `<span class="nw">${esc(t)}</span>`).join(' · ')}</span>
+          <span class="muted">${[a.layer != null && a.total_layers ? `layer ${a.layer}/${a.total_layers}` : '', done ? `done ${done}` : '', live && a.stage !== stateWord(p, detection) ? a.stage : ''].filter(Boolean).map((t) => `<span class="nw">${esc(t)}</span>`).join(' · ')}</span>
           ${alertPause ? '' : pauseBtn}
         </div>
         <div class="bar"><i style="width:${Math.max(0, Math.min(100, a.progress || 0))}%"></i></div>`
@@ -641,7 +643,7 @@ class BruhBambuCard extends HTMLElement {
         ${this._watchHtml(p, id)}
         <div class="stats"><span>Nozzle <b>${temp(a.nozzle_c, a.nozzle_target_c)}</b></span>
           <span>Bed <b>${temp(a.bed_c, a.bed_target_c)}</b></span>
-          ${a.chamber_c != null ? `<span>Chamber <b>${Math.round(a.chamber_c)}°</b></span>` : ''}
+          ${a.chamber_c != null ? `<span>Chamber <b>${temp(a.chamber_c)}</b></span>` : ''}
           ${a.hms_count ? `<span class="err">${a.hms_count} printer message${a.hms_count > 1 ? 's' : ''}</span>` : ''}</div>
         ${a.connection_error ? `<div class="err">${esc(a.connection_error)}</div>` : ''}
         ${drawer ? `<div class="drawer${open ? '' : ' shut'}"${open ? '' : ' aria-hidden="true"'}><div>${drawerControls}${ams}</div></div>` : ''}

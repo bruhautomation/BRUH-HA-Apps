@@ -217,8 +217,11 @@ Each printer is one card:
   (press twice) beside it, and the speed under it.
 - **A finished print** stays on the card until its part is off the plate:
   the add-on notices the plate being cleared by itself (see *Plate clear*
-  below), or press **Plate is clear**. The printer then says *Ready*.
-- **Readings.** Nozzle, bed and chamber temperatures and the fans.
+  below), or press **Plate is clear**. The printer then says *Ready*. The
+  line under the printer's name says how long ago the print ended. One that
+  ended while the add-on was stopped, or while the printer was off the
+  network, shows no time.
+- **Readings.** Nozzle, bed and chamber temperatures (always in °C) and the fans.
 - **AMS.** Every tray as a spool showing its colour, material, name and how
   much is left, the one feeding the nozzle marked *in use*, the AMS humidity
   (4 or 5 of 5 is worth drying), and the spool on the holder. Press a tray to
@@ -454,6 +457,11 @@ everything else as attributes, and *offline* when it is not reporting),
 **Stage** (what it is doing inside that: levelling, heating, changing
 filament…), **Progress**, **Time left**, **Nozzle temperature** and **Bed
 temperature**.
+
+On the Status sensor, the attributes that move all through a print (progress,
+time left, layer, stage, the tray in use, temperatures and fans) can be a
+minute behind and are not kept in the history. For a graph or an automation,
+use the other sensors.
 
 Every printer's device also has **Failure detection** (off, idle, watching,
 looking, unsure, basic, warning, failure, covered, dark, frozen, no_camera —

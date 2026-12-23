@@ -737,9 +737,11 @@ label[hidden], [hidden] { display: none !important; }
   .job.over .jobbtns { flex: 1 1 100%; }
   .job.over .jobbtns button { flex: 1; }
   .tiles { grid-template-columns: none; grid-auto-flow: column; grid-auto-columns: minmax(0, 1fr); gap: var(--sp-2); }
+  /* Four of them (a printer with a chamber sensor) in one row cut their names short. */
+  .tiles:has(> :nth-child(4)) { grid-auto-flow: row; grid-template-columns: repeat(2, minmax(0, 1fr)); }
   /* The icon and its name on one line, the reading under them: a bare
      reading left a phone guessing which tile was which. */
-  .tile { display: grid; grid-template-columns: auto minmax(0, 1fr); align-items: center;
+  .tile { display: grid; grid-template-columns: auto minmax(0, 1fr); align-items: center; align-content: start;
     gap: 2px var(--sp-1); padding: var(--sp-1) var(--sp-2); }
   .tile > div { display: contents; }
   .tile b, .tile .tsub { grid-column: 1 / -1; }

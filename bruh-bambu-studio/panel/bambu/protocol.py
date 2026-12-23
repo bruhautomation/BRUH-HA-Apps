@@ -67,6 +67,11 @@ STAGES = {
     32: "Paused: filament over the nozzle", 33: "Paused: cutter fault",
     34: "Paused: first layer fault", 35: "Paused: nozzle clog",
 }
+# `stg_cur` when there is no stage to name, sent around the start and the end
+# of a job (some printers send -1). What it is doing is then its state's word.
+NO_STAGE = 255
+STAGE_OF_STATE = {"prepare": "Preparing", "running": "Printing", "pause": "Paused",
+                  "slicing": "Slicing"}
 # The models whose camera is an RTSPS stream on port 322; the rest (P1, A1)
 # send JPEG frames on port 6000. ipcam.rtsp_url in a report overrides this.
 RTSP_MODELS = {"X1C", "X1", "X1E", "P2S", "H2D", "H2S", "H2C"}
@@ -307,6 +312,18 @@ def camera_kind(model: str, rtsp_url) -> str:
     return "rtsp" if str(model or "") in RTSP_MODELS else "jpeg"
 
 
+def stage_of(state: str | None, number: int | None, progress) -> str | None:
+    """What the printer is doing, in words: always some while a job is open,
+    None once it is over."""
+    if state in ("idle", "finish", "failed"):
+        return None
+    if number is not None and number >= 0 and number != NO_STAGE:
+        return STAGES.get(number, f"Stage {number}")
+    if state == "running" and isinstance(progress, int) and progress >= 99:
+        return "Finishing"
+    return STAGE_OF_STATE.get(state)
+
+
 def summarise(status: dict, model: str | None = None, serial: str | None = None) -> dict:
     """The merged report trimmed to what a person, a sensor or brAIn reads.
 
@@ -345,16 +362,11 @@ def summarise(status: dict, model: str | None = None, serial: str | None = None)
     hms = [h for h in p.get("hms") or [] if isinstance(h, dict)]
     error = p.get("print_error")
     remaining = p.get("mc_remaining_time")
-    stage_n = _int(p.get("stg_cur"))
-    if state in ("idle", "finish", "failed") or stage_n is None or stage_n < 0:
-        stage = None
-    else:
-        stage = STAGES.get(stage_n, f"Stage {stage_n}")
     ipcam = p.get("ipcam") if isinstance(p.get("ipcam"), dict) else {}
     return {
         "state": state,
         "printing": state in ACTIVE_STATES,
-        "stage": stage,
+        "stage": stage_of(state, _int(p.get("stg_cur")), p.get("mc_percent")),
         "progress": p.get("mc_percent") if isinstance(p.get("mc_percent"), int) else None,
         "remaining_min": remaining if isinstance(remaining, int) else None,
         "layer": p.get("layer_num"),

@@ -24,6 +24,7 @@ from __future__ import annotations
 
 import asyncio
 import ftplib
+import functools
 import json
 import logging
 import os
@@ -130,7 +131,8 @@ class Panel:
                 self.clients[pid].model = row.get("model") or ""
             if pid not in self.clients and codes.get(pid):
                 client = PrinterClient(row["host"], row["serial"], codes[pid],
-                                       model=row.get("model") or "")
+                                       model=row.get("model") or "", end=store.print_end(pid),
+                                       keep_end=functools.partial(store.save_print_end, pid))
                 self.clients[pid] = client
                 if self.start_clients:
                     client.start()

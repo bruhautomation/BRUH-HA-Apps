@@ -462,10 +462,9 @@ function icon(name) {
   return span;
 }
 
-function temp(now, target) {
-  if (now == null) return "–";
-  return target ? `${Math.round(now)}°` : `${Math.round(now)}°`;
-}
+// Every temperature is the printer's own, in °C (the unit a target is typed
+// in), and says so: a bare 22° can be read as either unit.
+const celsius = (degrees) => (degrees == null ? "–" : `${Math.round(degrees)}°C`);
 
 function clock(minutes) {
   if (minutes == null || minutes <= 0) return "";
@@ -772,7 +771,7 @@ function jobBlock(p) {
     buttons);
 }
 
-// A reading says what it is at every width: a bare "22°" under an icon
+// A reading says what it is at every width: a bare "22°C" under an icon
 // left a phone guessing which of three it was.
 function tile(iconName, label, value, sub) {
   return el("div", { class: "tile" }, el("span", { class: "ticon" }, icon(iconName)),
@@ -784,9 +783,9 @@ function readings(p) {
   const fans = p.fans || {};
   const fanText = fans.part != null ? `${fans.part}%` : "–";
   return el("div", { class: "tiles" },
-    tile("nozzle", "Nozzle", temp(p.nozzle_c), p.nozzle_target_c ? `→ ${Math.round(p.nozzle_target_c)}°` : "heater off"),
-    tile("bed", "Bed", temp(p.bed_c), p.bed_target_c ? `→ ${Math.round(p.bed_target_c)}°` : "heater off"),
-    p.chamber_c != null ? tile("chamber", "Chamber", `${Math.round(p.chamber_c)}°`) : null,
+    tile("nozzle", "Nozzle", celsius(p.nozzle_c), p.nozzle_target_c ? `→ ${celsius(p.nozzle_target_c)}` : "heater off"),
+    tile("bed", "Bed", celsius(p.bed_c), p.bed_target_c ? `→ ${celsius(p.bed_target_c)}` : "heater off"),
+    p.chamber_c != null ? tile("chamber", "Chamber", celsius(p.chamber_c)) : null,
     tile("fan", "Part fan", fanText, fans.aux != null ? `aux ${fans.aux}%` : null));
 }
 
@@ -857,7 +856,7 @@ function amsBlock(p) {
       title: "AMS humidity: 1 is dry, 5 is wet" }, icon("drop"), `${info.humidity}/5`) : null;
     box.append(el("div", { class: "amsunit" },
       el("div", { class: "amshead" }, el("b", {}, u >= 128 ? trayName(u * 4) : units.size > 1 ? `AMS ${u + 1}` : "AMS"), humid,
-        info.temp_c != null ? el("span", { class: "hint" }, `${Math.round(info.temp_c)}°`) : null),
+        info.temp_c != null ? el("span", { class: "hint" }, celsius(info.temp_c)) : null),
       el("div", { class: "spools" }, list.map((t) => spool(t, p.active_tray === t.slot, p)))));
   }
   if (p.external_spool) {
@@ -1021,13 +1020,16 @@ const lookDecision = (c) => (c.verdict === "cannot_see" ? "blind" : c.decision);
 const watchHist = {};
 const watchTargets = { list: null };
 
+// The same words as the card's endedAgo, so the two never tell a print's end
+// differently. design.js uses this one too.
 function ago(ts) {
   if (!ts) return "";
   const s = Math.max(0, Date.now() / 1000 - ts);
   if (s < 60) return "just now";
-  if (s < 3600) return `${Math.round(s / 60)} min ago`;
-  if (s < 86400) return `${Math.floor(s / 3600)} h ${Math.round((s % 3600) / 60)} min ago`;
-  return new Date(ts * 1000).toLocaleString([], { dateStyle: "short", timeStyle: "short" });
+  if (s < 3600) return `${Math.floor(s / 60)} min ago`;
+  if (s < 86400) return `${Math.floor(s / 3600)} h ${Math.floor((s % 3600) / 60)} min ago`;
+  const days = Math.floor(s / 86400);
+  return `${days} day${days > 1 ? "s" : ""} ago`;
 }
 
 function watchBadge(p) {
