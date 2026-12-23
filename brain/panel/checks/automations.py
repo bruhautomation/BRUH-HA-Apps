@@ -3286,10 +3286,10 @@ def _override_fix(shape: dict | None, offer: dict | None,
     if offer and offer.get("config") and not offer.get("refused"):
         title = str(offer.get("title") or "")
         state = _proposal_state(offer) if state is None else state
-        where = ("will be on the Proposals tab once it has room"
-                 if state == "full" else "is on the Proposals tab")
+        where = ("will be in Needs you once there is room"
+                 if state == "full" else "is in Needs you")
         return (f"brAIn suggests one condition: “{title}”. It {where}: "
-                "Approve adds it to the automation, Dismiss leaves the "
+                "Apply adds it to the automation, Ignore leaves the "
                 "automation as it is.")
     if shape and "from_hour" in shape:
         said = (f"The condition it is missing: do not run "

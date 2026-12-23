@@ -1788,15 +1788,19 @@ def _findings_notify_target() -> tuple[str, str]:
     what keeps this working when the Supervisor is unreachable.
 
     A third source sits under both: what somebody chose in onboarding's
-    first step. `addon_options.write` knows only the six generation
-    options, so that choice cannot reach the Configuration tab — and a
-    choice that reached nothing would be a screen that does not work.
-    It is read LAST of the three, so a Configuration-tab entry always
-    wins the moment there is one.
+    first step while the Supervisor would not take it. It is read LAST of
+    the three, so a Configuration-tab entry always wins the moment there
+    is one.
+
+    The environment is the option as it stood at boot, so it is read only
+    while the live options are not known: read under an option that has
+    since been emptied, it kept notifying the phone somebody had just
+    switched off in ⚙ until the next restart.
     """
-    opts = addon_options.snapshot() or {}
-    service = str(opts.get("findings_notify_service")
-                  or os.environ.get("BRAIN_FINDINGS_NOTIFY", "")
+    known = addon_options.snapshot()
+    opts = known or {}
+    service = str((opts.get("findings_notify_service") if known is not None
+                   else os.environ.get("BRAIN_FINDINGS_NOTIFY", ""))
                   or settings_store.load().get("findings_notify_service")
                   or "").strip()
     severity = str(opts.get("findings_notify_min_severity")
@@ -5018,7 +5022,7 @@ async def _one_intent(req: dict, now: float) -> dict | None:
     row = await asyncio.to_thread(proposals.add, obj)
     if row is None:
         return await asyncio.to_thread(intents.note, {
-            **obj, "refused": ("the Proposals tab is full, or brAIn has "
+            **obj, "refused": ("Needs you is full, or brAIn has "
                                "already offered this exact automation. "
                                "Answer what is on it and ask again.")}, now)
     log.info("%s proposed from %s: %s",
@@ -6021,11 +6025,10 @@ async def _own_work_verdict(row: dict) -> tuple[str, str, bool]:
     if worst and worst[0] == "deny":
         return "deny", worst[1], True
     if not _acts_without_asking():
-        return "ask", ("\u201cLet brAIn act without asking\u201d is off, so it "
-                       "waits for your yes"), False
+        return "ask", ("brAIn is set to ask first, so it waits for your yes"), False
     if worst:
         return "ask", worst[1], True
-    return "allow", "\u201cLet brAIn act without asking\u201d is on", False
+    return "allow", "brAIn is set to act without asking", False
 
 
 def _chat_leftovers(now: float) -> list[dict]:
@@ -16027,7 +16030,7 @@ SAFETY_STATE: dict = {"filed": 0, "repeats": 0, "cleared": 0,
 SAFETY_LABELS = {"moisture": "Water leak", "smoke": "Smoke",
                  "carbon_monoxide": "Carbon monoxide", "gas": "Gas"}
 SAFETY_FIX = ("Go and look. brAIn does not act on smoke, water or gas on its "
-              "own — a playbook you accepted on the Proposals tab is what "
+              "own — a playbook you accepted in Needs you is what "
               "closes a valve.")
 
 
@@ -31913,13 +31916,101 @@ async def h_onboarding_notify(request: web.Request) -> web.Response:
         candidates, error = [], "Home Assistant did not answer"
     return web.json_response({
         "candidates": candidates, "error": error,
-        # The panel cannot write these into the add-on's own options —
-        # see `onboarding.save_notify`. `writable` says so out loud so
-        # the screen can show the two lines to paste rather than
-        # implying the Configuration tab has been updated.
-        "writable": False,
         **await asyncio.to_thread(onboarding.notify_state),
+        # The hours in force, so saving this step does not blank the
+        # add-on's own quiet hours with two boxes nobody filled in.
+        **await asyncio.to_thread(_quiet_fields),
     })
+
+
+def _quiet_fields() -> dict:
+    start, end = _quiet_hours()
+    return {"notify_quiet_start": None if start is None else str(start),
+            "notify_quiet_end": None if end is None else str(end)}
+
+
+async def _write_notify_options(changes: dict) -> bool:
+    """Write notification choices to the add-on's own options.
+
+    True when the Supervisor took them, and then the panel's fallback
+    copies are cleared, so an old first-run answer cannot come back under
+    an option somebody has emptied since.
+    """
+    if not addon_options.available():
+        return False
+    try:
+        await addon_options.write(changes)
+    except addon_options.OptionsError as exc:
+        log.warning("could not write the notification options: %s", exc)
+        return False
+    stale = {k: None for k in changes if k in settings_store.NOTIFY_KEYS}
+    if stale:
+        await asyncio.to_thread(settings_store.save, stale)
+    return True
+
+
+_NOTIFY_SERVICE_RE = re.compile(r"^notify\.[a-z0-9_]{1,100}$")
+
+
+def _notify_setup() -> dict:
+    """Where and when brAIn notifies, as it stands."""
+    service, _floor = _findings_notify_target()
+    # The option takes a name with or without its domain; the picker's have it.
+    if service and "." not in service:
+        service = "notify." + service
+    brief_on, _hour = _brief_enabled()
+    weekly_on, day = _weekly_enabled()
+    return {"service": service, **_quiet_fields(), "morning_brief": brief_on,
+            "weekly_report": weekly_on, "weekly_report_day": weekly.DAYS[day]}
+
+
+async def h_notify_setup(request: web.Request) -> web.Response:
+    """⚙ › Notifications: the phone, the quiet hours and the two messages
+    brAIn sends on a schedule, with the services it could send to."""
+    await addon_options.refresh()
+    try:
+        candidates, error = await _notify_services(), ""
+    except Exception as exc:  # noqa: BLE001 — the stored choice still shows
+        log.info("could not list notify services: %s", exc)
+        candidates, error = [], "Home Assistant did not answer"
+    return web.json_response({"candidates": candidates, "error": error,
+                              **await asyncio.to_thread(_notify_setup)})
+
+
+async def h_notify_setup_save(request: web.Request) -> web.Response:
+    """Change any of them. Written to the add-on's own options, or refused:
+    a switch that says "on" and was stored nowhere is worse than an error."""
+    body = await request.json()
+    if not isinstance(body, dict):
+        raise web.HTTPBadRequest(text="expected a JSON object")
+    changes: dict = {}
+    if "service" in body:
+        service = str(body["service"] or "").strip()
+        if service and not _NOTIFY_SERVICE_RE.match(service):
+            raise web.HTTPBadRequest(text="that is not a notify service")
+        changes["findings_notify_service"] = service
+    for name in ("notify_quiet_start", "notify_quiet_end"):
+        if name in body:
+            value = str(body[name] if body[name] is not None else "").strip()
+            if value and notify_router.parse_hour(value) is None:
+                raise web.HTTPBadRequest(text="quiet hours must be a whole hour, 0-23")
+            changes[name] = value
+    for name in ("morning_brief", "weekly_report"):
+        if name in body:
+            if not isinstance(body[name], bool):
+                raise web.HTTPBadRequest(text=f"{name} must be true or false")
+            changes[name] = body[name]
+    if "weekly_report_day" in body:
+        if body["weekly_report_day"] not in weekly.DAYS:
+            raise web.HTTPBadRequest(text="that is not a day of the week")
+        changes["weekly_report_day"] = body["weekly_report_day"]
+    if not changes:
+        raise web.HTTPBadRequest(text="nothing to change")
+    if not await _write_notify_options(changes):
+        raise web.HTTPServiceUnavailable(
+            text="Home Assistant did not take the change, so nothing was saved. "
+                 "Try again in a moment.")
+    return web.json_response(await asyncio.to_thread(_notify_setup))
 
 
 async def h_onboarding_notify_save(request: web.Request) -> web.Response:
@@ -31932,6 +32023,15 @@ async def h_onboarding_notify_save(request: web.Request) -> web.Response:
             body.get("quiet_start"), body.get("quiet_end"), body.get("brief"))
     except ValueError as exc:
         raise web.HTTPBadRequest(text=_exc_text(exc)) from exc
+    # Skipping the step changes nothing; "No thanks" only clears the phone.
+    if not body.get("skip"):
+        changes: dict = {"findings_notify_service": saved["findings_notify_service"] or ""}
+        if changes["findings_notify_service"]:
+            changes.update(notify_quiet_start=saved["notify_quiet_start"] or "",
+                           notify_quiet_end=saved["notify_quiet_end"] or "",
+                           morning_brief=saved["morning_brief"])
+        if await _write_notify_options(changes):
+            saved["manual"] = []
     return web.json_response(saved)
 
 
@@ -33286,7 +33386,8 @@ def _settings_payload(settings: dict) -> dict:
         # The lowest severity that rings a phone, read-only here: the page
         # says it in words ("Right now: ...") and never writes it.
         "settings": {**settings, **options,
-                     "notify_min_severity": _findings_notify_target()[1]},
+                     "notify_min_severity": _findings_notify_target()[1],
+                     "notify_service": _findings_notify_target()[0]},
         "model_label": chat_session.pretty_model(options["model"]),
         "personality_summary": _personality_row(),
         "scheduled": timed_actions.waiting(),
@@ -37464,6 +37565,8 @@ def make_app() -> web.Application:
     app.router.add_get("/api/dashboards", h_dashboards)
     app.router.add_post("/api/card/{id}/dashboard", h_card_to_dashboard)
     app.router.add_get("/api/onboarding", h_onboarding)
+    app.router.add_get("/api/notify/setup", h_notify_setup)
+    app.router.add_post("/api/notify/setup", h_notify_setup_save)
     app.router.add_get("/api/onboarding/notify", h_onboarding_notify)
     app.router.add_post("/api/onboarding/notify", h_onboarding_notify_save)
     app.router.add_post("/api/onboarding/learn", h_onboarding_learn)

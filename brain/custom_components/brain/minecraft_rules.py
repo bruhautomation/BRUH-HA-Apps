@@ -858,8 +858,8 @@ def capabilities(who: dict, *, trusted: bool, house: dict | None = None,
                     "reach the house or need a link to it. This run has everything else "
                     "brAIn's chat has too.\n")
         elif acts is False:
-            body = ("House control is on for them, but brAIn asks before acting (“Let brAIn "
-                    "act without asking” is off): a house change you call is sent to a person "
+            body = ("House control is on for them, but brAIn asks before acting "
+                    "(⚙ › Permissions): a house change you call is sent to a person "
                     "for approval and has NOT happened yet. Call it once; when the tool says "
                     "it was sent for approval, reply with the sentence it gives (where the "
                     "approval is waiting) — never that it is done — and do not retry or look "

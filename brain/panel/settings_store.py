@@ -121,12 +121,10 @@ THINKING_LEVELS = ("light", "normal", "generous")
 #               because pressing a button is an explicit ask.
 REFRESH_MODES = ("changed", "always", "never")
 
-# The add-on options the first-run flow can be asked for but cannot
-# write. `addon_options.write` maps a settings name onto a Configuration
-# option and only knows the six generation options, so these four are
-# stored HERE and read as a fallback *under* the Supervisor's own value:
-# a Configuration-tab entry always wins, and the panel's copy is what
-# makes a choice made during onboarding take effect at all. Each is None
+# The add-on options the first-run flow asks for. They are written to the
+# add-on's own options, and kept HERE only when the Supervisor would not
+# take them, as a fallback *under* its value: a Configuration-tab entry
+# always wins. Each is None
 # when nobody has chosen — never "" — so "unset" and "deliberately
 # blank" stay different answers.
 NOTIFY_KEYS = ("findings_notify_service", "notify_quiet_start",

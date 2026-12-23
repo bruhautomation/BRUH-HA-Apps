@@ -1085,7 +1085,10 @@ def _faults(diag) -> list[dict]:
                  "wrong in it")
         if store.get("stale"):
             _row(out, label, "has gone stale",
-                 "the nightly pass has not written it recently")
+                 "the nightly pass has not written it recently",
+                 sentence="These numbers are out of date: the nightly pass "
+                          "has not updated them. Select Measure "
+                          "now, below, to update them.")
 
     # And the one that asks rather than measures. Only its own failure is
     # a fault: a feature that is off, still watching, or simply has
@@ -1367,6 +1370,12 @@ def _faults(diag) -> list[dict]:
     down = sorted(name for name, row in daemons.items()
                   if isinstance(row, dict) and not row.get("running")
                   and name in wanted)
+    # One the verdict above has named already has its row, with what it
+    # stops and what to do: the roll-call is for the ones it left out.
+    named = {str(p.get("id") or "") for p in (health.get("problems") or [])
+             if isinstance(p, dict)} \
+        if str(health.get("state") or "ok") != "ok" else set()
+    down = [name for name in down if f"daemon:{name}" not in named]
     if down:
         _row(out, "Daemons", "not running: " + ", ".join(down),
              "each of these was asked for by an option that is on — the "
@@ -1716,7 +1725,7 @@ def describe_run(row: dict) -> tuple[str, str, str]:
                   "persists, the add-on log names the install error.",
         "max_turns": f"Raise the turn cap for this source, or narrow what it was "
                      f"asked (a {source} run re-sends its conversation every turn).",
-        "heal_failed": "The finding stays on the Findings tab; the next checks pass "
+        "heal_failed": "The finding stays in Needs you; the next checks pass "
                        "says whether the house fixed itself. Press Fix it to try "
                        "with Claude watching.",
         "error": "The add-on log below is the first place; `brain doctor --deep` "
@@ -1857,8 +1866,8 @@ def notify_failure(service: str, error: str, context: str = "",
     what = (f"A notification via {service or '(no service)'} could not be sent"
             + (f" ({context})" if context else "") + "."
             + (f"\nHome Assistant said: {err[:300]}" if err else ""))
-    look = ("Check `findings_notify_service` on the Configuration tab names a "
-            "service that exists (Developer tools → Actions lists them), and "
+    look = ("Check that ⚙ › Notifications names a phone or service that "
+            "exists (Developer tools → Actions lists them), and "
             "that the device it targets is still signed in to the companion app.")
     return file_incident("notify", f"notification via {service or '?'} failed",
                          what, look,

@@ -335,15 +335,13 @@
     <!-- Step 0, before the syllabus. brAIn spends the next half hour studying
          and then starts having things to say, and the first question is where
          it may say them — a house that answers this last has already had the
-         findings it filed reach nobody. The panel cannot write these into the
-         add-on's own options (`addon_options.write` knows six generation keys
-         and none of these), so the answers are stored here and the lines to
-         paste are shown afterwards rather than implied. -->
+         findings it filed reach nobody. The answers are written to the add-on's
+         own options, and ⚙ › Notifications changes them later. -->
     <div id="obNotify" class="hidden">
       <h3 class="obh3">Where should brAIn reach you?</h3>
       <p class="hint tight">When it finds something worth telling you about — a
         problem, the morning brief — it calls one Home Assistant notify service.
-        You can change all of this later.</p>
+        You can change all of this later in ⚙ › Notifications.</p>
       <div id="obNotifyErr" class="flowerr hidden"></div>
       <div id="obNotifyList" class="oblist"></div>
       <div id="obNotifyOpts">
@@ -372,15 +370,13 @@
       </div>
     </div>
 
-    <!-- `writable: false` is load-bearing: these settings live in the panel's
-         own store and every reader consults it, so brAIn really is using them
-         — but the Configuration tab does not show them, and an add-on that
-         quietly kept a setting somewhere its own options screen does not is
-         the drift `_options_sync` exists to end. So the lines are shown. -->
+    <!-- Only when the Supervisor would not take the choice: it is kept in the
+         panel's own store, the Configuration tab does not show it, and so the
+         lines to paste are. -->
     <div id="obManual" class="hidden">
       <h3 class="obh3">Saved</h3>
-      <p class="hint tight">brAIn is using these now; paste them into the add-on's
-        Configuration tab if you want them to live there too.</p>
+      <p class="hint tight">Home Assistant did not take these just now, so brAIn kept
+        them itself. To store them in the add-on too, paste them into its Configuration tab.</p>
       <pre id="obManualText" class="obmanual"></pre>
       <div class="row">
         <button id="obManualCopy" class="btn">Copy</button>
@@ -570,7 +566,7 @@
     <header class="panehead">
       <div>
         <h1 class="panetitle">Notes</h1>
-        <p class="panesub">What brAIn has to say at length: the weekly report and the notes it leaves from its work. Every note is kept here, newest first. Your phone only says when a new one is here.</p>
+        <p class="panesub">The weekly report, what brAIn plans to do next, and anything it had more to say about.</p>
       </div>
     </header>
     <!-- Two sections, one pattern (docs/notes/ui-standard.md): a 16px
@@ -1205,6 +1201,8 @@
         <span class="setnavname">Model &amp; usage</span><span class="setnavsum" id="setSumUsage">Claude model and how much it spends</span></button>
       <button type="button" class="setnavbtn" data-sec="permissions" role="tab" aria-controls="setsecPermissions">
         <span class="setnavname">Permissions</span><span class="setnavsum" id="setSumPermissions">Whether brAIn asks before it acts</span></button>
+      <button type="button" class="setnavbtn" data-sec="chat" role="tab" aria-controls="setsecChat">
+        <span class="setnavname">Chat &amp; terminal</span><span class="setnavsum" id="setSumChat">How Ask opens</span></button>
       <button type="button" class="setnavbtn" data-sec="notifications" role="tab" aria-controls="setsecNotify">
         <span class="setnavname">Notifications</span><span class="setnavsum" id="setSumNotify">What reaches your phone</span></button>
       <button type="button" class="setnavbtn" data-sec="scheduled" role="tab" aria-controls="setsecScheduled">
@@ -1275,8 +1273,8 @@
                 <span class="subtext">brAIn files its own faults as issues in your private GitHub
                   repository, so the cloud routine can fix them.</span></span></label>
             </div>
-            <p class="hint setgroupnote featout">Leaves this house, with names, rooms and
-              entity ids replaced by aliases. Set the repository in
+            <p class="hint setgroupnote featout">Names, rooms and entity ids are replaced by
+              aliases before anything is sent. Set the repository in
               <a class="linkish" href="#" data-open-sec="developer">Developer</a>.</p>
 
             <!-- brAIn's own MCP server for Claude and Claude Duet
@@ -1287,15 +1285,13 @@
             <div class="setrow top">
               <label class="check bigcheck"><input id="featConnector" class="tog" type="checkbox">
                 <span><b>Claude connector</b>
-                <span class="subtext">Claude on your phone or computer uses the same tools as the
-                  brAIn chat: it can read and change your home. Home Assistant administrators
-                  only.</span></span></label>
+                <span class="subtext">The Claude app on your phone or computer can read and change
+                  your home with brAIn's tools. Home Assistant administrators only.</span></span></label>
             </div>
             <div id="featConnectorBox" class="hint setgroupnote srcconnector featout"></div>
           </div>
 
-          <p class="hint">What brAIn learns about your home — facts, memory — is not
-            self-improvement and is under
+          <p class="hint">To read or change what brAIn remembers about your home, open
             <a class="linkish" href="#" data-open-sec="memory">Memory › Knowledge</a>.</p>
           <p id="featNote" class="hint tight" role="status"></p>
         </div>
@@ -1390,7 +1386,6 @@
             <option value="max20">Claude Max (20×)</option>
           </select>
 
-          <h4 class="sethead">Model</h4>
           <label for="setModel">Claude model</label>
           <select id="setModel" class="sel selin"></select>
           <input id="setModelCustom" class="hidden" type="text" maxlength="100"
@@ -1401,12 +1396,12 @@
           <div id="setThinkingGroup">
             <label for="setThinking">How hard brAIn thinks</label>
             <select id="setThinking" class="sel selin">
-              <option value="light">Light — cheaper where it is safe</option>
-              <option value="normal">Normal — tiered by each job</option>
-              <option value="generous">Generous — stronger where it counts</option>
+              <option value="light">Light: uses less of your plan</option>
+              <option value="normal">Normal</option>
+              <option value="generous">Generous: uses more of your plan</option>
             </select>
-            <p class="hint tight" id="setThinkingNote">Each job gets the model it needs: a quick
-              one to look, a stronger one to think and act. This moves every job up or down.</p>
+            <p class="hint tight" id="setThinkingNote">Small jobs get a quick model and
+              hard ones a stronger model. This moves every job up or down.</p>
           </div>
 
           <div class="setgroup">
@@ -1432,15 +1427,14 @@
           <!-- The tuning numbers, folded (#1599): what most people never
                change is one press away rather than seven fields deep. -->
           <details class="techdetails detailsfold" id="setAdvanced">
-            <summary>Advanced</summary>
+            <summary>Advanced card settings</summary>
             <div class="detailsbody">
-              <h4 class="sethead first">Insight cards</h4>
               <label for="setGatherMode">How a card gets its data</label>
               <select id="setGatherMode" class="sel selin">
-                <option value="search">Search — only what the card needs</option>
-                <option value="snapshot">Snapshot — the whole home every run</option>
+                <option value="search">Search: only what the card needs</option>
+                <option value="snapshot">Snapshot: the whole home every time</option>
               </select>
-              <p class="hint tight">Snapshot costs several times the tokens.</p>
+              <p class="hint tight">Snapshot uses several times as much of your plan.</p>
               <div class="setgrid">
                 <div>
                   <label for="setRefresh">Refresh every (hours)</label>
@@ -1514,7 +1508,7 @@
             usual ways of changing the house, not every way. A change it makes by running a
             command directly can get past it, and Undo cannot take that back.</p>
           <details class="techdetails detailsfold" id="setPermsDev">
-            <summary>For developers</summary>
+            <summary>When a change applies, and what it covers</summary>
             <div class="detailsbody">
               <p class="hint">A change here reaches the chat on its next message and the
                 terminal in its next session; a terminal session already open keeps the
@@ -1529,9 +1523,9 @@
           <div class="setrow top">
             <label class="check bigcheck"><input id="setTalkFirst" class="tog" type="checkbox">
               <span><b>Talk it through in chat</b>
-              <span class="subtext">Something to do later, once or every time, a change to an
-              automation, or new scenes goes to the conversation, which does it there, instead of
-              becoming a draft for you to approve.</span></span></label>
+              <span class="subtext">When you ask for a timer, an automation change or new scenes,
+              brAIn does it in the conversation. Off, it writes a draft for you to
+              approve.</span></span></label>
           </div>
           </div>
 
@@ -1545,19 +1539,29 @@
             <span id="setHouseRulesNote" class="hint tight"></span>
           </div>
 
-          <h4 class="sethead">Ask tab</h4>
+        </div>
+      </section>
+
+      <!-- How the Ask tab opens and how many conversations stay running. It
+           sat under Permissions, where nobody looks for it. -->
+      <section class="setsec" id="setsecChat" data-sec="chat" role="tabpanel" hidden>
+        <header class="setsechead">
+          <button type="button" class="setback" aria-label="All settings">‹ Settings</button>
+          <h2 class="setsecname">Chat &amp; terminal</h2>
+        </header>
+        <div class="setsecbody">
           <!-- Named for both faces: somebody looking for this types
                "terminal" or "chat", and "Opens as" matched neither. -->
-          <label for="setTerminalUi">Chat or terminal</label>
+          <label for="setTerminalUi">Open Ask as</label>
           <select id="setTerminalUi" class="sel selin">
-            <option value="chat">Chat — Claude Code as messages</option>
-            <option value="classic">Terminal — the full Claude Code terminal</option>
+            <option value="chat">Chat</option>
+            <option value="classic">Terminal: Claude Code's own screen</option>
           </select>
-          <p class="hint tight">How Ask opens. ⋯ on Ask switches it too.</p>
+          <p class="hint tight">The ⋯ menu on Ask switches between chat and terminal too.</p>
           <label for="setChatSessions">Conversations kept running at once</label>
           <select id="setChatSessions" class="sel selin">
             <option value="">No limit (default)</option>
-            <option value="1">1 — one at a time</option>
+            <option value="1">1</option>
             <option value="2">2</option>
             <option value="3">3</option>
             <option value="4">4</option>
@@ -1568,8 +1572,8 @@
             <option value="24">24</option>
             <option value="32">32</option>
           </select>
-          <p class="hint tight">With no limit every conversation can be working at once. When
-            memory runs short brAIn puts the quietest idle one to sleep; a message wakes it.</p>
+          <p class="hint tight">A conversation that is not running is kept, and starts again when
+            you send it a message. When memory runs short brAIn pauses the one idle longest.</p>
         </div>
       </section>
 
@@ -1588,23 +1592,41 @@
                (#1598), drawn as radios by paintChoices. Until one is
                pressed the add-on option decides, and the checked one is
                the option's level. -->
+          <!-- Where they go, first: it was an add-on option, so this page
+               described alerts to a phone it never named. This, the quiet
+               hours and the two scheduled messages are the add-on's own
+               options (GET/POST /api/notify/setup), read when the section is
+               shown. What a phone decides is hidden while none is chosen. -->
+          <label for="setNotifyService">Send notifications to</label>
+          <select id="setNotifyService" class="sel selin" disabled><option value="">Loading…</option></select>
+          <p id="setNotifyServiceNote" class="hint tight" role="status"></p>
+          <div id="setNotifyPhone" hidden>
           <label for="setNotifyLevel">What may notify you</label>
           <select id="setNotifyLevel" class="sel selin">
-            <option value="critical">Urgent only — leaks, smoke, what cannot wait</option>
+            <option value="critical">Urgent only: leaks, smoke, what cannot wait</option>
             <option value="serious">Serious problems too</option>
             <option value="warning">Smaller problems too</option>
             <option value="info">Everything brAIn finds</option>
           </select>
-          <button id="setNotifyLevelReset" class="btn ghost small hidden" type="button">Use the add-on's setting</button>
           <p id="setNotifyNow" class="permwarn calm" role="status"></p>
+          <label for="setQuietStart">Quiet hours</label>
+          <div class="obquiet">
+            <span>From</span>
+            <select id="setQuietStart" class="sel selin" aria-label="Quiet hours start"></select>
+            <span>until</span>
+            <select id="setQuietEnd" class="sel selin" aria-label="Quiet hours end"></select>
+          </div>
+          <p class="hint tight">Only urgent alerts come through. The rest wait and arrive as one
+            message when quiet hours end.</p>
           <label for="setNotifyPolicy">Anything to add (optional)</label>
           <textarea id="setNotifyPolicy" rows="2" maxlength="400"
             placeholder="In your own words…"></textarea>
           <p id="setNotifySaved" class="hint tight" role="status">For example: “Wake me for water
             or smoke; batteries can wait until morning.” It saves by itself when you leave the box.</p>
-          <p class="hint tight">Leaks, smoke and other urgent critical alerts always come
-            through, whatever this says.</p>
+          <p class="hint tight">Leaks, smoke and other urgent alerts always come through, whatever
+            this says.</p>
           <div id="setNotifyLearned" class="setlearned hidden"></div>
+          </div>
 
           <div class="setgroup">
             <div class="setrow top">
@@ -1612,6 +1634,30 @@
                 <span><b>Say urgent problems aloud</b>
                 <span class="subtext">On the voice satellite in the room somebody is in, never
                 in quiet hours, then on the phone as usual.</span></span></label>
+            </div>
+            <div class="setrow top" id="setBriefRow" hidden>
+              <label class="check bigcheck"><input id="setBrief" class="tog" type="checkbox">
+                <span><b>Morning brief</b>
+                <span class="subtext">One short message when your home wakes up, only on mornings
+                with something to say. Each one uses a little of your plan.</span></span></label>
+            </div>
+            <div class="setrow top" id="setWeeklyRow" hidden>
+              <label class="check bigcheck"><input id="setWeekly" class="tog" type="checkbox">
+                <span><b>Weekly report</b>
+                <span class="subtext">What happened and one thing worth doing, kept in Insights ›
+                Notes. Each one uses a little of your plan.</span></span></label>
+            </div>
+            <div class="setgroupfield" id="setWeeklyDayRow" hidden>
+              <label for="setWeeklyDay">Weekly report day</label>
+              <select id="setWeeklyDay" class="sel selin">
+                <option value="monday">Monday</option>
+                <option value="tuesday">Tuesday</option>
+                <option value="wednesday">Wednesday</option>
+                <option value="thursday">Thursday</option>
+                <option value="friday">Friday</option>
+                <option value="saturday">Saturday</option>
+                <option value="sunday">Sunday</option>
+              </select>
             </div>
           </div>
         </div>
@@ -1661,16 +1707,14 @@
           <!-- The claude.ai import (people.py `extract`): read by its
                structure in this house, never by a model, and nothing lands
                until a person keeps it. -->
-          <h4 class="sethead">Your Claude account</h4>
-          <p class="hint tight">In claude.ai, Settings › Privacy › Export data gives you a file:
-            choose it here, or a skill (its zip, or its SKILL.md), or paste your memory text or a
-            SKILL.md. From a skill brAIn takes only its name and what it is for. Only what you keep
-            goes on the profile and into what brAIn remembers; it stays in this house and is never
-            followed as an instruction.</p>
+          <h4 class="sethead">Bring in what Claude knows about you</h4>
+          <p class="hint tight">In claude.ai, open Settings › Privacy › Export data, then choose the
+            file here. A skill file or pasted memory text works too. brAIn lists what it found and
+            keeps only what you tick. It stays in this house.</p>
           <div class="srcform">
-            <label class="srcfield"><span>Whose profile</span>
-              <select id="srcPerson" class="sel" aria-label="Whose profile"></select></label>
-            <label class="btn srcfile">Choose the export or a skill
+            <label class="srcfield"><span>Whose Claude account</span>
+              <select id="srcPerson" class="sel" aria-label="Whose Claude account"></select></label>
+            <label class="btn srcfile">Choose a file
               <input id="srcFile" type="file" accept=".zip,.skill,.json,.txt,.md,application/zip,application/json,text/plain,text/markdown" hidden></label>
             <textarea id="srcPaste" class="srcpaste" rows="4"
                       placeholder="Or paste your claude.ai memory, or a skill's SKILL.md, here" aria-label="Paste memory text or a SKILL.md"></textarea>
@@ -1682,18 +1726,16 @@
                reach brAIn's memory through Home Assistant's own Model
                Context Protocol Server, behind Home Assistant's sign-in.
                The address is this house's, read from Home Assistant. -->
-          <h4 class="sethead">brAIn in Claude desktop and claude.ai</h4>
-          <p class="hint tight">Add brAIn as a custom connector in Claude and sign in to Home
-            Assistant as an administrator. Claude can then ask what brAIn knows and what was said
-            in its chat and terminal, and keep a short note of its own conversation for brAIn to
-            find. It changes nothing in your home.</p>
+          <h4 class="sethead">Let the Claude app read brAIn's memory</h4>
+          <p class="hint tight">Claude can ask what brAIn knows and what was said in its chats, and
+            leave brAIn a note. It cannot change anything in your home.</p>
           <div id="srcConnector" class="srcconnector">Open this section to find your address.</div>
 
           <!-- brAIn's own tools for Claude (its MCP server) are switched in
                Features, where the other switches are. -->
-          <p class="hint tight">To let Claude use brAIn's tools and change things in your home,
-            switch on the <b>Claude connector</b> in
-            <a class="linkish" href="#" data-open-sec="features">Features</a>.</p>
+          <p class="hint tight">To let Claude control your home as well, use the
+            <b>Claude connector</b> in
+            <a class="linkish" href="#" data-open-sec="features">Features</a> instead.</p>
         </div>
       </section>
 
@@ -1714,8 +1756,8 @@
         <div class="setsecbody">
           <p class="hint">Who brAIn is in this house. The chat, the terminal, voice and Morph all speak as it.</p>
           <p id="persOff" class="hint" hidden>Personality is switched off in
-            <a class="linkish" href="#" data-open-sec="features">Features</a>: what is
-            here is kept, and nothing reads it until it is switched on.</p>
+            <a class="linkish" href="#" data-open-sec="features">Features</a>. Anything you wrote
+            is kept for when you switch it on.</p>
           <h4 class="sethead">Header</h4>
           <label for="hdrBrand">What the top bar shows</label>
           <select id="hdrBrand" class="sel selin">
@@ -1733,6 +1775,8 @@
             <button type="button" id="hdrClear" class="btn" hidden>Delete picture</button>
           </div>
           <div class="row persacts"><button type="button" id="hdrSave" class="btn primary">Save</button></div>
+          <div id="persOn">
+          <h4 class="sethead">Who it is</h4>
           <label for="persName">Name</label>
           <input id="persName" class="persname" type="text" maxlength="60" autocomplete="off"
             placeholder="brAIn" data-product>
@@ -1750,7 +1794,7 @@
                in one sentence would say the new name twice. -->
           <div id="persSections" class="perssections" aria-labelledby="persLabel" data-own-words></div>
           <p id="persCut" class="perscut hint" hidden>This looks cut off: an older version
-            kept only the first 4,000 characters. If you have the full text, press Edit and
+            kept only the first 4,000 characters. If you have the full text, select Edit and
             paste it in.</p>
           <textarea id="persText" class="perstext" rows="12" maxlength="32000" hidden
             aria-labelledby="persLabel"
@@ -1762,7 +1806,7 @@
             <button type="button" id="persAsk" class="btn">Ask</button>
           </div>
           <p class="hint tight">Ask opens a conversation with brAIn about who it is; what you settle there is added below.</p>
-          <h4 class="sethead">How it has grown</h4>
+          <h4 class="sethead" id="grownHead">Added from your conversations</h4>
           <ul id="persGrowth" class="persgrowth" aria-label="How brAIn's personality has grown"></ul>
           <!-- Shape <name> (presence.py `tuning`): the assistant leads. ONE
                question at a time in its own words, a few lines it really
@@ -1770,8 +1814,10 @@
                below them what the household has told it, each removable.
                Built by `renderTuning`; off (Personality or the Learning
                loop), one line says so and nothing else is drawn. -->
+          <p id="tuneOff" class="hint" hidden>brAIn can also ask how you want it to be and learn
+            from how you answer. That needs the Learning loop, in
+            <a class="linkish" href="#" data-open-sec="features">Features</a>.</p>
           <h4 class="sethead" id="tuneHead">Shape brAIn</h4>
-          <p id="tuneOff" class="hint tight" hidden></p>
           <div id="tuneBody" class="tunebody" aria-labelledby="tuneHead"></div>
           <!-- The presence loop (panel/presence.py): what the assistant
                noted about itself overnight, the small touches it has in
@@ -1802,6 +1848,7 @@
             </div>
           </div>
           <div id="presBody" class="presbody" aria-labelledby="presHead"></div>
+          </div>
         </div>
       </section>
 
@@ -1885,7 +1932,7 @@
           </div>
           <div class="row">
             <button id="diagMeasure" class="btn"
-              aria-label="Run the measurements now">Run</button>
+              aria-label="Run the measurements now">Measure now</button>
             <span class="hint tight">Reads a month of statistics. No Claude run.</span>
           </div>
 

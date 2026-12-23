@@ -2053,7 +2053,7 @@ def room_physics(area):
         return {"area": area, "rooms": [], "note": (
             "brAIn has not fitted a heat model to any room yet — it needs "
             "a month of nights with an outdoor reference, and says which "
-            "rooms it could not fit and why in the Knowledge tab.")}
+            "rooms it could not fit and why in ⚙ › Diagnostics › Measurements.")}
     if not match:
         # One line per room, not per thermometer in it.
         known = list(dict.fromkeys(r.get("area") or r.get("name") for r in rooms))
@@ -2258,7 +2258,7 @@ def end_finding(ts, ending, note=""):
     if isinstance(result, dict) and result.get("error"):
         return result
     return {"ended": True, "ts": ts, "ending": ending,
-            "note": ("Ended on brAIn's Findings tab as the person's own "
+            "note": ("Ended in brAIn's Needs you as the person's own "
                      "answer. It can be put back from History.")}
 
 

@@ -96,6 +96,8 @@ ASKED_SCREENS: list[tuple[str, str, str]] = [
      "openSettings().then(() => showSettingsSection('features'))"),
     ("settings-permissions", "Settings › Permissions",
      "openSettings().then(() => showSettingsSection('permissions'))"),
+    ("settings-chat", "Settings › Chat & terminal",
+     "openSettings().then(() => showSettingsSection('chat'))"),
     ("settings-personality", "Settings › Personality",
      "openSettings().then(() => showSettingsSection('personality'))"),
     ("settings-developer", "Settings › Developer",

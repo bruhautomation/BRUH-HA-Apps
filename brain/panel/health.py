@@ -620,8 +620,8 @@ def problems(diag: dict, options: dict | None = None,
     if last.get("error"):
         found.append(_problem(
             "degraded", "the last house-checks pass failed",
-            f"{last['error']} The Findings tab is serving whatever the last "
-            "good pass found. Press 'Run checks now' to see it happen.",
+            f"{last['error']} Needs you still shows what the "
+            "last good pass found. brAIn tries again on its own at the next pass.",
             "checks"))
     interval = _num(options.get("checks_interval_hours"))
     finished = _num(last.get("finished_at"))

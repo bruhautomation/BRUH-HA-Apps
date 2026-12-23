@@ -8,8 +8,9 @@ indirectly (as startup environment variables) and kept its own overrides in
 whichever was edited last silently won.
 
 This module makes the Supervisor the single source of truth for the six
-generation options, and for the one switch that decides whether the
-terminal and the chat ask before acting (`dangerously_skip_permissions`):
+generation options, for the one switch that decides whether the terminal
+and the chat ask before acting (`dangerously_skip_permissions`), and for
+where and when brAIn may notify:
 
   * read  — GET  /addons/self/info   → data.options   (cached, polled)
   * write — POST /addons/self/options with the FULL options object
@@ -50,6 +51,14 @@ OPTION_KEYS = {
     # Not a generation option, and mirrored the same way so ⚙ → Terminal &
     # chat and the Configuration tab are one switch (permission_mode.py).
     "dangerously_skip_permissions": "dangerously_skip_permissions",
+    # ⚙ › Notifications writes these straight to the add-on's options
+    # (`server.h_notify_setup_save`), so the two screens cannot disagree.
+    "findings_notify_service": "findings_notify_service",
+    "notify_quiet_start": "notify_quiet_start",
+    "notify_quiet_end": "notify_quiet_end",
+    "morning_brief": "morning_brief",
+    "weekly_report": "weekly_report",
+    "weekly_report_day": "weekly_report_day",
 }
 
 CACHE_TTL = 10.0
@@ -57,6 +66,10 @@ CACHE_TTL = 10.0
 _options: dict | None = None      # last successful read of data.options
 _read_at = 0.0
 _lock = asyncio.Lock()
+# Held across a whole read-merge-write: two switches pressed a moment apart
+# each merged into the options as they stood before the other, and the
+# second write put the first one back.
+_write_lock = asyncio.Lock()
 
 
 class OptionsError(RuntimeError):
@@ -191,6 +204,11 @@ async def write(changes: dict) -> dict:
     Supervisor is unavailable or rejects the write — callers fall back to
     the local override store so the panel keeps working either way.
     """
+    async with _write_lock:
+        return await _write(changes)
+
+
+async def _write(changes: dict) -> dict:
     if not available():
         raise OptionsError("no Supervisor token")
     current = await refresh(force=True)
