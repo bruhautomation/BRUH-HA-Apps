@@ -1,5 +1,20 @@
 # Changelog
 
+## 0.16.1
+
+### Added
+
+- A Food template is included: a name, an optional weight, today's date and an optional use-by date, printed on whichever label is loaded. (#2813)
+
+### Changed
+
+- On the Quick tab, the link that switches rolls now names the other roll's label and its size. (#2619)
+
+### Fixed
+
+- When a print is refused, the app's log now says why in words, on one line. (#2798)
+- On a first install, Home Assistant no longer logs that the BRUH Print integration was not found. It is offered for setup after the restart. (#2797)
+
 ## 0.16.0
 
 ### Added

@@ -39,6 +39,8 @@ is not about.
 **Templates.** Write `{{sample}}` anywhere in a text, a barcode or a QR code
 and it becomes a box to fill in — in the panel, in the Lovelace card, and in
 `bruh_print.print_template`. `{{date}}` and `{{time}}` fill themselves in.
+One called **Food** is there from the start: a name, a weight, today's date and
+a use-by date, on whichever label is loaded.
 
 **It knows which labels are in the printer.** A LabelWriter cannot tell you
 what stock is loaded, so BRUH Print remembers — per roll, on a Twin Turbo —

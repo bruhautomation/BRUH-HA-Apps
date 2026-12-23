@@ -877,7 +877,7 @@ input[type="checkbox"] { width: 20px; height: 20px; min-height: 0; }
 .printson { margin: 0; padding: 0; border: none; background: none; font: inherit;
   font-size: var(--fs-body); color: var(--ink-2); text-align: left; cursor: pointer;
   display: flex; flex-wrap: wrap; align-items: center; gap: 0 var(--sp-2);
-  min-height: var(--btn-h); justify-self: start; }
+  min-height: var(--btn-h); justify-self: start; overflow-wrap: anywhere; }
 .printson[hidden] { display: none; }
 .printson:disabled { cursor: default; color: var(--ink-2); }
 .printson .act { color: var(--accent); font-weight: 600; }
