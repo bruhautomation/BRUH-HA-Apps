@@ -508,6 +508,9 @@ async def handle(request: dict[str, Any], received: float | None = None) -> dict
         if kind == "backup":
             proc = await asyncio.create_subprocess_exec(
                 str(SCRIPTS_DIR / "backup.sh"),
+                # Its own kind: an automation may ask every hour, and what
+                # somebody pressed Backup for is kept (panel/snapshots.py).
+                env={**os.environ, "BACKUP_KIND": "asked by Home Assistant"},
                 stdout=asyncio.subprocess.PIPE,
                 stderr=asyncio.subprocess.STDOUT,
             )
@@ -608,7 +611,7 @@ async def request_loop() -> None:
     tidied = 0.0
 
     while True:
-        if not tidied or time.monotonic() - tidied > 3600:
+        if not tidied or time.monotonic() - tidied > RESPONSE_MAX_AGE:
             tidied = time.monotonic()
             _drop_old_answers()
         for done in [p for p, t in waiting.items() if t.done()]:

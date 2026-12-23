@@ -328,8 +328,8 @@
       // Crash banner: surface the last few error lines when the JVM exited
       // unexpectedly. Respect a dismissal until the crash signature changes.
       renderCrashBanner(data.crash);
-      // memory_mb against the host's memory (checked at add-on start): a hint
-      // only - the setting is changed in the add-on's Configuration tab.
+      // memory_mb against what this machine has room for now (looked at again
+      // every few minutes): a hint only, Tune for my hardware changes it.
       const memHint = $('#memory-hint');
       if (memHint) {
         memHint.textContent = data.memory_warning ? data.memory_warning.message : '';
@@ -1113,6 +1113,8 @@
     return `<input type="text" value="${safeVal}" data-key="${safeKey}" />`;
   }
 
+  $('#props-worlds').addEventListener('click', () => $('.tab[data-tab="worlds"]').click());
+
   async function loadProperties() {
     const data = await api('api/properties');
     // Surface which world the user is currently configuring. Per-world is
@@ -1131,22 +1133,19 @@
     const enums = data.enums || {};
     const ranges = data.int_ranges || {};
     // Pull the headline gameplay settings to the top so the user sees them
-    // without scrolling — `level-name` (the world's save-folder name) first,
-    // then the everyday gameplay knobs. Everything else stays in alphabetical
-    // order below this priority list.
+    // without scrolling. Everything else stays in alphabetical order below
+    // this priority list, and last come the keys that only count when a world
+    // is made: the rows above them all change this one.
     const PROP_PRIORITY = [
-      'level-name', 'motd', 'gamemode', 'force-gamemode', 'difficulty',
+      'motd', 'gamemode', 'force-gamemode', 'difficulty',
       'max-players', 'pvp', 'hardcore', 'online-mode', 'white-list',
-      'view-distance', 'simulation-distance', 'level-type', 'level-seed',
+      'view-distance', 'simulation-distance',
     ];
-    const priorityIndex = new Map(PROP_PRIORITY.map((k, i) => [k, i]));
-    const sortedEntries = Object.entries(data.properties).sort(([a], [b]) => {
-      const ai = priorityIndex.has(a) ? priorityIndex.get(a) : Infinity;
-      const bi = priorityIndex.has(b) ? priorityIndex.get(b) : Infinity;
-      if (ai !== bi) return ai - bi;
-      return a.localeCompare(b);
-    });
     const worldGenOnly = new Set(data.world_gen_only || []);
+    const rank = (k) => (worldGenOnly.has(k) ? PROP_PRIORITY.length + 1
+      : PROP_PRIORITY.includes(k) ? PROP_PRIORITY.indexOf(k) : PROP_PRIORITY.length);
+    const sortedEntries = Object.entries(data.properties)
+      .sort(([a], [b]) => rank(a) - rank(b) || a.localeCompare(b));
     const live = new Set(data.live || []);
     const labels = data.labels || {};
     // A plain name over the key; a key the server names nothing is said as
@@ -1390,7 +1389,8 @@
     root.querySelectorAll('button[data-curated-install]').forEach((b) => {
       b.addEventListener('click', async () => {
         const id = b.dataset.curatedInstall;
-        if (!confirm(`Install "${id}"? This downloads the full world and resource pack (can take several minutes and a lot of disk). It will be staged as a new world you can switch to — your current world is untouched.`)) return;
+        const { name } = data.worlds.find((w) => w.id === id);
+        if (!confirm(`Install ${name}? The world and its resource pack are downloaded, which can take several minutes and a lot of disk space. Your world stays as it is until you switch.`)) return;
         const resp = await api(`api/curated-worlds/${encodeURIComponent(id)}/install`, { method: 'POST', body: JSON.stringify({}) });
         if (resp.error) { alert(resp.error); }
         loadCuratedWorlds();
@@ -1591,10 +1591,10 @@
     const chevron = '<svg class="chev" viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M9 6l6 6-6 6"/></svg>';
     // Every Restore names the time it goes back to (#1459), so a button is
     // never read as belonging to the row above or below it.
-    const row = (ts, sub, ref, short, tag) => `
+    const row = (ts, sub, ref, short, tag, alone) => `
       <li class="snap${tag ? ` snap-${tag[1]}` : ''}">
         ${snapText(short ? clock(ts) : when(ts), sub, tag)}
-        <button class="btn btn-ghost snap-restore" data-restore="${esc(ref)}" data-when="${esc(when(ts))}" data-clock="${esc(clock(ts))}">Restore ${esc(clock(ts))}</button>
+        <button class="btn btn-ghost snap-restore" data-restore="${esc(ref)}" data-when="${esc(when(ts))}" data-clock="${esc(clock(ts))}"${alone ? ' data-alone="1"' : ''}>Restore ${esc(clock(ts))}</button>
       </li>`;
     // What a snapshot holds, as far as it recorded it; never a guess.
     const whoOf = (c) => {
@@ -1608,20 +1608,22 @@
       return [size == null ? 'Size not recorded' : `World ${fmtSize(size)}`,
         who == null ? 'who was online not recorded' : who].join(' · ');
     };
+    // One from before backups held settings, scripts and characters too.
+    const worldOnly = (c) => (c.world_only ? ' · Only the world' : '');
     // A stretch with nobody on is one row a day (snapshots.py): it says
     // when the stretch began and how many snapshots it stands for (#1981),
     // and that nobody changed the world in it (#2360). Its Restore is the
     // newest of them, the world as the stretch left it.
     const span = (c) => `${c.around === 'after' ? 'Nobody on since the last play: the world is as they left it' : `Nobody on from ${clock(c.folded_from)}: nobody changed the world`} · ${plural(c.folded + 1, 'snapshot')} in one row`;
     const gitSub = (c) => {
-      if (c.folded) return [span(c), c.size == null ? '' : `World ${fmtSize(c.size)}`].filter(Boolean).join(' · ');
-      return holds(c.size, whoOf(c));
+      if (c.folded) return [span(c), c.size == null ? '' : `World ${fmtSize(c.size)}`].filter(Boolean).join(' · ') + worldOnly(c);
+      return holds(c.size, whoOf(c)) + worldOnly(c);
     };
     // Play stands out: a snapshot taken while somebody was on, and the ones
     // just before and after a stretch of play, carry a tag and a bar.
     const AROUND = { before: ['Before playing', 'around'], after: ['After playing', 'around'] };
     const gitTag = (c) => tagOf(c.kind) || (c.players ? ['Playing', 'play'] : AROUND[c.around] || null);
-    const rows = (items) => items.map((c) => row(c.ts, gitSub(c), c.sha, true, gitTag(c))).join('');
+    const rows = (items) => items.map((c) => row(c.ts, gitSub(c), c.sha, true, gitTag(c), c.world_only)).join('');
     const plural = (n, w) => `${n.toLocaleString()} ${w}${n === 1 ? '' : 's'}`;
     const shortDay = (ts) => new Date(ts * 1000).toLocaleDateString([], { month: 'short', day: 'numeric', year: 'numeric' });
     // How many there are and how far back they go, above the list.
@@ -1640,7 +1642,7 @@
       });
       const total = data.git_total || git.length;
       const oldest = data.git_oldest || git[git.length - 1].ts;
-      const head = `<p class="muted snap-count">${esc(`${data.git_capped ? `The newest ${plural(total, 'snapshot')}` : plural(total, 'snapshot')} back to ${shortDay(oldest)}.`)}</p>`;
+      const head = `<p class="muted snap-count">${esc(`${data.git_capped ? `The newest ${plural(total, 'snapshot')}` : plural(total, 'snapshot')} back to ${shortDay(oldest)}${data.git_bytes ? `, ${fmtSize(data.git_bytes)} on disk` : ''}. Older ones are thinned to one a day, and after 30 days to one a week.`)}</p>`;
       // Who played: the names snapshots recorded, and every join or leave
       // the world's journal recorded that day (#2361), which an hourly
       // snapshot can miss.
@@ -1657,11 +1659,12 @@
         return items.some((c) => c.players) ? ' · played' : '';
       };
       const count = (items) => items.reduce((n, c) => n + 1 + (c.folded || 0), 0);
-      // Days between two listed days have no snapshot (#2277): the backup
-      // skips an hour when the world did not change, and none is made while
-      // the server is off. Said once, where they would be, so a day is never
-      // silently missing. Whether anybody played in them is the journal's
-      // joins and leaves, never the missing snapshots (#2361).
+      // Days between two listed days have no snapshot (#2277): after 30 days
+      // one a week is kept, the backup skips an hour when the world did not
+      // change, and none is made while the server is off. Said once, where
+      // they would be, so a day is never silently missing. Whether anybody
+      // played in them is the journal's joins and leaves, never the missing
+      // snapshots (#2361), and before the journal began nobody can say.
       const noon = (ts) => { const t = new Date(ts * 1000); t.setHours(12, 0, 0, 0); return t; };
       const gapDay = (t) => t.toLocaleDateString([], { weekday: 'short', month: 'short', day: 'numeric' });
       const gap = (newer, older) => {
@@ -1677,6 +1680,9 @@
         if (who.length) {
           return `<p class="snap-gap muted"><strong>${esc(span)}</strong> · no snapshots, but ${esc(listNames(who))} played. What they did is not in the day below, so restoring it loses that play.</p>`;
         }
+        if (start.getTime() / 1000 < (data.plays_from ?? 0)) {
+          return `<p class="snap-gap muted"><strong>${esc(span)}</strong> · no snapshots. Whether anybody played is not known.</p>`;
+        }
         return `<p class="snap-gap muted"><strong>${esc(span)}</strong> · no snapshots. Nobody played, so restoring the day below brings back the world as it was.</p>`;
       };
       const list = [...days];
@@ -1687,7 +1693,7 @@
 
     const renderArchives = () => {
       if (!arc.length) return '<p class="muted">No archive backups yet.</p>';
-      return `${countLine(arc, 'archive', false)}<ul class="snap-list">${arc.map((a) => row(a.ts, `Archive ${fmtSize(a.size)} · who was online not recorded`, a.name)).join('')}</ul>`;
+      return `${countLine(arc, 'archive', false)}<ul class="snap-list">${arc.map((a) => row(a.ts, `Archive ${fmtSize(a.size)} · who was online not recorded${worldOnly(a)}`, a.name, false, null, a.world_only)).join('')}</ul>`;
     };
 
     host.innerHTML = `
@@ -1701,7 +1707,10 @@
           title: `Go back to ${b.dataset.when}?`,
           body: [
             `The world goes back to how it was at ${b.dataset.when}, the nether and the end too.`,
-            'The world as it is now is saved as a backup first, so it can be brought back from this list.',
+            b.dataset.alone
+              ? 'This backup holds only the world, so plugin settings, scripts, characters and the build log stay as they are now.'
+              : 'Plugin settings, scripts, characters and the build log go back with it.',
+            'What is there now is saved as a backup first, so you can come back to it from this list.',
             'The server restarts to load it. Players are disconnected while it does.',
           ],
           ok: `Restore ${b.dataset.clock}`,
@@ -1840,9 +1849,9 @@
         `Your simulation-distance (${sim}) exceeds view-distance (${view}). ` +
         `Minecraft caps the effective sim-distance at the view-distance, so the higher value is wasted CPU. Lower sim-distance or raise view-distance.`
       );
-      if (recommendation && mem > Math.max(1024, recommendation.host_total_mb - 1024)) warnings.push(
-        `Heap ${mem} MB leaves little room for Home Assistant + the OS on a ${recommendation.host_total_mb} MB host. ` +
-        `HA may be starved during peak Minecraft load. Drop memory below ${Math.max(1024, recommendation.host_total_mb - 2048)} MB.`
+      if (recommendation && recommendation.host_total_mb && mem > Math.max(1024, recommendation.room_mb)) warnings.push(
+        `${mem} MB is more than fits beside Home Assistant and everything else that runs here. ` +
+        `Use ${recommendation.memory_mb} MB or less.`
       );
       if (sim >= 16) warnings.push(
         `simulation-distance ≥ 16 is heavy — expect TPS dips on anything but a top-tier host with few players.`
@@ -2121,7 +2130,8 @@
   function worldRow(item) {
     const row = document.createElement('div');
     row.className = 'addon-row';
-    const meta = [item.version, sourceText(item), item.runs];
+    const meta = [item.version, sourceText(item), item.runs,
+      item.data_bytes ? `${fmtSize(item.data_bytes)} of data` : ''];
     if (item.required_by) meta.push(`needed by ${item.required_by}`);
     const actions = [];
     if (item.status === 'unused') {
@@ -2139,7 +2149,9 @@
     if (item.updatable) {
       const u = addonState.updates && addonState.updates[item.id];
       if (u && u.state === 'available') {
-        updateLine = `<span class="addon-update is-new">Update to ${esc(u.version || 'a newer version')} available</span>`;
+        // The same number: this release has a build made for this server.
+        updateLine = `<span class="addon-update is-new">${u.version && u.version === item.version
+          ? 'A better build for this server is available' : `Update to ${esc(u.version || 'a newer version')} available`}</span>`;
       } else if (u && u.state === 'current') {
         updateLine = '';
       } else if (u && u.state === 'none') {
@@ -2158,11 +2170,14 @@
     // said once, at the top of the list (conflictBanner); each of its rows
     // only names the other.
     const clash = item.conflict && !keptPairs().has(pairKey(item.conflict))
-      ? `<span class="addon-update is-bad">Clashes with ${esc(item.conflict.with)}</span>` : '';
+      ? `<span class="addon-update is-bad">${item.conflict.both ? 'Does the same job as' : 'Clashes with'} ${esc(item.conflict.with)}</span>` : '';
     const remove = item.removable
       ? `<details class="row-menu addon-row-more"><summary class="btn btn-ghost" aria-label="More for ${esc(item.title)}" title="More">…</summary>
           <div class="row-menu-list" role="menu"><button type="button" class="btn btn-ghost row-menu-danger" data-world-remove="${esc(item.file)}" data-kind="${esc(item.kind)}" data-title="${esc(item.title)}" data-stops="${esc(item.stops || '')}" aria-label="Remove ${esc(item.title)}">Remove…</button></div></details>`
       : '';
+    // What this plugin complained about since the server started, in its words.
+    const logged = item.log_line
+      ? `<span class="addon-update is-bad">In the server log: ${esc(item.log_line)}${item.log_count > 1 ? ` (and ${item.log_count - 1} more)` : ''}</span>` : '';
     // What the add-on keeps in the world says why it has no Turn off or Remove.
     const kept = item.keep_why ? `<span class="addon-update">${esc(item.keep_why)}</span>` : '';
     row.innerHTML = `
@@ -2170,7 +2185,7 @@
       <div class="addon-row-main">
         <strong>${esc(item.title)}</strong>
         <span class="muted">${meta.filter(Boolean).map(esc).join(' · ')}</span>
-        ${updateLine}${clash}${kept}
+        ${updateLine}${clash}${logged}${kept}
       </div>
       <span class="addon-status addon-status-${esc(item.status)}">${esc(item.status_text)}</span>
       <div class="addon-row-actions">${actions.join('')}${remove}</div>
@@ -2194,7 +2209,11 @@
     const box = document.createElement('div');
     box.className = 'addon-conflict';
     box.setAttribute('role', 'note');
-    box.innerHTML = `<p><strong>${esc(`${c.remove} and ${c.keep} clash.`)}</strong> ${esc(`${c.keep} already does what ${c.remove} does, so only one should run.`)}</p>
+    // A clash, or two that work side by side and do one job twice (c.both).
+    const head = c.both ? `${c.keep} and ${c.remove} do the same job.` : `${c.remove} and ${c.keep} clash.`;
+    const why = c.both ? `Both ${c.both}, which is twice the work and twice the disk space. One is enough.`
+      : `${c.keep} already does what ${c.remove} does, so only one should run.`;
+    box.innerHTML = `<p><strong>${esc(head)}</strong> ${esc(why)}</p>
       <div class="addon-conflict-actions">${turnOff}<button class="btn" type="button" data-keep-pair="${esc(key)}">Keep both</button></div>
       ${remove}
       <p class="addon-note" aria-live="polite"></p>`;
@@ -2696,8 +2715,23 @@
   // world to a newer Minecraft is a separate, one-way press with a backup.
   const fmtDate = (t) => (t ? new Date(t * 1000).toLocaleDateString(undefined, { month: 'short', day: 'numeric' }) : '');
   const typeName = (t) => (t ? t.charAt(0).toUpperCase() + t.slice(1) : 'Server');
+  // What looking for a newer build came to at the last start (addons.py
+  // components(), from what the installers wrote down), never guessed.
+  function checkText(check) {
+    if (!check) return 'Not checked yet: this happens when the add-on starts';
+    const when = fmtWhen(check.at);
+    if (check.result === 'failed') return `Last check failed ${when}${check.why ? `: ${check.why}` : ''}`;
+    if (check.result === 'kept') return `Not updated${check.why ? `: ${check.why}` : ''} · checked ${when}`;
+    return check.result === 'updated' ? `Updated ${when}` : `Up to date · checked ${when}`;
+  }
+  // What a restart of the add-on updates: the server and the plugins under it,
+  // less what is left as it is.
+  const updatedParts = (sw) => [...(sw.auto_update === false ? [] : ['the server']),
+    ...(sw.components || []).filter((c) => c.check?.result !== 'kept').map((c) => c.title)];
+  let softwareShown = null;
 
   function renderSoftware(sw) {
+    softwareShown = sw;
     const rows = [];
     const server = [`Minecraft ${sw.version || '?'}`];
     if (sw.build) server.push(`build ${sw.build}`);
@@ -2723,15 +2757,18 @@
     (sw.components || []).forEach((c) => {
       rows.push(`<div class="software-row">
         <div class="addon-row-main"><strong>${esc(c.title)}</strong>
-          <span class="muted">${esc([c.version, c.note].filter(Boolean).join(' · '))}</span></div>
-        <span class="muted software-when">Fetched ${esc(fmtDate(c.updated_at))}</span>
+          <span class="muted">${esc([c.version, c.built_at ? `build from ${fmtDate(c.built_at)}` : '', c.note].filter(Boolean).join(' · '))}</span></div>
+        <span class="muted software-when${c.check?.result === 'failed' ? ' is-failed' : ''}">${esc(checkText(c.check))}</span>
       </div>`);
     });
     $('#software-rows').innerHTML = rows.join('');
     $('#software-update').classList.toggle('btn-primary', !!sw.build_update_available && !sw.upgrade_pending);
-    $('#software-foot').textContent = sw.bedrock_support
-      ? 'Geyser, Floodgate and ViaVersion download their newest build every time the add-on starts. "Update everything now" restarts the add-on to do that now — players are disconnected for about a minute.'
-      : 'Bedrock support is off in Configuration. "Update everything now" restarts the add-on to fetch the newest server build.';
+    const parts = updatedParts(sw);
+    const kept = (sw.components || []).filter((c) => c.check?.result === 'kept').map((c) => c.title);
+    $('#software-foot').textContent = `${sw.bedrock_support ? '' : 'Bedrock support is off in Configuration. '}`
+      + (parts.length ? `The add-on looks for the newest build of ${listNames(parts, parts.length)} every time it starts. ` : '')
+      + (kept.length ? `${listNames(kept, kept.length)} ${kept.length === 1 ? 'stays' : 'stay'} as ${kept.length === 1 ? 'it is' : 'they are'}. ` : '')
+      + '"Update everything now" restarts it to do that now; players are disconnected for about a minute.';
     $('#software-upgrade')?.addEventListener('click', (e) => softwareUpdate(e.currentTarget.dataset.version));
   }
 
@@ -2746,7 +2783,7 @@
     const note = $('#software-note');
     const ask = version
       ? `Upgrade this world to Minecraft ${version}?\n\nA backup is taken first. Worlds cannot be moved back to an older version, and a plugin made only for the old version may stop loading. Players are disconnected for a minute or two.`
-      : 'Restart the add-on now to download the newest server build, Geyser, Floodgate and ViaVersion? Players are disconnected for about a minute.';
+      : `Restart the add-on now to download the newest build of ${listNames(updatedParts(softwareShown || {}), 9) || 'the server'}? Players are disconnected for about a minute.`;
     if (!confirm(ask)) return;
     note.classList.remove('bad');
     note.textContent = version ? 'Taking a backup…' : 'Restarting the add-on…';

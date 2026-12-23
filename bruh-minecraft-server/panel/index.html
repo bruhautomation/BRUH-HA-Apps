@@ -731,13 +731,12 @@
     <!-- Properties -->
     <section id="tab-properties" class="tab-panel">
      <div class="sec">
-      <p class="props-context">
-        Editing world <strong><code id="props-active-world">…</code></strong>
-        — these settings are <strong>per-world</strong>. Switch worlds from the
-        Worlds tab to edit a different one.
-      </p>
+      <div class="props-context">
+        <span>World <strong><code id="props-active-world">…</code></strong></span>
+        <button class="btn" id="props-worlds" type="button">Rename or switch worlds</button>
+      </div>
       <p class="muted">
-        Each world has its own <code>server.properties</code> — so one world can be creative and another survival. Each row says when its change takes effect; a row without a box is set by the add-on.
+        Each world has its own settings, so one can be creative and another survival. Each row says when its change takes effect; a row without a box is set by the add-on.
       </p>
       <table class="table" id="props-table">
         <thead><tr><th>Setting</th><th>Value</th><th></th></tr></thead>
@@ -833,7 +832,8 @@
     <section id="tab-backups" class="tab-panel">
       <div class="sec">
         <h2>Backups</h2>
-        <p class="muted">Restore puts this world back as it was at that time. The world as it is now is saved first, so later changes can be brought back from this list.</p>
+        <p class="muted">A backup holds the world, its plugin settings, scripts, characters and build log. The plugins themselves and their databases are not in it.</p>
+        <p class="muted">Restore puts all of that back as it was. What is there now is saved first, so you can come back to it from this list.</p>
         <div id="backups-panel"></div>
       </div>
     </section>
@@ -866,10 +866,16 @@
       <div class="sec">
       <h2>Featured worlds</h2>
       <p class="muted">
-        One-click, fully <strong>server-side</strong> installs of large community worlds — the world save and its datapacks are downloaded onto the server, so anyone (including <strong>iPad / iPhone players over Geyser</strong>) can join and explore with <strong>zero local installs</strong>. The resource pack is hosted for Java players and auto-converted to a Bedrock pack that Geyser pushes to phones/tablets on join (best-effort — custom 3D models can't convert). Installing stages a new world; your current world is untouched until you <strong>Switch</strong> to it above. Switching pins the server to the version the world needs and turns Bedrock support on.
+        Big community worlds, ready to play; iPads can join too. Your world stays as it is until you switch. Switching moves the server to the Minecraft version the featured world needs, often an older one, and switching back returns it to yours.
       </p>
       <div id="curated-list" class="curated-list"></div>
       <div id="curated-progress" class="curated-progress" hidden></div>
+      <details class="explain">
+        <summary>What installing and switching do</summary>
+        <p><strong>Install</strong> downloads the world and its data packs onto this server and adds it to the list above. Nobody has to install anything on their own device.</p>
+        <p>Its resource pack is offered to Java players when they join. iPads, phones and consoles get a converted copy: flat textures come across, custom 3D models do not.</p>
+        <p><strong>Switch to</strong> also turns Bedrock support on. Switching back puts the server type, the version and Bedrock support back as they were; one of these that you changed yourself in the meantime stays as you set it.</p>
+      </details>
       </div>
 
       <div class="sec">

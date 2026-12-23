@@ -72,7 +72,7 @@ Since 1.8.0 **gameplay settings are per-world** — each world has its own `serv
 
 | Per-world | Notes |
 |-----------|-------|
-| `server.properties` — gamemode, difficulty, PVP, hardcore, whitelist, view/sim distance, world-gen (level name/seed/type, packs, structures, mobs), online-mode, resource pack, command blocks, op level, connection throttle, idle timeout, MOTD, … | Edited on the panel's **Properties** tab. Seeded with sensible defaults the first time a world boots, then yours forever. |
+| `server.properties` — gamemode, difficulty, PVP, hardcore, whitelist, view/sim distance, world-gen (seed/type, packs, structures, mobs), online-mode, resource pack, command blocks, op level, connection throttle, idle timeout, MOTD, … | Edited on the panel's **Properties** tab. Seeded with sensible defaults the first time a world boots, then yours forever. |
 | World save files (`world/`, `world_nether/`, `world_the_end/`) | The actual terrain & player data. |
 | `plugins/` folder on disk | Jars live under each world's `plugins/`. |
 | Backup history | `/config/minecraft-backups/<world>/` — the Backups tab only shows the active world's snapshots. |
@@ -109,7 +109,7 @@ The header's Restart also reads the add-on's options again, so the memory and JV
 
 - The legacy `/config/minecraft/` path is migrated to the `default` profile on first boot of 1.3.0, so existing installs keep their world unchanged.
 - `delete` refuses to remove the currently-active profile. Switch away first.
-- `level-name` is a **per-world** setting on the Properties tab, defaulting to `world`. Changing it makes the server load/generate a different save folder inside that world; the old `world/` stays on disk but isn't loaded.
+- The world's save folder (`level-name` in `server.properties`) is not a setting on the Properties tab: another name there would start the server on an empty world. **Rename** on the Worlds tab renames the world.
 
 ---
 
@@ -231,7 +231,6 @@ These are **not** add-on options. Each world has its own `server.properties`; ed
 | `pvp` / `hardcore` / `allow-flight` | bool | `true` / `false` / `false` | `hardcore=true` forces survival. |
 | `white-list` | bool | `false` | Only listed players may join (manage names in the Players tab). |
 | `spawn-protection` | 0–10000 | `16` | |
-| `level-name` | string | `world` | World save folder. |
 | `level-seed` | string | `""` (random) | Only affects a freshly generated world. |
 | `level-type` | `minecraft:normal \| :flat \| :large_biomes \| :amplified` | `minecraft:normal` | |
 | `initial-enabled-packs` / `initial-disabled-packs` | comma list | `vanilla` / `""` | Experimental feature packs (keep `vanilla`). See note below. |
@@ -303,13 +302,15 @@ RCON is always enabled on port `25575`. On **Paper, Purpur and Folia** it is bou
 
 Two modes:
 
-- **git** — worlds are rsynced into a git repo at `/config/minecraft-backups/<world>/git/` and committed with a timestamped message. The newest `backup_keep_count` snapshots are always kept; older ones are pruned only when nobody was online and nobody asked for them, so every snapshot taken during or just around play, by hand, or before a restore or a world change stays. Pruning works on whatever branch the repository uses, moves the branch only after checking the newest snapshot is unchanged, and leaves the history as it was before at `refs/bruh-minecraft/before-prune` until the next backup. Inside the add-on's container, `/opt/bruh-mc/scripts/prune_snapshots.py --repo /config/minecraft-backups/<world>/git --keep 48 --dry-run` lists what would be kept and dropped without changing anything. The disk space of dropped snapshots comes back over the following days: once a day, after a scheduled backup, what no snapshot uses any more is removed, and once a week the history is packed, so a region file that changed a little takes only the change. Packing needs as much free disk space as the history itself takes, stops as soon as the next backup is due or you ask for a restore, and writes the size before and after to `/data/panel/backup.log`.
+- **git** — worlds are rsynced into a git repo at `/config/minecraft-backups/<world>/git/` and committed with a timestamped message. Always kept: the newest `backup_keep_count` snapshots, all of the last two days, and every one you made yourself with the **Backup** button. One made before a restore, a world change or a companion change is kept for 90 days. Of the rest, the last one of each day is kept for 30 days, and after that the last one of each week. Pruning works on whatever branch the repository uses, moves the branch only after checking the newest snapshot is unchanged, and leaves the history as it was before at `refs/bruh-minecraft/before-prune` until the next backup. Inside the add-on's container, `/opt/bruh-mc/scripts/prune_snapshots.py --repo /config/minecraft-backups/<world>/git --keep 48 --dry-run` lists what would be kept and dropped without changing anything. The disk space of dropped snapshots comes back over the following days: once a day, after a scheduled backup, what no snapshot uses any more is removed, and once a week the history is packed, so a region file that changed a little takes only the change. Packing needs as much free disk space as the history itself takes, stops as soon as the next backup is due or you ask for a restore, and writes the size before and after to `/data/panel/backup.log`.
 - **tar.gz archives** — timestamped gzip tarballs are written to `/config/minecraft-backups/<world>/archives/`, and the oldest past `backup_keep_count` are removed (never one made before a restore).
+
+Either way a backup holds the world and, beside it, the settings of its plugins and mods (their text files), its scripts with the list of them, and what the panel keeps about the world: the companion's characters, the build log, named places and the journal. Not in it: the plugins and mods themselves, their databases, any file over 5 MB, anything a plugin has collected that comes to more than 20 MB, and the settings the add-on writes itself (Geyser's `config.yml`, Paper's `paper-global.yml`). A backup made before the add-on did this holds only the world, and its row says so.
 
 You can trigger a one-shot backup at any time:
 
 - Panel → **Backup** button in the header.
-- HA service call: `bruh_minecraft.backup_now`.
+- HA service call: `bruh_minecraft.backup_now`. A backup made this way is thinned out like a scheduled one.
 
 ### Auto-restart
 
@@ -427,7 +428,7 @@ The panel is reachable from the **Minecraft** entry in HA's sidebar (or directly
 
 - Real-time status dot, version, uptime, memory.
 - **Performance** card with TPS (1m/5m/15m) and latency, plus a colored *healthy / degraded / struggling* badge driven by the 5-minute TPS (green ≥ 19.5, yellow ≥ 17, red below).
-- **Tune for my hardware** button (1.9.0+): inspects host RAM/CPU and proposes `memory_mb` (global), plus per-world `view-distance` / `simulation-distance`. Click → confirm with rationale → applies. Memory writes back to the add-on Configuration via the Supervisor; distances write to the active world's `server.properties`. Both take effect on the next restart.
+- **Tune for my hardware** button (1.9.0+): looks at the machine's memory as it is now (what is free, what the server holds, what was moved out to swap) and its CPU, and proposes `memory_mb` (global), plus per-world `view-distance` / `simulation-distance`. Click → confirm with rationale → applies. Memory writes back to the add-on Configuration via the Supervisor; distances write to the active world's `server.properties`. Both take effect on the next restart. When the memory set in Configuration is more than fits, the card says so, and it looks again every few minutes.
 - Current player list with pill badges.
 - Quick-chat (`/say`) and one-shot RCON command bar.
 
@@ -449,6 +450,7 @@ The panel is reachable from the **Minecraft** entry in HA's sidebar (or directly
 - Shows the active world's `server.properties` keys.
 - A key with a box (MOTD, difficulty, gamemode, PVP, whitelist, world-gen, …) is written to **this world's** `server.properties` — the per-world source of truth, so the change persists and is scoped to this world. Difficulty/gamemode/whitelist apply live via RCON; the rest take effect on the next restart.
 - Infra keys (RCON/query/ports) are read-only — the add-on manages them.
+- The world's name is shown at the top. It is changed with **Rename** on the Worlds tab.
 
 ### Add-ons
 
@@ -470,6 +472,12 @@ option — grouped by kind, each saying where it stands:
 - **Turns on when the server starts** — the server is stopped.
 - **Not in use** — a resource pack in the library that this world does not
   offer; **Use in this world** switches to it.
+- **Turned off** — by its switch here, or a data pack turned off in the game
+  with `/datapack disable`; **Turn on** brings either back.
+
+A plugin whose data takes 100 MB or more says how much, and one that has
+complained in the server's log since the last start shows its first line. Two
+plugins that do the same job are named together, with what that costs.
 
 When anything is waiting, a banner at the top says exactly what (*Added
 VeinMiner, removed Chairs*) with a **Restart now** button. Removing something
@@ -478,9 +486,10 @@ world offers: all worlds share one folder of packs.
 
 **Server software.** The server (Paper, Purpur, …) with its Minecraft version
 and build, and the crossplay plugins under it — Geyser, Floodgate,
-ViaVersion, ViaBackwards — with their versions. Those download their newest
-build every time the add-on starts; **Update everything now** restarts the
-add-on to do it on demand. When a newer Minecraft version is out, **Upgrade
+ViaVersion, ViaBackwards — with their versions. The add-on looks for a newer
+build of those every time it starts, and each row says when it last looked and
+what came of it; **Update everything now** restarts the add-on to do it on
+demand. When a newer Minecraft version is out, **Upgrade
 this world** takes a backup and moves the world to it. A world is never
 moved to a new Minecraft version on its own: the upgrade rewrites the world
 for the new version and cannot be undone, and a plugin built only for the
@@ -514,7 +523,7 @@ world (`.bruh-addons.json` in the world folder), like everything else in
 
 - One row per backup with its time, tagged when it was **Manual**, **Before a world change**, **Before a companion change** (a large change the companion made), **Before a restore**, or during or beside play. Quiet scheduled ones fold into one row per day.
 - Archives (`backup_use_git: false`) with their time and size.
-- One-click **Restore** on any row — the world as it is now is backed up first (nothing is restored if that backup fails), then the server is stopped, the world is put back exactly as it was at that time, and the add-on restarts the JVM automatically. What came later goes, a Nether first visited since included; a backup from before a rename goes into the world under its present name. The backup is unpacked first, so a restore needs free disk space for a second copy of the world, and a backup that cannot be read or a server that does not stop leaves the world as it is and says so. Each snapshot row shows its time, the world's size and who was online, where the snapshot recorded them.
+- One-click **Restore** on any row — the world as it is now is backed up first (nothing is restored if that backup fails), then the server is stopped, the world is put back exactly as it was at that time with its plugin settings, scripts, characters and build log, and the add-on restarts the JVM automatically. What came later goes, a Nether first visited since included; a backup from before a rename goes into the world under its present name. The backup is unpacked first, so a restore needs free disk space for a second copy of the world, and a backup that cannot be read or a server that does not stop leaves the world as it is and says so. Each snapshot row shows its time, the world's size and who was online, where the snapshot recorded them.
 - Backups shown are scoped to the **currently-active world profile**. Switch worlds from the Worlds tab to browse another profile's history.
 
 ### Worlds
@@ -1059,7 +1068,7 @@ script:
 - **Ingress auth** — the panel inherits whatever authentication your Home Assistant instance uses; there's no separate login.
 - **Offline mode on the internet is dangerous.** If you forward port 25565 publicly with `online-mode: false`, anyone who guesses a username can join as that player — including OPs. Keep offline mode LAN-only, or put the server behind a Velocity/Waterfall proxy that handles auth.
 - **Plugin URLs run with full server permissions.** Only add URLs you trust from the `plugins:` option. 1.2.5+ verifies downloads start with the ZIP magic bytes so a rate-limit HTML page can't be saved as a jar, but a malicious signed jar can still compromise the server.
-- **World backups live under `/config/minecraft-backups/`** (bind-mounted to your HA host). Git mode keeps a full history with commits; copy the whole dir off-host for true disaster recovery.
+- **World backups live under `/config/minecraft-backups/`** (bind-mounted to your HA host). Git mode keeps a history with commits; copy the whole dir off-host for true disaster recovery. They hold the plugins' settings, so a password you put in one is in them too; key files and the RCON password are not.
 
 ## 5. Troubleshooting
 

@@ -321,6 +321,17 @@ finish_cut_off_restore() {
             fi
             bashio::log.warning "A restore was cut off: '${name}' is back as it was before it"
         done
+        # Plugin settings, scripts and the panel's own files, laid out as here.
+        if [ -d "${stage}old" ] && [ -f "${stage}added" ]; then
+            while IFS= read -r -d '' name; do
+                rm -f "${MC_SERVER_DIR:?}/${name}"
+            done < "${stage}added"
+            if [ -d "${stage}old_files" ] && ! cp -a "${stage}old_files/." "${MC_SERVER_DIR}/"; then
+                bashio::log.error "A restore was cut off, and the settings it had changed could not be put back; what they were is in ${stage}old_files"
+                continue
+            fi
+            bashio::log.warning "A restore was cut off: the plugin settings and scripts are back as they were before it"
+        fi
         bashio::log.info "Removing the working folder of a restore that was cut off"
         rm -rf "${stage}" || bashio::log.warning "Could not remove ${stage}"
     done
@@ -400,12 +411,19 @@ def as_int(v, default):
     except (TypeError, ValueError):
         return default
 
+# The version of the jar that is there; the option may only say LATEST.
+try:
+    with open(os.path.join("${MC_SERVER_DIR}", ".server-meta.json")) as f:
+        version = str(json.load(f)["version"])
+except (OSError, ValueError, KeyError, TypeError):
+    version = os.environ["MINECRAFT_VERSION"]
+
 state = {
     "status": "${status}",
     "slug": os.environ.get("ADDON_SLUG", ""),
     "active_world": os.environ.get("ACTIVE_WORLD", ""),
     "server_type": os.environ["SERVER_TYPE"],
-    "minecraft_version": os.environ["MINECRAFT_VERSION"],
+    "minecraft_version": version,
     "memory_mb": int(os.environ["MEMORY_MB"]),
     "motd": props.get("motd", ""),
     "max_players": as_int(props.get("max-players"), 20),
@@ -417,8 +435,9 @@ state = {
     "mc_port": 25565,
     "started_at": int(time.time()),
 }
-with open("${MC_STATE_FILE}", "w") as f:
+with open("${MC_STATE_FILE}.new", "w") as f:
     json.dump(state, f, indent=2)
+os.replace("${MC_STATE_FILE}.new", "${MC_STATE_FILE}")
 PY
 }
 
@@ -908,11 +927,12 @@ check_backup_tools() {
 
 # ----------------------------------------------------------------------------
 # Warn (log + panel status) when memory_mb leaves the rest of the host too
-# little. Never changes the option.
+# little. Never changes the option. stats-collector.py looks again while the
+# server runs.
 # ----------------------------------------------------------------------------
 check_memory_headroom() {
     local msg
-    msg=$(python3 "${SCRIPTS_DIR}/memory-check.py" 2>/dev/null) || true
+    msg=$(python3 "${SCRIPTS_DIR}/memory_check.py" 2>/dev/null) || true
     if [ -n "${msg}" ]; then
         bashio::log.warning "${msg}"
     fi

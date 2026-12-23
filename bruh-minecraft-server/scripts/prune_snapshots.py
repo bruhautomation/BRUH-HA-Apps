@@ -1,14 +1,12 @@
 #!/usr/bin/env python3
-"""Thin the world backup repository's history without losing a snapshot that matters.
+"""Thin the world backup repository's history, the older the thinner.
 
     prune_snapshots.py --repo DIR --keep N [--dry-run]
 
-Which snapshots stay is `panel/snapshots.prune_plan`, the rule the Backups
-tab's list agrees with: the newest N, every one taken while somebody was on
-and the one either side of each stretch of play, every manual one, every one
-taken before a restore or a world change, every one whose players were
-not recorded, and the newest of any day none of those keeps (in the house's
-time zone). Only quiet scheduled snapshots older than that go.
+Which snapshots stay is `panel/snapshots.prune_plan`: the newest N, everything
+of the last two days, the newest of each day for 30 days and of each week
+before that (in the house's time zone), every manual one, and for 90 days
+every one taken before a restore or a world change.
 
 How it changes history, and why it is safe (#2002: the old prune moved
 `refs/heads/main` to the very first snapshot, and did nothing on `master`):
@@ -145,7 +143,7 @@ def rewrite(repo: str, branch: str, tip: str, commits: list[dict],
             raise Refused("the rewritten history does not hold every kept snapshot; nothing was changed")
         git(repo, "update-ref", "-m", "bruh-minecraft: before pruning", BACKUP_REF, tip)
         # Compare-and-swap: refused if a snapshot landed on the branch meanwhile.
-        git(repo, "update-ref", "-m", "bruh-minecraft: pruned old quiet snapshots",
+        git(repo, "update-ref", "-m", "bruh-minecraft: pruned old snapshots",
             branch, new_tip, tip)
     finally:
         git(repo, "update-ref", "-d", PRUNED_REF, check=False)
@@ -169,7 +167,7 @@ def main() -> int:
         if not dropped:
             return 0
         rewrite(a.repo, branch, tip, commits, why)
-        print(f"Pruned {dropped} quiet snapshot{'' if dropped == 1 else 's'} from {branch[len('refs/heads/'):]}; "
+        print(f"Pruned {dropped} old snapshot{'' if dropped == 1 else 's'} from {branch[len('refs/heads/'):]}; "
               f"kept {len(commits) - dropped}. The history before pruning is {BACKUP_REF} until the next prune.")
         return 0
     except Refused as e:
