@@ -132,7 +132,10 @@ body.reading #sky { display: none; }
   border-radius: var(--pill-radius); background: var(--glass); border: 1px solid var(--glass-line);
   font-size: var(--fs-control); font-weight: 700; white-space: nowrap;
 }
-.pill.on { background: var(--gold); color: var(--navy); border-color: transparent; }
+/* Which books to show: both choices, the one in force in gold. */
+.switch { display: flex; border-radius: var(--pill-radius); background: var(--glass); box-shadow: inset 0 0 0 1px var(--glass-line); }
+.switch button { flex: 1; height: var(--btn-h); padding: 0 var(--sp-4); border-radius: var(--pill-radius); font-weight: 700; white-space: nowrap; }
+.switch [aria-pressed="true"] { background: var(--gold); color: var(--navy); }
 .shelves, .manage { max-width: var(--page-wide); margin: 0 auto; padding: 0 var(--gutter); display: flex; flex-direction: column; gap: var(--sp-8); }
 .greeting { font-size: var(--fs-show-1); line-height: 1.2; font-weight: 800; margin-top: var(--sp-4); }
 
@@ -168,14 +171,16 @@ body.reading #sky { display: none; }
   box-shadow: 0 12px 24px rgba(0, 0, 0, 0.45), inset 0 2px 0 rgba(255, 255, 255, 0.25);
 }
 .book, .hero-cover { -webkit-touch-callout: none; -webkit-user-select: none; user-select: none; }
-.book { display: flex; flex-direction: column; align-items: flex-start; flex: none; text-align: left; scroll-snap-align: start; scroll-margin-left: var(--sp-4); }
+/* As wide as its cover, but never narrower than a name needs: at 11em a title
+   of some 45 characters shows whole in the four lines it is allowed. */
+.book { display: flex; flex-direction: column; align-items: flex-start; flex: none; min-width: 11em; text-align: left; scroll-snap-align: start; scroll-margin-left: var(--sp-4); }
 .book .cover { transition: transform 0.25s cubic-bezier(0.2, 0.9, 0.3, 1.3); transform-origin: bottom center; }
 .book:hover .cover { transform: translateY(-8px) rotate(-1.5deg); }
 .book:active .cover { transform: scale(0.96); }
 .book-title {
   margin-top: var(--sp-8); max-width: 100%;
   font-size: var(--fs-control); line-height: var(--lh-body); font-weight: 700;
-  display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden;
+  display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 4; overflow: hidden;
 }
 .book-meta { max-width: 100%; font-size: var(--fs-meta); line-height: var(--lh-meta); color: var(--dim); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 
@@ -529,7 +534,14 @@ select.field option { color: #111; }
   .nframe, .nfoot { padding-left: var(--sp-8); padding-right: var(--sp-8); }
 }
 @media (max-width: 639.98px) {
-  .brand span:last-child { display: none; }
+  /* The name and Add books on one line, which books to show on the next.
+     The header alone: a reader's bar is .top too, and stays one line. */
+  header.top { flex-wrap: wrap; row-gap: var(--sp-3); }
+  .top-actions { display: contents; }
+  .switch { flex: 1 0 100%; }
+  .top .pill, .switch button { height: 44px; }
+  .brand { min-height: 44px; font-size: var(--fs-card); }
+  .brand:first-child { flex: 1 1 0; }
   .pill { padding: 0 var(--sp-3); }
   .greeting { font-size: var(--fs-title); }
   .start-card { flex-direction: column; text-align: center; }
