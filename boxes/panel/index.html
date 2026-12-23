@@ -2,7 +2,8 @@
 <html lang="en">
 <head>
 <meta charset="utf-8">
-<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#f6f7f9" id="themeColor">
 <title>Boxes</title>
 <!-- Relative URLs only: the Supervisor serves this page under
      /api/hassio_ingress/<token>/ and absolute paths would escape it. -->
@@ -13,32 +14,30 @@
 <header class="topbar">
   <div class="bar-in">
     <div class="brand"><img src="favicon.svg" alt="" width="32" height="32"><h1>Boxes</h1></div>
-    <nav class="tabs" role="tablist" aria-label="Views">
+    <nav class="tabs seg" role="tablist" aria-label="Views">
       <button class="tab" role="tab" data-tab="list">List</button>
       <button class="tab" role="tab" data-tab="calendar">Calendar</button>
       <button class="tab" role="tab" data-tab="totals">Totals</button>
     </nav>
     <div class="tools">
-      <button class="icon edit" id="undo" aria-label="Undo" title="Undo (Ctrl+Z)">↶</button>
-      <button class="icon edit" id="redo" aria-label="Redo" title="Redo (Ctrl+Y)">↷</button>
-      <button class="icon" id="menuBtn" aria-label="More" title="More" aria-haspopup="menu" aria-expanded="false">⋯</button>
-      <div class="menu" id="menu" role="menu" hidden>
-        <button role="menuitem" class="edit" data-menu="labels">Labels</button>
-        <button role="menuitem" data-menu="history">History</button>
-        <button role="menuitem" class="edit" data-menu="import">Import a file</button>
-        <button role="menuitem" data-menu="export">Export</button>
-        <button role="menuitem" data-menu="view" id="viewItem">View only on this device</button>
-        <label class="menu-row">Theme
-          <select id="theme"><option value="auto">Auto</option><option value="light">Light</option><option value="dark">Dark</option></select>
-        </label>
-      </div>
+      <button class="icon edit" id="undo" data-icon="undo" aria-label="Undo" title="Undo (Ctrl+Z)"></button>
+      <button class="icon edit" id="redo" data-icon="redo" aria-label="Redo" title="Redo (Ctrl+Y)"></button>
+      <button class="icon" id="menuBtn" data-icon="more" aria-label="More" title="More" aria-haspopup="menu" aria-expanded="false"></button>
     </div>
   </div>
 </header>
 <main class="wrap" id="main"><p class="empty" id="loading">Opening your boxes…</p></main>
-<div class="dropbar" id="dropbar" hidden></div>
+<button class="fab edit" id="fab" data-icon="plus" aria-label="Add a box"></button>
+<nav class="tabs foot" role="tablist" aria-label="Views">
+  <button class="tab" role="tab" data-tab="list" data-icon="list">List</button>
+  <button class="tab" role="tab" data-tab="calendar" data-icon="calendar">Calendar</button>
+  <button class="tab" role="tab" data-tab="totals" data-icon="chart">Totals</button>
+</nav>
+<div class="floor" id="pickbar" role="toolbar" aria-label="Selected boxes" hidden></div>
+<div class="floor dropbar" id="dropbar" hidden></div>
 <div class="toasts" id="toasts" role="status" aria-live="polite"></div>
-<dialog id="dialog"></dialog>
+<div class="pop" id="pop" role="menu" hidden></div>
+<dialog id="dialog" tabindex="-1"></dialog>
 <script src="app.js?v={{VERSION}}"></script>
 </body>
 </html>

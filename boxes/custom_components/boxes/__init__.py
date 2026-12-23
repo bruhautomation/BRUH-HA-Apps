@@ -52,6 +52,7 @@ from .const import (
 )
 from .coordinator import BoxesCoordinator
 from .fingerprint import record_loaded
+from .reminder import start as start_reminder
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -76,6 +77,7 @@ _FIELDS = {
     vol.Optional("notes"): vol.All(cv.string, vol.Length(max=10000)),
     vol.Optional("label"): vol.All(cv.string, vol.Length(max=40)),
     vol.Optional("area"): vol.All(cv.string, vol.Length(max=80)),
+    vol.Optional("person"): vol.All(cv.string, vol.Length(max=60)),
     # An empty date takes the date off.
     vol.Optional("date"): vol.Any(cv.date, "", None),
     vol.Optional("hours"): _AMOUNT,
@@ -122,6 +124,7 @@ SCHEMAS = {
             vol.Optional("query"): cv.string,
             vol.Optional("label"): cv.string,
             vol.Optional("area"): cv.string,
+            vol.Optional("person"): cv.string,
             vol.Optional("after"): cv.date,
             vol.Optional("before"): cv.date,
             vol.Optional("limit"): vol.All(vol.Coerce(int), vol.Range(min=1, max=500)),
@@ -185,7 +188,13 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
     hass.data.setdefault(DOMAIN, {})[entry.entry_id] = coordinator
     _register_services(hass)
     await hass.config_entries.async_forward_entry_setups(entry, PLATFORMS)
+    start_reminder(hass, entry, coordinator)
+    entry.async_on_unload(entry.add_update_listener(_options_changed))
     return True
+
+
+async def _options_changed(hass: HomeAssistant, entry: ConfigEntry) -> None:
+    await hass.config_entries.async_reload(entry.entry_id)
 
 
 async def async_unload_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:

@@ -2,7 +2,7 @@
   "config": {
     "step": {
       "user": {
-        "title": "Boxes",
+        "title": "BRUH Boxes",
         "description": "Connect Home Assistant to the Boxes app. The app must be installed and running. It usually sets this up itself from the tile under Discovered.",
         "data": {
           "host": "App hostname",
@@ -10,12 +10,31 @@
         }
       },
       "hassio_confirm": {
-        "title": "Boxes",
+        "title": "BRUH Boxes",
         "description": "Set up Boxes so Home Assistant gets a to-do list, a calendar, sensors, dashboard cards and actions for your boxes?"
       }
     },
     "abort": {
       "already_configured": "Boxes is already set up."
+    }
+  },
+  "options": {
+    "step": {
+      "init": {
+        "title": "Morning reminder",
+        "description": "A message each day with the boxes that are due today and the ones that are overdue. A day with neither sends nothing.",
+        "data": {
+          "remind": "Send a reminder",
+          "remind_at": "At",
+          "remind_to": "To"
+        },
+        "data_description": {
+          "remind_to": "Phones with the Home Assistant app, and anything else Home Assistant can notify."
+        }
+      }
+    },
+    "error": {
+      "nobody": "Choose at least one place to send it."
     }
   },
   "entity": {
@@ -63,6 +82,10 @@
         "area": {
           "name": "Room",
           "description": "Where in the house it is."
+        },
+        "person": {
+          "name": "Person",
+          "description": "Who it is for."
         },
         "date": {
           "name": "Due",
@@ -137,6 +160,10 @@
         "area": {
           "name": "Room",
           "description": "Where in the house it is."
+        },
+        "person": {
+          "name": "Person",
+          "description": "Who it is for."
         },
         "date": {
           "name": "Due",
@@ -317,6 +344,10 @@
         "area": {
           "name": "Room",
           "description": "Only boxes in this room."
+        },
+        "person": {
+          "name": "Person",
+          "description": "Only boxes for this person."
         },
         "after": {
           "name": "From",

@@ -1,7 +1,7 @@
 ---
-name: "Boxes"
+name: "BRUH Boxes"
 description: "Plan the projects around your house: what to do, when, how long and how much, with a calendar, totals, a to-do list and dashboard cards, all kept in Home Assistant"
-version: "0.1.1"
+version: "0.2.0"
 slug: "boxes"
 init: false
 

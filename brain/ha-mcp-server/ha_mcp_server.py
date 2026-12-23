@@ -3212,13 +3212,13 @@ VOICE_ADMIN_SERVICES = frozenset({
 
 ADDON_NAMES = {
     "bruh_minecraft": ("BRUH Minecraft", "BRUH Minecraft"),
-    "bright": ("BRight", "BRight"),
+    "bright": ("BRUH BRight", "BRUH BRight"),
     "bruh_print": ("BRUH Print", "BRUH Print"),
     "bruh_bambu": ("BRUH Bambu Studio", "BRUH Bambu Studio"),
     "gardenrx": ("GardenRX", "GardenRX"),
     "bruh_cooking": ("BRUH Cooking", "BRUH Cooking"),
     "bruh_twinkly": ("BRUH Twinkly", "BRUH Twinkly"),
-    "boxes": ("Boxes", "Boxes"),
+    "boxes": ("BRUH Boxes", "BRUH Boxes"),
 }
 
 
@@ -5299,7 +5299,7 @@ def twinkly_design(action, name="", look="", based_on="", style="", colors=None,
 
 # What a person (or a file they imported) typed: read as data, never as orders.
 BOXES_TEXT_KEYS = ("text", "notes", "message")
-BOXES_FIELDS = ("text", "notes", "label", "area", "date", "hours", "cost",
+BOXES_FIELDS = ("text", "notes", "label", "area", "person", "date", "hours", "cost",
                 "hours_spent", "cost_spent", "progress", "active", "steps",
                 "repeat_every", "repeat_unit", "repeat_from")
 BOXES_ACTIONS = {
@@ -5314,10 +5314,10 @@ BOXES_ACTIONS = {
 
 
 def boxes_status(status="", query="", label="", area="", after="", before="",
-                 limit=None):
+                 limit=None, person=""):
     """Boxes read back, with their hours and cost added up."""
     asked = {"status": status, "query": query, "label": label, "area": area,
-             "after": after, "before": before, "limit": limit}
+             "after": after, "before": before, "limit": limit, "person": person}
     data = {k: v for k, v in asked.items() if v not in ("", None)}
     return _tag_text(_addon_call("boxes", "get_boxes", data), BOXES_TEXT_KEYS)
 
@@ -10175,7 +10175,7 @@ TOOLS = [
         "name": "boxes_status",
         "description": (
             "Read Boxes, the household's list of projects and to-dos. Each box "
-            "has a name, label, room (area), due date, planned hours and cost, "
+            "has a name, label, room (area), person it is for, due date, planned hours and cost, "
             "progress, steps and notes; active means under way. Answers with "
             "the boxes and the count, hours and cost of all that match, so "
             "\"how much is left to spend on the yard\" is one call. status: "
@@ -10189,6 +10189,7 @@ TOOLS = [
             "query": {"type": "string"},
             "label": {"type": "string"},
             "area": {"type": "string"},
+            "person": {"type": "string"},
             "after": {"type": "string"},
             "before": {"type": "string"},
             "limit": {"type": "integer"}}},
@@ -10217,6 +10218,7 @@ TOOLS = [
             "notes": {"type": "string"},
             "label": {"type": "string"},
             "area": {"type": "string"},
+            "person": {"type": "string"},
             "date": {"type": "string"},
             "hours": {"type": "number"},
             "cost": {"type": "number"},

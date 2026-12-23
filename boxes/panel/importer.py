@@ -23,6 +23,7 @@ NAMES = {
     "notes": ("notes", "note", "description", "details"),
     "label": ("label", "label_name", "category", "project"),
     "color": ("color", "colour"),
+    "person": ("person", "who", "assignee", "assigned_to", "owner"),
     "area": ("area", "where", "room", "location"),
     "date": ("date", "due", "due_date", "deadline"),
     "start_date": ("start_date", "started"),
@@ -38,7 +39,7 @@ NAMES = {
     "id": ("id", "uuid"),
 }
 KNOWN = {alias: ours for ours, aliases in reversed(NAMES.items()) for alias in aliases}
-CSV_COLUMNS = ("id", "text", "label", "color", "area", "date", "start_date", "completed",
+CSV_COLUMNS = ("id", "text", "label", "color", "area", "person", "date", "start_date", "completed",
                "completed_date", "progress", "hours", "hours_spent", "cost", "cost_spent",
                "pinned", "notes", "steps", "repeat", "created_at")
 
@@ -163,6 +164,7 @@ def read(text: str) -> dict:
         box = {
             "id": key, "text": title[:MAX_TEXT], "notes": str(got.get("notes") or "")[:MAX_NOTES],
             "label": label(label_names.get(name, name), str(got.get("color") or "").lower()),
+            "person": str(got.get("person") or "").strip()[:60],
             "area": str(got.get("area") or "").strip()[:80], "date": due,
             "start_date": _day(got.get("start_date"), day_first),
             "completed": done, "completed_date": _day(got.get("completed_date"), day_first) if done else None,
@@ -222,7 +224,7 @@ def to_csv(state: dict) -> str:
                "steps": json.dumps(box["steps"], ensure_ascii=False) if box["steps"] else "",
                "repeat": json.dumps(box["repeat"]) if box["repeat"] else ""}
         # A spreadsheet runs a cell that starts like a formula.
-        for key in ("text", "notes", "area", "label"):
+        for key in ("text", "notes", "area", "person", "label"):
             if str(row[key])[:1] in ("=", "+", "-", "@"):
                 row[key] = "'" + str(row[key])
         writer.writerow(row)

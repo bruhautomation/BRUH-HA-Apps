@@ -2,13 +2,23 @@
 
 All notable changes to **brAIn**, newest first. This project adheres to [Semantic Versioning](https://semver.org).
 
-## 5.5.187
+## 5.5.188
 
 ### Added
 
 - Ask brAIn what is coming up, by chat, by voice or through the Claude connector: "what's on tomorrow?", "when is the dentist?". It reads all your Home Assistant calendars together, in order, up to a year ahead, and "put the dentist on the family calendar, Thursday at 9" adds an event. It cannot change or delete an event.
 - Your Home Assistant to-do lists, the shopping list among them, are read and changed the same way: "what's on the shopping list?", "add milk and eggs", "tick off the milk", "take bread off the list". An item already on the list is not added twice, and when more than one list or item fits, brAIn asks which.
 - A voice agent set to *Voice assistant* reaches only the calendars and lists you expose to Assist. Nothing brAIn runs on its own can use these tools: what it reads of a calendar unasked is still only what you tick in ⚙ › Sources.
+
+## 5.5.187
+
+### Added
+
+- brAIn can set who a box is for, and list one person's boxes. Needs BRUH Boxes 0.2.0.
+
+### Fixed
+
+- BRUH BRight and BRUH Boxes are still recognised after their store names gained "BRUH". Without this, brAIn stopped watching them for errors.
 
 ## 5.5.186
 

@@ -42,10 +42,10 @@ OPEN = [
     dict(text="Mount the workshop shelves", label="Build", date=on(16), hours=4, cost=95, area="Garage"),
     dict(text="Prune the apple trees", label="Yard", date=on(24), hours=3, area="Garden",
          repeat={"every": 1, "unit": "year"}),
-    dict(text="Sort the garage", label="Other", hours=6, area="Garage"),
+    dict(text="Sort the garage", label="Other", hours=6, area="Garage", person="Sam"),
     dict(text="New bike for the commute", label="Buy", cost=900),
     dict(text="Raised beds along the fence", label="Yard", hours=14, cost=320, area="Garden"),
-    dict(text="Wire the shed for power", label="Build", hours=8, cost=260, area="Garden"),
+    dict(text="Wire the shed for power", label="Build", hours=8, cost=260, area="Garden", person="Alex"),
 ]
 DONE = [
     ("Clean the gutters", "Yard", 8, 3, 0), ("Hang the hallway mirror", "Home", 12, 1, 45),
@@ -76,5 +76,6 @@ if __name__ == "__main__":
     seed(demo)
     app = server.make_app(demo)
     app[server.HOUSE]["areas"] = ["Basement", "Dining room", "Garage", "Garden", "Hallway", "Kitchen", "Spare room"]
+    app[server.HOUSE]["persons"] = ["Alex", "Sam"]
     print(f"http://127.0.0.1:{server.PORT}/")
     web.run_app(app, host="127.0.0.1", port=server.PORT, print=None, access_log=None)

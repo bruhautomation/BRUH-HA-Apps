@@ -112,6 +112,12 @@ _TRACEBACK = re.compile(r"^\s*Traceback \(most recent call last\)")
 _EXC_LINE = re.compile(r"^\s*[A-Za-z_][\w.]*(?:Error|Exception|Exit|Interrupt|Warning)\b")
 
 
+def plain(name: str) -> str:
+    """A name as it is compared: BRUH Boxes in the store is Boxes in the
+    sidebar, in its own reports and here, so the BRUH never decides."""
+    return str(name or "").strip().lower().removeprefix("bruh ")
+
+
 def spec_for(slug: str, name: str = "") -> dict | None:
     """The catalog row an installed add-on is, by its slug (with the
     repository's hash in front, or ``local_``) and its name; None for an
@@ -119,14 +125,13 @@ def spec_for(slug: str, name: str = "") -> dict | None:
     slug = str(slug or "")
     for spec in CATALOG:
         if slug == spec["key"] or slug.endswith("_" + spec["key"]):
-            if not name or name.strip().lower() == spec["name"].lower():
+            if not name or plain(name) == plain(spec["name"]):
                 return spec
     return None
 
 
 def spec_by_name(product: str) -> dict | None:
-    product = str(product or "").strip().lower()
-    return next((s for s in CATALOG if s["name"].lower() == product), None)
+    return next((s for s in CATALOG if plain(s["name"]) == plain(product)), None)
 
 
 # ---------------------------------------------------------------- reading
@@ -163,7 +168,7 @@ def read_outbox(spec: dict, root: Path | None = None) -> list[dict] | None:
         if not isinstance(row, dict):
             continue
         where, what = str(row.get("where") or ""), str(row.get("what") or "")
-        if not where.lower().startswith(spec["name"].lower()) or not what:
+        if not plain(where).startswith(plain(spec["name"])) or not what:
             continue
         item = {"where": where[:80], "what": clip(what, 200),
                 "detail": clip(str(row.get("detail") or ""), 600),

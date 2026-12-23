@@ -47,10 +47,11 @@ STATIC = {
     "/favicon.svg": ("favicon.svg", "image/svg+xml"),
 }
 MAX_IMPORT = 16 * 1024 * 1024
-# How often Home Assistant is asked for the time zone, currency and rooms.
+# How often Home Assistant is asked for the time zone, currency, rooms and people.
 HOUSE_EVERY_S = 1800
-AREAS_TEMPLATE = ("{% set ns = namespace(out=[]) %}{% for a in areas() %}"
-                  "{% set ns.out = ns.out + [area_name(a)] %}{% endfor %}{{ ns.out | to_json }}")
+NAMES_TEMPLATE = ("{% set ns = namespace(out=[]) %}{% for a in areas() %}"
+                  "{% set ns.out = ns.out + [area_name(a)] %}{% endfor %}"
+                  "{{ {'areas': ns.out, 'persons': states.person | map(attribute='name') | list} | to_json }}")
 
 _LOG = logging.getLogger("boxes")
 STORE = web.AppKey("store", Store)
@@ -208,9 +209,11 @@ async def _ask_house(session: aiohttp.ClientSession, house: dict) -> None:
         dates.set_zone(config["time_zone"])
     house["currency"] = config.get("currency") or "USD"
     async with session.post(f"{CORE}/template", headers=headers,
-                            json={"template": AREAS_TEMPLATE}) as answer:
+                            json={"template": NAMES_TEMPLATE}) as answer:
         answer.raise_for_status()
-        house["areas"] = sorted(json.loads(await answer.text()), key=str.lower)
+        names = json.loads(await answer.text())
+    house["areas"] = sorted(names["areas"], key=str.lower)
+    house["persons"] = sorted(names["persons"], key=str.lower)
 
 
 async def house_loop(app: web.Application):
@@ -238,7 +241,7 @@ async def house_loop(app: web.Application):
 def make_app(store: Store) -> web.Application:
     app = web.Application(middlewares=[guard], client_max_size=MAX_IMPORT)
     app[STORE] = store
-    app[HOUSE] = {"currency": "USD", "areas": []}
+    app[HOUSE] = {"currency": "USD", "areas": [], "persons": []}
     for path in STATIC:
         app.router.add_get(path, static)
     app.router.add_get("/api/health", health)

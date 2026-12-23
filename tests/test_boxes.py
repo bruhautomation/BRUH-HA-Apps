@@ -5,6 +5,7 @@ done, an import can be repeated and taken back, a newer database is not
 opened by an older app, and voice never deletes a box.
 """
 import importlib.util
+import json
 import os
 import sys
 import tempfile
@@ -52,17 +53,39 @@ class TestBoxes(unittest.TestCase):
         for text, day in (("Shed", "2026-03-01"), ("Fence", "2026-03-01"), ("Paint", None)):
             self.store.act("add", {"text": text, "date": day, "label": "Yard", "steps": ["a", "b"]})
 
+    def ids(self):
+        return [b["id"] for b in self.store.boxes()]
+
+    def test_a_database_from_before_0_2_0_keeps_every_box_and_its_undo(self):
+        self.store.act("update", {"box": "Shed", "text": "Big shed"})
+        for row in self.store._db.execute("SELECT id, changes FROM journal").fetchall():
+            old = json.loads(row["changes"])
+            for change in old:
+                for side in ("before", "after"):
+                    (change[side] or {}).pop("person", None)
+            self.store._db.execute("UPDATE journal SET changes=? WHERE id=?", (json.dumps(old), row["id"]))
+        self.store._db.execute("ALTER TABLE boxes DROP COLUMN person")
+        self.store.close()
+        self.store = store_mod.Store(self.path)
+        self.addCleanup(self.store.close)
+        self.assertEqual({"Big shed", "Fence", "Paint"}, {b["text"] for b in self.store.boxes()})
+        self.store.act("undo", {})
+        self.assertIn("Shed", {b["text"] for b in self.store.boxes()})
+
     def test_undo_and_redo_restore_every_change_exactly(self):
         changes = [
             ("update", {"box": "Shed", "text": "Big shed", "cost": 12.5, "label": "Home"}),
             ("update", {"box": "Fence", "repeat": {"every": 1, "unit": "month"}}),
             ("complete", {"box": "Fence"}),
+            ("many", {"ids": self.ids(), "set": {"date": "2026-05-05", "label": "Home", "person": "Sam"}}),
+            ("many", {"ids": self.ids(), "do": "complete"}),
             ("progress", {"box": "Paint", "progress": 40}),
             ("pin", {"box": "Paint", "pinned": False}),
             ("step", {"box": "Paint", "step": "a"}),
             ("move", {"box": "Paint", "date": "2026-03-01", "first": True}),
             ("save_labels", {"labels": [{"name": "Only", "color": "teal"}]}),
             ("delete", {"box": "Big shed"}),
+            ("many", {"ids": self.ids(), "do": "delete"}),
         ]
         states = [rows(self.store)]
         for action, data in changes:
