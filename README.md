@@ -41,7 +41,7 @@ Rock-solid Minecraft **Java Edition** server add-on with an ingress management p
 
 📖 **[bruhautomation.com/bruh-minecraft](https://www.bruhautomation.com/bruh-minecraft/)** · [add-on README](bruh-minecraft-server/)
 
-### [BRight](bright/)
+### [BRUH BRight](bright/)
 
 > ⚠️ **Experimental.** Works, and is still settling — expect rough edges.
 

@@ -41,7 +41,7 @@ jobs:
             const MAP = {
               'brAIn':                 ['brain'],
               'BRUH Minecraft':        ['minecraft'],
-              'BRight':                 ['bright'],
+              'BRUH BRight':           ['bright'],
               'BRUH Print':            ['print'],
               'BRUH Bambu Studio':     ['bambu'],
               'GardenRX':              ['gardenrx'],
@@ -54,7 +54,7 @@ jobs:
             const COLORS = {
               brain:     { color: '1e9fe0', description: 'The brAIn add-on' },
               minecraft: { color: '3fa34d', description: 'The BRUH Minecraft add-on' },
-              bright:     { color: '5ac4f2', description: 'The BRight add-on' },
+              bright:     { color: '5ac4f2', description: 'The BRUH BRight add-on' },
               print:     { color: '0b6bcb', description: 'The BRUH Print add-on' },
               bambu:     { color: '00ae42', description: 'The BRUH Bambu Studio add-on' },
               gardenrx:  { color: '2e9e5b', description: 'The GardenRX add-on' },

@@ -1,4 +1,4 @@
-# BRight — light show director for Home Assistant
+# BRUH BRight — light show director for Home Assistant
 
 **📖 Full documentation: [bruhautomation.com/bright](https://www.bruhautomation.com/bright/)**
 
@@ -65,7 +65,8 @@ the built-in algorithm to Claude.
 
 ## Installation
 
-Add this repository to the Home Assistant add-on store and install BRight.
+Add this repository to the Home Assistant add-on store and install BRUH BRight.
+It shows in the sidebar as **BRight**.
 The companion integration deploys itself on first start — accept the
 discovered integration under Settings → Devices & Services.
 
