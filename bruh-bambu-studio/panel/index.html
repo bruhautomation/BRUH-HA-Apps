@@ -202,7 +202,7 @@
         </form>
       </details>
       <details id="addPrinter" class="fold">
-        <summary>Add a printer by hand</summary>
+        <summary id="addTitle">Add a printer by hand</summary>
         <p class="hint">On the printer's screen: the IP address is under Network, the
           access code under LAN settings, the serial number under Device. Turn on
           LAN-only mode and Developer mode so the printer accepts commands from Home
@@ -254,6 +254,14 @@
     <div class="card">
       <label class="check setting"><input type="checkbox" id="invertY">
         <span>Invert vertical drag<small class="hint">On: dragging down raises the view. Off: dragging down lowers it, as Fusion 360 does.</small></span></label>
+    </div>
+    </section>
+
+    <section class="section">
+    <h2 class="group">Bambu Studio</h2>
+    <div class="card">
+      <div class="srow" id="studioVersion"></div>
+      <div class="srow" id="sliceSpace" hidden></div>
     </div>
     </section>
 
@@ -310,6 +318,7 @@
       <label>Plate <input name="plate" type="number" min="1" value="1"></label>
       <label id="printFilamentRow" hidden>Filament <select name="slot" id="printFilament"></select></label>
     </div>
+    <label class="check" id="printSliceRow" hidden><input type="checkbox" name="use_slice"> <span></span></label>
     <label class="check" id="printAmsRow"><input type="checkbox" name="use_ams" checked> Use the AMS</label>
     <div id="printOptions" class="options"></div>
     <div class="row end"><button value="cancel" type="button" id="printCancel">Cancel</button>

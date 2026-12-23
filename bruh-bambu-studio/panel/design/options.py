@@ -106,11 +106,17 @@ START = {
 }
 
 
+# Bambu Studio's own names for two of them, which this app's service text and
+# brAIn's tool taught people to send.
+ALSO_CALLED = {"infill_density": "infill_percent", "wall_loops": "walls"}
+
+
 def clean_slice(raw) -> dict:
     """The slice options in `raw` that are sane, in their canonical form."""
     out: dict = {}
     if not isinstance(raw, dict):
         return out
+    raw = {**raw, **{key: raw[word] for word, key in ALSO_CALLED.items() if word in raw}}
     for key, (_label, _group, kind, spec, _pkey, _help) in SLICE.items():
         if key not in raw or raw[key] is None or raw[key] == "":
             continue

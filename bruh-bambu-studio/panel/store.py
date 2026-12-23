@@ -25,7 +25,7 @@ SECRETS = DATA / "secrets" / "printers.json"
 SERIAL = re.compile(r"^[A-Z0-9]{8,20}$")
 CODE = re.compile(r"^[A-Za-z0-9]{6,12}$")
 HOSTNAME = re.compile(r"^[A-Za-z0-9]([A-Za-z0-9-]{0,62}\.)*[A-Za-z0-9-]{1,63}$")
-MODELS = ("X1C", "X1E", "X1", "P1S", "P1P", "P2S", "A1", "A1 mini", "H2D", "H2S", "")
+MODELS = ("X1C", "X1E", "X1", "P1S", "P1P", "P2S", "A1", "A1 mini", "H2D", "H2C", "H2S", "")
 
 
 def _valid_host(host: str) -> bool:
@@ -65,7 +65,7 @@ def codes() -> dict:
 
 def save(entry: dict, access_code: str | None) -> dict:
     printer = clean(entry)
-    rows = [r for r in load() if r["id"] != printer["id"]]
+    rows = load()
     secrets = codes()
     if access_code is not None and str(access_code).strip():
         code = str(access_code).strip()
@@ -75,7 +75,9 @@ def save(entry: dict, access_code: str | None) -> dict:
         secrets[printer["id"]] = code
     if printer["id"] not in secrets:
         raise ValueError("The access code is required.")
-    rows.append(printer)
+    # One that is saved already keeps its place in the list.
+    at = next((i for i, r in enumerate(rows) if r["id"] == printer["id"]), len(rows))
+    rows[at:at + 1] = [printer]
     SECRETS.parent.mkdir(parents=True, exist_ok=True)
     os.chmod(SECRETS.parent, 0o700)
     bambu_atomic.write_json(SECRETS, secrets, mode=0o600)
@@ -94,6 +96,13 @@ def remove(printer_id: str) -> bool:
     return len(kept) != len(rows)
 
 
+def _called(rows: list[dict]) -> str:
+    """Their names for a sentence, with the serial where two share one."""
+    names = [r["name"].lower() for r in rows]
+    return ", ".join(r["name"] + (f" ({r['serial']})" if names.count(r["name"].lower()) > 1 else "")
+                     for r in rows)
+
+
 def resolve(rows: list[dict], wanted: str | None) -> dict:
     """The printer a request means, by id, serial or name — or why not.
 
@@ -102,17 +111,23 @@ def resolve(rows: list[dict], wanted: str | None) -> dict:
     filament and an hour gone.
     """
     if not rows:
-        raise LookupError("No printer has been added yet. Add one on the panel's Printers tab.")
+        raise LookupError("No printer has been added yet. Add one in the panel, under Settings, Printers.")
     text = str(wanted or "").strip().lower()
     if not text:
         if len(rows) == 1:
             return rows[0]
-        raise LookupError("Which printer? " + ", ".join(r["name"] for r in rows) + ".")
+        raise LookupError("Which printer? " + _called(rows) + ".")
     for row in rows:
-        if text in (row["id"], row["serial"].lower(), row["name"].lower()):
+        if text in (row["id"], row["serial"].lower()):
             return row
+    exact = [r for r in rows if text == r["name"].lower()]
+    if len(exact) == 1:
+        return exact[0]
+    if exact:
+        raise LookupError(f"{len(exact)} printers are called {exact[0]['name']}. Use the serial "
+                          f"number ({' or '.join(r['serial'] for r in exact)}), or give one "
+                          "another name under Settings, Printers.")
     partial = [r for r in rows if text in r["name"].lower()]
     if len(partial) == 1:
         return partial[0]
-    raise LookupError(f"No printer called {wanted!r}. Printers: "
-                      + ", ".join(r["name"] for r in rows) + ".")
+    raise LookupError(f"No printer called {wanted!r}. Printers: {_called(rows)}.")

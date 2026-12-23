@@ -21,7 +21,9 @@ checks every file name goes through. Redirects are followed only to http(s).
 """
 from __future__ import annotations
 
+import http.client
 import json
+import logging
 import os
 import re
 import time
@@ -32,6 +34,7 @@ from pathlib import Path
 
 import library
 
+log = logging.getLogger("bruh_bambu.importer")
 IMPORTS = "imports"
 TIMEOUT = 60
 MAX_FILES = 40
@@ -75,6 +78,9 @@ _OPENER = urllib.request.build_opener(_HttpOnlyRedirects)
 
 
 def _open(url: str, data: bytes | None = None, headers: dict | None = None):
+    # A pasted link can hold a space or an accented letter, which a request
+    # line cannot. "%" stays, so a link already encoded is left as it is.
+    url = urllib.parse.quote(url, safe="%/:=&?~#+!$,;'@()*[]")
     request = urllib.request.Request(url, data=data, headers={"User-Agent": UA, **(headers or {})})
     return _OPENER.open(request, timeout=TIMEOUT)
 
@@ -177,6 +183,8 @@ def _download(url: str, name: str, folder: Path, progress=None) -> Path:
                     out.write(block)
                     if progress:
                         progress(done, total)
+            if done < total:
+                raise Refused("The download stopped before the whole file had arrived. Try it again.")
         except BaseException:
             dest.unlink(missing_ok=True)
             raise
@@ -205,8 +213,11 @@ def run(job: dict, url: str) -> None:
         job.update(state="failed", error=str(exc))
     except urllib.error.HTTPError as exc:
         job.update(state="failed", error=f"The site answered {exc.code} {exc.reason}.")
-    except (urllib.error.URLError, OSError, ValueError) as exc:
+    except (urllib.error.URLError, http.client.HTTPException, OSError, ValueError) as exc:
         reason = getattr(exc, "reason", None) or exc
         job.update(state="failed", error=f"Could not download it: {reason}")
+    except Exception:  # noqa: BLE001 - a job that died has to say so, not spin for ever
+        log.exception("Importing a model failed")
+        job.update(state="failed", error="Something went wrong inside the panel; the app's log has the details.")
     finally:
         job["finished"] = time.time()

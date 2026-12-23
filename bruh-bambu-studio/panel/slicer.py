@@ -23,6 +23,7 @@ from __future__ import annotations
 
 import difflib
 import json
+import logging
 import os
 import re
 import shutil
@@ -39,6 +40,9 @@ import library
 import store
 from bambu import threemf
 from design import profiles
+from thumbs import BROKEN_ZIP
+
+log = logging.getLogger("bruh_bambu.slicer")
 
 TIMEOUT_S = 1800
 # The command line gets a profile folder of its own. Sharing the window's
@@ -50,6 +54,8 @@ SLICE_HOME = Path(os.environ.get("BAMBU_SLICE_HOME", "/data/slicer-home"))
 SLICE_MEMORY_MB = 1500
 # Set by the panel: Studio.make_room, so a slice can ask for the memory.
 MAKE_ROOM = None
+# Set by the panel: a saved printer's id to the nozzle it reports.
+NOZZLE_OF = None
 MAX_JOBS = 30
 JOBS: dict[str, dict] = {}
 _LOCK = threading.Lock()
@@ -118,8 +124,8 @@ EXIT_ADVICE = {
     -2: ("Nothing in the part needs changing; this is the add-on asking the slicer the "
          "wrong way. Open the part in Bambu Studio and slice it there, and report this "
          "with the slicer's words."),
-    -5: "Updating Bambu Studio on the Studio tab reinstalls its profiles.",
-    -24: "Update Bambu Studio on the Studio tab.",
+    -5: "Update Bambu Studio under Settings, which brings its newest profiles.",
+    -24: "Update Bambu Studio under Settings.",
 }
 
 # What the CLI's own message means, when it names the condition (the error
@@ -322,7 +328,7 @@ def copies_way(source: Path) -> str:
     try:
         with zipfile.ZipFile(source) as archive:
             model = archive.read(_root_model(archive))
-    except (OSError, KeyError, zipfile.BadZipFile):
+    except (OSError, *BROKEN_ZIP):
         # Unreadable: the CLI will say so itself; ask it Bambu's own way.
         return "repetitions"
     return "repetitions" if _APPLICATION.search(model) else "instances"
@@ -392,7 +398,28 @@ def _output_for(source: Path) -> Path:
         if stem.lower().endswith(ext):
             stem = stem[: -len(ext)]
             break
-    return library.unique(library.ROOT / library.SLICED / f"{stem}.gcode.3mf")
+    return library.ROOT / library.SLICED / f"{stem}.gcode.3mf"
+
+
+def _place(built: Path, out: Path) -> Path:
+    """Put a finished slice in the library, under a name nothing else has.
+
+    The name is taken when the file is done, not when the slice starts: two
+    slices of one file that ran side by side (the same model for two
+    printers) were promised the same name, and each printer was sent whatever
+    the last of them had written there.
+    """
+    out.parent.mkdir(parents=True, exist_ok=True)
+    hidden = out.with_name(f".{uuid.uuid4().hex}.part")
+    try:
+        # The scratch folder and the share can be different disks.
+        shutil.copyfile(built, hidden)
+        with _LOCK:
+            final = library.unique(out)
+            os.replace(hidden, final)
+    finally:
+        hidden.unlink(missing_ok=True)
+    return final
 
 
 def machine_named(text: str) -> tuple[str, str]:
@@ -413,9 +440,10 @@ def machine_named(text: str) -> tuple[str, str]:
                       str(row.get("id") or "").casefold(),
                       str(row.get("serial") or "").casefold()):
             if not row.get("model"):
-                raise LookupError(f"Set {row.get('name') or 'this printer'}'s model on the "
-                                  "Printers tab so its slicer profile can be chosen.")
-            return profiles.machine_for(row["model"]), str(row.get("name") or "")
+                raise LookupError(f"Set {row.get('name') or 'this printer'}'s model under "
+                                  "Settings, Printers, so its slicer profile can be chosen.")
+            nozzle = NOZZLE_OF(row["id"]) if NOZZLE_OF is not None else None
+            return profiles.machine_for(row["model"], nozzle), str(row.get("name") or "")
     printers = [str(r.get("name")) for r in store.load() if r.get("name")]
     try:
         profile_path("machine", text)
@@ -476,7 +504,7 @@ def start(source_rel: str, *, plate: int = 0, machine: str = "", process: str = 
 def start_paths(source: Path, *, plate: int = 0, machine: Path | None = None,
                 process: Path | None = None, filaments: list[Path] | None = None,
                 arrange: bool = False, orient: bool = False, env: dict | None = None,
-                out: Path | None = None, copies: int = 1, work: Path | None = None) -> dict:
+                copies: int = 1, work: Path | None = None) -> dict:
     """Slice with settings files already chosen (a designed part's own).
 
     `work` is the scratch folder the run uses and removes afterwards; one
@@ -484,7 +512,9 @@ def start_paths(source: Path, *, plate: int = 0, machine: Path | None = None,
     run = installer.apprun()
     if run is None:
         raise RuntimeError("Bambu Studio is not installed yet — it downloads on first start.")
-    out = out or _output_for(source)
+    out = _output_for(source)
+    # Before the slice reads it: a file saved again meanwhile is another one.
+    made = library.made_from(source, copies)
     job = {"id": uuid.uuid4().hex[:12], "kind": "slice", "state": "running",
            "source": library.relative(source), "output": None, "error": "",
            "started": time.time(), "finished": None, "info": None, "log": []}
@@ -497,26 +527,29 @@ def start_paths(source: Path, *, plate: int = 0, machine: Path | None = None,
             handed = work / "copies" / source.name
             try:
                 with_copies(source, handed, copies)
-            except (OSError, KeyError, ValueError, zipfile.BadZipFile) as exc:
+            except (OSError, *BROKEN_ZIP) as exc:
                 shutil.rmtree(work, ignore_errors=True)
                 raise ValueError(f"Could not lay out {copies} copies of {source.name}: "
                                  f"{exc}") from None
-    argv = command(str(run), handed, out, plate=plate, machine=machine, process=process,
+    # Written in the scratch folder and moved into the library once it is
+    # whole (_place): the folder is one Files and other slices read.
+    built = work / "out" / out.name
+    built.parent.mkdir(parents=True, exist_ok=True)
+    argv = command(str(run), handed, built, plate=plate, machine=machine, process=process,
                    filaments=filaments, arrange=arrange, orient=orient, copies=copies,
                    copies_as=way)
     with _LOCK:
         JOBS[job["id"]] = job
         for old in sorted(JOBS.values(), key=lambda j: j["started"])[:-MAX_JOBS]:
             JOBS.pop(old["id"], None)
-    threading.Thread(target=_run, args=(job, argv, out, env, work), daemon=True).start()
+    threading.Thread(target=_run, args=(job, argv, built, out, env, work, made), daemon=True).start()
     return job
 
 
-def _run(job: dict, argv: list[str], out: Path, env: dict | None,
-         work: Path | None = None) -> None:
+def _run(job: dict, argv: list[str], built: Path, out: Path, env: dict | None,
+         work: Path, made: dict) -> None:
     # The CLI writes beside itself in places; a scratch working directory
     # keeps that out of the library (and holds a copies file, removed after).
-    work = work or Path(tempfile.mkdtemp(prefix="slice-"))
     resume = None
     try:
         if MAKE_ROOM is not None:
@@ -535,7 +568,7 @@ def _run(job: dict, argv: list[str], out: Path, env: dict | None,
         # lines are kept whole wherever in the log they were.
         said = cli_error_lines(lines)
         job["log"] = job["log"] + [line for line in lines[-40:]]
-        if result.returncode != 0 or not out.exists():
+        if result.returncode != 0 or not built.exists():
             job["rejected"] = rejected(lines)
             job["said"] = said
             if result.returncode == 0:
@@ -545,15 +578,24 @@ def _run(job: dict, argv: list[str], out: Path, env: dict | None,
             else:
                 job.update(state="failed", error=failure_message(result.returncode, lines))
             return
-        info = threemf.inspect(str(out))
+        info = threemf.inspect(str(built))
         if not info["sliced"]:
             job.update(state="failed", error="Bambu Studio wrote a file with no G-code in it.")
             return
-        job.update(state="done", output=library.relative(out), info=info)
+        try:
+            final = _place(built, out)
+        except OSError as exc:
+            job.update(state="failed", error=f"The sliced file could not be saved to the library: {exc}")
+            return
+        library.remember_slice(final, made)
+        job.update(state="done", output=library.relative(final), info=info)
     except subprocess.TimeoutExpired:
         job.update(state="failed", error=f"Slicing took longer than {TIMEOUT_S // 60} minutes.")
     except OSError as exc:
         job.update(state="failed", error=f"Could not run Bambu Studio: {exc}")
+    except Exception:  # noqa: BLE001 - a job that died has to say so, not run for ever
+        log.exception("Slicing %s failed", job["source"])
+        job.update(state="failed", error="Something went wrong inside the panel; the app's log has the details.")
     finally:
         job["finished"] = time.time()
         shutil.rmtree(work, ignore_errors=True)

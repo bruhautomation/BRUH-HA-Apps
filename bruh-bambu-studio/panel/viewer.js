@@ -803,9 +803,14 @@ export class Viewer {
     }
   }
 
+  /** The whole part as solid bodies, whatever is hidden or drawn as wireframe now. */
   snapshot() {
+    const was = this.group.children.map((m) => [m, m.visible, m.material.wireframe]);
+    for (const [m] of was) { m.visible = true; m.material.wireframe = false; }
     this.renderer.render(this.scene, this.camera);
-    return new Promise((resolve) => this.renderer.domElement.toBlob(resolve, "image/png"));
+    const blob = new Promise((resolve) => this.renderer.domElement.toBlob(resolve, "image/png"));
+    for (const [m, visible, wireframe] of was) { m.visible = visible; m.material.wireframe = wireframe; }
+    return blob;
   }
 
   dispose() {

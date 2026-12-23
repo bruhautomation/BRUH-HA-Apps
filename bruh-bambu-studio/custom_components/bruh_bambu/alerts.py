@@ -39,6 +39,11 @@ EVENT = "bruh_bambu_print_alert"
 # An alert older than this when the integration first sees it was raised
 # before Home Assistant started, and was delivered then.
 FRESH_S = 180
+# How long an alert waits for the pause that goes with it. The add-on raises
+# it, tells the printer to pause and learns the answer seconds later; sent
+# before that, it said "looks failed" with a Pause button about a print that
+# was then paused, and nothing said so.
+PAUSING_S = 60
 
 BUTTONS = {
     "warning": [("ignore", "Ignore"), ("pause", "Pause print")],
@@ -97,6 +102,9 @@ class AlertNotifier:
             watch = printer.get("failure_detection") or {}
             alert = watch.get("alert") or {}
             open_id = alert.get("id") if alert.get("open") else None
+            if open_id and alert.get("pausing") \
+                    and time.time() - (alert.get("at") or 0) < PAUSING_S:
+                continue
             known = self.sent.get(pid)
             if open_id and open_id != known:
                 self.sent[pid] = open_id

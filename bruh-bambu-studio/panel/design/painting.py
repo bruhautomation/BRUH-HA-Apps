@@ -14,6 +14,8 @@ import xml.etree.ElementTree as ET
 import zipfile
 from pathlib import Path
 
+from thumbs import BROKEN_ZIP
+
 SETTINGS = "Metadata/model_settings.config"
 
 
@@ -22,7 +24,7 @@ def bodies(path: Path) -> list[str] | None:
     try:
         with zipfile.ZipFile(path) as archive:
             root = ET.fromstring(archive.read(SETTINGS))
-    except (OSError, KeyError, zipfile.BadZipFile, ET.ParseError):
+    except (OSError, ET.ParseError, *BROKEN_ZIP):
         return None
     names = []
     for part in root.iter("part"):

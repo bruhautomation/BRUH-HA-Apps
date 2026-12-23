@@ -24,7 +24,9 @@ bandwidth for nothing. The newest frame is all that is kept.
 """
 from __future__ import annotations
 
+import collections
 import os
+import select
 import shutil
 import socket
 import ssl
@@ -39,6 +41,9 @@ RTSP_PORT = 322
 IDLE_S = 45
 CONNECT_TIMEOUT = 8
 FRAME_TIMEOUT = 15
+# ffmpeg connects, reads the stream for a while and waits for a key frame
+# before its first picture, which is slower than the gap between two.
+FIRST_FRAME_TIMEOUT = 45
 MAX_FRAME = 4 * 1024 * 1024
 RTSP_FPS = 2
 SOI, EOI = b"\xff\xd8", b"\xff\xd9"
@@ -145,6 +150,7 @@ class Camera:
         self.frame_at = 0.0
         self.error = ""
         self.wanted_at = 0.0
+        self.stopped = False
         self.mirror, self.mirror_wanted = mirror, mirror_wanted
         self._thread: threading.Thread | None = None
         self._lock = threading.Lock()
@@ -173,13 +179,18 @@ class Camera:
                 "frame_age_s": round(age, 1) if age is not None else None, "error": self.error}
 
     def stop(self) -> None:
-        self.wanted_at = 0.0
+        # Over for good, whoever is still looking: a printer that moved or was
+        # reconnected gets a new Camera, and Home Assistant's entity (the
+        # mirror) would otherwise keep this one streaming beside it.
+        self.stopped = True
         proc = self._proc
         if proc is not None and proc.poll() is None:
             proc.kill()
 
     # -- the thread --------------------------------------------------------
     def _idle(self) -> bool:
+        if self.stopped:
+            return True
         if time.time() - self.wanted_at < IDLE_S:
             return False
         return not (self.mirror_wanted and self.mirror_wanted())
@@ -253,30 +264,38 @@ class Camera:
              "-f", "image2pipe", "-c:v", "mjpeg", "-q:v", "6", "pipe:1"],
             stdout=subprocess.PIPE, stderr=subprocess.PIPE, stdin=subprocess.DEVNULL)
         self._proc = proc
+        # Read as it comes: a full pipe nobody empties stops ffmpeg.
+        err: collections.deque = collections.deque(maxlen=20)
+        errors = threading.Thread(target=err.extend, args=(proc.stderr,), daemon=True)
+        errors.start()
+        pipe = proc.stdout.fileno()
         buffer = bytearray()
-        last = time.time()
+        last, patience = time.time(), FIRST_FRAME_TIMEOUT
         try:
             while not self._idle():
-                chunk = proc.stdout.read1(65536) if hasattr(proc.stdout, "read1") else proc.stdout.read(65536)
-                if not chunk:
-                    break
-                buffer.extend(chunk)
-                if len(buffer) > 2 * MAX_FRAME:
-                    buffer.clear()
-                for frame in split_jpegs(buffer):
-                    self._got(frame)
-                    last = time.time()
-                if time.time() - last > FRAME_TIMEOUT:
+                # A printer that drops off the network sends no end: ffmpeg
+                # waits for it and says nothing. So this never waits on the
+                # pipe alone, or the last picture stays up for good.
+                if select.select([pipe], [], [], 1.0)[0]:
+                    chunk = os.read(pipe, 65536)
+                    if not chunk:
+                        break
+                    buffer.extend(chunk)
+                    if len(buffer) > 2 * MAX_FRAME:
+                        buffer.clear()
+                    for frame in split_jpegs(buffer):
+                        self._got(frame)
+                        last, patience = time.time(), FRAME_TIMEOUT
+                if time.time() - last > patience:
                     raise ConnectionError("The camera stream stopped sending pictures.")
         finally:
             if proc.poll() is None:
                 proc.kill()
-            try:
-                err = proc.stderr.read().decode(errors="replace").strip().splitlines()
-            except (OSError, ValueError):
-                err = []
             proc.wait(timeout=5)
+            errors.join(timeout=2)
+            proc.stdout.close()
             self._proc = None
         if not self._idle():
-            reason = err[-1][:200].replace(self.code, "****") if err else "it ended"
+            said = err[-1].decode(errors="replace").strip() if err else ""
+            reason = said[:200].replace(self.code, "****") or "it ended"
             raise ConnectionError(f"ffmpeg could not read the stream: {reason}")

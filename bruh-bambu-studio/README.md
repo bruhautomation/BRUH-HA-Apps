@@ -10,16 +10,16 @@ under Home Assistant's control** — slice, print, pause, resume and watch print
 from the panel, a dashboard, an automation, or brAIn.
 
 - **The real slicer.** Bambu Lab's own Bambu Studio, downloaded on first start
-  and kept up to date, running on a virtual screen you use in the sidebar.
+  and updated when you ask, running on a virtual screen you use in the sidebar.
 - **Printers on your LAN.** Found on your network; give each its access code.
   The camera, the stage, progress, time left, temperatures, fans and AMS
   spools (the one in use, humidity) update live, with Refresh and Reconnect.
 - **Print from anywhere.** Drop a model or a project into `/share/bambu`
   (Samba, the File Editor, or the panel's upload) and print it — unsliced
   projects are sliced first by Bambu Studio's own command line.
-- **Full control.** Pause, resume, stop, speed, chamber light, temperatures,
-  homing and G-code, and every common print option (build plate, print by
-  object, copies, supports, brim, ironing, layer height…), on the panel and as
+- **Full control.** Pause, resume, stop, speed, chamber light, temperatures
+  and G-code, and every common print option (build plate, print by object,
+  copies, supports, brim, ironing, layer height…), on the panel and as
   `bruh_bambu.*` services.
 - **Design parts with brAIn** (optional). With brAIn installed, a Design tab
   lets you describe a part, shape it in conversation, watch it in a 3D view

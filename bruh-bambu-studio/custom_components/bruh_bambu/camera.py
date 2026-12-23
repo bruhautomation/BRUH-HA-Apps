@@ -33,6 +33,7 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry,
     @callback
     def _add_new() -> None:
         new = []
+        coordinator.forget_deleted(known)
         for printer in (coordinator.data or {}).get("printers") or []:
             pid = printer.get("id")
             if pid and pid not in known:

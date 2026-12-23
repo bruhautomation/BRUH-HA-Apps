@@ -18,6 +18,7 @@ import os
 import subprocess
 import threading
 import zipfile
+import zlib
 from pathlib import Path
 
 CACHE = Path(os.environ.get("BAMBU_THUMBS", "/data/thumbs"))
@@ -43,6 +44,12 @@ _LOCKS_LOCK = threading.Lock()
 def _printer_lock(serial: str) -> threading.Lock:
     with _LOCKS_LOCK:
         return _PRINTER_LOCKS.setdefault(str(serial), threading.Lock())
+
+
+# What reading a damaged or locked 3MF can raise, beside OSError: bad
+# compressed data (zlib.error), a password (RuntimeError), a compression
+# nobody here can read (NotImplementedError), a cut off file (EOFError).
+BROKEN_ZIP = (zipfile.BadZipFile, zlib.error, RuntimeError, EOFError, ValueError, LookupError)
 
 
 def png_member(names: list[str], plate: int = 1) -> str | None:
@@ -90,7 +97,7 @@ def from_zip(handle, plate: int = 1, *, quiet: bool = True) -> bytes | None:
             if info.file_size > 8 * 1024 * 1024:
                 return None
             data = archive.read(member)
-    except (zipfile.BadZipFile, KeyError, EOFError, ValueError):
+    except BROKEN_ZIP:
         return None
     except OSError:
         if quiet:

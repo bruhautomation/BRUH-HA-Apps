@@ -7,6 +7,7 @@ import time
 from datetime import timedelta
 
 from homeassistant.core import HomeAssistant
+from homeassistant.helpers import device_registry as dr
 from homeassistant.helpers.update_coordinator import DataUpdateCoordinator
 
 from .const import DOMAIN, SCAN_INTERVAL_SECONDS, STALE_AFTER_SECONDS, STATE_FILE
@@ -22,6 +23,14 @@ class BruhBambuCoordinator(DataUpdateCoordinator[dict]):
             hass, _LOGGER, name=DOMAIN,
             update_interval=timedelta(seconds=SCAN_INTERVAL_SECONDS),
         )
+
+    def forget_deleted(self, known: set[str]) -> None:
+        """Drop the printers whose device was deleted, so that one added on
+        the panel again gets its entities again."""
+        registry = dr.async_get(self.hass)
+        here = {printer.get("id") for printer in (self.data or {}).get("printers") or []}
+        known.difference_update([pid for pid in known - here
+                                 if registry.async_get_device({(DOMAIN, pid)}) is None])
 
     async def _async_update_data(self) -> dict:
         def _read() -> dict:

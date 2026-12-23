@@ -44,6 +44,7 @@ import re
 import socket
 import ssl
 import time
+import unicodedata
 
 log = logging.getLogger("bruh_bambu")
 
@@ -112,6 +113,21 @@ def safe_name(name: str) -> str:
             f"{base!r} is not a name the printer can store. Use letters, "
             f"digits, spaces, dots, dashes and underscores.")
     return base
+
+
+def storable_name(name: str) -> str:
+    """A name the printer can store for a library file of any name.
+
+    safe_name refuses, which is right for a name somebody asked for; a file
+    from Printables called "Bob's hook, v2.stl" is only being sent.
+    """
+    text = "".join(c for c in unicodedata.normalize("NFKD", str(name or ""))
+                   if not unicodedata.combining(c))
+    end = re.search(r"(\.gcode)?\.3mf$", text, re.I)
+    suffix = end.group(0) if end else ""
+    stem = re.sub(r"[^A-Za-z0-9._()+-]+", "_", text[:len(text) - len(suffix)])
+    stem = re.sub(r"^[^A-Za-z0-9]+", "", stem)[:121 - len(suffix)]
+    return safe_name((stem or "part") + suffix)
 
 
 MONTHS = {m: i for i, m in enumerate(("jan", "feb", "mar", "apr", "may", "jun", "jul", "aug",

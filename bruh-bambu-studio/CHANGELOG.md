@@ -1,5 +1,66 @@
 # Changelog
 
+## 0.6.0
+
+### Added
+
+- **The H2C is in the list of printer models.** Without a model nothing could be sliced for it.
+- **The *Slice a file* action can slice an STL or a STEP for one of your printers.** Name the printer, the tray, the material, the plate and any slicer settings, as for *Print a file*. It used to need the exact names of two Bambu Studio profiles.
+- **A printer you removed can be deleted in Home Assistant too.** Its device and dead entities stayed for good. The dashboard card leaves it out.
+- **You can edit a printer.** Press **Edit** beside it under *Settings › Printers* to change its name, model, address or access code. Messages told you to set a printer's model where there was nothing to set, and the only way was to type everything again.
+- **You can update Bambu Studio.** *Settings › Bambu Studio* shows the version you have and gets the newest one when you press **Update**. It used to stay on the version of its first start.
+- **You can see how much room old slices take, and delete them.** Every slice is kept in `/share/bambu/sliced`, which the Files tab does not list. *Settings › Bambu Studio* shows their size and deletes the ones older than 30 days when you ask.
+
+### Fixed
+
+- **Printing one model on two printers at the same time sends each printer its own G-code.** Both slices were given the same file name, so an X1C could be sent the G-code made for an A1 mini.
+- **Two models sliced for one printer at the same time keep their own settings and filament.** The second one's settings could replace the first's before it was sliced.
+- **A service call made while the app is stopped never runs later.** A print, a nozzle temperature or G-code asked for while the app was stopped was reported as failed, then carried out whenever the app next started, even days later. It is now withdrawn, and one older than two minutes is refused.
+- **A service call fails after one minute when the app is not running.** It used to hang the script, card button or brAIn for 17 minutes.
+- **One damaged request file no longer stops every `bruh_bambu` service.** The part of the app that answers Home Assistant ended on it and stayed stopped until the app was restarted. It now skips the file, and is started again if it ever stops.
+- **The camera of an X1, P2S or H2 comes back by itself after the printer drops off the network.** The last picture stayed on the panel, the card and in Home Assistant until the app was restarted, and failure detection had nothing new to look at.
+- **Reconnecting or moving a printer ends its old camera stream.** With Home Assistant's camera entity open, the old stream went on beside the new one.
+- **A wrong access code says so.** The Printers tab said *Lost the connection to the printer (code 5)*. It now says the printer refused the access code and what to check, and a printer nothing answers for names the address instead of staying on *still connecting*.
+- **The alert for a failed print says the print was paused, with Resume and Stop.** It was sent before the printer had answered, so the phone said *print looks failed* with a Pause button about a print that was already paused.
+- **An alert ends when the print is resumed, stopped or finished at the printer.** It stayed open, on the panel and on the phone, and its Stop button could end a print that had been looked at and resumed.
+- **Ignoring a pause the printer made itself is enough once.** A clog or a first layer fault raised the same alert again every two seconds, with a new notification each time, until the print was resumed.
+- **The panel no longer stops answering for several seconds when failure detection turns the chamber light on.**
+- **One damaged 3MF no longer empties the Files tab.** The list, `list_files` and brAIn's file list all failed until the file was removed by hand. The file is listed now, and printing it says it is damaged.
+- **A print, slice, import or design message that runs into an unexpected error says it failed.** It stayed *running*, or brAIn stayed *thinking*, until the app was restarted, and the part could not be used or deleted.
+- **A link with a space or an accented letter in its file name imports.** The import spun for ever.
+- **An import that is cut off halfway says so.** The part that had arrived was kept as if it were the whole model.
+- **A file with an accent, a comma, a bracket or an apostrophe in its name prints.** It was sliced and then refused as *not a name the printer can store*.
+- **A plate that uses only some of a project's filaments feeds from the right AMS trays.** One that prints with filament 3 alone was fed from tray 1. The order follows what Bambu Studio itself sends; it has not been tried on a printer here.
+- **Print on a file marked *Slice ready* sends that slice.** It sliced the file again with the profile's own settings, so the walls, infill or layer height chosen in Slice were missing from the print. The Print dialog has a tick for the slice made earlier, with its time and weight; untick it to choose other settings.
+- **A slice belongs to the file it was made from.** Two models called `lid.stl` shared one slice, and a model that was changed kept the slice of its old shape, so brAIn could print the wrong part. Slices made before this version are not linked to their file any more; the file is sliced once more when it prints.
+- **A file set up for another kind of printer is refused, and the message names both.** An X1C's sliced file or project could be sent to an A1 mini. X1C, X1, X1E, P1S and P1P still print each other's files.
+- **The tray you name for a sliced file of one filament is the tray it prints from.** `print_file` ignored `slot` for such a file.
+- **A 0.2, 0.6 or 0.8 mm nozzle is sliced for.** Everything the app sliced was for a 0.4 mm nozzle, whatever the printer said was fitted. Set the size on the printer's screen when you change it. Files, services and designed parts all follow it. A layer too thick for a 0.2 mm nozzle is brought down to 0.14 mm, and the part's conversation says so.
+- **Manual print prints what its dialog shows.** Unticking *Spiral vase*, or clearing *Walls*, changed nothing when brAIn had set it. A cleared field now goes back to Bambu Studio's own profile.
+- **Manual print offers the trays for the version you are looking at.** It asked about the current version and printed the one on screen, so a two-colour version could come out in one colour.
+- **A name, a colour or *Keep working from* is no longer lost while brAIn works on a part.** It looked saved and was gone when brAIn answered. Those controls wait until it has.
+- **`infill_density` and `wall_loops` in a print's `settings` are used.** `print_part`'s own example named them, and they were ignored without a word.
+- **Two printers with the same name are asked about.** A print, pause or stop by that name went to whichever was added first. The answer now gives both serial numbers, and **Add** suggests a name of its own for the second.
+- **A Bambu Studio download that fails leaves nothing behind.** The 200 MB file stayed in the app's storage every time. One left by an earlier version is removed at the next start.
+- **A link typed in *AppImage download link* is used.** It did nothing once any Bambu Studio was installed. The app now downloads it at the next start, and again when you change the link.
+- **A version pinned without its `v` no longer restarts Bambu Studio at every start of the app.**
+- **Speed works for a print started from the printer's own storage.** The choice in the dialog was dropped. *Copies* is not offered there any more, because a file already sliced cannot be laid out again.
+- **A plate's time and weight are its own.** Printing one plate of a file that holds several gave the figures of all of them together. The row in Files says when its figures are for all the plates.
+- **An upload that is cut off leaves no broken model in the library.**
+- **A file copied over Samba into a folder of its own can be deleted from the Files tab.** It failed with *Something went wrong inside the panel*. It works after the app has started once more.
+- **Log level *trace* shows as much as *debug*.** It showed less, and the start-up script ignored the setting.
+- **A spool in an AMS HT is shown as *AMS HT 1*, and a print is not started from it.** It was called *AMS 513*, and a print from it quietly used the external spool. Printing from an AMS HT is not supported here yet; Bambu Studio on the Studio tab can do it.
+- **The P1P and P1S no longer show a chamber temperature of 5 °C.** They have no sensor for it.
+- **A body you hid in the 3D view stays hidden when brAIn builds the next version.** It came back while its label still said it was hidden, and Wireframe stayed pressed on a solid part.
+- **A print says when something you asked for was not used.** A Bambu Studio project and a sliced file keep their own settings, and slicer settings, a material or a colour sent with one were dropped without a word. A tray named for a project that prints with one filament is now used.
+- **Turning `install_lovelace_card` off takes the printer card out of Home Assistant.** The card stayed in the picker at an old version.
+- **The *Chamber light* action works from a YAML file with `on: true`.** Home Assistant reads an unquoted `on` as true, and the action was refused.
+- **Messages about brAIn name things that exist.** They sent you to an *Automation integration* option, which is called **Automation tasks**, and to a Morph add-on, which is now part of brAIn.
+
+### Security
+
+- **A website opened inside Bambu Studio cannot use the app.** Bambu Studio shows web pages, such as MakerWorld, inside the app, and the app treated anything calling from inside it as itself. A hostile page could start a print or move a printer. The app now refuses what a web page sends it.
+
 ## 0.5.24
 
 ### Fixed

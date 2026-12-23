@@ -10,15 +10,24 @@ the classic way out of a folder.
 """
 from __future__ import annotations
 
+import logging
 import os
 import re
+import threading
 import time
 from pathlib import Path
+from stat import S_ISREG
 
+import bambu_atomic
 from bambu import threemf
+
+log = logging.getLogger("bruh_bambu.library")
 
 ROOT = Path(os.environ.get("BAMBU_LIBRARY", "/share/bambu"))
 SLICED = "sliced"
+# In that folder: what each slice made here was made from (remember_slice).
+SLICES = ".slices.json"
+_SLICES_LOCK = threading.Lock()
 DESIGNS = "designs"
 # What the add-on writes for itself: a slice made on the way to a print, and
 # every version of every designed part with its per-body meshes. The Files
@@ -30,8 +39,19 @@ MAX_UPLOAD = 512 * 1024 * 1024
 NAME = re.compile(r"^[^/\\\x00]{1,160}$")
 
 
+# A file still arriving from a browser (server.h_upload); listing skips it.
+UPLOADING = ".upload-"
+
+
 def ensure() -> None:
     (ROOT / SLICED).mkdir(parents=True, exist_ok=True)
+    for path in ROOT.glob(f"{UPLOADING}*"):
+        # One the app was stopped in the middle of.
+        try:
+            if time.time() - path.stat().st_mtime > 86400:
+                path.unlink()
+        except OSError as exc:
+            log.warning("Could not remove %s: %s", path, exc)
 
 
 def path_of(relative: str) -> Path:
@@ -79,42 +99,106 @@ def listing(working: bool = False) -> list[dict]:
 
 
 def slice_stem(name: str) -> str:
-    """The source's name a slice was made from: `part-20260101-010101.gcode.3mf` is `part`."""
+    """A slice's name or path without what slicing it added:
+    `part-20260101-010101.gcode.3mf` is `part`."""
     stem = re.sub(r"\.gcode\.3mf$", "", name, flags=re.I)
     return re.sub(r"-\d{8}-\d{6}$", "", stem)
 
 
-def link_slices(rows: list[dict]) -> None:
-    """Give each source row `sliced_path`, the newest slice made from it (slicer
-    names its output after the source), so a reprint needs no second slice.
+def made_from(source: Path, copies: int = 1) -> dict:
+    """What a slice of `source` starting now is made from, for remember_slice."""
+    stat, rel = source.stat(), relative(source)
+    if rel.startswith(f"{DESIGNS}/"):
+        # A designed part is sliced from a copy with its trays filled in
+        # (server.start_design_print). The copy is not the part's file, so it
+        # has no size or time to compare; a version's file never changes.
+        plain = re.sub(r"/slicing-[^/]+/", "/", rel)
+        if plain != rel:
+            return {"source": plain, "copies": int(copies)}
+    return {"source": rel, "copies": int(copies),
+            "modified": int(stat.st_mtime), "size": stat.st_size}
 
-    A slice is one in `sliced/` or a `.gcode.3mf` among the rows themselves:
-    Bambu Studio's own Export plate sliced file saves `part.gcode.3mf` beside
-    `part.3mf`, and that source is sliced as surely as one the panel sliced."""
+
+def _slices() -> dict:
+    data = bambu_atomic.read_json(ROOT / SLICED / SLICES, {})
+    return data if isinstance(data, dict) else {}
+
+
+def remember_slice(path: Path, made: dict) -> None:
+    """Keep what a finished slice was made from, and forget slices that are gone."""
+    with _SLICES_LOCK:
+        kept = {name: row for name, row in _slices().items() if (path.parent / name).is_file()}
+        kept[path.name] = made
+        try:
+            bambu_atomic.write_json(path.parent / SLICES, kept)
+        except OSError as exc:
+            log.warning("Could not note what %s was sliced from: %s", path.name, exc)
+
+
+def slices() -> list[dict]:
+    """The print files made here, {path, size, modified}: Files leaves them out."""
+    rows = []
+    for path in (ROOT / SLICED).glob("*.gcode.3mf"):
+        try:
+            stat = path.lstat()
+        except OSError:
+            continue
+        if not S_ISREG(stat.st_mode):  # a link leads to somebody's own file
+            continue
+        rows.append({"path": relative(path), "size": stat.st_size, "modified": stat.st_mtime})
+    return rows
+
+
+def link_slices(rows: list[dict]) -> None:
+    """Give each source row `sliced_path`, the newest slice made from it, so a
+    reprint needs no second slice.
+
+    Never by the file's name alone: every Printables folder has a "lid.stl",
+    and a model saved again is not the one that was sliced. A slice made here
+    is linked by what it was made from (remember_slice), while that file has
+    not changed since; one from before that was noted is not linked. Bambu
+    Studio's own Export plate sliced file saves `part.gcode.3mf` beside
+    `part.3mf`: in the same folder and no older, that source is sliced as
+    surely as one the panel sliced."""
     newest: dict[str, tuple[int, str]] = {}
 
-    def offer(name: str, mtime: int, rel: str) -> None:
-        key = slice_stem(name).lower()
-        if key not in newest or mtime > newest[key][0]:
-            newest[key] = (mtime, rel)
+    def offer(source: str, mtime: int, rel: str) -> None:
+        if source not in newest or mtime > newest[source][0]:
+            newest[source] = (mtime, rel)
 
-    folder = ROOT / SLICED
-    if folder.is_dir():
-        for path in folder.glob("*.gcode.3mf"):
-            if path.name.startswith("."):
-                continue
-            offer(path.name, int(path.stat().st_mtime), relative(path))
+    sources, exported = {}, {}
     for row in rows:
-        name = str(row.get("name", ""))
-        if row.get("sliced") and name.lower().endswith(".gcode.3mf") and row.get("path"):
-            offer(name, int(row.get("modified") or 0), row["path"])
-    for row in rows:
-        if row.get("sliced") or str(row.get("name", "")).lower().endswith(".gcode.3mf"):
+        path = str(row.get("path") or "")
+        if path.lower().endswith(".gcode.3mf"):
+            key = slice_stem(path).lower()
+            if row.get("sliced") and (key not in exported
+                                      or row["modified"] > exported[key]["modified"]):
+                exported[key] = row
+        elif not row.get("sliced"):
+            sources[path] = row
+    for name, made in _slices().items():
+        row = sources.get(made.get("source")) if isinstance(made, dict) else None
+        path = ROOT / SLICED / name
+        # A slice of several copies is several, whatever Print is asked for.
+        if row is None or made.get("copies") != 1 or not path.is_file():
             continue
-        source = Path(row.get("path") or "").name
-        key = re.sub(r"\.[^.]+$", "", source).lower()
-        if key in newest:
-            row["sliced_path"] = newest[key][1]
+        if "modified" in made and (made["modified"], made.get("size")) != (
+                row["modified"], row["size"]):
+            continue
+        offer(row["path"], int(path.stat().st_mtime), f"{SLICED}/{name}")
+    for path, row in sources.items():
+        beside = exported.get(re.sub(r"\.[^./]+$", "", path).lower())
+        if beside and beside["modified"] >= row["modified"]:
+            offer(path, beside["modified"], beside["path"])
+    for path, (_, rel) in newest.items():
+        sources[path]["sliced_path"] = rel
+
+
+def slice_of(source_rel: str) -> str | None:
+    """The slice made earlier that Print may send for this file, if there is one."""
+    path, rows = relative(path_of(source_rel)), listing()
+    link_slices(rows)
+    return next((r.get("sliced_path") for r in rows if r["path"] == path), None)
 
 
 def safe_upload_name(name: str) -> str:
@@ -136,4 +220,11 @@ def unique(path: Path) -> Path:
         if path.name.lower().endswith(ext):
             stem, suffix = path.name[: -len(ext)], path.name[-len(ext):]
             break
-    return path.with_name(f"{stem}-{time.strftime('%Y%m%d-%H%M%S')}{suffix}")
+    # A second taken in the same second moves on to the next free one.
+    when = time.time()
+    while True:
+        stamp = time.strftime("%Y%m%d-%H%M%S", time.localtime(when))
+        dated = path.with_name(f"{stem}-{stamp}{suffix}")
+        if not dated.exists():
+            return dated
+        when += 1

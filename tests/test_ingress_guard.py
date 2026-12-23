@@ -9,6 +9,7 @@ app may not read it either.
 """
 
 import asyncio
+import functools
 import json
 import shutil
 import subprocess
@@ -37,8 +38,8 @@ PANELS = {
 }
 
 
-def outermost(app):
-    """The first middleware of the application that panel really builds.
+def gates(app):
+    """The middlewares of the application that panel really builds.
 
     Its modules have plain names other panels use too, so none of them is
     left behind for the next import.
@@ -56,7 +57,7 @@ def outermost(app):
         args = {"bruh-print": (SimpleNamespace(),), "bruh-task-manager": (SimpleNamespace(),),
                 "bruh-bambu-studio": (SimpleNamespace(),)}.get(app, ())
         extra = {"ticker": False} if app == "bruh-bambu-studio" else {}
-        return server.build_app(*args, **extra).middlewares[0]
+        return list(server.build_app(*args, **extra).middlewares)
     finally:
         sys.path[:] = path
         for name in set(sys.modules) - set(before):
@@ -65,26 +66,30 @@ def outermost(app):
         sys.modules.update(before)
 
 
-def asked(gate):
-    """answered(peer, method, path): does the gate let that request through?"""
+def asked(chain):
+    """answered(peer, method, path): does that request reach its handler?"""
     async def handler(_request):
         return web.Response(text="through")
 
-    def answered(peer, method, path):
+    def answered(peer, method, path, **headers):
         transport = mock.Mock()
         transport.get_extra_info.side_effect = (
             lambda key, default=None: (peer, 40000) if key == "peername" else default)
         # A header the caller writes itself is never who they are.
         request = make_mocked_request(method, path, transport=transport,
-                                      headers={"X-Forwarded-For": PROXY})
-        return asyncio.run(gate(request, handler)).status == 200
+                                      headers={"X-Forwarded-For": PROXY,
+                                               "Host": "127.0.0.1:8093", **headers})
+        through = handler
+        for gate in reversed(chain):
+            through = functools.partial(gate, handler=through)
+        return asyncio.run(through(request)).status == 200
 
     return answered
 
 
 @pytest.mark.parametrize("app", PANELS)
 def test_only_ingress_and_the_container_itself_may_change_anything(app):
-    answered = asked(outermost(app))
+    answered = asked(gates(app))
     read, writes, draws, controls = PANELS[app]
 
     for peer in (PROXY, f"::ffff:{PROXY}", "127.0.0.1", "::1"):
@@ -98,9 +103,23 @@ def test_only_ingress_and_the_container_itself_may_change_anything(app):
     assert not any(answered(LAN, "POST", p) for p in writes + draws)
 
 
+def test_a_website_open_in_bambu_studio_is_not_the_app_itself():
+    answered = asked(gates("bruh-bambu-studio"))
+    for ask in (("POST", "/api/print"), ("GET", "/websockify"), ("GET", "/api/state")):
+        assert answered("127.0.0.1", *ask)
+        assert answered("127.0.0.1", *ask, Origin="http://127.0.0.1:8093")
+        for site in ("https://makerworld.com", "http://127.0.0.1:9999", "null"):
+            assert not answered("127.0.0.1", *ask, Origin=site), site
+        # A name of its own that a website points at this container.
+        assert not answered("127.0.0.1", *ask, Host="website.example:8093",
+                            Origin="http://website.example:8093")
+        # Through ingress the page is Home Assistant's, at any address.
+        assert answered(PROXY, *ask, Host="ha.example", Origin="https://ha.example")
+
+
 class BrainsPanel(PanelCase):
     def test_nobody_else_on_the_machine_reaches_brain(self):
-        answered = asked(self.server.make_app().middlewares[0])
+        answered = asked(self.server.make_app().middlewares[:1])
         house = [("GET", "/"), ("GET", "/api/memory"), ("GET", "/api/settings"),
                  ("GET", "/terminal/"), ("GET", "/terminal/ws"),
                  ("PUT", "/api/settings"), ("POST", "/api/generate"),

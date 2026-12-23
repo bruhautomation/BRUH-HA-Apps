@@ -32,6 +32,12 @@ _TASKS: set = set()
 # up to its own ceiling and the forward waits a little longer than that.
 PRINT_WAIT_S = 900
 TIMEOUT = PRINT_WAIT_S + 60
+# A running bridge takes a request within a second, so one older than this
+# was written while the add-on was stopped. It is refused, never carried out:
+# a print, a nozzle temperature or G-code asked for hours ago is not wanted
+# now. The integration withdraws its own after a minute; this is for one from
+# before it did, and for Home Assistant stopping in between.
+MAX_AGE_S = 120
 
 
 def _command(action: str, **fixed):
@@ -238,16 +244,30 @@ async def request_loop() -> None:
         try:
             for path in sorted(REQ_DIR.glob("*.json")):
                 try:
+                    age = time.time() - path.stat().st_mtime
                     request = json.loads(path.read_text())
-                except (json.JSONDecodeError, OSError):
+                except (ValueError, OSError):  # not JSON, not text, or withdrawn
                     path.unlink(missing_ok=True)
                     continue
                 # Unlinked before the work: a request that makes this fall
                 # over must not be retried on every poll, starting a print
-                # each time it nearly works.
-                path.unlink(missing_ok=True)
-                request_id = str(request.get("id", ""))
+                # each time it nearly works. One that is already gone was
+                # withdrawn by the integration, which has told its caller so.
+                try:
+                    path.unlink()
+                except FileNotFoundError:
+                    continue
+                request_id = str(request.get("id", "")) if isinstance(request, dict) else ""
                 if not request_id:
+                    continue
+                if age > MAX_AGE_S:
+                    _log(f"{request.get('kind')} was asked for {age / 60:.0f} minutes ago, "
+                         "while the add-on was stopped; not done")
+                    # Nobody waits longer than this for an answer.
+                    if age < TIMEOUT:
+                        _write_response(request_id, {"ok": False, "error": (
+                            "BRUH Bambu Studio was stopped when this was asked for, so it "
+                            "was not done. Ask again.")})
                     continue
                 # One task per request, so a print waiting on a slice does
                 # not hold up a pause somebody pressed meanwhile.
@@ -255,13 +275,18 @@ async def request_loop() -> None:
                 task = asyncio.create_task(_answer(request_id, request))
                 _TASKS.add(task)
                 task.add_done_callback(_TASKS.discard)
-        except OSError as exc:
-            _log(f"request loop error: {exc}")
+        except Exception as exc:  # noqa: BLE001 - one bad request must not stop the rest
+            _log(f"request loop error: {exc!r}")
         await asyncio.sleep(POLL_INTERVAL)
 
 
 async def _answer(request_id: str, request: dict) -> None:
-    response = await handle(request)
+    try:
+        response = await handle(request)
+    except Exception as exc:  # noqa: BLE001 - the caller is waiting for an answer
+        _log(f"{request.get('kind')} failed: {exc!r}")
+        response = {"ok": False, "error": "BRUH Bambu Studio could not read that request; "
+                                          "its log has the details."}
     try:
         _write_response(request_id, response)
     except OSError as exc:

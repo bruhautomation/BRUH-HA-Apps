@@ -28,6 +28,7 @@ import json
 import logging
 import os
 import re
+import shutil
 import sys
 import tempfile
 import threading
@@ -56,7 +57,7 @@ from bambu import camera as cameras  # noqa: E402
 from bambu import ftps, protocol, threemf  # noqa: E402
 from bambu.client import PrinterClient  # noqa: E402
 from design import brain_link, designer, options, painting, parts, profiles, runner  # noqa: E402
-from ingress_guard import ingress_guard  # noqa: E402
+from ingress_guard import ingress_guard, peer_of  # noqa: E402
 from studio import Studio  # noqa: E402
 from watch.watcher import Watcher  # noqa: E402
 
@@ -107,6 +108,11 @@ class Panel:
         self._lock = threading.Lock()
 
     # -- printers ----------------------------------------------------------
+    def nozzle_of(self, pid: str) -> str | None:
+        """The nozzle diameter a printer reports, which its slicer profile follows."""
+        client = self.clients.get(pid)
+        return client.summary().get("nozzle_diameter") if client else None
+
     def sync_clients(self) -> None:
         rows = {r["id"]: r for r in store.load()}
         codes = store.codes()
@@ -133,8 +139,8 @@ class Panel:
         row = store.resolve(store.load(), wanted)
         client = self.clients.get(row["id"])
         if client is None:
-            raise LookupError(f"{row['name']} has no access code saved. Add it again "
-                              f"on the Printers tab.")
+            raise LookupError(f"{row['name']} has no access code saved. Press Edit beside it "
+                              "under Settings, Printers, and type the code.")
         return row, client
 
     def reconnect(self, pid: str) -> None:
@@ -354,6 +360,40 @@ def busy_reason(name: str, summary: dict) -> str:
     return ""
 
 
+def _set_speed(row: dict, client: PrinterClient, start: dict) -> None:
+    """The speed asked for, which the start command has no field for."""
+    if start.get("speed") and start["speed"] != "standard":
+        try:
+            client.send(protocol.speed(start["speed"]))
+        except (ConnectionError, RuntimeError, ValueError) as exc:
+            log.info("Setting %s's speed after the start: %s", row["name"], exc)
+
+
+def _tray_for_one(body: dict, info: dict, row: dict, trays: list[dict]) -> None:
+    """One filament and a tray named for it: there is nothing to map."""
+    slot = body.get("slot")
+    if slot is None or info.get("filaments") != 1 or body.get("ams_mapping"):
+        return
+    if slot != "external" and not any(t.get("slot") == slot for t in trays):
+        raise LookupError(f"{row['name']} has no AMS tray {slot + 1}."
+                          if isinstance(slot, int) else "No such AMS tray.")
+    body.update(use_ams=slot != "external", ams_mapping=[0 if slot == "external" else slot])
+
+
+def _not_used(body: dict, info: dict | None = None) -> str:
+    """What was asked of a file that brings its own profiles, or named with
+    them, and so changed nothing. `info` is the sliced file, for a print."""
+    left = [words for key, words in (("settings", "the slicer settings"), ("material", "the material"),
+                                     ("colour", "the colour")) if body.get(key)]
+    if body.get("slot") is not None and (info is None or info.get("filaments") != 1):
+        left.append("the filament tray")
+    if not left:
+        return ""
+    why = ("It was sliced with the profiles named" if body.get("machine") or body.get("process")
+           else f"{Path(str(body['file'])).name} has its own settings")
+    return f"{why}. Not used: {', '.join(left)}."
+
+
 def _print_job(panel: Panel, job: dict, row: dict, client: PrinterClient,
                body: dict, env: dict, prepared: dict | None = None,
                after=None, notify=None) -> None:
@@ -379,6 +419,9 @@ def _print_job(panel: Panel, job: dict, row: dict, client: PrinterClient,
         source = library.path_of(body["file"])
         info = threemf.inspect(str(source)) if source.name.lower().endswith(".3mf") else {
             "sliced": False}
+        if info.get("damaged"):
+            raise ValueError(f"{source.name} is damaged and cannot be read. Save it again, or "
+                             "download it again.")
         if not info.get("sliced") or copies > 1:
             job["phase"] = "slicing"
             if prepared:
@@ -404,15 +447,21 @@ def _print_job(panel: Panel, job: dict, row: dict, client: PrinterClient,
             summary_line = describe_slice(info)
             if summary_line:
                 say(f"Sliced: {summary_line}.")
+        aside = " ".join(prepared.get("adjusted") or []) if prepared else _not_used(body, info)
+        if aside and not notify:
+            job["note"] = f"{job.get('note') or ''} {aside}".strip()
+        if not prepared:
+            _tray_for_one(body, info, row, client.summary().get("ams") or [])
         plates = info.get("plates") or [1]
         plate = int(body.get("plate") or plates[0])
         if plate not in plates:
             raise ValueError(f"Plate {plate} is not in that file; it has plates "
                              f"{', '.join(map(str, plates))}.")
+        _refuse_other_printer(source.name, info, row)
         busy = busy_reason(row["name"], client.summary())
         if busy:
             raise RuntimeError(busy)
-        name = ftps.safe_name(re.sub(r"\s+", "_", source.name))
+        name = ftps.storable_name(source.name)
         job["phase"] = "uploading"
         with ftps.Storage(row["host"], client.code) as storage:
             storage.upload(str(source), name,
@@ -423,9 +472,9 @@ def _print_job(panel: Panel, job: dict, row: dict, client: PrinterClient,
         use_ams = body.get("use_ams")
         if use_ams is None:
             use_ams = bool(client.summary().get("ams"))
-        mapping = body.get("ams_mapping") or threemf.ams_mapping(info)
+        mapping = threemf.ams_mapping(info, body.get("ams_mapping"))
         payload = protocol.project_file(
-            name, plate, use_ams=bool(use_ams), ams_mapping=[int(x) for x in mapping],
+            name, plate, use_ams=bool(use_ams), ams_mapping=mapping,
             timelapse=bool(start.get("timelapse", body.get("timelapse", False))),
             bed_leveling=bool(start.get("bed_leveling", body.get("bed_leveling", True))),
             flow_cali=bool(start.get("flow_cali", body.get("flow_cali", False))),
@@ -433,20 +482,23 @@ def _print_job(panel: Panel, job: dict, row: dict, client: PrinterClient,
             bed_type=options.mqtt_bed_type(start.get("plate_type")),
             layer_inspect=bool(start.get("layer_inspect", False)))
         answer = client.send(payload)
-        if start.get("speed") and start["speed"] != "standard":
-            try:
-                client.send(protocol.speed(start["speed"]))
-            except (ConnectionError, RuntimeError, ValueError) as exc:
-                log.info("Setting %s's speed after the start: %s", row["name"], exc)
+        _set_speed(row, client, start)
+        # The plate that prints, not all the file holds.
+        used = {**info, **(info.get("plate_use") or {}).get(plate, {})}
         job.update(state="done", phase="started", file=library.relative(source),
                    plate=plate, acknowledged=answer.get("acknowledged"),
-                   seconds=info.get("seconds"), grams=info.get("grams"),
-                   filament_use=info.get("filament_use"))
+                   seconds=used.get("seconds"), grams=used.get("grams"),
+                   filament_use=used.get("filament_use"))
     except (OSError, ValueError, LookupError, RuntimeError, ConnectionError,
             EOFError, ftplib.Error) as exc:
         job.update(state="failed", error=str(exc) or exc.__class__.__name__)
+    except Exception:  # noqa: BLE001 - a job that died has to say so, not run for ever
+        log.exception("The print of %s failed", body.get("file"))
+        job.update(state="failed", error="Something went wrong inside the panel; the app's log has the details.")
     finally:
         job["finished"] = time.time()
+        if prepared and prepared.get("scratch"):
+            shutil.rmtree(prepared["dir"], ignore_errors=True)
         if after:
             try:
                 after(job)
@@ -511,14 +563,23 @@ async def h_state(request):
     return web.json_response(await asyncio.to_thread(_panel(request).state))
 
 
+def _studio_ready(panel: Panel) -> None:
+    """Another Bambu Studio was installed: its own profiles, and its window."""
+    profiles.forget()
+    panel.studio.restart()
+
+
 async def h_install(request):
     body = await _body(request)
     panel = _panel(request)
+    if any(j["state"] == "running" for j in list(slicer.JOBS.values())):
+        return _err("A file is being sliced, which needs the Bambu Studio that is here. "
+                    "Update when it is done.", 409)
     started = installer.start_install(
         os.environ.get("BAMBU_STUDIO_VERSION", "latest") if body.get("version") is None
         else str(body["version"]),
         os.environ.get("BAMBU_APPIMAGE_URL", ""), force=bool(body.get("force")),
-        after=lambda: panel.studio.restart())
+        after=lambda: _studio_ready(panel))
     return web.json_response({"ok": True, "started": started,
                               "install": dict(installer.STATE)})
 
@@ -735,6 +796,7 @@ def _start_stored(panel: Panel, row: dict, client: PrinterClient, name: str, bod
         if size:
             with ftps.Storage(row["host"], client.code) as storage:
                 info = threemf.inspect(ftps.RemoteFile(storage, name, size))
+    _refuse_other_printer(name, info, row)
     plates = info.get("plates") or [1]
     plate = int(body.get("plate") or plates[0])
     if name.lower().endswith(".gcode"):
@@ -748,7 +810,7 @@ def _start_stored(panel: Panel, row: dict, client: PrinterClient, name: str, bod
             use_ams = bool(client.summary().get("ams"))
         payload = protocol.project_file(
             name, plate, use_ams=bool(use_ams),
-            ams_mapping=[int(x) for x in body.get("ams_mapping") or threemf.ams_mapping(info)],
+            ams_mapping=threemf.ams_mapping(info, body.get("ams_mapping")),
             timelapse=bool(start.get("timelapse", False)),
             bed_leveling=bool(start.get("bed_leveling", True)),
             flow_cali=bool(start.get("flow_cali", False)),
@@ -756,6 +818,7 @@ def _start_stored(panel: Panel, row: dict, client: PrinterClient, name: str, bod
             bed_type=options.mqtt_bed_type(start.get("plate_type")),
             layer_inspect=bool(start.get("layer_inspect", False)))
     answer = client.send(payload)
+    _set_speed(row, client, start)
     return {"acknowledged": answer.get("acknowledged"), "plate": plate}
 
 
@@ -926,7 +989,7 @@ def _profiles() -> dict:
     return {kind: slicer.profile_names(kind) for kind in ("machine", "process", "filament")}
 
 
-def _file_rows(working: bool) -> list[dict]:
+def _file_rows(panel: Panel, working: bool) -> list[dict]:
     rows = library.listing(working)
     if not working:
         for row in parts.final_files():
@@ -940,7 +1003,13 @@ def _file_rows(working: bool) -> list[dict]:
         for row in rows:
             if row.get("sliced_path"):
                 info = threemf.inspect(str(library.path_of(row["sliced_path"])))
+                # What the dialog has to know to offer that slice as it is.
+                row.update(slice_plates=info.get("plates"),
+                           slice_printers=[p["id"] for p in store.load() if threemf.fits(
+                               info.get("printer_model"), p.get("model")) and threemf.fits_nozzle(
+                               info.get("nozzles"), panel.nozzle_of(p["id"]))])
                 row.update(seconds=info.get("seconds"), grams=info.get("grams"),
+                           plate_use=info.get("plate_use"),
                            filament_use=info.get("filament_use") or row.get("filament_use"))
     rows.sort(key=lambda r: r["modified"], reverse=True)
     return rows
@@ -949,7 +1018,7 @@ def _file_rows(working: bool) -> list[dict]:
 async def h_files(request):
     working = request.query.get("working") in ("1", "true", "yes")
     payload = {"ok": True, "root": str(library.ROOT),
-               "files": await asyncio.to_thread(_file_rows, working)}
+               "files": await asyncio.to_thread(_file_rows, _panel(request), working)}
     # The profile names a bare model is sliced with, for a caller (brAIn, an
     # automation) that has to name one. Asked for, because it is a long list.
     if request.query.get("profiles"):
@@ -967,16 +1036,21 @@ async def h_upload(request):
     except ValueError as exc:
         return _err(str(exc))
     await asyncio.to_thread(library.ensure)
-    dest = library.unique(library.ROOT / name)
+    # Under a name the list skips until it is whole: a connection that drops
+    # half way left a broken model under the real one.
+    part = library.ROOT / f"{library.UPLOADING}{uuid.uuid4().hex}"
     size = 0
-    with open(dest, "wb") as out:
-        while chunk := await field.read_chunk(1 << 20):
-            size += len(chunk)
-            if size > library.MAX_UPLOAD:
-                out.close()
-                dest.unlink(missing_ok=True)
-                return _err("That file is over 512 MB.", 413)
-            out.write(chunk)
+    try:
+        with open(part, "wb") as out:
+            while chunk := await field.read_chunk(1 << 20):
+                size += len(chunk)
+                if size > library.MAX_UPLOAD:
+                    return _err("That file is over 512 MB.", 413)
+                out.write(chunk)
+        dest = library.unique(library.ROOT / name)
+        os.replace(part, dest)
+    finally:
+        part.unlink(missing_ok=True)
     return web.json_response({"ok": True, "path": library.relative(dest)})
 
 
@@ -1010,8 +1084,50 @@ async def h_file_delete(request):
         # and brAIn's next turn all read it.
         return _err("That file belongs to a designed part — delete the part on the "
                     "Design tab instead.", 409)
-    path.unlink()
+    try:
+        path.unlink()
+    except OSError as exc:
+        log.warning("Could not delete %s: %s", path, exc)
+        return _err("That file could not be deleted. It is in a folder made outside the app, over "
+                    "Samba for example, which this page may not change. Delete it there, or restart "
+                    "BRUH Bambu Studio and try again.", 409)
     return web.json_response({"ok": True})
+
+
+OLD_SLICE_DAYS = 30
+
+
+def _slices(panel: Panel) -> tuple[list[dict], list[dict]]:
+    """Every slice kept in the library, and the old ones nothing is using."""
+    rows = library.slices()
+    used = {rel for sent in list(panel.uploaded.values()) for rel in list(sent.values())}
+    used |= {job.get("file") for job in list(panel.jobs.values()) if job["state"] == "running"}
+    before = time.time() - OLD_SLICE_DAYS * 86400
+    return rows, [r for r in rows if r["modified"] < before and r["path"] not in used]
+
+
+async def h_slices(request):
+    rows, old = await asyncio.to_thread(_slices, _panel(request))
+    return web.json_response({"ok": True, "files": len(rows), "bytes": sum(r["size"] for r in rows),
+                              "old": {"days": OLD_SLICE_DAYS, "files": len(old),
+                                      "bytes": sum(r["size"] for r in old)}})
+
+
+def _delete_old_slices(panel: Panel) -> tuple[int, int]:
+    deleted = left = 0
+    for row in _slices(panel)[1]:
+        try:
+            library.path_of(row["path"]).unlink()
+            deleted += 1
+        except (OSError, ValueError) as exc:
+            log.warning("Could not delete %s: %s", row["path"], exc)
+            left += 1
+    return deleted, left
+
+
+async def h_slices_delete(request):
+    deleted, left = await asyncio.to_thread(_delete_old_slices, _panel(request))
+    return web.json_response({"ok": True, "deleted": deleted, "left": left})
 
 
 def _slice_for_printer(panel: Panel, body: dict) -> dict | None:
@@ -1020,22 +1136,36 @@ def _slice_for_printer(panel: Panel, body: dict) -> dict | None:
     The same profiles a print of it would use (`_bare_model_profiles`: the
     printer's model, the tray's material, the slicer settings sent), so a
     bare model can be sliced while every printer is busy and printed later
-    from its slice. None when no printer is named or the file has its own
-    profiles (a project, or a request that names them): `slicer.start`
-    slices those as before.
+    from its slice. The house's only printer need not be named. None when
+    the file has its own profiles (a project, or a request that names
+    them): `slicer.start` slices those as before.
     """
-    if not body.get("printer") or not body.get("file"):
+    if not body.get("file"):
         return None
+    if not body.get("printer"):
+        source = library.path_of(body["file"])
+        if body.get("machine") or body.get("process") or not source.is_file():
+            return None
+        if source.name.lower().endswith(".3mf"):
+            info = threemf.inspect(str(source))
+            if info.get("sliced") or info.get("project") or info.get("damaged"):
+                return None
     row, client = panel.printer(body.get("printer"))
     prepared = _bare_model_profiles(body, row, client)
     if prepared is None:
         return None
-    paths = prepared["paths"]
-    return slicer.start_paths(
-        library.path_of(body["file"]), plate=int(body.get("plate") or 0),
-        machine=Path(paths["machine"]), process=Path(paths["process"]),
-        filaments=[Path(f) for f in paths.get("filaments") or [paths["filament"]]],
-        arrange=True, orient=bool(body.get("orient")), env=panel.studio.env())
+    paths, work = prepared["paths"], Path(prepared["dir"])
+    try:
+        job = slicer.start_paths(
+            library.path_of(body["file"]), plate=int(body.get("plate") or 0),
+            machine=Path(paths["machine"]), process=Path(paths["process"]),
+            filaments=[Path(f) for f in paths.get("filaments") or [paths["filament"]]],
+            arrange=True, orient=bool(body.get("orient")), env=panel.studio.env(), work=work)
+    except BaseException:
+        shutil.rmtree(work, ignore_errors=True)
+        raise
+    job["note"] = " ".join(prepared.get("adjusted") or [])
+    return job
 
 
 async def h_slice(request):
@@ -1050,11 +1180,23 @@ async def h_slice(request):
                 filaments=[str(f) for f in body.get("filaments") or []],
                 arrange=bool(body.get("arrange")), orient=bool(body.get("orient")),
                 env=panel.studio.env())
+            job["note"] = _not_used(body)
     except (ValueError, LookupError, FileNotFoundError, RuntimeError, OSError) as exc:
         return _err(str(exc))
     job = await _wait_for(panel, job, body.get("wait"))
     return web.json_response({"ok": job["state"] != "failed", "job": job,
                               **({"error": job["error"]} if job["state"] == "failed" else {})})
+
+
+def _refuse_other_printer(name: str, info: dict, row: dict) -> None:
+    """A file set up for one kind of printer is not sent to another: its
+    G-code starts, heats and moves for that printer's bed and hotend."""
+    if not threemf.fits(info.get("printer_model"), row.get("model")):
+        raise ValueError(
+            f"{name} is set up for the {info['printer_model']}, and {row['name']} is the "
+            f"{row['model']}. Open it in Bambu Studio and choose the {row['model']} there, or "
+            f"print the model it was made from. If {row['name']} is another model, correct it "
+            "under Settings, Printers.")
 
 
 def _bare_model_profiles(body: dict, row: dict, client: PrinterClient) -> dict | None:
@@ -1070,15 +1212,20 @@ def _bare_model_profiles(body: dict, row: dict, client: PrinterClient) -> dict |
     Mutates `body` with the AMS choice the print is started with.
     """
     source = library.path_of(body["file"])
+    info = threemf.inspect(str(source)) if source.name.lower().endswith(".3mf") else {}
+    if not body.get("machine"):
+        _refuse_other_printer(source.name, info, row)
     if body.get("machine") or body.get("process"):
         return None
-    if source.name.lower().endswith(".3mf"):
-        info = threemf.inspect(str(source))
-        if info.get("sliced") or info.get("project"):
-            return None
     slot = body.get("slot")
-    material = str(body.get("material") or "PLA").upper()
+    if isinstance(slot, int) and slot >= protocol.AMS_HT_SLOT:
+        raise ValueError(protocol.AMS_HT_REFUSED)
     trays = client.summary().get("ams") or []
+    if info.get("sliced") or info.get("project"):
+        if info.get("sliced"):
+            _tray_for_one(body, info, row, trays)
+        return None
+    material = str(body.get("material") or "PLA").upper()
     if slot is None and trays:
         slot = recommend_tray(trays, material, str(body.get("colour") or ""))
     if isinstance(slot, int) and not isinstance(slot, bool) and 0 <= slot < 16:
@@ -1089,12 +1236,21 @@ def _bare_model_profiles(body: dict, row: dict, client: PrinterClient) -> dict |
         body.update(use_ams=True, ams_mapping=[slot])
     else:
         body.update(use_ams=False, ams_mapping=[0])
-    scratch = Path(tempfile.gettempdir()) / "bruh-bambu-profiles" / row["id"]
     settings = {**(body.get("settings") if isinstance(body.get("settings"), dict) else {}),
                 "material": material}
     if body.get("plate_type"):
         settings["plate_type"] = body["plate_type"]
-    return profiles.prepare(row.get("model"), settings, scratch)
+    # A folder of this job's own: two models sliced for one printer at once
+    # wrote their settings over each other in a shared one. `scratch` says
+    # that whoever runs the job removes it.
+    scratch = Path(tempfile.mkdtemp(prefix="bruh-bambu-profiles-"))
+    try:
+        return {**profiles.prepare(row.get("model"), settings, scratch,
+                                   nozzle=client.summary().get("nozzle_diameter")),
+                "scratch": True}
+    except BaseException:
+        shutil.rmtree(scratch, ignore_errors=True)
+        raise
 
 
 async def h_print(request):
@@ -1109,8 +1265,14 @@ async def h_print(request):
         return _err(str(exc), 404 if isinstance(exc, LookupError) else 400)
     if not client.connected:
         return _err(f"{row['name']} is not connected: "
-                    f"{client.last_error or 'still connecting'}.", 409)
+                    f"{(client.last_error or 'still connecting').rstrip('.')}.", 409)
     try:
+        if body.get("use_slice"):
+            made = await asyncio.to_thread(library.slice_of, str(body["file"]))
+            if made is None:
+                return _err("The slice made from that file earlier is gone, or the file has "
+                            "changed since. Open Print again and it is sliced.", 409)
+            body["file"] = made
         prepared = await asyncio.to_thread(_bare_model_profiles, body, row, client)
     except (LookupError, OSError, ValueError) as exc:
         return _err(str(exc), 409)
@@ -1164,6 +1326,8 @@ def recommend_tray(trays: list[dict], material: str, colour: str) -> int | None:
         (rgb for name, rgb in COLOUR_NAMES.items() if name in str(colour).lower()), None)
     best, best_score = None, None
     for tray in trays:
+        if (tray.get("slot") or 0) >= protocol.AMS_HT_SLOT:
+            continue
         kind = str(tray.get("type") or "").upper()
         score = 0 if kind == material else 1 if kind.startswith(material) else 3
         rgb = _rgb(tray.get("colour"))
@@ -1317,7 +1481,6 @@ async def h_design_delete(request):
     part = _part_or_404(request)
     if part.get("state") in ("thinking", "building", "fixing", "printing"):
         return _err("brAIn is still working on this part.", 409)
-    import shutil
     await asyncio.to_thread(shutil.rmtree, parts.folder(part["id"]), True)
     return web.json_response({"ok": True})
 
@@ -1343,6 +1506,10 @@ async def h_design_update(request):
     """Rename, make a version current, or edit the print settings."""
     part = _part_or_404(request)
     body = await _body(request)
+    if part.get("state") in TURN_STATES:
+        # The turn holds the part in memory and saves it when it ends, over
+        # anything written here (see _part_note).
+        return _err("brAIn is working on this part. Change it when brAIn has answered.", 409)
     if "name" in body:
         part["name"] = str(body["name"]).strip()[:80] or part["name"]
     if "current" in body:
@@ -1441,11 +1608,11 @@ def _body_colours(part: dict, row_v: dict, names: list[str] | None) -> dict:
     return {name: chosen.get(name) or colours.get(name) or fallback for name in (names or ["Part"])}
 
 
-def _plan(part: dict, printer_row: dict, client: PrinterClient | None) -> dict:
+def _plan(part: dict, printer_row: dict, client: PrinterClient | None, version=None) -> dict:
     settings = part.get("print_settings") or {}
     trays = (client.summary().get("ams") if client else None) or []
     try:
-        _n, row_v, source = _version_3mf(part, None)
+        _n, row_v, source = _version_3mf(part, version)
         names = painting.bodies(source)
     except PrintRefused:
         row_v, names = {}, None
@@ -1463,7 +1630,8 @@ def _plan(part: dict, printer_row: dict, client: PrinterClient | None) -> dict:
                            "recommended_slot": recommend_tray(trays, material, colour)}
                           for name, colour in _body_colours(part, row_v, names).items()]
     try:
-        machine = profiles.machine_for(printer_row.get("model"))
+        machine = profiles.machine_for(printer_row.get("model"),
+                                       client.summary().get("nozzle_diameter") if client else None)
         plan["machine"] = machine
         plan["process"] = profiles.process_for(machine, settings.get("layer_height"))
         plan["filament"] = profiles.filament_for(machine, settings.get("material", "PLA"))
@@ -1479,7 +1647,9 @@ async def h_design_plan(request):
         row, client = panel.printer(request.query.get("printer"))
     except LookupError as exc:
         return _err(str(exc), 404)
-    plan = await asyncio.to_thread(_plan, part, row, client)
+    version = request.query.get("version") or ""
+    plan = await asyncio.to_thread(_plan, part, row, client,
+                                   int(version) if version.isdecimal() else None)
     return web.json_response({"ok": True, "printer": row["name"], **plan})
 
 
@@ -1499,7 +1669,7 @@ def _slot_word(slot, trays: dict) -> str:
     if slot == "external":
         return "the external spool"
     tray = trays.get(slot) or {}
-    return f"AMS {slot + 1} ({' '.join(x for x in (tray.get('colour'), tray.get('type')) if x)})"
+    return f"{protocol.tray_name(slot)} ({' '.join(x for x in (tray.get('colour'), tray.get('type')) if x)})"
 
 
 def _chosen_slots(names: list[str] | None, slots, trays: dict, material: str,
@@ -1528,6 +1698,8 @@ def _chosen_slots(names: list[str] | None, slots, trays: dict, material: str,
             slot = int(slot)
         except (TypeError, ValueError):
             raise PrintRefused(f"{slot!r} is not an AMS tray.") from None
+        if slot >= protocol.AMS_HT_SLOT:
+            raise PrintRefused(protocol.AMS_HT_REFUSED, 409)
         if slot not in trays:
             raise PrintRefused(f"AMS tray {slot + 1} has no filament loaded.", 409)
         chosen[name] = slot
@@ -1565,7 +1737,7 @@ def start_design_print(panel: Panel, part_id: str, *, version=None, printer=None
         raise PrintRefused(str(exc), 404) from None
     if not client.connected:
         raise PrintRefused(f"{row['name']} is not connected: "
-                           f"{client.last_error or 'still connecting'}.", 409)
+                           f"{(client.last_error or 'still connecting').rstrip('.')}.", 409)
     summary = client.summary()
     busy = busy_reason(row["name"], summary)
     if busy:
@@ -1592,7 +1764,8 @@ def start_design_print(panel: Panel, part_id: str, *, version=None, printer=None
     settings["material"] = wanted[0]["material"]
     work = parts.version_dir(part["id"], n) / f"slicing-{row['id']}"
     try:
-        prepared = profiles.prepare(row.get("model"), settings, work, wanted)
+        prepared = profiles.prepare(row.get("model"), settings, work, wanted,
+                                    summary.get("nozzle_diameter"))
         if names:
             # The parts' filament numbers follow the trays used, in order.
             target = work / source.name
@@ -1691,7 +1864,8 @@ def _studio_copy(panel: Panel, part: dict, row_v: dict, source: Path, printer=No
     if printer:
         rows = [r for r in rows if printer in (r.get("id"), r.get("name"))] or rows
     if not rows:
-        return source, "Set a printer's model on the Printers tab so Bambu Studio opens it with its settings."
+        return source, ("Set a printer's model under Settings, Printers, so Bambu Studio opens it "
+                        "with its settings.")
     row = rows[0]
     settings = part.get("print_settings") or {}
     names = painting.bodies(source)
@@ -1703,7 +1877,8 @@ def _studio_copy(panel: Panel, part: dict, row_v: dict, source: Path, printer=No
             order.append(colour)
     filaments = [{"material": settings.get("material") or "PLA", "colour": c} for c in order]
     try:
-        project = profiles.project_settings(row["model"], settings, filaments)
+        project = profiles.project_settings(row["model"], settings, filaments,
+                                            panel.nozzle_of(row["id"]))
         target = source.with_name(source.stem + ".studio.3mf")
         painting.with_project(source, target, project)
     except (LookupError, OSError, ValueError, KeyError) as exc:
@@ -1716,7 +1891,7 @@ def _studio_copy(panel: Panel, part: dict, row_v: dict, source: Path, printer=No
 BUILD_VOLUMES = {"X1C": [256, 256, 256], "X1": [256, 256, 256], "X1E": [256, 256, 256],
                  "P1S": [256, 256, 256], "P1P": [256, 256, 256], "P2S": [256, 256, 256],
                  "A1": [256, 256, 256], "A1 mini": [180, 180, 180], "H2D": [325, 320, 325],
-                 "H2S": [340, 320, 340]}
+                 "H2C": [325, 320, 325], "H2S": [340, 320, 340]}
 
 
 class DesignPrinting:
@@ -1822,13 +1997,34 @@ async def _ticker(app):
 # Studio's mouse and keyboard, so it is not a read.
 GUARD = ingress_guard("BRUH Bambu Studio", never_readers=(r"/websockify/?",))
 
+OWN_HOSTS = ("127.0.0.1", "localhost", "[::1]")
+
+
+@web.middleware
+async def own_pages_only(request, handler):
+    """Refuse a website that is open in this container.
+
+    Bambu Studio shows websites, MakerWorld for one, and they run here, so to
+    GUARD such a page is the app itself and could start a print. A browser
+    names the page that asks in Origin, and the address it was opened at in
+    Host. The bridge and run.sh are no browsers and send no Origin.
+    """
+    peer = peer_of(request)
+    if peer is not None and peer.is_loopback:
+        origin = request.headers.get("Origin")
+        if request.host.rsplit(":", 1)[0] not in OWN_HOSTS or (
+                origin is not None and origin != f"http://{request.host}"):
+            return _err("A website may not use this panel.", 403)
+    return await handler(request)
+
 
 def build_app(panel: Panel | None = None, *, ticker: bool = True) -> web.Application:
-    app = web.Application(middlewares=[GUARD, json_errors],
+    app = web.Application(middlewares=[GUARD, own_pages_only, json_errors],
                           client_max_size=library.MAX_UPLOAD + (1 << 20))
     app[PANEL_KEY] = panel or Panel()
     # The conversation reads the printers and starts the prints brAIn chose.
     designer.PRINTING = DesignPrinting(app[PANEL_KEY])
+    slicer.NOZZLE_OF = getattr(app[PANEL_KEY], "nozzle_of", None)
     # A headless slice may close the window for its memory (studio.make_room).
     studio_ = getattr(app[PANEL_KEY], "studio", None)
     slicer.MAKE_ROOM = getattr(studio_, "make_room", None)
@@ -1871,6 +2067,8 @@ def build_app(panel: Panel | None = None, *, ticker: bool = True) -> web.Applica
     r.add_post("/api/files", h_upload)
     r.add_post("/api/import", h_import)
     r.add_delete("/api/files", h_file_delete)
+    r.add_get("/api/slices", h_slices)
+    r.add_delete("/api/slices", h_slices_delete)
     r.add_post("/api/slice", h_slice)
     r.add_post("/api/print", h_print)
     r.add_get("/api/job/{id}", h_job)
@@ -1899,6 +2097,8 @@ def build_app(panel: Panel | None = None, *, ticker: bool = True) -> web.Applica
 
 def main() -> None:
     level = os.environ.get("BAMBU_LOG_LEVEL", "info").upper()
+    # Python has no TRACE and no NOTICE; the nearest it has.
+    level = {"TRACE": "DEBUG", "NOTICE": "INFO"}.get(level, level)
     logging.basicConfig(level=getattr(logging, level, logging.INFO),
                         format="[panel %(asctime)s] %(levelname)s %(message)s",
                         datefmt="%H:%M:%S")
@@ -1908,11 +2108,10 @@ def main() -> None:
     library.ensure()
     panel.sync_clients()
     designer.recover()
-    if installer.installed() is None or os.environ.get("BAMBU_STUDIO_VERSION", "latest") not in (
-            "latest", (installer.installed() or {}).get("version")):
-        installer.start_install(os.environ.get("BAMBU_STUDIO_VERSION", "latest"),
-                                os.environ.get("BAMBU_APPIMAGE_URL", ""),
-                                after=lambda: panel.studio.restart())
+    installer.tidy()
+    asked = (os.environ.get("BAMBU_STUDIO_VERSION", "latest"), os.environ.get("BAMBU_APPIMAGE_URL", ""))
+    if installer.wanted(*asked):
+        installer.start_install(*asked, after=lambda: _studio_ready(panel))
     log.info("Starting the BRUH Bambu Studio panel on %s:%s", BIND_HOST, PORT)
     web.run_app(build_app(panel), host=BIND_HOST, port=PORT,
                 access_log_class=QuietAccessLogger,

@@ -37,7 +37,7 @@ STALE_BEATS = 3
 
 NOT_LISTENING = (
     "brAIn is installed but is not picking up requests right now. Restarting the "
-    "brAIn app usually brings it back; its “Automation integration” option must be on.")
+    "brAIn app usually brings it back; its “Automation tasks” option must be on.")
 
 
 def tasks_dir() -> Path:
@@ -77,8 +77,8 @@ def status() -> dict:
             "install brAIn to design parts by talking to it.")}
     if not tasks_dir().is_dir():
         return {"state": "off", "sentence": (
-            "brAIn is installed, but its Automation integration is off, so nothing picks up "
-            "design requests. Turn on “Automation integration” in brAIn's configuration.")}
+            "brAIn is installed, but its “Automation tasks” option is off, so nothing picks up "
+            "design requests. Turn it on in brAIn's Configuration tab.")}
     if _listener_stale():
         return {"state": "stopped", "sentence": NOT_LISTENING}
     return {"state": "ok", "sentence": "brAIn is connected."}

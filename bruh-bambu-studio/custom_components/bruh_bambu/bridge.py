@@ -17,15 +17,22 @@ import asyncio
 import json
 import uuid
 
-from .const import REQUEST_DIR, REQUEST_TIMEOUT, RESPONSE_DIR
+from .const import PICKUP_TIMEOUT, REQUEST_DIR, REQUEST_TIMEOUT, RESPONSE_DIR
 
 POLL = 0.25
 
 
 async def send_request(kind: str, payload: dict, *,
                        timeout: int = REQUEST_TIMEOUT) -> dict:
-    """Ask the add-on to do something and wait for its answer."""
+    """Ask the add-on to do something and wait for its answer.
+
+    A request nobody took within PICKUP_TIMEOUT is withdrawn before this
+    raises: left in the folder, it was carried out whenever the add-on next
+    started, so a print or a nozzle temperature asked for while it was
+    stopped arrived days later with nobody expecting it.
+    """
     request_id = uuid.uuid4().hex
+    request_path = REQUEST_DIR / f"{request_id}.json"
 
     def _write() -> None:
         REQUEST_DIR.mkdir(parents=True, exist_ok=True)
@@ -36,12 +43,22 @@ async def send_request(kind: str, payload: dict, *,
         scratch = REQUEST_DIR / f".{request_id}.tmp"
         scratch.write_text(json.dumps(
             {"id": request_id, "kind": kind, "payload": payload}))
-        scratch.replace(REQUEST_DIR / f"{request_id}.json")
+        scratch.replace(request_path)
+
+    def _withdraw() -> bool:
+        """True when the request was still there. Whoever removes the file
+        owns it: the add-on carries out only what it removed itself."""
+        try:
+            request_path.unlink()
+        except FileNotFoundError:
+            return False
+        return True
 
     await asyncio.get_running_loop().run_in_executor(None, _write)
 
     response_path = RESPONSE_DIR / f"{request_id}.json"
     waited = 0.0
+    taken = False
     while waited < timeout:
         if response_path.exists():
             def _read() -> dict:
@@ -57,12 +74,14 @@ async def send_request(kind: str, payload: dict, *,
                 # A response file caught mid-rename is a race we lost by a
                 # hair; the next poll gets it whole.
                 pass
+        if not taken and waited >= PICKUP_TIMEOUT:
+            if await asyncio.get_running_loop().run_in_executor(None, _withdraw):
+                raise TimeoutError(
+                    "BRUH Bambu Studio did not take the request, so nothing was done. "
+                    "Is the add-on running?")
+            taken = True
         await asyncio.sleep(POLL)
         waited += POLL
 
-    # The request file is left in place. The add-on may be mid-restart, and
-    # deleting the ask would turn "slow" into "never happened" — whereas an
-    # abandoned request costs one stale label at worst, and the add-on's own
-    # unlink-before-work rule stops it being replayed forever.
     raise TimeoutError(
         f"BRUH Bambu Studio did not answer in {timeout}s. Is the add-on running?")

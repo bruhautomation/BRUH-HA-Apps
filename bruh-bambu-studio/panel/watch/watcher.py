@@ -271,6 +271,8 @@ class PrinterWatch:
         self._clear_votes = 0
         self.last_plate_look = 0.0
         self.looking = False
+        # A frame or a look asked for the chamber light (`_light_if_wanted`).
+        self._want_light = False
         self.triggers: list[dict] = []
         self.hms_seen: set[str] = set()
         self.brain = {"state": "unknown", "sentence": ""}
@@ -447,10 +449,19 @@ class PrinterWatch:
         if now - self.last_sample >= every:
             self.last_sample = now
             self._sample(summary, settings, now)
+            self._light_if_wanted()
         if state == "running":
             if self._cannot_look():
                 self._pass_unseen(summary.get("layer") or 0)
             self._maybe_look(summary, settings, now)
+
+    def _light_if_wanted(self) -> None:
+        """Turn the chamber light on, once something under the lock asked for
+        it. Never called with the lock held, for act()'s reason."""
+        with self.lock:
+            wanted, self._want_light = self._want_light, False
+        if wanted:
+            self.owner.command(self.pid, protocol.light(True))
 
     def _cannot_look(self) -> bool:
         """No scheduled look can be taken now: the camera sends nothing, or
@@ -535,12 +546,15 @@ class PrinterWatch:
                 and self._count_moved(plan_.get("total_layers"), summary["total_layers"]):
             self._plan(summary["total_layers"], rec.get("plan_note") or "")
             self._save()
+        self._answered_at_the_printer(rec, state)
         if state in ("finish", "failed") and rec.get("finished_at") is None:
             rec["finished_at"] = now
             rec["result"] = state
-            alert = rec.get("alert")
-            if alert and alert.get("open") and state == "finish" and alert["level"] == "warning":
+            # Nothing is left to pause, resume or stop.
+            if state == "finish":
                 self._close_alert("The print finished.", answer="finished")
+            else:
+                self._close_alert("The print was stopped.", answer="stopped")
             if state == "finish":
                 self.plate = {"state": "occupied", "since": now,
                               "why": "The finished print is on the plate."}
@@ -555,6 +569,33 @@ class PrinterWatch:
             grid, jpeg = self.empty_candidate
             self.empty_candidate = None
             self._store_empty(grid, jpeg)
+
+    def _answered_at_the_printer(self, rec: dict, state) -> None:
+        """An alert about a paused print is over once the print runs again:
+        somebody looked and pressed Resume on the printer itself or in Bambu
+        Handy. Left open, its Stop on a phone still stopped that print."""
+        alert = rec.get("alert")
+        if not alert or not alert.get("open"):
+            return
+        if state == "idle":
+            # The printer forgot the print (it was switched off and on).
+            self._close_alert("The print is over.", answer="finished")
+        elif alert["level"] != "failure":
+            return
+        elif state == "pause" and not alert.get("seen_paused"):
+            # The pause this app sends takes seconds to arrive, so the print
+            # still running is not an answer until it has been seen paused.
+            alert["seen_paused"] = True
+        elif state == "running" and alert.get("seen_paused"):
+            # As act()'s resume: not paused for that again on this print. The
+            # printer's own pause was for something that was put right.
+            if alert.get("source") != "printer_pause" and alert["problem"] not in rec["no_pause"]:
+                rec["no_pause"].append(alert["problem"])
+            self._close_alert("The print was resumed at the printer.", answer="resumed")
+        else:
+            return
+        self._save()
+        self.owner.changed()
 
     def _printer_signals(self, summary: dict, now: float) -> None:
         rec = self.record
@@ -572,9 +613,14 @@ class PrinterWatch:
                                      f"({code}).", now, image=None, source="printer")
         self.hms_seen = codes
         stage = (summary.get("stage") or "").lower()
-        if summary.get("state") == "pause" and any(word in stage for word in PRINTER_FAILURE_STAGES):
+        if summary.get("state") != "pause":
+            rec.pop("pause_told", None)
+        elif any(word in stage for word in PRINTER_FAILURE_STAGES) and rec.get("pause_told") != stage:
+            # Once per pause: the printer stays paused at that stage after
+            # the alert is ignored, and that is not a new problem.
             alert = rec.get("alert")
             if not (alert and alert.get("open") and alert.get("source") == "printer_pause"):
+                rec["pause_told"] = stage
                 self._open_alert("failure", "other", "The printer paused the print itself: " +
                                  f"{summary.get('stage')}.", now, image=None,
                                  source="printer_pause", paused=True)
@@ -609,7 +655,7 @@ class PrinterWatch:
                     and state in ACTIVE and summary.get("chamber_light") is False):
                 rec["light_on"] = True
                 self._save()
-                self.owner.command(self.pid, protocol.light(True))
+                self._want_light = True
             if seen != "ok":
                 return
             if state == "prepare" and not summary.get("layer"):
@@ -868,6 +914,7 @@ class PrinterWatch:
                     if alert and alert.get("id") == pause_alert:
                         alert.update(paused=paused, pause_error=why, pausing=False)
                         self._save()
+            self._light_if_wanted()
         except Exception:  # noqa: BLE001 - a look that broke must not end detection
             log.exception("A print look for %s failed", self.pid)
         finally:
@@ -954,7 +1001,7 @@ class PrinterWatch:
             if settings["light"] and not rec.get("light_on") and summary.get("state") in ACTIVE:
                 rec["light_on"] = True
                 check["note"] = "The chamber light was off, so it was turned on."
-                self.owner.command(self.pid, protocol.light(True))
+                self._want_light = True
         if decision == "unsure":
             self._look_again(rec, summary)
         elif decision == "ok":
@@ -1017,6 +1064,7 @@ class PrinterWatch:
         alert = {"id": f"{rec['id']}-{len(rec['alerts']) + 1}", "level": level, "problem": problem,
                  "summary": summary, "at": now, "image": image, "check": check,
                  "confidence": confidence, "paused": bool(paused), "pause_error": pause_error,
+                 "seen_paused": bool(paused),
                  "source": source, "open": True, "answer": None}
         rec["alert"] = alert
         rec["alerts"].append(alert)

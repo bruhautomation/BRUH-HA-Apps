@@ -62,7 +62,7 @@ function show(view) {
   try { localStorage.setItem("bambu.view", view); } catch (_) { /* storage may be refused in an iframe */ }
   if (view === "files") loadFiles();
   if (view === "printers" && state.data) renderPrinters();
-  if (view === "settings") renderSettings();
+  if (view === "settings") { renderSettings(); loadSlices(); }
   if (view === "studio") connectScreen();
 }
 
@@ -169,6 +169,15 @@ function watchFrame() {
   look();
 }
 
+// What an install under way is doing, or "" with none.
+function installing() {
+  const inst = state.data.studio.install || {};
+  const pct = inst.progress != null ? ` ${inst.progress}%` : "";
+  return { resolving: "Looking up the Bambu Studio release…",
+    downloading: `Downloading Bambu Studio ${inst.version || ""}…${pct}`,
+    extracting: "Unpacking Bambu Studio…" }[inst.phase] || "";
+}
+
 function renderStudio() {
   const s = state.data.studio;
   const box = $("#studioStatus");
@@ -176,11 +185,8 @@ function renderStudio() {
   box.replaceChildren();
   let text = "";
   const buttons = [];
-  if (["resolving", "downloading", "extracting"].includes(inst.phase)) {
-    const pct = inst.progress != null ? ` ${inst.progress}%` : "";
-    text = { resolving: "Looking up the Bambu Studio release…",
-      downloading: `Downloading Bambu Studio ${inst.version || ""}…${pct}`,
-      extracting: "Unpacking Bambu Studio…" }[inst.phase];
+  if (installing()) {
+    text = installing();
   } else if (!s.installed) {
     text = inst.phase === "failed" ? `Bambu Studio could not be installed: ${inst.error}`
       : "Bambu Studio is not installed yet.";
@@ -829,6 +835,12 @@ function spaceTicks(track) {
   });
 }
 
+// A tray as people count them (protocol.tray_name, and the card). An
+// AMS HT holds one spool and its units count from 128; nothing here prints
+// from one (the server refuses it), so a choice of it is disabled.
+const AMS_HT_SLOT = 512;
+const trayName = (slot) => (slot >= AMS_HT_SLOT ? `AMS HT ${Math.floor(slot / 4) - 127}` : `AMS ${slot + 1}`);
+
 function amsBlock(p) {
   const trays = p.ams || [];
   if (!trays.length && !p.external_spool) return null;
@@ -844,7 +856,7 @@ function amsBlock(p) {
     const humid = info.humidity != null ? el("span", { class: `humid h${info.humidity}`,
       title: "AMS humidity: 1 is dry, 5 is wet" }, icon("drop"), `${info.humidity}/5`) : null;
     box.append(el("div", { class: "amsunit" },
-      el("div", { class: "amshead" }, el("b", {}, units.size > 1 ? `AMS ${u + 1}` : "AMS"), humid,
+      el("div", { class: "amshead" }, el("b", {}, u >= 128 ? trayName(u * 4) : units.size > 1 ? `AMS ${u + 1}` : "AMS"), humid,
         info.temp_c != null ? el("span", { class: "hint" }, `${Math.round(info.temp_c)}°`) : null),
       el("div", { class: "spools" }, list.map((t) => spool(t, p.active_tray === t.slot, p)))));
   }
@@ -893,6 +905,7 @@ function storageBlock(p) {
 
 // A size to one decimal; a small file says "<0.1 MB", not "0.0 MB".
 function megabytes(bytes) {
+  if (bytes >= 1e9) return `${(bytes / 1e9).toFixed(1)} GB`;
   return bytes > 0 && bytes < 1e5 ? "<0.1 MB" : `${(bytes / 1e6).toFixed(1)} MB`;
 }
 
@@ -1509,6 +1522,7 @@ function renderSettings() {
     renderSavedPrinters();
     renderWatchSettings();
   }
+  renderStudioVersion();
   renderHa();
   loadBrainSettings();
 }
@@ -1517,13 +1531,74 @@ function renderSavedPrinters() {
   const printers = state.data.printers || [];
   $("#savedPrinters").replaceChildren(...(printers.length ? printers.map((p) => el("div", { class: "srow" },
     el("div", { class: "grow" }, el("b", {}, p.name),
-      el("span", { class: "hint" }, [p.model, p.host, p.serial].filter(Boolean).join(" · "))),
+      el("span", { class: "hint" }, [p.model || "No model set", p.host, p.serial].filter(Boolean).join(" · "))),
     el("span", { class: `pill ${stateTone(p)}` }, el("i", { class: "dot" }), stateWord(p)),
+    el("button", { type: "button", onclick: () => editPrinter(p) }, "Edit"),
     el("button", { type: "button", class: "quiet danger", onclick: async () => {
       if (!confirm(`Remove ${p.name} from BRUH Bambu Studio?`)) return;
       await api(`api/printers/${encodeURIComponent(p.id)}`, { method: "DELETE" }).catch((e) => toast(e.message, true));
       refresh();
     } }, "Remove"))) : [el("p", { class: "hint" }, "No printers yet — find them below, or add one by hand.")]));
+}
+
+// Bambu Studio itself: a new release is fetched when somebody asks for it,
+// because its window closes for it.
+function renderStudioVersion() {
+  const s = state.data.studio;
+  const inst = s.install || {};
+  const note = installing() || (inst.phase === "failed" ? inst.error
+    : !s.installed ? "Not installed yet."
+      : s.pinned ? "Kept at the version set in the app's Configuration tab."
+        : "Update gets the newest release, for new printers and filaments.");
+  $("#studioVersion").replaceChildren(
+    el("div", { class: "grow" }, el("b", {}, s.installed ? `Bambu Studio ${s.version || ""}` : "Bambu Studio"),
+      el("span", { class: "hint", "aria-live": "polite" }, note)),
+    el("button", { type: "button", disabled: Boolean(installing()), onclick: updateStudio },
+      s.installed ? "Update" : "Install"));
+}
+
+async function updateStudio() {
+  if (state.data.studio.installed && !confirm("Look for another Bambu Studio and install it? It is about 220 MB. "
+    + "The Studio tab closes and opens again once it is in, so save your work there first.")) return;
+  try {
+    await api("api/studio/install", { json: {} });
+  } catch (e) { toast(e.message, true); return; }
+  await refresh();
+  while (installing()) {
+    await new Promise((r) => setTimeout(r, 2000));
+    await refresh();
+  }
+  const { version, pinned, install: inst } = state.data.studio;
+  if (inst.phase === "failed") toast(inst.error, true);
+  else if (inst.phase === "ready") {
+    toast(inst.changed ? `Bambu Studio ${version} is installed.`
+      : `Bambu Studio ${version} is ${pinned ? "the version set in the Configuration tab" : "the newest version"}.`);
+  }
+}
+
+// The slices Files leaves out: how much room they take, and the old ones.
+async function loadSlices() {
+  const row = $("#sliceSpace");
+  let r;
+  try { r = await api("api/slices"); } catch (e) { row.hidden = true; return; }
+  row.hidden = !r.files;
+  const old = r.old;
+  row.replaceChildren(
+    el("div", { class: "grow" }, el("b", {}, `Slices: ${r.files} file${r.files === 1 ? "" : "s"}, ${megabytes(r.bytes)}`),
+      el("span", { class: "hint" }, "Kept in /share/bambu/sliced, so printing a file again needs no second slice.")),
+    ...(old.files ? [el("button", { type: "button", onclick: () => deleteSlices(old) }, `Delete ${old.files} old`)] : []));
+}
+
+async function deleteSlices(old) {
+  if (!confirm(`Delete ${old.files} slice${old.files === 1 ? "" : "s"} older than ${old.days} days (${megabytes(old.bytes)})? `
+    + "The models they were made from stay, and are sliced again when you print them. "
+    + "An automation that prints one of these slices by its name stops working.")) return;
+  try {
+    const r = await api("api/slices", { method: "DELETE" });
+    toast(r.left ? `${r.left} could not be deleted. Delete them over Samba, in /share/bambu/sliced.`
+      : `Deleted ${r.deleted} slice${r.deleted === 1 ? "" : "s"}.`, Boolean(r.left));
+  } catch (e) { toast(e.message, true); }
+  loadSlices();
 }
 
 function renderWatchSettings() {
@@ -1612,10 +1687,10 @@ function renderHa() {
       ? el("span", { class: "pill done" }, "installed")
       : el("span", { class: "pill" }, ha.morph_installed ? "copying…" : "Morph is not installed"),
     el("p", { class: "hint" }, ha.morph_installed ? "In Morph, hold Edit and ask for the Bambu printer card, or add:"
-      : "Install the Morph add-on and the card is copied in within two minutes."),
+      : "Morph is part of brAIn. With its Morph dashboard on, the card is copied in within two minutes."),
     ha.morph_installed ? el("pre", { class: "snippet" }, "type: custom:morph-bambu-printer") : null));
   if (ha.entry && !ha.lovelace_card) {
-    cards.prepend(el("p", { class: "warn" }, "The card file is missing: switch install_lovelace_card on in the add-on's Configuration tab."));
+    cards.prepend(el("p", { class: "hint" }, "To have the dashboard card, switch install_lovelace_card on in the app's Configuration tab."));
   }
   box.className = `card ha ${tone}`;
   box.replaceChildren(el("div", { class: "cardhead" }, el("h3", { class: "grow" }, "Integration"),
@@ -1650,13 +1725,34 @@ async function restartHa() {
   } catch (e) { toast(e.message, true); }
 }
 
+// The one form adds a printer and edits a saved one: empty, or holding `p`.
+// A saved printer keeps its serial number, and its access code when none is typed.
+function printerForm(p = null) {
+  const form = $("#printerForm");
+  form.reset();
+  form.dataset.editing = p ? p.id : "";
+  form.serial.readOnly = Boolean(p);
+  form.access_code.required = !p;
+  form.access_code.placeholder = p ? "Leave empty to keep the saved one" : "";
+  $("#codeHint").hidden = true;
+  $("#addTitle").textContent = p ? `Edit ${p.name}` : "Add a printer by hand";
+  if (p) for (const key of ["name", "model", "host", "serial"]) form[key].value = p[key] || "";
+  return form;
+}
+
+function editPrinter(p) {
+  const form = printerForm(p);
+  $("#addPrinter").open = true;
+  $("#addPrinter").scrollIntoView({ behavior: "smooth", block: "center" });
+  form.name.focus({ preventScroll: true });
+}
+
 async function savePrinter(e) {
   e.preventDefault();
   const data = Object.fromEntries(new FormData(e.target));
   try {
     const r = await api("api/printers", { json: data });
-    e.target.reset();
-    $("#codeHint").hidden = true;
+    printerForm();
     $("#addPrinter").open = false;
     toast("Printer saved; connecting…");
     refresh();
@@ -1673,8 +1769,8 @@ async function confirmConnected(row) {
     const p = (state.data.printers || []).find((x) => x.id === row.id);
     if (p && p.online) { toast(`Connected to ${p.name}.`); return; }
     if (i === 9) {
-      toast(`${row.name} has not answered${p && p.connection_error ? `: ${p.connection_error}` : ""}. `
-        + "Check the access code, and that LAN mode and Developer mode are on.", true);
+      toast(p && p.connection_error ? `${row.name}: ${p.connection_error}`
+        : `${row.name} has not answered. Check the access code, and that LAN mode and Developer mode are on.`, true);
     }
   }
 }
@@ -1726,12 +1822,14 @@ function renderScan(job) {
 }
 
 function startAdd(f) {
-  const form = $("#printerForm");
-  form.name.value = f.model ? `Bambu ${f.model}` : "";
+  const form = printerForm();
+  // Two printers of one name cannot be told apart by it, in a service call or by voice.
+  const name = f.model ? `Bambu ${f.model}` : "";
+  const taken = ((state.data && state.data.printers) || []).some((p) => p.name.toLowerCase() === name.toLowerCase());
+  form.name.value = taken ? `${name} ${f.serial.slice(-4)}` : name;
   form.model.value = f.model || "";
   form.host.value = f.host;
   form.serial.value = f.serial;
-  form.access_code.value = "";
   $("#codeHint").textContent = CODE_WHERE;
   $("#codeHint").hidden = false;
   $("#addPrinter").open = true;
@@ -1889,7 +1987,9 @@ function sliceState(f) {
   const figures = said(f.seconds, f.grams);
   if (isSliced(f)) {
     const what = f.sliced ? "Sliced" : "Slice ready";
-    return { line: figures ? `${what} · ${figures}` : `${what} · time and weight not known`, tone: "", button: "Print" };
+    // Print sends one plate, so the figures of several say that they are.
+    const plates = ((f.sliced ? f.plates : f.slice_plates) || []).length;
+    return { line: figures ? `${what} · ${plates > 1 ? `all ${plates} plates ` : ""}${figures}` : `${what} · time and weight not known`, tone: "", button: "Print" };
   }
   return { line: `Not sliced yet · estimate ${figures || "after slicing"}`,
     tone: "none", button: "Slice & print" };
@@ -2063,9 +2163,9 @@ function optionInput(o, value, prefix) {
 
 // `values` is what is set already (a part's print settings). `slice` false
 // leaves the slicer options out (a file already sliced keeps its own).
-function buildOptions(box, catalog, values = {}, { slice = true, start: starting = true } = {}) {
+function buildOptions(box, catalog, values = {}, { slice = true, start: starting = true, copies = true } = {}) {
   const start = el("div", { class: "optgrid" },
-    catalog.start.filter((o) => o.kind !== "bool").map((o) => optionInput(o, values[o.key], "o:")));
+    catalog.start.filter((o) => o.kind !== "bool" && (copies || o.key !== "copies")).map((o) => optionInput(o, values[o.key], "o:")));
   const toggles = el("div", { class: "opttoggles" },
     catalog.start.filter((o) => o.kind === "bool").map((o) => optionInput(o, values[o.key], "o:")));
   // Slicing alone starts nothing, so the start options are left out.
@@ -2112,6 +2212,53 @@ function readOptions(form) {
 // filament profile follows the tray picked here.
 function bareModel(f) { return !f.sliced && !f.project; }
 
+// The slice made earlier from this file (`sliced_path`), offered as it is so
+// a reprint is not a second slice. It is for one kind of printer, one
+// material and the plates it holds, so what does not suit what is picked
+// says why and the file is sliced again. "" when it suits.
+function sliceMisfit(f) {
+  const form = $("#printForm");
+  if (!(f.slice_printers || []).includes(form.printer.value)) return "for another printer or nozzle";
+  if (!(f.slice_plates || []).includes(Number(form.plate.value))) return "of another plate";
+  const copies = form.elements["o:copies"];
+  if (copies && Number(copies.value) > 1) return "one copy";
+  const use = f.filament_use || [];
+  if (bareModel(f) && use.length === 1 && use[0].type) {
+    const printer = state.data.printers.find((p) => p.id === form.printer.value) || {};
+    const tray = form.slot.value === "external" ? printer.external_spool
+      : (printer.ams || []).find((t) => String(t.slot) === form.slot.value);
+    const type = (tray && tray.type) || "PLA";
+    if (type.toUpperCase() !== use[0].type.toUpperCase()) return `for ${filamentType(use[0].type)}`;
+  }
+  return "";
+}
+
+// Draws the tick for that slice, and leaves out what it makes no use of.
+function offerSlice(f) {
+  const form = $("#printForm"), row = $("#printSliceRow"), box = form.use_slice;
+  const offered = Boolean(f && f.sliced_path && !$("#printDialog").dataset.sliceOnly);
+  const misfit = offered ? sliceMisfit(f) : "";
+  row.hidden = !offered;
+  box.disabled = Boolean(misfit);
+  box.checked = offered && !misfit && row.dataset.off !== "1";
+  if (offered) {
+    const use = (f.plate_use || {})[Number(form.plate.value)] || f;
+    const known = [use.seconds ? duration(Math.round(use.seconds / 60)) : null, use.grams ? `${use.grams}\u00a0g` : null]
+      .filter(Boolean).join(" · ");
+    $("span", row).textContent = `Print the slice made earlier${known ? ` (${known})` : ""}`
+      + (misfit ? `: it is ${misfit}, so this is sliced again` : "");
+    $("#printNote").textContent = box.checked ? "It prints as it was sliced. Untick the slice to choose other settings."
+      : bareModel(f) ? SLICED_FIRST.bare : SLICED_FIRST.project;
+  }
+  const more = $(".optmore", $("#printOptions"));
+  if (more) more.hidden = box.checked;
+}
+
+const SLICED_FIRST = {
+  bare: "It is sliced first with Bambu Studio's profiles for this printer, the filament you pick and the settings below.",
+  project: "It is sliced first with the settings saved in the project.",
+};
+
 function fillFilaments(f) {
   const bare = f && bareModel(f);
   $("#printFilamentRow").hidden = !bare;
@@ -2120,8 +2267,8 @@ function fillFilaments(f) {
   const printer = state.data.printers.find((p) => p.id === $("#printPrinter").value) || {};
   const trays = printer.ams || [];
   $("#printFilament").replaceChildren(
-    ...trays.map((t) => el("option", { value: String(t.slot), selected: printer.active_tray === t.slot },
-      `AMS ${t.slot + 1}: ${[t.name || filamentType(t.type)].filter(Boolean).join(" ")}${t.remaining != null ? ` · ${t.remaining}%` : ""}`)),
+    ...trays.map((t) => el("option", { value: String(t.slot), selected: printer.active_tray === t.slot, disabled: t.slot >= AMS_HT_SLOT },
+      `${trayName(t.slot)}: ${[t.name || filamentType(t.type)].filter(Boolean).join(" ")}${t.remaining != null ? ` · ${t.remaining}%` : ""}`)),
     el("option", { value: "external" }, printer.external_spool
       ? `External spool: ${filamentType(printer.external_spool.type)}` : "External spool (PLA)"));
 }
@@ -2136,21 +2283,28 @@ async function openPrintDialog({ title, printers, file, stored, sliced, sliceOnl
   $("#printPrinter").replaceChildren(...printers.map((p) => el("option", { value: p.id },
     `${p.name} (${p.online ? STATE_WORDS[p.state] || p.state || "online" : "offline"})`)));
   $("#printPrinter").onchange = () => fillFilaments(file);
+  $("#printSliceRow").dataset.off = "";
+  $("#printForm").onchange = (e) => {
+    if (e.target.name === "use_slice") $("#printSliceRow").dataset.off = e.target.checked ? "" : "1";
+    offerSlice(file);
+  };
   fillFilaments(file);
-  $("#printForm").plate.value = (file && file.plates && file.plates[0]) || 1;
+  const plates = file && ((file.plates || []).length ? file.plates : file.slice_plates);
+  $("#printForm").plate.value = (plates && plates[0]) || 1;
   $("#printPicture").replaceChildren(file ? filePicture(file)
     : stored && stored.picture ? el("img", { class: "fthumb", src: stored.picture, alt: "" }) : "");
   $("#printNote").textContent = sliceOnly
     ? "It is sliced with Bambu Studio's profiles for this printer, the filament you pick and the settings below, and waits here with its slice until you print it."
+    : stored ? "It is sliced already, so it prints as it was sliced."
     : sliced ? "It is sliced already, so it prints as it was sliced (more than one copy slices it again)."
-    : file && bareModel(file) ? "It is sliced first with Bambu Studio's profiles for this printer, the filament you pick and the settings below."
-      : "It is sliced first with the settings saved in the project.";
+    : file && bareModel(file) ? SLICED_FIRST.bare : SLICED_FIRST.project;
   try {
     buildOptions($("#printOptions"), await optionCatalog(), {},
-      { slice: Boolean(file && bareModel(file)), start: !sliceOnly });
+      { slice: Boolean(file && bareModel(file)), start: !sliceOnly, copies: !stored });
   } catch (e) { $("#printOptions").replaceChildren(el("p", { class: "warn" }, e.message)); }
   if (file) dlg.dataset.file = file.path;
   dlg.dataset.bare = file && bareModel(file) ? "1" : "";
+  offerSlice(file);
   dlg.showModal();
 }
 
@@ -2195,7 +2349,8 @@ async function submitPrint(e) {
   }
   const job = { file: dlg.dataset.file, printer: f.get("printer"),
     plate: Number(f.get("plate")), use_ams: f.get("use_ams") === "on", ...start };
-  if (Object.keys(settings).length) job.settings = settings;
+  if (f.get("use_slice") === "on") job.use_slice = true;
+  else if (Object.keys(settings).length) job.settings = settings;
   if (dlg.dataset.bare) {
     delete job.use_ams;
     job.slot = f.get("slot") === "external" ? "external" : Number(f.get("slot"));
@@ -2257,6 +2412,7 @@ async function refresh() {
 
 document.querySelectorAll(".tab").forEach((t) => t.addEventListener("click", () => show(t.dataset.view)));
 $("#printerForm").addEventListener("submit", savePrinter);
+$("#addPrinter").addEventListener("toggle", (e) => { if (!e.target.open && $("#printerForm").dataset.editing) printerForm(); });
 $("#scanBtn").addEventListener("click", () => scanPrinters());
 $("#screenRetry").addEventListener("click", reloadFrame);
 $("#scanForm").addEventListener("submit", (e) => { e.preventDefault(); scanPrinters($("#scanSubnet").value.trim()); });
