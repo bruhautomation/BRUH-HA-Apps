@@ -17,7 +17,10 @@ adds or removes it. What a house has read lives apart, in /data.
 """
 from __future__ import annotations
 
+import contextlib
 import json
+import logging
+import math
 import os
 import re
 import secrets
@@ -34,6 +37,7 @@ TRASH_DAYS = 30
 HIDDEN = (".incoming", ".work", ".trash")
 FAILED_DIR = "could-not-read"
 _LOCK = threading.Lock()
+_LOG = logging.getLogger("books.library")
 
 
 def write_json(path: str, data) -> None:
@@ -57,10 +61,23 @@ def write_json(path: str, data) -> None:
             raise
 
 
+def finite(value) -> int | float | None:
+    """A number a browser can read back, or None. Python writes NaN and
+    Infinity into JSON, and one of them in a listing makes the page refuse
+    all of it."""
+    if isinstance(value, bool) or not isinstance(value, (int, float)):
+        return None
+    try:
+        return value if math.isfinite(value) else None
+    except OverflowError:                # a whole number too long to be a float
+        return None
+
+
 def read_json(path: str, default):
     try:
         with open(path, encoding="utf-8") as fh:
-            data = json.load(fh)
+            data = json.load(fh, parse_constant=lambda name: None,
+                             parse_float=lambda text: finite(float(text)))
     except (OSError, ValueError):
         return default
     return data if isinstance(data, type(default)) else default
@@ -95,6 +112,33 @@ def guess_from_name(filename: str) -> dict:
     return {"title": clean_text(stem) or "Untitled", "series": "", "number": None}
 
 
+def _whole(book: dict) -> bool:
+    """Is everything the shelf and the readers look at in this book.json?
+
+    A book.json written by hand for a .bruhbook names the same things in a
+    shorter way (a page is a file's name, or a number). That is for ingest.py
+    to read: shown as it is, it broke the shelf for every other book.
+    """
+    def rows(value, name) -> bool:
+        return isinstance(value, list) and bool(value) and all(
+            isinstance(row, dict) and isinstance(row.get(name), str) for row in value)
+
+    def numbers(row, *names) -> bool:
+        return all(finite(row.get(name, 0)) is not None for name in names)
+
+    if book["kind"] == "pages":
+        return rows(book.get("pages"), "image") and all(numbers(p, "w", "h") for p in book["pages"])
+    if book["kind"] == "novel":
+        return rows(book.get("chapters"), "file") and rows(book["chapters"], "title") \
+            and all(numbers(c, "words") for c in book["chapters"])
+    video = book.get("video")
+    return isinstance(video, dict) and isinstance(video.get("file"), str) \
+        and finite(video.get("duration")) is not None \
+        and isinstance(video.get("pages"), list) and bool(video["pages"]) \
+        and all(isinstance(p, dict) and finite(p.get("start")) is not None
+                and finite(p.get("end")) is not None for p in video["pages"])
+
+
 class Library:
     def __init__(self, root: str, data_dir: str):
         self.root = root
@@ -103,6 +147,7 @@ class Library:
         self.rev = 1
         self.progress: dict = read_json(self.progress_path, {})
         self._progress_dirty = False
+        self._left_out: set[str] = set()     # folders the log has already named
         for name in HIDDEN:
             os.makedirs(os.path.join(root, name), exist_ok=True)
 
@@ -145,6 +190,14 @@ class Library:
             book = read_json(os.path.join(self.root, name, "book.json"), {})
             if book.get("kind") not in KINDS:
                 continue
+            if not _whole(book):
+                if name not in self._left_out:
+                    self._left_out.add(name)
+                    _LOG.warning("The folder %s is left off the shelf: its book.json is not one "
+                                 "this app wrote. Zip the folder as %s.bruhbook and drop that in "
+                                 "the library folder instead.", name, name)
+                continue
+            self._left_out.discard(name)
             book["id"] = name
             found[name] = self._normal(book)
         if found != self.books:
@@ -156,8 +209,7 @@ class Library:
         book["title"] = clean_text(book.get("title")) or "Untitled"
         book["author"] = clean_text(book.get("author"))
         book["series"] = clean_text(book.get("series"))
-        number = book.get("number")
-        book["number"] = number if isinstance(number, (int, float)) else None
+        book["number"] = finite(book.get("number"))
         if book.get("shelf") not in SHELVES:
             book["shelf"] = "grownups" if book["kind"] == "novel" else "kids"
         book.setdefault("added", 0)
@@ -213,10 +265,9 @@ class Library:
                 book[key] = clean_text(changes[key])
         if "number" in changes:
             try:
-                book["number"] = None if changes["number"] in ("", None) else float(changes["number"])
-                if book["number"] is not None and book["number"] == int(book["number"]):
-                    book["number"] = int(book["number"])
-            except (TypeError, ValueError):
+                number = None if changes["number"] in ("", None) else float(changes["number"])
+                book["number"] = int(number) if number is not None and number == int(number) else number
+            except (TypeError, ValueError, OverflowError):
                 pass
         if changes.get("shelf") in SHELVES:
             book["shelf"] = changes["shelf"]
@@ -230,9 +281,41 @@ class Library:
         os.replace(source, target)
         os.utime(target, None)
         self.books.pop(book_id, None)
-        self.progress.pop(book_id, None)
+        read = self.progress.pop(book_id, None)
+        if read:
+            with contextlib.suppress(OSError):       # the book matters, its place less
+                write_json(os.path.join(target, "progress.json"), read)
         self._progress_dirty = True
         self.rev += 1
+
+    def removed(self) -> list[dict]:
+        """The books still in .trash, the last one removed first."""
+        found = []
+        for name in os.listdir(os.path.join(self.root, ".trash")):
+            folder = os.path.join(self.root, ".trash", name)
+            book = read_json(os.path.join(folder, "book.json"), {})
+            book_id, _, when = name.partition(".")
+            if ID_RE.match(book_id) and when.isdigit() and book.get("kind") in KINDS and _whole(book):
+                left = TRASH_DAYS - (time.time() - os.path.getmtime(folder)) / 86400
+                found.append({"name": name, "title": clean_text(book.get("title")) or "Untitled",
+                              "at": int(when), "days": max(1, math.ceil(left))})
+        return sorted(found, key=lambda book: book["at"], reverse=True)
+
+    def put_back(self, name: str) -> dict:
+        """A removed book on the shelf again, with how far it was read."""
+        if name not in [book["name"] for book in self.removed()]:
+            raise KeyError(name)
+        book_id = self.new_id(name.partition(".")[0])
+        folder = os.path.join(self.root, book_id)
+        os.replace(os.path.join(self.root, ".trash", name), folder)
+        read = read_json(os.path.join(folder, "progress.json"), {})
+        if read:
+            self.progress[book_id] = read
+            self._progress_dirty = True
+            with contextlib.suppress(OSError):
+                os.unlink(os.path.join(folder, "progress.json"))
+        self.scan()
+        return self.books[book_id]
 
     def empty_old_trash(self) -> None:
         trash = os.path.join(self.root, ".trash")
@@ -256,7 +339,7 @@ class Library:
             raise KeyError(book_id)
         try:
             fraction = min(1.0, max(0.0, float(data.get("frac", 0))))
-        except (TypeError, ValueError):
+        except (TypeError, ValueError, OverflowError):
             fraction = 0.0
         entry = {"frac": round(fraction, 4), "done": bool(data.get("done")),
                  "at": int(time.time())}
@@ -264,8 +347,8 @@ class Library:
         if isinstance(position, dict):
             kept = {}
             for key in ("page", "chapter", "t", "frac"):
-                value = position.get(key)
-                if isinstance(value, (int, float)) and not isinstance(value, bool):
+                value = finite(position.get(key))
+                if value is not None:
                     kept[key] = round(float(value), 4)
             entry["pos"] = kept
         previous = self.progress.get(book_id) or {}

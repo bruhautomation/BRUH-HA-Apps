@@ -76,8 +76,6 @@ html { background: var(--night-1); }
    screen are measured by the screen and not by the page. */
 html.standalone { min-height: calc(100% + env(safe-area-inset-top, 0px)); }
 html.standalone #sky, html.standalone #reader, html.standalone #layer { bottom: auto; height: 100vh; }
-#reader:fullscreen { width: 100%; height: 100%; }
-#reader:-webkit-full-screen { width: 100%; height: 100%; }
 body {
   margin: 0;
   font-family: var(--round);

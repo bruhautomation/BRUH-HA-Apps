@@ -13,6 +13,7 @@
   const KIND_NAMES = { video: 'Video storybook', pages: 'Picture book', novel: 'Novel' };
   let uploads = [];
   let jobs = [];
+  let removed = [];
   let poll = null;
   let seenRev = 0;
 
@@ -134,14 +135,34 @@
   function removeBook(book) {
     return BB.dialog((box, close) => {
       box.append(el('h2', {}, `Take “${book.title}” off the shelf?`),
-        el('p', { class: 'dim' }, 'It is kept for 30 days in the library folder’s .trash, in case this was a slip.'),
+        el('p', { class: 'dim' }, 'It is kept for 30 days, in case this was a slip. Put it back from Taken off the shelf, on this page.'),
         el('div', { class: 'row end' },
           el('button', { class: 'btn ghost', autofocus: true, onclick: () => close(false) }, 'Keep it'),
           el('button', { class: 'btn danger', onclick: async () => {
-            try { await BB.api('manage/books/' + book.id, { method: 'DELETE' }); await BB.refresh(); close(true); }
+            try { await BB.api('manage/books/' + book.id, { method: 'DELETE' }); await BB.refresh(); await lookForRemoved(); close(true); }
             catch (error) { BB.toast(error.message); }
           } }, 'Take it off')));
     });
+  }
+
+  async function lookForRemoved() {
+    try { removed = (await BB.api('manage/removed')).removed; } catch (_) { /* the list as it was */ }
+  }
+
+  function removedRow(book) {
+    return el('div', { class: 'manage-row' },
+      el('div', { class: 'manage-words' },
+        el('strong', {}, book.title),
+        el('span', { class: 'dim' }, `Kept for ${book.days} more ${book.days === 1 ? 'day' : 'days'}`)),
+      el('div', { class: 'manage-actions' },
+        el('button', { class: 'btn ghost small', onclick: async () => {
+          try {
+            await BB.api('manage/removed/' + book.name, { method: 'POST' });
+            await BB.refresh();
+          } catch (error) { BB.toast(error.message); }
+          await lookForRemoved();
+          paint();
+        } }, 'Put back')));
   }
 
   /* Where a video's pages turn. The app finds them itself; this is for the
@@ -158,7 +179,7 @@
       const draw = () => {
         starts = [...new Set(starts.map((s) => Math.round(s * 100) / 100))].filter((s) => s >= 0).sort((a, b) => a - b);
         if (starts[0] !== 0) starts.unshift(0);
-        status.textContent = `${starts.length} pages`;
+        status.textContent = BB.pages(starts.length);
         list.replaceChildren(...starts.map((start, index) => el('div', { class: 'turn-row' },
           el('button', { class: 'btn ghost small grow', title: 'Play from two seconds before this turn', onclick: () => { video.currentTime = Math.max(0, start - 2); video.play(); } },
             `Page ${index + 1}`, el('span', { class: 'dim' }, clock(start))),
@@ -206,7 +227,7 @@
       el('div', { class: 'manage-words' },
         el('strong', {}, book.title),
         el('span', { class: 'dim' }, [KIND_NAMES[book.kind], book.series && `${book.series}${book.number != null ? ' ' + book.number : ''}`,
-          book.kind === 'video' ? `${book.count} pages` : null,
+          book.kind === 'video' ? BB.pages(book.count) : null,
           book.shelf === 'kids' ? 'Kids’ shelf' : 'Grown-ups’ shelf'].filter(Boolean).join(' · '))),
       el('div', { class: 'manage-actions' },
         book.kind === 'video' ? el('button', { class: 'btn ghost small', onclick: () => editPages(book) }, 'Page turns') : null,
@@ -248,7 +269,10 @@
             el('li', {}, 'New books go on the kids’ shelf, except novels. Details moves a book between shelves.'))),
         el('section', { class: 'card' },
           el('h2', {}, `On the shelf (${books.length})`),
-          books.length ? books.map(bookRow) : el('p', { class: 'dim' }, 'Nothing yet.'))));
+          books.length ? books.map(bookRow) : el('p', { class: 'dim' }, 'Nothing yet.')),
+        removed.length ? el('section', { class: 'card' },
+          el('h2', {}, `Taken off the shelf (${removed.length})`),
+          removed.map(removedRow)) : null));
   }
 
   BB.renderManage = function (options) {
@@ -256,6 +280,6 @@
     paint();
     // A look (#/look/manage) draws the screen from what any reader may
     // know and asks the server nothing only a manager may ask.
-    if (!(options && options.look)) watch();
+    if (!(options && options.look)) { watch(); lookForRemoved().then(paint); }
   };
 }());

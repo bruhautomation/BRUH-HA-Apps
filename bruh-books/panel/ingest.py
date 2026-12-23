@@ -25,7 +25,7 @@ import shutil
 import zipfile
 from xml.etree import ElementTree
 
-from PIL import Image
+from PIL import Image, ImageOps
 
 import pagebreaks
 import pictureframe
@@ -47,8 +47,11 @@ MAX_IMAGE_BYTES = 80 * 1024 * 1024
 MAX_AUDIO_BYTES = 200 * 1024 * 1024
 MAX_PACKAGE_VIDEO_BYTES = 8 * 1024 * 1024 * 1024
 # Streams a browser (Safari on an iPad above all) plays from an mp4 as they
-# are; anything else is re-encoded once, here, instead of failing there.
-COPY_VIDEO = {"h264", "hevc"}
+# are; anything else is re-encoded once, here, instead of failing there. The
+# codec's name is not enough: H.264 made from a folder of PNGs is 4:4:4, which
+# decodes on a computer and shows a black picture on a tablet.
+COPY_VIDEO = {"h264": {"yuv420p", "yuvj420p"},
+              "hevc": {"yuv420p", "yuvj420p", "yuv420p10le"}}
 COPY_AUDIO = {"aac", "mp3"}
 Image.MAX_IMAGE_PIXELS = 120_000_000
 
@@ -78,6 +81,12 @@ def _save_picture(source, target: str, long_side: int) -> tuple[int, int]:
     """Any image in, a JPEG of at most `long_side` out. Answers its size."""
     with Image.open(source) as picture:
         picture.load()
+        # A phone saves a photo as its sensor saw it, with a note of which way
+        # is up; the note does not survive the saving below, so it is used here.
+        try:
+            picture = ImageOps.exif_transpose(picture)
+        except Exception:  # noqa: BLE001 - a note that cannot be read is no note
+            pass
         if picture.mode not in ("RGB", "L"):
             flat = Image.new("RGB", picture.size, "white")
             rgba = picture.convert("RGBA")
@@ -214,7 +223,7 @@ async def build_video(source: str, work: str, meta: dict, say, given_pages=None)
     if not video:
         raise IngestError("This file has no picture in it, so it is not a video book.")
     target = os.path.join(work, "video.mp4")
-    copy = (video.get("codec_name") in COPY_VIDEO
+    copy = (video.get("pix_fmt") in COPY_VIDEO.get(video.get("codec_name"), ())
             and (not audio or audio.get("codec_name") in COPY_AUDIO))
     common = ["ffmpeg", "-nostdin", "-v", "error", "-protocol_whitelist", "file", "-y",
               "-i", source, "-map", "0:v:0", "-map", "0:a:0?", "-sn", "-dn",
@@ -227,7 +236,9 @@ async def build_video(source: str, work: str, meta: dict, say, given_pages=None)
         say("Converting the video so every tablet can play it (this can take a while)")
         code, _, err = await _run(
             *common, "-c:v", "libx264", "-preset", "veryfast", "-crf", "20",
-            "-pix_fmt", "yuv420p", "-c:a", "aac", "-b:a", "160k", target, timeout=6 * 3600)
+            # 4:2:0 needs an even width and height: an odd one loses a line.
+            "-pix_fmt", "yuv420p", "-vf", "crop=trunc(iw/2)*2:trunc(ih/2)*2",
+            "-c:a", "aac", "-b:a", "160k", target, timeout=6 * 3600)
     if code != 0 or not os.path.exists(target):
         _LOG.warning("ffmpeg failed: %s", err.decode("utf-8", "replace")[-400:])
         raise IngestError("This video could not be prepared for playing.")
@@ -263,6 +274,20 @@ async def build_video(source: str, work: str, meta: dict, say, given_pages=None)
 
 
 # -- pictures ------------------------------------------------------------------
+
+# What a program writes in a PDF or an EPUB when nobody gave it a title or an
+# author ("untitled" by "anonymous" is ReportLab, "Microsoft Word - x.docx" is
+# printing to PDF). The file's own name says more.
+_NO_NAME = re.compile(
+    r"\(?(untitled|unspecified|unknown|anonymous)( document)?( \d+)?\)?"
+    r"|microsoft \w+ - .*|.*\.(docx?|odt|rtf|pptx?|pub|pages|indd|pdf|html?|tex)", re.I)
+
+
+def _named(value) -> str:
+    """A title or an author from inside a file, unless it is a placeholder."""
+    text = clean_text(value)
+    return "" if _NO_NAME.fullmatch(text) else text
+
 
 _WORD = re.compile(r'<word xMin="([\d.-]+)" yMin="([\d.-]+)" xMax="([\d.-]+)" yMax="([\d.-]+)">'
                    r"(.*?)</word>", re.S)
@@ -433,11 +458,11 @@ async def build_pdf(source: str, work: str, meta: dict, say, name: str = "") -> 
             with open(os.path.join(work, words_name), "w", encoding="utf-8") as fh:
                 json.dump(words[:5000], fh, ensure_ascii=False, separators=(",", ":"))
             pages[index]["words"] = words_name
-    title = clean_text(facts.get("Title", ""))
+    title = _named(facts.get("Title", ""))
     book = {"kind": "pages", "shelf": "kids", "pages": pages, "layout": _layout(pages),
             "booklet": booklet,
             "title": title if len(title) > 2 else meta.get("title") or "Untitled",
-            "author": meta.get("author") or clean_text(facts.get("Author", "")),
+            "author": meta.get("author") or _named(facts.get("Author", "")),
             "series": meta.get("series", ""), "number": meta.get("number")}
     book.update(make_cover(os.path.join(work, pages[0]["image"]), work))
     return book
@@ -535,8 +560,8 @@ def _build_text_sync(source: str, work: str, meta: dict, extension: str) -> dict
         with open(source, encoding="utf-8", errors="replace") as fh:
             parsed = texts.read_markdown(fh.read(32 * 1024 * 1024))
     book = {"kind": "novel", "shelf": "grownups",
-            "title": clean_text(parsed["title"]) or meta.get("title") or "Untitled",
-            "author": clean_text(parsed["author"]) or meta.get("author", ""),
+            "title": _named(parsed["title"]) or meta.get("title") or "Untitled",
+            "author": _named(parsed["author"]) or meta.get("author", ""),
             "series": meta.get("series", ""), "number": meta.get("number"),
             "chapters": _store_chapters(parsed, work)}
     if parsed.get("cover"):
@@ -719,10 +744,10 @@ def _package_novel(archive, base: str, wanted: dict, work: str, named: dict) -> 
             raise IngestError(f"Chapter {index} names a file that is not in the book.")
         source = archive.read(info).decode("utf-8", "replace")
         if info.filename.lower().endswith(TEXT_TYPES):
-            parsed = texts.read_markdown(source)
-            body = "".join(c["html"] for c in parsed["chapters"])
-            words = sum(c["words"] for c in parsed["chapters"])
-            title = parsed["title"]
+            title, source = texts.front_matter(source)
+            chapter = texts.markdown_chapter(source)
+            body, words = chapter["html"], chapter["words"]
+            title = title or chapter["title"]
         else:
             body, words = texts.clean_html(source)
             title = ""

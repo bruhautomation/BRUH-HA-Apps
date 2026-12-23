@@ -16,12 +16,15 @@
   let current = null;
 
   /* Full screen, where a browser has it (an iPad does, an iPhone does not).
-     Safari kept its own names for these for years. */
+     Safari kept its own names for these for years. The whole page is asked
+     for, not #reader: only what is inside the full-screen element is drawn,
+     and dialogs, toasts and a held word are in #layer, beside it. */
   const fullScreen = {
     can: () => Boolean(document.fullscreenEnabled || document.webkitFullscreenEnabled),
     on: () => Boolean(document.fullscreenElement || document.webkitFullscreenElement),
-    enter(node) {
+    enter() {
       try {
+        const node = document.documentElement;
         const ask = node.requestFullscreen || node.webkitRequestFullscreen;
         const asked = ask && ask.call(node);
         if (asked && asked.catch) asked.catch(() => {});
@@ -69,7 +72,7 @@
       BB.haptic();
       // A book takes the whole screen, browser bars and all, where the
       // browser allows it. This tap is what lets it ask.
-      if (!fullScreen.on()) fullScreen.enter(root);
+      if (!fullScreen.on()) fullScreen.enter();
       root.replaceChildren();
       const context = {
         book, root, startAt,
@@ -200,10 +203,10 @@
       onclick: (event) => { event.stopPropagation(); BB.haptic('soft'); leave(); } }, icon('home'));
   }
 
-  function fullscreenButton(root) {
+  function fullscreenButton() {
     if (!fullScreen.can()) return null;
     return el('button', { class: 'round', 'aria-label': 'Full screen', onclick: () => {
-      if (fullScreen.on()) fullScreen.leave(); else fullScreen.enter(root);
+      if (fullScreen.on()) fullScreen.leave(); else fullScreen.enter();
     } }, icon('full'));
   }
 
@@ -491,7 +494,7 @@
     const stage = el('div', { class: 'vstage' }, around.node, video, turnButton);
     const top = el('div', { class: 'rbar top' },
       el('span', { class: 'home-gap' }),
-      el('span', { class: 'rtitle' }, book.title), counter, fillButton, fullscreenButton(root));
+      el('span', { class: 'rtitle' }, book.title), counter, fillButton, fullscreenButton());
     const bottom = el('div', { class: 'rbar bottom vbar' },
       el('button', { class: 'round', 'aria-label': 'Page before', onclick: (event) => { event.stopPropagation(); back(); } }, icon('back')),
       el('button', { class: 'round', 'aria-label': 'Read this page again', onclick: (event) => { event.stopPropagation(); go(page); } }, icon('again')),
@@ -531,6 +534,12 @@
       play();
       remember();
       paint();
+    }
+
+    /* The page after this one, for a swipe or an arrow in the middle of a
+       page. After the last page there is none: go() would start it again. */
+    function on() {
+      if (waiting) turn(); else if (page < last) go(page + 1);
     }
 
     function back() {
@@ -674,7 +683,7 @@
     video.addEventListener('error', () => BB.toast('This video would not play.'));
     gestures(stage, {
       // A swipe turns the page like the paper books; a tap is the big button.
-      onNext: () => (waiting ? turn() : go(page + 1)),
+      onNext: on,
       onPrev: back,
       onTap: () => {
         if (waiting) { turn(); return; }
@@ -684,7 +693,7 @@
     });
     root.addEventListener('pointermove', (event) => { if (event.pointerType === 'mouse' && !waiting && !video.paused) bars.show(); }, { signal: life.signal });
     keys({
-      ' ': togglePlay, Enter: togglePlay, ArrowRight: () => (waiting ? turn() : go(page + 1)),
+      ' ': togglePlay, Enter: togglePlay, ArrowRight: on,
       ArrowLeft: back, Escape: leave,
     }, life.signal);
 
@@ -830,7 +839,7 @@
     } }) : null;
     const top = el('div', { class: 'rbar top' },
       el('span', { class: 'home-gap' }),
-      el('span', { class: 'rtitle' }, book.title), counter, layoutButton, fillButton, soundButton, fullscreenButton(root));
+      el('span', { class: 'rtitle' }, book.title), counter, layoutButton, fillButton, soundButton, fullscreenButton());
     const bottom = el('div', { class: 'rbar bottom' },
       el('button', { class: 'round', 'aria-label': 'Page before', onclick: () => step(-1) }, icon('back')),
       slider,
@@ -1097,7 +1106,7 @@
       el('span', { class: 'rtitle' }, book.title),
       el('button', { class: 'round', 'aria-label': 'Chapters', onclick: contents }, icon('list')),
       el('button', { class: 'round letters', 'aria-label': 'How the page looks', onclick: looks }, 'Aa'),
-      fullscreenButton(root));
+      fullscreenButton());
     root.append(stage, top, homeButton());
     const bars = chrome(root, { linger: 3000 });
 
@@ -1164,8 +1173,14 @@
       // Cleaned on the server when the book was made (texts.py): only plain
       // text tags are left in it.
       flow.innerHTML = data.html;
-      const first = flow.firstElementChild;
-      if (!first || !/^H[1-3]$/.test(first.tagName)) flow.prepend(el('h1', {}, data.title));
+      // The chapter's name, unless the book prints it itself: a heading with
+      // no words before it, however many boxes it sits in (Calibre's do), or
+      // one that says the name under a line like "Chapter 1".
+      const heading = flow.querySelector('h1, h2, h3');
+      const before = document.createRange();
+      before.setStart(flow, 0);
+      if (heading) before.setEndBefore(heading);
+      if (!heading || (before.toString().trim() && heading.textContent.trim() !== data.title)) flow.prepend(el('h1', {}, data.title));
       flow.querySelectorAll('img').forEach((picture) => {
         picture.src = BB.fileUrl(book, picture.getAttribute('src'));
         picture.addEventListener('load', () => layout());

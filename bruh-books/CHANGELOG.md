@@ -1,5 +1,37 @@
 # Changelog
 
+## 0.1.11
+
+### Added
+
+- **A book you removed can be put back.** **Add books** now ends with **Taken off the shelf**, with **Put back** beside each book for 30 days. A book you remove from now on comes back with its star and the page you were on. Before, you had to find its folder on the disk and know what to rename it to.
+
+### Fixed
+
+- **A file you drop in the library folder is not lost if the app stops while reading it.** Restarting or updating BRUH Books while it was making the book deleted the file. It is now read again when the app starts.
+- **Chapters, Aa and a word you hold show again while a book fills the screen.** On a computer, on Android and in Safari on an iPad, a book opens in full screen, and everything the app draws over the page stayed behind it: Chapters and Aa seemed to do nothing, the arrow keys stopped working until Escape, and a held word was not shown large.
+- **A folder with a `book.json` you wrote yourself cannot take the shelf down.** Copying an unzipped `.bruhbook` into the library folder made every tablet say the shelf was not answering, and could stop the app starting. Such a folder is now left off the shelf and named in the app's log.
+- **Videos made from a folder of pictures play on a tablet.** ffmpeg makes them as 4:4:4 H.264, which only a computer plays, and Books kept them as they were: right pages, black picture on an iPad. They are converted now, and so is 10-bit H.264. Add such a video again to have it converted.
+- **A video with an odd width or height can be converted.** It was refused with "This video could not be prepared for playing."
+- **A PDF with no title of its own is named after its file.** The program that made it often leaves a placeholder, so books were shelved as *untitled* by *anonymous*, or as *Microsoft Word - something.docx*.
+- **A Markdown novel has its chapters and its own name.** A file with one title and a heading for each chapter under it came out as a single chapter, and one with only chapter headings was shelved under the name of its first chapter. The first is now split at its chapters; the second is called what its file is called.
+- **A Markdown file saved on Windows shows its first heading as a heading.** It was printed as "# Chapter One".
+- **Phone photos stand the right way up.** Photographed drawings in a `.zip` or `.cbz`, and a photo used as a page or a cover, lay on their side with no way to turn them.
+- **A video made of still pictures stops at every page.** One strong turn, usually from the title to the first page, made the app overlook the quieter ones, so a six-page book could play as two. For a book already on the shelf, open **Add books › Page turns**, press **Normal** and save.
+- **A long video no longer uses up the memory while its pages are found.** A 90 minute one took close to a gigabyte, enough to stop the app on a small machine. It now takes less than a fifth of that.
+- **Swiping at the end of a video does not start the last page again.** In a video with no page turns, any swipe sent it back to the beginning.
+- **A chapter's title is printed once.** Books converted with Calibre showed it twice at the top of every chapter.
+- **A book without a cover or an author no longer has "null" on its cover.**
+- **A file with a wrong date is picked up from the library folder.** One dated in the future, from a camera with a wrong clock, was never taken, and nor was one with a very long name. If a file cannot be moved, the app's log says so.
+- **Removed books are deleted after 30 days, and unfinished uploads after a day.** It only happened when the app started, so one that ran for months kept them all.
+- **Saving page turns keeps the moving picture on the other pages.** In a book made for this app with a `hold` on its pages, moving one turn stopped them all.
+- **Log level also covers the lines about page requests.** They were written at every level, *error* included, and *debug* hid some of them.
+- **One page is "1 page".**
+
+### Security
+
+- **A bad reading position cannot break the shelf.** The port has no sign-in, and one malformed position sent to it by any device at home made every tablet say the shelf was not answering until a file was edited by hand. It is now ignored, and one saved earlier is repaired when the app starts.
+
 ## 0.1.10
 
 ### Added

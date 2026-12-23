@@ -18,6 +18,10 @@ it unless you turn on **Add and remove books from any browser at home** in
 the add-on's Configuration tab. The port is not meant to be opened to the
 internet.
 
+The port can be changed, or cleared so that books are read only from the
+sidebar, under **Configuration › Network**. The addresses the app shows
+always say 8109, so use your own number in its place.
+
 ## Adding books
 
 Open **Books** in Home Assistant's sidebar and choose **Add books**. Drop
@@ -33,13 +37,19 @@ files on the box or tap it to choose them. Each file becomes one book:
 
 You can also copy files into Home Assistant's **media/bruh-books** folder
 (with the Samba add-on, for example). They become books within a minute. A
-file that cannot be read is moved to `media/bruh-books/could-not-read`.
+file that cannot be read is moved to `media/bruh-books/could-not-read`. A
+file of a type that is not in the table is left where it is.
 
 The name of a file fills in what it can. `Blocktown Christmas 3 - The
 Sssilent Night Choir.mp4` becomes book 3 of the series *Blocktown
 Christmas*, called *The Sssilent Night Choir*. Books in the same series
 share a shelf, in order. **Details** changes a book's title, author, series,
 number and shelf.
+
+A Markdown novel is split into chapters at its headings. One `#` heading at
+the top is the book's title, and the `##` headings under it are the
+chapters. When every chapter has a `#` heading, the title is the file's
+name (or a `title:` line in front matter at the top).
 
 A PDF made for printing as a folded booklet (two pages on each sheet, in
 folding order) is recognised by its page numbers, or by PRINT in its name,
@@ -50,9 +60,10 @@ front covers side by side, the shelf shows the front (the right half);
 **Details › The cover is** changes that to the whole page or the left half.
 
 A large video is sent in pieces, so it can take a minute or two on Wi-Fi.
-A video that tablets cannot play as it is (anything other than H.264 or
-HEVC with AAC or MP3 sound) is converted once, which is slow on a small
-computer.
+A video that a tablet cannot play is converted once, which is slow on a
+small computer. That is anything other than H.264 or HEVC with AAC or
+MP3 sound, and H.264 in a format only computers play (10-bit, or the 4:4:4
+that ffmpeg makes from a folder of PNG pictures).
 
 ## The kids' shelf
 
@@ -112,6 +123,9 @@ found:
   before the time shown.
 - **Find them again**: Fewer, Normal or More looks again with a different
   strictness. Nothing changes until you press **Save**.
+
+A page made with a `hold` (below) keeps it if the page still begins where it
+did and the next turn still comes after the `hold`.
 
 A video with chapter marks uses those instead of looking.
 
@@ -203,14 +217,23 @@ A novel from chapter files (`.md` or `.html`):
 
 - **The library** is `media/bruh-books`: one folder per book. It is part of
   Home Assistant's media, so it is in a full backup, and not in a backup of
-  this add-on alone. Copy a book's folder out to keep it; copy one in to add
-  it.
-- **A removed book** is moved to `media/bruh-books/.trash` and deleted after
-  30 days.
+  this add-on alone. Copy a book's folder out to keep it; copy it back in to
+  put it on the shelf again. A folder you made yourself, with a `book.json`
+  you wrote, is not shown: zip it as a `.bruhbook` and drop that in instead.
+  The app's log names a folder it leaves out.
+- **A removed book** is kept for 30 days in `media/bruh-books/.trash`. Until
+  then it is listed under **Taken off the shelf** at the bottom of **Add
+  books**, and **Put back** returns it with its star and your place in it.
 - **A PDF, EPUB or comic you add** is kept in its book's folder as
   `original.*`. A video is kept as the book's own video.
 - **How far everyone has read** is in the add-on's own data, shared by the
   whole house: a book started on one tablet carries on from another.
+
+## Options
+
+- **Add and remove books from any browser at home**: off by default. See
+  *Putting it on a tablet*.
+- **Log level**: how much the add-on writes to its log.
 
 ## Good to know
 

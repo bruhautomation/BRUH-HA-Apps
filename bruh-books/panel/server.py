@@ -71,6 +71,7 @@ MAX_JOBS = 40
 INBOX_EVERY_S = 15
 # A file still being copied in grows; it is picked up once it has sat still.
 INBOX_SETTLE_S = 12
+TIDY_EVERY_S = 24 * 3600
 SECURITY_HEADERS = {
     "Content-Security-Policy": (
         "default-src 'self'; img-src 'self' data: blob:; media-src 'self' blob:; "
@@ -138,6 +139,7 @@ class Jobs:
         self.jobs: dict[str, dict] = {}
         self.one_at_a_time = asyncio.Semaphore(1)
         self.tasks: set[asyncio.Task] = set()
+        self.sources: set[str] = set()       # files a job is reading or will read
 
     def listing(self) -> list[dict]:
         return sorted(self.jobs.values(), key=lambda j: j["at"], reverse=True)
@@ -153,6 +155,7 @@ class Jobs:
 
     def start(self, source: str, name: str, on_fail=None, on_done=None) -> dict:
         job = self._new(name)
+        self.sources.add(source)
 
         def say(message: str) -> None:
             job["message"] = message
@@ -179,11 +182,15 @@ class Jobs:
                     if on_done:
                         on_done(book)
                 finally:
-                    if os.path.exists(source):
+                    # Not when the app is stopping half way (still "working"),
+                    # nor when a dropped file could not be set aside: that may
+                    # be the only copy, and the next start reads it again.
+                    if job["state"] == "done" or (job["state"] == "failed" and not on_fail):
                         try:
                             os.unlink(source)
                         except OSError:
                             pass
+                    self.sources.discard(source)
 
         task = asyncio.get_running_loop().create_task(run())
         self.tasks.add(task)
@@ -402,6 +409,19 @@ async def book_remove(request: web.Request) -> web.Response:
     return web.json_response({"ok": True})
 
 
+async def removed_view(request: web.Request) -> web.Response:
+    return web.json_response({"removed": request.app["library"].removed()})
+
+
+async def put_back(request: web.Request) -> web.Response:
+    try:
+        book = request.app["library"].put_back(request.match_info["name"])
+    except (KeyError, OSError):
+        return _error("That book is no longer in the library folder’s .trash.", 404)
+    _LOG.info("Put %s back on the shelf", _for_log(book["title"]))
+    return web.json_response({"book": book})
+
+
 def _video_of(request: web.Request) -> tuple[dict, dict, str]:
     book = _book(request)
     video = book.get("video")
@@ -421,9 +441,16 @@ async def pages_set(request: web.Request) -> web.Response:
         return _error("Send the times the pages start at, in seconds.")
     if len(starts) > 1000:
         return _error("That is too many pages.")
+    pages = pagebreaks.clean_pages(starts, video["duration"])
+    # A page that begins where it did keeps the stretch it loops while it
+    # waits (`hold`), if its new end still comes after it.
+    for page in pages:
+        for old in video["pages"]:
+            hold = old.get("hold")
+            if hold and abs(old["start"] - page["start"]) < 0.02 and hold[1] <= page["end"]:
+                page["hold"] = hold
     changed = dict(book)
-    changed["video"] = dict(video, pages=pagebreaks.clean_pages(starts, video["duration"]),
-                            pages_from="hand")
+    changed["video"] = dict(video, pages=pages, pages_from="hand")
     request.app["library"].save(changed)
     return web.json_response({"book": request.app["library"].books[book["id"]]})
 
@@ -444,12 +471,37 @@ async def pages_redetect(request: web.Request) -> web.Response:
 
 # -- the inbox: loose files in the library folder --------------------------------
 
+def _shorter(name: str) -> str:
+    """A file's name with room to put something in front of it (a name may be
+    255 bytes long, and no more)."""
+    stem, extension = os.path.splitext(name)
+    return stem.encode()[:200].decode("utf-8", "ignore") + extension
+
+
+def _tidy(library: Library, in_use: set[str]) -> None:
+    """Once a day: books removed 30 days ago, and uploads nobody finished."""
+    library.empty_old_trash()
+    incoming = os.path.join(library.root, ".incoming")
+    try:
+        for entry in os.listdir(incoming):
+            path = os.path.join(incoming, entry)
+            if entry.startswith("up-") and path not in in_use \
+                    and time.time() - os.path.getmtime(path) > TIDY_EVERY_S:
+                os.unlink(path)
+    except OSError:
+        pass
+
+
 async def watch_inbox(app: web.Application) -> None:
     library: Library = app["library"]
     jobs: Jobs = app["jobs"]
     seen: dict[str, tuple[int, float]] = {}
-    taken: set[str] = set()
+    stuck: set[str] = set()                  # files the log has already named
+    tidied = time.time()                     # _startup has just done it
     while True:
+        if time.time() - tidied > TIDY_EVERY_S:
+            tidied = time.time()
+            await asyncio.get_running_loop().run_in_executor(None, _tidy, library, set(jobs.sources))
         try:
             library.scan()
             library.flush_progress()
@@ -460,36 +512,42 @@ async def watch_inbox(app: web.Application) -> None:
             path = os.path.join(library.root, name)
             extension = os.path.splitext(name)[1].lower()
             if name.startswith(".") or extension not in ingest_mod.ACCEPTED \
-                    or not os.path.isfile(path) or path in taken:
+                    or not os.path.isfile(path):
                 continue
             try:
                 stat = os.stat(path)
             except OSError:
                 continue
             mark = (stat.st_size, stat.st_mtime)
-            if seen.get(path) != mark or time.time() - stat.st_mtime < INBOX_SETTLE_S:
+            # A time in the future is a camera or a computer with a wrong clock.
+            if seen.get(path) != mark or 0 <= time.time() - stat.st_mtime < INBOX_SETTLE_S:
                 seen[path] = mark
                 continue
             seen.pop(path, None)
             # Out of the inbox before it is read, so a second look cannot
             # start it twice; back out to could-not-read/ if it fails.
             holding = os.path.join(library.root, ".incoming",
-                                   f"in-{secrets.token_hex(4)}-{name}")
+                                   f"in-{secrets.token_hex(4)}-{_shorter(name)}")
             try:
                 os.replace(path, holding)
-            except OSError:
+            except OSError as exc:
+                if path not in stuck:
+                    stuck.add(path)
+                    _LOG.warning("Cannot take %s out of the library folder: %s",
+                                 _for_log(name), exc.strerror)
                 continue
 
             def set_aside(holding=holding, name=name):
                 failed = os.path.join(library.root, FAILED_DIR)
-                os.makedirs(failed, exist_ok=True)
                 target = os.path.join(failed, name)
                 if os.path.exists(target):
-                    target = os.path.join(failed, f"{secrets.token_hex(2)}-{name}")
+                    target = os.path.join(failed, f"{secrets.token_hex(2)}-{_shorter(name)}")
                 try:
+                    os.makedirs(failed, exist_ok=True)
                     os.replace(holding, target)
-                except OSError:
-                    pass
+                except OSError as exc:
+                    _LOG.warning("Could not move %s to %s: %s", _for_log(name), FAILED_DIR,
+                                 exc.strerror)
 
             _LOG.info("Found %s in the library folder", _for_log(name))
             jobs.start(holding, name, on_fail=set_aside)
@@ -632,6 +690,8 @@ def make_app(library_dir: str | None = None, data_dir: str | None = None,
     r.add_get("/sounds/page-turn", page_turn_sound)
     r.add_post(f"/api/progress/{book}", progress_set)
     r.add_get("/api/manage/jobs", jobs_view)
+    r.add_get("/api/manage/removed", removed_view)
+    r.add_post(r"/api/manage/removed/{name:[a-z0-9][a-z0-9-]{0,79}\.\d{1,12}}", put_back)
     r.add_post("/api/manage/upload", upload)
     r.add_post("/api/manage/scan", rescan)
     r.add_post(f"/api/manage/books/{book}", book_edit)
@@ -645,9 +705,8 @@ def make_app(library_dir: str | None = None, data_dir: str | None = None,
 
 def main() -> None:
     level = os.environ.get("BOOKS_LOG_LEVEL", "info").upper()
-    logging.basicConfig(level=getattr(logging, level, logging.INFO),
+    logging.basicConfig(level=logging.DEBUG if level == "TRACE" else getattr(logging, level, logging.INFO),
                         format="%(asctime)s %(levelname)s %(name)s: %(message)s")
-    logging.getLogger("aiohttp.access").setLevel(logging.INFO)
     web.run_app(make_app(), host="0.0.0.0", port=PORT, access_log_class=QuietAccessLogger,
                 print=None)
 
