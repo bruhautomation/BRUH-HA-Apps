@@ -2,6 +2,12 @@
 
 All notable changes to **brAIn**, newest first. This project adheres to [Semantic Versioning](https://semver.org).
 
+## 5.5.192
+
+### Security
+
+- **brAIn's panel answers only Home Assistant's sidebar.** Another app on the same machine could reach it directly on the apps' internal network, without going through Home Assistant's sign-in. It is now refused, for reading as well as for changing anything. Nothing changes for you: the sidebar, the Morph dashboard, voice, the actions, the web terminal's own port and BRUH Browser's shared sign-in work as before.
+
 ## 5.5.191
 
 ### Added

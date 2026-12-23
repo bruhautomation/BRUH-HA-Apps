@@ -16,7 +16,7 @@ import subprocess
 import sys
 from pathlib import Path
 
-from PIL import Image, ImageDraw, ImageFilter, ImageFont
+from PIL import Image, ImageDraw, ImageFilter, ImageFont, ImageOps
 
 ROOT = Path(__file__).resolve().parents[2]
 W, H = 1600, 1200
@@ -172,6 +172,8 @@ def lantern(i, text, moon, colours=DUSK):
     hills(d, 900, middle, 1.7 + i * 0.4, 60)
     fox(d, 560 + i * 60, 850 - i * 14, 1.05)
     hills(d, 1040, near, 3.0 + i * 0.2, 34)
+    if i % 2:  # a different picture each time, as in a real book: the page finder looks for that
+        im = ImageOps.mirror(im)
     words(im, text, moon is None)
     return im
 

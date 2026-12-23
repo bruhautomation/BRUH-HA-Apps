@@ -4,6 +4,8 @@ Every panel listens on the apps' internal network, because the ingress proxy
 calls from there, and so does every other app on the machine. Only the proxy
 (172.30.32.2, whose callers Home Assistant signed in) and the container itself
 may change anything. Another app may read, and anybody else gets nothing.
+brAIn is stricter: what it shows is the household's conversations, so another
+app may not read it either.
 """
 
 import asyncio
@@ -18,6 +20,7 @@ from unittest import mock
 import pytest
 from aiohttp import web
 from aiohttp.test_utils import make_mocked_request
+from panel_case import PanelCase
 
 ROOT = Path(__file__).resolve().parent.parent
 PROXY, OTHER_APP, LAN = "172.30.32.2", "172.30.33.9", "192.168.1.20"
@@ -62,11 +65,8 @@ def outermost(app):
         sys.modules.update(before)
 
 
-@pytest.mark.parametrize("app", PANELS)
-def test_only_ingress_and_the_container_itself_may_change_anything(app):
-    gate = outermost(app)
-    read, writes, draws, controls = PANELS[app]
-
+def asked(gate):
+    """answered(peer, method, path): does the gate let that request through?"""
     async def handler(_request):
         return web.Response(text="through")
 
@@ -79,6 +79,14 @@ def test_only_ingress_and_the_container_itself_may_change_anything(app):
                                       headers={"X-Forwarded-For": PROXY})
         return asyncio.run(gate(request, handler)).status == 200
 
+    return answered
+
+
+@pytest.mark.parametrize("app", PANELS)
+def test_only_ingress_and_the_container_itself_may_change_anything(app):
+    answered = asked(outermost(app))
+    read, writes, draws, controls = PANELS[app]
+
     for peer in (PROXY, f"::ffff:{PROXY}", "127.0.0.1", "::1"):
         assert all(answered(peer, "POST", p) for p in writes + draws), peer
         assert all(answered(peer, "GET", p) for p in [read, "/", *controls]), peer
@@ -88,6 +96,24 @@ def test_only_ingress_and_the_container_itself_may_change_anything(app):
     assert not any(answered(OTHER_APP, "GET", p) for p in controls)
     assert not any(answered(LAN, "GET", p) for p in [read, "/", *controls])
     assert not any(answered(LAN, "POST", p) for p in writes + draws)
+
+
+class BrainsPanel(PanelCase):
+    def test_nobody_else_on_the_machine_reaches_brain(self):
+        answered = asked(self.server.make_app().middlewares[0])
+        house = [("GET", "/"), ("GET", "/api/memory"), ("GET", "/api/settings"),
+                 ("GET", "/terminal/"), ("GET", "/terminal/ws"),
+                 ("PUT", "/api/settings"), ("POST", "/api/generate"),
+                 ("GET", "/api/ready"), ("GET", "/no/such/page")]
+        for peer in (PROXY, f"::ffff:{PROXY}", "127.0.0.1", "::1"):
+            assert all(answered(peer, *ask) for ask in house), peer
+        for peer in (OTHER_APP, "172.30.32.1", LAN):
+            assert not any(answered(peer, *ask) for ask in house), peer
+            # The watchdog, and the two routes that check BRUH Browser's token.
+            assert answered(peer, "GET", "/api/health")
+            assert answered(peer, "GET", "/api/sibling/claude-login")
+            assert answered(peer, "POST", "/api/sibling/browser-help")
+            assert not answered(peer, "GET", "/api/sibling/claude-login/../../memory")
 
 
 GATEWAY = """

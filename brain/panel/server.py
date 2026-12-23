@@ -37306,6 +37306,31 @@ async def h_ready(request: web.Request) -> web.Response:
                              headers={"Cache-Control": "no-store"})
 
 
+# Read by somebody other than the panel's own page and this container: the
+# Supervisor's watchdog, and BRUH Browser with its token (`sibling_login`
+# checks it).
+_OPEN_TO_THE_NETWORK = frozenset((
+    "/api/health", "/api/sibling/claude-login", "/api/sibling/browser-help"))
+
+
+@web.middleware
+async def door_middleware(request: web.Request, handler):
+    """Answer Home Assistant's ingress proxy, whose callers it has signed
+    in, and this container (the hooks, scripts and MCP server on loopback).
+
+    The port is on the add-ons' internal network because the proxy calls
+    from there, and so does every other app on the machine: without this
+    each of them could read the memory, send a prompt or type into the
+    terminal. Reads are refused too, since what this panel holds is the
+    household's own conversations."""
+    if (ownership.from_ingress(request) or ownership.from_loopback(request)
+            or request.path in _OPEN_TO_THE_NETWORK):
+        return await handler(request)
+    return web.json_response(
+        {"error": "Open brAIn from Home Assistant's sidebar."}, status=403,
+        headers={"Cache-Control": "no-store"})
+
+
 @web.middleware
 async def crash_middleware(request: web.Request, handler):
     try:
@@ -37353,7 +37378,8 @@ def make_app() -> web.Application:
     # export — the document plus every ledger. Everything else is far
     # smaller.
     app = web.Application(client_max_size=1024 * 1024,
-                          middlewares=[crash_middleware, starting_middleware,
+                          middlewares=[door_middleware, crash_middleware,
+                                       starting_middleware,
                                        status_fresh_middleware])
     app.router.add_get("/", h_index)
     app.router.add_get("/api/ready", h_ready)
