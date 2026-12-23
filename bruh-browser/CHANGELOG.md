@@ -1,5 +1,30 @@
 # Changelog
 
+## 0.4.15
+
+### Changed
+
+- **Follow up says what it can really carry on from.** The browser of an errand driven like a person (the default) is deleted when the errand ends, but the page said the follow-up carries on in the same tab, and the errand went looking for that tab. It now knows to open the site and sign in again; a cart kept in your shop account is still there. With the Claude extension it still carries on in the same tab.
+
+### Fixed
+
+- **Only the cart an errand ends with can be bought.** When an errand stopped to ask you something and then changed or emptied the cart after your answer, the page could still offer Buy this for the old cart and its old total.
+- **A purchase that stops partway tells you to check your orders first.** It may already have pressed the order button, but the page and brAIn only said that it had stopped and to try again, which could buy everything twice. A purchase that ends without saying whether it ordered now says the same, instead of claiming nothing was ordered.
+- **A sign-in you did by hand is kept while the errand waits its turn.** If another errand was ahead when you pressed I've done it, carry on, the browser you had just signed in to was deleted and the errand asked again.
+- **Naming another computer's browser now uses it.** With errands driven like a person (the default), "use my laptop's Chrome" ran on this app's own screen and nothing said so. It runs through the Claude extension now.
+- **Test the extension tests this app's Chrome, whatever your default browser is.** With a laptop as the default, the test passed on the laptop and marked this app's setup steps as done.
+- **Stop works while the browser is being chosen.** The errand used to carry on and ask which browser to use.
+- **A passed setup Test stays passed.** After about forty errands Setup went back to "Not tested yet", because the Test was cleared away with the old errands.
+- **The screen's logs no longer grow without end.** Each is cut to its last megabyte when its program starts, and they are left out of backups. When one of those programs stops, the log now gives its real exit code instead of always 0.
+
+### Security
+
+- **A web page can no longer trick an errand into typing a saved password on the wrong site.** Before typing, the app reads the address bar with the keyboard, and a hostile page could answer that itself, or hold a fake address in a dialog, so its own page was taken for your shop's. The app now proves the address is Chrome's own, and types nothing when it cannot, or when the sign-in page is in a popup window or fullscreen.
+- **A product or shop name can no longer change what an approved purchase may spend.** A name with a line break in it could write its own "Approved total" line into the instructions of the errand that places the order. Every name copied from a shop's page is now one plain line, marked as data.
+- **An approval without a real total is refused.** A total that is not a number passed the check that compares it with the cart, because no comparison with it ever fails.
+- **An errand driven like a person is told never to type a payment card number or its security code.** Only errands driven through the Claude extension had that rule. When a page asks for one, the errand stops so you can enter it in the live browser.
+- **A website an errand opens can no longer reach this app's own page.** Chrome runs inside the app, and the app treated anything calling from inside it as you in the sidebar. A hostile website could start errands in your name and take control of the live browser, from where a finished cart could be bought. Now only Home Assistant's sidebar counts as you.
+
 ## 0.4.14
 
 ### Fixed

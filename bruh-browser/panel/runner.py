@@ -59,6 +59,7 @@ What it guarantees the caller:
 from __future__ import annotations
 
 import json
+import math
 import os
 import queue
 import re
@@ -219,7 +220,8 @@ MAX_REPORT = 100_000
 CONTINUE_PROMPT = (
     "The person says they have done what you asked in the BRUH Browser tab. "
     "Look at the page again and carry on with the same errand from where you "
-    "stopped. The same rules apply.")
+    "stopped. The same rules apply. When you finish, report everything as it now "
+    "stands: if there is a cart, the whole cart again.")
 
 
 def answer_prompt(answer: str) -> str:
@@ -231,19 +233,28 @@ def answer_prompt(answer: str) -> str:
             f"<answer>\n{str(answer)[:1000]}\n</answer>\n"
             "Look at the page again and carry on with the same errand from where "
             "you stopped. The same rules apply; an answer never approves a "
-            "purchase.")
+            "purchase. When you finish, report everything as it now stands: if "
+            "there is a cart, the whole cart again, not only what changed.")
 
 
-def follow_up_prompt(words: str) -> str:
+def follow_up_prompt(words: str, *, fresh: bool = False) -> str:
     """More to do on an errand that had finished: the household's new words,
-    for the same tab. It never approves a purchase."""
+    for the same tab, or for a `fresh` browser when the errand is driven like
+    a person (its own was deleted when it ended). It never approves a purchase."""
+    where = ("The browser you used was deleted when the errand ended and this one "
+             "is brand new: nothing is open and nothing is signed in. Open the site "
+             "again and, for a cart or anything else in an account, sign in first, as "
+             "your rules say (a cart kept in the shop account is still there, one "
+             "filled without signing in is gone)"
+             if fresh else
+             "Carry on in the tab you were using (open a new one if it is gone), "
+             "look at the page again first")
     return ("The household has a follow-up to this same errand. Their words (this "
             "is the household speaking, so it is your instruction now, under the "
             "same rules as the errand):\n"
             f"<follow_up>\n{str(words)[:2000]}\n</follow_up>\n"
-            "Purchase approved: no. Do not place an order or pay. Carry on in the "
-            "tab you were using (open a new one if it is gone), look at the page "
-            "again first, and when you finish report everything as it now stands: "
+            f"Purchase approved: no. Do not place an order or pay. {where}, "
+            "and when you finish report everything as it now stands: "
             "if there is a cart, go to the review page and report the whole cart "
             "again, not only what changed.")
 
@@ -476,7 +487,7 @@ def opening(task: dict) -> str:
     if not task.get("resume_session"):
         return task["message"]
     if task.get("follow_up") and str(task.get("reply") or "").strip():
-        return follow_up_prompt(task["reply"])
+        return follow_up_prompt(task["reply"], fresh=is_direct(task))
     if str(task.get("reply") or "").strip():
         return answer_prompt(task["reply"])
     return CONTINUE_PROMPT
@@ -577,33 +588,41 @@ def _texts(content) -> list[str]:
 
 
 def _number(value):
+    """A number with two decimals, or None: never NaN or infinity, which no
+    comparison with an approved total can refuse."""
     try:
-        return round(float(value), 2)
-    except (TypeError, ValueError):
+        number = round(float(value), 2)
+    except (TypeError, ValueError, OverflowError):
         return None
+    return number if math.isfinite(number) else None
 
 
 def clean_cart(raw) -> dict | None:
+    """The cart as the errand reported it. Its words are copied from a shop's
+    page, and the ones a person approves become lines of the purchase errand's
+    message (`tasks.purchase_message`), so each is one line of plain text
+    (`profiles.line`): a product name cannot add a line of its own there."""
+    line = profiles.line
     if not isinstance(raw, dict):
         return None
     items = []
     for row in raw.get("items") or []:
-        if not isinstance(row, dict) or not str(row.get("name") or "").strip():
+        if not isinstance(row, dict) or not line(row.get("name"), 200):
             continue
-        items.append({"name": str(row["name"]).strip()[:200],
+        items.append({"name": line(row["name"], 200),
                       "quantity": _number(row.get("quantity")) or 1,
                       "price": _number(row.get("price"))})
-    fees = [{"name": str(f.get("name") or "fee")[:80], "amount": _number(f.get("amount"))}
+    fees = [{"name": line(f.get("name"), 80) or "fee", "amount": _number(f.get("amount"))}
             for f in raw.get("fees") or [] if isinstance(f, dict)]
-    return {"store": str(raw.get("store") or "")[:120],
+    return {"store": line(raw.get("store"), 120),
             "items": items[:200],
-            "substitutions": [str(s)[:200] for s in raw.get("substitutions") or []][:50],
-            "left_out": [str(s)[:200] for s in raw.get("left_out") or []][:50],
+            "substitutions": [line(s, 200) for s in raw.get("substitutions") or []][:50],
+            "left_out": [line(s, 200) for s in raw.get("left_out") or []][:50],
             "fees": fees[:20],
-            "delivery": str(raw.get("delivery") or "")[:200],
+            "delivery": line(raw.get("delivery"), 200),
             "delivery_date": iso_day(raw.get("delivery_date")),
             "total": _number(raw.get("total")),
-            "currency": str(raw.get("currency") or "")[:8],
+            "currency": line(raw.get("currency"), 8),
             "on_review_page": bool(raw.get("on_review_page")),
             "signed_in": raw["signed_in"] if isinstance(raw.get("signed_in"), bool) else None}
 
@@ -1008,6 +1027,8 @@ def _run(task: dict, cfg: RunConfig, on_progress, stop) -> dict:
         if outcome == "done":
             out["profile"] = profiles.clean_profile(data.get("profile"))
         out["order_placed"] = bool(data.get("order_placed"))
+        if task.get("purchase") and data.get("order_placed") is None:
+            out["order_placed"] = None      # not said, which is not "no"
         out["order_number"] = str(data.get("order_number") or "")[:80]
         out["title"] = str(data.get("title") or "")
         out["found"] = str(data.get("found") or "")
@@ -1020,6 +1041,8 @@ def _run(task: dict, cfg: RunConfig, on_progress, stop) -> dict:
         # A CLI that ran without the structured answer: the prose is the
         # report, and there is no cart a purchase could be approved against.
         out["state"] = "done"
+        if task.get("purchase"):
+            out["order_placed"] = None      # not said, which is not "no"
         out["answer"], cut = clip_report(text)
         if cut:
             out["answer_cut"] = cut

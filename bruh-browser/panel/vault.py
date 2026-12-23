@@ -15,8 +15,8 @@ talk the model into reading one out.
 
 **A sign-in is typed only on its own site.** Before typing, `hands_mcp`
 reads the address Chrome shows (`current_host`: ctrl+l, ctrl+c, Escape: the
-address bar's own copy, which the page never sees) and `for_host` answers
-only sign-ins whose site is that host or a parent of it (`amazon.com` serves
+address bar's own copy, refused when a page could have made it) and `for_host`
+answers only sign-ins whose site is that host or a parent of it (`amazon.com` serves
 `www.amazon.com`, never `amazon.com.evil.example` or `amaz0n.com`), and only
 over https. A page that asks for the Amazon password on another site gets
 nothing, whatever it says.

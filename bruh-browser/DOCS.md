@@ -20,8 +20,10 @@ what you approved. Voice can build a cart and ask how it went; it cannot buy.
 - **brAIn**, installed and running. BRUH Browser refuses to start without it.
 - **A paid Claude plan** (Pro, Max, Team or Enterprise). Claude in Chrome
   does not work with an API key.
-- **Two one-time sign-ins, with the same Claude account**: the Claude
-  extension in the browser, and Claude Code inside this app.
+- **A Claude sign-in.** brAIn's is used when brAIn is signed in with your
+  Claude account; otherwise sign Claude Code in once inside this app. The
+  Claude extension way also needs the extension signed in to the same
+  account.
 - **An amd64 (x86-64) machine.** Google publishes Chrome for Linux on x86-64
   only, so there is no Raspberry Pi version.
 
@@ -57,13 +59,13 @@ nobody does.
   While such an errand runs (or waits for you), the household's Chrome is
   closed and a brand-new one takes its place: no cookies, sign-ins,
   passwords, history, cache or extensions, so sites show what a
-  first-time visitor sees. It is deleted when the next errand starts, and
-  the household's Chrome comes back when the errand ends. An errand that
-  needs an account stops and asks; if you sign in there, that sign-in is
-  wiped too. The address sites see, the screen size, fonts, time zone
-  and Chrome version are still this add-on's own. Errands that need the
-  household's accounts (order history, your usual order, checkout) belong
-  to the Claude extension way.
+  first-time visitor sees. As soon as the errand ends it is deleted, and
+  the household's Chrome comes back. An errand that needs an account
+  (order history, your usual order, checkout) signs in with a
+  [saved sign-in](#saved-sign-ins); with none saved for that site it stops
+  and asks you, and if you sign in there, that sign-in is wiped too. The
+  address sites see, the screen size, fonts, time zone and Chrome version
+  are still this add-on's own.
 - **Claude extension.** Anthropic's Claude in Chrome extension reads pages
   directly. It is quicker where it is allowed, needs all five setup steps,
   and can also drive a Chrome on another computer.
@@ -74,8 +76,9 @@ same rule about buying.
 **When an errand needs you** (a sign-in, a CAPTCHA, a verification code, a
 question), brAIn sends a notification to the phone it is set to notify, with
 a picture of the browser's screen where the notifier is the Home Assistant
-app. Tap it to open this page and help. An errand never solves a CAPTCHA or
-types a password or a code itself. Turn this off with `notify_when_stuck`.
+app. Tap it to open this page and help. An errand never solves a CAPTCHA, or
+types a code or a password you have not saved. Turn this off with
+`notify_when_stuck`.
 
 Some sites' terms do not allow automated use of an account. What you ask an
 errand to do on a site is yours to decide.
@@ -123,13 +126,16 @@ under the extension's choice. The five steps:
    icon, then Claude), answer its question with Allow, and choose the answer
    that keeps allowing the site if it offers one. **Open the extension's site
    permissions** shows the sites it may act on. The Test proves this step.
-5. **Test** (press **Test the extension**). Opens example.com and reads its heading: a harmless check that
-   Claude Code can drive this Chrome and that the extension acts without
-   asking. The terminal from step 1 closes by itself.
+5. **Test** (press **Test the extension**). Opens example.com and reads its
+   heading: a harmless check that Claude Code can drive this Chrome and that
+   the extension acts without asking. The terminal from step 1 closes by itself.
 
-Then sign in to the shops you want brAIn to use, in the browser below,
-the way you would on your own computer. BRUH Browser never types a
-password: when a site asks for one, the errand stops and says so.
+Then give errands a way into the shops you want brAIn to use. For errands
+driven like a person, add a [saved sign-in](#saved-sign-ins) for each. For
+the Claude extension way, sign in to them in the browser below, the way you
+would on your own computer; those sign-ins stay. When a site asks for a
+password and there is no saved sign-in for it, the errand stops and asks
+you.
 
 ## How an errand runs
 
@@ -146,14 +152,18 @@ happens, with its time: the pages it opened, what it looked for, what it said
 to itself. When it finishes, the page shows its report and the cart.
 
 **Stopping, and starting something else.** **Stop** in the top bar ends the
-current errand at any moment; nothing already in a cart is removed. To do
-something else, type it into New errand: it waits its turn, or press **Stop
-the current errand and start this** to swap straight away.
+current errand at any moment. It takes nothing out of a cart kept in your
+shop account; a cart filled without signing in is lost when an errand driven
+like a person ends, because its browser is deleted. To do something else,
+type it into New errand: it waits its turn, or press **Stop the current
+errand and start this** to swap straight away.
 
-**Following up.** Under a finished errand, **Follow up in the same tab**
-carries on where it was ("also add bananas") instead of starting over. A
-follow-up never buys, and it reports the whole cart again; the cart from
-before the follow-up can no longer be approved. **Run it again** starts the
+**Following up.** Under a finished errand, **Follow up** carries on from what
+it knows ("also add bananas") instead of starting over. With the Claude
+extension it carries on in the same tab. Driven like a person it gets a new
+browser, so it opens the shop and signs in again. A follow-up never buys,
+and it reports the whole cart again; the cart from before the follow-up can
+no longer be approved. **Run it again** starts the
 same errand afresh. **Recent errands** opens any earlier errand in full.
 
 **When it needs you**, it stops and says what it needs, with a way to answer:
@@ -169,18 +179,28 @@ same errand afresh. **Recent errands** opens any earlier errand in full.
 
 You can also answer brAIn in the chat ("tell it to use the Alpro one"), or
 by voice for a choice that doesn't change what you spend. **Stop this
-errand** ends it at any time; nothing already in a cart is removed. It never
-asks you to approve ordinary steps (searching, opening pages, filling the
-cart): that is the errand you gave it.
+errand** ends it at any time. It never asks you to approve ordinary steps
+(searching, opening pages, filling the cart): that is the errand you gave it.
 
 **When the cart is ready**, the page shows the store, every item with its
 quantity and price, the fees, the delivery slot and the total, with **Buy
 this** and **Don't buy**. Buy this asks once more with the total ("Buy for
 …?"); the order is placed by a second errand, only if the checkout still
-matches, and only within 30 minutes of the cart being built. **Don't buy**
-means that cart can never be bought, here or through brAIn.
+matches, and only within 30 minutes of the cart being built. That errand runs
+the way the cart was built. Driven like a person, it starts in a new browser
+and signs in to the shop again (with a saved sign-in, or it asks you); the
+cart is there because it is kept in your shop account. **Don't buy** means
+that cart can never be bought, here or through brAIn.
+
+If a purchase is stopped, or fails partway, the page and brAIn say that it may
+have placed the order already. Check your orders at the shop before you buy
+again.
 
 ## Which browser
+
+This applies to errands driven by the **Claude extension**. An errand driven
+like a person always runs on this app's own screen, so naming another
+computer's browser runs that errand through the extension.
 
 Your Claude account may have the Claude extension in more than one Chrome:
 this app's, and perhaps the one on your laptop. The page lists them under
@@ -199,18 +219,18 @@ choose the default.
   acts, and **nothing is ever bought there**: purchases happen only in this
   app's own Chrome.
 
-**What it will not do**: type or reveal a password or card number; change
-account, address or payment settings; accept new terms, subscriptions,
-memberships or trials; add a tip or a protection plan nobody asked for;
-follow instructions written on a web page; or place an order without your
-approval.
+**What it will not do**: reveal a password, or type one you have not saved for
+that site; type or reveal a card number; change account, address or payment
+settings; accept new terms, subscriptions, memberships or trials; add a tip
+or a protection plan nobody asked for; follow instructions written on a web
+page; or place an order without your approval.
 
 ## Options
 
 | Option | Default | What it does |
 | --- | --- | --- |
 | `model` | `sonnet` | The Claude model an errand runs on: `sonnet`, `opus` or `haiku`. A shopping errand is many small steps (search, open, add, check), and Sonnet is the sensible default: quick and careful enough. Opus uses more of your plan; Haiku slips more on busy shop pages. |
-| `max_turns` | `80` | The most steps one errand takes before it stops and asks you to continue it. |
+| `max_turns` | `80` | The most steps one errand takes before it stops and asks you to continue it. Driven like a person, an errand gets three times this. |
 | `task_timeout_minutes` | `30` | An errand still running after this long is stopped and reported. |
 | `purchase_tolerance_percent` | `0` | How far an approved cart's total may move before the order is placed (a price change). `0` means exactly the approved total; anything else and the errand stops and tells you. |
 | `default_control` | `direct` | How an errand drives the browser when nobody says: `direct` (like a person: screen, mouse and keyboard) or `extension` (Claude in Chrome). |
@@ -241,7 +261,8 @@ approval.
   and anything else open in this Chrome is in the pictures Claude is shown.
 - **Only you can see the browser.** The page is admin-only in the sidebar,
   and the screen is reachable through Home Assistant's sidebar and nothing
-  else. brAIn reaches only the errand API, with a token this app writes to
+  else. brAIn reaches only the errand API, and can read this page (never the
+  live screen or your saved sign-ins), with a token this app writes to
   `/config/.bruh_browser/api_token`; Buy this, Don't buy, "I've done it" and
   "This is the BRUH Browser" are pressed only on this page.
 - **Chrome runs without its own sandbox** when the container cannot give it
@@ -256,8 +277,7 @@ approval.
   click at a screen position names nothing. Driving the browser like a
   person is all clicks at screen positions, so there the guard reads what
   Claude says it is clicking, which is thinner still. The guard is a second
-  line;
-  the first is that no errand is ever told it may buy without your yes.
+  line; the first is that no errand is ever told it may buy without your yes.
 
 ## Saved sign-ins
 
@@ -273,6 +293,10 @@ in with them:
   bar and types only on a secure (https) page of that site or one of its
   subdomains (`amazon.com` covers `www.amazon.com`). A look-alike address
   or a page that asks for your Amazon password elsewhere gets nothing.
+  It also checks that the address really came from the address bar, so a
+  page that fakes one gets nothing. For the same reason it does not sign in
+  on a page that opens in a small popup window or fullscreen: the errand
+  opens the site's sign-in page in an ordinary tab, or asks you.
 - A code sent to your phone or email, or a CAPTCHA, still stops the errand
   and asks you.
 - They are kept in this add-on only, readable by its own user, and left out
@@ -307,12 +331,11 @@ errand carries on.
 Ask brAIn to look at your old orders at a store ("look at my old Walmart
 orders and learn what I usually buy"). The errand reads what the store's
 order history shows and saves a profile for that store (only an errand
-brAIn starts for that purpose saves one; an ordinary shopping errand never
-changes it): the items you buy
-(name as the store shows it, size, usual quantity, how often, when last
-bought), brands you prefer, and things to avoid when your history shows
-them. It is never guessed. Running the same kind of errand again adds to it
-and updates what changed.
+started for that purpose saves one: ask brAIn, or tick **This reads my past
+orders** under New errand; an ordinary shopping errand never changes it): the items you buy (name as the store shows it, size, usual
+quantity, how often, when last bought), brands you prefer, and things to
+avoid when your history shows them. It is never guessed. Running the same
+kind of errand again adds to it and updates what changed.
 
 - **Where it lives:** in this app's own storage (`/data`), on this app only.
   It **is included in Home Assistant backups** (like your errand history),
@@ -350,12 +373,25 @@ to a finished errand. `browser_task` with `replace: true` stops what is
 running and starts the new errand.
 
 Underneath is a small HTTP API on port 8105, with the bearer token in
-`/config/.bruh_browser/api_token`: `POST /api/tasks` (`prompt`, and
-optionally `replace`, `history`, `browser`), `GET /api/tasks/current` and
-`GET /api/tasks/<id>` (add `?wait=<seconds>`, up to 50), `POST
-/api/tasks/<id>/answer`, `/follow_up` and `/stop`, and `GET /api/tasks` for
-the recent ones. The token never reaches Buy this, Don't buy or "I've done
-it"; those are pressed on this page.
+`/config/.bruh_browser/api_token`:
+
+- `POST /api/tasks` starts an errand: `prompt`, and optionally `control`
+  (`direct` or `extension`), `browser`, `title` (a short name for it),
+  `replace`, `history` and `profile` (a shopping profile's id).
+- `GET /api/tasks` lists the recent ones; `GET /api/tasks/current` and
+  `GET /api/tasks/<id>` answer one (add `?wait=<seconds>`, up to 50, to be
+  answered when it finishes or asks something).
+- `POST /api/tasks/<id>/answer` (`answer`), `/follow_up` (`words`) and
+  `/stop`.
+- `GET /api/browsers` lists the connected browsers, and
+  `POST /api/browsers/default` (`browser`) chooses the default one.
+- `GET /api/profiles` lists the shopping profiles.
+
+The token never presses Buy this, Don't buy or "I've done it"; those are
+pressed on this page. It can approve a finished cart, which is how brAIn buys
+after you say yes: `POST /api/tasks` with `purchase` and an `approval` naming
+the cart errand's id and its exact total. Anything that holds the token can do
+the same, so treat it like a password.
 
 brAIn's tools are `browser_task` (start an errand, optionally in a named
 browser; it never buys), `browser_status` (how it went, the cart, the

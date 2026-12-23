@@ -405,11 +405,14 @@ function placeLog(id) {
   list.scrollTop = free === null || free === undefined ? list.scrollHeight : free;
 }
 
-// What a finished errand offers next: more in the same tab, or the same again.
+// What a finished errand offers next: more of it, or the same again. The tab
+// is still open only with the extension: the browser of an errand driven like
+// a person is deleted when it ends.
 function afterBox(task) {
   if (ACTIVE.includes(task.state) || task.kind !== "errand" || task.purchase) return null;
   const id = task.id;
   const kids = [];
+  const direct = task.control === "direct";
   if (task.can_follow_up && !boughtFrom(id)) {
     const key = `fu-${id}`;
     const area = el("textarea", { id: key, rows: "1", maxlength: "2000",
@@ -419,10 +422,11 @@ function afterBox(task) {
     const send = () => {
       const text = (state.drafts[key] || "").trim();
       if (!text) { toast("Type what it should do next first."); return; }
-      errandAction("follow_up", id, { words: text }, "Sent. It carries on in the same tab.");
+      errandAction("follow_up", id, { words: text },
+        direct ? "Sent. It carries on from what it knows." : "Sent. It carries on in the same tab.");
     };
     area.addEventListener("keydown", (e) => { if (e.key === "Enter" && (e.ctrlKey || e.metaKey)) { e.preventDefault(); send(); } });
-    kids.push(el("label", { class: "answer-label", for: key, text: "Follow up in the same tab" }),
+    kids.push(el("label", { class: "answer-label", for: key, text: direct ? "Follow up" : "Follow up in the same tab" }),
       el("div", { class: "answer-row" }, area, el("button", { type: "button", onclick: send }, "Send")));
   }
   kids.push(el("div", { class: "actions" },
@@ -440,6 +444,8 @@ function afterBox(task) {
 // the add-on's sentence for its `failure` code. Never the model's report or
 // the CLI's raw words (`details` says whether those are worth a fold).
 function endingWhy(task, now) {
+  // A purchase that may have pressed the order button says so, never "run it again".
+  if (task.purchase && task.ended_reason) return task.ended_reason;
   if (task.failure === "usage_limit") {
     const at = Number(task.limit_resets_at) || 0;
     const head = "The Claude plan was at its usage limit when this errand ran, so it stopped partway.";
@@ -479,7 +485,7 @@ function endingBox(task, now) {
   const buttons = [];
   if (reset && task.can_follow_up && !boughtFrom(task.id)) buttons.push(el("button", { type: "button",
     onclick: () => errandAction("follow_up", task.id, { words: "Carry on where you stopped." },
-      "Carrying on in the same tab.") }, "Carry on now"));
+      task.control === "direct" ? "Carrying on from what it knows." : "Carrying on in the same tab.") }, "Carry on now"));
   if (step) buttons.push(el("button", { type: "button", class: "ghost",
     onclick: () => showStep(step) }, `Show setup step ${step}`));
   const tone = limit ? (reset ? "callout" : "callout warn") : task.state === "stopped" ? "callout warn" : "callout bad";
@@ -517,6 +523,9 @@ function errandNodes(task, named) {
   }
   if (task.order_placed) kids.push(el("div", { class: "callout good" },
     el("strong", { text: `Order placed${task.order_number ? ` (${task.order_number})` : ""}` })));
+  if (task.purchase && task.state === "done" && !task.order_placed && task.summary) {
+    kids.push(el("div", { class: "callout warn" }, el("p", { text: task.summary })));
+  }
   if (task.answer && !live) kids.push(el("p", { class: "report", text: task.answer }));
   const cart = live ? null : cartTable(task.cart || task.found_cart, task);
   if (cart) kids.push(cart);
@@ -583,20 +592,12 @@ function staleEnding(task) {
   const now = state.data?.now || Date.now() / 1000;
   const why = endingWhy(task, now);
   // What became of the cart is said only where it is known: an ordinary
-  // errand never buys, so its partial cart was not bought; a purchase that
-  // ended early may have pressed the order button first, so it is told to
-  // check the shop; the Test has no cart.
+  // errand never buys, so its partial cart was not bought; a purchase's
+  // `ended_reason` says to check the shop; the Test has no cart.
   const ordinary = task.kind === "errand" && !task.purchase;
   const cart = task.cart || task.found_cart;
   const n = cart && Array.isArray(cart.items) ? cart.items.length : 0;
-  let found = "";
-  let partial = null;
-  if (ordinary && n && task.order_placed !== true) {
-    partial = partialCart(cart, task);
-  } else if (task.kind === "errand" && task.purchase) {
-    found = task.order_placed ? " The order was placed before it stopped."
-      : ` It may have placed the order before it stopped: check your orders${cart && cart.store ? ` at ${cart.store}` : " at the shop"} before buying again.`;
-  }
+  const partial = ordinary && n && task.order_placed !== true ? partialCart(cart, task) : null;
   const buttons = [];
   if (ordinary) buttons.push(el("button", { type: "button",
     onclick: () => startErrand(false, task.prompt, task.history === true, task.control) }, "Try again"));
@@ -605,7 +606,7 @@ function staleEnding(task) {
       setTimeout(() => document.getElementById(`fu-${task.id}`)?.focus(), 50); } }, "Follow up"));
   if (task.setup_step) buttons.push(el("button", { type: "button", class: "ghost",
     onclick: () => showStep(task.setup_step) }, `Show setup step ${task.setup_step}`));
-  return [el("p", { class: "stale-why", text: `${why}${found}` }), partial,
+  return [el("p", { class: "stale-why", text: why }), partial,
     buttons.length ? el("div", { class: "actions" }, buttons) : null].filter(Boolean);
 }
 

@@ -48,8 +48,9 @@ is drawn anew for each run (`Hand`: pace, aim, typing speed, how often a
 key slips and is taken back, how much the mouse wanders while looking). Looking (the screenshot,
 `zoom`, where the pointer is, how big the screen is) only reads the screen.
 The clipboard is read once, before a saved sign-in is typed: the address
-bar's own copy of the address (ctrl+l, ctrl+c, Escape), which the page never
-sees, so the sign-in goes only to its own site.
+bar's own copy of the address (ctrl+l, ctrl+c, Escape), taken only when the
+keyboard is proved to be in the address bar (`current_host`), so the sign-in
+goes only to its own site.
 `capture()` is also what the panel uses for the picture it sends to a phone
 when an errand stops to ask (`server.Helper`).
 
@@ -671,22 +672,96 @@ def open_url(args: dict) -> str:
             "did not have the keyboard: click on Chrome, then try again.")
 
 
+def _tool(*argv: str, given: bytes | None = None) -> str:
+    """One of the screen's small programs (xclip, xprop): what it printed.
+    `given` goes to its stdin; xclip then stays behind holding the clipboard,
+    so its output is not waited for."""
+    try:
+        if given is not None:
+            subprocess.run(argv, env=_env(), input=given, stdout=subprocess.DEVNULL,
+                           stderr=subprocess.DEVNULL, timeout=10, check=True)
+            return ""
+        done = subprocess.run(argv, env=_env(), capture_output=True, timeout=10,
+                              check=False)
+    except (OSError, subprocess.SubprocessError) as exc:
+        raise Refused(f"The address could not be read ({exc}).") from exc
+    return done.stdout.decode(errors="replace")
+
+
+# What Chrome puts on the clipboard beside a copy a page made. The address
+# bar's own copy has neither.
+PAGE_COPY = ("chromium/x-source-url", "chromium/x-internal-source-rfh-token")
+# The address bar's row on a maximised browser window, in screen pixels: under
+# the tabs, above the page and above any dialog a page can open.
+BAR_ROW = (46, 78)
+BAR_MOVED = 0.008      # the share of the row that changes when text is selected
+BAR_SAME = 0.004       # and the most that may differ when it is selected again
+
+
+def _bar():
+    """The address bar's row of the screen, only while a whole browser window
+    is in front. A popup, a picture-in-picture window and a fullscreen page
+    put a page's own drawing where the address bar would be."""
+    from PIL import ImageOps
+    shot = _grab()
+    front = _x("getactivewindow", timeout=5).strip()
+    kind = _tool("xprop", "-id", front, "WM_WINDOW_ROLE", "_NET_WM_STATE")
+    stack = re.findall(r"0x[0-9a-f]+", _tool("xprop", "-root", "_NET_CLIENT_LIST_STACKING"))
+    if ('= "browser"' not in kind or "FULLSCREEN" in kind
+            or not stack or str(int(stack[-1], 16)) != front):
+        raise Refused("The page in front is in a popup or fullscreen, where the address "
+                      "Chrome shows cannot be trusted. Open the site's own sign-in page "
+                      "in an ordinary tab and try again.")
+    return ImageOps.grayscale(shot.crop((110, BAR_ROW[0], shot.size[0] * 6 // 10, BAR_ROW[1])))
+
+
+def _changed(a, b) -> float:
+    """The share of two pictures' pixels that differ clearly."""
+    if a.size != b.size:
+        return 1.0
+    x, y = a.tobytes(), b.tobytes()
+    return sum(abs(p - q) > 24 for p, q in zip(x, y)) / max(1, len(x))
+
+
 def current_host() -> tuple[str, str]:
     """(scheme, host) of the page in front, read the way a person reads it
-    off the address bar: ctrl+l, ctrl+c, Escape. The copy is the address
-    bar's own, which the page never sees; the clipboard is read here."""
-    press_keys("ctrl+l")
-    time.sleep(_gauss(0.25, 0.08, 0.12, 0.5))
-    press_keys("ctrl+c")
-    time.sleep(_gauss(0.18, 0.05, 0.1, 0.35))
+    off the address bar: ctrl+l, ctrl+c, Escape.
+
+    The page has the keyboard first, so it can swallow ctrl+l and answer the
+    copy itself, or open a prompt() whose text is an address: either way the
+    clipboard would hold whatever the page chose. So the copy counts only
+    when the keyboard is proved to be in Chrome's address bar, whose row no
+    page can draw in: End and then ctrl+a must take the selection away and
+    bring it back there. The clipboard starts with a word of ours, so an old
+    copy is not taken for this one, and a copy Chrome marks as a page's is
+    refused."""
+    def press(keys: str) -> None:
+        press_keys(keys)
+        time.sleep(_gauss(0.25, 0.06, 0.15, 0.45))
+
+    ours = f"bruh-browser-{_rng.getrandbits(64):x}"
+    _tool("xclip", "-i", "-selection", "clipboard", given=ours.encode())
     try:
-        done = subprocess.run(["xclip", "-o", "-selection", "clipboard"], env=_env(),
-                              capture_output=True, timeout=10, check=False)
-    except (OSError, subprocess.TimeoutExpired) as exc:
-        raise Refused(f"The address could not be read ({exc}).") from exc
+        press("ctrl+l")
+        press("End")                # the whole address, scheme and all
+        press("ctrl+a")
+        press("ctrl+c")
+        text = _tool("xclip", "-o", "-selection", "clipboard").strip()
+        kinds = _tool("xclip", "-o", "-selection", "clipboard", "-t", "TARGETS").split()
+        chosen = _bar()
+        press("End")
+        plain = _bar()
+        press("ctrl+a")
+        again = _bar()
     finally:
         press_keys("Escape")
-    return vault.host_of_url(done.stdout.decode(errors="replace").strip()[:4000])
+    if (text == ours or any(kind in PAGE_COPY for kind in kinds)
+            or _changed(chosen, plain) < BAR_MOVED or _changed(chosen, again) > BAR_SAME):
+        raise Refused("The address bar could not be read: the page may be holding the "
+                      "keyboard or showing a dialog, so nothing was typed. Close any "
+                      "dialog and try again; if it happens again, stop with kind "
+                      "sign_in.")
+    return vault.host_of_url(text[:4000])
 
 
 def saved_sign_ins(_args: dict) -> str:
