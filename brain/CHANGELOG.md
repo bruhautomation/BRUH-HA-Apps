@@ -2,6 +2,28 @@
 
 All notable changes to **brAIn**, newest first. This project adheres to [Semantic Versioning](https://semver.org).
 
+## 5.5.191
+
+### Added
+
+- ⚙ › Notifications now holds everything about notifications: which phone brAIn sends to, the quiet hours, the morning brief and the weekly report. These were only on Home Assistant's Configuration tab for the add-on. It is the same setting in both places, and what you had chosen is kept.
+
+### Changed
+
+- ⚙ has a new section, **Chat & terminal**: how Ask opens, and how many conversations keep running. Both were under Permissions.
+- ⚙ › Diagnostics says each problem once. A background job that had stopped was listed up to three times, and a measurement that had not started said so three ways.
+- ⚙ › Personality shows only the header's choice while Personality is off, and leaves out lists with nothing in them.
+- ⚙ › Sources and ⚙ › Features say plainly which of the two ways to connect the Claude app can only read brAIn's memory, and which can change your home.
+- Insights › Notes counts the suggestions waiting for you and takes you to them, instead of listing them a second time.
+- A card no longer carries the word "Feature", and messages that named tabs or switches that no longer exist name the right place.
+- A rule you have marked right and wrong about equally reads "mixed" instead of "trusted".
+
+### Fixed
+
+- The quiet hours and the morning brief you choose when you first set brAIn up now take effect. The add-on's own defaults were used instead.
+- Clearing the phone brAIn notifies stops notifications at once. Before, they went on until the next restart.
+- Changing two of the add-on's settings quickly, one after the other, keeps both.
+
 ## 5.5.190
 
 ### Added

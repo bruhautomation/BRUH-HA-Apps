@@ -705,7 +705,7 @@ def compose(rows: list[dict], held: bool = False) -> tuple[str, str]:
     if n > LINES_MAX:
         # Counted, never truncated: a list that stops mid-way reads as
         # the whole of what happened.
-        lines.append(f"…and {n - LINES_MAX} more on the Findings tab.")
+        lines.append(f"…and {n - LINES_MAX} more in Insights › Needs you.")
     return title, textclip.shorten("\n".join(lines), MESSAGE_MAX)
 
 
@@ -1047,7 +1047,7 @@ def compose_released(rows: list[dict]) -> tuple[str, str]:
              or f"[{r.get('severity', 'warning')}] {r.get('text', '')}"
              for r in rows[:LINES_MAX]]
     if n > LINES_MAX:
-        lines.append(f"…and {n - LINES_MAX} more on the Findings tab.")
+        lines.append(f"…and {n - LINES_MAX} more in Insights › Needs you.")
     return held_title(rows), textclip.shorten("\n".join(lines), MESSAGE_MAX)
 
 

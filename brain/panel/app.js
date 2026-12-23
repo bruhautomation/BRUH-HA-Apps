@@ -3919,7 +3919,7 @@ function renderSettingsForm(data) {
 // Diagnostics should land there every visit; `prefGet` can throw or
 // answer null (an ingress iframe may be refused storage), so Account is the
 // fallback.
-const SET_SECTIONS = ["features", "dashboard", "account", "usage", "permissions", "notifications",
+const SET_SECTIONS = ["features", "dashboard", "account", "usage", "permissions", "chat", "notifications",
                       "scheduled", "sources", "personality", "minecraft", "instructions",
                       "diagnostics", "developer", "guide"];
 const SET_SECTION_KEY = "brain.set.section";
@@ -3937,6 +3937,7 @@ const SET_LOADERS = {
   features: () => loadFeatures(),
   dashboard: () => loadDashboard(),
   permissions: () => loadSetHouseRules(),
+  notifications: () => loadNotifySetup(),
   scheduled: () => loadScheduled(),
   sources: () => { loadCameras(); loadSetCalendars(); loadClaudeSource(); loadClaudeConnector(); },
   personality: () => loadPersonality(),
@@ -4186,9 +4187,11 @@ function renderSetSummaries(data) {
       st.yolo_mode === true || st.dangerously_skip_permissions === true);
     const policy = String(st.notify_policy || "").trim();
     const floor = notifyFloorWords(st.notify_level || st.notify_min_severity);
-    setSummary("setSumNotify", floor.charAt(0).toUpperCase() + floor.slice(1)
-      + (policy ? " · your note" : "")
+    setSummary("setSumNotify", (st.notify_service === ""
+      ? "No phone chosen"
+      : floor.charAt(0).toUpperCase() + floor.slice(1) + (policy ? " · your note" : ""))
       + (st.speak_first === true ? " · said aloud" : ""));
+    setSummary("setSumChat", st.terminal_ui === "classic" ? "Opens as the terminal" : "Opens as the chat");
     if (typeof d.personality_summary === "string") {
       setSummary("setSumPersonality", d.personality_summary);
     }
@@ -4598,7 +4601,10 @@ function renderDiagnostics(d) {
     (p) => `<li>${esc(p.what)} &mdash; ${esc(p.fix)}</li>`);
   const healthMore = (h.fix ? `<p><b>What to do:</b> ${esc(h.fix)}</p>` : "")
     + (more.length ? `<p><b>Also:</b></p><ul>${more.join("")}</ul>` : "");
-  if (!healthOk) {
+  // Every problem the verdict names is already a row of its own ("Health").
+  if (!healthOk && faults.some((r) => r.where === "Health")) {
+    // said above
+  } else if (!healthOk) {
     rows.push(faultLine("brAIn", h.reason || h.state || "unknown", healthMore));
   } else if (h.resting) {
     // The usage limit: not a fault, so not flagged, but said with its end.
@@ -4903,7 +4909,7 @@ async function loadDiagnostics() {
     // way to ask again.
     diagPayload = null;
     const why = String(e.message || "no answer").trim().slice(0, 200).replace(/\.$/, "");
-    $("#diagBody").textContent = `Couldn't load this (${why}). Press Recheck to try again.`;
+    $("#diagBody").textContent = `Couldn't load this (${why}). Select Recheck to try again.`;
   }
   // The nightly pass may be running right now, in which case the button
   // has to say so rather than offer a press that answers 409.
@@ -4966,7 +4972,7 @@ async function measureState(poll) {
     const d = await api("api/baselines");
     const btn = $("#diagMeasure");
     btn.disabled = !!d.running;
-    btn.textContent = d.running ? "Running…" : "Ask now";
+    btn.textContent = d.running ? "Running…" : "Measure now";
     clearTimeout(measurePoll);
     measurePoll = d.running && poll
       ? setTimeout(() => measureState(true), 5000) : null;
@@ -7689,7 +7695,9 @@ function importanceWord(row) {
 function caseMeta(row) {
   const out = [];
   const weight = importanceWord(row);
-  if (weight) out.push(weight);
+  // "Feature" is nearly every card, and as a word on its own says nothing:
+  // the line names what sets a card apart.
+  if (weight && row.importance !== "feature") out.push(weight);
   const act = actWords(row);
   if (act) out.push(act);
   const fs = row.finding_status;
@@ -11427,7 +11435,12 @@ function makeStoreRow(id, name, store) {
   txt.appendChild(el("div", "ksum", summary
     || (state === "ready" ? "measured" : "nothing to show yet")));
   const reason = String(s.reason || "").trim();
-  if (reason) txt.appendChild(el("div", "kwhy", reason));
+  // Before the first pass the summary says what it waits for, and a reason
+  // that only repeats it is the same line twice.
+  const bare = (t) => t.toLowerCase().replace(/[.\s]+$/, "");
+  if (reason && !(summary && (state === "not_started" || bare(summary).includes(bare(reason))))) {
+    txt.appendChild(el("div", "kwhy", reason));
+  }
   // A card behind a row nobody presses is a card nobody reads, so the row
   // says it has one. It is a mark on the row rather than the card itself
   // because seven sandboxed frames on one tab is the same "two open at
@@ -11448,16 +11461,15 @@ function milestoneRunning(store) {
     j && (j.store === store || j.milestone === store || j.id === store));
 }
 
-// The one line a measurement with no card yet gets, under its own row.
+// The one line a measurement gets, under its own row, while its card is
+// being written.
 // Deliberately not a card-shaped placeholder: nothing has been written, and
 // a greyed-out card reads as one that failed to load.
 function makePendingLine(store, title) {
   const line = el("div", "kpending");
   line.dataset.store = store;
   line.appendChild(el("span", "kpendmark", "○"));
-  line.appendChild(el("span", null, milestoneRunning(store)
-    ? `Writing “${title}” now…`
-    : `“${title}” — this card arrives when this measurement lands.`));
+  line.appendChild(el("span", null, `Writing “${title}” now…`));
   return line;
 }
 
@@ -11561,9 +11573,9 @@ function renderHouse() {
   });
   HOUSE_STORES.forEach(([id, name]) => {
     host.appendChild(makeStoreRow(id, name, stores[id]));
-    // The pending line rides with its row, always — it is one muted
-    // sentence, and what it says is about this measurement.
-    if (pending[id]) {
+    // Said only while the card is being written: under every row that has
+    // not measured anything yet, it was one more way to say "not yet".
+    if (pending[id] && milestoneRunning(id)) {
       host.appendChild(makePendingLine(id, pending[id].title || name));
     }
     // The card opens with the row, above the evidence: the row is the
@@ -11591,9 +11603,7 @@ function renderHouse() {
 function renderBrief(box, data) {
   const brief = data.brief || {};
   if (!brief.enabled) {
-    box.appendChild(el("p", "kbrieftext off",
-      "The morning brief is off. It is switched on in Home Assistant, under "
-      + "Settings › Add-ons › brAIn › Configuration, once a phone to send it to is set."));
+    // Off is a choice made in ⚙ › Notifications, not a measurement.
     return;
   }
   const text = String(brief.text || "").trim();
@@ -12294,7 +12304,7 @@ function renderMemoryProgress(st) {
     const when = stale >= 48 ? `${Math.round(stale / 24)} days`
                              : `${Math.round(stale)} hours`;
     staleBox.textContent = `Nothing has been filed into memory for ${when}, `
-      + `and facts are waiting. Press “File into memory now” — if that doesn't `
+      + `and facts are waiting. Select “File into memory now” — if that doesn't `
       + `clear it, the add-on log shows what the consolidator is hitting.`;
   }
 }
@@ -13010,10 +13020,9 @@ async function obCall(route, body, btn) {
   }
 }
 
-// Step 0. `writable: false` on the payload is the whole reason there is a
-// second screen after this one: the answers are stored and used, and the
-// add-on's Configuration tab will not show them, so the lines to paste are
-// handed over rather than implied.
+// Step 0. `manual` has lines only when the Supervisor would not take the
+// answers: brAIn keeps and uses them, and the lines to paste into the
+// add-on's Configuration tab are shown.
 async function obSaveNotify(service, btn) {
   const body = {
     service,
@@ -13055,7 +13064,7 @@ $("#obNotifySave").addEventListener("click", (ev) => {
 // so the step stands down locally whatever happened.
 $("#obNotifySkip").addEventListener("click", async (ev) => {
   await obCall("api/onboarding/notify",
-    { service: "", quiet_start: null, quiet_end: null, brief: false },
+    { skip: true, service: "", quiet_start: null, quiet_end: null, brief: false },
     ev.target);
   obState.notify = { ...(obState.notify || {}), asked: true };
   obState.notifyManual = null;
@@ -14665,12 +14674,20 @@ function renderBacklog() {
     ? `The Learning loop is off in ⚙ › Features, so ${name} keeps this list but works none of it.`
     : d.acts
       ? `${name} works the top item one night at a time while the house is quiet, and every change can be undone from History.`
-      : `${name} works the top item one night at a time. “Let ${name} act without asking” is off, so each one is offered to you rather than done.`;
+      : `${name} works the top item one night at a time. It asks first (⚙ › Permissions), so each one is offered to you in Needs you rather than done.`;
   $("#backlogSub").textContent = d.when && d.on ? `${sub} Not tonight yet: ${d.when}.` : sub;
   const list = $("#backlogList");
   list.textContent = "";
-  const items = d.items || [];
-  if (!items.length) {
+  // What waits for an answer is a card on Needs you already: counted here
+  // with the way to it, never listed a second time.
+  const items = (d.items || []).filter((it) => it.kind === "chat" || !it.needs);
+  const theirs = (d.items || []).length - items.length;
+  if (theirs) {
+    list.appendChild(backlogRow(theirs === 1 ? "1 suggestion waits for your answer"
+      : `${theirs} suggestions wait for your answer`, [],
+    [backlogPress("Open Needs you", "ghost", () => switchView("findings"))]));
+  }
+  if (!items.length && !theirs) {
     list.appendChild(el("li", "backlogrow backlogline", "Nothing on it right now. Habits, routines and anything left unfinished in the chat land here."));
   }
   items.forEach((it) => {
@@ -14692,7 +14709,6 @@ function renderBacklog() {
       }));
     } else {
       lines.push(it.id === d.next ? ["Next.", it.why] : it.why);
-      if (!it.workable && it.needs) lines.push(it.needs);
       acts.push(backlogPress("See it", "ghost", () => switchView("findings")));
     }
     list.appendChild(backlogRow(it.title, lines, acts, it.id === d.next ? "next" : ""));
@@ -15024,6 +15040,13 @@ function syncShellEdit() {
   yaml.textContent = h.yaml ? "Hide YAML" : "YAML";
 }
 
+// ⚙ › Personality while the switch in Features is off: one line saying so,
+// and the header's own choice, which works either way.
+function paintPersonalityOn(on) {
+  $("#persOff").hidden = on;
+  $("#persOn").hidden = !on;
+}
+
 // The Home tab: there while the dashboard is switched on. Inside the shell
 // the shell says so; on its own, this page reads it off the status poll.
 function syncHomeTab() {
@@ -15035,7 +15058,7 @@ function syncHomeTab() {
   const nav = $("#setNavDashboard");
   if (nav) nav.hidden = !f.morph;
   const persOff = $("#persOff");
-  if (persOff && typeof f.personality === "boolean") persOff.hidden = f.personality;
+  if (persOff && typeof f.personality === "boolean") paintPersonalityOn(f.personality);
   if (typeof f.morph === "boolean") setSummary("setSumFeatures", featSummary(f));
   if (!on && currentView === "home") switchView("insights");
   applyName();
@@ -20053,7 +20076,7 @@ function renderUpBook() {
       const empty = el("div", "bookempty");
       empty.appendChild(el("p", null, "No house book yet."));
       empty.appendChild(el("p", "muted",
-        "Press Add info and leave the box blank, and brAIn writes one from your "
+        "Select Add info and leave the box blank, and brAIn writes one from your "
         + "automations, devices and what it has learned. Or type what you want "
         + "documented, and it writes that in."));
       body.appendChild(empty);
@@ -20513,8 +20536,6 @@ function renderNotifyPolicy(settings) {
     if (!level.value) level.value = "critical";
     paintChoices("setNotifyLevel");
   }
-  const reset = $("#setNotifyLevelReset");
-  if (reset) reset.classList.toggle("hidden", !settings.notify_level);
   // The rule as it stands, in words, before the box that refines it.
   const now = $("#setNotifyNow");
   if (now) now.textContent = notifyRuleWords(settings);
@@ -20549,9 +20570,85 @@ $("#setNotifyLevel").addEventListener("change", () => {
   const id = $("#setNotifyLevel").value;
   saveSettings({ notify_level: id }, `Saved — brAIn will notify you about ${notifyFloorWords(id)}`);
 });
-$("#setNotifyLevelReset").addEventListener("click", () => {
-  saveSettings({ notify_level: "" }, "Back to the add-on's setting");
+
+// ⚙ › Notifications: the phone, the quiet hours, the morning brief and the
+// weekly report. They are the add-on's own options, so each change is
+// written there and the page repaints from what was really stored.
+async function loadNotifySetup() {
+  const note = $("#setNotifyServiceNote");
+  try {
+    paintNotifySetup(await api("api/notify/setup"));
+  } catch (e) {
+    note.textContent = "Could not read where notifications go: " + e.message;
+  }
+}
+
+let notifyPhones = null;
+
+function paintNotifySetup(d) {
+  // A save answers with the stored values only; the list of phones is the
+  // one the section opened with.
+  if (d.candidates) notifyPhones = d;
+  const list = (notifyPhones && notifyPhones.candidates) || [];
+  const sel = $("#setNotifyService");
+  sel.textContent = "";
+  const add = (value, text) => {
+    const o = el("option", null, text);
+    o.value = value;
+    sel.appendChild(o);
+  };
+  add("", "Nobody");
+  list.forEach((c) => add(c.service, c.label || c.service));
+  // Set by hand to something Home Assistant does not list right now: shown
+  // as it is, never swapped for "Nobody".
+  if (d.service && !list.some((c) => c.service === d.service)) add(d.service, d.service);
+  sel.value = d.service || "";
+  sel.disabled = false;
+  const failed = (notifyPhones && notifyPhones.error) || "";
+  $("#setNotifyServiceNote").textContent = !list.length
+    ? (failed ? `${failed}, so your phones are not listed.`
+      : "No phone found. Install the Home Assistant app on a phone and sign in, and it appears here.")
+    : d.service ? "" : "Everything brAIn finds is still in Insights.";
+  $("#setNotifyPhone").hidden = !d.service;
+  $("#setBriefRow").hidden = !d.service;
+  $("#setWeeklyRow").hidden = !d.service;
+  hourOptions($("#setQuietStart"), d.notify_quiet_start);
+  hourOptions($("#setQuietEnd"), d.notify_quiet_end);
+  $("#setBrief").checked = d.morning_brief === true;
+  $("#setWeekly").checked = d.weekly_report === true;
+  $("#setWeeklyDayRow").hidden = !d.service || d.weekly_report !== true;
+  $("#setWeeklyDay").value = d.weekly_report_day || "sunday";
+}
+
+async function saveNotifySetup(change, said) {
+  try {
+    paintNotifySetup(await api("api/notify/setup", { method: "POST", body: JSON.stringify(change) }));
+    toast(said);
+    // The section list and the rule in words name the phone too.
+    renderSettingsForm(await api("api/settings"));
+  } catch (e) {
+    toast(e.message);
+    loadNotifySetup();
+  }
+}
+
+$("#setNotifyService").addEventListener("change", (ev) => {
+  const sel = ev.target;
+  const name = sel.options[sel.selectedIndex].textContent;
+  saveNotifySetup({ service: sel.value }, sel.value
+    ? `Saved: notifications go to ${name}` : "Saved: brAIn sends no notifications");
 });
+[["setQuietStart", "notify_quiet_start"], ["setQuietEnd", "notify_quiet_end"]].forEach(([id, key]) =>
+  $("#" + id).addEventListener("change", (ev) =>
+    saveNotifySetup({ [key]: ev.target.value }, "Saved quiet hours")));
+$("#setBrief").addEventListener("change", (ev) =>
+  saveNotifySetup({ morning_brief: ev.target.checked },
+    ev.target.checked ? "The morning brief is on" : "The morning brief is off"));
+$("#setWeekly").addEventListener("change", (ev) =>
+  saveNotifySetup({ weekly_report: ev.target.checked },
+    ev.target.checked ? "The weekly report is on" : "The weekly report is off"));
+$("#setWeeklyDay").addEventListener("change", (ev) =>
+  saveNotifySetup({ weekly_report_day: ev.target.value }, "Saved the weekly report day"));
 
 $("#setNotifyPolicy").addEventListener("change", async () => {
   const saved = $("#setNotifySaved");
@@ -22035,7 +22132,7 @@ function renderPersonaSections(persona, cut) {
   const text = cut ? String(persona || "").replace(/\s*…\s*$/, "") : persona;
   const secs = personaSections(text);
   if (!secs.length) {
-    box.appendChild(el("p", "persempty", "Nothing set yet. Press Edit to say how it speaks and behaves."));
+    box.appendChild(el("p", "persempty", "Nothing set yet. Select Edit to say how it speaks and behaves."));
     return;
   }
   secs.forEach((s, i) => {
@@ -22071,9 +22168,8 @@ function renderPersonality() {
   // The assistant's own overnight notes are listed under "How … is
   // growing" with a Remove each; this list is what the household settled.
   const growth = (Array.isArray(d.growth) ? d.growth : []).filter((g) => g.by !== "self");
-  if (!growth.length) {
-    list.appendChild(el("li", "persempty", "Nothing yet."));
-  }
+  list.hidden = !growth.length;
+  $("#grownHead").hidden = !growth.length;
   growth.forEach((g) => {
     const li = el("li", "persentry");
     li.appendChild(el("span", "persdate", g.date || "Undated"));
@@ -22309,11 +22405,9 @@ function renderTuning(d, name) {
   $("#tuneHead").textContent = `Shape ${name}`;
   body.textContent = "";
   $("#tuneOff").hidden = !!t;
-  if (!t) {
-    // One line, and nothing else: it asks nothing while it is switched off.
-    $("#tuneOff").textContent = "Off: it needs Personality and the Learning loop on in Features.";
-    return;
-  }
+  $("#tuneHead").hidden = !t;
+  // One line, and nothing else: it asks nothing while it is switched off.
+  if (!t) return;
   if (t.ack) body.appendChild(el("p", "tunesay", t.ack));
   const q = t.question;
   if (q) {
@@ -22411,7 +22505,11 @@ function renderPresence() {
     ? `Once a night ${name} notes how it is doing and thinks of small ways to keep in touch. `
       + `At most ${presCount(b.per_day || 1, "message")} a person a day and ${b.per_week || 3} a week, `
       + `${b.hours || "08:00–21:00"}, never in quiet hours or to anyone away.`
-    : `Off: it needs Personality and the Learning loop on in Features.`;
+    : "";
+  $("#presHead").hidden = !d.on;
+  $("#presWhat").hidden = !d.on;
+  // What it wrote before stays readable (and yours to change) while it is off.
+  $("#learnedBox").hidden = !d.on && !((p.learned || {}).text);
   const body = $("#presBody");
   body.textContent = "";
   const mine = (Array.isArray(p.growth) ? p.growth : []).filter((g) => g.by === "self");
@@ -22705,6 +22803,7 @@ function paintFeatures() {
   $("#featLearning").checked = !!f.learning_loop;
   $("#setDevloop").checked = !!f.development_loop;
   $("#setNavDashboard").hidden = !f.morph;
+  paintPersonalityOn(!!f.personality);
   paintLearned(f.learned);
   paintQuiet(f.learning_loop ? f.quiet : []);
   setSummary("setSumFeatures", featSummary(f));
@@ -22827,6 +22926,9 @@ function paintConnector(out) {
   inp.checked = out.brain_switch === "on";
   inp.disabled = !known;
   box.textContent = "";
+  // How to connect is for somebody who switched it on, or who has to fix
+  // something before they can.
+  if (known && !inp.checked) return;
   const steps = el("ol", "srcsteps");
   const step = (text) => { steps.appendChild(el("li", null, text)); };
   if (!known) {
@@ -22855,8 +22957,6 @@ function paintConnector(out) {
     row.appendChild(copy);
     box.appendChild(row);
   }
-  box.appendChild(el("p", "tight", "Off, Claude is refused and its open conversations end. "
-    + "An automation can switch it too: " + out.brain_switch_entity + "."));
 }
 
 $("#featConnector").addEventListener("change", async () => {
@@ -23625,14 +23725,14 @@ function renderPeople() {
 }
 
 // ---------------------------------------------------------------------------
-// ⚙ › Sources › Your Claude account: a claude.ai export or pasted memory,
+// ⚙ › Sources › Bring in what Claude knows about you: a claude.ai export or pasted memory,
 // read in this house by its structure, listed with where each line came
 // from, and kept only where the person ticks it.
 // ---------------------------------------------------------------------------
 const SRC_KIND_WORDS = { fact: "Memory", project: "Project", skill: "Skill", topic: "Conversation" };
 let srcWired = false;
 
-// ⚙ › Sources › brAIn in Claude desktop and claude.ai (#1917): the address
+// ⚙ › Sources › Let the Claude app read brAIn's memory (#1917): the address
 // to add as a custom connector, from Home Assistant's own settings, and
 // what is missing when it cannot work yet. The connector is Home
 // Assistant's MCP Server; Claude reaches it from the internet, so an
@@ -23691,6 +23791,8 @@ async function loadClaudeSource() {
     o.value = p.id;
     sel.appendChild(o);
   }
+  // An empty picker is a question with no answers to choose from.
+  sel.closest(".srcfield").hidden = !sel.options.length;
   const staged = (data && data.import) || {};
   sel.value = keep || staged.person || (data && data.viewer) || (sel.options[0] && sel.options[0].value) || "";
   if (!srcWired) {

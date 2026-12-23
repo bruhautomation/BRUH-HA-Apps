@@ -1963,6 +1963,7 @@ body.modal-open {
    checkbox it explains. */
 .setrow { display: flex; align-items: center; gap: var(--sp-1); margin: var(--sp-3) 0 var(--sp-1); }
 .setrow.top { align-items: flex-start; }
+.setrow[hidden] { display: none; }
 /* The row ⚙ was opened at (`openSettingsAt`): marked for a moment, so
    somebody who pressed "Stop asking…" on a chat card lands on the switch
    rather than hunting a long dialog for it. An outline, not a colour on
@@ -4867,6 +4868,8 @@ body.term-classic #termMode .ico-out { display: block; }
   color: var(--ink-2);
 }
 .obquiet select { min-width: 84px; }
+#setModal .obquiet { flex-wrap: nowrap; }
+#setModal .obquiet select { flex: 1; width: auto; min-width: 0; }
 
 /* The morning-brief tick uses the card shape the recommendations use: it is
    the same kind of decision, and a bare checkbox beside a sentence is the
@@ -7437,13 +7440,14 @@ button.kfactsubj:hover { color: var(--accent-2);
 
 /* Two targets the house's photographs measured under a finger: a fact's
    subject chip (19px — it narrows the list, so it is a press) and the
-   budget slider (16px, the thumb's own size). A chip takes the 40px chip
-   floor and the slider the 44px one; the slider's track stays thin and
+   budget slider (16px, the thumb's own size). A chip is drawn the size of
+   the room names beside it and takes a finger over 40px around itself; the
+   slider takes 44px; the slider's track stays thin and
    centred, only the band a thumb can land on grows. After the text floor,
    never before it. */
 @media (pointer: coarse) {
-  button.kfactsubj { display: inline-flex; align-items: center; min-height: var(--btn-h);
-    padding: 0 var(--sp-3); }
+  button.kfactsubj { position: relative; }
+  button.kfactsubj::after { content: ""; position: absolute; inset: -10px 0; }
   input[type="range"] { height: 44px; }
 }
 

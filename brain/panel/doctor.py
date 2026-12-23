@@ -903,7 +903,7 @@ async def stage_findings_undo(hooks: Hooks) -> dict:
         await asyncio.to_thread(findings_store.unsettle, key)
         return _fail(
             "The findings store would not take a new row, so nothing that "
-            "reports a problem can reach the Findings tab. `brain doctor` "
+            "reports a problem can reach Needs you. `brain doctor` "
             "reports whether /data is writable.")
 
     try:

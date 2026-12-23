@@ -65,13 +65,12 @@ CATALOG: dict[str, tuple[str, str, str, list[tuple[str, str]]]] = {
         "box means: a question, a rule, an ending for a card.",
         [("interpret", "SYSTEM")]),
     "card_snapshot": (
-        "Writing a card (snapshot)", "Cards",
-        "The card contract when the house is handed over up front.",
+        "Writing a card from the whole home", "Cards",
+        "Used when Model & usage › Advanced is set to Snapshot.",
         [("categories", "SYSTEM_PROMPT"), ("server", "SYSTEM_PROMPT")]),
     "card_search": (
-        "Writing a card (search)", "Cards",
-        "The card contract when the card looks the house up itself — the " +
-        "default.",
+        "Writing a card", "Cards",
+        "How an insight card looks things up in your home and what it says.",
         [("categories", "ANALYST_SYSTEM"), ("server", "ANALYST_SYSTEM")]),
     "first_look": (
         "The first look", "Watching the house",
@@ -164,18 +163,18 @@ CATALOG: dict[str, tuple[str, str, str, list[tuple[str, str]]]] = {
 FILES: dict[str, tuple[str, str, str, str, bool]] = {
     "claude_md": (
         "/config/CLAUDE.md", "Conversation",
-        "What Claude Code reads in /config: written by brAIn at every start, " +
-        "except the notes block, which is yours (edit it below).",
+        "What Claude reads first in every conversation. brAIn writes it at every " +
+        "start, except your own notes, which are the next item.",
         "/config/CLAUDE.md", False),
     "claude_md_notes": (
         "Your notes in CLAUDE.md", "Conversation",
-        "The block of /config/CLAUDE.md brAIn keeps across every rewrite. " +
-        "Anything you want every terminal session to know goes here.",
+        "Anything you want every conversation to know. brAIn keeps this part " +
+        "when it rewrites the rest of the file.",
         "/config/CLAUDE.md#notes", True),
     "memory": (
         "Memory", "Conversation",
-        "What brAIn knows about this house. One writer (the consolidator), so " +
-        "it is read here and changed by telling brAIn or in Memory › Knowledge.",
+        "What brAIn knows about this house. You can read it here. To change it, " +
+        "tell brAIn or use Memory › Knowledge.",
         "/config/.brain/memory/memory.md", False),
     "morph_agents": (
         "Morph: how to change the dashboard", "Conversation",
@@ -183,7 +182,7 @@ FILES: dict[str, tuple[str, str, str, str, bool]] = {
         "/config/morph/AGENTS.md", True),
     "morph_learned": (
         "Morph: what it has learned", "Conversation",
-        "Lessons Morph's learning pass keeps and every Tell reads.",
+        "What Morph learned from how you use the dashboard.",
         "/config/morph/LEARNED.md", True),
 }
 

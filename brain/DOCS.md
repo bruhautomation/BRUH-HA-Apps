@@ -471,9 +471,9 @@ The presses are the ones above; this is what each does in more detail.
   Claude proposes the endings, and none of them touches your house — **Plan** is
   deliberately not one of them and stays on the card.
   Ask opens a **new** conversation beside whatever you were doing in the chat,
-  so an answer being written carries on. In it Claude can read anything. With
-  **Let brAIn act without asking** off, every service call, file edit or shell
-  command shows a permission card first. With it on, Claude runs whatever it needs
+  so an answer being written carries on. In it Claude can read anything. While
+  ⚙ › Permissions is set to **Ask first**, every service call, file edit or shell
+  command shows a permission card first. Set to **Act**, Claude runs whatever it needs
   to work the problem out (shell commands included) without asking, and only
   changing Home Assistant (a service call or a file edit) still shows a card.
   When you agree what to change, Claude can offer it as a button; pressing it has
@@ -660,8 +660,8 @@ ordinary findings under a "check" label, with no Claude run at all.
 - **Access**: a lock or alarm panel exposed to Alexa or Google through Home
   Assistant Cloud; an add-on whose protection mode has been switched off; recent
   failed logins that got an address banned; and a terminal session still acting
-  without asking after **Let brAIn act without asking** was turned off (turning it
-  on is your choice and files nothing). Once a week brAIn also
+  without asking after ⚙ › Permissions was set back to **Ask first** (choosing
+  **Act** is your choice and files nothing). Once a week brAIn also
   writes one sentence about who and what can reach the house, shown in
   ⚙ → Diagnostics.
 
@@ -784,9 +784,9 @@ once a producer has a few endings the tab says how right it has been.
 Findings reach you outside the panel too. The integration exposes an
 **Open findings** sensor (the count, with the severity split and the texts as
 attributes) and fires a **`brain_finding` event** for each new one, so an
-automation can react the moment brAIn files something. And if you set
-`findings_notify_service` in the add-on configuration to one of your
-`notify.*` services, findings reach it in one of three ways.
+automation can react the moment brAIn files something. And if you choose a
+phone in ⚙ › Notifications (the `findings_notify_service` option), findings
+reach it in one of three ways.
 
 A finding that is **`critical` and urgent** — a leak, a freeze, a hub that has
 stopped answering — is pushed straight away, quiet hours or not, and then
@@ -1128,7 +1128,7 @@ capable engineer with a shell can do: read logs, edit YAML, write scripts, insta
 packages, use git, take the long way round a hard problem.
 
 It has two faces, and you switch between them from **⋯ → Switch to terminal / Switch to chat**
-on the tab (or ⚙ Settings → **Chat or terminal**). The switch is saved: the Ask tab opens the way you
+on the tab (or ⚙ › **Chat & terminal**). The switch is saved: the Ask tab opens the way you
 left it next time. Both run the same Claude Code, on the same login, in the
 same `/config`, with the same permissions — what differs is only how you see it.
 
@@ -1293,7 +1293,7 @@ simply because you prefer it.
   The panel refuses requests for conversations from anything without the
   chat's key, but that is not a wall between Claude runs: every run is the
   same `claude` user, and one given an unrestricted shell (a task or phone
-  reply with *Let brAIn act without asking* on) can read the conversation
+  reply with ⚙ › Permissions set to **Act**) can read the conversation
   files on disk directly.
 - **Built for a phone**, not merely tolerable on one: a key toolbar that stays above
   the software keyboard, working copy/paste, swipe-scroll, an iOS dictation fix, and
@@ -1328,15 +1328,15 @@ simply because you prefer it.
 By default the terminal and the chat ask before Claude runs a command, edits a file
 or changes something in Home Assistant. Reading is never asked about.
 
-To stop the asking, turn on **Let brAIn act without asking**. It is in ⚙ → Permissions
-and on the add-on's Configuration tab, and they are the same switch. It
-applies to the next terminal session and the chat's next message, with no restart; a
+To stop the asking, choose **Act** in ⚙ › Permissions, under **What brAIn may do without
+asking**. It is the same setting as *Let brAIn act without asking* on the add-on's
+Configuration tab. It applies to the next terminal session and the chat's next message, with no restart; a
 chat that is in the middle of an answer finishes it first. A terminal session that is
 already open keeps the setting it started with, and reopening the classic terminal goes
 back to that same session, so end it (`/exit`) to start one under the new setting.
-The line under the switch in ⚙, and the message after you change it, say when an
+The line under the choice in ⚙, and the message after you change it, say when an
 open terminal session is still acting without asking (or still asking). If one is
-still acting after you turned the switch off, the next house checks report it as a
+still acting after you went back to **Ask first**, the next house checks report it as a
 finding as well.
 
 If Home Assistant will not save the change to the add-on's options, ⚙ tells you: a
@@ -1535,7 +1535,7 @@ are a voice satellite, an automation and anybody who is not an administrator.
 Claude desktop and claude.ai can ask brAIn what it knows through Home
 Assistant's own **Model Context Protocol Server** integration, behind Home
 Assistant's own sign-in. Nothing new is opened on the add-on. ⚙ Settings ›
-Sources › **brAIn in Claude desktop and claude.ai** shows this home's address
+Sources › **Let the Claude app read brAIn's memory** shows this home's address
 and what is still missing.
 
 1. In Home Assistant, Settings → Devices & services → **Add integration** →
@@ -1612,7 +1612,7 @@ What Claude can and cannot do there:
 - Ask what needs attention, then tell Claude how a finding ended: "I
   replaced that battery" (done), "that's normal here" (not a problem; your
   reason is what brAIn learns), or "put it on my to-do list". Claude ends it
-  on the Findings tab as your own answer (`end_finding`), and you can put it
+  in Needs you as your own answer (`end_finding`), and you can put it
   back from History. Only Claude through the connector has this tool.
 - With BRUH Task Manager installed, Claude can say what is using the
   machine's CPU and memory (`task_manager_status`). Restarting or stopping
@@ -2908,8 +2908,8 @@ what they ask in the game is handled like a message to brAIn's chat:
   beds, furniture), works out what was meant, does it, and answers in one line
   with what it did and how to undo it ("*name* undo"). Every block it changes
   is saved first, so Undo puts it all back; a large change is backed up too.
-- **The house follows ⚙ › Permissions.** With *Let brAIn act without asking*
-  on, it acts, as the chat would. Off, the change waits for you as a Yes/No
+- **The house follows ⚙ › Permissions.** Set to **Act**, it
+  acts, as the chat would. Set to **Ask first**, the change waits for you as a Yes/No
   question in **brAIn › Today** (and on your phone, if brAIn's notifications
   go to the Home Assistant app), and the game hears "I've sent that to your
   phone and to brAIn › Today to approve." Yes does exactly that change and the
@@ -3408,32 +3408,37 @@ section is one press away and nothing inside one is folded away.
   three credential stores holds the login. The switch below shares that login
   with the other BRUH add-ons, and the line under it says what that costs: a
   shared login is stored in Home Assistant backups.
-* **Model & usage** — **Model**: which Claude model runs everything, and how
-  hard brAIn thinks (greyed out while a model is chosen, because that model
-  then runs every job). **Usage**: this session's and this week's usage, your
-  Claude subscription, the switch that pauses all automatic generation and the
-  share of each 5-hour session automatic insights may spend. **Insight cards**:
+* **Model & usage** — this session's and this week's usage, your Claude
+  subscription, which Claude model runs everything, and how hard brAIn thinks
+  (hidden while a model is chosen, because that model then runs every job).
+  Then the switch that pauses all automatic generation and the share of each
+  5-hour session automatic insights may spend. **Advanced card settings**:
   whether a card fetches what it needs or is handed the whole home, the refresh
   interval, when a card actually refreshes, days of history, the time limit and
   how many past runs are kept. These are the add-on's own Configuration
   options; editing them here or on the Configuration tab is the same setting.
-* **Permissions** — **Let brAIn act without asking** (the same switch as the
-  Configuration tab's), with the line that stays under it: protected entities
+* **Permissions** — **What brAIn may do without asking**: *Ask first*, *Act* or
+  *No limits*, with the line that stays under it: protected entities
   are refused through brAIn's own tools, not every shell command. **Talk it
-  through in chat** sends what would become a draft to approve (something to
-  do later, once or every time, a change to an automation, new scenes) to the
-  conversation, which does it there. **House rules** can only make brAIn more
-  careful. **Ask tab** holds which face the Ask tab
-  shows and how many conversations keep a live Claude Code process.
-* **Notifications** — what deserves a notification, in your own words, and
-  whether urgent problems are said aloud.
+  through in chat** has brAIn do what you ask for (a timer, an automation
+  change, new scenes) in the conversation, instead of writing a draft for you
+  to approve. **House rules** can only make brAIn more careful.
+* **Chat & terminal** — whether Ask opens as the chat or the terminal, and how
+  many conversations keep a live Claude Code process.
+* **Notifications** — which phone brAIn sends to (**Nobody** stops them),
+  what may notify you, the quiet hours, anything to add in your own words, and
+  whether urgent problems are said aloud. The **Morning brief** and the
+  **Weekly report** are switched on here too. The phone, the quiet hours and
+  those two are the add-on's own Configuration options; changing them here or
+  there is the same setting. They need Home Assistant's Supervisor to answer:
+  when it does not, nothing is saved and brAIn says so.
 * **Scheduled events** — what brAIn was asked to do once, later: what is waiting,
   with a **Stop** on each, and how the last ones ended
   ([Something on a timer, once](#something-on-a-timer-once)).
 * **Sources** — which cameras brAIn may look at on its own (and
   how many looks it has used today), and which calendars it may read. A robot
   vacuum's floor map is published as a camera too; those are left out unless
-  one is already ticked. **Your Claude account** takes a claude.ai data export
+  one is already ticked. **Bring in what Claude knows about you** takes a claude.ai data export
   (claude.ai › Settings › Privacy › Export data: the zip, or one of its JSON
   files) or pasted memory text. brAIn's own sign-in cannot reach your
   claude.ai memory or projects, so this is how they come in. brAIn reads the
@@ -4752,14 +4757,12 @@ are changed while looking at the panel rather than at a restart: the master paus
 your plan and usage budget, the Chat/Classic face, the chat's own model and how many
 chats may run at once, `gather_mode`, `refresh_mode`, and the capture switch.
 
-Onboarding's first screen asks for a notify service and quiet hours, which *are*
-add-on options — and the panel cannot write those four
-(`findings_notify_service`, `notify_quiet_start`, `notify_quiet_end`,
-`morning_brief`). It stores your answer in its own settings instead and every
-reader consults that as a **fallback under** the Supervisor's value, so the choice
-takes effect immediately and **an entry on the Configuration tab always wins**.
-The step tells you exactly what to paste there if you would rather keep it with
-the rest of your options.
+Onboarding's first screen asks for a phone, quiet hours and the morning brief,
+and writes them to the add-on's options (`findings_notify_service`,
+`notify_quiet_start`, `notify_quiet_end`, `morning_brief`). ⚙ › Notifications
+changes them later. If the Supervisor does not take them, brAIn keeps your answer
+in its own settings and shows the lines to paste into the Configuration tab;
+**an entry on the Configuration tab always wins** over that copy.
 
 ### Faces
 
@@ -4779,7 +4782,7 @@ the Ask tab itself), because it changes nothing about how the add-on runs.
 | `auto_generate_context` | bool | `true` | Regenerate `/config/CLAUDE.md` with your HA system context at startup. |
 | `enable_ha_mcp_server` | bool | `true` | Give Claude native HA access (states, services, history, statistics, registries, dashboards, logs, templates). |
 | `enable_mobile_ui` | bool | `true` | Splice the mobile toolbar and iOS dictation fix into ttyd's UI. |
-| `dangerously_skip_permissions` | bool | `false` | **Let brAIn act without asking.** Off: the terminal and the chat ask before running a command, editing a file or changing something in Home Assistant. On: they stop asking, and the action gate stops asking its own model in those two. The same switch is in ⚙ → Terminal & chat, and it applies on the next terminal session or chat message without a restart; a terminal session already open keeps the setting it started with until you end it with `/exit`. Still guarded: brAIn's Home Assistant tools refuse protected entities, and so do plain shell service calls and YAML edits made with Claude's file tools that name one, but a shell command that reaches one some other way is not checked. brAIn's deny-list, your house rules and conversations about a finding still ask before changing Home Assistant, and voice, cards, automation tasks and Fix it keep their own rules. See [Asking before acting](#asking-before-acting). |
+| `dangerously_skip_permissions` | bool | `false` | **Let brAIn act without asking.** Off: the terminal and the chat ask before running a command, editing a file or changing something in Home Assistant. On: they stop asking, and the action gate stops asking its own model in those two. In ⚙ › Permissions this is **Ask first** (off) and **Act** (on). It applies on the next terminal session or chat message without a restart; a terminal session already open keeps the setting it started with until you end it with `/exit`. Still guarded: brAIn's Home Assistant tools refuse protected entities, and so do plain shell service calls and YAML edits made with Claude's file tools that name one, but a shell command that reaches one some other way is not checked. brAIn's deny-list, your house rules and conversations about a finding still ask before changing Home Assistant, and voice, cards, automation tasks and Fix it keep their own rules. See [Asking before acting](#asking-before-acting). |
 
 ### Voice and automation
 
@@ -5071,8 +5074,8 @@ That is the point of it, and it is worth knowing where the edges are.
   that — a script written to a file and run later, say — is still Claude
   keeping a rule it has been *told* (it is in the fixer's instructions and in
   the generated `/config/CLAUDE.md`) rather than a gate enforcing it. If that
-  distinction matters to you, leave **Let brAIn act without asking**
-  (`dangerously_skip_permissions`) off, which is the default and makes the
+  distinction matters to you, leave ⚙ › Permissions on **Ask first**
+  (`dangerously_skip_permissions` off), which is the default and makes the
   terminal and the chat ask first. An **Apply** run is held tighter than either:
   it may edit only the files its plan listed and run only shell commands that
   read, plus `brain own` on those files (see [The action gate](#the-action-gate)).
@@ -5119,7 +5122,7 @@ into an action.
   chat or the terminal. In an unattended run, it is refused.
 - **If the gate cannot be reached:** you are asked if you are there, and the
   action is refused if you are not.
-- **With Let brAIn act without asking on**, an action from the chat or the
+- **With ⚙ › Permissions set to Act**, an action from the chat or the
   terminal that passes the floors (the tripwire, protected entities) and your house
   rules goes through without the gate asking its model. Automation tasks and Fix it
   are checked exactly as before: the switch never reaches a run nobody is watching.

@@ -478,8 +478,8 @@ def compose_batch(rows: list[dict], words: dict[int, tuple[str, str]]) -> tuple[
         lines.append(f"{w[0]}: {w[1]}" if w else
                      f"[{row.get('severity', 'warning')}] {row.get('text', '')}")
     if len(rows) > notify_router.LINES_MAX:
-        lines.append(f"…and {len(rows) - notify_router.LINES_MAX} more on the "
-                     "Findings tab.")
+        lines.append(f"…and {len(rows) - notify_router.LINES_MAX} more in "
+                     "Insights › Needs you.")
     return title, "\n".join(lines)[: notify_router.MESSAGE_MAX]
 
 

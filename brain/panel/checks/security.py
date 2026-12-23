@@ -87,10 +87,10 @@ POSTURE_FLAGS = ("dangerously_skip_permissions",)
 STILL_ACTING_TEXT = ("A terminal session is still acting without asking "
                      "after the switch was turned off")
 STILL_RUNNING = (
-    "\"Let brAIn act without asking\" is off, but {n} started while it was "
+    "brAIn is set to ask first, but {n} started while acting without asking was "
     + "on {verb} still running, and {pronoun} still {act} without asking "
     + "first. The switch reaches a terminal session only when it starts.",
-    "End it with /exit in the Terminal tab (a background task ends when it "
+    "End it with /exit in Ask, in the terminal (a background task ends when it "
     + "finishes). The next session asks.")
 
 

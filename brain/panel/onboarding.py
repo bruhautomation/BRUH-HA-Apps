@@ -192,14 +192,11 @@ def is_onboarded() -> bool:
 # one screen and is the difference between a dashboard and a house that
 # tells you things.
 #
-# What this CANNOT do is write those options. `addon_options.write` maps a
-# settings name onto a Configuration key and knows only the six generation
-# options; `findings_notify_service`, the two quiet hours and
-# `morning_brief` are not among them. So the choice is stored in the
-# panel's own settings, every reader consults that as a fallback under the
-# Supervisor's value, and `manual_lines` says exactly what to paste for
-# somebody who would rather have it in the Configuration tab where the
-# rest of their options live.
+# The choice is written to the add-on's own options
+# (`server._write_notify_options`), the one place every reader looks
+# first. Only when the Supervisor does not take it does it stay in the
+# panel's own settings, a fallback under the Supervisor's value, with
+# `manual_lines` saying exactly what to paste in the Configuration tab.
 
 # A service that can take a message. `notify.*` is the domain; a
 # `mobile_app_*` service is the one that can also carry buttons, which is
@@ -230,7 +227,8 @@ def notify_candidates(services) -> list[dict]:
         phone = service.startswith("mobile_app_")
         rows.append({
             "service": name,
-            "label": service.replace("mobile_app_", "").replace("_", " "),
+            "label": ("Every phone" if service == "notify" else
+                      service.replace("mobile_app_", "").replace("_", " ").capitalize()),
             "phone": phone,
             # Only a mobile app can carry the answer buttons a finding
             # notification puts on a message — see notify_router.can_answer.
@@ -275,7 +273,8 @@ def save_notify(service: str | None, quiet_start=None, quiet_end=None,
 
 
 def manual_lines(fields: dict) -> list[str]:
-    """The Configuration-tab lines for the options the panel cannot write.
+    """The Configuration-tab lines, for when the Supervisor would not take
+    them from the panel.
 
     Returned rather than logged: a person who has just made a choice is
     the one person who will act on it, and an add-on that quietly kept a

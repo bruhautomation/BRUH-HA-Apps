@@ -157,10 +157,13 @@ VERDICT_MIN = 3
 
 def verdict(confirmed: int, wrong: int, muted: bool = False) -> str:
     """One word for how far a rule can be trusted on this house:
-    `muted`, `doubtful`, `trusted`, or `too few answers`."""
+    `muted`, `doubtful`, `mixed`, `trusted`, or `too few answers`."""
     if muted:
         return "muted"
     confirmed, wrong = int(confirmed or 0), int(wrong or 0)
     if confirmed + wrong < VERDICT_MIN:
         return "too few answers"
-    return "doubtful" if wrong > confirmed else "trusted"
+    if wrong > confirmed:
+        return "doubtful"
+    # "trusted · right 2 of 4" said two things at once.
+    return "mixed" if wrong * 3 > confirmed else "trusted"
