@@ -88,7 +88,7 @@
       // card's own, and never under a slider that is being held.
       const found = this.constructor.kinds.map((kind) => Object.values(hass.states)
         .find((s) => s.entity_id.startsWith('sensor.') && s.attributes.boxes === kind));
-      const key = JSON.stringify([found.map((s) => s && [s.state, s.attributes.items]), this._error]);
+      const key = JSON.stringify([found.map((s) => s && [s.state, s.attributes.items, s.attributes.label_counts]), this._error]);
       if (key === this._key || this._held) return;
       this._key = key;
       this._sensors = found;
@@ -129,6 +129,13 @@
       this._bind(root);
     }
 
+    /* How many open boxes there are for this card, listed or not. */
+    _open() {
+      const [name, open] = [this._config.label, this._sensors[2]];
+      const counts = Object.entries(open?.attributes.label_counts || {});
+      return Number(name ? counts.find(([l]) => l.toLowerCase() === String(name).toLowerCase())?.[1] : open?.state) || 0;
+    }
+
     _due(box) {
       if (!box.date) return '';
       const d = new Date(`${box.date}T12:00:00`);
@@ -164,6 +171,18 @@
     _bind(root) {
       root.querySelectorAll('input[type=range]').forEach((el) => {
         el.oninput = () => { this._held = true; el.style.setProperty('--b-at', `${el.value}%`); el.parentElement.querySelector('.pct').textContent = `${el.value}%`; };
+        // Let go where it was taken hold of, a slider sends no `change`.
+        el.onpointerdown = () => {
+          const from = el.value;
+          const end = (event) => {
+            removeEventListener('pointerup', end); removeEventListener('pointercancel', end);
+            setTimeout(() => {
+              if (this._held && event.type === 'pointercancel') el.value = from;
+              if (this._held && el.value === from) { this._held = false; this._key = ''; this.hass = this._hass; }
+            });
+          };
+          addEventListener('pointerup', end); addEventListener('pointercancel', end);
+        };
         el.onchange = () => { this._held = false; this._call('set_progress', { box: el.dataset.k, progress: Number(el.value) }); };
       });
     }
@@ -178,7 +197,7 @@
       const [list, all] = this._boxes();
       const rows = list.map((b) => `<div class="row"><label class="tick"><input type="checkbox" data-k="${esc(b.id)}" aria-label="Finish ${esc(b.text)}"></label>
         <div class="grow"><div class="name">${esc(b.text)}</div><div class="meta">${this._meta(b)}</div></div>${this._dot(b)}</div>`).join('');
-      return `${rows ? `<div class="list">${rows}</div>` : morph ? '' : '<div class="meta">Nothing to do.</div>'}${this._more(list.length, Math.max(all, this._config.label ? 0 : Number(this._sensors[2]?.state) || 0))}
+      return `${rows ? `<div class="list">${rows}</div>` : morph ? '' : '<div class="meta">Nothing to do.</div>'}${this._more(list.length, Math.max(all, this._open()))}
         <form><input data-k="add" maxlength="500" placeholder="Add a box" aria-label="Add a box" autocomplete="off"><button>Add</button></form>`;
     }
 

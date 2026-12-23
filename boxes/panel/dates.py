@@ -47,6 +47,10 @@ def say(value) -> str:
     return f"{day:%b} {day.day}{year}"
 
 
+def month_end(day: date) -> bool:
+    return day.day == calendar.monthrange(day.year, day.month)[1]
+
+
 def _months(day: date, count: int, anchor: int) -> date:
     index = day.year * 12 + day.month - 1 + count
     year, month = divmod(index, 12)

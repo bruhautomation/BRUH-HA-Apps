@@ -28,7 +28,7 @@ NAMES = {
     "date": ("date", "due", "due_date", "deadline"),
     "start_date": ("start_date", "started"),
     "completed_date": ("completed_date", "finished", "completed_at", "done_date"),
-    "completed": ("completed", "done", "complete"),
+    "completed": ("completed", "done", "complete", "status"),
     "hours": ("hours", "time_required", "time"),
     "cost": ("cost", "price", "budget"),
     "hours_spent": ("hours_spent",), "cost_spent": ("cost_spent",),
@@ -39,34 +39,72 @@ NAMES = {
     "id": ("id", "uuid"),
 }
 KNOWN = {alias: ours for ours, aliases in reversed(NAMES.items()) for alias in aliases}
+# A spreadsheet runs a cell that starts like a formula, so to_csv puts a ' in
+# front of one and read takes it off again.
+WORDS = ("text", "notes", "area", "person", "label")
 CSV_COLUMNS = ("id", "text", "label", "color", "area", "person", "date", "start_date", "completed",
                "completed_date", "progress", "hours", "hours_spent", "cost", "cost_spent",
                "pinned", "notes", "steps", "repeat", "created_at")
 
 
 def _yes(value) -> bool:
-    return str(value).strip().lower() in ("true", "t", "yes", "y", "1", "x")
+    return str(value).strip().lower() in ("true", "t", "yes", "y", "1", "x", "✓", "✔", "☑",
+                                          "done", "complete", "completed", "finished")
 
 
-def _number(value, empty=0.0):
+AMOUNTS = ("hours", "cost", "hours_spent", "cost_spent")
+# $1,200, 12,50 €, 1.234,56 EUR, 1'200, 3 h, 50%. Two numbers in a cell, or a
+# unit that is not money or hours, are not an amount.
+_AMOUNT = re.compile(r"(?:[A-Z]{0,3}[^\w\s.,()-]?|kr\.?|zł)\s*([.,]?\d[\d.,\s'’]*)"
+                     r"(?:[A-Z]{3}|h|hrs?|hours?|kr\.?|zł|[^\w\s.,()-])?")
+
+
+def _number(value, empty=0.0, comma=False):
+    """An amount, or `empty`. `comma`: 1.200 in this file is 1200, not 1.2."""
+    if isinstance(value, str):
+        value = value.strip()
+        found = _AMOUNT.fullmatch(value) if len(value) <= 40 else None
+        digits = re.sub(r"[\s'’]", "", found[1]) if found else ""
+        marks = re.findall(r"[.,]", digits)
+        point = "," if comma else "."
+        if len(set(marks)) > 1 or len(marks) == 1 and not re.fullmatch(r"[1-9]\d{0,2}[.,]\d{3}", digits):
+            point = marks[-1]
+        elif len(marks) > 1:
+            point = " "
+        whole, _, rest = digits.partition(point)
+        if not re.fullmatch(r"\d*|\d{1,3}(?:[.,]\d{3})+", whole):
+            return empty
+        value = f"{re.sub('[.,]', '', whole)}.{rest}"
     try:
-        number = float(str(value).replace("$", "").replace(",", "").strip())
+        number = float(value)
     except (TypeError, ValueError):
         return empty
     return round(number, 2) if 0 <= number <= 10_000_000 else empty
 
 
+def _decimal_comma(rows: list[dict], semicolons: bool) -> bool:
+    """Whether the file writes 12,50 for twelve and a half. A spreadsheet that
+    does puts semicolons between its columns."""
+    said = [str(row.get(c) or "") for row in rows for c in AMOUNTS]
+    return (semicolons or any(re.search(r",\d\d?\D*$", t) for t in said)) \
+        and not any(re.search(r"\.\d\d?\D*$", t) for t in said)
+
+
 # A spreadsheet's own dates: 1/7/2027, 7.1.2027, 1/7/27, with a time after.
 _SLASHED = re.compile(r"(\d{1,2})[/.-](\d{1,2})[/.-](\d{4}|\d{2})(?:[ ,T].*)?$")
-DAY_COLUMNS = ("date", "start_date", "completed_date")
+DAY_COLUMNS = ("date", "start_date", "completed_date", "completed")
+# An id is written into the page and into Home Assistant's attributes.
+_PLAIN_ID = re.compile(r"[\w.:-]{1,64}")
 
 
-def _day_first(rows: list[dict]) -> bool:
+def _day_first(rows: list[dict], semicolons: bool) -> bool:
     """Whether the file writes the day before the month. One date only makes
-    sense one way (13/2/2027), and the whole file is read that way."""
+    sense one way (13/2/2027), and the whole file is read that way. With no
+    such date, dots (13.2.2027) and semicolons between the columns mean day first."""
     found = [m for row in rows for c in DAY_COLUMNS
              if (m := _SLASHED.match(str(row.get(c) or "").strip()))]
-    return any(int(m[1]) > 12 for m in found) and not any(int(m[2]) > 12 for m in found)
+    return (semicolons or any(int(m[1]) > 12 or m.string[m.end(1)] == "." for m in found)) \
+        and not any(int(m[2]) > 12 for m in found)
 
 
 def _day(value, day_first: bool = False) -> str | None:
@@ -90,12 +128,22 @@ def _parsed(value):
     return value or None
 
 
-def _rows(text: str) -> tuple[list[dict], list[dict]]:
-    """The file's rows, and the labels it lists itself (only our export does)."""
-    text = text.lstrip("\ufeff").strip()
-    if not text:
+def _ours(name) -> str | None:
+    return KNOWN.get(str(name or "").strip().lower().replace(" ", "_"))
+
+
+def _between(header: str) -> str:
+    """What stands between the columns: whichever finds the most we know."""
+    return max(",;\t", key=lambda d: sum(bool(_ours(n)) for n in next(csv.reader([header], delimiter=d), [])))
+
+
+def _rows(text: str) -> tuple[list[dict], list[dict], str]:
+    """The file's rows, the labels it lists itself (only our export does), and
+    what a CSV puts between its columns."""
+    text = text.lstrip("\ufeff").strip(" \r\n")
+    if not text.strip():
         raise BoxError("That file is empty.")
-    if text[0] in "[{":
+    if text.lstrip()[0] in "[{":
         try:
             data = json.loads(text)
         except ValueError:
@@ -106,16 +154,17 @@ def _rows(text: str) -> tuple[list[dict], list[dict]]:
             data = data.get("boxes", data.get("tasks"))
         if not isinstance(data, list):
             raise BoxError("That JSON file holds no list of boxes.")
-        return [r for r in data if isinstance(r, dict)], labels
+        return [r for r in data if isinstance(r, dict)], labels, ""
     try:
-        return [dict(r) for r in csv.DictReader(io.StringIO(text))], []
+        between = _between(text.splitlines()[0])
+        return [dict(r) for r in csv.DictReader(io.StringIO(text), delimiter=between)], [], between
     except csv.Error:
         raise BoxError("That CSV file could not be read.") from None
 
 
 def read(text: str) -> dict:
     """A file as {boxes, labels, skipped}, ready for the store's import."""
-    raw, listed = _rows(text)
+    raw, listed, between = _rows(text)
     if len(raw) > MAX_ROWS:
         raise BoxError(f"That file has more than {MAX_ROWS} rows.")
     label_names = {str(lb.get("id")): str(lb.get("name") or "").strip() for lb in listed}
@@ -133,30 +182,40 @@ def read(text: str) -> dict:
 
     for lb in listed:
         label(str(lb.get("name") or ""), str(lb.get("color") or ""))
-    boxes, skipped, undated, seen = [], 0, 0, set()
+    boxes, skipped, undated, unread, seen = [], 0, 0, 0, set()
     named = []
     for row in raw:
         got = {}
         for key, value in row.items():
-            ours = KNOWN.get(str(key or "").strip().lower().replace(" ", "_"))
+            ours = _ours(key)
             if ours and got.get(ours) in (None, ""):
-                got[ours] = value
+                got[ours] = value[1:] if between and ours in WORDS and re.match("'[=+@-]", value or "") else value
         named.append(got)
-    day_first = _day_first(named)
+    day_first = _day_first(named, between == ";")
+    comma = _decimal_comma(named, between == ";")
     for got in named:
         title = " ".join(str(got.get("text") or "").split())
         if not title:
             skipped += 1
             continue
-        key = str(got.get("id") or "").strip()[:64]
+        key = str(got.get("id") or "").strip()
+        if key and not _PLAIN_ID.fullmatch(key):
+            # The same one every time, so the file can still be read twice.
+            key = str(uuid.uuid5(uuid.NAMESPACE_OID, key))
         if not key or key in seen:
             key = str(uuid.uuid4())
         seen.add(key)
         name = str(got.get("label") or "")
-        done = _yes(got.get("completed"))
-        progress = 100 if done else min(int(_number(got.get("progress"))), 95)
+        said = str("" if got.get("completed") is None else got["completed"]).strip()
+        ended = _day(got.get("completed_date"), day_first) or _day(said, day_first)
+        progress = int(_number(got.get("progress")))
+        done = _yes(said) or ended is not None or _yes(got.get("completed_date")) or progress >= 100
+        done = done and said.lower() not in ("false", "f", "no", "n", "0")
+        progress = 100 if done else min(progress, 95)
         due = _day(got.get("date"), day_first)
         undated += bool(str(got.get("date") or "").strip()) and due is None
+        amount = {c: _number(got.get(c), None, comma) for c in AMOUNTS}
+        unread += sum(n is None and bool(re.search(r"\w", str(got.get(c) or ""))) for c, n in amount.items())
         try:
             repeat, steps = _repeat(_parsed(got.get("repeat")), due), _steps(_parsed(got.get("steps")))
         except BoxError:
@@ -167,10 +226,9 @@ def read(text: str) -> dict:
             "person": str(got.get("person") or "").strip()[:60],
             "area": str(got.get("area") or "").strip()[:80], "date": due,
             "start_date": _day(got.get("start_date"), day_first),
-            "completed": done, "completed_date": _day(got.get("completed_date"), day_first) if done else None,
-            "hours": _number(got.get("hours")), "cost": _number(got.get("cost")),
-            "hours_spent": _number(got.get("hours_spent"), None),
-            "cost_spent": _number(got.get("cost_spent"), None),
+            "completed": done, "completed_date": ended if done else None,
+            "hours": amount["hours"] or 0.0, "cost": amount["cost"] or 0.0,
+            "hours_spent": amount["hours_spent"], "cost_spent": amount["cost_spent"],
             "progress": progress, "pinned": _yes(got.get("pinned")) and not done,
             "pin_order": _number(got.get("pin_order")),
             "sort_order": _number(got.get("sort_order"), None),
@@ -193,7 +251,7 @@ def read(text: str) -> dict:
         for index, box in enumerate(group):
             box["sort_order"] = float(index + 1)
     return {"boxes": boxes, "labels": list(labels.values()), "skipped": skipped,
-            "undated": undated}
+            "undated": undated, "unread": unread}
 
 
 def preview(parsed: dict, here: set[str]) -> dict:
@@ -201,7 +259,8 @@ def preview(parsed: dict, here: set[str]) -> dict:
     return {"boxes": len(boxes), "open": sum(not b["completed"] for b in boxes),
             "done": sum(b["completed"] for b in boxes),
             "already": sum(b["id"] in here for b in boxes), "skipped": parsed["skipped"],
-            "undated": parsed["undated"], "labels": [lb["name"] for lb in parsed["labels"]],
+            "undated": parsed["undated"], "unread": parsed["unread"],
+            "labels": [lb["name"] for lb in parsed["labels"]],
             "sample": [b["text"] for b in boxes[:5]]}
 
 
@@ -223,8 +282,7 @@ def to_csv(state: dict) -> str:
                "label": label.get("name", ""), "color": label.get("color", ""),
                "steps": json.dumps(box["steps"], ensure_ascii=False) if box["steps"] else "",
                "repeat": json.dumps(box["repeat"]) if box["repeat"] else ""}
-        # A spreadsheet runs a cell that starts like a formula.
-        for key in ("text", "notes", "area", "person", "label"):
+        for key in WORDS:
             if str(row[key])[:1] in ("=", "+", "-", "@"):
                 row[key] = "'" + str(row[key])
         writer.writerow(row)

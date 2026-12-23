@@ -101,11 +101,11 @@
         },
         "hours_spent": {
           "name": "Hours, actual",
-          "description": "How long it took."
+          "description": "How long it took. Empty clears it."
         },
         "cost_spent": {
           "name": "Cost, actual",
-          "description": "What it cost."
+          "description": "What it cost. Empty clears it."
         },
         "progress": {
           "name": "Progress",
@@ -121,7 +121,7 @@
         },
         "repeat_every": {
           "name": "Repeat every",
-          "description": "With Repeat unit: 2 and week is every two weeks."
+          "description": "With Repeat unit: 2 and week is every two weeks. 1 unless you say."
         },
         "repeat_unit": {
           "name": "Repeat unit",
@@ -179,11 +179,11 @@
         },
         "hours_spent": {
           "name": "Hours, actual",
-          "description": "How long it took."
+          "description": "How long it took. Empty clears it."
         },
         "cost_spent": {
           "name": "Cost, actual",
-          "description": "What it cost."
+          "description": "What it cost. Empty clears it."
         },
         "progress": {
           "name": "Progress",
@@ -199,7 +199,7 @@
         },
         "repeat_every": {
           "name": "Repeat every",
-          "description": "With Repeat unit: 2 and week is every two weeks."
+          "description": "With Repeat unit: 2 and week is every two weeks. 1 unless you say."
         },
         "repeat_unit": {
           "name": "Repeat unit",
@@ -317,13 +317,7 @@
     },
     "undo": {
       "name": "Undo",
-      "description": "Take back the newest change, whoever made it.",
-      "fields": {
-        "by": {
-          "name": "By",
-          "description": "Optional. The name History shows for this change."
-        }
-      }
+      "description": "Take back the newest change, whoever made it."
     },
     "get_boxes": {
       "name": "Get boxes",

@@ -82,13 +82,14 @@ _FIELDS = {
     vol.Optional("date"): vol.Any(cv.date, "", None),
     vol.Optional("hours"): _AMOUNT,
     vol.Optional("cost"): _AMOUNT,
-    vol.Optional("hours_spent"): _AMOUNT,
-    vol.Optional("cost_spent"): _AMOUNT,
+    # Empty is "not said", which 0 is not.
+    vol.Optional("hours_spent"): vol.Any(None, "", _AMOUNT),
+    vol.Optional("cost_spent"): vol.Any(None, "", _AMOUNT),
     vol.Optional("progress"): vol.All(vol.Coerce(int), vol.Range(min=0, max=100)),
     vol.Optional("active"): cv.boolean,
     vol.Optional("steps"): vol.All(cv.ensure_list, [cv.string], vol.Length(max=100)),
-    vol.Inclusive("repeat_every", "repeat"): vol.All(vol.Coerce(int), vol.Range(min=1, max=365)),
-    vol.Inclusive("repeat_unit", "repeat"): vol.In(REPEAT_UNITS),
+    vol.Optional("repeat_every"): vol.All(vol.Coerce(int), vol.Range(min=1, max=365)),
+    vol.Optional("repeat_unit"): vol.In(REPEAT_UNITS),
     vol.Optional("repeat_from"): vol.In(["due", "done"]),
     **_BY,
 }
@@ -228,11 +229,11 @@ def _for_app(data: dict) -> dict:
     if "active" in out:
         out["pinned"] = out.pop("active")
     if "repeat_unit" in out:
-        every, unit = out.pop("repeat_every"), out.pop("repeat_unit")
+        every, unit = out.pop("repeat_every", 1), out.pop("repeat_unit")
         came_from = out.pop("repeat_from", "due")
         out["repeat"] = None if unit == "never" else {"every": every, "unit": unit, "from": came_from}
-    elif "repeat_from" in out:
-        raise HomeAssistantError("repeat_from needs repeat_every and repeat_unit with it.")
+    elif "repeat_every" in out or "repeat_from" in out:
+        raise HomeAssistantError("repeat_every and repeat_from need repeat_unit with them.")
     return out
 
 

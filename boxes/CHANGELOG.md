@@ -1,5 +1,44 @@
 # Changelog
 
+## 0.2.1
+
+### Added
+
+- **Change or delete a box from Home Assistant's calendar.** Open an event on the Boxes calendar to give its box another name, day, place or note, or to delete it. It could only be added there.
+
+### Changed
+
+- **`repeat_unit` works on its own in the actions.** `repeat_every` is 1 unless you give it, so `never` alone stops a repeat.
+
+### Fixed
+
+- **Save works for any number of hours.** A box with hours that were not a multiple of a quarter, such as the 0.33 h that "20 min" becomes, could not be saved at all: the button did nothing. The same happened after setting a repeat to 0 and then to Never.
+- **The page no longer freezes after you drag a progress slider away and back.** Nothing was drawn again, tabs included, until another slider was moved or the page was reloaded. The progress card on a dashboard had the same fault.
+- **The one-line add no longer takes ordinary words for months.** "Buy 2 marine batteries" became "Buy batteries", due March 2, and "Buy 5 novels" lost its last word to November. Only a month's real name counts now.
+- **A year in the one-line add is read.** "Renew passport Jan 5 2028" was filed a year early with 2028 left in its name. A line with both a person and a room, such as "@sam @kitchen", now sets both in either order.
+- **Finishing a box while it is open keeps what you typed.** Actual hours, cost and notes were thrown away if you ticked Finished, Start or Duplicate instead of Save. They are saved first now.
+- **Search works with keyboards that compose words,** such as Japanese and Chinese, and the ones on Android phones. Each keystroke started the word again.
+- **A card for one label shows that label in a long list.** With more than 30 open boxes it could say "Nothing to do." when there was.
+- **Home Assistant finds Boxes again after you reinstall it from another repository.** Every Boxes entity stayed unavailable until you removed the integration and added it again.
+- **An event you add to the calendar with a repeat becomes a box that repeats.** The repeat was dropped without a word. A repeat a box cannot keep, such as two weekdays, is now refused with the reason.
+- **Ticking a leftover step on a finished box no longer reopens it.** It went back on the open list and lost the day it was finished.
+- **An import reads amounts with a euro or pound sign and with a decimal comma.** `12,50` came in as 1,250 and `€40` as nothing. Amounts Boxes cannot read are now counted before you import.
+- **A CSV with semicolons or tabs between its columns imports,** which is how Excel saves one in much of Europe. It was refused. Accented letters in a file from a Western European Excel come in right too.
+- **An import reads dates with dots day first.** `5.1.2027` came in as May 1 unless another date in the file gave it away. Dates in a file with semicolons between its columns are read day first too.
+- **An import knows which boxes are finished.** A finish date, 100%, or a column that says Done or Completed counted for nothing, so a list of past projects came in as open boxes. A Status column is read too.
+- **A CSV exported from Boxes imports without stray apostrophes.** Notes that start with a dash came back with one in front.
+- **A monthly box you move to another day stays on that day.** Moved from the 31st to the 30th, it came back on the 31st. A monthly box with no due date, finished on the 31st, drifted to the 28th for good.
+- **An action can clear the actual hours or cost.** `hours_spent` and `cost_spent` refused an empty value.
+- **One phone or integration that fails does not stop the morning reminder for the rest.** Some errors ended it for every one after.
+- **Escape puts back a box you are dragging, and it stays put.** The next move of the mouse picked it up again.
+- **Closing Details without adding keeps the line you typed.** It was emptied as soon as you opened Details.
+- **Costs are in your currency from the start.** After a restart they could show in dollars, with no rooms or people to choose from, until something changed.
+- **Undo in a message is one word on a phone.** A long box name squeezed the button until it broke in two.
+
+### Security
+
+- **A file you import cannot run script in Home Assistant.** The page wrote a box's id into its HTML unescaped, so a CSV or JSON somebody sent you could act as whoever opened Boxes next.
+
 ## 0.2.0
 
 ### Added

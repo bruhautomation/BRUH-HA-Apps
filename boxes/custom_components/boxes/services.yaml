@@ -253,10 +253,6 @@ delete_box:
       selector:
         text:
 undo:
-  fields:
-    by:
-      selector:
-        text:
 get_boxes:
   fields:
     status:

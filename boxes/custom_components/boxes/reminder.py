@@ -11,7 +11,6 @@ import logging
 from homeassistant.config_entries import ConfigEntry
 from homeassistant.const import ATTR_ENTITY_ID
 from homeassistant.core import HomeAssistant
-from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers.event import async_track_time_change
 from homeassistant.util import dt as dt_util
 
@@ -68,8 +67,9 @@ async def send(hass: HomeAssistant, entry: ConfigEntry, coordinator: BoxesCoordi
                 if name.startswith("mobile_app_"):
                     data["data"] = {"url": page, "clickAction": page, "tag": "boxes"}
                 await hass.services.async_call("notify", name, data, blocking=True)
-        except (HomeAssistantError, ValueError) as err:
-            # One phone that is gone does not cost the others their reminder.
+        except Exception as err:  # noqa: BLE001
+            # One phone that is gone, or an integration that fails in its own
+            # way, does not cost the others their reminder.
             _LOGGER.warning("The Boxes reminder did not reach %s: %s", target, err)
 
 

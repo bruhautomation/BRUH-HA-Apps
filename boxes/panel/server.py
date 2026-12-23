@@ -21,6 +21,7 @@ import json
 import logging
 import os
 import sys
+import zlib
 
 import aiohttp
 from aiohttp import web
@@ -141,13 +142,15 @@ async def health(_request: web.Request) -> web.Response:
 
 async def state(request: web.Request) -> web.Response:
     """Everything the page draws, or only `unchanged` when the page already
-    has it: `seen` is the revision and the day it last drew."""
+    has it: `seen` is the revision, the day and the house it last drew."""
     store = request.app[STORE]
-    seen = f"{store.rev()}.{dates.today().isoformat()}"
+    house = request.app[HOUSE]
+    seen = (f"{store.rev()}.{dates.today().isoformat()}."
+            f"{zlib.crc32(json.dumps(house, sort_keys=True).encode())}")
     if request.query.get("seen") == seen:
         return web.json_response({"unchanged": True})
     data = await asyncio.to_thread(store.state)
-    return web.json_response({**data, "seen": seen, "house": request.app[HOUSE],
+    return web.json_response({**data, "seen": seen, "house": house,
                               "version": VERSION})
 
 
@@ -241,7 +244,8 @@ async def house_loop(app: web.Application):
 def make_app(store: Store) -> web.Application:
     app = web.Application(middlewares=[guard], client_max_size=MAX_IMPORT)
     app[STORE] = store
-    app[HOUSE] = {"currency": "USD", "areas": [], "persons": []}
+    # No currency until Home Assistant has said which: its own card and sensor know it.
+    app[HOUSE] = {"currency": None, "areas": [], "persons": []}
     for path in STATIC:
         app.router.add_get(path, static)
     app.router.add_get("/api/health", health)

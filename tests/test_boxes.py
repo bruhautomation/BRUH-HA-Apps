@@ -125,6 +125,12 @@ class TestBoxes(unittest.TestCase):
         self.store.act("undo")
         self.assertEqual(rows(self.store)[0], want)
 
+    def test_an_id_from_a_file_is_never_markup_and_stays_the_same_id(self):
+        file = json.dumps([{"id": '"><img src=x onerror=alert(1)>', "name": "From a file"}])
+        (first,), (again,) = importer.read(file)["boxes"], importer.read(file)["boxes"]
+        self.assertRegex(first["id"], r"^[\w.:-]+$")
+        self.assertEqual(first["id"], again["id"])
+
     def test_a_newer_database_is_refused_not_rewritten(self):
         self.store._set_meta("schema", store_mod.SCHEMA_VERSION + 1)
         with self.assertRaises(RuntimeError):
