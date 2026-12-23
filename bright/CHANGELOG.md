@@ -5,6 +5,23 @@ All notable changes to the **BRUH BRight** add-on are documented here.
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and this
 project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## 0.25.1
+
+### Added
+
+- When Play is off, the BRight sensor and status action now give the same reason as the page, with the missing speaker and its likely replacement. (#2655)
+- Each analyzed song in the Library can be analyzed again by itself, and its show is built again to match. (#2654)
+
+### Changed
+
+- The BRight sensor says stopped when the app is not running. An automation that waits for idle does not see it while the app is off. (#2794)
+
+### Fixed
+
+- The buttons beside a heading, such as the two in the Library, no longer touch each other on a phone. (#2839)
+- The BRight sensor no longer goes on saying playing after the app has stopped, and Home Assistant shows a repair when BRight's calibrated speaker is gone. (#2794)
+- On a first install, Home Assistant no longer logs that the BRight integration was not found. It is offered for setup after the restart. (#2797)
+
 ## 0.25.0
 
 ### Added

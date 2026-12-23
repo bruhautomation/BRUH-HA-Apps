@@ -258,8 +258,9 @@ def _reply(answer: dict[str, Any]) -> dict[str, Any]:
     if refused(text):
         raise HomeAssistantError(f"The Minecraft server refused it: {text}")
     # A plugin that answers late and said nothing in time says so here
-    # (SkinsRestorer, 1591), so an empty reply is never the whole answer.
-    return {"reply": text, "note": answer["note"]} if answer.get("note") else {"reply": text}
+    # (SkinsRestorer, 1591), and so does a command that ran and said nothing
+    # (`silent`), so an empty reply is never the whole answer.
+    return {"reply": text, **{k: answer[k] for k in ("silent", "note") if answer.get(k)}}
 
 
 # How long a skin is waited for: the add-on's own 30 s, and the round trip.
@@ -278,7 +279,20 @@ def _register_services(hass: HomeAssistant) -> None:
                         str(command).strip(), re.IGNORECASE)
         return await run(command, timeout=SKIN_TIMEOUT if late else 15.0)
 
+    async def wait_for_join(call: ServiceCall, change: str, *fields: str) -> dict[str, Any] | None:
+        """With `next_join`, a change for somebody who is not playing is kept
+        by the add-on until they join. None when it is to be done now: not
+        asked for, or they are on."""
+        if not call.data.get("next_join"):
+            return None
+        answer = _strip(await _ask("next_join", {
+            "change": change, **{k: call.data[k] for k in ("player", "by", *fields)
+                                 if k in call.data}}))
+        return None if answer.get("on") else {"reply": "", **answer}
+
     async def handle_set_skin(call: ServiceCall) -> dict[str, Any]:
+        if (waiting := await wait_for_join(call, "skin", "skin")):
+            return waiting
         return _strip(await _ask("skin", {"player": call.data["player"],
                                           "skin": call.data["skin"]}, timeout=SKIN_TIMEOUT))
 
@@ -286,6 +300,8 @@ def _register_services(hass: HomeAssistant) -> None:
         return _reply(await _ask("say", {"message": _one_line(call.data["message"])}))
 
     async def handle_give(call: ServiceCall) -> dict[str, Any]:
+        if (waiting := await wait_for_join(call, "give", "item", "amount")):
+            return waiting
         parts = ["give", call.data["player"], _one_line(call.data["item"]).split(" ")[0]]
         if (amount := call.data.get("amount")):
             parts.append(str(amount))
@@ -303,6 +319,8 @@ def _register_services(hass: HomeAssistant) -> None:
         return await run(teleport_command(call.data))
 
     async def handle_gamemode(call: ServiceCall) -> dict[str, Any]:
+        if (waiting := await wait_for_join(call, "gamemode", "gamemode")):
+            return waiting
         return await run(f"minecraft:gamemode {call.data['gamemode']} {call.data['player']}")
 
     async def handle_status(_: ServiceCall) -> dict[str, Any]:
@@ -379,7 +397,7 @@ def _register_services(hass: HomeAssistant) -> None:
     async def handle_companion_say(call: ServiceCall) -> dict[str, Any]:
         to = call.data.get("to", "everyone")
         payload = {"to": to, "message": _one_line(call.data["message"])}
-        for key in ("name", "colour", "chime", "by"):
+        for key in ("name", "colour", "chime", "by", "next_join"):
             if key in call.data:
                 payload[key] = call.data[key]
         return _strip(await _ask("companion_say", payload))
@@ -512,10 +530,14 @@ def _register_services(hass: HomeAssistant) -> None:
 
     command_schema = vol.Schema({vol.Required("command"): cv.string})
     say_schema = vol.Schema({vol.Required("message"): cv.string})
+    by_schema = vol.All(cv.string, vol.Length(max=40))
+    # Kept for a player who is not on, until they join.
+    can_wait = {vol.Optional("next_join"): bool, vol.Optional("by"): by_schema}
     give_schema = vol.Schema({
         vol.Required("player"): _player,
         vol.Required("item"): cv.string,
         vol.Optional("amount"): vol.All(vol.Coerce(int), vol.Range(1, 64)),
+        **can_wait,
     })
     weather_schema = vol.Schema({
         vol.Required("weather"): vol.In(["clear", "rain", "thunder"]),
@@ -533,6 +555,7 @@ def _register_services(hass: HomeAssistant) -> None:
     gamemode_schema = vol.Schema({
         vol.Required("player"): _player,
         vol.Required("gamemode"): vol.In(list(GAMEMODES)),
+        **can_wait,
     })
     addon_search_schema = vol.Schema({
         vol.Optional("kind"): vol.In(list(ADDON_KINDS)),
@@ -581,7 +604,6 @@ def _register_services(hass: HomeAssistant) -> None:
     colour_name = vol.In(["black", "dark_blue", "dark_green", "dark_aqua", "dark_red",
                           "dark_purple", "gold", "gray", "dark_gray", "blue", "green", "aqua",
                           "red", "light_purple", "yellow", "white"])
-    by_schema = vol.All(cv.string, vol.Length(max=40))
     set_companion_schema = vol.Schema({
         vol.Optional("name"): speaker,
         vol.Optional("colour"): colour_name,
@@ -597,7 +619,7 @@ def _register_services(hass: HomeAssistant) -> None:
         vol.Optional("name"): speaker,
         vol.Optional("colour"): colour_name,
         vol.Optional("chime"): bool,
-        vol.Optional("by"): by_schema,
+        **can_wait,
     })
     companion_appear_schema = vol.Schema({
         vol.Required("player"): player_name,
@@ -722,6 +744,7 @@ def _register_services(hass: HomeAssistant) -> None:
     set_skin_schema = vol.Schema({
         vol.Required("player"): player_name,
         vol.Required("skin"): vol.All(cv.string, vol.Length(min=1, max=320)),
+        **can_wait,
     })
     undo_action_schema = vol.Schema({vol.Optional("id"): cv.string,
                                      vol.Optional("job"): job_id})

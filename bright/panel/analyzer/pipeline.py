@@ -108,8 +108,9 @@ async def analyze_folders(folders,
     tracks there are — not the number of paths they can be reached by, which
     is what a per-folder loop would have made it.
 
-    `only` (a track's hash) analyzes that one track and nothing else: the
-    Library's Analyze button on a row that has not been analyzed yet.
+    `only` (a track's hash) analyzes that one track and nothing else,
+    whatever its analysis is: the Library's Analyze and Analyze again on a
+    track's row.
 
     `rebuild` (given a track's hash) builds the show of a re-heard track
     again: a compiled show keeps the beat times it was compiled with.
@@ -134,7 +135,7 @@ async def analyze_folders(folders,
         try:
             await asyncio.to_thread(analyze_track, Path(track["file"]))
             done += 1
-            if rebuild and track.get("stale"):
+            if rebuild and track["analyzed"]:
                 rebuilt += await asyncio.to_thread(rebuild, track["hash"])
         except Exception as exc:  # noqa: BLE001 — one bad file must not end the folder
             failed.append({"file": track["file"], "error": str(exc)})

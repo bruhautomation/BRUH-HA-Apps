@@ -321,6 +321,17 @@ finish_cut_off_restore() {
             fi
             bashio::log.warning "A restore was cut off: '${name}' is back as it was before it"
         done
+        # Plugin settings, scripts and the panel's own files, laid out as here.
+        if [ -d "${stage}old" ] && [ -f "${stage}added" ]; then
+            while IFS= read -r -d '' name; do
+                rm -f "${MC_SERVER_DIR:?}/${name}"
+            done < "${stage}added"
+            if [ -d "${stage}old_files" ] && ! cp -a "${stage}old_files/." "${MC_SERVER_DIR}/"; then
+                bashio::log.error "A restore was cut off, and the settings it had changed could not be put back; what they were is in ${stage}old_files"
+                continue
+            fi
+            bashio::log.warning "A restore was cut off: the plugin settings and scripts are back as they were before it"
+        fi
         bashio::log.info "Removing the working folder of a restore that was cut off"
         rm -rf "${stage}" || bashio::log.warning "Could not remove ${stage}"
     done
@@ -400,12 +411,19 @@ def as_int(v, default):
     except (TypeError, ValueError):
         return default
 
+# The version of the jar that is there; the option may only say LATEST.
+try:
+    with open(os.path.join("${MC_SERVER_DIR}", ".server-meta.json")) as f:
+        version = str(json.load(f)["version"])
+except (OSError, ValueError, KeyError, TypeError):
+    version = os.environ["MINECRAFT_VERSION"]
+
 state = {
     "status": "${status}",
     "slug": os.environ.get("ADDON_SLUG", ""),
     "active_world": os.environ.get("ACTIVE_WORLD", ""),
     "server_type": os.environ["SERVER_TYPE"],
-    "minecraft_version": os.environ["MINECRAFT_VERSION"],
+    "minecraft_version": version,
     "memory_mb": int(os.environ["MEMORY_MB"]),
     "motd": props.get("motd", ""),
     "max_players": as_int(props.get("max-players"), 20),
@@ -417,8 +435,9 @@ state = {
     "mc_port": 25565,
     "started_at": int(time.time()),
 }
-with open("${MC_STATE_FILE}", "w") as f:
+with open("${MC_STATE_FILE}.new", "w") as f:
     json.dump(state, f, indent=2)
+os.replace("${MC_STATE_FILE}.new", "${MC_STATE_FILE}")
 PY
 }
 
@@ -728,6 +747,45 @@ integration_restart_verdict() {
 }
 
 # ----------------------------------------------------------------------------
+# Announce the integration ($1 is the function that does it) once Home
+# Assistant can find it. Home Assistant looks for custom integrations only as
+# it starts, and one announced before that is an error in its log, so the
+# first copy leaves ANNOUNCE_AFTER_RESTART and the announcement waits. It is
+# made while Home Assistant is DOWN: the Supervisor keeps it, and Home
+# Assistant reads what is kept as it starts. Made as it comes back, it can
+# fall between that read and the moment the Supervisor passes announcements
+# on, and nobody sees it. .ha_run.lock, which Home Assistant (2025.10 on)
+# writes as it starts, tells of a restart while this app was stopped.
+# Kept identical in every BRUH run.sh that announces an integration.
+# ----------------------------------------------------------------------------
+ANNOUNCE_AFTER_RESTART="/data/.announce_after_restart"
+
+announce_when_findable() {
+    local announce="$1"
+    if [ -e "${ANNOUNCE_AFTER_RESTART}" ] && [ ! /config/.ha_run.lock -nt "${ANNOUNCE_AFTER_RESTART}" ]; then
+        bashio::log.info "The integration can be set up under Settings > Devices & services once Home Assistant has restarted"
+        (
+            core="" refused=0
+            until [ "${refused}" = 1 ] || [ /config/.ha_run.lock -nt "${ANNOUNCE_AFTER_RESTART}" ]; do
+                sleep 3
+                [ -n "${core}" ] || core=$(curl -fsS --max-time 10 -H "Authorization: Bearer ${SUPERVISOR_TOKEN:-}" \
+                    http://supervisor/core/info 2>/dev/null \
+                    | jq -r '.data | select(.ip_address and .port) | "\(.ip_address)/\(.port)"' 2>/dev/null) || true
+                [ -n "${core}" ] || continue
+                # 1 is a refused connection: nothing listens. A slow answer is another number.
+                refused=0
+                timeout 5 bash -c ': > "/dev/tcp/$1"' _ "${core}" 2>/dev/null || refused=$?
+            done
+            "${announce}"
+            rm -f "${ANNOUNCE_AFTER_RESTART}"
+        ) &
+        return 0
+    fi
+    "${announce}"
+    rm -f "${ANNOUNCE_AFTER_RESTART}"
+}
+
+# ----------------------------------------------------------------------------
 # Deploy the companion HA custom integration to /config/custom_components
 # Idempotent — copies only when the version or the code differs from what's installed.
 # ----------------------------------------------------------------------------
@@ -753,6 +811,7 @@ deploy_custom_integration() {
     local src_fp
     src_fp=$(integration_fingerprint "${src}" || true)
     if [ "${src_ver}" != "${dst_ver}" ] || [ "${src_fp}" != "$(integration_fingerprint "${dst}" || true)" ]; then
+        [ -f "${dst}/manifest.json" ] || : > "${ANNOUNCE_AFTER_RESTART}"
         rm -rf "${dst}"
         cp -a "${src}" "${dst}"
         if [ "$(integration_restart_verdict "${src_fp}" "/config/.bruh_minecraft/integration.json")" = "needed" ]; then
@@ -908,11 +967,12 @@ check_backup_tools() {
 
 # ----------------------------------------------------------------------------
 # Warn (log + panel status) when memory_mb leaves the rest of the host too
-# little. Never changes the option.
+# little. Never changes the option. stats-collector.py looks again while the
+# server runs.
 # ----------------------------------------------------------------------------
 check_memory_headroom() {
     local msg
-    msg=$(python3 "${SCRIPTS_DIR}/memory-check.py" 2>/dev/null) || true
+    msg=$(python3 "${SCRIPTS_DIR}/memory_check.py" 2>/dev/null) || true
     if [ -n "${msg}" ]; then
         bashio::log.warning "${msg}"
     fi
@@ -1154,7 +1214,7 @@ main() {
     start_ha_bridge
     start_ghost_watcher
     start_restart_scheduler
-    announce_ha_discovery
+    announce_when_findable announce_ha_discovery
 
     run_server_loop
 }

@@ -104,6 +104,15 @@ def _log(message: str) -> None:
     print(f"[ha-bridge {time.strftime('%H:%M:%S')}] {message}", flush=True)
 
 
+def _outcome(kind: object, response: dict) -> str:
+    """One line about an answered request: what was asked for, and the reason
+    in the panel's words when it was refused."""
+    line = f"{kind} -> ok={response.get('ok')}"
+    if response.get("ok") is False:
+        line += f": {response.get('error')}"
+    return "".join(c if c.isprintable() else "?" for c in line)[:400]
+
+
 def _write_response(request_id: str, payload: dict) -> None:
     # The scratch name embeds the response's own id — unique per request, so
     # two writers can never pick the same scratch file and lose one's bytes
@@ -150,6 +159,9 @@ def summarise_state(state: dict) -> dict:
         "templates": [{"name": t.get("name"),
                        "fields": [f.get("key") for f in t.get("fields") or []
                                   if isinstance(f, dict)],
+                       # The ones that may be left out.
+                       "optional": [f.get("key") for f in t.get("fields") or []
+                                    if isinstance(f, dict) and f.get("optional")],
                        "stock": t.get("stock"),
                        "stock_loaded": t.get("stock") in loaded}
                       for t in state.get("templates") or [] if isinstance(t, dict)],
@@ -277,7 +289,7 @@ async def request_loop() -> None:
                     continue
                 response = await handle(request)
                 _write_response(request_id, response)
-                _log(f"{request.get('kind')} -> ok={response.get('ok')}")
+                _log(_outcome(request.get("kind"), response))
         except OSError as exc:
             _log(f"request loop error: {exc}")
         await asyncio.sleep(POLL_INTERVAL)

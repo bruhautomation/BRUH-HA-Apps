@@ -7,6 +7,7 @@ import {
   rainAhead,
   hoursUntilRain,
   nextRainLabel,
+  suitableDayText,
   SHORT_SPRAY_WINDOW_HOURS,
 } from '@/lib/weather';
 import { anySprayDue } from '@/lib/spray-due';
@@ -93,7 +94,8 @@ export default async function WeatherPage() {
   const growing = stagesByCrop.some((s) => needsCoverageNow(s));
   // With nothing due, the spray window draws no hours (green cells would
   // offer a spray no crop needs) and names the next sprayer job instead, from
-  // the resting crops' own calendar, as Today's off-season rows date it.
+  // the resting crops' own calendar, as Today's headline does. That calendar
+  // knows nothing of the weather, so the first day that suits is said beside it.
   const groupName = new Map(cropGroups.map((g) => [g.id, g.name]));
   const nextSpray = sprayDue
     ? null
@@ -111,6 +113,7 @@ export default async function WeatherPage() {
         ),
         new Date()
       );
+  const suitableDay = nextSpray ? suitableDayText(weather, nextSpray.on) : null;
   const showWindow = sprayDue || nextSpray != null;
   const rainSummary = rainDaily.length ? rainfallSummary(rainDaily, { dormant }) : null;
 
@@ -212,7 +215,7 @@ export default async function WeatherPage() {
             <SectionHeader
               inCard
               icon={<Sprout className="size-4 text-leaf" />}
-              title="3-day spray window"
+              title={sprayDue ? '3-day spray window' : 'Next spray'}
             />
             {sprayDue ? (
               <SprayWindow3Day hourly={hourly} daily={daily} />
@@ -220,14 +223,13 @@ export default async function WeatherPage() {
               nextSpray && (
                 <div className="sw3-rest">
                   <div className="sw3-rest-head">
-                    {nextSpray.open
-                      ? 'Spray window open now, if you want it'
-                      : `Next spray window from ${nextSpray.from}`}
+                    {nextSpray.open ? 'From now, if you want it' : `From ${nextSpray.from}`}
                   </div>
                   <div>
                     {nextSpray.names}: {nextSpray.does[0].toLowerCase()}
                     {nextSpray.does.slice(1)}.
                   </div>
+                  {suitableDay && <div>{suitableDay}</div>}
                   <div className="text-ink-3">
                     Hour-by-hour spray conditions show here while a crop needs cover.
                   </div>

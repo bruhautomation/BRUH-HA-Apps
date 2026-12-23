@@ -14,7 +14,7 @@ A bird's-eye view so you can skim to the sections that matter to you:
 - **Ingress panel** at the add-on's sidebar entry with:
   - Live dashboard — status dot, TPS health badge, *Tune for my hardware* recommender, players, latency.
   - Streaming console over SSE with INFO / WARN / ERROR colouring and a command input.
-  - Players tab with one-click op / deop / kick / ban / pardon / whitelist.
+  - Players tab with one-click op / deop / kick / ban / pardon / whitelist, and what waits for a player's next join.
   - Per-world **Properties** tab (the `server.properties` keys, checked before they are saved).
   - **Add-ons** tab — one screen for everything in the world: plugins, data packs, server mods and resource packs (browser-added or not), whether each is working or waiting on a restart, a **Restart now** banner when one is owed, the server software and crossplay plugins with their versions and updates, and a Modrinth browser to add more.
   - Backups tab with every git snapshot and tar.gz archive and a **Restore** on each.
@@ -72,7 +72,7 @@ Since 1.8.0 **gameplay settings are per-world** — each world has its own `serv
 
 | Per-world | Notes |
 |-----------|-------|
-| `server.properties` — gamemode, difficulty, PVP, hardcore, whitelist, view/sim distance, world-gen (level name/seed/type, packs, structures, mobs), online-mode, resource pack, command blocks, op level, connection throttle, idle timeout, MOTD, … | Edited on the panel's **Properties** tab. Seeded with sensible defaults the first time a world boots, then yours forever. |
+| `server.properties` — gamemode, difficulty, PVP, hardcore, whitelist, view/sim distance, world-gen (seed/type, packs, structures, mobs), online-mode, resource pack, command blocks, op level, connection throttle, idle timeout, MOTD, … | Edited on the panel's **Properties** tab. Seeded with sensible defaults the first time a world boots, then yours forever. |
 | World save files (`world/`, `world_nether/`, `world_the_end/`) | The actual terrain & player data. |
 | `plugins/` folder on disk | Jars live under each world's `plugins/`. |
 | Backup history | `/config/minecraft-backups/<world>/` — the Backups tab only shows the active world's snapshots. |
@@ -109,7 +109,7 @@ The header's Restart also reads the add-on's options again, so the memory and JV
 
 - The legacy `/config/minecraft/` path is migrated to the `default` profile on first boot of 1.3.0, so existing installs keep their world unchanged.
 - `delete` refuses to remove the currently-active profile. Switch away first.
-- `level-name` is a **per-world** setting on the Properties tab, defaulting to `world`. Changing it makes the server load/generate a different save folder inside that world; the old `world/` stays on disk but isn't loaded.
+- The world's save folder (`level-name` in `server.properties`) is not a setting on the Properties tab: another name there would start the server on an empty world. **Rename** on the Worlds tab renames the world.
 
 ---
 
@@ -231,7 +231,6 @@ These are **not** add-on options. Each world has its own `server.properties`; ed
 | `pvp` / `hardcore` / `allow-flight` | bool | `true` / `false` / `false` | `hardcore=true` forces survival. |
 | `white-list` | bool | `false` | Only listed players may join (manage names in the Players tab). |
 | `spawn-protection` | 0–10000 | `16` | |
-| `level-name` | string | `world` | World save folder. |
 | `level-seed` | string | `""` (random) | Only affects a freshly generated world. |
 | `level-type` | `minecraft:normal \| :flat \| :large_biomes \| :amplified` | `minecraft:normal` | |
 | `initial-enabled-packs` / `initial-disabled-packs` | comma list | `vanilla` / `""` | Experimental feature packs (keep `vanilla`). See note below. |
@@ -303,13 +302,15 @@ RCON is always enabled on port `25575`. On **Paper, Purpur and Folia** it is bou
 
 Two modes:
 
-- **git** — worlds are rsynced into a git repo at `/config/minecraft-backups/<world>/git/` and committed with a timestamped message. The newest `backup_keep_count` snapshots are always kept; older ones are pruned only when nobody was online and nobody asked for them, so every snapshot taken during or just around play, by hand, or before a restore or a world change stays. Pruning works on whatever branch the repository uses, moves the branch only after checking the newest snapshot is unchanged, and leaves the history as it was before at `refs/bruh-minecraft/before-prune` until the next backup. Inside the add-on's container, `/opt/bruh-mc/scripts/prune_snapshots.py --repo /config/minecraft-backups/<world>/git --keep 48 --dry-run` lists what would be kept and dropped without changing anything. The disk space of dropped snapshots comes back over the following days: once a day, after a scheduled backup, what no snapshot uses any more is removed, and once a week the history is packed, so a region file that changed a little takes only the change. Packing needs as much free disk space as the history itself takes, stops as soon as the next backup is due or you ask for a restore, and writes the size before and after to `/data/panel/backup.log`.
+- **git** — worlds are rsynced into a git repo at `/config/minecraft-backups/<world>/git/` and committed with a timestamped message. Always kept: the newest `backup_keep_count` snapshots, all of the last two days, and every one you made yourself with the **Backup** button. One made before a restore, a world change or a companion change is kept for 90 days. Of the rest, the last one of each day is kept for 30 days, and after that the last one of each week. Pruning works on whatever branch the repository uses, moves the branch only after checking the newest snapshot is unchanged, and leaves the history as it was before at `refs/bruh-minecraft/before-prune` until the next backup. Each time it drops more than 48 snapshots at once, as the first time after an update can, the whole history also stays under `refs/bruh-minecraft/before-big-prune/` for a week, and its disk space comes back after that. Inside the add-on's container, `/opt/bruh-mc/scripts/prune_snapshots.py --repo /config/minecraft-backups/<world>/git --keep 48 --dry-run` lists what would be kept and dropped without changing anything. The disk space of dropped snapshots comes back over the following days: once a day, after a scheduled backup, what no snapshot uses any more is removed, and once a week the history is packed, so a region file that changed a little takes only the change. Packing needs as much free disk space as the history itself takes, stops as soon as the next backup is due or you ask for a restore, and writes the size before and after to `/data/panel/backup.log`.
 - **tar.gz archives** — timestamped gzip tarballs are written to `/config/minecraft-backups/<world>/archives/`, and the oldest past `backup_keep_count` are removed (never one made before a restore).
+
+Either way a backup holds the world and, beside it, the settings of its plugins and mods (their text files), its scripts with the list of them, and what the panel keeps about the world: the companion's characters, the build log, named places and the journal. Not in it: the plugins and mods themselves, their databases, any file over 5 MB, anything a plugin has collected that comes to more than 20 MB, and the settings the add-on writes itself (Geyser's `config.yml`, Paper's `paper-global.yml`). A backup made before the add-on did this holds only the world, and its row says so.
 
 You can trigger a one-shot backup at any time:
 
 - Panel → **Backup** button in the header.
-- HA service call: `bruh_minecraft.backup_now`.
+- HA service call: `bruh_minecraft.backup_now`. A backup made this way is thinned out like a scheduled one.
 
 ### Auto-restart
 
@@ -427,7 +428,7 @@ The panel is reachable from the **Minecraft** entry in HA's sidebar (or directly
 
 - Real-time status dot, version, uptime, memory.
 - **Performance** card with TPS (1m/5m/15m) and latency, plus a colored *healthy / degraded / struggling* badge driven by the 5-minute TPS (green ≥ 19.5, yellow ≥ 17, red below).
-- **Tune for my hardware** button (1.9.0+): inspects host RAM/CPU and proposes `memory_mb` (global), plus per-world `view-distance` / `simulation-distance`. Click → confirm with rationale → applies. Memory writes back to the add-on Configuration via the Supervisor; distances write to the active world's `server.properties`. Both take effect on the next restart.
+- **Tune for my hardware** button (1.9.0+): looks at the machine's memory as it is now (what is free, what the server holds, what was moved out to swap) and its CPU, and proposes `memory_mb` (global), plus per-world `view-distance` / `simulation-distance`. Click → confirm with rationale → applies. Memory writes back to the add-on Configuration via the Supervisor; distances write to the active world's `server.properties`. Both take effect on the next restart. When the memory set in Configuration is more than fits, the card says so, and it looks again every few minutes.
 - Current player list with pill badges.
 - Quick-chat (`/say`) and one-shot RCON command bar.
 
@@ -449,6 +450,7 @@ The panel is reachable from the **Minecraft** entry in HA's sidebar (or directly
 - Shows the active world's `server.properties` keys.
 - A key with a box (MOTD, difficulty, gamemode, PVP, whitelist, world-gen, …) is written to **this world's** `server.properties` — the per-world source of truth, so the change persists and is scoped to this world. Difficulty/gamemode/whitelist apply live via RCON; the rest take effect on the next restart.
 - Infra keys (RCON/query/ports) are read-only — the add-on manages them.
+- The world's name is shown at the top. It is changed with **Rename** on the Worlds tab.
 
 ### Add-ons
 
@@ -470,6 +472,12 @@ option — grouped by kind, each saying where it stands:
 - **Turns on when the server starts** — the server is stopped.
 - **Not in use** — a resource pack in the library that this world does not
   offer; **Use in this world** switches to it.
+- **Turned off** — by its switch here, or a data pack turned off in the game
+  with `/datapack disable`; **Turn on** brings either back.
+
+A plugin whose data takes 100 MB or more says how much, and one that has
+complained in the server's log since the last start shows its first line. Two
+plugins that do the same job are named together, with what that costs.
 
 When anything is waiting, a banner at the top says exactly what (*Added
 VeinMiner, removed Chairs*) with a **Restart now** button. Removing something
@@ -478,9 +486,10 @@ world offers: all worlds share one folder of packs.
 
 **Server software.** The server (Paper, Purpur, …) with its Minecraft version
 and build, and the crossplay plugins under it — Geyser, Floodgate,
-ViaVersion, ViaBackwards — with their versions. Those download their newest
-build every time the add-on starts; **Update everything now** restarts the
-add-on to do it on demand. When a newer Minecraft version is out, **Upgrade
+ViaVersion, ViaBackwards — with their versions. The add-on looks for a newer
+build of those every time it starts, and each row says when it last looked and
+what came of it; **Update everything now** restarts the add-on to do it on
+demand. When a newer Minecraft version is out, **Upgrade
 this world** takes a backup and moves the world to it. A world is never
 moved to a new Minecraft version on its own: the upgrade rewrites the world
 for the new version and cannot be undone, and a plugin built only for the
@@ -514,7 +523,7 @@ world (`.bruh-addons.json` in the world folder), like everything else in
 
 - One row per backup with its time, tagged when it was **Manual**, **Before a world change**, **Before a companion change** (a large change the companion made), **Before a restore**, or during or beside play. Quiet scheduled ones fold into one row per day.
 - Archives (`backup_use_git: false`) with their time and size.
-- One-click **Restore** on any row — the world as it is now is backed up first (nothing is restored if that backup fails), then the server is stopped, the world is put back exactly as it was at that time, and the add-on restarts the JVM automatically. What came later goes, a Nether first visited since included; a backup from before a rename goes into the world under its present name. The backup is unpacked first, so a restore needs free disk space for a second copy of the world, and a backup that cannot be read or a server that does not stop leaves the world as it is and says so. Each snapshot row shows its time, the world's size and who was online, where the snapshot recorded them.
+- One-click **Restore** on any row — the world as it is now is backed up first (nothing is restored if that backup fails), then the server is stopped, the world is put back exactly as it was at that time with its plugin settings, scripts, characters and build log, and the add-on restarts the JVM automatically. What came later goes, a Nether first visited since included; a backup from before a rename goes into the world under its present name. The backup is unpacked first, so a restore needs free disk space for a second copy of the world, and a backup that cannot be read or a server that does not stop leaves the world as it is and says so. Each snapshot row shows its time, the world's size and who was online, where the snapshot recorded them.
 - Backups shown are scoped to the **currently-active world profile**. Switch worlds from the Worlds tab to browse another profile's history.
 
 ### Worlds
@@ -548,10 +557,10 @@ All entities live under a single device, **BRUH Minecraft Server**, so an entity
 | binary_sensor | `online` | Minecraft status ping succeeds |
 | binary_sensor | `rcon_reachable` | RCON handshake succeeds (disabled by default) |
 | button | `backup_world`, `restart_server`, `stop_server`, `save_world` | |
-| notify | `broadcast` | says a `message` in the game's chat, with an optional `title` above it, through `notify.send_message`; needs `announce_ha_events`, and is unavailable while the server is off. Without a title it is one line of at most 256 characters |
-| sensor | `world_time` | sunrise / day / sunset / night; `hour`, `clock`, `day` in attributes |
+| notify | `broadcast` | says a `message` in the game's chat, with an optional `title` above it, through `notify.send_message`; needs `announce_ha_events`, and fails with the reason while the server is off. Without a title it is one line of at most 256 characters |
+| sensor | `world_time` | sunrise / day / sunset / night; `hour`, `clock`, `day` in attributes. When it cannot be read it keeps the last value, and `problem` says why (`time.note` in `get_world`) |
 | sensor | `world_day` | the world's day count |
-| sensor | `world_weather` | clear / rain / thunder (`source`: the server, or the last save on servers older than 1.20.5) |
+| sensor | `world_weather` | clear / rain / thunder (`source`: the server, or the last save); it keeps the last value when neither says |
 | sensor | `world_feed` | the latest thing that happened; the last 15 events and who was last seen in attributes |
 | sensor | `last_save` / `last_backup` | timestamps |
 | sensor | `building` | what is being built now, or `idle`; progress, the part of the build and recent builds in attributes |
@@ -568,7 +577,7 @@ three minutes, so a stopped add-on never reads as a world with people in it.
 |---------|--------|
 | `bruh_minecraft.rcon_command` | `command` |
 | `bruh_minecraft.say` | `message` |
-| `bruh_minecraft.give` | `player`, `item`, optional `amount` |
+| `bruh_minecraft.give` | `player`, `item`, optional `amount`, `next_join` |
 | `bruh_minecraft.set_weather` | `weather` (clear/rain/thunder) |
 | `bruh_minecraft.set_time` | `time` (day/night/noon/midnight or ticks) |
 | `bruh_minecraft.backup_now` | — |
@@ -576,7 +585,7 @@ three minutes, so a stopped add-on never reads as a world with people in it.
 | `bruh_minecraft.stop_server` | — |
 | `bruh_minecraft.op_player` / `deop_player` / `kick_player` / `ban_player` / `pardon_player` / `whitelist_add` / `whitelist_remove` | `player` |
 | `bruh_minecraft.teleport` | `player`, then `to_player` **or** `x`, `y`, `z` (numbers or `~`-relative) |
-| `bruh_minecraft.set_gamemode` | `player`, `gamemode` (survival/creative/adventure/spectator) |
+| `bruh_minecraft.set_gamemode` | `player`, `gamemode` (survival/creative/adventure/spectator), optional `next_join` |
 | `bruh_minecraft.get_status` | — (response only: who is online now, plus the last stats) |
 | `bruh_minecraft.list_addons` | — (response only: what the browser can offer and what the world has) |
 | `bruh_minecraft.search_addons` | `query`, optional `kind`, `offset` to go on where a page of results ended (response only) |
@@ -587,7 +596,7 @@ three minutes, so a stopped add-on never reads as a world with people in it.
 | `bruh_minecraft.save_build` | `title` to add a job, or `id` to change one; `part`, `status`, `progress`, `bounds`, `notes`, `image`, `by` |
 | `bruh_minecraft.delete_build` | `id` |
 | `bruh_minecraft.rename_world` | `name` (as said; the folder takes a safe form of it) |
-| `bruh_minecraft.set_skin` | `player`, `skin` (a Java Edition player's name, an https link to a skin picture such as a PNG, or `clear`): through SkinsRestorer, answering whether it went on |
+| `bruh_minecraft.set_skin` | `player`, `skin` (a Java Edition player's name, an https link to a skin picture such as a PNG, or `clear`), optional `next_join`: through SkinsRestorer, answering whether it went on |
 | `bruh_minecraft.list_scripts` | — (response only: the scripts written through `write_script`, and whether Skript is installed) |
 | `bruh_minecraft.write_script` | `kind` (`skript` or `datapack_function`), `name`, `content`, optional `by` |
 | `bruh_minecraft.remove_script` | `kind`, `name` |
@@ -598,6 +607,19 @@ something to say returns the server's reply as response data (`response_variable
 in a script), and a refusal — or an add-on that did not answer — fails the call
 with the reason, so it shows in the automation trace.
 
+**Wait until they join.** `give`, `set_gamemode`, `set_skin` and
+`companion_say` take `next_join: true`. For a player who is not playing, the
+add-on then keeps the change and answers with what is `waiting` and a `note`,
+instead of failing; a few seconds after they next join it is done once, and the
+world's feed says so. If they are playing it is done at once, as without the
+field. The Players tab lists what waits, with a **Cancel** on each. A change is
+dropped after 30 days, and one the server refuses is tried at three joins, with
+its reason shown. A newer game mode or skin replaces the one waiting for the
+same player. What waits belongs to the world it was asked in and is kept over a
+restart (`.bruh-world/next_join.json`; a backup leaves it out, so a restore
+gives nothing twice). Nothing else can wait: no command, and nothing about operators, the
+whitelist or bans.
+
 **Plugins that answer the console.** Many plugins (SkinsRestorer's `skin set`
 and `sr status`, Skript) send their message to the server console instead of
 back over RCON. When RCON's reply is empty, `rcon_command` (and the panel's
@@ -607,6 +629,9 @@ reply. SkinsRestorer answers a skin only after fetching it, seconds later, so
 `set_skin` — and a `skin set`/`skin clear` through `rcon_command` — waits up
 to 30 seconds for its last word (or for its record of the player to change)
 and answers with it; a failure fails the call with SkinsRestorer's reason.
+
+A command that neither RCON nor the console answers comes back with an empty
+reply, `silent: true` and a note that the server said nothing about it.
 
 **A check is not chat.** `execute if block … run say ok` puts "[Rcon] ok" in
 every player's chat. `rcon_command` sends a check that ends in `run say` and
@@ -644,13 +669,14 @@ five. Each player also comes with the block and creature under their
 crosshair, what they hold and carry, what is near them, and the blocks they
 just placed or broke. Looking at blocks, an edit's undo snapshot and the
 spyglass read the world as it is now, unsaved builds included. The plugin
-changes no block. What it adds to the game is the companion's thoughts:
+changes no block. What it adds to the game is the companion's thoughts and questions:
 `companion_thought` shows one step of its work in a small bubble over the
 companion's allay, which hovers by what it is building. Everybody in the game
 sees it. A short "thinking" never
 shows, and a finished line goes after a few seconds. `give_journal` hands
-out a book that opens the whole stream of thought. Neither is saved with the
-world. On vanilla, Fabric, Forge and Folia the panel reads RCON and the saved
+out a book that opens the whole stream of thought. A question asked where there
+is no room for pads opens as a page of pictures to pick from. None of these is
+saved with the world. On vanilla, Fabric, Forge and Folia the panel reads RCON and the saved
 world as it always did, and a step of work shows on the action bar.
 
 **Chat in other shapes.** A plugin or a Skript script that rewrites the chat
@@ -704,7 +730,7 @@ anything listens; `t` is Unix seconds, `time` the same as ISO 8601 UTC,
 | `bruh_minecraft_death` | `player`, `text` (the death message) |
 | `bruh_minecraft_advancement` | `player`, `what`, `text` |
 | `bruh_minecraft_place` | `player`, `place` (a named place they walked into), `dimension` |
-| `bruh_minecraft_answer` | `player`, `question_id`, `question`, `answer`, `index`, `other` (the first option not chosen), `others`, `options`, `by` (a choice pad was answered) |
+| `bruh_minecraft_answer` | `player`, `question_id`, `question`, `answer`, `index`, `other` (the first option not chosen), `others`, `options`, `by` (a question was answered, on the pads, on the player's screen or in chat) |
 | `bruh_minecraft_point` | `player`, `name`, `verified`, `dimension`, `target` (`{x, y, z, block}` — the first block that is not air or a fluid within 96 blocks, or null), `building` and `room` (the atlas's `{id, name}` there, or null), `eye`, `yaw`, `pitch` (somebody looked through a spyglass) |
 | `bruh_minecraft_signal` | `name` (a word: letters, digits, `_`; lower-cased), `data` (the rest of the line, or empty) — a command block ran `say bruh:signal <name> [data]` (below) |
 
@@ -773,9 +799,9 @@ toggle is not used, and brAIn's ⚙ row says so.
 
 | Service | Fields | What it does |
 |---------|--------|--------------|
-| `bruh_minecraft.companion_say` | `to` (a player, a list, or `everyone`), `message`, optional `name`, `colour`, `chime`, `by` | `<name> message` in chat to those players, split over a few lines |
+| `bruh_minecraft.companion_say` | `to` (a player, a list, or `everyone`), `message`, optional `name`, `colour`, `chime`, `next_join` (not with `everyone`), `by` | `<name> message` in chat to those players, split over a few lines |
 | `bruh_minecraft.companion_appear` | `player`, optional `seconds` (3–120), `kind` (greet/visit), `name`, `colour`, `chime` (full/short/none), `text`, `by` | a named, invulnerable, silent allay beside them with a chime, sparkles and a wave, then gone; logged and undoable |
-| `bruh_minecraft.ask_choice` | `player`, `question`, optional `options` (two or three labels, or label, picture, item, gift and gift_count), `person`, `name`, `by` | two or three pads beside them on natural ground, an option's `item` floating over its pad (nobody can pick it up; Bedrock players see it too); standing on one for two seconds answers (`bruh_minecraft_answer`) |
+| `bruh_minecraft.ask_choice` | `player`, `question`, optional `options` (two or three labels, or label, picture, item, gift and gift_count), `person`, `name`, `by` | two or three pads beside them on natural ground, an option's `item` floating over its pad (nobody can pick it up; Bedrock players see it too); standing on one for two seconds answers (`bruh_minecraft_answer`). With no room for pads within reach — indoors, on a path, in a protected place — the same pictures open on their screen as items to pick from, which cannot be taken and change nothing they carry; on a server without BRUH Sight the question comes in chat, answered by typing its number |
 | `bruh_minecraft.companion_build` | `blocks` (x, y, z and a block each, at most 64), optional `player` (offsets from their feet), `dimension`, `title`, `name`, `by` | into empty space over natural ground, never in a protected place or on or next to a build; snapshotted first when large; logged and undoable |
 | `bruh_minecraft.companion_edit` | `blocks` (x, y, z, any block state such as `red_bed[facing=east,part=head]`, optional `mode: remove`) and/or `fills` (boxes x1, y1, z1, x2, y2, z2 and a block; `air` clears), `shapes` (`line` from/to/radius/radius_end, `ellipsoid` center/radii/hollow, `blob` center/radius/density/seed, `cylinder` base/height/radius/radius_top/hollow, `box` from/to/hollow, each with a `block`), optional `player` (offsets from their feet), `dimension`, `title`, `name`, `by`, `job` | a **trusted** edit, for a person the caller trusts to ask for anything (brAIn's "Can ask for anything"): any block anywhere — over what is there, inside or next to a build, in a protected place. Every cell's saved state is read first (and the other half of a bed or door beside one), so Undo puts it all back; an edit whose before cannot be read is not made. 64 blocks or more is backed up first; a backup that fails is said in the answer, never a refusal. Written as `fill` runs along x. At most 131,072 blocks in one edit (one `fills` box at most 32,768); `job` is recorded so `undo_action` can take back every edit of it |
 | `bruh_minecraft.look_blocks` | `player` (around them) or `x`, `y`, `z`; optional `size` ([x, y, z], at most 32 × 16 × 32), `dimension` (response only) | every block in the box that is not air, by block state, as runs `[x, y, z, length]` along x — walls, doors, beds, furniture — read from the saved world after a save |
@@ -820,7 +846,8 @@ chokepoint: only an allay (and a pad's icon) is ever summoned and each carries t
 player; only the companion's own entities are removed or moved; words go to
 named players; blocks change only through the guarded placement or an undo;
 gifts are a few safe items, with at most a name; a choice pad's icon is an
-item nobody can pick up; what a player carries is only ever counted. A **trusted edit** (`companion_edit`) is not the
+item nobody can pick up, and the page of pictures that stands in for pads holds
+nothing that can be taken or put in; what a player carries is only ever counted. A **trusted edit** (`companion_edit`) is not the
 companion's own act and does not pass that chokepoint — it is the caller's
 promise that a person it trusts asked (brAIn sends one only for a grown-up
 with "Can ask for anything" whose name the server checks, below) — and what
@@ -840,7 +867,7 @@ engine's tag is swept too).
 
 **The panel.** With brAIn installed, the Dashboard's **Companion** card is
 named as brAIn names it and shows what it is doing, the protected places, a
-question to put on the pads, and everything it did with **Undo**. Without
+question to ask, and everything it did with **Undo**. Without
 brAIn it says, in one line, "Install brAIn to have a companion play in the
 world." Panel API: `GET /api/companion` (with `brain`, `listening` and
 `headline`), `POST /api/companion/identity`, `/say`, `/appear`, `/ask`,
@@ -1059,7 +1086,7 @@ script:
 - **Ingress auth** — the panel inherits whatever authentication your Home Assistant instance uses; there's no separate login.
 - **Offline mode on the internet is dangerous.** If you forward port 25565 publicly with `online-mode: false`, anyone who guesses a username can join as that player — including OPs. Keep offline mode LAN-only, or put the server behind a Velocity/Waterfall proxy that handles auth.
 - **Plugin URLs run with full server permissions.** Only add URLs you trust from the `plugins:` option. 1.2.5+ verifies downloads start with the ZIP magic bytes so a rate-limit HTML page can't be saved as a jar, but a malicious signed jar can still compromise the server.
-- **World backups live under `/config/minecraft-backups/`** (bind-mounted to your HA host). Git mode keeps a full history with commits; copy the whole dir off-host for true disaster recovery.
+- **World backups live under `/config/minecraft-backups/`** (bind-mounted to your HA host). Git mode keeps a history with commits; copy the whole dir off-host for true disaster recovery. They hold the plugins' settings, so a password you put in one is in them too; key files and the RCON password are not.
 
 ## 5. Troubleshooting
 

@@ -193,9 +193,10 @@ export function monthInHarvestRange(m: number, r: HarvestRange): boolean {
 
 /**
  * Whether a crop's fruit is *in season right now* — i.e. the current month falls
- * within any of its varieties' catalog harvest windows. `hasWindow` reports
- * whether we know a window at all; crops with none (e.g. ornamentals) are never
- * in season. `phrase` is the open window, or the first one while none is.
+ * within any of its varieties' catalog harvest windows. `phrase` is that open
+ * window, or while none is open the next one to open this year; null once
+ * every window has closed for the year, or when none is known (ornamentals), so
+ * a finished crop is never said to be on its way.
  * For saying a crop is ready to pick, never for hiding a running
  * pre-harvest interval: a window can be unknown, or wrong for this garden.
  */
@@ -203,20 +204,25 @@ export function harvestSeason(
   cropId: number,
   varieties: Pick<Variety, 'name' | 'crop_id'>[],
   now: Date = new Date()
-): { inSeason: boolean; hasWindow: boolean; phrase: string | null } {
+): { inSeason: boolean; phrase: string | null } {
   const south = gardenIsSouth();
   // The garden's month (0-11), not the server's: on the evening of a month's
   // last day UTC is already in the next month.
   const m = Number(gardenStamp(now).slice(5, 7)) - 1;
-  let first: string | null = null;
+  // Counted from the garden's midwinter, so "later this year" holds in the south.
+  const ofYear = (month: number) => (south ? (month + 6) % 12 : month);
+  let next: { opens: number; phrase: string } | null = null;
   for (const v of varieties) {
     if (v.crop_id !== cropId) continue;
     const phrase = VARIETY_CATALOG[v.name]?.harvestWindow;
     if (!phrase) continue;
-    first ??= harvestPhrase(phrase, south);
-    if (parseHarvestWindow(phrase, south).some((r) => monthInHarvestRange(m, r))) {
-      return { inSeason: true, hasWindow: true, phrase: harvestPhrase(phrase, south) };
+    for (const r of parseHarvestWindow(phrase, south)) {
+      if (monthInHarvestRange(m, r))
+        return { inSeason: true, phrase: harvestPhrase(phrase, south) };
+      const opens = ofYear(r.startMonth);
+      if (opens > ofYear(m) && (!next || opens < next.opens))
+        next = { opens, phrase: harvestPhrase(phrase, south) };
     }
   }
-  return { inSeason: false, hasWindow: first != null, phrase: first };
+  return { inSeason: false, phrase: next?.phrase ?? null };
 }

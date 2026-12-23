@@ -504,25 +504,26 @@ export function SprayPlanner(props: SprayPlannerProps) {
                       <button
                         key={crop.id}
                         onClick={() => toggleCrop(crop.id)}
-                        className={`relative flex items-center gap-2 rounded-xl px-3 py-3 text-left transition-all ring-1 shadow-sm ${
+                        // The crop's deep tone marks a selected tile on light and its
+                        // pale one on dark, where the deep tones sink into the card.
+                        className={`relative flex items-center gap-2 rounded-xl px-3 py-3 text-left transition-all ring-1 ring-line shadow-sm [--mark:var(--crop-deep)] dark:[--mark:var(--crop-pale)] ${
                           selected ? 'shadow-md' : 'hover:ring-2'
                         }`}
                         style={{
+                          ['--crop-deep' as string]: cropColors.border,
+                          ['--crop-pale' as string]: cropColors.fill,
                           backgroundColor: selected ? `${cropColors.fill}40` : 'var(--card)',
-                          borderColor: selected ? cropColors.border : 'transparent',
-                          boxShadow: selected
-                            ? `inset 0 0 0 1.5px ${cropColors.border}`
-                            : undefined,
+                          boxShadow: selected ? 'inset 0 0 0 1.5px var(--mark)' : undefined,
                         }}
                       >
                         <div
                           className="flex items-center justify-center w-5 h-5 rounded-md border-2 transition-colors shrink-0"
                           style={{
-                            backgroundColor: selected ? cropColors.border : 'transparent',
-                            borderColor: selected ? cropColors.border : 'rgba(0,0,0,0.15)',
+                            backgroundColor: selected ? 'var(--mark)' : 'transparent',
+                            borderColor: selected ? 'var(--mark)' : 'var(--ink-3)',
                           }}
                         >
-                          {selected && <Check className="w-3 h-3 text-white" />}
+                          {selected && <Check className="w-3 h-3 text-white dark:text-on-leaf" />}
                         </div>
                         <span className="min-w-0">
                           <span className="block font-medium text-sm truncate">{crop.name}</span>
