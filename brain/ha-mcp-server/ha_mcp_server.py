@@ -1486,28 +1486,30 @@ def _own_steps(container):
 
 
 def _group_members(entity_ids):
-    """{entity: [members]} off each one's state (`brain_reach.members_of`),
-    and a switch shown as a lock or a cover is one thing with it. None is a
-    state nobody could read."""
+    """{entity: `brain_reach.members_answer`} off each one's state, for those a
+    protected entity could be behind; a switch shown as a lock or a cover is
+    one thing with it."""
     out = dict.fromkeys(entity_ids, [])
     entity_ids = [e for e in entity_ids
                   if _reach_rules().could_hold(e, PROTECTED_ENTITIES)]
     if not entity_ids:
         return out
     if len(entity_ids) == 1:
-        rows = [ha_api_request(f"/api/states/{entity_ids[0]}",
-                               timeout=LOOKUP_TIMEOUT_S)]
+        row = ha_api_request(f"/api/states/{entity_ids[0]}",
+                             timeout=LOOKUP_TIMEOUT_S)
+        # A 404 is Home Assistant saying it has no such entity.
+        said = isinstance(row, dict) and (
+            "error" not in row or str(row["error"]).startswith("HTTP 404:"))
+        rows = [row]
     else:
         rows = ha_api_request("/api/states", timeout=LOOKUP_TIMEOUT_S)
+        said = isinstance(rows, list)
     states = {str(r["entity_id"]).lower(): r for r in rows
-              if isinstance(r, dict) and r.get("entity_id")} \
-        if isinstance(rows, list) else {}
+              if isinstance(r, dict) and r.get("entity_id")} if said else {}
     twins = _switch_twins(entity_ids)
     for eid in entity_ids:
-        row = states.get(eid)
-        out[eid] = None if row is None else \
-            _reach_rules().members_of(row.get("attributes"))
-        out[eid] = (out[eid] or []) + twins.get(eid, []) or out[eid]
+        out[eid] = _reach_rules().members_answer(eid, states.get(eid), said,
+                                                 twins.get(eid, ()))
     return out
 
 
@@ -1706,7 +1708,8 @@ def _member_refusal(domain, service, payload, extra=()):
     if not why and inside:
         # And the groups in it.
         why = rules.protected_in(_closure((), inside), PROTECTED_ENTITIES,
-                                 _entity_protected)
+                                 _entity_protected,
+                                 _PROTECTED_SCOPES.get("twins"))
     return ("protected", why) if why else None
 
 

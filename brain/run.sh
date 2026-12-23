@@ -825,7 +825,11 @@ setup_claude_user() {
     # Claude Code needs write access to /config for editing HA configuration.
     # This is safe within the add-on container; HA Core runs in its own container.
     chown claude:claude /config 2>/dev/null || true
-    chown -R claude:claude /config/.brain 2>/dev/null || true
+    # All but the two tokens Home Assistant shows brAIn: whoever reads those is
+    # let in as Home Assistant, so they stay root's (brain_secret_file.py).
+    find /config/.brain ! -path /config/.brain/api_token \
+        ! -path /config/.brain/connector_token \
+        -exec chown -h claude:claude {} + 2>/dev/null || true
     chown -R claude:claude /config/custom_components 2>/dev/null || true
     # And the YAML Home Assistant's editors write as root (see own_ha_config).
     own_ha_config /config claude:claude
@@ -1691,7 +1695,8 @@ setup_claude_settings() {
     # it (what `brain undo` and a fix's undo put back) and as the edit left it
     # (what tells an undo that a person saved it since), brain-protect-hook.py
     # refuses a shell service call or a YAML edit that would reach a
-    # `protected_entities` entity around the MCP chokepoint, and the Stop
+    # `protected_entities` entity around the MCP chokepoint, and any of these
+    # tools the files that hold passwords and keys, and the Stop
     # hook teaches memory from the terminal and the chat. The headless file
     # alone carries brain-task-progress.sh, which writes one line per tool
     # call while the automation listener has set BRAIN_TASK_PROGRESS (what
@@ -1742,7 +1747,7 @@ setup_claude_settings() {
         ]
       },
       {
-        "matcher": "Bash|Write|Edit|MultiEdit",
+        "matcher": "Bash|Read|Grep|Glob|Write|Edit|MultiEdit|NotebookEdit",
         "hooks": [
           {
             "type": "command",
@@ -1843,7 +1848,7 @@ SETTINGS
         ]
       },
       {
-        "matcher": "Bash|Write|Edit|MultiEdit",
+        "matcher": "Bash|Read|Grep|Glob|Write|Edit|MultiEdit|NotebookEdit",
         "hooks": [
           {
             "type": "command",

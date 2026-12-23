@@ -218,6 +218,14 @@ TIMEZONE_LINE = (
     "The user's timezone is {tz}. Every user message starts with the "
     "current local time — answer times in that local timezone, never UTC.")
 
+# This prompt replaces the CLI's own, which is where a session is told which
+# model it is, so without this line a voice turn can only go and look. An
+# agent with no model named runs on the account's default, which nothing here
+# can name.
+MODEL_LINE = ("You run on {model}. Asked which AI or model you are, say that; "
+              "never look it up.")
+MODEL_UNNAMED = "Claude, on this account's default model"
+
 # The flag file both area-map writers leave beside the cache when the map
 # was cut to fit (`AREA_MAP_CUT_FILE`). A map that said "current and
 # complete" over a list missing rooms told the model not to search for the
@@ -295,7 +303,7 @@ def household_personality() -> str:
 def system_prompt(custom: str = "", tz: str = "", area_map: str = "",
                   memory: str = "", capabilities: str = "",
                   partial: bool = False, learning: bool | None = None,
-                  household: str | None = None) -> str:
+                  household: str | None = None, model: str = "") -> str:
     """The whole voice system prompt, from its parts. Pure but for the
     `learning` default, which reads the add-on's switch, and the `household`
     default, which reads the household's personality file."""
@@ -309,6 +317,10 @@ def system_prompt(custom: str = "", tz: str = "", area_map: str = "",
                      else household).strip()
         prompt = (HOUSEHOLD_FRAME.format(household=household) + "\n\n" + operational
                   if household else DEFAULT_STYLE + "\n" + operational)
+    model = _line(model, NAME_MAX)
+    prompt += "\n" + MODEL_LINE.format(
+        model=f"the Claude model {model}" if model and model != "default"
+        else MODEL_UNNAMED)
     if tz:
         prompt += "\n" + TIMEZONE_LINE.format(tz=tz)
     area_map = (area_map or "").rstrip()
@@ -329,7 +341,7 @@ def _cli(argv: list[str]) -> int:
     print the block. Prints nothing for anything it cannot read.
 
     `system-prompt`: read {custom, tz, area_map, memory, capabilities,
-    partial} on
+    partial, model} on
     stdin and print the voice system prompt — the classic listener's door
     to the text the pool imports.
     """
@@ -346,7 +358,7 @@ def _cli(argv: list[str]) -> int:
         if not isinstance(data, dict):
             return 1
         fields = {k: str(data.get(k) or "") for k in (
-            "custom", "tz", "area_map", "memory", "capabilities")}
+            "custom", "tz", "area_map", "memory", "capabilities", "model")}
         cap = data.get("memory_max")
         if isinstance(cap, int) and cap > 0:
             fields["memory"] = cut_on_line(fields["memory"], cap)
