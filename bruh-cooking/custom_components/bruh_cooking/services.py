@@ -8,7 +8,7 @@ answer with what happened in words brAIn can repeat, and raise on every
 refusal, so a refused start can never read as a started one. Every rule the
 entities keep applies here too: untested models are monitor-only unless the
 options allow control, a running oven cook can't be changed, and stopping
-always works.
+is never refused while the appliance can be reached.
 """
 
 from __future__ import annotations
@@ -33,8 +33,10 @@ from .appliance import (
     OVEN_MODES,
     WAITING_STATES,
     CookSettings,
+    CookState,
     bov950_phase,
     oven_mode_defaults,
+    temp_limits,
 )
 from .const import (
     ATTR_AUTO_START_TIMER,
@@ -46,6 +48,7 @@ from .const import (
     ATTR_TEMPERATURE,
     DOMAIN,
 )
+from .presets import fold_name
 
 if TYPE_CHECKING:
     from .coordinator import Appliance, BrevilleCoordinator
@@ -161,10 +164,6 @@ def _all(hass: HomeAssistant) -> list[tuple[BrevilleCoordinator, Appliance]]:
     ]
 
 
-def _fold(text: str) -> str:
-    return " ".join(str(text).casefold().replace("_", " ").split())
-
-
 def find_appliance(
     hass: HomeAssistant, wanted: str | None
 ) -> tuple[BrevilleCoordinator, Appliance]:
@@ -186,18 +185,18 @@ def find_appliance(
             translation_key="which_appliance",
             translation_placeholders={"names": names},
         )
-    key = _fold(wanted)
+    key = fold_name(wanted)
     exact, loose = [], []
     for coordinator, appliance in found:
         device = _device(hass, appliance)
         info = MODELS[appliance.model]
-        ids = {_fold(appliance.serial)}
+        ids = {fold_name(appliance.serial)}
         if device is not None:
-            ids.add(_fold(device.id))
-        name = _fold(appliance_name(hass, appliance))
+            ids.add(fold_name(device.id))
+        name = fold_name(appliance_name(hass, appliance))
         if key in ids or key == name:
             exact.append((coordinator, appliance))
-        elif key in name or key in _fold(info.product) or key == _fold(info.kind.value):
+        elif key in name or key in fold_name(info.product) or key == fold_name(info.kind.value):
             loose.append((coordinator, appliance))
     matches = exact or loose
     if len(matches) == 1:
@@ -396,8 +395,9 @@ def describe(
     info = MODELS[appliance.model]
     settings = appliance.settings
     device = _device(hass, appliance)
-    # An offline appliance keeps its last readings on the status object; they are
-    # not a measurement of anything now, so they are not reported as one.
+    # An appliance out of contact keeps its last report on the status object (all
+    # of it when only the cloud connection dropped); none of it is about now, so
+    # none is reported: last_cook and offline_reason say what it was doing.
     live = online
     out: dict[str, Any] = {
         "name": appliance_name(hass, appliance),
@@ -405,18 +405,19 @@ def describe(
         "product": info.product,
         "kind": info.kind.value,
         "online": online,
-        "state": status.state.value,
-        "cooking": status.cooking,
+        "state": status.state.value if live else CookState.OFFLINE.value,
+        # A cook is on the appliance (one an error stopped too); None: not known.
+        "cooking": (status.cooking or status.cook_loaded) if live else None,
         "temperature_unit": hass.config.units.temperature_unit,
         "current_temperature": _temperature(hass, status.current_temp_c) if live else None,
-        "target_temperature": _temperature(hass, status.target_temp_c),
+        "target_temperature": _temperature(hass, status.target_temp_c) if live else None,
         "time_remaining_minutes": _minutes(status.time_remaining_s) if live else None,
-        "ends_at": status.ends_at.isoformat() if status.ends_at else None,
-        "preheat_percent": status.preheat_pct,
+        "ends_at": house_time(status.ends_at) if live else None,
+        "preheat_percent": status.preheat_pct if live else None,
         "error": None if status.error == "none" else status.error,
         "control_allowed": coordinator.control_allowed(appliance),
         "can_change_running_cook": info.can_edit_cook,
-        "waiting_for_continue": status.state in WAITING_STATES and status.active,
+        "waiting_for_continue": live and status.state in WAITING_STATES and status.active,
         "next_cook": {
             "temperature": _temperature(hass, settings.temperature_c),
             "duration_minutes": _minutes(settings.duration_s) or None,
@@ -447,9 +448,9 @@ def describe(
     # come back: control_allowed is whether this model may be driven at all.
     out.update(coordinator.controls_report(appliance))
     if info.kind.value == "oven":
-        out["mode"] = status.cook_mode or status.mode
-        out["convection"] = status.convection
-        out["door_open"] = status.door_open
+        out["mode"] = (status.cook_mode or status.mode) if live else None
+        out["convection"] = status.convection if live else None
+        out["door_open"] = status.door_open if live else None
         out["next_cook"].update(
             mode=settings.mode, convection=settings.convection, keep_warm=settings.keep_warm
         )
@@ -514,13 +515,13 @@ async def _preset_settings(
     hass: HomeAssistant, appliance: Appliance, wanted: str
 ) -> tuple[CookSettings, str]:
     """The settings the preset cooks with, and the preset's name."""
-    from .presets import BUILTIN_PRESETS, PresetError, applied_settings
+    from .presets import BUILTIN_PRESETS, PresetError, applied_settings, preset_fits
 
-    key = _fold(wanted)
+    key = fold_name(wanted)
     presets = (*BUILTIN_PRESETS, *await _custom_presets(hass))
-    preset = next(
-        (p for p in presets if _fold(p.id) == key or (p.name and _fold(p.name) == key)), None
-    )
+    named = [p for p in presets if key in (fold_name(p.id), fold_name(p.name or p.id))]
+    # An oven and a sous vide preset may share a name: the one this appliance cooks.
+    preset = next((p for p in named if preset_fits(p, appliance.model)), named[0] if named else None)
     if preset is None:
         raise ServiceValidationError(
             translation_domain=DOMAIN,
@@ -539,8 +540,57 @@ async def _preset_settings(
     return settings, preset.spoken_name
 
 
+def _oven_sent(
+    hass: HomeAssistant, settings: CookSettings, asked: dict[str, Any]
+) -> tuple[dict[str, Any], list[str]]:
+    """The oven cook as it was sent, and a sentence for each thing asked for that
+    the mode does not allow and was sent as something else (`bov950_phase`)."""
+    from .panel_spec import LEVELS
+
+    phase = bov950_phase(settings)
+    mode = OVEN_MODES[settings.mode]
+    what = mode.option.replace("_", " ").capitalize()
+    celsius = phase.get("temperatureCelsius")
+    if celsius is not None and settings.temperature_c is not None \
+            and abs(celsius - settings.temperature_c) <= 0.5:
+        # Sent in whole °C: the same temperature, said as it was asked for.
+        celsius = settings.temperature_c
+    seconds = phase["seconds"]
+    sent = {
+        "mode": settings.mode,
+        "temperature": _temperature(hass, celsius),
+        "duration_minutes": _minutes(seconds),
+    }
+    level = next(
+        (name for name, value in LEVELS.get(mode.type, {}).items() if value == phase.get("level")),
+        None,
+    )
+    if level is not None:
+        sent["level"] = level
+    changed = []
+    if asked.get(ATTR_TEMPERATURE) is not None:
+        if celsius is None:
+            changed.append(f"{what} cooks at a level, not a temperature, so the temperature was left out.")
+        elif celsius != settings.temperature_c:
+            low, high = temp_limits(MODEL_BOV950, settings)
+            changed.append(
+                f"{what} goes from {_degrees(hass, low)} to {_degrees(hass, high)}, "
+                f"so it was set to {_degrees(hass, celsius)}."
+            )
+    if asked.get(ATTR_DURATION) is not None and seconds != settings.duration_s:
+        limits = mode.min_seconds(phase.get("level")), mode.max_seconds(celsius, phase.get("level"))
+        changed.append(
+            f"{what} runs from {_span(limits[0])} to {_span(limits[1])} at this setting, "
+            f"so it was set to {_span(seconds)}."
+        )
+    if asked.get(ATTR_CONVECTION) not in (None, phase["convection"]):
+        changed.append(f"{what} always uses convection {phase['convection']}.")
+    return sent, changed
+
+
 async def _start(hass: HomeAssistant, call: ServiceCall) -> dict[str, Any]:
     coordinator, appliance = find_appliance(hass, call.data.get(ATTR_APPLIANCE))
+    coordinator.ensure_can_start(appliance)
     if appliance.status.active:
         raise ServiceValidationError(
             translation_domain=DOMAIN,
@@ -574,11 +624,13 @@ async def _start(hass: HomeAssistant, call: ServiceCall) -> dict[str, Any]:
         "duration_minutes": _minutes(settings.duration_s) or None,
     }
     if appliance.model == MODEL_BOV950:
-        answer["mode"] = settings.mode
-        answer["message"] = (
+        sent, changed_to = _oven_sent(hass, settings, options)
+        answer.update(sent)
+        answer["message"] = " ".join([
             f"Sent the cook to {name}. The oven waits for Start to be pressed on its "
-            "panel before it heats."
-        )
+            "panel before it heats.",
+            *changed_to,
+        ])
     else:
         answer["message"] = f"Started {name}."
     return answer
@@ -587,10 +639,34 @@ async def _start(hass: HomeAssistant, call: ServiceCall) -> dict[str, Any]:
 async def _stop(hass: HomeAssistant, call: ServiceCall) -> dict[str, Any]:
     coordinator, appliance = find_appliance(hass, call.data.get(ATTR_APPLIANCE))
     name = appliance_name(hass, appliance)
-    if not appliance.status.cooking:
+    status, report = appliance.status, coordinator.offline_report(appliance)
+    cooking = status.cooking or status.cook_loaded
+    if report is not None and not cooking:
+        # The appliance is offline: nothing can be stopped, and "isn't cooking" is
+        # not known. A refusal when a cook was open as contact went, because
+        # somebody has to go and stop it.
+        if coordinator.cook_open(appliance):
+            raise ServiceValidationError(
+                translation_domain=DOMAIN,
+                translation_key="cannot_stop_offline",
+                translation_placeholders={"appliance": name, "reason": report["text"]},
+            )
+        message = f"Nothing was stopped. {report['text']}"
+        if appliance.last_contact is not None:
+            message += " No cook was running when it was last heard from."
+        return {"appliance": name, "stopped": False, "message": message}
+    if not cooking:
         return {"appliance": name, "stopped": False, "message": f"{name} isn't cooking."}
+    # Sent with the live connection down too: the request goes another way, and
+    # may well arrive. Whether it did cannot be seen then, so that is said.
     await coordinator.async_stop_cook(appliance)
-    return {"appliance": name, "stopped": True, "message": f"Stopped {name}."}
+    message = f"Stopped {name}."
+    if report is not None:
+        message = (
+            f"Sent the stop to {name}, but whether it stopped cannot be seen: "
+            "the live connection to it is down. Check the appliance."
+        )
+    return {"appliance": name, "stopped": True, "message": message}
 
 
 async def _continue(hass: HomeAssistant, call: ServiceCall) -> dict[str, Any]:

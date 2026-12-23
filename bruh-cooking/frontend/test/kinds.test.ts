@@ -56,6 +56,11 @@ describe("the Joule", () => {
     expect(heating).toMatchObject({ heating: true, food: false, readout: "38.4°", targetReadout: "56°" });
     const low = contextFor("joule-low-water");
     expect((kindModel(low.appliance).drawingState(low) as SousVideState).error).toBe("low_water");
+    // The cook is still on the appliance: Stop, never a Start over it, and the next cook's
+    // temperature is not shown as this one's target.
+    expect(control(sections("joule-low-water"), "cook", "stop")).toMatchObject({ button: "Stop" });
+    expect(control(sections("joule-low-water"), "cook", "start")).toBeUndefined();
+    expect(control(sections("joule-low-water"), "cook", "target")).toBeUndefined();
   });
 
   it("changes the running cook from its settings", () => {

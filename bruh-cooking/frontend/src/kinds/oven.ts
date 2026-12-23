@@ -8,7 +8,7 @@ import type { OvenModeSpec } from "../types";
 import {
   compact,
   cookActive,
-  cookOpen,
+  cookShown,
   durationControl,
   formatClock,
   formatCountdown,
@@ -58,7 +58,7 @@ const WITH_FOOD: ReadonlySet<Phase> = new Set(["cooking", "done", "keeping_warm"
 
 /** The mode shown: the running one while a cook is open, else the one chosen for the next. */
 function modeId(ctx: ApplianceContext): string | null {
-  if (cookOpen(ctx)) {
+  if (cookShown(ctx)) {
     const active = read(ctx, "active_mode", "sensor");
     if (active) return active;
   }
@@ -276,7 +276,7 @@ export const oven: KindModel = {
     const mode = modeOf(ctx);
     const unit = temperatureUnit(ctx.hass);
     const active = cookActive(ctx);
-    const open = cookOpen(ctx);
+    const open = cookShown(ctx);
     const current = numberOf(ctx, "current_temperature", "sensor");
     const sensor = sensorTarget(ctx);
     const left = timeLeft(ctx);

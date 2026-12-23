@@ -240,6 +240,7 @@
   "presets.error.unknown_preset": "Ce préréglage n'existe plus.",
   "presets.error.invalid_preset": "Ce préréglage ne convient pas à cet appareil.",
   "presets.error.too_many_presets": "Vous pouvez enregistrer 50 préréglages au maximum. Supprimez-en un d'abord.",
+  "presets.error.name_taken": "Un préréglage porte déjà ce nom. Mettez-le à jour ou choisissez un autre nom.",
   "presets.error.unavailable": "L'appareil n'est pas disponible pour le moment.",
   "presets.error.unauthorized": "Seuls les administrateurs peuvent modifier les préréglages enregistrés.",
   "preset.steak_rare": "Steak, saignant",

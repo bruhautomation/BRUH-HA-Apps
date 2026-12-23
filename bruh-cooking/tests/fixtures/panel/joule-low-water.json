@@ -262,7 +262,7 @@
     },
     "switch.countertop_cook": {
       "entity_id": "switch.countertop_cook",
-      "state": "off",
+      "state": "on",
       "attributes": {
         "friendly_name": "Countertop Cook"
       },

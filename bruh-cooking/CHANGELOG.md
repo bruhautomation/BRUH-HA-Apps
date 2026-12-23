@@ -1,5 +1,28 @@
 # Changelog
 
+## 0.2.24
+
+### Changed
+
+- **The answer to starting the oven says what was sent.** Asking to air fry at 300 °C for 90 minutes answered 300 and 90 while the oven was sent 250 and 60. The answer now has the real figures and says what was changed to fit the mode. A sous vide time longer than the appliance allows is refused.
+- **Asking what an appliance is doing while it cannot be reached no longer gets an old answer.** It said "preheating, 54 percent" from before the connection was lost. It now says offline, with the last cook and the reason.
+- **A saved preset needs a name of its own.** Two presets could share one, and only the first could ever be picked or started by name. The panel now says the name is taken. An oven and a sous vide preset may still share a name.
+
+### Fixed
+
+- **A restart during a cook no longer changes your next cook.** The settings for the next cook were read back from controls that show the running one, so after a restart the next cook could start at the old cook's temperature with only the few minutes it had left.
+- **Stop works on a cook that an error interrupted.** With low water, a tipped Joule or an oven error, the panel offered Start and stopping answered "isn't cooking", while the cook was still on the appliance and could carry on. The panel shows Stop now, and nothing is started over that cook.
+- **Stopping an appliance that went offline while cooking says that nothing was stopped.** It answered "isn't cooking". It now says to stop it on the appliance itself.
+- **Starting an offline appliance is refused, with the reason.** It answered "Started" with nothing heating.
+- **One refused connection to Breville's cloud no longer leaves every appliance offline.** The live connection stopped for good until you signed in again. It is now tried again with a new sign-in token, and goes on trying.
+- **A new cook is no longer taken for the last one.** When the connection to Breville's cloud was down as one cook ended and another began, the last cook kept the old start time with the new temperature.
+- **An oven cook started from Home Assistant keeps its start time after a short loss of Wi-Fi.** It was counted as a new cook started on the oven when contact came back.
+- **Times in answers about a cook are in your house's time zone.** The end of the cook and the last cook's times were given in UTC.
+- **An entity ID you chose yourself is left alone.** Repairs reported it as one from an older name of the appliance, and the fix put it back. The notice also goes away now when you have given an entity a name of your own.
+- **A preset you save, rename or delete in the panel shows up in the Preset select at once.** It took until the appliance's next report.
+- **A cook time you are typing is no longer overwritten.** During a sous vide cook the minutes left were written over your number every minute, so Set could send the wrong time.
+- **The notice about entity IDs from an older name is in your language.** It was in English in all eight other languages.
+
 ## 0.2.23
 
 ### Changed

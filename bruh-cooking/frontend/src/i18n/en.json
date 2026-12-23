@@ -240,6 +240,7 @@
   "presets.error.unknown_preset": "That preset isn't there any more.",
   "presets.error.invalid_preset": "That preset doesn't fit this appliance.",
   "presets.error.too_many_presets": "There can be at most 50 saved presets. Delete one first.",
+  "presets.error.name_taken": "There is already a preset with that name. Update that one, or choose another name.",
   "presets.error.unavailable": "The appliance isn't available right now.",
   "presets.error.unauthorized": "Only administrators can change saved presets.",
   "preset.steak_rare": "Steak, rare",

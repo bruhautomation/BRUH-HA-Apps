@@ -14,6 +14,7 @@ frontend/src/types.ts; built-in names are translated there, by id.
 
 from __future__ import annotations
 
+from collections.abc import Iterable
 from dataclasses import dataclass, replace
 import math
 from typing import Any
@@ -340,6 +341,21 @@ def clean_name(name: Any) -> str:
     if len(text) > MAX_NAME_LENGTH:
         raise PresetError(f"A preset's name can be at most {MAX_NAME_LENGTH} characters")
     return text
+
+
+def fold_name(text: str) -> str:
+    """A preset or appliance name as names are compared: case, spacing and underscores aside."""
+    return " ".join(str(text).casefold().replace("_", " ").split())
+
+
+def name_taken(name: str, kind: Kind, custom: Iterable[Preset]) -> bool:
+    """Whether another preset of this kind answers to the name: two would, and
+    only the first could be picked in the Preset select or started by name."""
+    key = fold_name(name)
+    return any(
+        preset.kind is kind and key in (fold_name(preset.id), fold_name(preset.name or preset.id))
+        for preset in (*BUILTIN_PRESETS, *custom)
+    )
 
 
 def read_custom(stored: Any) -> list[Preset]:

@@ -240,6 +240,7 @@
   "presets.error.unknown_preset": "Tego programu już nie ma.",
   "presets.error.invalid_preset": "Ten program nie pasuje do tego urządzenia.",
   "presets.error.too_many_presets": "Można zapisać najwyżej 50 programów. Najpierw usuń któryś z nich.",
+  "presets.error.name_taken": "Program o tej nazwie już istnieje. Zaktualizuj go albo wybierz inną nazwę.",
   "presets.error.unavailable": "Urządzenie jest obecnie niedostępne.",
   "presets.error.unauthorized": "Tylko administratorzy mogą zmieniać zapisane programy.",
   "preset.steak_rare": "Stek, krwisty",

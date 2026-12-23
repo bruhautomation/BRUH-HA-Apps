@@ -327,6 +327,9 @@ class ApplianceStatus:
     # The cook ended and the appliance turned its heater off; the cook stays
     # open on the appliance until it's stopped.
     finished: bool = False
+    # In an error: the appliance still reports the cook it stopped in. It may
+    # carry on, so it can be stopped, and nothing is started over it.
+    cook_loaded: bool = False
     # How far preheating has got, in percent; None unless preheating.
     preheat_pct: int | None = None
     # When an oven was seen to start preheating; None when preheating was
@@ -427,6 +430,8 @@ def _parse_csj(s: dict[str, Any], now: datetime) -> ApplianceStatus:
         status.ends_at = _ends_at(now, status.time_remaining_s)
     if status.state is CookState.PREHEATING:
         status.preheat_pct = preheat_progress(status.current_temp_c, status.target_temp_c)
+    if s.get("errorState") or status.state is CookState.ERROR:
+        status.cook_loaded = raw_state == "ACTIVE"
     if s.get("errorState"):
         reason = s.get("eventReason")
         status.error = CSJ_EVENT_REASONS.get(reason, "other")
@@ -561,6 +566,7 @@ def _parse_task_engine(
     else:
         status.state = CookState.IDLE
     if errors:
+        status.cook_loaded = status.cooking
         status.state = CookState.ERROR
         status.finished = False
     if status.state is CookState.IDLE and MODELS[model].kind is Kind.OVEN:
@@ -809,6 +815,10 @@ def _js_number(value: float) -> float:
 
 def build_manual_steps(model: str, settings: CookSettings) -> list[dict[str, Any]]:
     """Recipe steps for load-manual-recipe, as the app's getManualCookSteps."""
+    limit = MODELS[model].max_cook_s if model in MODELS else None
+    if model != MODEL_BOV950 and limit and (settings.duration_s or 0) > limit:
+        # The oven's time is kept to its mode's limits (bov950_phase).
+        raise ValueError(f"Cook time must be at most {limit // HOUR} hours")
     if model == MODEL_CSJ100:
         return build_csj_manual_steps(
             settings.temperature_c, settings.duration_s or None,

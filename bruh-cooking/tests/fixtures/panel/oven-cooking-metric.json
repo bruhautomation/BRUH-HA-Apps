@@ -346,7 +346,7 @@
         ],
         "last_contact": "2026-10-25T11:00:00-07:00",
         "last_cook": {
-          "started_at": "2026-10-25T18:00:00+00:00",
+          "started_at": "2026-10-25T11:00:00-07:00",
           "target_temperature": 205.0,
           "temperature_unit": "°C",
           "duration_minutes": 10,

@@ -240,6 +240,7 @@
   "presets.error.unknown_preset": "Ese preajuste ya no existe.",
   "presets.error.invalid_preset": "Ese preajuste no es compatible con este aparato.",
   "presets.error.too_many_presets": "Se pueden guardar 50 preajustes como máximo. Elimina uno primero.",
+  "presets.error.name_taken": "Ya hay un preajuste con ese nombre. Actualízalo o elige otro nombre.",
   "presets.error.unavailable": "El aparato no está disponible en este momento.",
   "presets.error.unauthorized": "Solo los administradores pueden cambiar los preajustes guardados.",
   "preset.steak_rare": "Filete, poco hecho",

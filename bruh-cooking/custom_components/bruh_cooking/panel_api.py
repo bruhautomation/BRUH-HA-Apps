@@ -39,6 +39,7 @@ from .presets import (
     PresetError,
     check_settings,
     clean_name,
+    name_taken,
     read_custom,
     settings_preset,
     write_custom,
@@ -61,6 +62,7 @@ ERR_UNKNOWN_APPLIANCE = "unknown_appliance"
 ERR_UNKNOWN_PRESET = "unknown_preset"
 ERR_INVALID_PRESET = "invalid_preset"
 ERR_TOO_MANY_PRESETS = "too_many_presets"
+ERR_NAME_TAKEN = "name_taken"
 ERR_UNAVAILABLE = "unavailable"
 
 
@@ -130,6 +132,15 @@ def _coordinator(hass: HomeAssistant, entry: ConfigEntry) -> BrevilleCoordinator
     if data is not None and entry.entry_id in data.unloaded:
         return None
     return getattr(entry, "runtime_data", None)
+
+
+@callback
+def _presets_changed(hass: HomeAssistant, data: PanelData) -> None:
+    """The saved presets changed: tell the open panels, and the Preset selects, which list them."""
+    data.changed()
+    for entry in hass.config_entries.async_entries(DOMAIN):
+        if (coordinator := _coordinator(hass, entry)) is not None:
+            coordinator.async_update_listeners()
 
 
 def _appliance_state(coordinator: BrevilleCoordinator, appliance: Appliance) -> ApplianceState:
@@ -458,6 +469,15 @@ async def ws_save_preset(
     except PresetError as err:
         connection.send_error(msg["id"], ERR_INVALID_PRESET, str(err))
         return
+    if (existing is None or "name" in msg) and name_taken(
+        name, kind, (p for p in custom if p is not existing)
+    ):
+        connection.send_error(
+            msg["id"],
+            ERR_NAME_TAKEN,
+            f"There is already a preset called {name}. Update that one, or choose another name.",
+        )
+        return
     preset = Preset(existing.id if existing else uuid.uuid4().hex, kind, settings, name=name)
     if existing is None:
         custom.append(preset)
@@ -465,7 +485,7 @@ async def ws_save_preset(
         custom[custom.index(existing)] = preset
     await data.async_save()
     connection.send_result(msg["id"], {"preset": preset.as_dict()})
-    data.changed()
+    _presets_changed(hass, data)
 
 
 @websocket_api.websocket_command(
@@ -485,7 +505,7 @@ async def ws_delete_preset(
     custom.remove(preset)
     await data.async_save()
     connection.send_result(msg["id"])
-    data.changed()
+    _presets_changed(hass, data)
 
 
 @callback

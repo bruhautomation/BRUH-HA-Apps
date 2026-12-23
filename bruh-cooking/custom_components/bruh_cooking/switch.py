@@ -52,7 +52,10 @@ class CookSwitch(BrevilleSwitch):
 
     @property
     def is_on(self) -> bool:
-        return self.appliance.status.cooking
+        # A cook an error stopped is still on the appliance: it can carry on, so
+        # it reads on and can be stopped.
+        status = self.appliance.status
+        return status.cooking or status.cook_loaded
 
     async def async_turn_on(self, **kwargs: Any) -> None:
         await self.coordinator.async_start_cook(self.appliance)
@@ -84,11 +87,14 @@ class BrevilleOptionSwitch(BrevilleSwitch, RestoreEntity):
         return bool(getattr(self.appliance.settings, self._field))
 
     async def async_turn_on(self, **kwargs: Any) -> None:
-        setattr(self.appliance.settings, self._field, True)
-        self.async_write_ha_state()
+        self._set(True)
 
     async def async_turn_off(self, **kwargs: Any) -> None:
-        setattr(self.appliance.settings, self._field, False)
+        self._set(False)
+
+    def _set(self, on: bool) -> None:
+        setattr(self.appliance.settings, self._field, on)
+        self.coordinator.keep_settings(self.appliance)
         self.async_write_ha_state()
 
     async def async_added_to_hass(self) -> None:
@@ -97,8 +103,9 @@ class BrevilleOptionSwitch(BrevilleSwitch, RestoreEntity):
         if (last := await self.async_get_last_state()) is not None and last.state in (
             STATE_ON,
             STATE_OFF,
-        ):
+        ) and not self.appliance.settings_kept:
             setattr(self.appliance.settings, self._field, last.state == STATE_ON)
+            self.coordinator.keep_settings(self.appliance)
 
 
 class AutoStartTimerSwitch(BrevilleOptionSwitch):

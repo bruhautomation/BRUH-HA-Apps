@@ -10,6 +10,8 @@ export class BcDuration extends ControlElement<Duration> {
   static override properties = { custom: { state: true } };
 
   declare custom: boolean;
+  /** What the custom form opened with: during a cook the value counts down, and would be written over what is being typed. */
+  private opened: number | null = null;
 
   constructor() {
     super();
@@ -60,8 +62,8 @@ export class BcDuration extends ControlElement<Duration> {
     const custom = value !== null && !presets.includes(value);
     const disabled = this.disabled;
     const describedBy = this.describedBy();
-    const hours = value === null ? "" : String(Math.floor(value / 60));
-    const minutes = value === null ? "" : String(value % 60);
+    const hours = this.opened === null ? "" : String(Math.floor(this.opened / 60));
+    const minutes = this.opened === null ? "" : String(this.opened % 60);
     return this.frame(
       html`<div class="chips" role="group" aria-labelledby="label">
           ${presets.map(
@@ -84,7 +86,9 @@ export class BcDuration extends ControlElement<Duration> {
             aria-disabled=${this.locked}
             aria-describedby=${describedBy}
             @click=${() => {
-              if (!this.disabled) this.custom = !this.custom;
+              if (this.disabled) return;
+              this.opened = value;
+              this.custom = !this.custom;
             }}
           >
             ${this.t("ctl.custom")}

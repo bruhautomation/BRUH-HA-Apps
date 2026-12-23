@@ -410,12 +410,12 @@
   },
   "issues": {
     "entity_ids_old_name": {
-      "title": "{name}: entity IDs use an older name",
+      "title": "{name}: identyfikatory encji mają starszą nazwę",
       "fix_flow": {
         "step": {
           "confirm": {
-            "title": "Rename the entity IDs of {name}?",
-            "description": "The entities of {name} were created under an earlier name, so their IDs no longer match it (their displayed names do). Submit to give them IDs from {name}, the way Home Assistant names a new entity. Automations, scripts and dashboards that use the old IDs will stop finding them, so check those afterwards. Nothing is renamed if you close this."
+            "title": "Zmienić identyfikatory encji urządzenia {name}?",
+            "description": "Encje urządzenia {name} utworzono pod wcześniejszą nazwą, więc ich identyfikatory już do niej nie pasują (wyświetlane nazwy pasują). Zatwierdź, aby nadać im identyfikatory z nazwą {name}, tak jak Home Assistant nazywa nową encję. Automatyzacje, skrypty i panele, które używają starych identyfikatorów, przestaną je znajdować, więc sprawdź je potem. Jeśli zamkniesz to okno, nic się nie zmieni."
           }
         }
       }
@@ -477,6 +477,12 @@
     },
     "already_cooking": {
       "message": "{appliance} już gotuje. Najpierw zatrzymaj to gotowanie."
+    },
+    "cannot_start_offline": {
+      "message": "Nie można połączyć się z urządzeniem {appliance}, więc gotowanie nie zostało rozpoczęte. {reason}"
+    },
+    "cannot_stop_offline": {
+      "message": "Nie można połączyć się z urządzeniem {appliance}, więc nic nie zostało zatrzymane. Zatrzymaj gotowanie na samym urządzeniu. {reason}"
     },
     "nothing_to_continue": {
       "message": "{appliance} nie czeka na włożenie ani wyjęcie jedzenia."

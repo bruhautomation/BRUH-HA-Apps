@@ -7,7 +7,7 @@ import {
   compact,
   controlReason,
   cookActive,
-  cookOpen,
+  cookShown,
   durationControl,
   formatClock,
   formatCountdown,
@@ -93,7 +93,7 @@ export const sousVide: KindModel = {
     const rows: InfoRow[] = [];
     const now = formatDegrees(ctx.hass, current, 1);
     const goal = formatDegrees(ctx.hass, target, 1);
-    if (cookOpen(ctx) || phase === "preheating" || phase === "ready" || phase === "cooking" || phase === "done") {
+    if (cookShown(ctx) || phase === "preheating" || phase === "ready" || phase === "cooking" || phase === "done") {
       rows.push({ label: t("info.water"), value: t("info.now_of_target", { now, target: goal }) });
       const left = timeLeft(ctx);
       if (phase === "cooking" && left) {
@@ -121,7 +121,7 @@ export const sousVide: KindModel = {
     const t = ctx.t;
     const { current, target, unit } = temperatures(ctx);
     const active = cookActive(ctx);
-    const open = cookOpen(ctx);
+    const open = cookShown(ctx);
     const seconds = minutesOf(ctx, "cook_time");
     const temp = formatTemperature(ctx.hass, target, unit, 1);
     const name = ctx.appliance.product;

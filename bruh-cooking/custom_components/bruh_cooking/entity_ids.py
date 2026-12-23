@@ -11,6 +11,8 @@ named from the device's current name, so they already match.
 
 from __future__ import annotations
 
+import re
+
 from homeassistant.core import HomeAssistant, callback
 from homeassistant.helpers import (
     device_registry as dr,
@@ -28,17 +30,29 @@ def issue_id(serial: str) -> str:
 
 
 def _stale(entities: er.EntityRegistry, device: dr.DeviceEntry) -> list[er.RegistryEntry]:
-    """The device's entities whose ids do not start with its current name."""
+    """The device's entities whose ids were made from another name of it.
+
+    An id Home Assistant made is a name of the device, then the entity's own
+    name (and a number, when that was taken). One in any other shape is an id
+    somebody chose, which is left alone.
+    """
     name = device.name_by_user or device.name
     if not name:
         return []
     prefix = slugify(name)
-    return [
-        entity
-        for entity in er.async_entries_for_device(entities, device.id)
-        if entity.platform == DOMAIN
-        and not entity.entity_id.split(".", 1)[1].startswith(prefix)
-    ]
+    stale: list[er.RegistryEntry] = []
+    for entity in er.async_entries_for_device(entities, device.id):
+        if entity.platform != DOMAIN:
+            continue
+        object_id = entity.entity_id.split(".", 1)[1]
+        own = slugify(entity.object_id_base or entity.original_name or "")
+        if object_id.startswith(prefix) or not re.sub(r"_\d+$", "", object_id).endswith(f"_{own}"):
+            continue
+        # For an entity a person named, Home Assistant makes the id from that
+        # name alone: it is already right, though the appliance's is not in it.
+        if entities.async_regenerate_entity_id(entity) != entity.entity_id:
+            stale.append(entity)
+    return stale
 
 
 @callback

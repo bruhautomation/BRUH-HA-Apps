@@ -137,5 +137,6 @@ export type PanelErrorCode =
   | "unknown_preset"
   | "invalid_preset"
   | "too_many_presets"
+  | "name_taken"
   | "unavailable"
   | "unauthorized";

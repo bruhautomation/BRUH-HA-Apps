@@ -240,6 +240,7 @@
   "presets.error.unknown_preset": "Diese Voreinstellung gibt es nicht mehr.",
   "presets.error.invalid_preset": "Diese Voreinstellung passt nicht zu diesem Gerät.",
   "presets.error.too_many_presets": "Es sind höchstens 50 gespeicherte Voreinstellungen möglich. Lösche zuerst eine.",
+  "presets.error.name_taken": "Eine Voreinstellung mit diesem Namen gibt es schon. Aktualisiere sie oder wähle einen anderen Namen.",
   "presets.error.unavailable": "Das Gerät ist gerade nicht verfügbar.",
   "presets.error.unauthorized": "Nur Administratoren können gespeicherte Voreinstellungen ändern.",
   "preset.steak_rare": "Steak, blutig",

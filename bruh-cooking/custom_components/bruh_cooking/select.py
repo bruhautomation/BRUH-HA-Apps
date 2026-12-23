@@ -149,13 +149,19 @@ class OvenSettingSelect(BrevilleEntity, SelectEntity, RestoreEntity):
             )
 
     def _changed(self) -> None:
+        self.coordinator.keep_settings(self.appliance)
         self.coordinator.async_update_listeners()
 
     async def async_added_to_hass(self) -> None:
         await super().async_added_to_hass()
         last = await self.async_get_last_state()
-        if last and last.state in self.options:
+        if (
+            last
+            and last.state in self.options
+            and self.coordinator.may_restore_settings(self.appliance)
+        ):
             self._restore(last.state)
+            self.coordinator.keep_settings(self.appliance)
 
     def _restore(self, option: str) -> None:
         raise NotImplementedError

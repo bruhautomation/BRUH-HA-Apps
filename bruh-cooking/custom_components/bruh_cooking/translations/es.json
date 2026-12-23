@@ -410,12 +410,12 @@
   },
   "issues": {
     "entity_ids_old_name": {
-      "title": "{name}: entity IDs use an older name",
+      "title": "{name}: los ID de entidad usan un nombre antiguo",
       "fix_flow": {
         "step": {
           "confirm": {
-            "title": "Rename the entity IDs of {name}?",
-            "description": "The entities of {name} were created under an earlier name, so their IDs no longer match it (their displayed names do). Submit to give them IDs from {name}, the way Home Assistant names a new entity. Automations, scripts and dashboards that use the old IDs will stop finding them, so check those afterwards. Nothing is renamed if you close this."
+            "title": "¿Cambiar los ID de entidad de {name}?",
+            "description": "Las entidades de {name} se crearon con un nombre anterior, así que sus ID ya no coinciden con él (los nombres que se muestran sí). Envía para darles ID con el nombre {name}, como hace Home Assistant con una entidad nueva. Las automatizaciones, los scripts y los paneles que usen los ID antiguos dejarán de encontrarlas, así que revísalos después. Si cierras esta ventana, no se cambia nada."
           }
         }
       }
@@ -477,6 +477,12 @@
     },
     "already_cooking": {
       "message": "{appliance} ya está cocinando. Detén primero esa cocción."
+    },
+    "cannot_start_offline": {
+      "message": "No se puede contactar con {appliance}, así que no se ha iniciado la cocción. {reason}"
+    },
+    "cannot_stop_offline": {
+      "message": "No se puede contactar con {appliance}, así que no se ha detenido nada. Detén la cocción en el propio aparato. {reason}"
     },
     "nothing_to_continue": {
       "message": "{appliance} no está esperando a que se meta o se saque la comida."
