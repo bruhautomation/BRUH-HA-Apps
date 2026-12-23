@@ -1044,8 +1044,18 @@ class BruhPrintCardEditor extends HTMLElement {
   }
 }
 
-customElements.define('bruh-print-card', BruhPrintCard);
-customElements.define('bruh-print-card-editor', BruhPrintCardEditor);
+// Only once Home Assistant's root element exists: the frontend swaps in its own
+// element registry while it starts, and a card defined before that is lost
+// ("Custom element doesn't exist"). The timer is for a page that has no root.
+// Guarded: a file loaded twice may define a name only once.
+Promise.race([
+  customElements.whenDefined('home-assistant'),
+  new Promise((done) => { setTimeout(done, 10000); }),
+]).then(() => {
+  for (const [name, cls] of [['bruh-print-card', BruhPrintCard], ['bruh-print-card-editor', BruhPrintCardEditor]]) {
+    if (!customElements.get(name)) customElements.define(name, cls);
+  }
+});
 
 window.customCards = window.customCards || [];
 window.customCards.push({
