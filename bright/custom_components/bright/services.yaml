@@ -103,8 +103,9 @@ stop_show:
 get_status:
   name: Get status
   description: >-
-    What BRight is doing now, the saved sets by name, and the tracks with a
-    show ready to run. Returns response data; changes nothing.
+    What BRight is doing now, whether it has a speaker to play on, the saved
+    sets by name, and the tracks with a show ready to run. Returns response
+    data; changes nothing.
   fields:
     parties_only:
       name: Saved sets only
