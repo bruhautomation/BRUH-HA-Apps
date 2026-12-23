@@ -9,6 +9,7 @@ import {
   ChevronRight,
   CloudOff,
   Snowflake,
+  Sprout,
 } from 'lucide-react';
 import { FREEZE_ACTION } from '@/lib/weather';
 import type { SprayRating } from '@/lib/weather';
@@ -16,6 +17,8 @@ import { RatingPill } from '@/components/status';
 import type { SeasonJob } from '@/lib/off-season';
 
 type State =
+  | 'empty'
+  | 'unwatched'
   | 'spray-now'
   | 'hold-weather'
   | 'freeze'
@@ -39,8 +42,11 @@ type Props = {
   nextOpening: string | null;
   weatherUnavailable: boolean;
   upcoming: { cropName: string; type: string; daysLeft: number } | null;
-  unprotectedCount: number;
+  /** Crops in the garden, those of them in season, and those both in season
+   *  and monitored for something: only the last are ever called protected. */
   totalCrops: number;
+  growingCrops: number;
+  watchedCrops: number;
   phiCount: number;
   /** A freezing night within 24 hours (`freezeNights`), or null. */
   freeze?: { word: string; low: number } | null;
@@ -64,6 +70,8 @@ function dueDate(daysLeft: number): string {
 }
 
 const PALETTE: Record<State, { color: string; eyebrow: string; pulse: boolean }> = {
+  empty: { color: 'var(--ink-3)', eyebrow: 'Getting started', pulse: false },
+  unwatched: { color: 'var(--ink-3)', eyebrow: 'Not monitored', pulse: false },
   'spray-now': { color: 'var(--terra)', eyebrow: 'Spray today', pulse: true },
   'hold-weather': { color: 'var(--warn)', eyebrow: 'Hold off', pulse: false },
   freeze: { color: 'var(--warn)', eyebrow: 'Frost warning', pulse: false },
@@ -87,6 +95,9 @@ export function VerdictHero(props: Props) {
     nextOpening,
     weatherUnavailable,
     upcoming,
+    totalCrops,
+    growingCrops,
+    watchedCrops,
     phiCount,
     freeze = null,
     resting = false,
@@ -95,9 +106,11 @@ export function VerdictHero(props: Props) {
   const planHref = dueCropIds.length ? `/tank?crops=${dueCropIds.join(',')}` : '/tank';
   const sprayOk = (rating === 'EXCELLENT' || rating === 'GOOD') && !dark;
   const actionable = fungDue.length > 0 || insDue.length > 0;
+  const unwatched = growingCrops - watchedCrops;
 
   let state: State;
-  if (actionable && sprayOk) state = 'spray-now';
+  if (totalCrops === 0) state = 'empty';
+  else if (actionable && sprayOk) state = 'spray-now';
   else if (actionable && !sprayOk) state = 'hold-weather';
   // A freeze tonight outranks every calm state: "All crops protected" over
   // a list that says to cover tender plants would contradict it.
@@ -107,6 +120,9 @@ export function VerdictHero(props: Props) {
   else if (resting) state = 'resting';
   else if (bloomCrops.length > 0) state = 'bloom-only';
   else if (upcoming && upcoming.daysLeft <= 7) state = 'upcoming';
+  // Every growing crop is As needed: nothing is followed, so nothing can be
+  // called protected, and nothing will ever come due.
+  else if (watchedCrops === 0) state = 'unwatched';
   else state = 'clear';
 
   const p = PALETTE[state];
@@ -115,7 +131,31 @@ export function VerdictHero(props: Props) {
   let sub: React.ReactNode = null;
   let action: React.ReactNode = null;
 
-  if (state === 'spray-now') {
+  if (state === 'empty') {
+    head = 'Add your first crop';
+    sub = (
+      <>Today follows the crops you grow: when they need a spray, and when they are safe to pick.</>
+    );
+    action = (
+      <Link href="/crops" className="btn btn-primary">
+        <Sprout className="size-4" /> Open Crops
+      </Link>
+    );
+  } else if (state === 'unwatched') {
+    head = 'No crop is monitored';
+    sub = (
+      <>
+        {growingCrops === 1 ? 'Your crop is' : `All ${growingCrops} growing crops are`} set to As
+        needed, so no spray ever comes due here. Open a crop and choose <strong>Monitored</strong>{' '}
+        to have its cover followed.
+      </>
+    );
+    action = (
+      <Link href="/crops" className="btn btn-primary">
+        <Sprout className="size-4" /> Open Crops
+      </Link>
+    );
+  } else if (state === 'spray-now') {
     const both = fungDue.length > 0 && insDue.length > 0;
     if (both) {
       head = 'Coverage is due';
@@ -190,7 +230,10 @@ export function VerdictHero(props: Props) {
   } else if (state === 'bloom-only') {
     head = `${names(bloomCrops)} in bloom`;
     sub = (
-      <>No insecticide until petal fall — pollinators are visiting. Everything else is protected.</>
+      <>
+        No insecticide until petal fall — pollinators are visiting.
+        {watchedCrops > 0 && ' Nothing else you monitor is due.'}
+      </>
     );
   } else if (state === 'upcoming' && upcoming) {
     head = `${upcoming.type[0].toUpperCase()}${upcoming.type.slice(1)} for ${upcoming.cropName}`;
@@ -204,8 +247,14 @@ export function VerdictHero(props: Props) {
       </>
     );
   } else {
-    head = 'All crops protected';
-    sub = <>Nothing due this week. Check back tomorrow.</>;
+    head = unwatched > 0 ? 'Monitored crops are protected' : 'All crops protected';
+    sub = (
+      <>
+        Nothing due this week. Check back tomorrow.
+        {unwatched > 0 &&
+          ` ${unwatched} ${unwatched === 1 ? 'crop is' : 'crops are'} set to As needed and not followed here.`}
+      </>
+    );
   }
 
   return (
@@ -237,7 +286,7 @@ export function VerdictHero(props: Props) {
       <div className="v-meta">
         {weatherUnavailable && (
           <span className="v-metaitem" style={{ color: 'var(--warn)' }}>
-            <CloudOff className="size-4" /> Weather unavailable
+            <CloudOff className="size-4" /> Weather unavailable, rain not counted
           </span>
         )}
         {freeze && state !== 'freeze' && (

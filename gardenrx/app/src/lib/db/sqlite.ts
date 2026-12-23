@@ -97,13 +97,25 @@ export function migrate(db: SqliteDb): void {
 interface Seed {
   version: number;
   tables: Record<string, Record<string, unknown>[]>;
+  /**
+   * Values an earlier catalog shipped wrong. `where` holds the wrong value as
+   * well as the row, so a value somebody changed is never touched; `set` is what
+   * it should be, or null for a row that should not be there.
+   */
+  corrections?: {
+    table: string;
+    where: Record<string, unknown>;
+    set: Record<string, unknown> | null;
+  }[];
 }
 
 /**
  * The reference catalog — products, ingredients, label uses, crop groups,
  * phenology, tank-mix rules — that the app is useless without. Loaded once
  * per catalog version, and only ever ADDED: a row somebody edited keeps their
- * edit, because INSERT OR IGNORE never overwrites.
+ * edit, because INSERT OR IGNORE never overwrites. What the catalog itself had
+ * wrong is put right in the rows an install already has by its `corrections`,
+ * and only where the wrong value is still there.
  */
 export function seed(db: SqliteDb, seedFile: string): void {
   db.exec('INSERT OR IGNORE INTO "app_settings" ("id") VALUES (1)');
@@ -123,6 +135,23 @@ export function seed(db: SqliteDb, seedFile: string): void {
         if (!cols.length) continue;
         const sql = `INSERT OR IGNORE INTO ${q(name)} (${cols.map(q).join(', ')}) VALUES (${cols.map(() => '?').join(', ')})`;
         db.prepare(sql).run(...cols.map((c) => encode(table.columns[c], r[c])));
+      }
+    }
+    for (const c of data.corrections ?? []) {
+      const table = tableOf(c.table);
+      if (!table) continue;
+      const values = (o: Record<string, unknown>) =>
+        Object.entries(o).map(([k, v]) => encode(needColumn(table, k, c.table), v));
+      const same = Object.keys(c.where).map((k) => `${q(k)} IS ?`);
+      const where = `WHERE ${same.join(' AND ')}`;
+      if (c.set) {
+        const set = Object.keys(c.set).map((k) => `${q(k)} = ?`);
+        db.prepare(`UPDATE ${q(c.table)} SET ${set.join(', ')} ${where}`).run(
+          ...values(c.set),
+          ...values(c.where)
+        );
+      } else {
+        db.prepare(`DELETE FROM ${q(c.table)} ${where}`).run(...values(c.where));
       }
     }
     db.prepare('INSERT OR REPLACE INTO "gardenrx_meta" ("key", "value") VALUES (?, ?)').run(

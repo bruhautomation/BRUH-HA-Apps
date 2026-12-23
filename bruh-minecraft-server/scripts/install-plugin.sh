@@ -30,13 +30,14 @@ esac
 PLUGINS_DIR="${MC_SERVER_DIR:-/config/minecraft}/plugins"
 mkdir -p "${PLUGINS_DIR}"
 
+# The name the address itself ends in, under which a jar with a `name` of its
+# own used to be saved.
+URL_NAME="$(basename "${URL%%\?*}")"
+URL_NAME="${URL_NAME%.jar}.jar"
 if [ -z "${NAME}" ] || [ "${NAME}" = "null" ]; then
-    NAME="$(basename "${URL%%\?*}")"
+    NAME="${URL_NAME}"
 fi
-case "${NAME}" in
-    *.jar) ;;
-    *)     NAME="${NAME}.jar" ;;
-esac
+NAME="${NAME%.jar}.jar"
 
 # Reject anything that could escape PLUGINS_DIR. The panel's install-by-URL
 # endpoint already strips `/` and `..` but `run.sh` calls us with names from
@@ -58,7 +59,7 @@ TMP="${DEST}.tmp"
 
 # Turned off from the panel's Add-ons list (renamed to NAME.disabled): it stays
 # off, so a restart never brings back a plugin the owner switched off.
-if [ -f "${DEST}.disabled" ]; then
+if [ -f "${DEST}.disabled" ] || { [ ! -f "${DEST}" ] && [ -f "${PLUGINS_DIR}/${URL_NAME}.disabled" ]; }; then
     echo "[install-plugin] ${NAME} is turned off in the panel; leaving it off"
     exit 0
 fi
@@ -86,6 +87,10 @@ if curl -fsSL --retry 3 --retry-delay 2 --max-time 60 --remote-time \
     else
         rm -f "${TMP}"
         echo "[install-plugin] ${NAME} up-to-date"
+    fi
+    if [ "${URL_NAME}" != "${NAME}" ] && cmp -s "${DEST}" "${PLUGINS_DIR}/${URL_NAME}"; then
+        rm -f "${PLUGINS_DIR:?}/${URL_NAME}"
+        echo "[install-plugin] removed ${URL_NAME}, the same jar under its old name"
     fi
 else
     rc=$?

@@ -334,7 +334,9 @@ function CropCard({ c, wakeLine = false }: { c: CropCardModel; wakeLine?: boolea
             <span>
               {c.varietyCount
                 ? `${c.varietyCount} ${c.varietyCount === 1 ? 'variety' : 'varieties'}`
-                : 'Ornamental'}
+                : c.group === 'Ornamentals'
+                  ? 'Ornamental'
+                  : 'No varieties yet'}
             </span>
           </div>
         </div>
@@ -401,6 +403,7 @@ function AddCropButton({ cropGroups, existing }: { cropGroups: CropGroup[]; exis
   const [open, setOpen] = useState(false);
   const [search, setSearch] = useState('');
   const [saving, setSaving] = useState(false);
+  const [customGroup, setCustomGroup] = useState('');
 
   const existingNames = useMemo(() => new Set(existing.map((n) => n.toLowerCase())), [existing]);
   const filtered = CROP_CATALOG.filter((e) => !existingNames.has(e.name.toLowerCase())).filter(
@@ -414,8 +417,14 @@ function AddCropButton({ cropGroups, existing }: { cropGroups: CropGroup[]; exis
     setSaving(true);
     const supabase = createClient();
     const group = entry.cropGroup ? cropGroups.find((g) => g.name === entry.cropGroup) : null;
-    await supabase.from('crops').insert({ name: entry.name, crop_group_id: group?.id ?? null });
+    const { error } = await supabase
+      .from('crops')
+      .insert({ name: entry.name, crop_group_id: group?.id ?? null });
     setSaving(false);
+    if (error) {
+      window.alert(`Couldn't add ${entry.name}: ${error.message}`);
+      return;
+    }
     setOpen(false);
     setSearch('');
     router.refresh();
@@ -423,10 +432,17 @@ function AddCropButton({ cropGroups, existing }: { cropGroups: CropGroup[]; exis
   async function addCustom() {
     if (!search.trim()) return;
     setSaving(true);
-    await createClient().from('crops').insert({ name: search.trim(), crop_group_id: null });
+    const { error } = await createClient()
+      .from('crops')
+      .insert({ name: search.trim(), crop_group_id: customGroup ? Number(customGroup) : null });
     setSaving(false);
+    if (error) {
+      window.alert(`Couldn't add ${search.trim()}: ${error.message}`);
+      return;
+    }
     setOpen(false);
     setSearch('');
+    setCustomGroup('');
     router.refresh();
   }
 
@@ -447,7 +463,10 @@ function AddCropButton({ cropGroups, existing }: { cropGroups: CropGroup[]; exis
         open={open}
         onOpenChange={(o) => {
           setOpen(o);
-          if (!o) setSearch('');
+          if (!o) {
+            setSearch('');
+            setCustomGroup('');
+          }
         }}
       >
         <DialogContent className="rounded-xl sm:max-w-md">
@@ -479,6 +498,23 @@ function AddCropButton({ cropGroups, existing }: { cropGroups: CropGroup[]; exis
               <div className="py-6 text-center">
                 <p className="mb-2 text-sm text-muted-foreground">
                   No match for &ldquo;{search}&rdquo;
+                </p>
+                <select
+                  aria-label="Crop group"
+                  value={customGroup}
+                  onChange={(e) => setCustomGroup(e.target.value)}
+                  className="mx-auto mb-2 block h-11 w-full max-w-64 rounded-lg bg-card px-3 text-base ring-1 ring-line"
+                >
+                  <option value="">Group: not sure</option>
+                  {cropGroups.map((g) => (
+                    <option key={g.id} value={g.id}>
+                      {g.name}
+                    </option>
+                  ))}
+                </select>
+                <p className="mb-3 text-xs text-muted-foreground">
+                  The group gives the crop its labels, season and pre-harvest intervals. It can be
+                  set later on the crop&rsquo;s page.
                 </p>
                 <button onClick={addCustom} disabled={saving} className="btn btn-primary mx-auto">
                   <Plus className="size-3.5" /> {saving ? 'Adding…' : `Add "${search.trim()}"`}

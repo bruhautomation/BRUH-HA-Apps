@@ -15,8 +15,8 @@ import {
 } from '@/lib/queries';
 import { fetchWeather } from '@/lib/weather';
 import { getSprayRecordsForCrop, computeCoverage } from '@/lib/protection';
-import { buildPhiByProductGroup, computeCropPhi } from '@/lib/phi';
-import { harvestSeason } from '@/lib/harvest-windows';
+import { buildPhiByProductGroup, computeCropPhi, unknownCropPhi } from '@/lib/phi';
+import { gardenIsSouth, harvestSeason } from '@/lib/harvest-windows';
 import { applyPhenology, deriveStage } from '@/lib/phenology';
 
 export const dynamic = 'force-dynamic';
@@ -86,7 +86,17 @@ export default async function CropDetailPage(props: PageProps<'/crops/[id]'>) {
     productBrand,
     now
   );
-  const phiInSeason = harvestSeason(cropId, varieties, now).inSeason;
+  const phiUnknown = unknownCropPhi(
+    cropId,
+    crop.crop_group_id,
+    sprayEvents,
+    sprayEventProducts,
+    allSprayEventCrops,
+    allCropUses,
+    productBrand,
+    now
+  );
+  const inSeason = harvestSeason(cropId, varieties, now).inSeason;
 
   const labeledProducts = cropUses
     .filter((cu) => ACTIVE_PRODUCT_IDS.has(cu.product_id))
@@ -100,33 +110,35 @@ export default async function CropDetailPage(props: PageProps<'/crops/[id]'>) {
   // Spray history for this crop
   const sprayEventCrops = allSprayEventCrops.filter((ec) => ec.crop_id === cropId);
   const cropEventIds = sprayEventCrops.map((ec) => ec.spray_event_id);
-  const recentSprays = sprayEvents
-    .filter((e) => cropEventIds.includes(e.id))
-    .slice(0, 5)
-    .map((e) => {
-      const eventProds = sprayEventProducts
-        .filter((ep) => ep.spray_event_id === e.id)
-        .map((ep) => {
-          const product = products.find((p) => p.id === ep.product_id);
-          const ingredients = ingredientMap.get(ep.product_id) ?? [];
-          return { ...ep, brand: product?.brand ?? 'Unknown', ingredients };
-        });
-      return { ...e, products: eventProds };
-    });
+  const cropSprays = sprayEvents.filter((e) => cropEventIds.includes(e.id));
+  const recentSprays = cropSprays.slice(0, 5).map((e) => {
+    const eventProds = sprayEventProducts
+      .filter((ep) => ep.spray_event_id === e.id)
+      .map((ep) => {
+        const product = products.find((p) => p.id === ep.product_id);
+        const ingredients = ingredientMap.get(ep.product_id) ?? [];
+        return { ...ep, brand: product?.brand ?? 'Unknown', ingredients };
+      });
+    return { ...e, products: eventProds };
+  });
 
   return (
     <CropDetailView
       crop={crop}
       cropGroup={cropGroup ?? null}
+      cropGroups={cropGroups}
       groupStage={cropGroup ? deriveStage(cropGroup.name, now) : null}
       varieties={varieties}
       varietyStages={effectiveStages}
       fungCoverage={fungCoverage}
       insCoverage={insCoverage}
       phi={phi}
-      phiInSeason={phiInSeason}
+      phiUnknown={phiUnknown}
+      inSeason={inSeason}
+      south={gardenIsSouth()}
       labeledProducts={labeledProducts}
       recentSprays={recentSprays}
+      sprayCount={cropSprays.length}
     />
   );
 }

@@ -25,6 +25,11 @@ ENV ADDON_VERSION=${ADDON_VERSION} \
     MC_PANEL_STATE=/data/panel \
     MC_LOG_FIFO=/tmp/mc-console.fifo
 
+# A stop goes to run.sh, which saves the world and stops the server; s6 shuts
+# the container down when run.sh has ended. Without this, s6 signals every
+# process at once and kills Java three seconds later, in the middle of saving.
+ENV S6_CMD_RECEIVE_SIGNALS=1
+
 # Core packages: utilities, Python for panel + stats, git for world version
 # control, jq for JSON tooling. Java is installed below from Eclipse Temurin
 # (Alpine doesn't ship a recent enough JDK; see the next RUN block).

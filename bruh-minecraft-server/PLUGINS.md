@@ -54,8 +54,6 @@ made it feel polished.
 | `/home [name]` | Teleport to a saved home. With no arg, goes to your default home. |
 | `/delhome <name>` | Remove a saved home. |
 | `/homes` | List all your homes. |
-| `/spawn` | Teleport to the world's main spawn. |
-| `/setspawn` | Set the spawn point at your current location. (op) |
 | `/tpa <player>` | Ask `<player>` to teleport you to them. They run `/tpaccept` to confirm. |
 | `/tpahere <player>` | Ask `<player>` to teleport TO you. |
 | `/tpaccept` / `/tpdeny` | Respond to a teleport request. |
@@ -67,6 +65,9 @@ made it feel polished.
 | `/jump` | Teleport up to ~50 blocks in the direction you're looking. |
 | `/tppos <x> <y> <z> [yaw] [pitch]` | Teleport to absolute coordinates. (op) |
 | `/getpos` | Print your current coordinates and facing. |
+
+`/spawn` and `/setspawn` are in a plugin of their own, **EssentialsX Spawn**: add it on the panel's
+**Add-ons** tab.
 
 ### Health, gamemode, items
 
@@ -118,15 +119,16 @@ made it feel polished.
 | `/tempban <player> <duration> [reason]` | Time-limited ban (`30m`, `2h`, `1d`, `1w`). (op) |
 | `/banip <ip\|player>` | Ban by IP. (op) |
 | `/unban <player>` | Lift a ban. (op) |
-| `/warp <player> <duration>` *(via Essentials' jail)* | See `/jail` if installed. |
+| `/setjail <name>` | Make a jail where you stand. (op) |
+| `/jail <player> <name> [duration]` | Put a player in it, and again to let them out. (op) |
 
 ### Killer combos
 
 ```
 # Hand a friend a stacked endgame loadout
-/give Ben13765 netherite_pickaxe{Enchantments:[{id:efficiency,lvl:5},{id:unbreaking,lvl:3},{id:fortune,lvl:3}]} 1
-/give Ben13765 elytra{Unbreakable:1b} 1
-/give Ben13765 firework_rocket 64
+/give Steve netherite_pickaxe 1 efficiency:5 unbreaking:3 fortune:3
+/give Steve elytra 1 unbreaking:3 mending:1
+/give Steve firework_rocket 64
 
 # Set up a "tour" you can run for new players
 /setwarp spawn-fountain
@@ -135,6 +137,10 @@ made it feel polished.
 /setwarp end-portal
 # Then in-game:  /warp shop-district
 ```
+
+That is EssentialsX's `/give`. Minecraft's own is `/minecraft:give`, and from 1.20.5 on it writes what
+an item carries in square brackets:
+`/minecraft:give Steve netherite_pickaxe[enchantments={efficiency:5,fortune:3}]`.
 
 **Permissions cheat-sheet** (grant via LuckPerms):
 - `essentials.fly` — `/fly`
@@ -165,9 +171,9 @@ real server).
 - LuckPerms group prefixes appear automatically:
   `/lp group vip meta setprefix 100 "&6[VIP] "` → players in `vip` show
   as `&6[VIP] &fSteve` in chat.
-- Per-channel chat (toggle `local-chat` in `Essentials/config.yml`):
-  - `/local <message>` (alias `/l`) — only people within range hear.
-  - `/global <message>` (alias `/g`) — server-wide.
+- Local chat: set `chat: radius:` in `Essentials/config.yml` to a number of blocks, and only people
+  within it hear you. A message that starts with `!` still goes to everyone, for players with
+  `essentials.chat.shout`.
 
 ### Setup recipe
 
@@ -179,7 +185,7 @@ real server).
 /lp group vip permission set essentials.chat.color true
 
 # 2. Put someone in the group
-/lp user Ben13765 parent set vip
+/lp user Steve parent set vip
 
 # 3. They can now use color codes
 # In chat: "Hello &c&lEVERYONE" → "Hello EVERYONE" with red bold formatting
@@ -217,7 +223,7 @@ Use this. It's so much easier than the in-game commands below.
 | `/lp group <name> parent add <other-group>` | Make this group inherit another. |
 | `/lp group <name> meta setprefix <weight> "<prefix>"` | Chat prefix (with formatting codes). |
 | `/lp group <name> meta setsuffix <weight> "<suffix>"` | Chat suffix. |
-| `/lp group <name> meta setweight <number>` | Higher weight = wins prefix conflicts. |
+| `/lp group <name> setweight <number>` | Higher weight = wins prefix conflicts. |
 | `/lp group <name> rename <new-name>` | Rename. |
 
 ### Users
@@ -237,16 +243,16 @@ Use this. It's so much easier than the in-game commands below.
 
 | Command | What it does |
 |---|---|
-| `/lp tree` | Visualise the entire permission tree in chat. |
-| `/lp verbose record on` | Log every permission check; turn off with `record off`. Then `verbose paste` gives a URL with the log. |
+| `/lp tree` | A link to a page with every permission the server knows. |
+| `/lp verbose record` | Log every permission check. `/lp verbose upload` stops it and gives a link to the log; `/lp verbose off` only stops it. |
 | `/lp sync` | Sync data across servers (multi-server installs only). |
-| `/lp reload` | Reload the config. |
+| `/lp reloadconfig` | Reload the config. |
 
 ### Killer combos
 
 ```
 # Bootstrap a sensible permission set on a brand-new server
-/lp creategroup default
+# (the group "default", everybody's, is there already)
 /lp creategroup vip
 /lp creategroup mod
 /lp creategroup admin
@@ -258,7 +264,6 @@ Use this. It's so much easier than the in-game commands below.
 
 # Default everyone-allowed perms
 /lp group default permission set essentials.help true
-/lp group default permission set essentials.spawn true
 /lp group default permission set essentials.sethome true
 /lp group default permission set essentials.home true
 /lp group default permission set essentials.warp true
@@ -342,8 +347,8 @@ for spawn-building.
 
 | Command | What it does |
 |---|---|
-| `//forestgen <size> <type> <density>` | Spawn a forest patch (`//forestgen 50 birch 0.4`). |
-| `//pumpkins [size]` | Pumpkin patches. |
+| `/forestgen [size] [type] [density]` | Spawn a forest patch, density 0 to 100 (`/forestgen 20 birch 5`). |
+| `/pumpkins [size]` | Pumpkin patches. |
 | `//green [radius]` | Spread grass + flowers across dirt in radius. |
 | `//snow [radius]` | Snow caps on terrain. |
 | `//thaw [radius]` | Melt snow + ice. |
@@ -351,7 +356,6 @@ for spawn-building.
 | `//drain [radius]` | Drain water within radius. |
 | `//fixwater [radius]` | Fix flowing water → still-water in radius. |
 | `//fixlava [radius]` | Same for lava. |
-| `//caves [size]` | Generate caves through your selection. |
 
 ### Brushes
 
@@ -364,10 +368,10 @@ Brushes turn your held tool into a "paint" tool — right-click to apply.
 | `//brush smooth <radius> [iterations]` | Right-click → smooths terrain. |
 | `//brush erode <radius>` | Right-click → realistic erosion. |
 | `//brush gravity <radius>` | Right-click → all blocks above fall to fill gaps. |
-| `//mat <block>` | Change the brush's material. |
-| `//size <radius>` | Change the brush's radius (yes, same name as the selection-info command — context-dependent). |
+| `/material <block>` | Change the brush's material. |
+| `/size <radius>` | Change the brush's radius (one slash; `//size` is about the selection). |
 | `//gmask <mask>` | Global mask: brushes only affect matching blocks. `//gmask !#existing` = only paint air. |
-| `/none` | Remove the brush from the held tool. |
+| `/brush none` | Remove the brush from the held tool. |
 
 ### Misc
 
@@ -375,10 +379,10 @@ Brushes turn your held tool into a "paint" tool — right-click to apply.
 |---|---|
 | `//undo [count]` | Undo your last operation (or N operations). |
 | `//redo [count]` | Redo. |
-| `//unstuck` | Move out of a block (rescue command if you WorldEdit yourself into a wall). |
-| `//thru` | Pass through walls (like `/jump`'s ranged blink). |
-| `//ascend [count]` | Teleport up to the next platform. |
-| `//descend [count]` | Teleport down to the next platform. |
+| `/unstuck` | Move out of a block (rescue command if you WorldEdit yourself into a wall). |
+| `/thru` | Pass through walls (like `/jump`'s ranged blink). |
+| `/ascend [count]` | Teleport up to the next platform. |
+| `/descend [count]` | Teleport down to the next platform. |
 | `//schem save <name>` | Save selection to a `.schem` file. |
 | `//schem load <name>` | Load a `.schem` into your clipboard. |
 | `//schem list` | List schematics. |
@@ -387,13 +391,12 @@ Brushes turn your held tool into a "paint" tool — right-click to apply.
 ### Killer combos
 
 ```
-# Lava castle in 30 seconds
+# A glass tank of lava in 30 seconds
 //pos1                                         # mark a corner
-# walk 30 blocks  //pos2
-//walls obsidian                               # outer walls
-//set 0,1                                      # fill inside with air + glowstone (ratio 0:1)
-//gmask !#existing
-//replace 0 lava                               # turn the air into lava using a mask
+# fly to the opposite corner, some blocks away and higher up
+//pos2
+//faces glass                                  # walls, floor and roof
+//replace air lava                             # fill the inside
 
 # Hollow out a solid sphere into a dome
 # Reselect the bounding box of the sphere first
@@ -435,37 +438,37 @@ time on any area.
 Toggles inspector mode. While on:
 - **Left-click a block** → see who placed/broke it and when.
 - **Right-click a chest** → see who took or deposited what.
-- **Left-click air** → check who placed the block in front of you.
+- **Place a block** → see what was broken at that spot, and by whom.
 
 Run `/co i` again to turn it off.
 
 ### Lookup syntax
 
 ```
-/co lookup u:<user> t:<time> r:<radius> b:<block> a:<action> w:<world> e:<exclude>
+/co lookup u:<user> t:<time> r:<radius> i:<include> a:<action> e:<exclude>
 ```
 
 All parameters are optional; combine as needed.
 
 | Param | Example | Meaning |
 |---|---|---|
-| `u:` | `u:Steve`, `u:#none`, `u:Steve,Ben` | Filter by user. `#none` = no filter, prefix `!` to exclude. |
-| `t:` | `t:1d`, `t:6h`, `t:30m`, `t:7w` | Time window: y/M/w/d/h/m/s. |
-| `r:` | `r:50`, `r:#world` | Radius around your position, or `#world` for whole world. |
-| `b:` | `b:diamond_ore`, `b:#wood` | Block filter. `#tag` for material tags. |
-| `a:` | `a:block`, `a:click`, `a:container`, `a:kill`, `a:chat`, `a:command`, `a:session`, `a:-block` | Action filter. Prefix `-` to exclude. |
-| `w:` | `w:world_nether` | World filter. |
+| `u:` | `u:Steve`, `u:Steve,Alex`, `u:#creeper` | Filter by user, or by what did it (`#tnt`, `#fire`, `#creeper`). |
+| `t:` | `t:1d`, `t:6h`, `t:30m`, `t:2w` | Time window: weeks, days, hours, minutes, seconds (w/d/h/m/s). |
+| `r:` | `r:50`, `r:#global`, `r:#nether` | Radius around you, `#global` for everywhere, or one world. A rollback without it covers 10 blocks. |
+| `i:` | `i:diamond_ore`, `i:stone,oak_planks` | Only these blocks, items or mobs. |
+| `e:` | `e:tnt`, `e:stone,dirt` | Everything but these. |
+| `a:` | `a:block`, `a:click`, `a:container`, `a:kill`, `a:chat`, `a:command`, `a:session` | Action filter. `a:+block` is only placed, `a:-block` only broken; the same for `container` (put in, taken out). |
 
 ### Common queries
 
 ```
 /co lookup u:GrieferDude t:1d                   # everything they did in 24h
-/co lookup b:diamond_ore t:7d r:#world          # global diamond mining for the week
+/co lookup i:diamond_ore a:-block t:7d          # all diamond mining of the week
 /co lookup a:container t:3h r:30                # who opened any chest near me in last 3h
 /co lookup a:chat u:Steve t:1h                  # what did Steve say in chat recently
 /co lookup a:command t:1d                       # all command usage in 24h
 /co lookup a:kill u:Steve t:1w                  # Steve's kills this week
-/co lookup r:#world a:session t:1d              # everyone's logins
+/co lookup a:session t:1d                       # everyone's logins
 ```
 
 ### Rollback / restore
@@ -479,7 +482,7 @@ Same parameters as `lookup`, but actually undoes the matched changes.
 
 ```
 /co rollback u:GrieferDude t:6h r:100           # undo 6h of one user's work, 100-block radius
-/co rollback a:block t:2h r:#world              # nuclear option: revert ALL block changes server-wide for 2h
+/co rollback a:block t:2h r:#global             # nuclear option: revert ALL block changes server-wide for 2h
 
 /co restore <lookup-syntax>                     # opposite of rollback (redoes what rollback undid)
 ```
@@ -499,8 +502,8 @@ Same parameters as `lookup`, but actually undoes the matched changes.
 # Catch + revert grief in one shot
 /co i                                           # turn on inspector
 # left-click the broken block, see the username
-/co lookup u:<username> t:1d r:#world           # what else did they do
-/co rollback u:<username> t:1d r:#world         # undo it all
+/co lookup u:<username> t:1d                    # what else did they do
+/co rollback u:<username> t:1d r:#global        # undo it all
 /ban <username> grief                           # boot them
 
 # "Who took my diamonds?"
@@ -533,21 +536,21 @@ In-game actions:
 | `/abandonclaim` | Abandon the claim you're standing in. |
 | `/abandonallclaims` | Abandon ALL your claims (refunds claim blocks). |
 | `/claimslist` | Show all your claims and total claim blocks. |
-| `/claimsinfo` | Info on the claim you're standing in. |
 | `/extendclaim <amount>` | Extend the claim in the direction you're facing. |
 
 ### Trust
 
-Three levels: **Container** (chests/doors), **Build** (place/break), **Manager** (everything except sell).
+**Access** (doors, buttons, beds), **Container** (chests, crops and animals too) and **Build** (place
+and break) each include the one before. **Manage** lets a player give and take trust in the claim.
 
 | Command | What it does |
 |---|---|
 | `/trust <player>` | Build trust. |
 | `/containertrust <player>` | Container trust. |
-| `/permissiontrust <player>` | Manager trust. |
+| `/permissiontrust <player>` | Manage trust. |
 | `/untrust <player>` | Revoke all trust. |
 | `/trustlist` | Show who's trusted in this claim. |
-| `/accesstrust <player>` | Door/button trust only. |
+| `/accesstrust <player>` | Door, button and bed trust only. |
 
 ### Admin
 
@@ -568,6 +571,9 @@ Three levels: **Container** (chests/doors), **Build** (place/break), **Manager**
 RPG-style skill leveling: every action you do (mining, woodcutting,
 swords, archery, ...) levels up an associated skill, which unlocks
 passive bonuses and active abilities.
+
+mcMMO is not published on Modrinth, so the `install_mcmmo` switch installs
+nothing: put the address of its jar in the `plugins:` option.
 
 ### Stats
 
@@ -629,9 +635,9 @@ ever made.
 | Command | What it does |
 |---|---|
 | Open chest, then **left-click outside it with empty hand** | Sort the open chest. |
-| `/chestsort` | Toggle auto-sort on every chest you open. |
+| `/chestsort` | Your sorting settings: automatic sorting and the hotkeys. |
+| `/chestsort on` / `/chestsort off` | Automatic sorting of the chests you use, on or off. |
 | `/invsort` | Sort your own inventory. |
-| `/chestsort <player>` | Toggle for another player. (op) |
 | `/chestsort reload` | Reload config. (op) |
 
 **Files:**
@@ -641,37 +647,41 @@ ever made.
 
 ## VeinMiner
 
-Sneak (hold Shift) + break a single ore → the whole connected vein
-breaks. Cuts mining time in half.
+Break a single ore with a pickaxe → the whole connected vein breaks.
+Cuts mining time in half.
 
 | Command | What it does |
 |---|---|
-| `/veinminer toggle` | Toggle for yourself. |
-| `/veinminer pattern <pattern>` | Switch break-pattern. `default` follows the vein; others may diagonal-skip. |
-| `/veinminer blocklist add <category> <block>` | Add a block to vein-mining. |
-| `/veinminer blocklist remove <category> <block>` | Remove. |
-| `/veinminer blocklist list <category>` | Show what's in a category. |
-| `/veinminer reload` | Reload config. (op) |
+| `/veinminer toggle` | Switch it on or off **for the whole server**. (op) |
+| `/veinminer settings mustSneak on` | Only while sneaking (holding Shift); off to begin with. (op) |
+| `/veinminer settings maxChain [<number>]` | The most blocks one break may take: 100 to begin with. (op) |
+| `/veinminer settings` | The other settings: cooldown, delay, durability, hunger. (op) |
+| `/veinminer blocks` | Blocks every tool may vein-mine. (op) |
+| `/veinminer groups` | Which tool vein-mines which blocks. (op) |
+| `/veinminer presets` | Ready-made groups and settings. (op) |
 
-Categories include `pickaxe`, `axe`, `shovel`, `hoe`. Adding a block to
-a category lets the matching tool vein-mine it.
+To fell whole trees with an axe:
 
-**Files:**
-- `/config/minecraft-worlds/<world>/plugins/Veinminer/blocks.json` — full vein list (add wood, leaves, netherrack, etc.)
+```
+/veinminer groups create Logs
+/veinminer groups edit Logs add-block #minecraft:logs
+/veinminer groups edit Logs add-tool #minecraft:axes
+```
 
 ---
 
 ## spark
 
 The performance profiler. When the server feels laggy, this is what
-you run **before** asking why.
+you run **before** asking why. Paper and Purpur have it built in from
+Minecraft 1.21 on, so there is nothing to install; `install_spark`
+installs nothing.
 
 ### Performance health
 
 | Command | What it does |
 |---|---|
 | `/spark tps` | Current TPS (target: 20.00). Below 18 = noticeable lag. |
-| `/spark tps detailed` | Per-world TPS breakdown. |
 | `/spark health` | Memory, CPU, disk, GC stats. |
 | `/spark ping` | Network ping for online players. |
 
@@ -679,10 +689,10 @@ you run **before** asking why.
 
 | Command | What it does |
 |---|---|
-| `/spark profiler --timeout 60` | 60-second CPU profile. Posts a web link with a flame graph. |
-| `/spark profiler --timeout 30 --thread tick` | Profile only the main tick thread. |
-| `/spark profiler --timeout 60 --only-ticks-over 100` | Only sample slow ticks. |
-| `/spark profiler stop` | Stop a running profile early. |
+| `/spark profiler start --timeout 60` | 60-second CPU profile. Posts a web link with a flame graph. |
+| `/spark profiler start --timeout 30 --thread *` | Profile every thread, not only the one that runs the game. |
+| `/spark profiler start --timeout 60 --only-ticks-over 100` | Only sample slow ticks. |
+| `/spark profiler stop` | Stop a running profile early and get its link. |
 
 ### Memory
 
@@ -713,7 +723,6 @@ seamlessly.
 | `/geyser reload` | Reload Geyser config. |
 | `/geyser dump` | Generate a debug dump (URL); useful when reporting bugs. |
 | `/geyser connectiontest <ip>:<port>` | Test if a Bedrock client could reach the server from outside. |
-| `/geyser stop` | Stop Geyser without stopping the server. |
 
 ### Configuration the add-on manages
 
@@ -722,7 +731,7 @@ These are set via the add-on options panel and applied automatically:
 - `auth-type` (offline / floodgate / online): how Bedrock users are authenticated.
 - `validate-bedrock-login`: whether to require Xbox-signed JWT (set to `false` for `offline`).
 - `mtu`: UDP packet size (lower if iOS hangs on connect).
-- `motd1` / `motd2`: server list display lines.
+- `primary-motd` / `secondary-motd`: the server's name in the Bedrock server list, set when the file is first made.
 
 **Files:**
 - `/config/minecraft-worlds/<world>/plugins/Geyser-Spigot/config.yml`
@@ -735,16 +744,16 @@ Companion to Geyser. Lets Bedrock players join with their Bedrock
 username (no Java/Mojang account required) by tagging them with a
 prefix character (default: `.`).
 
-Only installed when `geyser_auth_type` is `floodgate` or `auto` with
-`online_mode: true`.
+Only installed when `geyser_auth_type` is `floodgate`, or `auto` with
+the world's `online-mode` on.
 
 ### Commands
 
 | Command | What it does |
 |---|---|
-| `/floodgate linkaccount <java-username>` | Link a Bedrock player to a Java account. (Bedrock player runs this) |
-| `/floodgate unlinkaccount` | Unlink. |
-| `/floodgate whitelist <bedrock-name>` | Whitelist a Bedrock player by Bedrock name. (op) |
+| `/linkaccount <java-username>` | Link a Bedrock player to a Java account. As Floodgate is installed, it answers with the address of the web page where that is done. |
+| `/unlinkaccount` | Unlink. |
+| `/fwhitelist add <bedrock-name>` | Whitelist a Bedrock player by Bedrock name; `remove` takes them off. (op) |
 
 ---
 
@@ -760,8 +769,7 @@ connecting to a newer server.
 | Command | What it does |
 |---|---|
 | `/viaversion list` | Online players + their protocol versions. |
-| `/viaversion info` | Server protocol version. |
-| `/viaversion autoteam <enable\|disable>` | Auto-team conflicting clients. |
+| `/viaversion autoteam` | Turn on or off that players are put in one team, so they do not push each other. |
 | `/viaversion reload` | Reload config. |
 
 ### What this fixes for you
@@ -780,26 +788,21 @@ ViaBackwards automatically (`install_viaversion: true`,
 
 ## "Demo to your kids" recipes
 
-**Lava castle in 30 seconds:**
+**A glass tank of lava in 30 seconds:**
 ```
 //pos1                  # corner 1
-# walk 30 blocks
+# fly to the opposite corner, some blocks away and higher up
 //pos2                  # corner 2
-//walls obsidian
-//set 0,1               # mix of air + glowstone
-//gmask !#existing
-//replace 0 lava        # turn the air into lava using a mask
+//faces glass           # walls, floor and roof
+//replace air lava      # fill the inside; //undo takes it back
 ```
 
 **Instant minigame arena:**
 ```
-//hsphere quartz_block 25 0
+//hsphere quartz_block 25
 # (now standing inside a 25-block-radius hollow quartz dome)
-//pos1 / //pos2          # full bounds
-/rg define arena
-/rg flag arena pvp allow
-/rg flag arena keep-inventory allow
-/rg flag arena game-mode survival
+/setwarp arena           # everyone comes in with /warp arena
+/gamerule keep_inventory true   # nobody loses their things (keepInventory before 1.21.11)
 /spawnmob zombie 30
 ```
 
@@ -807,28 +810,23 @@ ViaBackwards automatically (`install_viaversion: true`,
 ```
 /co i
 # left-click the broken thing
-/co lookup u:<griefer> t:1h r:#world
-/co rollback u:<griefer> t:1h r:#world
+/co lookup u:<griefer> t:1h
+/co rollback u:<griefer> t:1h r:#global
 /ban <griefer> grief
 ```
 
-**Spawn town with VIP plots:**
+**A town with a plot for everyone** (GriefPrevention)**:**
 ```
-# 1. Lock the central spawn area
-//wand                                          # WE select 50×50 around spawn
-/rg define town-square
-/rg flag town-square build deny -g default
-/rg flag town-square build allow -g vip
-/rg flag town-square pvp deny
-/rg flag town-square keep-inventory allow
-/rg flag town-square greeting "&aWelcome to spawn town!"
+# 1. The square in the middle: an admin claim, so only ops build in it
+/adminclaims
+# with a golden shovel, right-click two opposite corners
+/containertrust public                          # everyone may open its chests and doors
 
-# 2. Plot 1
-//wand
-/rg define plot-1
-/rg setpriority plot-1 5                        # higher than town-square
-/rg addmember plot-1 Steve
-/rg flag plot-1 build allow
+# 2. A plot, inside the square's claim
+/subdivideclaims
+# right-click two opposite corners of the plot
+/trust Steve                                    # stand in the plot: Steve may build here
 
-# 3. Repeat for each plot
+# 3. Repeat step 2 for each plot, then go back to normal claims
+/basicclaims
 ```

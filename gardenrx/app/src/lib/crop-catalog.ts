@@ -38,7 +38,7 @@ export const CROP_CATALOG: CatalogEntry[] = [
   { name: 'Apricots', cropGroup: 'Stone Fruit', emoji: '🍑' },
   { name: 'Figs', cropGroup: null, emoji: '🫒' },
   { name: 'Persimmons', cropGroup: null, emoji: '🟠' },
-  { name: 'Pawpaws', cropGroup: null, emoji: '🟢' },
+  { name: 'Pawpaws', cropGroup: 'Pawpaw', emoji: '🟢' },
   { name: 'Mulberries', cropGroup: null, emoji: '🫐' },
   { name: 'Jujube', cropGroup: null, emoji: '🔴' },
 

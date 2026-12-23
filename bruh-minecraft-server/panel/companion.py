@@ -332,7 +332,7 @@ def why_refused(reply: str | None) -> str:
     asked: the reply, with the new name when the block was renamed, and
     a sentence when there was no reply at all."""
     if not reply:
-        return "the server did not answer (it may be busy or restarting); nothing was changed"
+        return "the server did not answer (it may be busy or restarting)"
     text = reply[:120]
     m = re.search(r"unknown block type '?([a-z0-9_:.\-]+)'?", reply, re.I)
     if m:
@@ -898,12 +898,33 @@ def _without(cells: list[dict[str, Any]], gone: set[tuple[int, int, int]]) -> li
     return out
 
 
+def blocks_left(act: dict[str, Any]) -> int:
+    """How many blocks of an action may still be in the world."""
+    return sum(int(c.get("n") or 1) for c in act.get("cells") or [] if c.get("placed"))
+
+
 def undoable(act: dict[str, Any]) -> bool:
-    if act.get("status") in ("undone", "failed"):
-        return False
-    if act.get("cells_file"):
-        return act.get("status") == "active" or bool(act.get("placed_left"))
-    return act.get("status") == "active" or any(c.get("placed") for c in act.get("cells") or [])
+    """Whether something of it may still be in the world. The cells say so,
+    not the status: an edit that failed half way, or an undo the server did
+    not answer, leaves blocks behind."""
+    if act.get("status") == "active":
+        return True
+    return bool(act.get("placed_left") if act.get("cells_file") else blocks_left(act))
+
+
+def _what_is_left(act: dict[str, Any]) -> str:
+    """The end of the sentence about an action that failed."""
+    left = blocks_left(act)
+    if not left:
+        return ". Nothing of it is left in the world."
+    return (f". Up to {left} of its blocks may be in the world: Undo takes them back out once "
+            "the server answers.")
+
+
+def _answered(reply: str | None) -> bool:
+    """Whether the server gave an answer about these blocks that asking again
+    would not change."""
+    return reply is not None and not _NOT_LOADED.search(reply)
 
 
 class Questions:
@@ -1551,7 +1572,9 @@ class Companion:
             why = self.place_blocks(act, cells, dim)
             now = self.clock()
             if why:
-                act.update(status="failed", ended_at=int(now), note=why[:200])
+                if act["cells"]:
+                    why += _what_is_left(act)
+                act.update(status="failed", ended_at=int(now), note=why[:300])
                 self.actions.put(act)
                 raise CompanionError(why)
             act.update(status="done", ended_at=int(now))
@@ -1612,13 +1635,14 @@ class Companion:
         for c in cells:
             reply = self._try(f"minecraft:execute in {dim} run minecraft:setblock "
                               f"{c['x']} {c['y']} {c['z']} {c['block']} keep", placing=True)
-            if reply is None or not re.search(r"changed the block", reply, re.I):
-                act["cells"] = placed
+            done = reply is not None and re.search(r"changed the block", reply, re.I)
+            if done or reply is None:      # no answer: it may have been placed all the same
+                placed.append({"x": c["x"], "y": c["y"], "z": c["z"], "dim": dim,
+                               "before": "minecraft:air", "after": c["block"], "placed": True})
+            act["cells"] = placed
+            if not done:
                 self._restore(act)
                 return f"The server would not place {c['block']}: {(reply or 'it did not reply')[:120]}"
-            placed.append({"x": c["x"], "y": c["y"], "z": c["z"], "dim": dim,
-                           "before": "minecraft:air", "after": c["block"], "placed": True})
-            act["cells"] = placed
         self.actions.put(act)
         return ""
 
@@ -1628,14 +1652,17 @@ class Companion:
         act, so not `check_command`'s: one line, and the server's answer."""
         if "\n" in cmd or "\r" in cmd:
             raise GuardError("one line only")
+        self._twice = False
         for _ in range(2):
             # The session reconnects on the next command, so one dropped
             # connection costs a second ask (a fill or a setblock is the same
             # when said twice), not an edit that fails with no answer.
             try:
-                return self.col.session.command(cmd)
+                reply = self.col.session.command(cmd)
             except Exception:  # noqa: BLE001 — a server that went away
+                self._twice = True
                 continue
+            return reply
         return None
 
     def _raw_loaded(self, cmd: str, dim: str, xs: tuple[int, int], zs: tuple[int, int],
@@ -1930,7 +1957,8 @@ class Companion:
             # Cells the server says already hold what was asked ("Could not
             # set the block", "No blocks were filled"): no failure, and out
             # of the undo, which would otherwise "put back" what they never
-            # were. Only a read from a moment before the edit can say so.
+            # were. Only a read from a moment before the edit can say so, and
+            # not a command said twice: the first may have set them.
             already: set[tuple[int, int, int]] = set()
             forced: dict[tuple[str, int, int], bool] = {}
             try:
@@ -1938,7 +1966,8 @@ class Companion:
                     reply = self._raw_loaded(f"minecraft:execute in {dim} run minecraft:fill "
                                              f"{x1} {y1} {z1} {x2} {y2} {z2} {st} replace",
                                              dim, (x1, x2), (z1, z2), forced)
-                    if reply is not None and re.search(r"no blocks were filled", reply, re.I):
+                    if reply is not None and re.search(r"no blocks were filled", reply, re.I) \
+                            and not self._twice:
                         already |= {c for c in changed
                                     if x1 <= c[0] <= x2 and y1 <= c[1] <= y2 and z1 <= c[2] <= z2}
                     elif reply is None or not re.search(r"filled", reply, re.I):
@@ -1962,7 +1991,8 @@ class Companion:
                             done, same = r"filled", r"no blocks were filled"
                         reply = self._raw_loaded(cmd, dim, (x1, x2), (z, z), forced)
                         if reply is not None and re.search(same, reply, re.I):
-                            already |= {(x, y, z) for x in range(x1, x2 + 1)}
+                            if not self._twice:
+                                already |= {(x, y, z) for x in range(x1, x2 + 1)}
                         elif reply is None or not re.search(done, reply, re.I):
                             failed = ("The server would not place a block: "
                                       f"{why_refused(reply)}")
@@ -1981,7 +2011,8 @@ class Companion:
                 changed = {c: st for c, st in changed.items() if c not in already}
             now = self.clock()
             if failed:
-                act.update(status="failed", ended_at=int(now), note=failed[:200])
+                failed += _what_is_left(act)
+                act.update(status="failed", ended_at=int(now), note=failed[:300])
                 self.actions.put(act)
                 raise CompanionError(failed)
             act.update(status="done", ended_at=int(now), note=backup_note)
@@ -2029,31 +2060,27 @@ class Companion:
         if act.get("trusted"):
             return self._restore_edit(act)
         restored = changed = 0
-        loaded: set[tuple[str, int, int]] = set()
-        offline = not self.col.sessions
+        # A chunk nobody is near is loaded for the undo, and let go again.
+        forced: dict[tuple[str, int, int], bool] = {}
         for c in act.get("cells") or []:
             if not c.get("placed"):
                 continue
             dim = c.get("dim") or "minecraft:overworld"
-            chunk = (dim, c["x"] >> 4, c["z"] >> 4)
-            if offline and chunk not in loaded:
-                self._try(f"minecraft:execute in {dim} run minecraft:forceload add "
-                          f"{c['x']} {c['z']}", placing=True)
-                loaded.add(chunk)
-            still = self._test(f"minecraft:execute in {dim} if block {c['x']} {c['y']} {c['z']} "
-                               f"{c['after']}")
+            where = f"{c['x']} {c['y']} {c['z']}"
+            said = self._raw_loaded(f"minecraft:execute in {dim} if block {where} {c['after']}",
+                                    dim, (c["x"], c["x"]), (c["z"], c["z"]), forced)
+            still = _answered(said) and parse_test(said)
             if still:
-                self._try(f"minecraft:execute in {dim} run minecraft:setblock "
-                          f"{c['x']} {c['y']} {c['z']} {c['before']}", placing=True)
-                restored += 1
-            elif still is False:
-                changed += 1
-            else:
-                continue          # the server did not answer: try again on the next undo
+                said = self._try(f"minecraft:execute in {dim} run minecraft:setblock "
+                                 f"{where} {c['before']}", placing=True)
+            if said is None:
+                break             # the server went away: the rest waits for the next undo
+            if not _answered(said):
+                continue
+            restored += bool(still)
+            changed += not still
             c["placed"] = False
-        for dim, cx, cz in loaded:
-            self._try(f"minecraft:execute in {dim} run minecraft:forceload remove "
-                      f"{cx * 16} {cz * 16}", placing=True)
+        self._release(forced)
         return {"restored": restored, "changed": changed}
 
     def _restore_edit(self, act: dict[str, Any]) -> dict[str, int]:
@@ -2109,41 +2136,37 @@ class Companion:
 
             if c.get("after") is None:
                 same = raw(f"minecraft:execute in {dim} if block {where} {c['before']}")
-                if same is not None and parse_test(same) is False:
-                    raw(f"minecraft:execute in {dim} run minecraft:setblock {where} "
-                        f"{c['before']} replace")
-                c["placed"] = False
+                if parse_test(same) is False:
+                    same = raw(f"minecraft:execute in {dim} run minecraft:setblock {where} "
+                               f"{c['before']} replace")
+                if same is None:
+                    break         # the server went away: the rest waits for the next undo
+                c["placed"] = not _answered(same)
                 continue
             if n == 1 and _MULTI_PART.search(c["after"]):
-                still = raw(f"minecraft:execute in {dim} if block {where} {c['after']}")
-                verdict = None if still is None else parse_test(still)
-                if verdict is False:
+                said = raw(f"minecraft:execute in {dim} if block {where} {c['after']}")
+                still = parse_test(said)
+                if still is False:
                     # Half of a bed or door this edit set, which fell when its
                     # other half was put back a moment ago: gone, not changed.
-                    gone = raw(f"minecraft:execute in {dim} if block {where} minecraft:air")
-                    verdict = True if gone is not None and parse_test(gone) else verdict
-                if verdict:
-                    raw(f"minecraft:execute in {dim} run minecraft:setblock {where} "
-                        f"{c['before']} replace")
-                    restored += 1
-                elif verdict is False:
-                    changed += 1
-                else:
-                    continue      # the server did not answer: try again on the next undo
-                c["placed"] = False
-                continue
-            reply = raw(f"minecraft:execute in {dim} run minecraft:fill {where} "
-                        f"{c['x'] + n - 1} {c['y']} {c['z']} {c['before']} replace "
-                        f"{c['after']}")
-            if reply is None:
-                continue          # the server did not answer: try again on the next undo
-            m = re.search(r"filled (\d+)", reply, re.I)
-            if m:
-                done = min(n, int(m.group(1)))
-            elif re.search(r"no blocks were filled", reply, re.I):
-                done = 0
+                    said = raw(f"minecraft:execute in {dim} if block {where} minecraft:air")
+                    still = parse_test(said)
+                if still:
+                    said = raw(f"minecraft:execute in {dim} run minecraft:setblock {where} "
+                               f"{c['before']} replace")
+                done = int(bool(still))
             else:
-                continue          # a refusal we cannot read: leave it for another undo
+                said = raw(f"minecraft:execute in {dim} run minecraft:fill {where} "
+                           f"{c['x'] + n - 1} {c['y']} {c['z']} {c['before']} replace "
+                           f"{c['after']}")
+                # "No blocks were filled", or a refusal another undo would only
+                # get again (a block this version no longer has), is none.
+                m = re.search(r"filled (\d+)", said or "", re.I)
+                done = min(n, int(m.group(1))) if m else 0
+            if said is None:
+                break             # the server went away: the rest waits for the next undo
+            if not _answered(said):
+                continue
             restored += done
             changed += n - done
             c["placed"] = False
@@ -2536,6 +2559,17 @@ class Companion:
                     self.questions.put(q)
             self.live.pop(action_id, None)
             result = self._restore(act)
+            left = blocks_left(act)
+            if left:
+                # Kept undoable, and said: an undo that is not whole is not done.
+                note = (f"{result['restored']} blocks were put back. {left} could not be reached, "
+                        "because the server did not answer or that part of the world was not "
+                        "loaded. Undo it again to go on.")
+                if act.get("status") == "active":
+                    act.update(status="done", ended_at=int(self.clock()))
+                act["undo_note"] = note
+                self.actions.put(act)
+                raise CompanionError(note)
             self._remove_tag(act["tag"], poof=False)
             act.update(status="undone", ended_at=int(self.clock()),
                        undo_note=(f"{result['changed']} block(s) had changed since and were left."

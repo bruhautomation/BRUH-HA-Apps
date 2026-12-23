@@ -18,17 +18,21 @@ USE
   Broad-spectrum, multi-site PROTECTANT fungicide for control of
   many vegetable, fruit, and ornamental diseases — early and late
   blight on tomato, anthracnose, leaf spots, fruit rots, downy
-  mildew, rusts, mummy berry on blueberry, Septoria on tomato,
-  and many others. Best as a preventive — NOT systemic; will not
-  cure infections that have already established.
+  mildew, rusts, Septoria on tomato, brown rot blossom blight and
+  leaf curl on stone fruit, and many others. Best as a preventive —
+  NOT systemic; will not cure infections that have already
+  established.
 
-  Important crop exclusion: chlorothalonil is NOT labeled for
-  BEARING apple trees (post petal-fall). Use on apples is
-  restricted to dormant-only or non-bearing trees.
+  Important crop exclusion: NOT labeled for bearing apples, pears,
+  berries or grapes.
 
 RATE (homeowner per-gallon)
-  1.5 - 3 fl oz (3 - 6 tablespoons) per gallon of water.
-  Use higher rate under heavy disease pressure.
+  Tomato, cucumber, melon, pumpkin, squash, onion, green bean:
+    2 3/4 teaspoons per gallon of water.
+  Broccoli, cabbage, cauliflower: 1 1/2 teaspoons per gallon.
+  Carrot: 2 teaspoons per gallon.
+  Peach, nectarine, plum, apricot, cherry: 3 3/4 teaspoons in
+    4 gallons of water.
   Spray to thorough coverage; do not let solution run off.
 
 TIMING
@@ -38,12 +42,13 @@ TIMING
   Re-apply after heavy rainfall (rain-fast in ~2 hours).
 
 PRE-HARVEST INTERVAL (PHI)
-  Crop-dependent. Common PHIs:
-    Tomato, pepper: 0 days.
-    Cucurbits: 0 days.
-    Stone fruit (peach, cherry, nectarine, plum): 1 day.
-    Blueberry: 42 days.
-    Carrot, celery, onion: 7 days.
+  Crop-dependent:
+    Tomato, cucumber, melon, pumpkin, squash: 0 days.
+    Broccoli, cabbage, cauliflower, carrot, potato: 0 days.
+    Green bean, celery, dry bulb onion, garlic: 7 days.
+    Green onion, leek, shallot: 14 days.
+    Stone fruit: no number of days. Do not apply between fruit
+    formation and harvest.
   Read the specific PHI for your crop on the label.
 
 RESTRICTED ENTRY INTERVAL (REI)
@@ -54,7 +59,8 @@ PRECAUTIONS
   - Toxic to fish; do not contaminate water.
   - Suspected carcinogen in some classifications; minimize exposure.
   - NOT for bearing apple trees.
-  - Do not apply more than 7 times per season on most crops.
+  - Applications a season: 7 on tomatoes and cucurbits, 5 on stone
+    fruit, 3 on green onion, leek and shallot.
 
 PPE
   Goggles or face shield, chemical-resistant gloves, long sleeves,

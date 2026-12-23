@@ -74,9 +74,9 @@ configuration:
     description: >-
       How many of the newest snapshots are always kept. Older ones are
       pruned only when nobody was online and nobody asked for them;
-      snapshots taken during or around play, by hand, or before a restore
-      or a world change are always kept. 48 is about two days at hourly
-      backups.
+      snapshots taken during or around play, by hand, or before a restore,
+      a world change or a companion change are always kept, and so is the
+      last one of every day. 48 is about two days at hourly backups.
   backup_use_git:
     name: Incremental backups
     description: >-
@@ -141,7 +141,7 @@ configuration:
     name: Plugin URLs
     description: >-
       Bukkit plugin .jar URLs to install on every boot. Removing an entry
-      does not delete the jar — do that from the panel's Plugins tab.
+      does not delete the jar — do that from the panel's Add-ons tab.
   install_viaversion:
     name: ViaVersion
     description: >-
@@ -156,7 +156,7 @@ configuration:
   install_essentialsx:
     name: EssentialsX
     description: >-
-      The everyday quality-of-life pack — /home, /tpa, /spawn, /warp,
+      The everyday quality-of-life pack — /home, /tpa, /warp, /back,
       /heal, kits, mute and jail, economy.
   install_essentialsx_chat:
     name: EssentialsX Chat
@@ -188,19 +188,21 @@ configuration:
   install_mcmmo:
     name: mcMMO
     description: >-
-      RPG-style skills — mining, woodcutting, swords, archery — that
-      level as players use them. Adds long-term progression to survival.
+      This switch installs nothing: mcMMO is not published on Modrinth,
+      where these plugins come from. Put the address of its jar in the
+      plugins list instead.
   install_chestsort:
     name: ChestSort
     description: Auto-sorts chests and inventories. No downside.
   install_veinminer:
     name: VeinMiner
-    description: Sneak and break one ore to mine the whole vein at once.
+    description: Break one ore to mine the whole vein at once.
   install_spark:
     name: Spark
     description: >-
-      Performance profiler. Run /spark profiler to find which plugin or
-      chunk is costing you frames when the server feels slow.
+      This switch installs nothing. Paper and Purpur have the profiler
+      built in from Minecraft 1.21 on: run /spark profiler start to find which
+      plugin or chunk slows the server down.
   log_level:
     name: Log level
     description: >-

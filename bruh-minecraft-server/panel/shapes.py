@@ -192,30 +192,33 @@ def blob(c: list[int], radius: float, density: float, seed: int, limit: int) -> 
 
 def cylinder(base: list[int], height: int, r0: float, r1: float, hollow: bool,
              limit: int) -> set[Cell]:
-    _check(math.pi * (max(r0, r1) + 0.5) ** 2 * height, limit)
+    widest = max(r0, r1) + 0.5
+    _check(math.pi * (min(widest * widest, 2 * widest) if hollow else widest * widest) * height,
+           limit)
     out: set[Cell] = set()
     for dy in range(height):
         r = r0 + (r1 - r0) * (dy / (height - 1) if height > 1 else 0)
         R = r + 0.5
         inner = (r - 0.5) ** 2 if hollow and r >= 1 else -1
         for dx in range(-math.floor(R), math.floor(R) + 1):
-            zr = math.sqrt(max(0.0, R * R - dx * dx))
-            for dz in range(-math.floor(zr), math.floor(zr) + 1):
-                if dx * dx + dz * dz <= inner:
-                    continue
+            z = math.floor(math.sqrt(max(0.0, R * R - dx * dx)))
+            # Only the wall is walked: a hollow hall's inside is most of it.
+            first = math.floor(math.sqrt(inner - dx * dx)) + 1 if dx * dx <= inner else 0
+            for dz in range(first, z + 1):
                 out.add((base[0] + dx, base[1] + dy, base[2] + dz))
+                out.add((base[0] + dx, base[1] + dy, base[2] - dz))
     return out
 
 
 def box(a: list[int], b: list[int], hollow: bool, limit: int) -> set[Cell]:
     (x1, x2), (y1, y2), (z1, z2) = (sorted((a[i], b[i])) for i in range(3))
-    _check((x2 - x1 + 1) * (y2 - y1 + 1) * (z2 - z1 + 1), limit)
+    w, h, d = x2 - x1 + 1, y2 - y1 + 1, z2 - z1 + 1
+    _check(w * h * d - (max(0, w - 2) * max(0, h - 2) * max(0, d - 2) if hollow else 0), limit)
     out: set[Cell] = set()
     for x in range(x1, x2 + 1):
         for y in range(y1, y2 + 1):
-            for z in range(z1, z2 + 1):
-                if hollow and x1 < x < x2 and y1 < y < y2 and z1 < z < z2:
-                    continue
+            inside = hollow and x1 < x < x2 and y1 < y < y2
+            for z in ((z1, z2) if inside else range(z1, z2 + 1)):
                 out.add((x, y, z))
     return out
 

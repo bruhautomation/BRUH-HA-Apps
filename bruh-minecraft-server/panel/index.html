@@ -146,7 +146,7 @@
       <!-- ─── STEP 3: CONNECTIVITY (authentication + Bedrock cross-play) ── -->
       <section class="setup-step" data-step="3" hidden>
         <h3>3. Who's joining your server?</h3>
-        <p class="muted">Two related choices — they decide how players sign in and which devices can connect at all. Both editable per-world later from the Server Properties tab.</p>
+        <p class="muted">Two related choices — they decide how players sign in and which devices can connect at all. Both can be changed later: <code>online-mode</code> per world on the Properties tab, Bedrock support on the Configuration tab.</p>
 
         <h4>Authentication mode</h4>
         <fieldset class="setup-cards">
@@ -245,7 +245,7 @@
       <!-- ─── STEP 5: PLAYERS & ACCESS ────────────────────────────── -->
       <section class="setup-step" data-step="5" hidden>
         <h3>5. Players &amp; access</h3>
-        <p class="muted">How many players, who's allowed in, and how PvP behaves. All per-world server.properties keys — editable later from the Server Properties tab.</p>
+        <p class="muted">How many players, who's allowed in, and how PvP behaves. All per-world server.properties keys — editable later on the Properties tab.</p>
 
         <div class="setup-field">
           <label for="setup-max-players">Maximum simultaneous players</label>
@@ -257,7 +257,7 @@
           <label class="setup-check">
             <input type="checkbox" id="setup-whitelist" />
             <span><strong>Whitelist only (private server)</strong>
-            <span class="muted">Only players you've explicitly added can join. You'll add names from the <strong>Players</strong> tab after your first own join. Recommended for any internet-exposed server with a small group of known players.</span></span>
+            <span class="muted">Only players you've added can join, you too: add the names on the <strong>Players</strong> tab before anyone joins. Recommended for any internet-exposed server with a small group of known players.</span></span>
           </label>
         </div>
 
@@ -276,7 +276,7 @@
       <!-- ─── STEP 6: PERFORMANCE ──────────────────────────────────── -->
       <section class="setup-step" data-step="6" hidden>
         <h3>6. Performance</h3>
-        <p class="muted">We detect your host's RAM and propose a heap size + view/sim distance, then preview the expected player capacity. All tunable later from the Dashboard's <em>Tune for my hardware</em> button and the per-world Server Properties tab.</p>
+        <p class="muted">We detect your host's RAM and propose a heap size + view/sim distance, then preview the expected player capacity. All tunable later from the Dashboard's <em>Tune for my hardware</em> button and the per-world Properties tab.</p>
 
         <div id="setup-rec-summary" class="setup-rec-summary muted">Detecting host hardware…</div>
 
@@ -339,16 +339,14 @@
         <h4>Optional — pick what you want</h4>
         <p class="muted" id="setup-plugins-note"></p>
         <div id="setup-plugins-grid" class="setup-plugins">
-          <label class="setup-check setup-plugin"><input type="checkbox" data-plugin="install_essentialsx" /><div><strong>EssentialsX</strong><span class="muted">/home, /tpa, /spawn, /warp, /kit, /heal, /feed, /msg, economy, jail/mute. The "everyday QoL" bundle most servers run.</span></div></label>
+          <label class="setup-check setup-plugin"><input type="checkbox" data-plugin="install_essentialsx" /><div><strong>EssentialsX</strong><span class="muted">/home, /tpa, /warp, /kit, /heal, /feed, /msg, economy, jail/mute. The "everyday QoL" bundle most servers run.</span></div></label>
           <label class="setup-check setup-plugin"><input type="checkbox" data-plugin="install_essentialsx_chat" /><div><strong>EssentialsX Chat</strong><span class="muted">Chat formatting, per-group prefixes (e.g. coloured names, [Admin] tags). Pairs with LuckPerms. <em>Auto-enables EssentialsX.</em></span></div></label>
           <label class="setup-check setup-plugin"><input type="checkbox" data-plugin="install_luckperms" /><div><strong>LuckPerms</strong><span class="muted">Standard permissions manager: groups, per-command grants, chat prefixes. The "let my mods kick but not op" plugin.</span></div></label>
           <label class="setup-check setup-plugin"><input type="checkbox" data-plugin="install_worldedit" /><div><strong>WorldEdit</strong><span class="muted">In-game mass block editing: <code>//wand</code> selects, then <code>//set</code> / <code>//copy</code> / <code>//paste</code>. The builder's tool.</span></div></label>
           <label class="setup-check setup-plugin"><input type="checkbox" data-plugin="install_coreprotect" /><div><strong>CoreProtect</strong><span class="muted">Block-history "forensics" — logs every place/break/container action so you can rewind griefing with <code>/co rollback</code>.</span></div></label>
           <label class="setup-check setup-plugin"><input type="checkbox" data-plugin="install_griefprevention" /><div><strong>GriefPrevention</strong><span class="muted">Player-driven land claims (golden shovel). Each player protects their own plot — no admin intervention needed.</span></div></label>
-          <label class="setup-check setup-plugin"><input type="checkbox" data-plugin="install_mcmmo" /><div><strong>mcMMO</strong><span class="muted">RPG-style skills (mining, woodcutting, archery…). Players level by doing; perks unlock progression.</span></div></label>
           <label class="setup-check setup-plugin"><input type="checkbox" data-plugin="install_chestsort" /><div><strong>ChestSort</strong><span class="muted">Auto-sorts chests/inventories on click. Pure QoL, zero downside.</span></div></label>
-          <label class="setup-check setup-plugin"><input type="checkbox" data-plugin="install_veinminer" /><div><strong>VeinMiner</strong><span class="muted">Sneak + break one ore mines the whole vein in a single action. Saves your wrists.</span></div></label>
-          <label class="setup-check setup-plugin"><input type="checkbox" data-plugin="install_spark" /><div><strong>Spark</strong><span class="muted">Performance profiler — <code>/spark profiler</code> tells you which plugin or chunk is eating tick time.</span></div></label>
+          <label class="setup-check setup-plugin"><input type="checkbox" data-plugin="install_veinminer" /><div><strong>VeinMiner</strong><span class="muted">Break one ore to mine the whole vein in a single action. Saves your wrists.</span></div></label>
         </div>
       </section>
 
@@ -366,7 +364,7 @@
         <div class="setup-field">
           <label for="setup-backup-keep">How many snapshots to keep</label>
           <input id="setup-backup-keep" type="number" min="1" max="500" value="48" />
-          <span class="muted">Older snapshots are pruned. <strong>48</strong> at hourly cadence ≈ 2 days of history. Git mode (default) only stores deltas, so disk use is small.</span>
+          <span class="muted">The newest <strong>48</strong> are always kept, about 2 days at one an hour. Of the older ones, those around play and the last of each day stay. Git mode (default) packs the history once a week, so a snapshot then takes only what changed.</span>
         </div>
 
         <div class="setup-field">
@@ -385,7 +383,7 @@
         <h3>9. Review &amp; start</h3>
         <p class="muted">Here's what we'll set up. <em>Start the server</em> writes everything and restarts the add-on. The panel will be unreachable for ~30 seconds while the server boots.</p>
         <dl id="setup-review" class="setup-review"></dl>
-        <p class="muted setup-fine">All of this is editable later — the panel's Server Properties, Plugins, Worlds, and Backups tabs cover everything you can change here.</p>
+        <p class="muted setup-fine">All of this is editable later, on the panel's Properties, Add-ons and Worlds tabs and on the Configuration tab.</p>
       </section>
 
       <footer class="setup-footer">
@@ -489,7 +487,7 @@
           <label class="setup-check">
             <input type="checkbox" id="newworld-whitelist" />
             <span><strong>Whitelist only (private world)</strong>
-            <span class="muted">Only listed players may join. You'll add names from the Players tab after your first own join.</span></span>
+            <span class="muted">Only listed players may join, you too: add the names on the Players tab before anyone joins.</span></span>
           </label>
         </div>
         <div class="setup-field">
@@ -856,7 +854,7 @@
           Each world is a self-contained server root under <code>/config/minecraft-worlds/&lt;name&gt;/</code> with its own save files, <code>plugins/</code> folder, <code>server.properties</code>, ops/whitelist/bans, and backup history.
         </p>
         <p>
-          <strong>What's per-world:</strong> all gameplay settings (gamemode, difficulty, PVP, world-gen, whitelist, MOTD, …) in this world's <code>server.properties</code> — edit them on the <strong>Server Properties</strong> tab. Plus save files, plugins on disk, ops/whitelist/bans, and backup history. So one world can be creative and another survival.<br />
+          <strong>What's per-world:</strong> all gameplay settings (gamemode, difficulty, PVP, world-gen, whitelist, MOTD, …) in this world's <code>server.properties</code> — edit them on the <strong>Properties</strong> tab. Plus save files, plugins on disk, ops/whitelist/bans, and backup history. So one world can be creative and another survival.<br />
           <strong>What's shared (add-on <strong>Configuration</strong> tab):</strong> install-level only — <code>memory_mb</code> + JVM, server type/version, backups, the <code>plugins:</code> URL list (copied into each world's <code>plugins/</code> on boot), RCON password, and Bedrock/Geyser.
         </p>
         <p>

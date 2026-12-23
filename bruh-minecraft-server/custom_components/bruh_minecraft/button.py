@@ -9,7 +9,7 @@ from homeassistant.config_entries import ConfigEntry
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers.entity_platform import AddEntitiesCallback
 
-from .bridge import send_request
+from .bridge import ask
 from .const import DOMAIN
 from .coordinator import BruhMinecraftCoordinator
 from .entity import BruhMinecraftEntity
@@ -25,25 +25,25 @@ BUTTONS: tuple[BruhButtonDescription, ...] = (
         key="backup_now",
         name="Backup world",
         icon="mdi:content-save",
-        call=lambda: send_request("backup", {}, timeout=180.0),
+        call=lambda: ask("backup", {}, timeout=180.0),
     ),
     BruhButtonDescription(
         key="restart_server",
         name="Restart server",
         icon="mdi:restart",
-        call=lambda: send_request("restart", {}, timeout=30.0),
+        call=lambda: ask("restart", {}, timeout=60.0),
     ),
     BruhButtonDescription(
         key="stop_server",
         name="Stop server",
         icon="mdi:stop",
-        call=lambda: send_request("stop", {}, timeout=30.0),
+        call=lambda: ask("stop", {}, timeout=60.0),
     ),
     BruhButtonDescription(
         key="save_all",
         name="Save world",
         icon="mdi:earth",
-        call=lambda: send_request("command", {"command": "save-all flush"}),
+        call=lambda: ask("command", {"command": "save-all flush"}, timeout=60.0),
     ),
 )
 

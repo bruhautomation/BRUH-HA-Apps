@@ -81,9 +81,29 @@ rcon_resume() {
     python3 "${SCRIPTS_DIR}/rcon.py" "save-on" >/dev/null 2>&1 || true
 }
 
+# One backup at a time, and none while the panel restores or renames the world
+# (it takes the same lock): two at once failed on git's own lock, and the first
+# to finish switched saving back on under the other.
+take_lock() {
+    command -v flock >/dev/null 2>&1 || return 0
+    mkdir -p "${MC_BACKUP_DIR}"
+    exec 9>>"${MC_BACKUP_DIR}/.backup.lock" || return 1
+    flock -n 9 && return 0
+    log "Waiting for the backup or restore that is running"
+    touch "${MC_BACKUP_DIR}/.backup.wanted"  # tidy-backups.sh lets go at once
+    flock 9
+}
+
 backup_worlds_git() {
     local repo="${MC_BACKUP_DIR}/git"
     mkdir -p "${repo}"
+    # Under the lock no git of ours is running, so a lock file in here was left
+    # by one that was killed (the app stopped, a power cut) and would fail
+    # every backup from now on.
+    if [ -d "${repo}/.git" ]; then
+        find "${repo}/.git" -maxdepth 1 -name '*.lock' -type f -delete
+        [ ! -d "${repo}/.git/refs" ] || find "${repo}/.git/refs" -name '*.lock' -type f -delete
+    fi
     if [ ! -d "${repo}/.git" ]; then
         log "Initialising git repo at ${repo}"
         git -C "${repo}" init -q
@@ -123,10 +143,33 @@ backup_worlds_git() {
         fi
     done
 
+    # A folder the world no longer has (its name before a rename, a nether a
+    # newer Minecraft moved into the world) is not part of this snapshot; the
+    # earlier ones still hold it. A level-name with a slash is left alone.
+    case "${LEVEL_NAME}" in
+        */*) ;;
+        *)
+            local d name
+            for d in "${repo}"/*/; do
+                name=$(basename "${d}")
+                case "${name}" in
+                    _config|"${LEVEL_NAME}") continue ;;
+                    "${LEVEL_NAME}_nether"|"${LEVEL_NAME}_the_end")
+                        [ -d "${MC_SERVER_DIR}/${name}" ] && continue ;;
+                esac
+                rm -rf "${repo:?}/${name:?}"
+            done ;;
+    esac
+
     for f in server.properties ops.json whitelist.json banned-players.json banned-ips.json bukkit.yml spigot.yml paper-global.yml; do
         [ -f "${MC_SERVER_DIR}/${f}" ] || continue
         mkdir -p "${repo}/_config"
-        cp -f "${MC_SERVER_DIR}/${f}" "${repo}/_config/${f}"
+        if [ "${f}" = server.properties ]; then
+            # Passwords stay out of the history; the start writes them again.
+            grep -vE '^(rcon\.password|management-server-secret)=' "${MC_SERVER_DIR}/${f}" > "${repo}/_config/${f}"
+        else
+            cp -f "${MC_SERVER_DIR}/${f}" "${repo}/_config/${f}"
+        fi
     done
 
     if ! git -C "${repo}" add -A; then
@@ -184,9 +227,12 @@ backup_worlds_tar() {
     done
     [ "${#worlds[@]}" -gt 0 ] || { log "ERROR: no world folder found in ${MC_SERVER_DIR}, so there is nothing to back up"; return 1; }
 
-    if ! tar -C "${MC_SERVER_DIR}" -czf "${out}" "${worlds[@]}"; then
+    # Under another name until it is whole: a half-written archive (the app
+    # stopped, the disk full) was listed as a backup to restore.
+    rm -f "${archives}"/world-*.tar.gz.part
+    if ! tar -C "${MC_SERVER_DIR}" -czf "${out}.part" "${worlds[@]}" || ! mv "${out}.part" "${out}"; then
         log "ERROR: writing the archive failed, so this backup does not hold the world"
-        rm -f "${out}"
+        rm -f "${out}.part"
         return 1
     fi
     log "Archive size $(du -h "${out}" | cut -f1)"
@@ -219,6 +265,7 @@ player_names_of() {
 main() {
     # Check the tool before save-off, so a missing one never leaves saving off.
     copy_tool_ok || return 1
+    take_lock || { log "ERROR: could not write in ${MC_BACKUP_DIR}"; log "Backup FAILED"; return 1; }
     rcon_flush
     local rc=0
     if [ "${BACKUP_USE_GIT}" = "true" ]; then

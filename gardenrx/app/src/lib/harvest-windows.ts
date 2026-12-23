@@ -5,12 +5,13 @@
  * Handles: "Late October – November", "Mid – late October", "July",
  * "June through August", "April – October (day-neutral)",
  * "March through May, September through November" (multi-range),
- * "August – Frost".
+ * "August – Frost", "Year-round".
  */
 
 import { VARIETY_CATALOG } from '@/lib/variety-catalog';
 import type { Variety } from '@/lib/database.types';
 import { gardenStamp } from '@/lib/garden-clock';
+import { LOCATION } from '@/config/thresholds';
 
 export interface HarvestRange {
   /** 0-indexed start month (0 = Jan) */
@@ -135,14 +136,43 @@ function parseClause(raw: string): HarvestRange | null {
   };
 }
 
-export function parseHarvestWindow(phrase: string): HarvestRange[] {
+/**
+ * Whether the garden is south of the equator, where the catalog's northern
+ * windows fall six months later. Only the server knows where the garden is, so
+ * a client component is handed this as a prop.
+ */
+export function gardenIsSouth(): boolean {
+  return LOCATION.lat < 0;
+}
+
+const MONTH_WORD = new RegExp(`\\b(${MONTHS.join('|')})\\b`, 'gi');
+
+/** A catalog window as it reads in the garden: "Late July" is "Late January" in the south. */
+export function harvestPhrase(phrase: string, south: boolean): string {
+  if (!south) return phrase;
+  return phrase.replace(MONTH_WORD, (m) => {
+    const name = MONTHS[(MONTHS.indexOf(m.toLowerCase()) + 6) % 12];
+    return name[0].toUpperCase() + name.slice(1);
+  });
+}
+
+export function parseHarvestWindow(phrase: string, south = false): HarvestRange[] {
   if (!phrase) return [];
   // Strip parentheticals
   const cleaned = phrase.replace(/\([^)]*\)/g, '').trim();
+  if (/^year[- ]round\b/i.test(cleaned)) {
+    return [{ startMonth: 0, startFrac: 0, endMonth: 11, endFrac: 1 }];
+  }
   // Split into sub-clauses for multi-range windows ("... ; ..." or "A through B, C through D").
   // Lookahead allows either case so "march through may, september" splits correctly.
   const clauses = cleaned.split(/[;]|,\s*(?=[A-Za-z])/g);
-  return clauses.map(parseClause).filter((r): r is HarvestRange => r !== null);
+  const ranges = clauses.map(parseClause).filter((r): r is HarvestRange => r !== null);
+  if (!south) return ranges;
+  return ranges.map((r) => ({
+    ...r,
+    startMonth: (r.startMonth + 6) % 12,
+    endMonth: (r.endMonth + 6) % 12,
+  }));
 }
 
 /** The peak month (closest to middle) of a range — useful for sorting. */
@@ -165,27 +195,28 @@ export function monthInHarvestRange(m: number, r: HarvestRange): boolean {
  * Whether a crop's fruit is *in season right now* — i.e. the current month falls
  * within any of its varieties' catalog harvest windows. `hasWindow` reports
  * whether we know a window at all; crops with none (e.g. ornamentals) are never
- * in season. Used to suppress pre-harvest-interval warnings out of season, when
- * there's nothing to harvest and a PHI is irrelevant.
+ * in season. `phrase` is the open window, or the first one while none is.
+ * For saying a crop is ready to pick, never for hiding a running
+ * pre-harvest interval: a window can be unknown, or wrong for this garden.
  */
 export function harvestSeason(
   cropId: number,
   varieties: Pick<Variety, 'name' | 'crop_id'>[],
   now: Date = new Date()
-): { inSeason: boolean; hasWindow: boolean } {
+): { inSeason: boolean; hasWindow: boolean; phrase: string | null } {
+  const south = gardenIsSouth();
   // The garden's month (0-11), not the server's: on the evening of a month's
-  // last day UTC is already in the next month, and a PHI warning for a crop
-  // whose window ends that month would be hidden while it still applies.
+  // last day UTC is already in the next month.
   const m = Number(gardenStamp(now).slice(5, 7)) - 1;
-  let hasWindow = false;
+  let first: string | null = null;
   for (const v of varieties) {
     if (v.crop_id !== cropId) continue;
     const phrase = VARIETY_CATALOG[v.name]?.harvestWindow;
     if (!phrase) continue;
-    hasWindow = true;
-    if (parseHarvestWindow(phrase).some((r) => monthInHarvestRange(m, r))) {
-      return { inSeason: true, hasWindow: true };
+    first ??= harvestPhrase(phrase, south);
+    if (parseHarvestWindow(phrase, south).some((r) => monthInHarvestRange(m, r))) {
+      return { inSeason: true, hasWindow: true, phrase: harvestPhrase(phrase, south) };
     }
   }
-  return { inSeason: false, hasWindow };
+  return { inSeason: false, hasWindow: first != null, phrase: first };
 }

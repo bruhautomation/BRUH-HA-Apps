@@ -89,6 +89,8 @@ interface Props {
   varieties: Variety[];
   crops: Crop[];
   cropGroups: CropGroup[];
+  /** The garden's current year ("2026"): the season the totals and charts add up. */
+  seasonYear: string;
   sprayCost: number;
   /** Per-crop sprays carrying a PHI for that crop's group — to warn on early harvest. */
   phiSprays: Record<number, { date: string; phiDays: number; brand: string }[]>;
@@ -99,6 +101,7 @@ export function HarvestTracker({
   varieties,
   crops,
   cropGroups,
+  seasonYear,
   sprayCost,
   phiSprays,
 }: Props) {
@@ -157,6 +160,12 @@ export function HarvestTracker({
   );
   const logRows = useMemo(() => sortedRows.slice(0, shownPicks), [sortedRows, shownPicks]);
 
+  /* this season's picks; the log below keeps every year's */
+  const seasonRows = useMemo(
+    () => rows.filter((h) => dateInputValue(h.harvested_at).startsWith(seasonYear)),
+    [rows, seasonYear]
+  );
+
   /* ── season summary, grouped by crop. Counts (ct) are converted to pounds via
         the crop's avg weight-each and folded into the lb total — everything is lb. ── */
   const byCrop = useMemo(() => {
@@ -171,7 +180,7 @@ export function HarvestTracker({
         varieties: Map<number, VarietySlice>;
       }
     >();
-    for (const h of rows) {
+    for (const h of seasonRows) {
       let crop: Crop | undefined;
       const variety = h.variety_id ? varietyMap.get(h.variety_id) : undefined;
       if (h.crop_id) crop = cropMap.get(h.crop_id);
@@ -211,14 +220,14 @@ export function HarvestTracker({
         varieties: [...varieties.values()].sort((a, b) => b.totalLb - a.totalLb),
       }))
       .sort((a, b) => b.totalLb - a.totalLb);
-  }, [rows, varietyMap, cropMap]);
+  }, [seasonRows, varietyMap, cropMap]);
 
   /* per-harvest priced events for the charts (value + lb per pick, tagged with
      the crop so the cumulative chart can break down by crop, and with the
      variety so a crop's row can break down further). */
   const events = useMemo(
     () =>
-      rows.map((h) => {
+      seasonRows.map((h) => {
         let crop: Crop | undefined;
         const variety = h.variety_id ? varietyMap.get(h.variety_id) : undefined;
         if (h.crop_id) crop = cropMap.get(h.crop_id);
@@ -234,7 +243,7 @@ export function HarvestTracker({
         const lb = toLb(Number(h.weight), h.unit);
         return { date, value: lb * price, lb, cropId, varietyId };
       }),
-    [rows, cropMap, varietyMap]
+    [seasonRows, cropMap, varietyMap]
   );
 
   const grandTotalLb = byCrop.reduce((s, d) => s + d.totalLb, 0);
@@ -290,7 +299,7 @@ export function HarvestTracker({
   }
 
   async function submitHarvest() {
-    if (!selectedCropId || !weight || saving) return;
+    if (!selectedCropId || !weight || !harvestedOn || saving) return;
     const insert = {
       crop_id: selectedCropId as number,
       variety_id: selectedVarietyId === '' ? null : (selectedVarietyId as number),
@@ -383,10 +392,10 @@ export function HarvestTracker({
                 had to scroll past the season to reach it. */}
             <div className="flex items-center justify-between gap-3 px-4 py-3 border-b border-border/40">
               <div className="min-w-0">
-                <SectionHeader title="Season total" />
+                <SectionHeader title="Season total" meta={seasonYear} />
                 <p className="text-xs text-muted-foreground tabular-nums">
-                  {byCrop.length} {byCrop.length === 1 ? 'crop' : 'crops'} · {rows.length}{' '}
-                  {rows.length === 1 ? 'pick' : 'picks'}
+                  {byCrop.length} {byCrop.length === 1 ? 'crop' : 'crops'} · {seasonRows.length}{' '}
+                  {seasonRows.length === 1 ? 'pick' : 'picks'}
                 </p>
               </div>
               <button
@@ -457,6 +466,7 @@ export function HarvestTracker({
                 const date = new Date(h.harvested_at).toLocaleDateString('en-US', {
                   month: 'short',
                   day: 'numeric',
+                  year: h.harvested_at.startsWith(seasonYear) ? undefined : 'numeric',
                   timeZone: 'UTC',
                 });
                 return (
@@ -681,8 +691,11 @@ export function HarvestTracker({
               id="h-crop"
               value={selectedCropId}
               onChange={(e) => {
-                setSelectedCropId(e.target.value ? Number(e.target.value) : '');
+                const id = e.target.value ? Number(e.target.value) : '';
+                setSelectedCropId(id);
                 setSelectedVarietyId('');
+                // The unit this crop was last logged in, as on the dashboard card.
+                setUnit(sortedRows.find((h) => cropForHarvest(h)?.id === id)?.unit ?? 'lb');
               }}
               className="w-full rounded-lg border px-3 py-2 text-sm bg-background ring-1 ring-black/[0.04]"
               required
@@ -812,7 +825,7 @@ export function HarvestTracker({
           <button
             type="button"
             onClick={submitHarvest}
-            disabled={saving || !selectedCropId || !weight}
+            disabled={saving || !selectedCropId || !weight || !harvestedOn}
             className="rounded-lg bg-emerald-600 px-4 py-2 text-sm font-medium text-white shadow-sm transition-colors hover:bg-emerald-700 disabled:opacity-50"
           >
             {saving ? 'Saving...' : 'Log Harvest'}

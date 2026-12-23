@@ -40,12 +40,17 @@ def main() -> int:
     command = " ".join(sys.argv[1:])
     password = read_password()
 
+    # `save-all flush` answers when every loaded chunk is on disk, which takes
+    # a slow card or a large world far more than the few seconds of any other
+    # command; giving up sooner copied the world while it was being written.
+    timeout = 40 if command.startswith("save-all") else 5
+
     # Retry for up to 20s to tolerate the JVM still starting
-    deadline = time.monotonic() + 20.0
+    deadline = time.monotonic() + float(os.environ.get("RCON_RETRY_SECONDS", "20"))
     last_err: Exception | None = None
     while time.monotonic() < deadline:
         try:
-            with Rcon(RCON_HOST, password, port=RCON_PORT, timeout=5) as rcon:
+            with Rcon(RCON_HOST, password, port=RCON_PORT, timeout=timeout) as rcon:
                 reply = rcon.command(command)
                 print(reply)
                 return 0

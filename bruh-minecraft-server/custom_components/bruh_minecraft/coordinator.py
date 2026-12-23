@@ -62,17 +62,23 @@ def stale(data: dict[str, Any], now: float) -> dict[str, Any]:
     A stopped add-on leaves its last stats.json behind, and that file said
     the server was online with whoever was on at the time — so "Online"
     stayed on, and the players stayed on, until the add-on came back. A
-    file older than STALE_AFTER is read as the server being down. A file
+    file older than STALE_AFTER is read as the server being down, and what
+    is only true while it runs (TPS, uptime, weather, the companion, the job
+    being built) goes with it; the last save, backup and events stay. A file
     with no `updated_at` (an older add-on) is taken as it is.
     """
     stats = data.get("stats")
     if isinstance(stats, dict) and _old(stats.get("updated_at"), now):
         data["stats"] = {**stats, "reachable": False, "rcon_ok": False,
-                         "online": 0, "players": [], "stale": True}
+                         "online": 0, "players": [], "stale": True,
+                         "tps_1m": None, "tps_5m": None, "tps_15m": None,
+                         "latency_ms": None, "uptime_seconds": None}
     world = data.get("world")
     if isinstance(world, dict) and _old(world.get("updated_at"), now):
         data["world"] = {**world, "reachable": False, "online": 0, "players": [],
-                         "time": None, "stale": True}
+                         "time": None, "weather": None, "companion": None,
+                         "builds": {**(world.get("builds") or {}), "current": None},
+                         "stale": True}
     return data
 
 

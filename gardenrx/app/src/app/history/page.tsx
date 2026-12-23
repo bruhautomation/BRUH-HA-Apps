@@ -3,6 +3,7 @@ import {
   fetchProducts,
   fetchCrops,
   fetchCropGroups,
+  fetchCropUses,
   fetchProductIngredients,
   fetchActiveIngredients,
   fetchSprayHistory,
@@ -15,7 +16,7 @@ import { AddSprayButton, SprayEventActions } from '@/components/spray-history-ac
 import { HistoryFilter } from '@/components/history-filter';
 import { fetchWeather } from '@/lib/weather';
 import { cumulativeRainSince, rainHoursBetween, sprayMoment } from '@/lib/protection';
-import { formatDay } from '@/lib/garden-clock';
+import { formatDay, gardenStamp } from '@/lib/garden-clock';
 import { productLabel } from '@/lib/product-label';
 import { cropPillStyle } from '@/lib/crop-colors';
 import { categoryForCrop, CATEGORY_ORDER, type CropCategory } from '@/lib/crop-category';
@@ -41,6 +42,7 @@ export default async function HistoryPage({
     products,
     crops,
     cropGroups,
+    cropUses,
     productIngredients,
     activeIngredients,
     inventory,
@@ -49,6 +51,7 @@ export default async function HistoryPage({
     fetchProducts(),
     fetchCrops(),
     fetchCropGroups(),
+    fetchCropUses(),
     fetchProductIngredients(),
     fetchActiveIngredients(),
     fetchInventory(),
@@ -75,10 +78,8 @@ export default async function HistoryPage({
   const cropsFor = (eventId: number) => cropsByEvent.get(eventId) ?? [];
 
   // Season-to-date spray cost (moved here from the Inventory page).
-  const seasonYear = new Date().getFullYear();
-  const seasonEvents = sprayEvents.filter(
-    (e) => new Date(e.date + 'T12:00:00').getFullYear() === seasonYear
-  );
+  const seasonYear = gardenStamp(new Date()).slice(0, 4);
+  const seasonEvents = sprayEvents.filter((e) => e.date.startsWith(seasonYear));
   const seasonCost = seasonEvents.reduce((sum, ev) => {
     const eps = productsFor(ev.id);
     return sum + sprayEventCost(eps, inventoryByProduct, ev.volume_gallons ?? SPRAYER.gallons).cost;
@@ -125,6 +126,7 @@ export default async function HistoryPage({
           products={products}
           crops={crops}
           cropGroups={cropGroups}
+          cropUses={cropUses}
           ingredientMap={ingredientMap}
         />
       }
@@ -199,7 +201,7 @@ export default async function HistoryPage({
                     const eventCropIds = new Set(eventCrops.map((ec) => ec.crop_id));
                     let nextReplacementDate: Date | undefined;
                     let nextReplacementDay = '';
-                    for (const laterEvent of filteredEvents) {
+                    for (const laterEvent of sprayEvents) {
                       if (laterEvent.id === event.id) continue;
                       const laterDate = sprayMoment(laterEvent);
                       if (laterDate <= eventDate) continue; // only look forward
@@ -291,7 +293,7 @@ export default async function HistoryPage({
                                   className="inline-flex items-baseline gap-0.5 text-xs font-mono tabular-nums rounded-full bg-emerald-50 text-emerald-700 ring-1 ring-emerald-200/60 px-2 py-0.5"
                                   title={
                                     partialCost
-                                      ? `Estimated from inventory pricing — only ${pricedCount} of ${ratedCount} products are priced, so this is a partial total. Add prices on the Stock page.`
+                                      ? `Estimated from inventory pricing — only ${pricedCount} of ${ratedCount} products are priced, so this is a partial total. Add prices under Products › Your stock.`
                                       : 'Estimated cost from inventory pricing'
                                   }
                                 >
@@ -411,6 +413,7 @@ export default async function HistoryPage({
                             allProducts={products}
                             allCrops={crops}
                             cropGroups={cropGroups}
+                            cropUses={cropUses}
                             ingredientMap={ingredientMap}
                           />
                         </div>

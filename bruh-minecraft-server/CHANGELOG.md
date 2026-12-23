@@ -5,6 +5,69 @@ All notable changes to the **BRUH Minecraft Server** add-on are documented here.
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and this
 project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## 1.22.0
+
+### Changed
+- **Needs Home Assistant 2024.11 or newer.** The integration never loaded on older versions, though the app said it would.
+- **The mcMMO and Spark switches say what to do instead.** They never installed anything: neither has a Bukkit build on Modrinth. For mcMMO, put the address of its jar in `plugins:`; Paper and Purpur have spark built in from Minecraft 1.21 on.
+- **The EssentialsX switch no longer promises `/spawn`.** That command is in a plugin of its own, EssentialsX Spawn, which you can add on the Add-ons tab.
+- **The wizards name the tabs that exist and say how a whitelist starts.** With the whitelist on, add the names on the Players tab before anyone joins, your own too. They told you to join first, which the whitelist refuses.
+
+### Fixed
+- **Stopping, updating or restarting the app no longer cuts the world's save short.** Java was killed about three seconds after the stop, in the middle of saving, so what was built since the last autosave could be lost and region files damaged. The app now saves and stops the server and waits up to 100 seconds for it. This also covers switching worlds and a restart of Home Assistant OS.
+- **The panel's Restart applies what was changed on the Configuration tab**, such as `memory_mb` and the JVM options. It started the server with the options read when the app started. The world, the server type and the Minecraft version still need a restart of the app.
+- **Restore puts the world back exactly as it was in the backup, or changes nothing and says why.** It copied the backup into the world while the server was still saving, so the server's last save could overwrite it; it left everything newer in place; and it answered that it had worked even when nothing had been copied. It now unpacks the backup first, waits for the server to stop, and swaps the folders. A restore that a power cut ends half way is put right at the next start.
+- **Backups from before a world was renamed can be restored.** They restored nothing and were reported as restored.
+- **A restore or a rename that does not go through brings the server back.** With `auto_restart_on_crash` off, the server had been stopped for it and stayed down.
+- **Backups no longer stop for good after an interrupted one.** A lock file left behind by a stop or a power cut in the middle of a backup made every later one fail.
+- **Two backups at the same time no longer break each other.** The second waits for the first, and a restore or rename waits for a running backup.
+- **Backups on a slow disk wait for the world to be saved** (up to 40 seconds) before copying it, and an archive that was cut off half way is no longer listed as a backup.
+- **Download on the Worlds tab holds the world.** For every world made by the wizard or Create new world it held a settings file and nothing else. It now saves the world first, takes the Nether and the End along, and says so when there is no world to download yet.
+- **Import brings in the whole world.** From a zip with the Nether and the End as folders of their own, which is what Download makes, it kept one of the three and dropped the settings. A cut-off import no longer leaves half a world in the list.
+- **World zips and resource packs over 16 MB can be uploaded in the sidebar**, up to the 2 GB the page promises. Home Assistant refused them, and the page stayed on Uploading.
+- **A backslash in a property survives saving it again.** It was taken out.
+- **A server name on two lines survives saving another setting.** Its second line was lost and turned into a stray setting.
+- **Vanilla, Fabric and Forge servers show who is online, and teleport and the companion work on them.** Every one of those commands was sent in a form only Paper and its relatives know, so Home Assistant said the server was not reachable with nobody on.
+- **Vanilla, Fabric and Forge worlds stay on their Minecraft version until you press Upgrade this world.** They were moved to a new version at the first start after it came out, without a backup, which cannot be undone. The button and the backup before it now exist for them too.
+- **Forge is updated, and the version shown is the one that runs.** The installer ran once and never again, while the panel named the newest Forge.
+- **Turning on EssentialsX Chat installs EssentialsX too.** Only the chat module was installed, and it does nothing on its own.
+- **Popular plugins are brought up to date at every start, as their switches promise.** They stayed at the build of their first install, so ViaVersion could not let newer clients in. A jar from `plugins:` or the Add-ons tab, or one you turned off, is left as it is.
+- **The `name` of an entry in `plugins:` is used.** The jar was always saved under the name at the end of its address, every named entry logged a failed install, and two addresses with the same ending overwrote each other.
+- **The app's log says how many of the plugins in `plugins:` could not be installed.** That closing line never came, so only the single warnings further up showed it.
+- **A Fabric world with Bedrock support on starts, and Bedrock players can join it.** The app installed the newest Geyser whatever the world's Minecraft version, without the Fabric API it needs and without Floodgate, so the server did not start or turned Bedrock players away. All three now come in the build for the world's version. If Geyser has none yet, the server starts without it and the log says so.
+- **Switching Bedrock cross-play off turns it off.** Geyser and Floodgate stayed installed and Bedrock players could still join. They are now removed at the next start; a Geyser you added yourself is left alone.
+- **The header's Restart applies the Bedrock options and `online-mode`.** Geyser's sign-in mode kept the old value until the whole app was restarted.
+- **World backups give their disk space back.** Snapshots past `backup_keep_count` left the list, but their files stayed in the backup folder for ever, so it grew by whole region files every hour. What no snapshot uses is now removed once a day and the history is packed once a week. The first packing can take a while on a large world; it stops as soon as a backup is due or you ask for a restore, and goes on another day.
+- **Restarting the app no longer skips backups.** The wait for the next backup began again at every start, so with a daily interval and a daily restart none was made.
+- **Stop, Restart and the scheduled restart work when saving takes a while.** They gave up after 5 or 10 seconds, so on a busy server or a slow card nothing was stopped or restarted. A save now gets 40 seconds, and the server is stopped either way.
+- **A Stop that did not work no longer ends the server at the next restart.** It left a note not to start again behind. The panel's Stop and Restart buttons, and a chat message that was not sent, now say so.
+- **One long request from Home Assistant no longer blocks the rest.** While a backup, a map or an add-on install ran, every other action and button failed with "did not answer".
+- **A request from last week no longer runs when the app starts.** A kick, a stop or a message sent while the app was off stayed in a folder and was carried out at the next start. What is older than five minutes is now dropped.
+- **A full disk no longer cuts the app off from Home Assistant for good.** After one failed write every action answered "did not answer" until the app was restarted.
+- **The Broadcast notify entity follows "Let automations chat in-game" and says when a message was not sent.** It posted in the chat with the option off, and a message that never arrived counted as sent. While the server is off the entity is now unavailable, and Home Assistant leaves it out.
+- **Uptime is the server's own.** It counted from the start of the app, so after a crash or the nightly restart it still said days. It is empty while the server is off.
+- **Visit on the device page opens the app.** It led to an error page.
+- **Home Assistant's Backup, Restart, Stop and Save buttons fail when the server refused.** They showed success whatever the answer was.
+- **Setting the weather, and everybody's game mode, works with EssentialsX installed.** Both did nothing and were reported as done. A plugin's error now makes the action fail.
+- **A stopped app no longer shows old TPS, uptime, weather and companion values.** These sensors kept their last value for as long as the app was off.
+- **Removing a resource pack asks first when another world uses it.** Packs are shared by all worlds, but the list said Not in use, and the other world then turned players away because its pack was gone.
+- **A data pack that needs a resource pack can be added.** It was refused with a message that made no sense. The pack now comes along; when the world already offers another one, the page says which button switches.
+- **A featured world is installed whole or not at all.** On a full disk it was reported as installed with parts of the map missing. The message now says that the disk is full, and a download that arrived damaged is fetched again the next time.
+- **A featured world's resource pack downloads even when you installed it from away.** The world kept the address your browser used, such as a Nabu Casa one, and players could not get the pack. If a world has the wrong address already, select **Use in this world** on the pack again.
+- **Switching back from a featured world starts your own world on its own version.** The server type, the old Minecraft version and the Bedrock option of the featured world stayed set, and your world did not start on them. They now go back to what they were, except one you changed yourself.
+- **Turning the whitelist on or off keeps your other changes.** Properties saved but still waiting for a restart were thrown away.
+- **The companion's Undo stays until every block is back.** An undo pressed while the server was restarting was marked done with nothing put back, and a change that failed half way had no Undo at all. The line now says how many blocks were not reached, and you can select Undo again.
+- **The companion can build a large hall in one go.** A hollow box or cylinder was counted as if it were solid and refused with a wrong number of blocks.
+- **The backup taken before a large companion change is marked as such and is kept.** It was filed as a scheduled one, so it had no label, could be folded away among the quiet hours, and could be removed after a while.
+- **The setup and new-world wizards no longer leave a third of a phone's screen empty** above each step.
+- **Spawn protection can be set to 0 in the setup and new-world wizards.** It was saved as 16, so players without op could not build near the spawn.
+- **The index of the world's builds finishes after a restart.** When the panel restarted while it was still reading the world, everything it had queued was taken for read, so most of a large world stayed unknown to the companion. An index with such gaps is completed after this update.
+- **A very large world no longer fills the machine's memory.** The panel kept what it knew of every part of the world in memory, which for a featured world came to half a gigabyte and more next to the game. It now keeps what is near and reads the rest from disk.
+
+### Security
+- **A downloaded world no longer has your server's RCON password in it.** The zip is made for sharing. If you have shared one, set a new `rcon_password` on the Configuration tab.
+- **World snapshots no longer hold the RCON password.** The copy of the world's settings in `/config/minecraft-backups` had it. It is still in each world's `server.properties`, where Minecraft reads it.
+
 ## 1.21.8
 
 ### Security

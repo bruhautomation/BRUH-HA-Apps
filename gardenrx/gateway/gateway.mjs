@@ -121,6 +121,8 @@ export function createGateway({
       res.writeHead(502, { 'content-type': 'application/json' });
       res.end(JSON.stringify({ ok: false, error: `GardenRX is not answering: ${e.message}` }));
     });
+    // A screen that closed half way must not leave the app's answer waiting.
+    res.on('close', () => up.destroy());
     if (body) up.end(body);
     else req.pipe(up);
   }

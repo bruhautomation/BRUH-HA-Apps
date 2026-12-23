@@ -53,16 +53,18 @@ read_installed_version() {
 # nothing installed yet, starts on the newest stable version.
 UPGRADE_MARKER="${MC_SERVER_DIR}/.upgrade-to"
 
-hold_world_version() {  # $1 = newest resolved version; prints the one to install
+# $1 = newest resolved version, $2 = the one it runs when the record cannot be
+# trusted for it; prints the one to install.
+hold_world_version() {
     local newest="$1" requested current
-    requested=$(tr -d '[:space:]' < "${UPGRADE_MARKER}" 2>/dev/null || true)
+    requested=$(cat "${UPGRADE_MARKER}" 2>/dev/null | tr -d '[:space:]' || true)
     if [ -n "${requested}" ] \
             && printf '%s' "${requested}" | grep -Eq '^[0-9]+\.[0-9]+(\.[0-9]+)?$'; then
         log "Upgrading this world to Minecraft ${requested}, as asked from the panel"
         printf '%s' "${requested}"
         return 0
     fi
-    current=$(jq -r '.version // empty' "${META_PATH}" 2>/dev/null || true)
+    current="${2:-$(jq -r '.version // empty' "${META_PATH}" 2>/dev/null || true)}"
     if [ -n "${current}" ] && [ -s "${JAR_PATH}" ] && [ "${current}" != "${newest}" ] \
             && printf '%s' "${current}" | grep -Eq '^[0-9]+\.[0-9]+(\.[0-9]+)?$'; then
         log "Keeping this world on Minecraft ${current}; ${newest} is available — upgrade it from the panel's Add-ons tab"
@@ -286,6 +288,7 @@ download_vanilla() {
 
     if [ "${VERSION_REQ}" = "LATEST" ]; then
         version=$(echo "${manifest}" | jq -r '.latest.release')
+        version=$(hold_world_version "${version}")
     elif [ "${VERSION_REQ}" = "SNAPSHOT" ]; then
         version=$(echo "${manifest}" | jq -r '.latest.snapshot')
     else
@@ -322,6 +325,7 @@ download_fabric() {
     meta=$(curl -fsSL "https://meta.fabricmc.net/v2/versions")
     if [ "${VERSION_REQ}" = "LATEST" ] || [ "${VERSION_REQ}" = "SNAPSHOT" ]; then
         game_ver=$(echo "${meta}" | jq -r '[.game[] | select(.stable == true)][0].version')
+        [ "${VERSION_REQ}" = "LATEST" ] && game_ver=$(hold_world_version "${game_ver}")
     else
         game_ver="${VERSION_REQ}"
     fi
@@ -343,10 +347,19 @@ download_fabric() {
     write_meta "${game_ver}" "${loader_ver}" "${url}"
 }
 
+forge_server_jar() {  # $1 = <version>-<build>
+    ls "${MC_SERVER_DIR}/forge-$1.jar" "${MC_SERVER_DIR}/forge-$1-"*.jar 2>/dev/null \
+        | grep -v installer | head -n 1 || true
+}
+
 download_forge() {
-    # Forge ships an installer, not a server jar. We run the installer once
-    # to bootstrap, then rely on the generated run.sh at launch time.
-    local version promo url jar_name cache promo_json
+    # Forge ships an installer, not a server jar. The installer is run once
+    # for every Forge build this world gets.
+    local version promo url jar_name cache promo_json running
+    # What this world runs, by the jar itself: the record used to name the
+    # newest Forge while the first one installed went on running.
+    running=$(readlink "${JAR_PATH}" 2>/dev/null \
+        | sed -nE 's/^forge-([0-9][0-9.]*)-[0-9].*\.jar$/\1/p' || true)
     promo_json=$(curl -fsSL "https://files.minecraftforge.net/net/minecraftforge/forge/promotions_slim.json")
 
     if [ "${VERSION_REQ}" = "LATEST" ] || [ "${VERSION_REQ}" = "SNAPSHOT" ]; then
@@ -354,6 +367,7 @@ download_forge() {
         version=$(echo "${promo_json}" | jq -r \
             '.promos | to_entries | map(select(.key | endswith("-recommended"))) | .[-1].key' \
             | sed 's/-recommended$//')
+        [ "${VERSION_REQ}" = "LATEST" ] && version=$(hold_world_version "${version}" "${running}")
     else
         version="${VERSION_REQ}"
     fi
@@ -372,22 +386,19 @@ download_forge() {
         curl -fsSL -o "${cache}.tmp" "${url}"
         mv "${cache}.tmp" "${cache}"
     fi
-    cp -f "${cache}" "${MC_SERVER_DIR}/forge-installer.jar"
 
-    # Run installer once; it produces the real server jar + libraries.
-    if [ ! -f "${MC_SERVER_DIR}/.forge-installed" ]; then
-        log "Running Forge installer (one-time)"
-        ( cd "${MC_SERVER_DIR}" && java -jar forge-installer.jar --installServer ) >&2
-        touch "${MC_SERVER_DIR}/.forge-installed"
-    fi
-
-    # Locate the real server jar produced by the installer
+    # It produces the real server jar, forge-<version>-<build>-shim.jar or
+    # without the ending, and the libraries.
     local real_jar
-    real_jar=$(ls "${MC_SERVER_DIR}"/forge-*.jar 2>/dev/null \
-        | grep -v installer | head -n 1 || true)
-    if [ -n "${real_jar}" ]; then
-        ln -sf "$(basename "${real_jar}")" "${JAR_PATH}"
+    real_jar=$(forge_server_jar "${version}-${promo}")
+    if [ -z "${real_jar}" ]; then
+        log "Running the Forge installer for ${version}-${promo}"
+        cp -f "${cache}" "${MC_SERVER_DIR}/forge-installer.jar"
+        ( cd "${MC_SERVER_DIR}" && java -jar forge-installer.jar --installServer ) >&2
+        real_jar=$(forge_server_jar "${version}-${promo}")
     fi
+    [ -n "${real_jar}" ] || { log "The installer of Forge ${version}-${promo} made no server jar that can be started here"; return 1; }
+    ln -sf "$(basename "${real_jar}")" "${JAR_PATH}"
     write_meta "${version}" "${promo}" "${url}"
 }
 
@@ -415,6 +426,13 @@ main() {
     # no jar at all, stop.
     local had_jar=0 rc=0
     [ -s "${JAR_PATH}" ] && had_jar=1
+    # Forge's server.jar is a link to its own jar, and another server's would
+    # be written through it.
+    if [ "${SERVER_TYPE}" != "forge" ] && [ -L "${JAR_PATH}" ]; then
+        [ "${had_jar}" -eq 0 ] || cp -f "${JAR_PATH}" "${JAR_PATH}.tmp"
+        rm -f "${JAR_PATH}"
+        [ "${had_jar}" -eq 0 ] || mv "${JAR_PATH}.tmp" "${JAR_PATH}"
+    fi
     set +e
     (
         set -e

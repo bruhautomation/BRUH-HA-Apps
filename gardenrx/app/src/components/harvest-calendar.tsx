@@ -3,7 +3,12 @@
 import { useMemo } from 'react';
 import type { Crop, Variety, CropGroup } from '@/lib/database.types';
 import { VARIETY_CATALOG } from '@/lib/variety-catalog';
-import { parseHarvestWindow, rangeMidpoint, type HarvestRange } from '@/lib/harvest-windows';
+import {
+  harvestPhrase,
+  parseHarvestWindow,
+  rangeMidpoint,
+  type HarvestRange,
+} from '@/lib/harvest-windows';
 import { CalendarDays, ChevronDown } from 'lucide-react';
 
 const MONTH_ABBR = [
@@ -25,6 +30,8 @@ interface Props {
   crops: Crop[];
   varieties: Variety[];
   cropGroups: CropGroup[];
+  /** The garden is south of the equator (`gardenIsSouth`). */
+  south: boolean;
 }
 
 interface VarietyRow {
@@ -35,7 +42,7 @@ interface VarietyRow {
   ranges: HarvestRange[];
 }
 
-export function HarvestCalendar({ crops, varieties, cropGroups }: Props) {
+export function HarvestCalendar({ crops, varieties, cropGroups, south }: Props) {
   const currentMonth = new Date().getMonth();
 
   // Build variety rows with parsed ranges
@@ -48,18 +55,18 @@ export function HarvestCalendar({ crops, varieties, cropGroups }: Props) {
         if (!profile?.harvestWindow) return null;
         const crop = cropMap.get(variety.crop_id);
         if (!crop) return null;
-        const ranges = parseHarvestWindow(profile.harvestWindow);
+        const ranges = parseHarvestWindow(profile.harvestWindow, south);
         if (ranges.length === 0) return null;
         return {
           variety,
           crop,
           cropGroup: crop.crop_group_id ? (groupMap.get(crop.crop_group_id) ?? null) : null,
-          phrase: profile.harvestWindow,
+          phrase: harvestPhrase(profile.harvestWindow, south),
           ranges,
         };
       })
       .filter((r): r is VarietyRow => r !== null);
-  }, [crops, varieties, cropGroups]);
+  }, [crops, varieties, cropGroups, south]);
 
   // Group rows by crop, sorted by earliest range midpoint
   const groups = useMemo(() => {

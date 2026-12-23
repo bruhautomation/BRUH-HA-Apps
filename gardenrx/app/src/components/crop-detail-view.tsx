@@ -13,7 +13,10 @@ import type {
   Database,
 } from '@/lib/database.types';
 import type { CoverageInfo } from '@/lib/protection';
-import type { CropPhi } from '@/lib/phi';
+import { isPicked, type CropPhi, type UnknownPhi } from '@/lib/phi';
+import { harvestPhrase } from '@/lib/harvest-windows';
+import { PHENOLOGY_CALENDAR } from '@/lib/phenology';
+import { CROP_CATALOG } from '@/lib/crop-catalog';
 import { Input } from '@/components/ui/input';
 import { PageShell } from '@/components/ui/page-shell';
 import { SectionHeader } from '@/components/ui/section-header';
@@ -38,6 +41,7 @@ import {
   ShieldCheck,
   Beaker,
   Bug,
+  Tag,
 } from 'lucide-react';
 import type { LucideIcon } from 'lucide-react';
 import Link from 'next/link';
@@ -56,7 +60,7 @@ import { CoverageMeter } from '@/components/coverage-meter';
 import { StageTimeline } from '@/components/stage-timeline';
 import { covLabel, covColor } from '@/components/status';
 import { needsCoverageNow } from '@/lib/coverage-season';
-import { calculateDose } from '@/lib/dose';
+import { calculateDose, rateRange } from '@/lib/dose';
 import { useSprayerGallons } from '@/lib/use-sprayer-gallons';
 import { productLabel } from '@/lib/product-label';
 import { VARIETY_CATALOG } from '@/lib/variety-catalog';
@@ -188,6 +192,7 @@ function AsNeededMeter({ type }: { type: 'fungicide' | 'insecticide' }) {
 interface Props {
   crop: Crop;
   cropGroup: CropGroup | null;
+  cropGroups: CropGroup[];
   /** The group's calendar stage today, which a crop with no varieties goes by. */
   groupStage?: PhenologicalStage | null;
   varieties: Variety[];
@@ -195,8 +200,12 @@ interface Props {
   fungCoverage: CoverageInfo | null;
   insCoverage: CoverageInfo | null;
   phi: CropPhi;
-  /** Whether the crop's fruit is in season now — PHI is only flagged when it is. */
-  phiInSeason: boolean;
+  /** The newest spray whose interval is not on file: the crop is never "clear" then. */
+  phiUnknown: UnknownPhi | null;
+  /** Whether the crop's fruit is in season now, for the "Safe to harvest" badge. */
+  inSeason: boolean;
+  /** The garden is south of the equator (`gardenIsSouth`). */
+  south: boolean;
   labeledProducts: Array<{
     product: Product;
     ingredients: ActiveIngredient[];
@@ -209,6 +218,8 @@ interface Props {
     growth_stage_restrictions: string | null;
     restrictions_text: string | null;
   }>;
+  /** Every spray on this crop; `recentSprays` is the last few of them. */
+  sprayCount: number;
   recentSprays: Array<{
     id: number;
     date: string;
@@ -225,15 +236,19 @@ interface Props {
 export function CropDetailView({
   crop,
   cropGroup,
+  cropGroups,
   groupStage = null,
   varieties,
   varietyStages,
   fungCoverage,
   insCoverage,
   phi,
-  phiInSeason,
+  phiUnknown,
+  inSeason,
+  south,
   labeledProducts,
   recentSprays,
+  sprayCount,
 }: Props) {
   const router = useRouter();
   const [sprayerGallons] = useSprayerGallons();
@@ -289,60 +304,85 @@ export function CropDetailView({
         : 'untracked';
   const bothManual = !trackFung && !trackIns;
 
-  const noHarvestValue = [
-    'Ornamentals',
-    'Turf Grass',
-    'Structures & Premise',
-    'Orchard Floor',
-  ].includes(cropGroup?.name ?? '');
+  const noHarvestValue = !isPicked(cropGroup?.name);
 
-  // A pre-harvest interval only matters when the fruit is actually in season —
-  // out of season there's nothing to harvest, so don't flag it.
-  const phiFlag = phi.active && phiInSeason;
-  const phiCleared = phi.applies && !phi.active && phiInSeason;
+  // A running interval is shown whatever the season says: a crop's window can
+  // be unknown, or early this year, and "Clear" would then be wrong.
+  const phiFlag = phi.active && !noHarvestValue;
+  const phiCleared = phi.applies && !phi.active && !phiUnknown && inSeason;
+  // A crop from the app's list has its group already; one typed by hand, or
+  // one the list has no group for, can be given one here.
+  const groupIsYours =
+    !cropGroup || !CROP_CATALOG.some((e) => e.name === crop.name && e.cropGroup != null);
 
+  /** Say a write failed; true when it did, so its dialog stays open. */
+  function notSaved(error: { message: string } | null, doing: string): boolean {
+    if (!error) return false;
+    setSaving(false);
+    window.alert(`Couldn't ${doing}: ${error.message}`);
+    return true;
+  }
   async function addVariety(formData: FormData) {
     setSaving(true);
     const supabase = createClient();
     const name = formData.get('name') as string;
-    const { data } = await supabase
+    const { data, error } = await supabase
       .from('varieties')
       .insert({ name, crop_id: crop.id })
       .select()
       .single();
+    if (notSaved(error, `add ${name}`)) return;
     if (data) await supabase.from('variety_stages').insert({ variety_id: data.id });
     setSaving(false);
     setAddVarietyOpen(false);
     router.refresh();
   }
-  async function updateStage(varietyId: number, stage: PhenologicalStage) {
+  /** Pin a variety to a stage; null gives it back to the calendar. */
+  async function updateStage(varietyId: number, stage: PhenologicalStage | null) {
     setSaving(true);
     const supabase = createClient();
     const existing = stageByVariety.get(varietyId);
-    if (existing) {
-      await supabase
-        .from('variety_stages')
-        .update({ stage, is_manual_override: true, updated_at: new Date().toISOString() })
-        .eq('variety_id', varietyId);
-    } else {
-      await supabase
-        .from('variety_stages')
-        .insert({ variety_id: varietyId, stage, is_manual_override: true });
-    }
+    const { error } = existing
+      ? await supabase
+          .from('variety_stages')
+          .update({
+            ...(stage && { stage }),
+            is_manual_override: stage !== null,
+            updated_at: new Date().toISOString(),
+          })
+          .eq('variety_id', varietyId)
+      : await supabase.from('variety_stages').insert({
+          variety_id: varietyId,
+          ...(stage && { stage }),
+          is_manual_override: stage !== null,
+        });
+    if (notSaved(error, 'set the stage')) return;
     setSaving(false);
     setStageEdit(null);
     router.refresh();
   }
   async function deleteVariety(id: number) {
     setSaving(true);
-    await createClient().from('varieties').delete().eq('id', id);
+    const { error } = await createClient().from('varieties').delete().eq('id', id);
+    if (notSaved(error, 'delete the variety')) return;
     setSaving(false);
     setDeleteConfirm(null);
     router.refresh();
   }
+  async function setGroup(value: string) {
+    setSaving(true);
+    const { error } = await createClient()
+      .from('crops')
+      .update({ crop_group_id: value ? Number(value) : null })
+      .eq('id', crop.id);
+    if (notSaved(error, 'change the group')) return;
+    setSaving(false);
+    router.refresh();
+  }
   async function deleteCrop() {
     setSaving(true);
-    await createClient().from('crops').delete().eq('id', crop.id);
+    const { error } = await createClient().from('crops').delete().eq('id', crop.id);
+    if (notSaved(error, `delete ${crop.name}`)) return;
     setSaving(false);
     setDeleteCropConfirm(false);
     router.push('/crops');
@@ -409,7 +449,7 @@ export function CropDetailView({
         </>
       }
     >
-      {/* PHI bar (loud) — only while the fruit is in season */}
+      {/* PHI bar (loud) */}
       {phiFlag && (
         <div className="phi-bar">
           <div className="pb-ico">
@@ -477,17 +517,61 @@ export function CropDetailView({
         <div className="metric">
           <div className="m-k">Harvest status</div>
           <div className="m-v" style={{ color: phiFlag ? 'var(--danger)' : 'var(--ink)' }}>
-            {noHarvestValue ? 'N/A' : phiFlag ? `Safe ${fmtDate(phi.endDate)}` : 'Clear'}
+            {noHarvestValue
+              ? 'N/A'
+              : phiFlag
+                ? `Safe ${fmtDate(phi.endDate)}`
+                : phiUnknown
+                  ? 'Check the label'
+                  : 'Clear'}
           </div>
           <div className="m-sub">
             {noHarvestValue
               ? 'Ornamental'
               : phiFlag
                 ? `${phi.daysLeft} day${phi.daysLeft === 1 ? '' : 's'} of PHI left`
-                : 'No active PHI'}
+                : phiUnknown
+                  ? ''
+                  : 'No active PHI'}
+            {!noHarvestValue && phiUnknown && (
+              <>
+                {phiFlag && '. '}
+                No interval on file for {phiUnknown.product}, applied{' '}
+                {fmtDate(phiUnknown.appliedDate)}
+              </>
+            )}
           </div>
         </div>
       </div>
+
+      {groupIsYours && (
+        <div className="card panel">
+          <SectionHeader
+            inCard
+            icon={<Tag className="size-4 text-leaf" />}
+            title="Crop group"
+            meta={cropGroup ? undefined : 'not set'}
+          />
+          <p className="mb-3 text-xs leading-snug text-ink-3">
+            Labels, seasons and pre-harvest intervals are kept per group. Without one the app knows
+            none of them for {crop.name}. Choose a group only if this crop belongs to it.
+          </p>
+          <select
+            aria-label="Crop group"
+            value={crop.crop_group_id ?? ''}
+            disabled={saving}
+            onChange={(e) => setGroup(e.target.value)}
+            className="h-11 w-full rounded-lg bg-card px-3 text-base ring-1 ring-line sm:w-72"
+          >
+            <option value="">No group</option>
+            {cropGroups.map((g) => (
+              <option key={g.id} value={g.id}>
+                {g.name}
+              </option>
+            ))}
+          </select>
+        </div>
+      )}
 
       {/* Growth timeline */}
       {topStage && (
@@ -499,6 +583,13 @@ export function CropDetailView({
             meta={cropGroup?.name ?? 'stages'}
           />
           <StageTimeline stages={stageInfos} currentIndex={currentIndex} />
+          {PHENOLOGY_CALENDAR[cropGroup?.name ?? '']?.some((w) => w.stage === 'bloom') && (
+            <p className="mt-3 text-xs leading-snug text-ink-3">
+              Stages follow the usual dates for USDA zones 7b–8a in North Carolina
+              {south ? ', moved six months' : ''}. If yours blooms earlier or later, set the stage
+              on a variety below: insecticides are blocked while any crop is in bloom.
+            </p>
+          )}
         </div>
       )}
 
@@ -578,7 +669,11 @@ export function CropDetailView({
             inCard
             icon={<FlaskConical className="size-4 text-warn" />}
             title="Treatment history"
-            meta={`${recentSprays.length} application${recentSprays.length === 1 ? '' : 's'}`}
+            meta={
+              sprayCount > recentSprays.length
+                ? `Last ${recentSprays.length} of ${sprayCount} applications`
+                : `${sprayCount} application${sprayCount === 1 ? '' : 's'}`
+            }
           />
           {recentSprays.length ? (
             <div className="spray-list">
@@ -690,7 +785,7 @@ export function CropDetailView({
                         <span className="block truncate text-xs font-medium">{v.name}</span>
                         {profile && (
                           <span className="block truncate text-xs text-muted-foreground">
-                            {profile.harvestWindow}
+                            {harvestPhrase(profile.harvestWindow, south)}
                           </span>
                         )}
                       </div>
@@ -726,7 +821,9 @@ export function CropDetailView({
                               <p className="text-xs font-medium uppercase tracking-[0.14em] text-muted-foreground">
                                 Harvest
                               </p>
-                              <p className="text-foreground/80">{profile.harvestWindow}</p>
+                              <p className="text-foreground/80">
+                                {harvestPhrase(profile.harvestWindow, south)}
+                              </p>
                             </div>
                             {profile.chillHours && (
                               <div>
@@ -799,7 +896,11 @@ export function CropDetailView({
       )}
 
       {/* Problems & disease reference */}
-      <CropProblemsPanel cropGroupName={cropGroup?.name ?? null} />
+      <CropProblemsPanel
+        cropId={crop.id}
+        cropGroupName={cropGroup?.name ?? null}
+        ingredients={labeledProducts.flatMap((lp) => lp.ingredients)}
+      />
 
       {/* Labeled products */}
       {labeledProducts.length > 0 && (
@@ -857,9 +958,12 @@ export function CropDetailView({
                             Application rate
                           </p>
                           <p className="text-muted-foreground">
-                            {lp.rate_min}–{lp.rate_max} {lp.rate_unit}
+                            {rateRange(lp.rate_min, lp.rate_max)} {lp.rate_unit}
                             {dose && (
-                              <span className="text-leaf"> ({dose.bestDisplay} / 4gal)</span>
+                              <span className="text-leaf">
+                                {' '}
+                                ({dose.bestDisplay} / {sprayerGallons} gal)
+                              </span>
                             )}
                           </p>
                         </div>
@@ -932,6 +1036,24 @@ export function CropDetailView({
         className="sm:max-w-md"
       >
         <div className="mt-1 max-h-[60vh] space-y-2 overflow-y-auto pb-2 pr-1">
+          {stageEdit && stageByVariety.get(stageEdit.varietyId)?.is_manual_override && (
+            <button
+              type="button"
+              onClick={() => updateStage(stageEdit.varietyId, null)}
+              disabled={saving}
+              className="w-full rounded-xl bg-card px-3 py-3 text-left ring-1 ring-border/60 transition-all hover:bg-muted/50"
+            >
+              <span className="block text-sm font-semibold">Follow the calendar</span>
+              <span className="block text-xs text-muted-foreground">
+                {formatStage(stageEdit.current)} was set by hand on{' '}
+                {new Date(stageByVariety.get(stageEdit.varietyId)!.updated_at).toLocaleDateString(
+                  'en-US',
+                  { month: 'short', day: 'numeric' }
+                )}
+                , and holds until its season is over.
+              </span>
+            </button>
+          )}
           {stageInfos.map((info) => {
             const s = info.stage;
             const isCurrent = stageEdit?.current === s;
@@ -1026,7 +1148,8 @@ function HarvestValueEditor({
     price_market_per_lb?: number | null;
     avg_lb_per_count?: number | null;
   }) {
-    await createClient().from('crops').update(patch).eq('id', cropId);
+    const { error } = await createClient().from('crops').update(patch).eq('id', cropId);
+    if (error) window.alert(`Couldn't save the harvest value: ${error.message}`);
     router.refresh();
   }
   return (

@@ -8,6 +8,7 @@ import { MobileNav } from '@/components/shell/mobile-nav';
 import { WeatherChip } from '@/components/shell/weather-chip';
 import { Clock } from '@/components/shell/clock';
 import { ThemeScript } from '@/components/theme-script';
+import { AdoptTankSize } from '@/components/settings/adopt-tank-size';
 import { SearchWrapper } from '@/components/search-wrapper';
 import { ToastProvider } from '@/components/ui/toast';
 import { fetchAppSettings } from '@/lib/queries';
@@ -63,10 +64,12 @@ export default async function RootLayout({
       data-theme-mode={settings.theme_mode}
       data-figs={settings.figures}
       data-garden-tz={LOCATION.timezone}
+      data-sprayer-gallons={settings.sprayer_gallons ?? undefined}
       className={`${hanken.variable} ${spaceGrotesk.variable} ${jetbrainsMono.variable} antialiased`}
     >
       <body>
         <ThemeScript mode={settings.theme_mode} />
+        <AdoptTankSize />
         <ToastProvider>
           <div className="app">
             <Sidebar settings={settings} />

@@ -11,7 +11,7 @@ from __future__ import annotations
 
 from collections.abc import Callable
 from dataclasses import dataclass
-from datetime import date
+from datetime import date, datetime
 from typing import Any
 
 from homeassistant.components.sensor import (
@@ -26,6 +26,7 @@ from homeassistant.helpers.device_registry import DeviceEntryType
 from homeassistant.helpers.entity import DeviceInfo
 from homeassistant.helpers.entity_platform import AddEntitiesCallback
 from homeassistant.helpers.update_coordinator import CoordinatorEntity
+from homeassistant.util import dt as dt_util
 
 from .const import ATTR_KIND, DOMAIN, VERSION
 from .coordinator import GardenRxCoordinator
@@ -172,6 +173,18 @@ class GardenRxSensor(CoordinatorEntity[GardenRxCoordinator], SensorEntity):
     @property
     def native_value(self) -> Any:
         return self.entity_description.value(self.coordinator.data or {})
+
+    @property
+    def last_reset(self) -> datetime | None:
+        """A season's totals start again on 1 January."""
+        if self.entity_description.state_class != SensorStateClass.TOTAL:
+            return None
+        year = ((self.coordinator.data or {}).get("harvest") or {}).get("year")
+        # Not before 2027: statistics take the first last_reset they see for a
+        # new season, and would count the one already under way twice.
+        if not isinstance(year, int) or year < 2027:
+            return None
+        return dt_util.start_of_local_day(date(year, 1, 1))
 
     @property
     def extra_state_attributes(self) -> dict[str, Any]:

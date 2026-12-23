@@ -24,7 +24,7 @@ import time
 from pathlib import Path
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-from rcon_client import Rcon  # noqa: E402
+from rcon_client import Rcon, save_and_stop  # noqa: E402
 
 PANEL_STATE = Path(os.environ.get("MC_PANEL_STATE", "/data/panel"))
 RCON_HOST = "127.0.0.1"
@@ -131,8 +131,7 @@ def restart() -> None:
     flag = PANEL_STATE / "restart_requested"
     flag.write_text("scheduled")
     try:
-        rcon("save-all flush")
-        rcon("stop")
+        save_and_stop(RCON_HOST, _password(), RCON_PORT)
     except Exception as exc:  # noqa: BLE001
         flag.unlink(missing_ok=True)
         log(f"scheduled restart skipped: the server did not answer ({exc})")

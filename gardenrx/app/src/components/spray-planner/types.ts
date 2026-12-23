@@ -10,6 +10,7 @@ import type {
   SprayEvent,
   SprayEventProduct,
   SprayEventCrop,
+  PhenologicalStage,
 } from '@/lib/database.types';
 import type { SeasonState } from '@/lib/crop-season-state';
 import type { CurrentConditions, HourlyForecast, DailyForecast, SprayRating } from '@/lib/weather';
@@ -68,4 +69,6 @@ export interface SprayPlannerProps {
   seasonStates: Record<number, SeasonState>;
   /** Each crop's status word as the Crops list shows it (`cropStatusWord`), by crop id. */
   statusWords: Record<number, string | null>;
+  /** Each crop's stages (`cropStages`), by crop id: its group's when it has no varieties. */
+  cropStages: Record<number, PhenologicalStage[]>;
 }

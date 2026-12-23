@@ -22,7 +22,8 @@ How it changes history, and why it is safe (#2002: the old prune moved
 * The branch moves only when the new newest commit's tree is identical to
   the old one's, and only if the branch has not moved meanwhile.
 * The old branch tip is kept as `refs/bruh-minecraft/before-prune` until
-  the next run, and git's reflog keeps it too. Nothing is garbage collected.
+  the next run, and git's reflog keeps it too, for a day. Nothing is garbage
+  collected here: tidy-backups.sh does that, and leaves what either names.
 * The working tree and the index are never touched: the tree HEAD names is
   the same before and after.
 

@@ -14,11 +14,11 @@ import { SPRAYER } from '@/config/thresholds';
 import { HarvestTracker } from '@/components/harvest-tracker';
 import { HarvestCalendar } from '@/components/harvest-calendar';
 import { HarvestStatusCards, type StatusCrop } from '@/components/harvest-status-cards';
-import { computeCropPhi } from '@/lib/phi';
-import { parseHarvestWindow } from '@/lib/harvest-windows';
+import { computeCropPhi, isPicked, unknownCropPhi } from '@/lib/phi';
+import { gardenIsSouth, harvestSeason } from '@/lib/harvest-windows';
+import { gardenStamp } from '@/lib/garden-clock';
 import { applyPhenology } from '@/lib/phenology';
 import { needsCoverageNow, cropStages, groupStages } from '@/lib/coverage-season';
-import { VARIETY_CATALOG } from '@/lib/variety-catalog';
 import { PageShell } from '@/components/ui/page-shell';
 
 export const dynamic = 'force-dynamic';
@@ -50,10 +50,11 @@ export default async function HarvestPage() {
 
   // Season spray cost — only the products actually applied in THIS season's spray
   // events (not all-time, and not the full purchase price of what's in inventory).
-  const seasonYear = new Date().getFullYear();
+  const now = new Date();
+  const seasonYear = gardenStamp(now).slice(0, 4);
   const invByProduct = new Map(inventory.map((i) => [i.product_id, i] as const));
   const sprayCost = sprayHistory.sprayEvents
-    .filter((ev) => new Date(ev.date + 'T12:00:00').getFullYear() === seasonYear)
+    .filter((ev) => ev.date.startsWith(seasonYear))
     .reduce((sum, ev) => {
       const eps = sprayHistory.sprayEventProducts.filter((ep) => ep.spray_event_id === ev.id);
       return sum + sprayEventCost(eps, invByProduct, ev.volume_gallons ?? SPRAYER.gallons).cost;
@@ -88,8 +89,6 @@ export default async function HarvestPage() {
 
   // ── Harvest status cards (Do not harvest / Ready / Developing) ──
   const cropGroupName = new Map(cropGroups.map((g) => [g.id, g.name] as const));
-  const now = new Date();
-  const month = now.getMonth();
   // Stages follow the date, so a crop that is dormant or past harvest is not
   // "ready" — unless the picks log says it is still being picked (a fall crop
   // outlasting its group's calendar): a pick in the last two weeks wins.
@@ -109,27 +108,8 @@ export default async function HarvestPage() {
   };
   const fmtShort = (d: Date | null) =>
     d ? d.toLocaleDateString('en-US', { month: 'short', day: 'numeric', timeZone: 'UTC' }) : '';
-  const inWindowNow = (m: number, r: { startMonth: number; endMonth: number }) =>
-    r.startMonth <= r.endMonth
-      ? m >= r.startMonth && m <= r.endMonth
-      : m >= r.startMonth || m <= r.endMonth;
-  const harvestWindow = (
-    cropId: number
-  ): { ready: boolean; phrase: string | null; hasWindow: boolean } => {
-    let hasWindow = false;
-    let phrase: string | null = null;
-    for (const v of varieties.filter((vv) => vv.crop_id === cropId)) {
-      const p = VARIETY_CATALOG[v.name];
-      if (!p?.harvestWindow) continue;
-      hasWindow = true;
-      phrase ??= p.harvestWindow;
-      if (parseHarvestWindow(p.harvestWindow).some((r) => inWindowNow(month, r))) {
-        return { ready: true, phrase: p.harvestWindow, hasWindow: true };
-      }
-    }
-    return { ready: false, phrase, hasWindow };
-  };
 
+  const brandOf = (id: number) => productById.get(id)?.brand ?? 'a spray';
   const doNotHarvest: StatusCrop[] = [];
   const ready: StatusCrop[] = [];
   const developing: StatusCrop[] = [];
@@ -143,12 +123,12 @@ export default async function HarvestPage() {
       sprayHistory.sprayEventProducts,
       sprayHistory.sprayEventCrops,
       phiByProductGroup,
-      (id) => productById.get(id)?.brand ?? 'a spray',
+      brandOf,
       now
     );
-    const w = harvestWindow(crop.id);
-    // A PHI is only worth flagging in season — out of season the crop is just developing.
-    if (phi.active && w.ready) {
+    const w = harvestSeason(crop.id, varieties, now);
+    // Whatever the season: a window can be unknown, or early this year.
+    if (phi.active && isPicked(group)) {
       doNotHarvest.push({
         id: crop.id,
         name: crop.name,
@@ -167,8 +147,25 @@ export default async function HarvestPage() {
       offSeason++;
       continue;
     }
-    if (w.ready) ready.push({ id: crop.id, name: crop.name, group, note: w.phrase ?? 'In season' });
-    else if (w.hasWindow)
+    if (w.inSeason) {
+      const unknown = unknownCropPhi(
+        crop.id,
+        crop.crop_group_id,
+        sprayHistory.sprayEvents,
+        sprayHistory.sprayEventProducts,
+        sprayHistory.sprayEventCrops,
+        cropUses,
+        brandOf,
+        now
+      );
+      const label = unknown ? ` · check the ${unknown.product} label before picking` : '';
+      ready.push({
+        id: crop.id,
+        name: crop.name,
+        group,
+        note: `${w.phrase ?? 'In season'}${label}`,
+      });
+    } else if (w.hasWindow)
       developing.push({ id: crop.id, name: crop.name, group, note: w.phrase ?? 'Upcoming' });
   }
 
@@ -185,12 +182,18 @@ export default async function HarvestPage() {
         varieties={varieties}
         crops={crops}
         cropGroups={cropGroups}
+        seasonYear={seasonYear}
         sprayCost={sprayCost}
         phiSprays={phiSprays}
       />
 
       {/* Expected harvest windows — reference, kept at the bottom */}
-      <HarvestCalendar crops={crops} varieties={varieties} cropGroups={cropGroups} />
+      <HarvestCalendar
+        crops={crops}
+        varieties={varieties}
+        cropGroups={cropGroups}
+        south={gardenIsSouth()}
+      />
     </PageShell>
   );
 }

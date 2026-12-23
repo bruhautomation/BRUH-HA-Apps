@@ -76,22 +76,9 @@ export function getSprayRecordsForCrop(
 }
 
 /**
- * Get the primary coverage type for a product based on its active ingredients.
- * A product is classified by the type of its first ingredient.
- */
-export function getProductCoverageType(ingredients: ActiveIngredient[]): IngredientType | null {
-  if (ingredients.length === 0) return null;
-  // Prefer fungicide > insecticide > bactericide > herbicide
-  const priority: IngredientType[] = ['fungicide', 'insecticide', 'bactericide', 'herbicide'];
-  for (const type of priority) {
-    if (ingredients.some((i) => i.type === type)) return type;
-  }
-  return ingredients[0].type;
-}
-
-/**
  * Compute coverage status for a crop + coverage type.
- * Uses the most recent spray of that type.
+ * Uses the most recent spray of that type. A combination spray counts for each
+ * type its ingredients are.
  */
 export function computeCoverage(
   sprayRecords: SprayRecord[],
@@ -100,10 +87,7 @@ export function computeCoverage(
   precipHistory: Array<{ time: string; precipitation: number }>
 ): CoverageInfo | null {
   // Find the most recent spray record matching this coverage type
-  const record = sprayRecords.find((r) => {
-    const type = getProductCoverageType(r.ingredients);
-    return type === coverageType;
-  });
+  const record = sprayRecords.find((r) => r.ingredients.some((i) => i.type === coverageType));
 
   if (!record) return null;
 

@@ -1,5 +1,84 @@
 # Changelog
 
+## 0.3.0
+
+### Added
+
+- **The planner warns when a product has reached its label's season maximum on a crop.** The catalog held the number and nothing read it.
+- **The planner warns when it is too hot or too cold for a product in the mix**, from that product's own temperature range.
+- **A spray logged or queued from Home Assistant is checked like one in the planner.** `label_warning` says when the planner would have blocked the mix or the label's season maximum is reached. The spray is still saved.
+- **A crop you type in can be given its crop group**, when you add it or later on its page. Its labels, season and pre-harvest intervals come from the group, and without one the app knew none of them. Pawpaws now get theirs from the list.
+- **A crop reads *Check the label* when a spray on it has no pre-harvest interval on file.** It used to read *Clear*.
+- **Follow the calendar,** at the top of a variety's Set Growth Stage list, gives a stage you set by hand back to the calendar.
+- **The planner blocks Daconil and Ortho MAX on stone fruit, and Bonide Eight on apples, while the fruit is on the tree.** Their labels forbid it and give no number of days.
+- **A fruit crop's page says whose dates its growth stages follow**: the usual ones for USDA zones 7b–8a in North Carolina. If yours blooms earlier or later, set the stage on a variety, because insecticides are blocked by that stage.
+
+### Changed
+
+- **A queued spray is cleared only by a spray that did all of it.** Logging anything on one of its crops used to delete it, with its other crops and products still to do.
+- **The tank size is kept with the app, not in one browser.** Every device doses for the same tank, and a spray logged from Home Assistant without a volume uses it instead of 4 gallons.
+- **`log_spray` and `queue_spray` refuse a rate unit GardenRX cannot work out**, and name the ones it can. It was read as fluid ounces per gallon.
+- **High wind is a warning in the planner.** It is the wind now, and the mix may be for tomorrow or already on the trees.
+- **A combination spray counts as coverage for both halves.** A fungicide and insecticide in one bottle used to count as the fungicide only, so the crop kept asking for an insecticide.
+- **Today says so when nothing is monitored.** An empty garden and one with every crop on As needed both read *All crops protected*.
+- **Needs Home Assistant 2024.4 or newer.** The integration never loaded on 2024.1 to 2024.3, though the app said it would.
+
+### Removed
+
+- **17 bundled labels that belonged to a different pesticide are gone.** View Label on Immunox, Bonide Sulfur, Gravex 20EW and Bonide horticultural oil opened another product's label. The manufacturer, safety notes, first aid and PPE copied from other products are gone too, and the page says when PPE is not on file.
+
+### Fixed
+
+- **Pre-harvest intervals match the labels for the products in the Catalog tab.** Several were far too short: Bonide Fruit Tree Spray said 1 day and its label says 7 to 21, Bonide Eight said 1 and its label up to 14 on fruit, and Sevin (zeta-cypermethrin) said 3 on apples and its label says 14. Where a label differs by crop, the longest interval in the crop group is used. A spray already in your log counts the corrected days, so a crop may read *Do not harvest* after this update.
+- **Rates and season limits come from the same labels.** Daconil, Ortho MAX, Immunox and Bonide Fruit Tree Spray were offered at more than their label allows on some crops, and one mix for two crop groups could go over the lower maximum.
+- **Products are not offered for crops their label does not name**, such as Bonide Eight on grapes or Ortho MAX on apples.
+- **The planner's weather rules work.** Sulfur in heat is blocked, and wind, rain, cold and heat are warned about. The planner never passed the forecast to its own rules.
+- **Combination sprays that hold an insecticide are blocked in bloom.** Bonide Fruit Tree Spray and Fruit Tree & Plant Guard were listed as fungicides only.
+- **Horticultural oil and neem oil are never mixed with captan or sulfur**, which their labels forbid, and sulfur is blocked on a crop within 14 days of oil.
+- **Captan on blackberries and raspberries counts a 3-day pre-harvest interval, and the berry rate stops at 4 lb an acre.** It counted 0 days and offered up to 6 lb.
+- **Soil drenches, granules and perimeter sprays are not offered as leaf sprays** in a tank mix.
+- **Horticultural oil keeps to its in-leaf rate** (3 tbsp a gallon) unless every crop in the mix is dormant. The dormant rate burns leaves.
+- **Crops with no varieties follow their group's season in the planner**, so a berry patch in bloom blocks insecticides too.
+- **The planner offers an insecticide for a crop that is due its first one.** Today asked for it and the planner did not.
+- **Log Spray on the History page dates the spray by your garden's day.** In a US evening it was dated tomorrow, and the pre-harvest interval did not show until then.
+- **Log Spray on the History page takes what was used out of stock** and clears the queued spray it carried out, like the planner. A box turns the stock off for an old spray.
+- **Editing a queued spray uses the label's unit and rate for a product you add**, shows both, and will not save a mix the planner blocks. An added product was saved as fluid ounces per gallon, twice the label for a tablespoon rate.
+- **A spray that could not be saved says so and stays on screen.** The History dialogs closed as if it had worked, a failed edit could leave a record with no products, and the planner showed the mix as queued or logged.
+- **The stock taken out matches the volume you typed.** The planner recorded your volume and deducted a full tank.
+- **The crop page names the tank its dose is for.** It always said 4 gallons, whatever your tank size.
+- **`log_spray` and `queue_spray` without a rate use the lowest label maximum of the crops named**, not the first crop's.
+- **Editing a spray dosed per acre or per 1000 sq ft in fluid ounces shows the right unit.** The list lacked them and showed fluid ounces per gallon.
+- **A product counted in `ct` is left alone when a spray is logged**, like one counted in packets.
+- **The selected product can be read in the Dark theme** when editing a queued spray or a past one.
+- **A running pre-harvest interval is always shown.** It was hidden, and the crop read *Clear*, for a crop with no varieties, for a variety without a known harvest window, and outside the usual harvest months.
+- **Harvest windows fit gardens south of the equator.** They stayed northern, so a crop in harvest read *Still developing* and its pre-harvest interval was never shown.
+- **Harvest totals and charts are this year's.** They added up every year ever logged, against one year of spray cost.
+- **Picks keep their day in New Zealand and other places twelve hours or more ahead of UTC.** They showed a day late, and a 31 December pick counted in the new year.
+- **A product's *Used this season* counts this year's sprays on one crop**, and names the crop nearest its label maximum. It counted every spray ever logged on every crop.
+- **A crop without varieties is no longer called Ornamental** on the Crops page.
+- **The forecast stays yours after a reboot.** GardenRX starts before Home Assistant does, and used its built-in location and time zone in North Carolina until the next restart. It now keeps the last location Home Assistant gave.
+- **Missing rain history is no longer read as a drought.** When the rain service refused, Weather said *Drought* and *Water now*, and rain on a spray was not counted. Rain now comes with the forecast, and Today says so when neither could be read.
+- **Undo on the garden map keeps to the map you are looking at.** After switching maps, undo deleted what was on the open one and put the other map's elements there.
+- **A change that was not saved says so.** The garden map, the crop page and the stock list closed their dialogs and said nothing when a save failed. Each now shows the error and keeps what you typed.
+- **Merging elements on the map keeps their notes,** and duplicating a merged element keeps its shape. The notes were lost, and the copy became a plain rectangle.
+- **A growth stage you set by hand ends with its season.** Bloom set in April still said *in bloom, no insecticide* in July and until late autumn. It now holds while the stage could last (30 days for bloom) and then the calendar takes over.
+- **The harvest card logs on today's date.** On a tablet left open, it kept the day the dashboard was opened on and logged every later pick there.
+- **The pest guide no longer gives pre-harvest days that contradict the label.** It gave Sevin's days for an ingredient the Sevin in the product list does not contain. The days now come only from the product's own label, and the peach leaf curl advice no longer suggests mixing copper with sulfur, which harms the tree.
+- **See treatments in the pest guide opens the products labelled for that crop.** It searched for one ingredient, and often found nothing.
+- **Treatment history on the crop page gives the real number of sprays.** It never counted past five.
+- **Weather no longer says *Zone 7b* for every garden.**
+- **A year-round herb such as rosemary counts as in season all year.** Its harvest window was not understood.
+- **The Spray history's rain since a spray is right when filtered by area.** It missed a later spray the filter had hidden.
+- **Log Harvest starts on the unit you last used for that crop.** It always started on lb.
+- **Log Harvest waits for a date.** With the date emptied the button did nothing.
+- **A map element keeps the crop you choose for it.** A crop without varieties, or with *No specific variety*, was saved as a plain planting bed.
+- **The map's template editor offers the types the map has.** Four of its seven were unknown to the map. The legend under the map now lists beds too.
+- **Today and Weather keep up on a screen left open.** They read again every 15 minutes, and when you come back to them. A wall tablet showed the day it was opened on.
+- **Undo after removing a queued spray keeps its planned date.**
+- **The harvest sensors start a new season on 1 January in Home Assistant's statistics.** The new year was counted as minus the whole last season.
+- **The harvest card shows the unit you chose for its sensor.** It wrote lb after a figure in kg.
+- **An app reinstalled from another repository is followed.** It has a new address, and Home Assistant refused the news of it, so the sensors stayed unavailable.
+
 ## 0.2.35
 
 ### Security

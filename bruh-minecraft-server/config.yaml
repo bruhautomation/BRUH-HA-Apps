@@ -1,7 +1,7 @@
 ---
 name: "BRUH Minecraft"
 description: "Rock-solid Minecraft Java Edition server with ingress panel, RCON, git world backups, auto-updates, plugin management, and deep Home Assistant integration"
-version: "1.21.8"
+version: "1.22.0"
 slug: "bruh_minecraft_server"
 init: false
 
@@ -31,6 +31,10 @@ apparmor: true
 # Boot policy
 boot: auto
 startup: services
+# How long a stop may take before the container is killed. Saving a large world
+# on a slow disk takes longer than the Supervisor's default of ten seconds;
+# run.sh waits up to 100.
+timeout: 120
 stage: experimental
 
 # Restart the add-on if the panel stops answering. /api/health is the one
@@ -39,19 +43,22 @@ stage: experimental
 # called from.
 watchdog: "http://[HOST]:[PORT:8099]/api/health"
 
-# Keep the RCON password out of Home Assistant backups. Worlds and
-# backups themselves are the point of backing this add-on up; the
-# generated admin credential is not, and HA backups are unencrypted
-# unless the user opts in.
+# Keep this add-on's own copy of the RCON password and the console log out
+# of its Home Assistant backup. Minecraft reads the password from each
+# world's server.properties under /config, so a backup that holds Home
+# Assistant's configuration folder does hold it (DOCS.md, Security).
 backup_exclude:
   - panel/rcon.secret
   - panel/console.log
 
 # The panel writes options back through the Supervisor.
-homeassistant: "2023.6.0"
+homeassistant: "2024.11.0"
 
 # Web interface configuration (ingress panel)
 ingress: true
+# Without this the Supervisor reads a whole POST first and refuses one over
+# 16 MB, which is most world zips and resource packs.
+ingress_stream: true
 ingress_port: 8099
 panel_icon: mdi:minecraft
 panel_title: "Minecraft"
@@ -274,15 +281,14 @@ options:
   auto_quarantine_duplicates: true
   # plugins: list of Bukkit plugin .jar URLs to install every boot into
   # the active world's plugins/ folder (Paper/Purpur/Folia only — Fabric
-  # and Forge mods go in plugins/ manually or via the Dockerfile).
-  # Two accepted shapes — pick whichever is easier:
+  # and Forge mods go in the world's mods/ folder by hand).
   #
   #   plugins:
   #     - url: https://.../Essentials.jar
   #       name: Essentials.jar          # optional filename on disk
-  #     - https://.../ViaVersion.jar    # shorthand — plain URL string
+  #     - url: https://.../ViaVersion.jar
   #
-  # You can mix the two in one list. Downloads use If-Modified-Since so
+  # Downloads use If-Modified-Since so
   # unchanged files aren't re-fetched on every restart. Bad URLs (404,
   # HTML rate-limit bodies, non-ZIP content) are skipped with a warning
   # and the server still starts. To remove a plugin permanently, remove the
@@ -297,8 +303,9 @@ options:
   # SCOPE: these toggles are GLOBAL — they apply to whichever world is
   # currently active. When you switch worlds, the same set is installed into
   # the new world's plugins/ folder on boot, so every world gets the same
-  # plugin lineup. (For per-world plugin differences, delete jars from a
-  # specific world via the panel's Plugins tab while that world is active.)
+  # plugin lineup. (For per-world plugin differences, turn the plugin off on
+  # the panel's Add-ons tab while that world is active; a deleted jar comes
+  # back at the next start.)
   #
   # DEPENDENCIES are auto-enforced: enabling EssentialsX Chat auto-enables
   # EssentialsX, and enabling ViaBackwards auto-enables ViaVersion (it
@@ -306,12 +313,12 @@ options:
   # which.
   #
   # DUPLICATES: if you also add a matching plugin URL to the `plugins:` list
-  # above, the popular installer skips it on the next boot (so you don't end
-  # up with two copies of the same jar). The duplicate-jar quarantine
+  # above or install it from the panel's Add-ons tab, the popular installer
+  # leaves your copy alone (so you don't end up with two of the same jar). The duplicate-jar quarantine
   # (`auto_quarantine_duplicates`) is a second safety net.
   #
   # Toggling back to false does NOT remove the jar — delete it from the
-  # panel's Plugins tab to remove.
+  # panel's Add-ons tab to remove.
   # ── ESSENTIAL — leave these on (cross-version protocol bridges) ──────
   # ViaVersion lets clients on a NEWER Minecraft version connect to an older
   # server; ViaBackwards lets OLDER clients connect to a newer server.
@@ -326,16 +333,16 @@ options:
   install_viabackwards: true
 
   # ── OPTIONAL plugins — opt in to what you actually want ──────────────
-  install_essentialsx: false         # /home, /sethome, /tpa, /spawn, /warp, /heal, /feed, /kit, mute/jail, economy. The "everyday QoL" pack.
+  install_essentialsx: false         # /home, /sethome, /tpa, /warp, /heal, /feed, /kit, mute/jail, economy. The "everyday QoL" pack.
   install_essentialsx_chat: false    # Chat formatting + per-group prefixes (e.g. coloured names, [Admin] tags). Pairs with LuckPerms. NEEDS EssentialsX (auto-enabled).
   install_luckperms: false           # The standard permissions manager — groups, per-command permissions, chat prefixes. The "give my mods access to /kick but not /op" plugin.
   install_worldedit: false           # In-game mass block editing for builders: //wand selects a region, then //set / //copy / //paste / //replace / //cyl / terrain smoothing. The plugin for creative servers.
   install_coreprotect: false         # Block-history "forensics": logs every place/break/container/chat. `/co lookup` shows who did what; `/co rollback time:1h player:Bob` undoes a griefing spree. Essential on any open server.
   install_griefprevention: false     # Player-driven land protection: each player gets a golden shovel and claims land by clicking corners; their claim is auto-protected from other players. Great for survival multiplayer with strangers.
-  install_mcmmo: false               # RPG-style skills (mining, woodcutting, swords, archery, …). Players level them by doing the activity; higher levels unlock perks. Adds long-term progression to plain survival.
+  install_mcmmo: false               # Installs nothing: mcMMO is not published on Modrinth. Put the address of its jar in `plugins:` instead.
   install_chestsort: false           # Auto-sort chests/inventories on click or open. Pure quality-of-life, zero downside.
-  install_veinminer: false           # Sneak + break one ore mines the whole vein in a single action. Saves your wrists.
-  install_spark: false               # Performance profiler. `/spark profiler` tells you which plugin or chunk is causing TPS lag. Reach for it when "the server feels slow".
+  install_veinminer: false           # Break one ore to mine the whole vein in a single action. Saves your wrists.
+  install_spark: false               # Installs nothing: Modrinth has no Bukkit build. Paper and Purpur have spark built in from Minecraft 1.21 on: run `/spark profiler start` when "the server feels slow".
 
   # ──────────────────────────────────────────────────────────────────────
   # Add-on logging

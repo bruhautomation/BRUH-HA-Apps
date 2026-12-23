@@ -49,6 +49,10 @@ export interface WeatherData {
 const WEATHER_FRESH_MS = 10 * 60 * 1000;
 /** How old a reading may be and still stand in when Open-Meteo cannot answer. */
 const WEATHER_STALE_MS = 2 * 60 * 60 * 1000;
+/** How long Open-Meteo may take before the last reading stands in. */
+const WEATHER_TIMEOUT_MS = 10 * 1000;
+/** Days of past rain asked for with the forecast. */
+const RAIN_HISTORY_DAYS = 30;
 
 type WeatherMemo = { at: number; data: WeatherData | null; pending: Promise<WeatherData> | null };
 
@@ -93,27 +97,24 @@ export async function fetchWeather(): Promise<WeatherData> {
  * and 30-day hourly precipitation history.
  */
 async function fetchWeatherNow(): Promise<WeatherData> {
-  // Current + forecast
-  const forecastUrl = `https://api.open-meteo.com/v1/forecast?latitude=${LOCATION.lat}&longitude=${LOCATION.lon}&current=temperature_2m,relative_humidity_2m,wind_speed_10m,precipitation,weather_code,is_day&hourly=temperature_2m,relative_humidity_2m,wind_speed_10m,precipitation,weather_code,is_day&daily=temperature_2m_max,temperature_2m_min,precipitation_sum,precipitation_probability_max,wind_speed_10m_max,weather_code,sunrise,sunset&temperature_unit=fahrenheit&wind_speed_unit=mph&precipitation_unit=inch&forecast_days=7&timezone=${encodeURIComponent(LOCATION.timezone)}`;
+  // Current, forecast and the past 30 days' rain in one request, so rain that
+  // could not be read is a failed reading and never thirty dry days.
+  const forecastUrl = `https://api.open-meteo.com/v1/forecast?latitude=${LOCATION.lat}&longitude=${LOCATION.lon}&current=temperature_2m,relative_humidity_2m,wind_speed_10m,precipitation,weather_code,is_day&hourly=temperature_2m,relative_humidity_2m,wind_speed_10m,precipitation,weather_code,is_day&daily=temperature_2m_max,temperature_2m_min,precipitation_sum,precipitation_probability_max,wind_speed_10m_max,weather_code,sunrise,sunset&temperature_unit=fahrenheit&wind_speed_unit=mph&precipitation_unit=inch&past_days=${RAIN_HISTORY_DAYS}&forecast_days=7&timezone=${encodeURIComponent(LOCATION.timezone)}`;
 
-  // Historical precipitation (past 30 days), through yesterday on the
-  // garden's calendar: today's hours come from the forecast below, so a UTC
-  // "yesterday" that is already the garden's today would count them twice.
   const now = new Date();
   const today = gardenStamp(now).slice(0, 10);
-  const dayBefore = (date: string, n: number) =>
-    new Date(Date.parse(`${date}T12:00:00Z`) - n * 86400000).toISOString().slice(0, 10);
-  const histStart = dayBefore(today, 30);
-  const histEnd = dayBefore(today, 1);
 
-  const histUrl = `https://archive-api.open-meteo.com/v1/archive?latitude=${LOCATION.lat}&longitude=${LOCATION.lon}&start_date=${histStart}&end_date=${histEnd}&hourly=precipitation&precipitation_unit=inch&timezone=${encodeURIComponent(LOCATION.timezone)}`;
-
-  const [forecastRes, histRes] = await Promise.all([fetch(forecastUrl), fetch(histUrl)]);
+  const forecastRes = await fetch(forecastUrl, { signal: AbortSignal.timeout(WEATHER_TIMEOUT_MS) });
 
   if (!forecastRes.ok) throw new Error(`Weather forecast fetch failed: ${forecastRes.status}`);
 
   const forecast = await forecastRes.json();
-  const hist = histRes.ok ? await histRes.json() : null;
+  // The past days come first, so today is found by its date.
+  const hourlyTimes: string[] = forecast.hourly.time;
+  const dailyTimes: string[] = forecast.daily.time;
+  const firstHour = hourlyTimes.findIndex((t) => t.slice(0, 10) >= today);
+  const firstDay = dailyTimes.findIndex((t) => t >= today);
+  if (firstHour < 0 || firstDay < 0) throw new Error('Weather forecast ends before today');
 
   // Parse current conditions
   const current: CurrentConditions = {
@@ -127,9 +128,8 @@ async function fetchWeatherNow(): Promise<WeatherData> {
   };
 
   // Parse hourly forecast (next 72 hours)
-  const hourly: HourlyForecast[] = forecast.hourly.time
-    .slice(0, 72)
-    .map((time: string, i: number) => ({
+  const hourly: HourlyForecast[] = hourlyTimes
+    .map((time, i) => ({
       time,
       temp: forecast.hourly.temperature_2m[i],
       windSpeed: forecast.hourly.wind_speed_10m[i],
@@ -137,20 +137,23 @@ async function fetchWeatherNow(): Promise<WeatherData> {
       precipitation: forecast.hourly.precipitation[i],
       weatherCode: forecast.hourly.weather_code[i],
       isDay: dayFlag(forecast.hourly.is_day?.[i]),
-    }));
+    }))
+    .slice(firstHour, firstHour + 72);
 
   // Parse daily forecast
-  const daily: DailyForecast[] = forecast.daily.time.map((date: string, i: number) => ({
-    date,
-    tempHigh: forecast.daily.temperature_2m_max[i],
-    tempLow: forecast.daily.temperature_2m_min[i],
-    precipSum: forecast.daily.precipitation_sum[i],
-    precipChance: forecast.daily.precipitation_probability_max?.[i] ?? 0,
-    windSpeedMax: forecast.daily.wind_speed_10m_max[i],
-    weatherCode: forecast.daily.weather_code[i],
-    sunrise: forecast.daily.sunrise?.[i],
-    sunset: forecast.daily.sunset?.[i],
-  }));
+  const daily: DailyForecast[] = dailyTimes
+    .map((date, i) => ({
+      date,
+      tempHigh: forecast.daily.temperature_2m_max[i],
+      tempLow: forecast.daily.temperature_2m_min[i],
+      precipSum: forecast.daily.precipitation_sum[i],
+      precipChance: forecast.daily.precipitation_probability_max?.[i] ?? 0,
+      windSpeedMax: forecast.daily.wind_speed_10m_max[i],
+      weatherCode: forecast.daily.weather_code[i],
+      sunrise: forecast.daily.sunrise?.[i],
+      sunset: forecast.daily.sunset?.[i],
+    }))
+    .slice(firstDay);
 
   // One daylight rule for everything: the garden's own sunrise and sunset on
   // its own clock, so Today, Weather and the spray grid cannot disagree. The
@@ -162,31 +165,15 @@ async function fetchWeatherNow(): Promise<WeatherData> {
       daylightBetween(h.time.slice(0, 16), addMinutes(h.time.slice(0, 16), 60), daily) ?? h.isDay;
   }
 
-  // Parse precipitation history
-  const precipHistory: Array<{ time: string; precipitation: number }> = [];
-  if (hist?.hourly?.time) {
-    for (let i = 0; i < hist.hourly.time.length; i++) {
-      precipHistory.push({
-        time: hist.hourly.time[i],
-        precipitation: hist.hourly.precipitation[i] || 0,
-      });
-    }
-  }
-  // Also include today's hours that are over, from the forecast. Its stamps
-  // are on the garden's clock, so they are compared with the garden's clock,
-  // not parsed on the server's (each hour's amount fell in the hour before its
-  // stamp, so the current hour's stamp is the last one over: `rainAhead`
-  // counts the hours after it as still to come).
+  // Rain so far: every hour that is over. The stamps are on the garden's clock,
+  // so they are compared with the garden's clock, not parsed on the server's
+  // (each hour's amount fell in the hour before its stamp, so the current
+  // hour's stamp is the last one over: `rainAhead` counts the hours after it as
+  // still to come).
   const nowHour = gardenStamp(now).slice(0, 13);
-  for (let i = 0; i < Math.min(24, forecast.hourly.time.length); i++) {
-    const stamp: string = forecast.hourly.time[i];
-    if (stamp.slice(0, 10) === today && stamp.slice(0, 13) <= nowHour) {
-      precipHistory.push({
-        time: forecast.hourly.time[i],
-        precipitation: forecast.hourly.precipitation[i] || 0,
-      });
-    }
-  }
+  const precipHistory = hourlyTimes
+    .map((time, i) => ({ time, precipitation: forecast.hourly.precipitation[i] || 0 }))
+    .filter((h) => h.time.slice(0, 13) <= nowHour);
 
   return { current, hourly, daily, precipHistory };
 }
@@ -718,6 +705,21 @@ function nextWetHour(hourly: HourlyForecast[], now: Date): { hours: number; star
  */
 export function hoursUntilRain(hourly: HourlyForecast[], now: Date = new Date()): number | null {
   return nextWetHour(hourly, now)?.hours ?? null;
+}
+
+/**
+ * The highest forecast temperature (°F) over the next `hours` hours, the current
+ * one included, or null with no forecast. From now rather than from midnight, so
+ * an evening spray is judged by the afternoon it will meet, not the one it missed.
+ */
+export function highAhead(
+  hourly: HourlyForecast[],
+  hours = 24,
+  now: Date = new Date()
+): number | null {
+  const nowHour = gardenStamp(now).slice(0, 13);
+  const ahead = hourly.filter((h) => h.time.slice(0, 13) >= nowHour).slice(0, hours);
+  return ahead.length > 0 ? Math.max(...ahead.map((h) => h.temp)) : null;
 }
 
 /**

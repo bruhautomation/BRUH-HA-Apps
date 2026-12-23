@@ -107,11 +107,57 @@ describe('log_spray', () => {
 
   it('clears a queued spray for the same crop, as the planner does', async () => {
     const { db, crop, product } = await garden();
-    const { data: q } = await db.from('queued_sprays').insert({ notes: 'cover' }).select().single();
+    const { data: q } = await db
+      .from('queued_sprays')
+      .insert({ notes: 'cover', created_at: '2026-07-14T12:00:00Z' })
+      .select()
+      .single();
     await db.from('queued_spray_crops').insert({ queued_spray_id: q!.id, crop_id: crop.id });
     const res = await ACTIONS.log_spray(db, { crop: 'Apples', product: product.brand }, NOW, TZ);
     expect(ok(res).cleared_queued).toEqual([q!.id]);
     expect((await db.from('queued_sprays').select('*')).data).toHaveLength(0);
+  });
+
+  it('leaves a queued spray alone when part of it is still to be done', async () => {
+    const { db, crop, pears, product } = await garden();
+    const queue = async (crops: number[], products: number[], planned_date: string) => {
+      const { data: q } = await db
+        .from('queued_sprays')
+        .insert({ planned_date, created_at: '2026-07-14T12:00:00Z' })
+        .select()
+        .single();
+      for (const crop_id of crops)
+        await db.from('queued_spray_crops').insert({ queued_spray_id: q!.id, crop_id });
+      for (const product_id of products)
+        await db.from('queued_spray_products').insert({ queued_spray_id: q!.id, product_id });
+      return q!.id;
+    };
+    const { data: other } = await db.from('products').select('*').neq('id', product.id).limit(1);
+    const bothCrops = await queue([crop.id, pears.id], [product.id], '2026-07-15');
+    const otherProduct = await queue([crop.id], [other![0].id], '2026-07-15');
+    const nextRound = await queue([crop.id], [product.id], '2026-07-29');
+    const thisRound = await queue([crop.id], [product.id], '2026-07-15');
+    const res = await ACTIONS.log_spray(db, { crop: 'Apples', product: product.brand }, NOW, TZ);
+    expect(ok(res).cleared_queued).toEqual([thisRound]);
+    const { data: left } = await db.from('queued_sprays').select('*').order('id');
+    expect(left!.map((q) => q.id)).toEqual([bothCrops, otherProduct, nextRound]);
+  });
+
+  it('refuses a rate unit it cannot work out, and reads one spelled another way', async () => {
+    const { db, product } = await garden();
+    const log = (rate_unit: string) =>
+      ACTIONS.log_spray(
+        db,
+        { crop: 'Apples', product: product.brand, rate: 1, rate_unit },
+        NOW,
+        TZ
+      );
+    expect(refused(await log('cups/gal'))).toMatch(/not a rate unit.*tbsp\/gal/);
+    expect(refused(await log('fl oz/25 gal'))).toMatch(/not a rate unit/);
+    expect((await db.from('spray_events').select('*')).data).toHaveLength(0);
+    expect(ok(await log('Tbsp per gallon')).products).toEqual([
+      { product: product.brand, rate: 1, rate_unit: 'tbsp/gal' },
+    ]);
   });
 
   it('refuses with a sentence naming what is wrong, and writes nothing', async () => {

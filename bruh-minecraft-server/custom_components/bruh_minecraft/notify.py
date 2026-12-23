@@ -6,23 +6,23 @@ use for phone pushes, Slack, etc.
 
 Delegates to the add-on via the file-IPC bridge — which in turn issues
 `/tellraw` (for structured title + message) or `/say` (plain broadcast).
+With the server off the entity is unavailable, so Home Assistant leaves it out
+and the automation goes on; a message the running server did not take is an
+error, as it is for the services.
 """
 from __future__ import annotations
 
 import json
-import logging
 
 from homeassistant.components.notify import NotifyEntity, NotifyEntityFeature
 from homeassistant.config_entries import ConfigEntry
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers.entity_platform import AddEntitiesCallback
 
-from .bridge import send_request
+from .bridge import ask
 from .const import DOMAIN
 from .coordinator import BruhMinecraftCoordinator
 from .entity import BruhMinecraftEntity
-
-_LOGGER = logging.getLogger(__name__)
 
 
 async def async_setup_entry(
@@ -43,6 +43,11 @@ class BruhMinecraftNotify(BruhMinecraftEntity, NotifyEntity):
 
     def __init__(self, coordinator: BruhMinecraftCoordinator) -> None:
         super().__init__(coordinator, "notify")
+
+    @property
+    def available(self) -> bool:
+        return super().available and bool(
+            self.stats.get("reachable") or self.stats.get("rcon_ok"))
 
     async def async_send_message(
         self,
@@ -73,7 +78,4 @@ class BruhMinecraftNotify(BruhMinecraftEntity, NotifyEntity):
             sanitized = message.replace("\n", " ").replace("\r", " ")[:256]
             command = f"say {sanitized}"
 
-        try:
-            await send_request("command", {"command": command})
-        except Exception:  # noqa: BLE001 — log and continue; notify must not raise
-            _LOGGER.exception("Failed to broadcast Minecraft message")
+        await ask("command", {"command": command, "announce": True})

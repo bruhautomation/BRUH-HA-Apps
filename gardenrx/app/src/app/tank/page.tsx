@@ -18,6 +18,7 @@ import { fetchWeather, findBestSprayWindows, getCurrentSprayRating } from '@/lib
 import { cropStages, groupStages } from '@/lib/coverage-season';
 import { cropSeasonState, cropStatusWord, type SeasonState } from '@/lib/crop-season-state';
 import { applyPhenology } from '@/lib/phenology';
+import type { PhenologicalStage } from '@/lib/database.types';
 import { SprayPlanner } from '@/components/spray-planner/index';
 import { SectionTabs, SPRAY_TABS } from '@/components/shell/section-tabs';
 import { PageShell } from '@/components/ui/page-shell';
@@ -73,8 +74,12 @@ export default async function TankPage(props: PageProps<'/tank'>) {
   const seasonStates: Record<number, SeasonState> = {};
   // Each crop's status in the Crops list's own word, from the one helper.
   const statusWords: Record<number, string | null> = {};
+  // And its stages, for the planner's bloom and dormancy rules: the browser
+  // cannot work them out itself, since it does not know the hemisphere.
+  const stagesByCrop: Record<number, PhenologicalStage[]> = {};
   for (const crop of crops) {
     const stages = cropStages(crop.id, varieties, effectiveStages, groupStage(crop.crop_group_id));
+    stagesByCrop[crop.id] = stages;
     statusWords[crop.id] = cropStatusWord({
       name: crop.name,
       groupName: crop.crop_group_id ? (groupName.get(crop.crop_group_id) ?? null) : null,
@@ -130,6 +135,7 @@ export default async function TankPage(props: PageProps<'/tank'>) {
         initialCropIds={initialCropIds}
         seasonStates={seasonStates}
         statusWords={statusWords}
+        cropStages={stagesByCrop}
       />
     </PageShell>
   );

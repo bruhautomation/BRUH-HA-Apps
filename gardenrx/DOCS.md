@@ -9,15 +9,29 @@
    *Discovered*. Press **Add**. The sensors, services and cards are now there.
 
 The first start loads the product and label catalog. Your own crops,
-varieties, sprays, harvests and stock start empty: add crops on the **Crops**
-page and products to **Inventory**, and the Today page fills in from there.
+varieties, sprays, harvests and stock start empty: add crops and their
+varieties on the **Crops** page and the products you own under **Products ›
+Your stock**.
+
+A new crop starts on **As needed**, which Today never shows as due. On the
+crop's page, under **Protection coverage**, set Fungicide and Insecticide to
+**Monitored** for the crops you spray on a schedule.
+
+Growth stages follow the usual dates for USDA zones 7b–8a in North Carolina,
+moved six months south of the equator. When a tree or berry of yours blooms
+earlier or later, set its bloom stage on the variety that day: insecticides are
+blocked while any crop is in bloom, and GardenRX goes by the stage. The
+calendar gives a bloom only to apples and pears, stone fruit, berries, grapes
+and pawpaw. Squash, beans and other vegetables are never counted as in bloom
+unless you set it, so look for bees before you spray them.
 
 ## Where the data is
 
 Everything is in one file, `gardenrx.db`, in the add-on's own data folder.
 It is included in Home Assistant backups and restored with them; there is no
-database server to run. The catalog is only ever *added* to on an update — a
-product you edited keeps your edit.
+database server to run. An update adds to the catalog and corrects a value
+GardenRX itself shipped wrong, only where it is still that value — a product
+you edited keeps your edit.
 
 ## Location
 
@@ -25,16 +39,19 @@ Forecasts, rainfall and the time of day use the latitude, longitude and time
 zone set in **Settings → System → General**. Turn off *Use Home Assistant's
 location* to use the location built into GardenRX instead.
 
+After a reboot GardenRX starts before Home Assistant does, so it keeps the last
+location it was given and uses that until Home Assistant answers a later start.
+
 ## Sensors
 
 | Sensor | State | Attributes the cards read |
 |---|---|---|
-| Harvest this year | pounds picked this calendar year | `by_crop`, `recent` (each pick with its `id`), `crops` (with varieties), `total_value` |
-| Harvest value this year | dollars, at each crop's $/lb | |
-| Last spray | the date | `days_ago`, `products`, `crops`, `queued`, `phi` |
+| Harvest this year | pounds picked this calendar year | `year`, `picks`, `by_crop`, `recent` (each pick with its `id`), `crops` (with varieties), `units`, `total_value` |
+| Harvest value this year | dollars, at each crop's $/lb | `year` |
+| Last spray | the date | `days_ago`, `summary`, `count` (sprays that day), `products`, `crops`, `this_year`, `this_year_text`, `recent`, `queued`, `phi` |
 | Queued sprays | how many | `queued` (each with its `id`) |
 | Crops in a pre-harvest interval | how many | `crops` (days left, the date it clears, the product) |
-| Treatments running low | how many are at 20% or less | `items` (every product in stock) |
+| Treatments running low | how many are at 20% or less | `items` (every product in stock), `low_pct` |
 
 A count is valued with the crop's *average weight each* and its $/lb, the same
 as the Harvest page.
@@ -47,23 +64,30 @@ as the Harvest page.
   response's `phi_warning` says so.
 - **`gardenrx.delete_harvest`** — `id`.
 - **`gardenrx.complete_queued_spray`** — `id`, and optionally
-  `volume_gallons` and `date`. Logs the spray, removes it from the queue and
-  takes what it used out of inventory, exactly as **Log this spray** on the
-  Spray page does.
+  `volume_gallons` (left out, the tank size in the app's Settings) and
+  `date`. Logs the spray, removes it from the queue and
+  takes what it used out of stock, exactly as **Log Spray** on the Spray page
+  does.
 - **`gardenrx.delete_queued_spray`** — `id`.
 - **`gardenrx.log_spray`** — a spray that was not queued: `product` (one or
   a list, by name or id) and `crop` (one or a list) or `area` (`Orchard`,
   `Garden`, `Landscape`), and optionally `rate`, `rate_unit`,
-  `volume_gallons`, `date` and `notes`. Without a rate it uses the label's
-  rate for those crops. A queued spray for the same crops is cleared and what
-  the spray used comes out of stock, as the Spray page's Log does; a product
-  not labelled for a crop is saved and `label_warning` says so.
+  `volume_gallons`, `date` and `notes`. Without a rate it uses the lowest
+  label maximum among those crops. `rate_unit` is one GardenRX can work out
+  (`fl oz/gal`, `tbsp/gal`, `lb/acre`, ...); any other is refused with the
+  list. A queued spray it carried out, meaning all of its crops and products,
+  is cleared and what the spray used comes out of stock, as the Spray page's
+  Log does. The spray is saved either way: `label_warning` says when a product
+  is not labelled for a crop, when a crop has no group so its label cannot be
+  checked, when the planner would have blocked the mix (in bloom, products that
+  must not share a tank, chlorothalonil on peaches with fruit on the tree), and
+  when a product has reached its label's season maximum.
 - **`gardenrx.queue_spray`** — the same crops and products, and optionally
-  `planned_date` and `notes`. It shows on the Spray page and is finished with
-  `complete_queued_spray`.
+  `planned_date` and `notes`, with the same `label_warning`. It shows on the
+  Spray page and is finished with `complete_queued_spray`.
 - **`gardenrx.adjust_inventory`** — `product`, and either `change` (above
   zero adds, below zero takes out) or `quantity` (how much is on hand). A
-  product not stocked yet is added to the Stock page, counted in `unit` or in
+  product not stocked yet is added to **Your stock**, counted in `unit` or in
   the unit its label is sold in.
 - **`gardenrx.add_crop`** — `name`, and optionally `crop_group`. A crop the
   catalog knows gets its group without being told.
@@ -106,7 +130,7 @@ finds the GardenRX sensor itself.
 Each card is headed with what it shows (Last spray, Harvest and the year,
 Stock); `title:` replaces the heading, and `title: ""` leaves it off.
 
-Presses that change the record — **Delete** on a pick, **Mark sprayed** and
+Presses that change the record — the bin icon on a pick, **Mark sprayed** and
 **Remove** on a queued spray — take two taps, the second within four seconds.
 
 ### Morph

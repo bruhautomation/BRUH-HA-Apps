@@ -56,7 +56,11 @@ function ago(days) {
 function shortDate(iso) {
   if (!iso) return '';
   const d = new Date(String(iso).length <= 10 ? `${iso}T12:00:00Z` : iso);
-  return Number.isNaN(d.getTime()) ? '' : d.toLocaleDateString(undefined, { month: 'short', day: 'numeric' });
+  if (Number.isNaN(d.getTime())) return '';
+  // Noon UTC is how GardenRX writes a calendar day: read it as that day, not
+  // on this device's clock, where New Zealand would call it the day after.
+  const day = d.toISOString().endsWith('T12:00:00.000Z') ? { timeZone: 'UTC' } : {};
+  return d.toLocaleDateString(undefined, { month: 'short', day: 'numeric', ...day });
 }
 
 function todayLocal() {
@@ -267,7 +271,15 @@ class GardenHarvestCard extends GardenCard {
     super.setConfig({ show_form: true, crops: 6, recent: 5, ...(config || {}) });
     // `unit` stays empty until the person picks one: until then the box shows
     // the unit last used for the chosen crop, else the house's (`_unit`).
-    this._form = { crop: '', variety: '', weight: '', unit: '', date: todayLocal() };
+    this._form = { crop: '', variety: '', weight: '', unit: '', date: '', datedOn: '' };
+  }
+
+  /** The day the form logs on: the one picked, else today. A picked day holds
+   *  for the day it was picked on, so a card left open on a wall does not log
+   *  tomorrow's pick on it. */
+  _date() {
+    const f = this._form;
+    return f.date && f.datedOn === todayLocal() ? f.date : todayLocal();
   }
 
   /** The unit the form logs in: the one picked, else the one last used for
@@ -308,7 +320,7 @@ class GardenHarvestCard extends GardenCard {
     // The default Lovelace heading already names the year.
     const yearInHeading = !morph && cfg.title == null && !!a.year;
 
-    const totals = `<div class="hero"><span class="big">${num(s.state)} lb</span>
+    const totals = `<div class="hero"><span class="big">${num(s.state)} ${esc(a.unit_of_measurement || 'lb')}</span>
       <span class="muted">${money(a.total_value)} · ${a.picks || 0} pick${a.picks === 1 ? '' : 's'}${yearInHeading ? '' : ` in ${esc(a.year || '')}`}</span></div>`;
 
     const bars = byCrop.length ? `<div class="list">${byCrop.map((c) => `<div>
@@ -327,7 +339,7 @@ class GardenHarvestCard extends GardenCard {
           ${varieties.map((v) => `<option value="${v.id}" ${String(v.id) === String(f.variety) ? 'selected' : ''}>${esc(v.name)}</option>`).join('')}</select></span>` : ''}
         <span class="field"><input data-f="weight" type="number" inputmode="decimal" min="0" step="any" placeholder="Amount" aria-label="Amount" value="${esc(f.weight)}"></span>
         <span class="field pick"><select data-f="unit" aria-label="Unit">${(a.units || ['lb']).map((u) => `<option ${u === unit ? 'selected' : ''}>${esc(u)}</option>`).join('')}</select></span>
-        <span class="field"><input data-f="date" type="date" aria-label="Date" value="${esc(f.date)}"></span>
+        <span class="field"><input data-f="date" type="date" aria-label="Date" value="${esc(this._date())}"></span>
         <div class="actions log wide"><button class="primary" data-act="log" ${this._busy || needCrop || needWeight ? 'disabled' : ''}>Log harvest</button>
           <span class="muted hint" data-hint>${esc(this._logHint())}</span></div>
       </div></div>` : '';
@@ -363,9 +375,12 @@ class GardenHarvestCard extends GardenCard {
       el.addEventListener(ev, () => {
         this._form[el.dataset.f] = el.value;
         if (el.dataset.f === 'crop') this._form.variety = '';
+        if (el.dataset.f === 'date') this._form.datedOn = todayLocal();
         // Typing in the amount box only toggles the button; a full redraw
         // per keystroke would be wasted work.
         if (el.dataset.f === 'weight') {
+          const date = root.querySelector('[data-f="date"]');
+          if (date) date.value = this._date();
           const btn = root.querySelector('[data-act="log"]');
           const needWeight = !(Number(this._form.weight) > 0);
           if (btn) btn.disabled = this._busy || !this._form.crop || needWeight;
@@ -389,7 +404,7 @@ class GardenHarvestCard extends GardenCard {
   async _log() {
     const f = this._form;
     const unit = this._unit((this._sensor && this._sensor.attributes) || {});
-    const data = { crop: Number(f.crop), weight: Number(f.weight), unit, date: f.date };
+    const data = { crop: Number(f.crop), weight: Number(f.weight), unit, date: this._date() };
     if (f.variety) data.variety = Number(f.variety);
     const r = await this._call('log_harvest', data);
     if (!r) return;
@@ -500,7 +515,7 @@ class GardenInventoryCard extends GardenCard {
     }).join('');
     const list = items.length
       ? `<div class="section">${calm ? `<div class="label">Lowest of ${all.length} in stock</div>` : ''}<div class="list">${rows}</div></div>`
-      : morph || calm ? '' : '<div class="empty">Nothing in stock yet. Add products on the GardenRX panel\'s Inventory page.</div>';
+      : morph || calm ? '' : '<div class="empty">Nothing in stock yet. Add products in GardenRX under Products › Your stock.</div>';
     return `<div class="wrap">${this._heading(morph, 'Stock')}${head}${list}</div>`;
   }
 }

@@ -91,7 +91,7 @@
         },
         "volume_gallons": {
           "name": "Sprayer volume",
-          "description": "Gallons mixed. Left out, the panel's default sprayer size."
+          "description": "Gallons mixed. Left out, the tank size set in the panel's Settings."
         },
         "date": {
           "name": "Date",
@@ -111,7 +111,7 @@
     },
     "log_spray": {
       "name": "Log a spray",
-      "description": "Record a spray that was not queued, the same as the spray planner's Log: the spray is saved with its crops and products, a queued spray for the same crops is cleared, and what it used comes out of stock. A product not labelled for a crop is saved and the response says so.",
+      "description": "Record a spray that was not queued, the same as the spray planner's Log: the spray is saved with its crops and products, a queued spray it carried out (all of its crops and products) is cleared, and what it used comes out of stock. A product not labelled for a crop, or a mix the planner would block, is saved and the response says so.",
       "fields": {
         "crop": {
           "name": "Crops",
@@ -127,15 +127,15 @@
         },
         "rate": {
           "name": "Rate",
-          "description": "Optional. The rate, one for every product or one for each. Left out, the label's rate for these crops."
+          "description": "Optional. The rate, one for every product or one for each. Left out, the lowest label maximum among these crops."
         },
         "rate_unit": {
           "name": "Rate unit",
-          "description": "Optional. Such as fl oz/gal or tbsp/gal. Left out, the label's unit."
+          "description": "Optional. Such as fl oz/gal, tbsp/gal or lb/acre; a unit it cannot work out is refused. Left out, the label's unit."
         },
         "volume_gallons": {
           "name": "Sprayer volume",
-          "description": "Gallons mixed. Left out, the panel's default sprayer size."
+          "description": "Gallons mixed. Left out, the tank size set in the panel's Settings."
         },
         "date": {
           "name": "Date",
@@ -149,7 +149,7 @@
     },
     "queue_spray": {
       "name": "Queue a spray",
-      "description": "Plan a spray for later, the same as the spray planner's Queue. It shows on the planner and the queued sprays sensor, and Mark a queued spray done logs it.",
+      "description": "Plan a spray for later, the same as the spray planner's Queue. It shows on the planner and the queued sprays sensor, and Mark a queued spray done logs it. A mix the planner would block is queued and the response says so.",
       "fields": {
         "crop": {
           "name": "Crops",
@@ -165,11 +165,11 @@
         },
         "rate": {
           "name": "Rate",
-          "description": "Optional. The rate, one for every product or one for each. Left out, the label's rate for these crops."
+          "description": "Optional. The rate, one for every product or one for each. Left out, the lowest label maximum among these crops."
         },
         "rate_unit": {
           "name": "Rate unit",
-          "description": "Optional. Such as fl oz/gal or tbsp/gal. Left out, the label's unit."
+          "description": "Optional. Such as fl oz/gal, tbsp/gal or lb/acre; a unit it cannot work out is refused. Left out, the label's unit."
         },
         "planned_date": {
           "name": "Planned date",
@@ -183,7 +183,7 @@
     },
     "adjust_inventory": {
       "name": "Adjust stock",
-      "description": "Add to or take from the stock of a treatment, or say how much is on hand, the same as the Stock page. A product not stocked yet is added to the Stock page.",
+      "description": "Add to or take from the stock of a treatment, or say how much is on hand, the same as Your stock in the app. A product not stocked yet is added to it.",
       "fields": {
         "product": {
           "name": "Product",

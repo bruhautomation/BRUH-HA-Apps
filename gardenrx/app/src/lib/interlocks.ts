@@ -8,9 +8,12 @@ import type {
   SprayEventProduct,
   SprayEventCrop,
   CropGroup,
+  CropUse,
+  PhenologicalStage,
   TankMixRule,
 } from './database.types';
 import { INTERLOCK } from '@/config/thresholds';
+import { gardenStamp } from '@/lib/garden-clock';
 
 export type InterlockSeverity = 'block' | 'warning';
 
@@ -30,6 +33,13 @@ export interface InterlockState {
   varietyStages: VarietyStage[];
   productIngredientMap: Map<number, ActiveIngredient[]>;
   tankMixRules: TankMixRule[];
+  cropUses: CropUse[];
+  /**
+   * Each crop's stages by crop id (`cropStages`): its varieties', or its group's
+   * calendar stage for a crop with no varieties. From the server, which knows
+   * which hemisphere the garden is in.
+   */
+  cropStages: Record<number, PhenologicalStage[]>;
   // History
   sprayEvents: SprayEvent[];
   sprayEventProducts: SprayEventProduct[];
@@ -58,6 +68,7 @@ export function evaluateInterlocks(state: InterlockState): InterlockResult[] {
   results.push(...checkCaptanOnPears(state));
   results.push(...checkCopperAfterBudBreak(state));
   results.push(...checkCarbarylPostPetalFall(state));
+  results.push(...checkFruitOnTheTree(state));
   results.push(...checkSulfurHighTemp(state));
   results.push(...checkStreptomycinOutsideBloom(state));
   results.push(...checkSingleSiteBare(state));
@@ -81,16 +92,24 @@ function checkPollinatorInterlock(state: InterlockState): InterlockResult[] {
   if (!hasInsecticide) return [];
 
   // Check which varieties in the entire orchard are in bloom (orchard-wide
-  // bloom block). Index active crops + variety stages once so this is a single
+  // bloom block), and which crops with no varieties are by their group's
+  // calendar. Index active crops + variety stages once so this is a single
   // O(n) pass rather than re-running the same `.find()` lookups twice.
-  const activeCropIds = new Set(state.crops.filter((c) => c.is_active).map((c) => c.id));
+  const activeCrops = state.crops.filter((c) => c.is_active);
+  const activeCropIds = new Set(activeCrops.map((c) => c.id));
   const stageByVariety = new Map<number, string>();
   for (const s of state.varietyStages) {
     if (!stageByVariety.has(s.variety_id)) stageByVariety.set(s.variety_id, s.stage);
   }
-  const bloomNames = state.varieties
-    .filter((v) => activeCropIds.has(v.crop_id) && stageByVariety.get(v.id) === 'bloom')
-    .map((v) => v.name);
+  const withVarieties = new Set(state.varieties.map((v) => v.crop_id));
+  const bloomNames = [
+    ...state.varieties
+      .filter((v) => activeCropIds.has(v.crop_id) && stageByVariety.get(v.id) === 'bloom')
+      .map((v) => v.name),
+    ...activeCrops
+      .filter((c) => !withVarieties.has(c.id) && state.cropStages[c.id]?.includes('bloom'))
+      .map((c) => c.name),
+  ];
 
   if (bloomNames.length > 0) {
     return [
@@ -140,13 +159,7 @@ function checkCopperAfterBudBreak(state: InterlockState): InterlockResult[] {
   );
   if (cherryCrops.length === 0) return [];
 
-  const cherryVarieties = state.varieties.filter((v) =>
-    cherryCrops.some((c) => c.id === v.crop_id)
-  );
-  const pastDormant = cherryVarieties.some((v) => {
-    const vs = state.varietyStages.find((s) => s.variety_id === v.id);
-    return vs && vs.stage !== 'dormant';
-  });
+  const pastDormant = cherryCrops.some((c) => state.cropStages[c.id]?.some((s) => s !== 'dormant'));
 
   if (pastDormant) {
     return [
@@ -174,11 +187,9 @@ function checkCarbarylPostPetalFall(state: InterlockState): InterlockResult[] {
   if (appleCrops.length === 0) return [];
 
   // Check if any apple variety is within 30 days of petal fall
-  const appleVarieties = state.varieties.filter((v) => appleCrops.some((c) => c.id === v.crop_id));
-  const recentPetalFall = appleVarieties.some((v) => {
-    const vs = state.varietyStages.find((s) => s.variety_id === v.id);
-    return vs && (vs.stage === 'petal_fall' || vs.stage === 'fruit_set');
-  });
+  const recentPetalFall = appleCrops.some((c) =>
+    state.cropStages[c.id]?.some((s) => s === 'petal_fall' || s === 'fruit_set')
+  );
 
   if (recentPetalFall) {
     return [
@@ -193,12 +204,61 @@ function checkCarbarylPostPetalFall(state: InterlockState): InterlockResult[] {
   return [];
 }
 
+/** The stages between fruit formation and harvest. */
+const FRUIT_ON = new Set<PhenologicalStage>([
+  'fruit_set',
+  'green_fruit',
+  'cover_spray',
+  'pre_harvest',
+  'harvest',
+]);
+
+/**
+ * Why a label keeps this product off a crop while its fruit is on the tree, or
+ * null. These labels give a stage and no number of days, so no pre-harvest
+ * interval can say it.
+ */
+export function fruitStageLimit(
+  ingredients: ActiveIngredient[] | undefined,
+  crop: Crop,
+  groupName: string | undefined,
+  stages: PhenologicalStage[] | undefined
+): string | null {
+  if (!stages?.some((s) => FRUIT_ON.has(s))) return null;
+  const holds = (name: string) => ingredients?.some((i) => i.name.toLowerCase() === name);
+  if (holds('chlorothalonil') && groupName === 'Stone Fruit') {
+    return `Chlorothalonil must not be applied to stone fruit between fruit formation and harvest (${crop.name}).`;
+  }
+  if (holds('permethrin') && crop.name.toLowerCase().includes('apple')) {
+    return `Permethrin must not be applied to apples after petal fall (${crop.name}).`;
+  }
+  return null;
+}
+
+function checkFruitOnTheTree(state: InterlockState): InterlockResult[] {
+  const results: InterlockResult[] = [];
+  for (const crop of state.crops) {
+    if (!state.selectedCropIds.includes(crop.id)) continue;
+    const group = state.cropGroups.find((g) => g.id === crop.crop_group_id)?.name;
+    for (const p of state.selectedProducts) {
+      const explanation = fruitStageLimit(
+        state.productIngredientMap.get(p.id),
+        crop,
+        group,
+        state.cropStages[crop.id]
+      );
+      if (explanation) results.push({ severity: 'block', rule: 'Fruit on the tree', explanation });
+    }
+  }
+  return results;
+}
+
+/** Sulfur itself, as a whole word: rimsulfuron and the other herbicides are not it. */
+const holdsSulfur = (state: InterlockState, productId: number) =>
+  (state.productIngredientMap.get(productId) || []).some((i) => /\bsulfur\b/i.test(i.name));
+
 function checkSulfurHighTemp(state: InterlockState): InterlockResult[] {
-  const hasSulfur = state.selectedProducts.some((p) => {
-    const ingredients = state.productIngredientMap.get(p.id) || [];
-    return ingredients.some((i) => i.name.toLowerCase().includes('sulfur'));
-  });
-  if (!hasSulfur) return [];
+  if (!state.selectedProducts.some((p) => holdsSulfur(state, p.id))) return [];
 
   const highTemp = state.forecastHighTemp ?? state.currentTemp;
   if (highTemp && highTemp > INTERLOCK.sulfurMaxTemp) {
@@ -227,15 +287,7 @@ function checkStreptomycinOutsideBloom(state: InterlockState): InterlockResult[]
   });
   if (pomeStone.length === 0) return [];
 
-  const allInBloom = pomeStone.every((c) => {
-    const vs = state.varieties
-      .filter((v) => v.crop_id === c.id)
-      .some((v) => {
-        const s = state.varietyStages.find((s) => s.variety_id === v.id);
-        return s?.stage === 'bloom';
-      });
-    return vs;
-  });
+  const allInBloom = pomeStone.every((c) => state.cropStages[c.id]?.includes('bloom'));
 
   if (!allInBloom) {
     return [
@@ -250,9 +302,10 @@ function checkStreptomycinOutsideBloom(state: InterlockState): InterlockResult[]
 }
 
 function checkSingleSiteBare(state: InterlockState): InterlockResult[] {
+  // A fungicide rule: a multi-site fungicide does nothing for an insecticide.
   const singleSiteProducts = state.selectedProducts.filter((p) => {
     const ingredients = state.productIngredientMap.get(p.id) || [];
-    return ingredients.some((i) => i.is_single_site);
+    return ingredients.some((i) => i.is_single_site && i.type === 'fungicide');
   });
   if (singleSiteProducts.length === 0) return [];
 
@@ -315,11 +368,11 @@ function checkSeparationRules(state: InterlockState): InterlockResult[] {
             : null;
       if (!otherId) continue;
 
-      // Find last spray of the other product
+      // Find last spray of the other product on any crop this mix goes on
       const lastSpray = findLastSprayOfProduct(otherId, state);
       if (!lastSpray) continue;
 
-      const daysSince = daysBetween(new Date(lastSpray.date), state.now);
+      const daysSince = daysSinceSpray(lastSpray, state.now);
       if (daysSince < rule.separation_days) {
         const selected = state.selectedProducts.find((p) => p.id === selectedId);
         const otherProduct = [...state.selectedProducts, ...getProductsFromEvents(state)].find(
@@ -360,18 +413,22 @@ function checkWeatherWarnings(state: InterlockState): InterlockResult[] {
       explanation: `Wind speed ${state.windSpeed} mph — spray effectiveness may be reduced.`,
     });
   }
+  // A warning, not a block: it is the wind right now, and the mix may be for
+  // tomorrow, or already on the trees and only being written down.
   if (state.windSpeed && state.windSpeed > INTERLOCK.windBlock) {
     results.push({
-      severity: 'block',
+      severity: 'warning',
       rule: 'High wind',
-      explanation: `Wind speed ${state.windSpeed} mph — too windy to spray safely.`,
+      explanation: `Wind speed ${state.windSpeed} mph now — too windy to spray safely. Wait for it to drop.`,
     });
   }
-  if (state.hoursUntilRain !== null && state.hoursUntilRain > 0 && state.hoursUntilRain <= 24) {
+  // 0 is rain due within the hour (`hoursUntilRain`).
+  if (state.hoursUntilRain !== null && state.hoursUntilRain <= 24) {
+    const n = state.hoursUntilRain;
     results.push({
       severity: 'warning',
       rule: 'Rain approaching',
-      explanation: `Rain expected in ${state.hoursUntilRain} hours. Ensure products are rain-fast before then.`,
+      explanation: `Rain expected ${n < 1 ? 'within the hour' : `in ${n} hour${n === 1 ? '' : 's'}`}. Ensure products are rain-fast before then.`,
     });
   }
   if (state.currentTemp !== null) {
@@ -387,6 +444,26 @@ function checkWeatherWarnings(state: InterlockState): InterlockResult[] {
         severity: 'warning',
         rule: 'High temperature',
         explanation: `Current temp ${state.currentTemp}\u00b0F — phytotoxicity risk increases above ${INTERLOCK.tempHighWarning}\u00b0F.`,
+      });
+    }
+  }
+
+  // Each product's own temperature range, where its label gives one. Sulfur is
+  // left to its own rule above, which blocks.
+  const high = state.forecastHighTemp ?? state.currentTemp;
+  for (const p of state.selectedProducts) {
+    if (p.temp_min != null && state.currentTemp !== null && state.currentTemp < p.temp_min) {
+      results.push({
+        severity: 'warning',
+        rule: 'Too cold for the product',
+        explanation: `${p.brand} is for ${p.temp_min}\u00b0F and warmer. It is ${state.currentTemp}\u00b0F now.`,
+      });
+    }
+    if (p.temp_max != null && !holdsSulfur(state, p.id) && high !== null && high > p.temp_max) {
+      results.push({
+        severity: 'warning',
+        rule: 'Too hot for the product',
+        explanation: `${p.brand} is for ${p.temp_max}\u00b0F and cooler. Forecast high: ${high}\u00b0F.`,
       });
     }
   }
@@ -421,21 +498,76 @@ function checkRotationWarnings(state: InterlockState): InterlockResult[] {
   return results;
 }
 
-function checkMaxAppsWarning(_state: InterlockState): InterlockResult[] {
-  // Would check crop_uses.max_apps_per_season against spray history counts.
-  // Requires crop_uses data to be passed in — will wire when pages are built.
-  return [];
+/** The label's most applications in a season, counted per crop over this garden year. */
+function checkMaxAppsWarning(state: InterlockState): InterlockResult[] {
+  const results: InterlockResult[] = [];
+  for (const product of state.selectedProducts) {
+    for (const cropId of state.selectedCropIds) {
+      const crop = state.crops.find((c) => c.id === cropId);
+      if (!crop) continue;
+      const max = state.cropUses.find(
+        (cu) => cu.product_id === product.id && cu.crop_group_id === crop.crop_group_id
+      )?.max_apps_per_season;
+      if (max == null) continue;
+      const used = seasonApplications(
+        product.id,
+        cropId,
+        state,
+        gardenStamp(state.now).slice(0, 10)
+      );
+      if (used >= max) {
+        results.push({
+          severity: 'warning',
+          rule: 'Label maximum reached',
+          explanation: `${product.brand} has been used ${used} of ${max} time${max === 1 ? '' : 's'} its label allows on ${crop.name} this season. Choose another product.`,
+        });
+      }
+    }
+  }
+  return results;
+}
+
+/** How many sprays of a product a crop has had this calendar year, up to `today`. */
+export function seasonApplications(
+  productId: number,
+  cropId: number,
+  history: Pick<InterlockState, 'sprayEvents' | 'sprayEventProducts' | 'sprayEventCrops'>,
+  today: string
+): number {
+  const withProduct = new Set(
+    history.sprayEventProducts
+      .filter((ep) => ep.product_id === productId)
+      .map((ep) => ep.spray_event_id)
+  );
+  const onCrop = new Set(
+    history.sprayEventCrops.filter((ec) => ec.crop_id === cropId).map((ec) => ec.spray_event_id)
+  );
+  return history.sprayEvents.filter(
+    (e) =>
+      withProduct.has(e.id) &&
+      onCrop.has(e.id) &&
+      e.date.slice(0, 4) === today.slice(0, 4) &&
+      e.date.slice(0, 10) <= today
+  ).length;
 }
 
 // -- HELPERS --
 
+/** The newest spray of a product, up to today, on one of the selected crops. */
 function findLastSprayOfProduct(productId: number, state: InterlockState): SprayEvent | null {
-  const eventIds = state.sprayEventProducts
-    .filter((ep) => ep.product_id === productId)
-    .map((ep) => ep.spray_event_id);
+  const eventIds = new Set(
+    state.sprayEventProducts
+      .filter((ep) => ep.product_id === productId)
+      .map((ep) => ep.spray_event_id)
+  );
+  const onSelected = new Set(
+    state.sprayEventCrops
+      .filter((ec) => state.selectedCropIds.includes(ec.crop_id))
+      .map((ec) => ec.spray_event_id)
+  );
 
   const events = state.sprayEvents
-    .filter((e) => eventIds.includes(e.id))
+    .filter((e) => eventIds.has(e.id) && onSelected.has(e.id) && daysSinceSpray(e, state.now) >= 0)
     .sort((a, b) => new Date(b.date).getTime() - new Date(a.date).getTime());
 
   return events[0] || null;
@@ -450,8 +582,10 @@ function getProductsFromEvents(state: InterlockState): Product[] {
   return state.allProducts.filter((p) => sprayedIds.has(p.id));
 }
 
-function daysBetween(a: Date, b: Date): number {
-  return Math.floor(Math.abs(b.getTime() - a.getTime()) / (1000 * 60 * 60 * 24));
+/** Whole calendar days since a spray, on the garden's own calendar. */
+function daysSinceSpray(event: SprayEvent, now: Date): number {
+  const noon = (day: string) => Date.parse(`${day.slice(0, 10)}T12:00:00Z`);
+  return Math.round((noon(gardenStamp(now)) - noon(event.date)) / 86400000);
 }
 
 function countConsecutiveGroupUses(group: string, cropId: number, state: InterlockState): number {

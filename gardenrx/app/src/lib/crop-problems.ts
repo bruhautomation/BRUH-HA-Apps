@@ -134,7 +134,7 @@ export const CROP_PROBLEMS: Record<string, CropProblem[]> = {
       conditions:
         'Warmer springs lead to earlier emergence. Unsprayed orchards near wild or abandoned apple trees have high pressure. Pheromone traps help time sprays.',
       remediation:
-        'Carbaryl (Sevin) applied at 1st and 2nd cover sprays (10-14 days after petal fall, then 10-14 days later). Repeat for second generation in mid-July. Do NOT spray Sevin during bloom — toxic to bees. Kaolin clay (Surround) is an organic barrier option. Hang codling moth traps to time sprays. Remove and destroy dropped fruit promptly.',
+        'Carbaryl applied at 1st and 2nd cover sprays (10-14 days after petal fall, then 10-14 days later). Repeat for second generation in mid-July. Do NOT spray it during bloom — toxic to bees. Kaolin clay (Surround) is an organic barrier option. Hang codling moth traps to time sprays. Remove and destroy dropped fruit promptly.',
       products: ['Carbaryl'],
       imageSearch: 'codling moth larva damage inside apple fruit',
       severity: 'high',
@@ -151,7 +151,7 @@ export const CROP_PROBLEMS: Record<string, CropProblem[]> = {
       conditions:
         'Adults become active when evening temperatures reach 60°F+. Most active on warm, calm evenings. Emerge from soil under trees and nearby woods. Highest pressure near wooded edges.',
       remediation:
-        'Carbaryl (Sevin) at petal fall and 10 days later is the standard homeowner control. This is the single most important insect spray for tree fruit. Do NOT spray during bloom. Pick up and destroy dropped fruit (which contain larvae). Trunk traps and jarring branches onto a white sheet can monitor populations.',
+        'Carbaryl at petal fall and 10 days later is the standard homeowner control. This is the single most important insect spray for tree fruit. Do NOT spray during bloom. Pick up and destroy dropped fruit (which contain larvae). Trunk traps and jarring branches onto a white sheet can monitor populations.',
       products: ['Carbaryl'],
       imageSearch: 'plum curculio crescent shaped scar on apple fruit',
       severity: 'high',
@@ -168,7 +168,7 @@ export const CROP_PROBLEMS: Record<string, CropProblem[]> = {
       conditions:
         'Proximity to wild or abandoned apple trees is the biggest risk factor. Adults are attracted to fruit by visual cues (round, red objects). Warm, humid summers.',
       remediation:
-        'Carbaryl (Sevin) cover sprays in July-August (every 10-14 days) when traps catch flies. Red sticky sphere traps (1-2 per tree) both monitor and trap adults. Bag individual fruit with footie socks or paper bags after June drop for complete protection without spraying. Remove nearby wild apple trees.',
+        'Carbaryl cover sprays in July-August (every 10-14 days) when traps catch flies. Red sticky sphere traps (1-2 per tree) both monitor and trap adults. Bag individual fruit with footie socks or paper bags after June drop for complete protection without spraying. Remove nearby wild apple trees.',
       products: ['Carbaryl'],
       imageSearch: 'apple maggot fly damage brown trails inside apple flesh',
       severity: 'moderate',
@@ -185,7 +185,7 @@ export const CROP_PROBLEMS: Record<string, CropProblem[]> = {
       conditions:
         'Worst in areas with irrigated lawns or turf nearby (grubs thrive in moist soil). Warm, sunny days trigger feeding. Beetles aggregate — damage is patchy but intense.',
       remediation:
-        'Carbaryl (Sevin) is highly effective as a foliar spray — kills on contact and provides 1-2 weeks residual. Spray when beetles are actively feeding (morning is best). Do NOT use Japanese beetle bag traps near the orchard — they attract more beetles than they catch. Hand-pick into soapy water for small infestations. Treat lawn grubs with milky spore or beneficial nematodes for long-term reduction.',
+        'Carbaryl is highly effective as a foliar spray — kills on contact and provides 1-2 weeks residual. Spray when beetles are actively feeding (morning is best). Do NOT use Japanese beetle bag traps near the orchard — they attract more beetles than they catch. Hand-pick into soapy water for small infestations. Treat lawn grubs with milky spore or beneficial nematodes for long-term reduction.',
       products: ['Carbaryl'],
       imageSearch: 'japanese beetle skeletonized apple tree leaves feeding damage',
       severity: 'moderate',
@@ -208,7 +208,7 @@ export const CROP_PROBLEMS: Record<string, CropProblem[]> = {
       conditions:
         'Warm, wet weather (70-80°F) with rain during bloom. High humidity and rain near harvest. Insects wounds on fruit provide entry points. Dense canopy traps moisture.',
       remediation:
-        'Captan or Myclobutanil (Immunox) at pink bud, full bloom, and petal fall for blossom blight. Pre-harvest sprays: Captan at 3 weeks, 2 weeks, and 1 week before harvest (check PHI — Captan 0 days on peaches). Myclobutanil is systemic and highly effective. Remove and destroy mummified fruit in winter. Prune for open center to promote air circulation.',
+        'Captan or Myclobutanil (Immunox) at pink bud, full bloom, and petal fall for blossom blight. Pre-harvest sprays: Captan at 3 weeks, 2 weeks, and 1 week before harvest (check the pre-harvest interval on the label). Myclobutanil is systemic and highly effective. Remove and destroy mummified fruit in winter. Prune for open center to promote air circulation.',
       products: ['Captan', 'Myclobutanil'],
       imageSearch: 'brown rot monilinia peach fruit tan spore tufts',
       severity: 'high',
@@ -225,8 +225,8 @@ export const CROP_PROBLEMS: Record<string, CropProblem[]> = {
       conditions:
         'Cool, wet weather (50-70°F) during bud swell drives infection. Warm, dry springs have much less curl. Rain during bud swell is the key trigger.',
       remediation:
-        'A SINGLE dormant spray of Copper (fixed copper like Bonide Copper Fungicide) or Copper + Sulfur in late January to mid-February (before bud swell) is highly effective. Chlorothalonil (Daconil) also works as a dormant spray. Once symptoms appear, there is NO curative treatment — remove affected leaves if limited, fertilize lightly, and water to support the second leaf flush. Must spray EVERY year as a preventive.',
-      products: ['Copper', 'Sulfur'],
+        'A SINGLE dormant spray of Copper (fixed copper like Bonide Copper Fungicide) in late January to mid-February (before bud swell) is highly effective. Never mix copper with sulfur. Chlorothalonil (Daconil) also works as a dormant spray. Once symptoms appear, there is NO curative treatment — remove affected leaves if limited, fertilize lightly, and water to support the second leaf flush. Must spray EVERY year as a preventive.',
+      products: ['Copper'],
       imageSearch: 'peach leaf curl taphrina red puckered distorted leaves',
       severity: 'high',
     },
@@ -293,7 +293,7 @@ export const CROP_PROBLEMS: Record<string, CropProblem[]> = {
       conditions:
         'Warm springs lead to early emergence. Multiple generations mean continuous pressure. Proximity to abandoned peach trees increases pressure.',
       remediation:
-        'Carbaryl (Sevin) at petal fall and cover sprays targeting each generation. Critical timing is 10-14 days after peak trap catch for each generation. Do not spray during bloom. Remove water sprouts and suckers which attract egg-laying. Mating disruption with pheromone twist-ties is effective in larger plantings.',
+        'Carbaryl at petal fall and cover sprays targeting each generation. Critical timing is 10-14 days after peak trap catch for each generation. Do not spray during bloom. Remove water sprouts and suckers which attract egg-laying. Mating disruption with pheromone twist-ties is effective in larger plantings.',
       products: ['Carbaryl'],
       imageSearch: 'oriental fruit moth larva damage peach shoot tip wilting',
       severity: 'high',
@@ -310,7 +310,7 @@ export const CROP_PROBLEMS: Record<string, CropProblem[]> = {
       conditions:
         'Warm, calm evenings above 60°F trigger movement into trees. Adults migrate from surrounding woods and brush. Heaviest pressure near forest edges.',
       remediation:
-        'Carbaryl (Sevin) at petal fall is the single most important insect spray for stone fruit. Repeat 10-14 days later. Do NOT spray during bloom — lethal to pollinators. Collect and destroy dropped fruit (contain developing larvae). Tarp under tree and jar branches to monitor adult presence.',
+        'Carbaryl at petal fall is the single most important insect spray for stone fruit. Repeat 10-14 days later. Do NOT spray during bloom — lethal to pollinators. Collect and destroy dropped fruit (contain developing larvae). Tarp under tree and jar branches to monitor adult presence.',
       products: ['Carbaryl'],
       imageSearch: 'plum curculio crescent scar on peach fruit surface',
       severity: 'high',
@@ -327,7 +327,7 @@ export const CROP_PROBLEMS: Record<string, CropProblem[]> = {
       conditions:
         'Warm, sunny days. Areas with well-watered turf (grub habitat). Beetles aggregate via pheromones, creating intense localized damage.',
       remediation:
-        'Carbaryl (Sevin) is very effective — spray when beetles are present, provides 1-2 weeks residual. Observe pre-harvest interval (PHI: 3 days for peaches with Sevin). Avoid Japanese beetle bag traps near trees. Hand-pick into soapy water. Treat lawn grubs with milky spore disease or beneficial nematodes (Heterorhabditis bacteriophora).',
+        'Carbaryl is very effective — spray when beetles are present, provides 1-2 weeks residual. Observe the pre-harvest interval on the label. Avoid Japanese beetle bag traps near trees. Hand-pick into soapy water. Treat lawn grubs with milky spore disease or beneficial nematodes (Heterorhabditis bacteriophora).',
       products: ['Carbaryl'],
       imageSearch: 'japanese beetle feeding damage on peach tree leaves and fruit',
       severity: 'moderate',
@@ -367,7 +367,7 @@ export const CROP_PROBLEMS: Record<string, CropProblem[]> = {
       conditions:
         'Warm, wet weather (75-85°F) during bloom and fruit development. Overhead irrigation, rain splash, dense plantings with poor air circulation.',
       remediation:
-        'Captan sprays at bloom, petal fall, and pre-harvest (observe PHI — 0 days for Captan on most berries). Remove and destroy infected fruit. Prune out dead and diseased canes in winter. Promote air circulation by proper spacing and pruning. Copper at dormant can reduce overwintering inoculum on canes.',
+        'Captan sprays at bloom, petal fall, and pre-harvest (observe the pre-harvest interval on the label). Remove and destroy infected fruit. Prune out dead and diseased canes in winter. Promote air circulation by proper spacing and pruning. Copper at dormant can reduce overwintering inoculum on canes.',
       products: ['Captan', 'Copper'],
       imageSearch: 'anthracnose colletotrichum ripe rot blueberry orange spore mass',
       severity: 'high',
@@ -401,7 +401,7 @@ export const CROP_PROBLEMS: Record<string, CropProblem[]> = {
       conditions:
         'Moderate temperatures (68-86°F). Shade and high humidity favor adult survival. Worst in late summer. Fruit with higher sugar content is more attractive. Adjacent woods or shaded areas harbor adults.',
       remediation:
-        "Carbaryl (Sevin) applied when fruit begins to color, every 7 days through harvest (observe PHI: 7 days for blueberries, 1 day for strawberries). Monitor with apple cider vinegar traps. Harvest frequently and completely — leave no ripe fruit. Refrigerate immediately after picking. Remove wild brambles nearby. Exclude with fine mesh netting (< 1mm openings). Spinosad (Captain Jack's) is an organic option for SWD.",
+        "Carbaryl applied when fruit begins to color, every 7 days until the label's pre-harvest interval begins. Monitor with apple cider vinegar traps. Harvest frequently and completely — leave no ripe fruit. Refrigerate immediately after picking. Remove wild brambles nearby. Exclude with fine mesh netting (< 1mm openings). Spinosad (Captain Jack's) is an organic option for SWD.",
       products: ['Carbaryl'],
       imageSearch: 'spotted wing drosophila SWD larvae in blueberry raspberry',
       severity: 'high',
@@ -452,7 +452,7 @@ export const CROP_PROBLEMS: Record<string, CropProblem[]> = {
       conditions:
         'Hot, dry weather (85°F+) with low humidity. Dusty conditions along roads or paths. Overuse of broad-spectrum insecticides (especially carbaryl and pyrethroids) that kill predatory mites. Water stress on plants.',
       remediation:
-        'Strong water sprays to leaf undersides knock off mites and break webbing. Sulfur has miticidal activity — apply every 7-10 days (avoid above 85°F). Insecticidal soap or horticultural oil (summer rate) are effective. AVOID Carbaryl (Sevin) near mite-prone plants — it kills predator mites and causes mite flares. Introduce predatory mites (Phytoseiulus persimilis). Maintain adequate irrigation to reduce plant stress.',
+        'Strong water sprays to leaf undersides knock off mites and break webbing. Sulfur has miticidal activity — apply every 7-10 days (avoid above 85°F). Insecticidal soap or horticultural oil (summer rate) are effective. AVOID Carbaryl near mite-prone plants — it kills predator mites and causes mite flares. Introduce predatory mites (Phytoseiulus persimilis). Maintain adequate irrigation to reduce plant stress.',
       products: ['Sulfur'],
       imageSearch: 'two spotted spider mite stippling webbing on berry leaves',
       severity: 'moderate',
@@ -560,7 +560,7 @@ export const CROP_PROBLEMS: Record<string, CropProblem[]> = {
       conditions:
         'Warm, sunny days. Irrigated turf and lawns nearby support large grub populations. Certain cultivars (Niagara, Concord) are more attractive than others.',
       remediation:
-        'Carbaryl (Sevin) is highly effective — spray when beetles are present, repeat every 10-14 days as needed. Observe PHI. Hand-pick into soapy water for small plantings. Do NOT use Japanese beetle bag traps near the vineyard. Lawn grub treatments (milky spore, beneficial nematodes) reduce local populations over time.',
+        'Carbaryl is highly effective — spray when beetles are present, repeat every 10-14 days as needed. Observe PHI. Hand-pick into soapy water for small plantings. Do NOT use Japanese beetle bag traps near the vineyard. Lawn grub treatments (milky spore, beneficial nematodes) reduce local populations over time.',
       products: ['Carbaryl'],
       imageSearch: 'japanese beetle skeletonized grape vine leaves feeding',
       severity: 'moderate',
@@ -577,7 +577,7 @@ export const CROP_PROBLEMS: Record<string, CropProblem[]> = {
       conditions:
         'Vineyards near wooded edges have highest pressure (wind-blown pupae from leaf litter). Poorly managed vineyards with fruit on the ground.',
       remediation:
-        'Carbaryl (Sevin) at post-bloom (timing to wild grape bloom) and again for second generation in mid-July. Pheromone traps help time sprays. Remove leaf litter under vines in fall to reduce overwintering pupae (cultivation or mulching). Fruit-zone leaf removal improves spray coverage and reduces egg-laying sites. Focus sprays on vineyard edges near woods.',
+        'Carbaryl at post-bloom (timing to wild grape bloom) and again for second generation in mid-July. Pheromone traps help time sprays. Remove leaf litter under vines in fall to reduce overwintering pupae (cultivation or mulching). Fruit-zone leaf removal improves spray coverage and reduces egg-laying sites. Focus sprays on vineyard edges near woods.',
       products: ['Carbaryl'],
       imageSearch: 'grape berry moth larva damage webbed purple berries',
       severity: 'high',
@@ -634,7 +634,7 @@ export const CROP_PROBLEMS: Record<string, CropProblem[]> = {
       conditions:
         'Presence of cucumber beetles (striped or spotted). Beetles overwinter as adults and become active when temperatures exceed 65°F. Anything that attracts or fails to exclude beetles increases risk.',
       remediation:
-        "Control cucumber beetles with Carbaryl (Sevin) at transplanting and every 7-10 days while beetles are active. Row covers over seedlings/transplants exclude beetles until bloom (must remove for pollination). Kaolin clay (Surround) deters beetle feeding. Remove and destroy wilted plants immediately to prevent beetle-mediated spread. Avoid planting near last year's cucurbit patch. Trap crops of Blue Hubbard squash can lure beetles away.",
+        "Control cucumber beetles with Carbaryl at transplanting and every 7-10 days while beetles are active. Row covers over seedlings/transplants exclude beetles until bloom (must remove for pollination). Kaolin clay (Surround) deters beetle feeding. Remove and destroy wilted plants immediately to prevent beetle-mediated spread. Avoid planting near last year's cucurbit patch. Trap crops of Blue Hubbard squash can lure beetles away.",
       products: ['Carbaryl'],
       imageSearch: 'bacterial wilt cucumber wilting sticky ooze stem test',
       severity: 'high',
@@ -651,7 +651,7 @@ export const CROP_PROBLEMS: Record<string, CropProblem[]> = {
       conditions:
         "Warm weather. Plants grown in the same area as previous year's cucurbits (pupae overwinter in soil). Thick-stemmed squash varieties are most susceptible.",
       remediation:
-        'Carbaryl (Sevin) applied to the base of stems weekly from late May through June to kill eggs and young larvae before they bore in. Wrap aluminum foil or row cover fabric around the base of stems to prevent egg-laying. Inject Bt (Bacillus thuringiensis) into stems with a syringe if frass is detected. Mound soil over vine nodes to encourage secondary rooting. Delay planting until late June to avoid peak egg-laying. Destroy spent vines and till soil in fall to expose pupae.',
+        'Carbaryl applied to the base of stems weekly from late May through June to kill eggs and young larvae before they bore in. Wrap aluminum foil or row cover fabric around the base of stems to prevent egg-laying. Inject Bt (Bacillus thuringiensis) into stems with a syringe if frass is detected. Mound soil over vine nodes to encourage secondary rooting. Delay planting until late June to avoid peak egg-laying. Destroy spent vines and till soil in fall to expose pupae.',
       products: ['Carbaryl'],
       imageSearch: 'squash vine borer larva inside stem frass base of squash plant',
       severity: 'high',
@@ -668,7 +668,7 @@ export const CROP_PROBLEMS: Record<string, CropProblem[]> = {
       conditions:
         "Warm weather. Plants with heavy foliage that provides hiding spots. Mulch and debris around plant bases provide shelter. Previous season's crop residue harbors overwintering adults.",
       remediation:
-        'Carbaryl (Sevin) is effective against nymphs but less so against adults (hard exoskeleton). Target sprays at nymphs when they first hatch (check leaf undersides for bronze egg clusters and destroy them). Hand-pick adults and nymphs into soapy water. Place boards near plants overnight — adults congregate under them and can be collected in the morning. Remove crop debris in fall to eliminate overwintering sites. Succession planting — have young replacement plants ready.',
+        'Carbaryl is effective against nymphs but less so against adults (hard exoskeleton). Target sprays at nymphs when they first hatch (check leaf undersides for bronze egg clusters and destroy them). Hand-pick adults and nymphs into soapy water. Place boards near plants overnight — adults congregate under them and can be collected in the morning. Remove crop debris in fall to eliminate overwintering sites. Succession planting — have young replacement plants ready.',
       products: ['Carbaryl'],
       imageSearch: 'squash bug anasa tristis adults nymphs eggs on squash leaves',
       severity: 'moderate',
@@ -702,7 +702,7 @@ export const CROP_PROBLEMS: Record<string, CropProblem[]> = {
       conditions:
         "Warm weather (65°F+). Yellow flowers attract beetles. Cucurbit volatiles attract beetles to the garden. Fields near corn or last year's cucurbit patch may have higher spotted cucumber beetle pressure.",
       remediation:
-        'Carbaryl (Sevin) at transplanting and every 7-10 days while beetles are present. Concentrate sprays on young plants. Row covers from transplanting until bloom exclude beetles entirely (the most effective organic strategy). Kaolin clay (Surround) deters feeding. Trap cropping with Blue Hubbard squash concentrates beetles for targeted treatment. Yellow sticky traps monitor populations. Perimeter sprays can reduce immigration.',
+        'Carbaryl at transplanting and every 7-10 days while beetles are present. Concentrate sprays on young plants. Row covers from transplanting until bloom exclude beetles entirely (the most effective organic strategy). Kaolin clay (Surround) deters feeding. Trap cropping with Blue Hubbard squash concentrates beetles for targeted treatment. Yellow sticky traps monitor populations. Perimeter sprays can reduce immigration.',
       products: ['Carbaryl'],
       imageSearch: 'striped cucumber beetle feeding on squash leaves flowers',
       severity: 'high',
@@ -759,7 +759,7 @@ export const CROP_PROBLEMS: Record<string, CropProblem[]> = {
       conditions:
         'Warm, sunny days. Well-watered lawns nearby support grub populations. Damaged plants release volatile compounds that attract more beetles. Certain rose varieties and colors are more attractive.',
       remediation:
-        'Carbaryl (Sevin) is very effective — spray foliage and flowers when beetles are active. Provides 1-2 weeks residual. Hand-pick into soapy water in the morning when beetles are sluggish. Prune off heavily damaged flowers to reduce volatile attractants. Do NOT use Japanese beetle bag traps — they attract beetles from a wide area. Treat lawn grubs with milky spore or beneficial nematodes for long-term population reduction. Choose less-preferred plants where possible (Japanese beetles avoid boxwood, holly, dogwood, redbud).',
+        'Carbaryl is very effective — spray foliage and flowers when beetles are active. Provides 1-2 weeks residual. Hand-pick into soapy water in the morning when beetles are sluggish. Prune off heavily damaged flowers to reduce volatile attractants. Do NOT use Japanese beetle bag traps — they attract beetles from a wide area. Treat lawn grubs with milky spore or beneficial nematodes for long-term population reduction. Choose less-preferred plants where possible (Japanese beetles avoid boxwood, holly, dogwood, redbud).',
       products: ['Carbaryl'],
       imageSearch: 'japanese beetle feeding on rose flower petals and leaves',
       severity: 'moderate',
@@ -776,7 +776,7 @@ export const CROP_PROBLEMS: Record<string, CropProblem[]> = {
       conditions:
         'Excess nitrogen fertilization promotes lush, aphid-attractive growth. Cool to warm temperatures (60-80°F). Sheltered locations. Ants farm and protect aphid colonies for honeydew.',
       remediation:
-        'Strong water spray knocks off aphids and breaks colonies — often sufficient for moderate infestations. Insecticidal soap or horticultural oil (summer rate) for heavier infestations. Avoid broad-spectrum insecticides (Carbaryl/Sevin) if possible — they kill natural enemies (ladybugs, lacewings, parasitoid wasps) and can cause aphid resurgence. Encourage beneficial insects. Ant control reduces aphid protection. Prune off heavily infested shoot tips. Avoid excessive nitrogen fertilization.',
+        'Strong water spray knocks off aphids and breaks colonies — often sufficient for moderate infestations. Insecticidal soap or horticultural oil (summer rate) for heavier infestations. Avoid broad-spectrum insecticides (Carbaryl) if possible — they kill natural enemies (ladybugs, lacewings, parasitoid wasps) and can cause aphid resurgence. Encourage beneficial insects. Ant control reduces aphid protection. Prune off heavily infested shoot tips. Avoid excessive nitrogen fertilization.',
       products: [],
       imageSearch: 'aphid colony on rose bud new growth green pink aphids',
       severity: 'low',
@@ -810,7 +810,7 @@ export const CROP_PROBLEMS: Record<string, CropProblem[]> = {
       conditions:
         'Stressed plants are more susceptible. Shaded, sheltered locations. Dense, unpruned hedges. Overuse of broad-spectrum insecticides kills natural enemies (parasitoid wasps, lady beetles) that otherwise control scale.',
       remediation:
-        'Dormant oil spray in late winter (February-March) smothers overwintering scales — the most effective single treatment. Summer-rate horticultural oil for crawlers. Carbaryl (Sevin) has limited effect — scale coverings protect adults. Target crawler stage with insecticidal soap or oil in May and August. Prune out heavily encrusted branches. Promote plant health with proper watering and mulching. Inspect new plants before purchasing.',
+        'Dormant oil spray in late winter (February-March) smothers overwintering scales — the most effective single treatment. Summer-rate horticultural oil for crawlers. Carbaryl has limited effect — scale coverings protect adults. Target crawler stage with insecticidal soap or oil in May and August. Prune out heavily encrusted branches. Promote plant health with proper watering and mulching. Inspect new plants before purchasing.',
       products: [],
       imageSearch: 'scale insects tea scale white bumps on camellia holly branches',
       severity: 'moderate',

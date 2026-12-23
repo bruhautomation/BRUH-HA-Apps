@@ -3,7 +3,6 @@ import { FREEZE_ACTION, type FreezeNight } from '@/lib/weather';
 import { nextWake } from '@/lib/phenology';
 import { STAGES_BY_GROUP, DEFAULT_STAGES, type JobNeed, type StageInfo } from '@/lib/growth-stages';
 import type { LastPickDay } from '@/lib/last-pick';
-import { LOCATION } from '@/config/thresholds';
 import { stageLabel } from '@/lib/stage-color';
 
 /** A resting crop group's dated job, as Today's headline names it: `open`
@@ -44,17 +43,6 @@ function dayLabel(date: string): string {
     day: 'numeric',
     timeZone: 'UTC',
   }).format(new Date(`${date.slice(0, 10)}T12:00:00Z`));
-}
-
-/** "Oct 18" for a timestamp, on the garden's clock. */
-function stampLabel(stamp: string): string {
-  const t = Date.parse(stamp.includes('T') ? stamp : stamp.replace(' ', 'T') + 'Z');
-  if (!Number.isFinite(t)) return dayLabel(stamp);
-  return new Intl.DateTimeFormat('en-US', {
-    month: 'short',
-    day: 'numeric',
-    timeZone: LOCATION.timezone,
-  }).format(new Date(t));
 }
 
 /** An active ingredient as a stock check reads it: its id and FRAC/IRAC group. */
@@ -294,7 +282,7 @@ export function offSeasonLines(input: {
   if (lastPick) {
     out.push({
       key: 'pick',
-      title: `Last pick · ${stampLabel(lastPick.at)}`,
+      title: `Last pick · ${dayLabel(lastPick.day)}`,
       detail: `${lastPick.summary}.`,
       href: '/harvest',
     });

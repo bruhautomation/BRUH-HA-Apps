@@ -78,6 +78,8 @@ the Supervisor watchdog polls and which reports liveness only.
 from __future__ import annotations
 
 import asyncio
+import contextlib
+import fcntl
 import hashlib
 import ipaddress
 import json
@@ -90,6 +92,7 @@ import tempfile
 import threading
 import time
 import zipfile
+import zlib
 from datetime import datetime, timezone
 from pathlib import Path
 
@@ -107,7 +110,7 @@ _SCRIPTS_DIR = os.environ.get(
 for _candidate in (_SCRIPTS_DIR, str(Path(__file__).resolve().parent.parent / "scripts")):
     if _candidate and _candidate not in sys.path:
         sys.path.insert(0, _candidate)
-from rcon_client import Rcon  # noqa: E402
+from rcon_client import Rcon, save_and_stop  # noqa: E402
 import console_reply  # noqa: E402
 
 # panel/addons.py sits beside this file. It is loaded by path under its own
@@ -382,7 +385,10 @@ def _read_json(path: Path, default: dict | list) -> dict | list:
 
 
 def _rcon_sync(command: str) -> str:
-    with Rcon(RCON_HOST, _rcon_password(), port=RCON_PORT, timeout=5) as r:
+    # A save answers when every loaded chunk is on disk, long after the few
+    # seconds anything else takes.
+    wait = SAVE_WAIT_S if command.startswith("save-all") else 5
+    with Rcon(RCON_HOST, _rcon_password(), port=RCON_PORT, timeout=wait) as r:
         return r.command(command)
 
 
@@ -437,6 +443,15 @@ def _unescape_java_property(value: str) -> str:
         else:
             out.append(ch); i += 1
     return "".join(out)
+
+
+def _property_line(key: str, value: str) -> str:
+    """One line of server.properties, with what `_unescape_java_property`
+    undoes put back: a line break written as it is ends the value there and
+    makes a key of the rest."""
+    value = (value.replace("\\", "\\\\").replace("\n", "\\n")
+             .replace("\r", "\\r").replace("\t", "\\t"))
+    return f"{key}=" + ("\\" + value if value.startswith(" ") else value)
 
 
 def _read_properties() -> dict[str, str]:
@@ -983,7 +998,10 @@ PROP_LABELS: dict[str, str] = {
 
 async def api_properties_get(_: web.Request) -> web.Response:
     props = _read_properties()
-    safe = {k: v for k, v in props.items() if k != "rcon.password"}
+    # A line break shows as the `\n` that is typed for one: a text field drops
+    # it. Saving takes the escapes back out, so a backslash is shown as two.
+    safe = {k: v.replace("\\", "\\\\").replace("\n", "\\n") for k, v in props.items()
+            if k not in ("rcon.password", "management-server-secret")}
     # Expose the type metadata so the panel can render typed widgets — a
     # `<select>` for `gamemode` / `difficulty` / `level-type`, a number
     # input for view-distance, a checkbox-like select for bools — instead
@@ -1022,8 +1040,9 @@ async def api_properties_post(request: web.Request) -> web.Response:
     # Write straight to the ACTIVE world's server.properties. That file is the
     # per-world source of truth — the add-on no longer overwrites gameplay keys
     # on boot — so this edit persists and stays scoped to this world.
+    # A typed `\n` or `\u00a7` means what it means in the file itself.
     props = _read_properties()
-    props[key] = value
+    props[key] = _unescape_java_property(value)
     # The "creative doesn't stick" trap: Minecraft only applies `gamemode` to
     # NEW players; returning players keep their saved mode unless
     # `force-gamemode=true` is set. Older worlds (created before 1.7.0) often
@@ -1038,22 +1057,33 @@ async def api_properties_post(request: web.Request) -> web.Response:
     if key == "gamemode" and props.get("force-gamemode") != "true":
         props["force-gamemode"] = "true"
         auto_set_force_gamemode = True
+
+    live_reply = None
+    # Whether the running server took the change now, which is what the
+    # row's Save says ("Saved ✓" or "Saved — restart to apply").
+    applied = False
+    if key == "white-list":
+        # Before the file is written, unlike the others below: the server
+        # answers this one by writing the properties it started with over the
+        # file, and with them every change that waits for a restart.
+        try:
+            live_reply = await _rcon_command(f"whitelist {'on' if value == 'true' else 'off'}")
+            applied = True
+        except Exception as exc:  # noqa: BLE001
+            live_reply = f"live-apply failed: {exc}"
+
     lines = [
         "# server.properties — active world is the source of truth.",
         "# Gameplay keys are edited here / from the panel and preserved on boot.",
         f"# Last edited via panel: {time.strftime('%Y-%m-%dT%H:%M:%S%z')}",
     ]
-    lines.extend(f"{k}={props[k]}" for k in sorted(props))
+    lines.extend(_property_line(k, props[k]) for k in sorted(props))
     tmp = MC_SERVER_DIR / "server.properties.tmp"
     tmp.write_text("\n".join(lines) + "\n")
     tmp.replace(MC_SERVER_DIR / "server.properties")
 
     # Live-apply a handful of keys via RCON where possible (others need a
     # restart, which the frontend tells the user).
-    live_reply = None
-    # Whether the running server took the change now, which is what the
-    # row's Save says ("Saved ✓" or "Saved — restart to apply").
-    applied = False
     try:
         if key == "difficulty":
             live_reply = await _rcon_command(f"difficulty {value}")
@@ -1062,10 +1092,8 @@ async def api_properties_post(request: web.Request) -> web.Response:
             # `defaultgamemode` alone never touches players who have already
             # joined, which is the whole reason creative "didn't stick".
             await _rcon_command(f"defaultgamemode {value}")
-            live_reply = await _rcon_command(f"gamemode {value} @a")
-        elif key == "white-list":
-            live_reply = await _rcon_command(f"whitelist {'on' if value == 'true' else 'off'}")
-        applied = key in LIVE_PROPS
+            live_reply = await _rcon_command(f"minecraft:gamemode {value} @a")
+        applied = applied or (key in LIVE_PROPS and key != "white-list")
     except Exception as exc:  # noqa: BLE001
         live_reply = f"live-apply failed: {exc}"
 
@@ -1158,7 +1186,7 @@ async def api_recommend_apply(_: web.Request) -> web.Response:
         "# Gameplay keys are edited here / from the panel and preserved on boot.",
         f"# Last edited via panel (recommend/apply): {time.strftime('%Y-%m-%dT%H:%M:%S%z')}",
     ]
-    lines.extend(f"{k}={props[k]}" for k in sorted(props))
+    lines.extend(_property_line(k, props[k]) for k in sorted(props))
     tmp = MC_SERVER_DIR / "server.properties.tmp"
     tmp.write_text("\n".join(lines) + "\n")
     tmp.replace(MC_SERVER_DIR / "server.properties")
@@ -1422,7 +1450,10 @@ async def api_say(request: web.Request) -> web.Response:
     if not message:
         return web.json_response({"error": "message required"}, status=400)
     message = message.replace("\n", " ")[:256]
-    reply = await _rcon_command(f"say {message}")
+    try:
+        reply = await _rcon_command(f"say {message}")
+    except Exception as exc:  # noqa: BLE001
+        return web.json_response({"error": f"the server did not answer ({exc})"}, status=500)
     return web.json_response({"reply": reply})
 
 
@@ -1460,23 +1491,26 @@ async def api_restart(_: web.Request) -> web.Response:
     flag = MC_PANEL_STATE / "restart_requested"
     try:
         flag.write_text("panel")
-        await _rcon_command("save-all flush")
-        await _rcon_command("stop")
+        await asyncio.to_thread(save_and_stop, RCON_HOST, _rcon_password(), RCON_PORT)
         return web.json_response({"ok": True, "note": "server stopping; run.sh will restart"})
     except Exception as exc:  # noqa: BLE001
         flag.unlink(missing_ok=True)
-        return web.json_response({"error": str(exc)}, status=500)
+        return web.json_response({"error": f"The server did not answer ({exc}), so it was "
+                                           "not restarted. It may still be starting."}, status=500)
 
 
 async def api_stop(_: web.Request) -> web.Response:
+    # Keeps run.sh from starting the server again, so it goes when the server
+    # was not asked: left there, the next restart would be the end of it.
+    flag = MC_PANEL_STATE / "no_restart"
     try:
-        # Write flag to prevent auto-restart on next JVM exit
-        (MC_PANEL_STATE / "no_restart").write_text("1")
-        await _rcon_command("save-all flush")
-        await _rcon_command("stop")
+        flag.write_text("1")
+        await asyncio.to_thread(save_and_stop, RCON_HOST, _rcon_password(), RCON_PORT)
         return web.json_response({"ok": True})
     except Exception as exc:  # noqa: BLE001
-        return web.json_response({"error": str(exc)}, status=500)
+        flag.unlink(missing_ok=True)
+        return web.json_response({"error": f"The server did not answer ({exc}), so it was "
+                                           "not stopped. It may still be starting."}, status=500)
 
 
 async def api_backup(_: web.Request) -> web.Response:
@@ -1615,79 +1649,154 @@ async def api_restore(request: web.Request) -> web.Response:
     why = await _backup_before_restore()
     if why:
         return web.json_response({"error": why}, status=409)
-    if is_git:
-        return await _restore_from_git(ref)
-    return await _restore_from_archive(ref)
+    async with _backup_lock(MC_BACKUP_DIR):
+        return await _restore(ref, _stage_git if is_git else _stage_archive)
 
 
-def _hold_for_restore() -> None:
-    """Hold run.sh's relaunch while a restore writes the world, then relaunch.
+@contextlib.asynccontextmanager
+async def _backup_lock(folder: Path):
+    """The lock backup.sh holds for a whole run (`.backup.lock`), so no backup
+    reads or packs the world while its folders are being changed."""
+    folder.mkdir(parents=True, exist_ok=True)
+    with open(folder / ".backup.lock", "a") as fh:
+        while True:
+            try:
+                fcntl.flock(fh, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                break
+            except BlockingIOError:
+                (folder / ".backup.wanted").touch()  # tidy-backups.sh lets go at once
+                await asyncio.sleep(0.5)
+        yield
 
-    hold_restart keeps the stopped server down until the files are in place
-    (run.sh waits on it, as it does for a world rename); restart_requested
-    brings it back afterwards even with auto_restart_on_crash off.
+
+class RestoreError(Exception):
+    """Why nothing was restored, as the person reads it."""
+
+
+_DIMENSIONS = ("", "_nether", "_the_end")
+
+
+def _snapshot_level(names: list[str], *preferred: str) -> str | None:
+    """Which of a snapshot's folders with a level.dat is the world itself.
+
+    A backup from before a rename holds the folder under its old name, so
+    the current level-name only comes second. Paper's dimension folders have
+    a level.dat of their own and are never the world.
     """
-    (MC_PANEL_STATE / "hold_restart").write_text("restore")
-    (MC_PANEL_STATE / "restart_requested").write_text("restore")
+    for name in preferred:
+        if name in names:
+            return name
+    worlds = [n for n in names
+              if not any(n.endswith(s) and n[:-len(s)] in names for s in _DIMENSIONS[1:])]
+    return worlds[0] if len(worlds) == 1 else None
 
 
-def _release_restore_hold() -> None:
-    (MC_PANEL_STATE / "hold_restart").unlink(missing_ok=True)
-
-
-async def _restore_from_git(sha: str) -> web.Response:
-    _hold_for_restore()
-    try:
-        await _rcon_command("save-off")
-        await _rcon_command("stop")
-    except Exception:  # noqa: BLE001
-        pass
-    repo = MC_BACKUP_DIR / "git"
-    # level-name is a per-world server.properties setting now, not a global env.
-    level = _read_properties().get("level-name", "world") or "world"
-    for world in (level, f"{level}_nether", f"{level}_the_end"):
-        src = repo / world
-        dst = MC_SERVER_DIR / world
-        if not src.exists():
-            continue
-        # Check out the requested sha so src reflects its state, then rsync
-        proc = await asyncio.create_subprocess_exec(
-            "git", "-C", str(repo), "checkout", sha, "--", world,
-            stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.STDOUT,
-        )
-        await proc.communicate()
-        proc = await asyncio.create_subprocess_exec(
-            "rsync", "-a", "--delete", f"{src}/", f"{dst}/",
-        )
-        await proc.communicate()
-    # Always reset the working tree to HEAD so future backups stay linear
-    await asyncio.create_subprocess_exec(
-        "git", "-C", str(repo), "reset", "--hard", "HEAD",
-    )
-    _release_restore_hold()
-    return web.json_response({"ok": True, "restored": sha})
-
-
-async def _restore_from_archive(name: str) -> web.Response:
-    src = _under(MC_BACKUP_DIR, "archives", name)
-    if not src.is_file():
-        return web.json_response({"error": "archive not found"}, status=404)
-    _hold_for_restore()
-    try:
-        await _rcon_command("save-off")
-        await _rcon_command("stop")
-    except Exception:  # noqa: BLE001
-        pass
+async def _run(*args: str, env: dict | None = None) -> tuple[int, str]:
     proc = await asyncio.create_subprocess_exec(
-        "tar", "-xzf", str(src), "-C", str(MC_SERVER_DIR),
-        stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.STDOUT,
-    )
+        *args, stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.STDOUT,
+        env={**os.environ, **(env or {})})
     out_b, _ = await proc.communicate()
-    _release_restore_hold()
-    return web.json_response({
-        "ok": proc.returncode == 0,
-        "output": out_b.decode("utf-8", "replace")[-2048:],
-    })
+    return proc.returncode or 0, out_b.decode("utf-8", "replace")
+
+
+async def _stage_git(sha: str, stage: Path) -> str:
+    """Write a snapshot's world folders into `stage`; the world's folder name.
+
+    With an index and a work tree of its own, so the backup repository keeps
+    the files and the index it has.
+    """
+    repo = ("git", "--git-dir", str(MC_BACKUP_DIR / "git" / ".git"))
+    rc, out = await _run(*repo, "ls-tree", "-d", "--name-only", "-z", sha)
+    if rc != 0:
+        raise RestoreError("That snapshot is not in the backup repository.")
+    folders = [n for n in out.split("\0") if n]
+    names = []
+    for name in folders:
+        rc, _ = await _run(*repo, "cat-file", "-e", f"{sha}:{name}/level.dat")
+        if rc == 0:
+            names.append(name)
+    rc, props = await _run(*repo, "show", f"{sha}:_config/server.properties")
+    then = re.search(r"^level-name=(.*)$", props, re.M) if rc == 0 else None
+    level = _snapshot_level(names, _unescape_java_property(then.group(1)) if then else "",
+                            _level_name())
+    if level is None:
+        raise RestoreError("That snapshot holds no world (no level.dat).")
+    wanted = [level + s for s in _DIMENSIONS if level + s in folders]
+    rc, out = await _run(*repo, "ls-tree", "-r", "-l", sha, "--", *wanted)
+    sizes = re.findall(r"^\S+ blob \S+ +(\d+)\t", out, re.M)
+    need, free = sum(map(int, sizes)), shutil.disk_usage(stage).free
+    if need + 200 * 1024 * 1024 > free:
+        raise RestoreError(f"There is not enough free disk space: the snapshot needs "
+                           f"{need / 1e9:.1f} GB and {free / 1e9:.1f} GB is free.")
+    rc, out = await _run(*repo, "--work-tree", str(stage / "new"), "--literal-pathspecs",
+                         "checkout", sha, "--", *wanted,
+                         env={"GIT_INDEX_FILE": str(stage / "index")})
+    if rc != 0:
+        raise RestoreError(f"The snapshot could not be read: {out.strip()[-300:]}")
+    return level
+
+
+async def _stage_archive(name: str, stage: Path) -> str:
+    """Unpack an archive into `stage`; the world's folder name."""
+    rc, out = await _run("tar", "-xzf", str(_under(MC_BACKUP_DIR, "archives", name)),
+                         "-C", str(stage / "new"))
+    if rc != 0:
+        raise RestoreError(f"The archive could not be unpacked: {out.strip()[-300:]}")
+    level = _snapshot_level(sorted(p.parent.name for p in (stage / "new").glob("*/level.dat")),
+                            _level_name())
+    if level is None:
+        raise RestoreError("That archive holds no world (no level.dat).")
+    return level
+
+
+def _swap_worlds(stage: Path, was: str, now: str) -> None:
+    """Put the staged folders where the live ones are. The live ones move into
+    `stage` first, a dimension the snapshot does not have included, and an
+    error moves everything back. Cut off half way, run.sh does that at the
+    next start: `old` is there for as long as the swap is not finished, with
+    an empty folder for a dimension the world did not have."""
+    moved: list[tuple[Path, Path]] = []
+    (stage / "old").mkdir()
+    try:
+        for suffix in _DIMENSIONS:
+            live, staged = MC_SERVER_DIR / (now + suffix), stage / "new" / (was + suffix)
+            aside = stage / "old" / (now + suffix)
+            if staged.exists() and not live.exists():
+                aside.mkdir()
+            for src, dst in ((live, aside), (staged, live)):
+                if src.exists():
+                    os.rename(src, dst)
+                    moved.append((dst, src))
+        os.rename(stage / "old", stage / "done")
+    except OSError:
+        for src, dst in reversed(moved):
+            os.rename(src, dst)
+        raise
+
+
+async def _restore(ref: str, stage_from) -> web.Response:
+    # Unpacked beside the world while the server still runs: a snapshot that
+    # cannot be read, or a full disk, then costs nobody anything.
+    stage = Path(tempfile.mkdtemp(prefix=".restore-", dir=MC_SERVER_DIR))
+    try:
+        (stage / "new").mkdir()
+        was = await stage_from(ref, stage)
+        if not await _stop_and_hold("restore"):
+            raise RestoreError("The server did not stop in time. Try again in a minute.")
+        try:
+            await asyncio.to_thread(_swap_worlds, stage, was, _level_name())
+        finally:
+            _release_hold()
+    except RestoreError as exc:
+        return web.json_response({"error": str(exc)}, status=409)
+    except OSError as exc:
+        return web.json_response({"error": f"The world's files could not be changed: {exc}"},
+                                 status=500)
+    finally:
+        # A folder that could not go back is the only copy: run.sh tries again.
+        if not any((stage / "old").glob("*/*")):
+            await asyncio.to_thread(shutil.rmtree, stage, True)
+    return web.json_response({"ok": True, "restored": ref})
 
 
 # ---------------------------------------------------------------------------
@@ -2015,10 +2124,14 @@ async def api_worlds_switch(request: web.Request) -> web.Response:
             pins.append(("minecraft_version", str(curated["minecraft_version"])))
         if curated.get("requires_bedrock_support"):
             pins.append(("enable_bedrock_support", True))
+        await _remember_pinned(dict(pins))
         for key, value in pins:
             err = await _persist_option(key, value)
             if err:
                 curated_warnings.append(f"{key}: {err}")
+        put_back: dict[str, object] = {}
+    else:
+        put_back = await _put_back_pinned()
 
     # The active_world add-on option is now updated, but we still need the
     # `/config/minecraft` symlink repointed at the new profile — that happens
@@ -2055,6 +2168,9 @@ async def api_worlds_switch(request: web.Request) -> web.Response:
             pinned.append(str(curated["minecraft_version"]))
         if pinned:
             msg += f" Pinned the server to {' '.join(pinned)} and enabled Bedrock for this world."
+    if put_back:
+        msg += (" The options the featured world had changed are as they were before it: "
+                + ", ".join(f"{k} {json.dumps(v)}" for k, v in put_back.items()) + ".")
     return web.json_response({
         "ok": True,
         "message": msg,
@@ -2062,19 +2178,47 @@ async def api_worlds_switch(request: web.Request) -> web.Response:
     })
 
 
-async def _wait_for_jvm_exit(timeout: float = 90.0) -> bool:
-    """True once the launcher has gone (the JVM has saved and exited)."""
-    pid_file = MC_PANEL_STATE / "launcher.pid"
+def _server_running() -> bool:
+    """Whether the launcher, and so the JVM it waits for, is there."""
+    try:
+        os.kill(int((MC_PANEL_STATE / "launcher.pid").read_text().strip()), 0)
+    except PermissionError:
+        return True      # there, and not ours to signal
+    except (OSError, ValueError):
+        return False
+    return True
+
+
+async def _stop_and_hold(why: str, timeout: float = 90.0) -> bool:
+    """Stop the server and keep run.sh from starting it again until
+    `_release_hold`. True once the JVM has saved and exited; False when it did
+    not in time, and then nothing is held."""
+    (MC_PANEL_STATE / "hold_restart").write_text(why)
+    # run.sh relaunches on this even with auto_restart_on_crash off.
+    flag = MC_PANEL_STATE / "restart_requested"
+    flag.write_text(why)
+    # run.sh may just have looked for the hold and be launching.
+    await asyncio.sleep(1)
     deadline = time.monotonic() + timeout
-    while time.monotonic() < deadline:
-        if not pid_file.is_file():
-            return True
-        try:
-            os.kill(int(pid_file.read_text().strip()), 0)
-        except (OSError, ValueError):
-            return True
+    asked = False
+    while _server_running():
+        if time.monotonic() > deadline:
+            _release_hold()
+            if not asked:       # one that was asked still stops, only later
+                flag.unlink(missing_ok=True)
+            return False
+        if not asked:
+            try:
+                await _rcon_command("stop")
+                asked = True
+            except Exception:  # noqa: BLE001 - a starting server opens RCON later
+                await asyncio.sleep(2)
         await asyncio.sleep(0.5)
-    return False
+    return True
+
+
+def _release_hold() -> None:
+    (MC_PANEL_STATE / "hold_restart").unlink(missing_ok=True)
 
 
 async def api_worlds_rename(request: web.Request) -> web.Response:
@@ -2113,24 +2257,16 @@ async def _rename_world(old: str, new: str, display: str = "") -> web.Response:
 
     rc, active = await _run_world_manager("active")
     is_active = rc == 0 and active.strip() == old
-    hold = MC_PANEL_STATE / "hold_restart"
-    if is_active:
-        # Hold run.sh's relaunch, then stop the server and wait for it to exit.
-        hold.write_text("1")
-        try:
-            await _rcon_command("save-all flush")
-            await _rcon_command("stop")
-        except Exception:  # noqa: BLE001 — a server that is not running is fine
-            pass
-        if not await _wait_for_jvm_exit():
-            hold.unlink(missing_ok=True)
-            return web.json_response({
-                "error": "The server did not stop in time, so nothing was renamed."},
-                status=500)
+    if is_active and not await _stop_and_hold("rename"):
+        return web.json_response({
+            "error": "The server did not stop in time, so nothing was renamed."},
+            status=500)
 
-    rc, out = await _run_world_manager("rename", old, new)
+    async with _backup_lock(_under(MC_BACKUPS_ROOT, old)):
+        rc, out = await _run_world_manager("rename", old, new)
     if rc != 0:
-        hold.unlink(missing_ok=True)
+        if is_active:
+            _release_hold()
         status = 409 if "already exists" in out else 400 if rc == 2 else 500
         return web.json_response({"error": out.strip()[-400:]}, status=status)
 
@@ -2147,14 +2283,14 @@ async def _rename_world(old: str, new: str, display: str = "") -> web.Response:
     if err:
         # The add-on option still names the old world, so put the folders back.
         undo_rc, undo_out = await _run_world_manager("rename", new, old)
-        hold.unlink(missing_ok=True)
+        _release_hold()
         tail = "" if undo_rc == 0 else f" Putting it back also failed: {undo_out.strip()[-200:]}"
         return web.json_response({
             "error": f"Could not save the new name in the add-on options ({err}), "
                      f"so the world was not renamed.{tail}"}, status=500)
     restart_err = await _supervisor_restart_self()
     if restart_err:
-        hold.unlink(missing_ok=True)
+        _release_hold()
         return web.json_response({
             "ok": True,
             "warning": f"Renamed '{old}' to '{new}', but the add-on could not restart itself "
@@ -2265,6 +2401,63 @@ async def _persist_option(option_key: str, value) -> str | None:
         return f"{type(exc).__name__}: {exc}"
 
 
+async def _addon_options() -> dict:
+    """The add-on's options as the Supervisor has them now; {} without an answer."""
+    import aiohttp
+    base = os.environ.get("SUPERVISOR_API_URL", "http://supervisor")
+    headers = {"Authorization": f"Bearer {os.environ.get('SUPERVISOR_TOKEN', '')}"}
+    try:
+        async with aiohttp.ClientSession(timeout=aiohttp.ClientTimeout(total=8)) as session:
+            async with session.get(f"{base}/addons/self/info", headers=headers) as resp:
+                info = await resp.json() if resp.status == 200 else {}
+        return (info.get("data") or {}).get("options") or {}
+    except Exception:  # noqa: BLE001
+        return {}
+
+
+# What a featured world's switch wrote over: {option: {"was": …, "pinned": …}}.
+# The options are the app's, not the world's, so the next world of one's own
+# would start on the featured world's old Minecraft version.
+PINNED_OPTIONS = "featured-world-options.json"
+
+
+async def _remember_pinned(pins: dict) -> None:
+    now = await _addon_options()
+    path = MC_PANEL_STATE / PINNED_OPTIONS
+    kept = _read_json(path, {})
+    # From one featured world to another, "was" is what it was before the first.
+    rows = {**kept, **{k: {"was": kept[k]["was"] if k in kept and kept[k]["pinned"] == now[k]
+                           else now[k], "pinned": v}
+                       for k, v in pins.items() if k in now}}
+    try:
+        path.write_text(json.dumps(rows))
+    except OSError as exc:
+        logging.warning("could not record the options from before the featured world: %s", exc)
+
+
+async def _put_back_pinned() -> dict[str, object]:
+    """Undo a featured world's pins; what was put back. An option somebody has
+    changed since is theirs and stays."""
+    path = MC_PANEL_STATE / PINNED_OPTIONS
+    rows = _read_json(path, {})
+    if not rows:
+        return {}
+    now = await _addon_options()
+    if not now:
+        return {}
+    done: dict[str, object] = {}
+    failed = False
+    for key, row in rows.items():
+        if now.get(key) == row["pinned"] and row["was"] != row["pinned"]:
+            if await _persist_option(key, row["was"]):
+                failed = True
+            else:
+                done[key] = row["was"]
+    if not failed:
+        path.unlink(missing_ok=True)
+    return done
+
+
 async def _supervisor_restart_self() -> str | None:
     """Ask the Supervisor to restart this add-on. Returns None on success
     or a short error string on failure. Fire-and-forget: the Supervisor
@@ -2302,23 +2495,31 @@ async def api_worlds_delete(request: web.Request) -> web.Response:
     return web.json_response({"ok": True})
 
 
-# What we put inside an exported world zip. plugins/, mods/, and the backup
-# tree are deliberately excluded — they're either install-specific (the
-# receiver's add-on installs its own plugins from the URL list) or
-# enormous (backups). Save data + server.properties is what the receiver
-# needs to actually play this world.
-_EXPORT_INCLUDE_PREFIXES = ("world", "world_nether", "world_the_end")
+# Keys of server.properties that belong to this server and not to the world:
+# the RCON password and the other secrets, and the addresses it listens on.
+_SERVER_KEYS = re.compile(r"^(rcon\.|query\.|management-server-|server-(ip|port)\s*=)")
 
 
-def _build_world_zip(world_dir: Path, out_path: Path) -> None:
+def _build_world_zip(world_dir: Path, out_path: Path) -> bool:
     """Build a streaming-friendly zip of the world's save dirs into out_path.
+
+    The world, its nether and its end under the names they have here, and
+    server.properties without this server's own keys. plugins/, mods/ and the
+    backups are left out: they are the install's, not the world's, and
+    backups are enormous. False when there is no world in the folder.
 
     Runs in a thread (asyncio.to_thread). Uses ZIP_DEFLATED with a low
     compression level — Minecraft worlds are mostly already-compressed
     .mca region files, so heavy compression wastes CPU for ~1% gain."""
+    props = world_dir / "server.properties"
+    lines = props.read_text().splitlines() if props.is_file() else []
+    named = next((ln.partition("=")[2] for ln in lines if ln.startswith("level-name=")), "")
+    level = _safe_level_name(_unescape_java_property(named))
+    if not (world_dir / level / "level.dat").is_file():
+        return False
     with zipfile.ZipFile(out_path, "w", zipfile.ZIP_DEFLATED, compresslevel=1) as zf:
-        for prefix in _EXPORT_INCLUDE_PREFIXES:
-            sub = world_dir / prefix
+        for suffix in _DIMENSIONS:
+            sub = world_dir / (level + suffix)
             if not sub.is_dir():
                 continue
             for entry in sub.rglob("*"):
@@ -2326,9 +2527,9 @@ def _build_world_zip(world_dir: Path, out_path: Path) -> None:
                     zf.write(entry, entry.relative_to(world_dir))
         # server.properties lets the receiver pick up gamemode / difficulty /
         # seed without having to ask.
-        sp = world_dir / "server.properties"
-        if sp.is_file():
-            zf.write(sp, "server.properties")
+        zf.writestr("server.properties", "".join(
+            ln + "\n" for ln in lines if not _SERVER_KEYS.match(ln)))
+    return True
 
 
 async def api_worlds_export(request: web.Request) -> web.StreamResponse:
@@ -2366,7 +2567,13 @@ async def api_worlds_export(request: web.Request) -> web.StreamResponse:
     out_path = Path(handle.name)
     handle.close()
     try:
-        await asyncio.to_thread(_build_world_zip, world_dir, out_path)
+        if world_dir == MC_SERVER_DIR.resolve():
+            # What was built in the last minutes is in the server's memory.
+            await asyncio.to_thread(save_world)
+        if not await asyncio.to_thread(_build_world_zip, world_dir, out_path):
+            return web.json_response(
+                {"error": f"'{name}' has no world to download yet. Switch to it once so "
+                          "that the server makes it."}, status=409)
         size = out_path.stat().st_size
         ts = time.strftime("%Y-%m-%d")
         resp = web.StreamResponse(status=200, headers={
@@ -2417,9 +2624,6 @@ async def api_resource_packs_list(_: web.Request) -> web.Response:
             "size": stat.st_size,
             "mtime": int(stat.st_mtime),
             "sha1": _pack_sha1(p),
-            # The "url" is computed from the request host on the client side
-            # so the panel can show "use this URL" without us guessing what
-            # IP the user reaches us at.
         })
     return web.json_response({"packs": packs})
 
@@ -2479,6 +2683,11 @@ async def api_resource_pack_delete(request: web.Request) -> web.Response:
     target = _under(MC_RESOURCE_PACKS, name)
     if not target.is_file():
         return web.json_response({"error": "not found"}, status=404)
+    try:
+        if request.query.get("force") != "1":
+            addons.refuse_shared(_addon_context(), "resourcepack", name)
+    except addons.AddonError as exc:
+        return web.json_response({"error": str(exc)}, status=409)
     target.unlink()
     return web.json_response({"ok": True})
 
@@ -2488,7 +2697,7 @@ def _write_properties(props: dict[str, str], note: str) -> None:
         "# server.properties — active world is the source of truth.",
         f"# {note}: {time.strftime('%Y-%m-%dT%H:%M:%S%z')}",
     ]
-    lines.extend(f"{k}={v}" for k, v in sorted(props.items()))
+    lines.extend(_property_line(k, v) for k, v in sorted(props.items()))
     # A scratch name of its own, never `server.properties.tmp`: two writers
     # sharing one scratch name lose one write silently (brAIn's atomic_write
     # bullet), and the add-on browser and this tab can both write here.
@@ -2525,8 +2734,8 @@ def _apply_resource_pack(pack: Path, host: str, port) -> tuple[str, str]:
 
 async def api_resource_pack_apply(request: web.Request) -> web.Response:
     """Write the pack's URL + SHA-1 into the active world's server.properties.
-    The URL is built from the request's host header so the user doesn't have
-    to figure out what IP/hostname Minecraft clients will reach this add-on at.
+    The URL is built from this machine's LAN address, so nobody has to work out
+    where Minecraft clients reach this add-on.
     """
     name = request.match_info["name"]
     if not VALID_PACK_NAME.match(name):
@@ -2534,12 +2743,10 @@ async def api_resource_pack_apply(request: web.Request) -> web.Response:
     pack = _under(MC_RESOURCE_PACKS, name)
     if not pack.is_file():
         return web.json_response({"error": "not found"}, status=404)
-    # The host header tells us how Minecraft clients reach this box. If we
-    # ever sit behind ingress (no direct port), the user has to override the
-    # host — but host_network: true on this add-on means the panel's port is
-    # directly reachable on the LAN.
-    body = await request.json() if request.body_exists else {}
-    host = (body.get("host") or request.host).split(":", 1)[0]
+    # Never the request's Host: through ingress that is the name the browser
+    # opened Home Assistant by, which can be a Nabu Casa address.
+    body = await request.json() if await request.read() else {}
+    host = str(body.get("host") or _lan_address()).split(":", 1)[0]
     url, sha1 = _apply_resource_pack(pack, host, body.get("port") or 8099)
     _note_change("switched to", "resourcepack", addons._title_from_file(name))
     return web.json_response({"ok": True, "url": url, "sha1": sha1})
@@ -2548,7 +2755,12 @@ async def api_resource_pack_apply(request: web.Request) -> web.Response:
 # ---------------------------------------------------------------------------
 # Routes: API — the add-on browser (Modrinth, server-side content only)
 # ---------------------------------------------------------------------------
-GEYSER_PACKS = "plugins/Geyser-Spigot/packs"
+def _geyser_packs() -> Path:
+    """Where Geyser takes Bedrock packs from; its folder is there once it is installed."""
+    home = "config/Geyser-Fabric" if _server_type() == "fabric" else "plugins/Geyser-Spigot"
+    return MC_SERVER_DIR / home / "packs"
+
+
 CONVERTER = SCRIPTS_DIR / "convert-java-pack-to-bedrock.py"
 
 
@@ -2571,6 +2783,7 @@ def _addon_context() -> addons.Context:
         server_dir=MC_SERVER_DIR,
         level_name=_read_properties().get("level-name", "world") or "world",
         packs_dir=MC_RESOURCE_PACKS,
+        worlds_dir=MC_WORLDS_DIR,
     )
 
 
@@ -2601,9 +2814,7 @@ def _server_launch() -> tuple[bool, float | None]:
 
     server-launcher.sh writes launcher.pid immediately before it starts the
     JVM and removes it when the JVM exits, so the file's mtime is the launch:
-    a jar newer than it is one the running server has not loaded. The
-    stats collector's `uptime_seconds` is the COLLECTOR's uptime and says
-    nothing about this.
+    a jar newer than it is one the running server has not loaded.
     """
     pid_file = MC_PANEL_STATE / "launcher.pid"
     try:
@@ -2685,7 +2896,7 @@ async def api_addons(_: web.Request) -> web.Response:
         "installed": addons.installed(ctx),
         "world": _world_contents(ctx),
         "players_online": int(_read_json(MC_PANEL_STATE / "stats.json", {}).get("online") or 0),
-        "geyser": (MC_SERVER_DIR / "plugins" / "Geyser-Spigot").is_dir(),
+        "geyser": _geyser_packs().parent.is_dir(),
     })
 
 
@@ -2722,7 +2933,7 @@ async def _software_payload(force: bool = False) -> dict:
         check.update(at=time.time(), key=key, result=result)
     result = dict(check["result"] or {})
     newest = result.get("newest_version") or ""
-    upgrade = bool(newest and addons.RELEASE_RE.match(current or "")
+    upgrade = bool(addons.RELEASE_RE.match(newest) and addons.RELEASE_RE.match(current or "")
                    and addons.version_key(newest) > addons.version_key(current))
     build = str(meta.get("build") or "")
     newer_build = bool(result.get("newest_build") and build.isdigit()
@@ -2838,7 +3049,7 @@ async def api_addons_remove_file(request: web.Request) -> web.Response:
             return web.json_response({"error": str(exc)}, status=409)
     else:
         try:
-            addons.remove_manual(ctx, kind, name)
+            addons.remove_manual(ctx, kind, name, force=bool(body.get("force")))
         except addons.AddonError as exc:
             return web.json_response({"error": str(exc)}, status=409)
         if row.get("source") == "scripts":
@@ -2850,7 +3061,7 @@ async def api_addons_remove_file(request: web.Request) -> web.Response:
         props["resource-pack"] = ""
         props["resource-pack-sha1"] = ""
         _write_properties(props, "Resource pack removed via add-ons")
-        _under(MC_SERVER_DIR, GEYSER_PACKS, Path(name).stem + ".mcpack").unlink(missing_ok=True)
+        _under(_geyser_packs(), Path(name).stem + ".mcpack").unlink(missing_ok=True)
     if kind == "datapack":
         try:
             await _rcon_command("minecraft:reload")
@@ -2954,12 +3165,18 @@ async def _after_install(kind: str, rows: list[dict], ctx: addons.Context) -> di
             notes.append("Data packs reloaded — it is live for everyone now.")
         except Exception:  # noqa: BLE001 — the server may simply be stopped
             notes.append("It takes effect the next time the server starts.")
-    if kind == "resourcepack" and rows:
+    if (kind == "resourcepack" and rows and rows[-1].get("required_by")
+            and _active_pack() not in ("", rows[-1]["file"])):
+        # It came along with something else, and a world offers one pack.
+        notes.append(f"{rows[-1]['required_by']} needs the resource pack {rows[-1]['title']}, and "
+                     f"this world offers another one. Select 'Use in this world' on "
+                     f"{rows[-1]['title']} to offer it instead.")
+    elif kind == "resourcepack" and rows:
         pack = _under(MC_RESOURCE_PACKS, rows[-1]["file"])
         url, _ = _apply_resource_pack(pack, _lan_address(), 8099)
         notes.append(f"Java players are offered it on join, from {url}.")
         restart = True
-        geyser = MC_SERVER_DIR / GEYSER_PACKS
+        geyser = _geyser_packs()
         if geyser.parent.is_dir():
             geyser.mkdir(parents=True, exist_ok=True)
             out = geyser / (Path(pack.name).stem + ".mcpack")
@@ -2973,6 +3190,24 @@ async def _after_install(kind: str, rows: list[dict], ctx: addons.Context) -> di
                          "default textures.")
         else:
             notes.append("Geyser is not installed, so Bedrock players are not sent it.")
+    if restart:
+        notes.append(RESTART_NOTE)
+    return {"restart_needed": restart, "notes": notes}
+
+
+async def _after_installs(rows: list[dict], ctx: addons.Context) -> dict:
+    """The same for everything one press wrote, each row by its own kind."""
+    by_kind: dict[str, list[dict]] = {}
+    for row in rows:
+        by_kind.setdefault(row["kind"], []).append(row)
+    notes: list[str] = []
+    restart = False
+    for kind, group in by_kind.items():
+        after = await _after_install(kind, group, ctx)
+        for row in group:
+            _note_change("added", kind, row["title"])
+        restart = restart or after["restart_needed"]
+        notes += [n for n in after["notes"] if n != RESTART_NOTE]
     if restart:
         notes.append(RESTART_NOTE)
     return {"restart_needed": restart, "notes": notes}
@@ -2996,9 +3231,7 @@ async def api_addons_install(request: web.Request) -> web.Response:
     except Exception as exc:  # noqa: BLE001
         return web.json_response(
             {"error": f"The install did not finish ({type(exc).__name__}: {exc})."}, status=502)
-    after = await _after_install(kind, rows, ctx)
-    for row in rows:
-        _note_change("added", kind, row["title"])
+    after = await _after_installs(rows, ctx)
     return web.json_response({"ok": True, "installed": rows, **after,
                               "world": _world_contents(_addon_context())})
 
@@ -3013,22 +3246,9 @@ async def _install_batch(items, ctx: addons.Context) -> web.Response:
     except Exception as exc:  # noqa: BLE001
         return web.json_response(
             {"error": f"The install did not finish ({type(exc).__name__}: {exc})."}, status=502)
-    by_kind: dict[str, list[dict]] = {}
-    for res in results:
-        if res.get("ok"):
-            by_kind.setdefault(res["kind"], []).extend(res["installed"])
-    notes: list[str] = []
-    restart = False
-    for kind, rows in by_kind.items():
-        after = await _after_install(kind, rows, ctx)
-        for row in rows:
-            _note_change("added", kind, row["title"])
-        restart = restart or after["restart_needed"]
-        notes += [n for n in after["notes"] if n != RESTART_NOTE]
-    if restart:
-        notes.append(RESTART_NOTE)
-    return web.json_response({"ok": any(r.get("ok") for r in results), "results": results,
-                              "restart_needed": restart, "notes": notes,
+    after = await _after_installs([row for res in results if res.get("ok")
+                                   for row in res["installed"]], ctx)
+    return web.json_response({"ok": any(r.get("ok") for r in results), "results": results, **after,
                               "world": _world_contents(_addon_context())})
 
 
@@ -3078,7 +3298,7 @@ async def api_addons_remove(request: web.Request) -> web.Response:
             props["resource-pack-sha1"] = ""
             _write_properties(props, "Resource pack removed via add-on browser")
             notes.append("It is no longer offered to players.")
-        mcpack = MC_SERVER_DIR / GEYSER_PACKS / (Path(row["file"]).stem + ".mcpack")
+        mcpack = _geyser_packs() / (Path(row["file"]).stem + ".mcpack")
         mcpack.unlink(missing_ok=True)
     if row["kind"] == "datapack":
         try:
@@ -3184,18 +3404,115 @@ MAX_WORLD_ZIP_SIZE = 2 * 1024 * 1024 * 1024  # 2 GB
 
 
 def _find_world_root(extracted: Path) -> Path | None:
-    """Inside an extracted zip, locate the directory containing level.dat —
-    that's the actual world root. Returns None if not found.
+    """Inside an extracted zip, locate the world: the folder with its
+    level.dat. None when there is none; ImportRefused when there are several
+    and nothing says which.
 
-    Handles three common zip shapes:
-      * level.dat at the top of the zip (zip created from inside the world).
-      * SomeName/level.dat one level deep (most common — players zip the
-        world folder).
-      * SomeName/SomeNested/level.dat (rare but seen with re-zipped backups).
+    The folder may be the zip itself, one level deep (most common — players
+    zip the world folder), or deeper (re-zipped backups). The one nearest the
+    top counts. Paper's `<world>_nether` and `<world>_the_end` have a
+    level.dat too and belong to the world beside them; a server's folder says
+    in its server.properties which world is the one it ran.
     """
-    for level_dat in extracted.rglob("level.dat"):
-        return level_dat.parent
-    return None
+    found = sorted((p.parent for p in extracted.rglob("level.dat")),
+                   key=lambda p: (len(p.parts), str(p)))
+    top = [p for p in found if len(p.parts) == len(found[0].parts)]
+    if len(top) > 1:
+        named = _imported_properties(top[0].parent / "server.properties").get("level-name", "")
+        level = _snapshot_level([p.name for p in top], named)
+        if level is None or len({p.parent for p in top}) > 1:
+            raise ImportRefused("the zip holds more than one world ("
+                                + ", ".join(p.name for p in top[:5])
+                                + ") — import them one at a time")
+        top = [p for p in top if p.name == level]
+    return top[0] if top else None
+
+
+def _imported_properties(path: Path) -> dict[str, str]:
+    """The settings in a zip's server.properties this panel would let a
+    person make, checked the same way; anything else stays behind."""
+    try:
+        lines = path.read_text(errors="replace").splitlines()
+    except OSError:
+        return {}
+    out: dict[str, str] = {}
+    for line in lines:
+        key, eq, value = line.partition("=")
+        key, value = key.strip(), _unescape_java_property(value)
+        if eq and key in EDITABLE_PROPS and (
+                key == "motd" or _validate_prop_value(key, value, EDITABLE_PROP_TYPES[key]) is None):
+            out[key] = value
+    pack = re.search(r"/pack/([^/]+)$", out.get("resource-pack", ""))
+    if pack and not (VALID_PACK_NAME.match(pack.group(1))
+                     and (MC_RESOURCE_PACKS / pack.group(1)).is_file()):
+        # A pack the other panel handed out: nobody can fetch it from here,
+        # and with require-resource-pack on nobody could join.
+        for key in ("resource-pack", "resource-pack-sha1", "require-resource-pack"):
+            out.pop(key, None)
+    return out
+
+
+class ImportRefused(ValueError):
+    """The zip cannot become a world; the message is for the person."""
+
+
+def _unpack_import(upload: Path, target: Path) -> dict[str, str]:
+    """Make a new profile of an uploaded zip, whole or not at all; the
+    settings it brought. Runs in a thread, and unpacks beside the worlds:
+    the last step is then a rename and not a copy."""
+    MC_WORLDS_DIR.mkdir(parents=True, exist_ok=True)
+    for stale in MC_WORLDS_DIR.glob(".import-*"):
+        # Of an import that was cut off. One still at work is younger.
+        if time.time() - stale.stat().st_mtime > 86400:
+            shutil.rmtree(stale, ignore_errors=True)
+    work = Path(tempfile.mkdtemp(prefix=".import-", dir=MC_WORLDS_DIR))
+    extracted = work / "zip"
+    extracted.mkdir()
+    try:
+        with zipfile.ZipFile(upload) as zf:
+            # Guard against zip-slip: refuse any member that resolves
+            # outside the folder.
+            for member in zf.namelist():
+                resolved = (extracted / member).resolve()
+                if extracted.resolve() not in resolved.parents \
+                   and resolved != extracted.resolve():
+                    raise ImportRefused(f"zip contains unsafe path: {member}")
+            need, free = sum(i.file_size for i in zf.infolist()), shutil.disk_usage(work).free
+            if need > free:
+                raise ImportRefused(f"the world needs {need / 1e9:.1f} GB unpacked and "
+                                    f"{free / 1e9:.1f} GB of disk space is free")
+            zf.extractall(extracted)
+        world_src = _find_world_root(extracted)
+        if world_src is None:
+            raise ImportRefused("no level.dat found in the zip — not a Minecraft world")
+        return _place_import(world_src, extracted, work / "profile", target)
+    except zipfile.BadZipFile as exc:
+        raise ImportRefused("file is not a valid .zip") from exc
+    finally:
+        shutil.rmtree(work, ignore_errors=True)
+
+
+def _place_import(world_src: Path, extracted: Path, building: Path, target: Path) -> dict[str, str]:
+    """Move an extracted world, its dimensions and its settings into a new
+    profile. The world gets the name `world`, whatever the zip called it."""
+    beside = world_src != extracted
+    props = _imported_properties(world_src.parent / "server.properties") if beside else {}
+    parts = {"world" + s: world_src.with_name(world_src.name + s)
+             for s in _DIMENSIONS[1:]} if beside else {}
+    building.mkdir()
+    for name, src in {"world": world_src, **parts}.items():
+        if src.is_dir():
+            os.rename(src, building / name)
+    # Standard skeleton.
+    (building / "plugins").mkdir()
+    (building / "mods").mkdir()
+    if props:
+        props["level-name"] = "world"
+        (building / "server.properties").write_text(
+            "# server.properties — from the imported zip\n"
+            + "".join(_property_line(k, v) + "\n" for k, v in sorted(props.items())))
+    os.rename(building, target)
+    return props
 
 
 async def api_worlds_import(request: web.Request) -> web.Response:
@@ -3249,52 +3566,31 @@ async def api_worlds_import(request: web.Request) -> web.Response:
             status=409,
         )
 
-    extract_root = Path(tempfile.mkdtemp(prefix="world-import-", dir="/tmp"))
     try:
-        try:
-            with zipfile.ZipFile(upload_path) as zf:
-                # Guard against zip-slip: refuse any member that resolves
-                # outside extract_root.
-                for member in zf.namelist():
-                    resolved = (extract_root / member).resolve()
-                    if extract_root.resolve() not in resolved.parents \
-                       and resolved != extract_root.resolve():
-                        return web.json_response(
-                            {"error": f"zip contains unsafe path: {member}"},
-                            status=400,
-                        )
-                zf.extractall(extract_root)
-        except zipfile.BadZipFile:
-            return web.json_response(
-                {"error": "file is not a valid .zip"},
-                status=400,
-            )
-        world_src = _find_world_root(extract_root)
-        if world_src is None:
-            return web.json_response(
-                {"error": "no level.dat found in the zip — not a Minecraft world"},
-                status=400,
-            )
-        target_dir.mkdir(parents=True)
-        # Move the world into the new profile under the default level-name
-        # ("world") so server.properties' level-name=world works out of the
-        # box. setup-server-properties.sh seeds the rest on first boot.
-        shutil.move(str(world_src), str(target_dir / "world"))
-        # Standard skeleton.
-        (target_dir / "plugins").mkdir(exist_ok=True)
-        (target_dir / "mods").mkdir(exist_ok=True)
+        settings = await asyncio.to_thread(_unpack_import, upload_path, target_dir)
+        # setup-server-properties.sh seeds what the zip did not say on first boot.
         _under(MC_BACKUPS_ROOT, name).mkdir(parents=True, exist_ok=True)
+        size = await asyncio.to_thread(
+            lambda: sum(p.stat().st_size for p in target_dir.rglob("*") if p.is_file()))
+    except ImportRefused as exc:
+        return web.json_response({"error": str(exc)}, status=400)
+    except (OSError, RuntimeError, NotImplementedError, zlib.error) as exc:
+        # A full disk, a damaged file in the zip, or one with a password.
+        return web.json_response({"error": f"the world could not be unpacked: {exc}"}, status=500)
     finally:
-        shutil.rmtree(extract_root, ignore_errors=True)
         upload_path.unlink(missing_ok=True)
 
     return web.json_response({
         "ok": True,
         "name": name,
-        "size_bytes": sum(p.stat().st_size for p in target_dir.rglob("*") if p.is_file()),
+        "size_bytes": size,
         "message": (
-            f"World '{name}' imported. Switch to it from the Worlds tab "
-            f"to boot in (the add-on restarts; ~30s)."
+            f"World '{name}' imported{' with its settings' if settings else ''}. Switch to it "
+            f"from the Worlds tab to boot in (the add-on restarts; ~30s)."
+            + (" Minecraft accounts are not checked in it (online-mode is off)."
+               if settings.get("online-mode") == "false" else "")
+            + (" Its whitelist is on and starts empty: add your players on the Players tab "
+               "once it runs." if settings.get("white-list") == "true" else "")
         ),
     })
 
@@ -3452,7 +3748,7 @@ async def api_curated_install(request: web.Request) -> web.Response:
             {"error": "another install is already running", "install": _CURATED_INSTALL},
             status=409,
         )
-    body = await request.json() if request.body_exists else {}
+    body = await request.json() if await request.read() else {}
     world_name = str(body.get("name") or cid).strip()
     if not VALID_WORLD_NAME.match(world_name):
         return web.json_response({"error": "invalid world name"}, status=400)
@@ -3460,9 +3756,10 @@ async def api_curated_install(request: web.Request) -> web.Response:
         return web.json_response(
             {"error": f"a world named '{world_name}' already exists"}, status=409)
 
-    # Host the panel is reached at, so the resource-pack URL we stamp into the
-    # world points back here (host_network: true makes :8099 LAN-reachable).
-    host = (body.get("host") or request.host).split(":", 1)[0]
+    # The resource-pack URL we stamp into the world points back here
+    # (host_network: true makes :8099 LAN-reachable), never at the request's
+    # Host, which through ingress is however the browser opened Home Assistant.
+    host = str(body.get("host") or _lan_address()).split(":", 1)[0]
     try:
         port = int(body.get("port") or 8099)
     except (TypeError, ValueError):
@@ -3495,7 +3792,11 @@ _WORLD: dict = {"collector": None, "thread": None, "stop": None}
 
 
 def _level_name() -> str:
-    name = _read_properties().get("level-name", "world") or "world"
+    return _safe_level_name(_read_properties().get("level-name", ""))
+
+
+def _safe_level_name(name: str) -> str:
+    name = name or "world"
     return name if re.fullmatch(r"[A-Za-z0-9._ -]{1,64}", name) and ".." not in name else "world"
 
 
@@ -3897,7 +4198,8 @@ def _companion_snapshot() -> str | None:
     import subprocess
     try:
         proc = subprocess.run([str(SCRIPTS_DIR / "backup.sh")], capture_output=True,
-                              text=True, timeout=900)
+                              text=True, timeout=900,
+                              env={**os.environ, "BACKUP_KIND": "before a companion change"})
     except (OSError, subprocess.SubprocessError) as exc:
         return str(exc)[:200]
     return None if proc.returncode == 0 else (proc.stdout or proc.stderr or "")[-200:]

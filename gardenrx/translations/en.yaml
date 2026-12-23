@@ -6,8 +6,8 @@ configuration:
     description: >-
       Deploy the companion gardenrx integration, which adds sensors for this
       year's harvest, the last spray, queued sprays, crops in a pre-harvest
-      interval and treatments running low; the gardenrx.log_harvest and
-      gardenrx.complete_queued_spray services; and the harvest, spray and
+      interval and treatments running low; twelve gardenrx services, such as
+      gardenrx.log_harvest and gardenrx.log_spray; and the harvest, spray and
       stock cards. Restart Home Assistant once after the first start to load
       it.
   install_morph_cards:

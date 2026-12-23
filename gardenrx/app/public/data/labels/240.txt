@@ -24,15 +24,12 @@ USE
   Japanese beetle adults, lacebugs, certain caterpillars, plant
   bugs, root weevils, leafminers, thrips.
 
-RATE — MEASURE BY CROP / TREE SIZE (homeowner)
-  Fruit and citrus trees (apple, pear, cherry, plum, peach,
-  nectarine, citrus): 1 fl oz product per 1 inch of trunk diameter
-  measured at chest height, mixed in 1 gallon of water as a soil
-  drench at the dripline.
-  Small fruit (raspberry, blueberry, blackberry):
-    1 oz product per 5 ft of row, mixed in 1 gal of water.
-  Tomato, pepper, leafy / fruiting vegetables:
-    0.5 oz product per plant, mixed in 1 gal of water.
+RATE (homeowner)
+  Fruit trees: by the distance from the trunk to the drip line, from
+  the tree chart on the label, mixed in 1 gallon of water and poured
+  at the base of the tree. A second gallon of plain water follows.
+  Vegetables, herbs, berries and grapes: 0.5 oz product per
+  10 square feet of row, mixed in 1 quart of water.
 
   This is a SOIL DRENCH, not a foliar spray. Pour evenly around
   the plant's root zone after watering soil.
@@ -44,9 +41,12 @@ TIMING
   peaks.
 
 PRE-HARVEST INTERVAL (PHI)
-  21 days (apple, pear, stone fruit, citrus).
-  21 days (cane berries, blueberries).
-   7 days (tomato, pepper).
+  21 days (apple, pear, stone fruit).
+  21 days (tomato, pepper, eggplant, cucumber, melon, squash).
+  14 days (strawberry, herbs).
+   7 days (blueberry and other bush berries, cane berries).
+  30 days (grape).
+  45 days (celery and other leafy stalks).
   Check the printed label for each crop.
 
 RESTRICTED ENTRY INTERVAL (REI)
@@ -56,7 +56,7 @@ PRECAUTIONS
   - NEONICOTINOID — highly toxic to bees if any product reaches
     flowers; apply ONLY before bloom or after petal fall.
   - Do not apply to crops with flowering weeds underneath.
-  - Apply max ONE drench per calendar year on most crops.
+  - Apply max ONE drench per year on any one plant.
   - Do not apply where roots overlap with neighboring non-target
     flowering plants.
 
