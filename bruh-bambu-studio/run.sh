@@ -26,9 +26,11 @@ export DISPLAY=":1"
 export BAMBU_PANEL_PORT=8093
 export BAMBU_VNC_PORT=5900
 
+AS_BAMBU=(setpriv --reuid=1000 --regid=1000 --init-groups)
 as_bambu() {
-    setpriv --reuid=1000 --regid=1000 --init-groups "$@"
+    "${AS_BAMBU[@]}" "$@"
 }
+PANEL_PID=""
 
 resolve_addon_version() {
     local candidate="${ADDON_VERSION:-}"
@@ -96,6 +98,21 @@ prepare_filesystem() {
     mkdir -p /data/home/.config/openbox
     cp -f "${BAMBU_HOME}/openbox-rc.xml" /data/home/.config/openbox/rc.xml
     chown -R bambu:bambu /data/home/.config
+}
+
+# What a stop in the middle of a write left behind. Every file here is written
+# beside itself as .tmp and renamed, and nothing of the app is running yet, so
+# a .tmp is nobody's. Home Assistant writes into requests/ at any moment: only
+# one it has long given up on goes. In the library, which is people's own
+# folder, only a name bambu_atomic.py makes. Bambu Studio's home is its own.
+sweep_scratch() {
+    local shared="${BAMBU_SHARED}"
+    find "${shared}" -path "${shared}/requests" -prune -o -type f -name '*.tmp' -exec rm -f {} + || true
+    find "${shared}/requests" -type f -name '.*.tmp' -mmin +1 -exec rm -f {} + || true
+    find "${BAMBU_DATA}" \( -path "${BAMBU_DATA}/home" -o -path "${BAMBU_DATA}/bambu-studio" \) -prune \
+        -o -type f -name '*.tmp' -exec rm -f {} + || true
+    [ ! -d "${BAMBU_LIBRARY}" ] || find "${BAMBU_LIBRARY}" -type f -regextype posix-extended \
+        -regex '.*/\.[^/]+\.[0-9a-f]{16}\.tmp' -exec rm -f {} + || true
 }
 
 # ----------------------------------------------------------------------------
@@ -266,24 +283,32 @@ start_ha_bridge() {
     keep_running ha-bridge python3 -u "${BAMBU_HOME}/integrations/ha-bridge.py"
 }
 
+# bashio runs this script with errexit, and stopping the container often
+# reaches the panel first: a `kill` that finds it gone is not an error. Ending
+# the script on it, inside the trap, is what bash called an internal error.
 graceful_shutdown() {
+    trap '' TERM INT
     bashio::log.info "Shutdown signal received; stopping BRUH Bambu Studio"
-    [ -n "${PANEL_PID:-}" ] && kill "${PANEL_PID}" 2>/dev/null
+    if [ -n "${PANEL_PID}" ]; then
+        kill -TERM "${PANEL_PID}" 2>/dev/null || true
+        # Time to finish what it is writing, well inside the ten seconds the
+        # Supervisor gives the container.
+        for _ in {1..30}; do
+            kill -0 "${PANEL_PID}" 2>/dev/null || break
+            sleep 0.2
+        done
+    fi
     exit 0
 }
 
 # The panel: the ingress target, the printers' one owner, and the process
-# that downloads Bambu Studio and keeps it running. `wait` rather than
-# `exec` so the trap above still fires. The Supervisor's watchdog polls
-# /api/health on this port.
+# that downloads Bambu Studio and keeps it running. The Supervisor's watchdog
+# polls /api/health on this port. Not through as_bambu: `&` on a function is a
+# shell of its own, and the TERM above would stop that shell, not the panel.
 start_panel() {
     bashio::log.info "Starting the panel on 0.0.0.0:${BAMBU_PANEL_PORT}"
-    as_bambu python3 -u "${PANEL_DIR}/server.py" &
+    "${AS_BAMBU[@]}" python3 -u "${PANEL_DIR}/server.py" &
     PANEL_PID=$!
-    wait "${PANEL_PID}"
-    local status=$?
-    [ "${status}" -ne 0 ] && bashio::log.error "Panel exited with status ${status}"
-    return "${status}"
 }
 
 main() {
@@ -294,6 +319,7 @@ main() {
     trap graceful_shutdown TERM INT
     load_config
     prepare_filesystem
+    sweep_scratch
     deploy_custom_integration
     install_cards
     keep_cards_current
@@ -304,3 +330,10 @@ main() {
 }
 
 main "$@"
+
+# `wait` rather than `exec` so the trap still fires, and here rather than in a
+# function: bash loses its place when a trap ends the script from inside one.
+PANEL_STATUS=0
+wait "${PANEL_PID}" || PANEL_STATUS=$?
+[ "${PANEL_STATUS}" -eq 0 ] || bashio::log.error "Panel exited with status ${PANEL_STATUS}"
+exit "${PANEL_STATUS}"
