@@ -37,7 +37,8 @@ MCP_PREFIX = "mcp__home-assistant__"
 # The MCP tools the gate stands in front of: every acting tool on
 # `engine.ANALYST_DENIED`, less the ones that change nothing in a house
 # (`offer_resolutions` puts buttons on a screen; `send_notification` sends a
-# message; `render_template` and `get_camera_snapshot` read; `end_finding`
+# message; `render_template`, `get_camera_snapshot`, `calendar_events` and
+# `todo_lists` read; `end_finding`
 # ends one of brAIn's own reports, and only on the connector). The hook keeps
 # its own copy of this set because it must answer without the panel, and a
 # test holds the two equal.
@@ -62,6 +63,7 @@ GATED_MCP = frozenset({
     "cooking_control",
     "twinkly_control", "twinkly_design",
     "boxes_edit",
+    "calendar_add", "todo_edit",
     "browser_task", "browser_answer", "browser_stop", "browser_purchase",
     "report_bug", "timed_action", "note_personality_change",
     "set_assistant_exposure", "edit_dashboard",
@@ -287,6 +289,12 @@ def calls_for(short: str, args: dict) -> list[dict]:
         return [{"domain": "memory", "service": "remember",
                  "data": {"fact": args.get("fact"),
                           "subject": args.get("subject")}}]
+    if short == "calendar_add":
+        return [{"domain": "calendar", "service": "create_event", "data": args}]
+    if short == "todo_edit":
+        service = {"add": "add_item", "remove": "remove_item"}.get(
+            str(args.get("action") or "").strip().lower(), "update_item")
+        return [{"domain": "todo", "service": service, "data": args}]
     # Another add-on's tool: the call is the tool and its arguments.
     return [{"domain": short.split("_", 1)[0], "service": short, "data": args}]
 

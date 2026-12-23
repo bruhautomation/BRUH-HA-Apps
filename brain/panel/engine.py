@@ -1005,6 +1005,11 @@ ANALYST_DENIED = [
     f"{MCP}twinkly_control", f"{MCP}twinkly_design",
     # The household's own list: a run nobody asked puts nothing on it.
     f"{MCP}boxes_edit",
+    # The calendars and the to-do lists. The reads are denied too: what brAIn
+    # may read of a calendar with nobody asking is ticked in ⚙ › Sources
+    # (`occasions.py`), and a list is the household's own.
+    f"{MCP}calendar_events", f"{MCP}calendar_add",
+    f"{MCP}todo_lists", f"{MCP}todo_edit",
     # Errands on the web: each one spends the household's Claude plan in a
     # browser signed in to its shops, and a purchase spends money. A person
     # asks for one; an unattended card never does.

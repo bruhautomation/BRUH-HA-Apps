@@ -257,7 +257,7 @@ class TestWhatTheHookSends(HookCase):
                   if t.startswith(PFX)}
         not_house_changes = {"offer_resolutions", "send_notification",
                              "render_template", "get_camera_snapshot",
-                             "end_finding"}
+                             "end_finding", "calendar_events", "todo_lists"}
         self.assertEqual(consequence.GATED_MCP, denied - not_house_changes)
 
 

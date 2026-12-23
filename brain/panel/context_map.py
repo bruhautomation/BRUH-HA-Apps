@@ -113,7 +113,7 @@ _GROUPS: tuple[tuple[str, re.Pattern], ...] = (
         r"^(recall|remember_fact|search_conversations)$")),
     ("Changing the house", re.compile(
         r"^(control_\w+|call_service|activate_scene|run_script|fire_event|"
-        r"timed_action|reload_config|send_notification|set_\w+|show_switch_as|"
+        r"timed_action|calendar_add|todo_edit|reload_config|send_notification|set_\w+|show_switch_as|"
         r"stop_showing_switch_as|create_\w+|update_\w+|delete_\w+|rename_\w+|"
         r"assign_\w+|enable_\w+|disable_\w+|restore_\w+|apply_\w+|undo_\w+)$")),
     ("Other add-ons and devices", re.compile(
