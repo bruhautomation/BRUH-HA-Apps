@@ -24,6 +24,7 @@ import re
 import time
 import uuid
 from dataclasses import asdict, dataclass, field
+from datetime import date, timedelta
 from pathlib import Path
 
 import atomic_write
@@ -54,6 +55,12 @@ class Field:
     default: str = ""
     hint: str = ""
     multiline: bool = False
+    # May be left empty. A line of the label that holds nothing but empty
+    # optional fields is left off it, words and all.
+    optional: bool = False
+    # Filled in with a number of days, and printed as the date that many days
+    # from today.
+    days: bool = False
 
     def as_dict(self) -> dict:
         data = asdict(self)
@@ -157,6 +164,36 @@ class Template:
         return [str(k) for k in values or {} if str(k) not in known]
 
 
+def days_from_today(value) -> str | None:
+    """The date `value` days from today, written the way `{{date}}` is, or
+    None when `value` is not a whole number of days."""
+    found = re.fullmatch(r"([0-9]{1,4})(?:\.0*)?", str(value).strip())
+    if found is None:
+        return None
+    return (date.today() + timedelta(days=int(found.group(1)))).isoformat()
+
+
+def food_template() -> Template:
+    """The template BRUH Print comes with: what it is, its weight, today's
+    date and a use-by date.
+
+    Its label names no stock, so it prints on whichever label typed text
+    prints on, filling it (`Panel.on_paper`).
+    """
+    return Template(
+        id="", name="Food", icon="mdi:food",
+        description="Name, weight, today's date and a use-by date",
+        label={"stock": "", "elements": [{"type": "text", "props": {
+            "text": "{{name}}\n{{weight}}\n{{date}}\n"
+                    "Use by {{use_by_days}}"}}]},
+        fields=[
+            Field(key="name", label="Name"),
+            Field(key="weight", label="Weight (optional)", optional=True),
+            Field(key="use_by_days", label="Days until use by (optional)",
+                  optional=True, days=True),
+        ])
+
+
 def builtin_now() -> dict[str, str]:
     """The fields every template gets for free."""
     return {
@@ -219,8 +256,13 @@ def placeholders(label: dict) -> list[str]:
     return seen
 
 
-def apply_fields(label: dict, values: dict) -> tuple[dict, list[str]]:
+def apply_fields(label: dict, values: dict,
+                 optional: frozenset[str] = frozenset()) -> tuple[dict, list[str]]:
     """Fill a template in. Returns the label and any field left empty.
+
+    An empty field named in `optional` is not one of them, and a line made of
+    nothing but those is left off the label: `Use by {{use_by_days}}` with no
+    days given is no line at all.
 
     An unfilled placeholder becomes an empty string rather than staying as
     `{{sample_id}}` on the label — a label that prints its own template
@@ -241,15 +283,24 @@ def apply_fields(label: dict, values: dict) -> tuple[dict, list[str]]:
 
     merged = {**now, **{str(k): dated(v) for k, v in (values or {}).items()}}
     missing: list[str] = []
+    left_out = {name for name in optional if not merged.get(name, "").strip()}
+
+    def printed(line: str) -> bool:
+        holes = PLACEHOLDER.findall(line)
+        return not holes or not left_out.issuperset(holes)
 
     def substitute(text: str) -> str:
         def replace(match: re.Match) -> str:
             name = match.group(1)
+            if name in left_out:
+                return ""
             if name not in merged or merged[name] == "":
                 if name not in missing:
                     missing.append(name)
                 return ""
             return merged[name]
+        if left_out:
+            text = "\n".join(filter(printed, text.split("\n")))
         return PLACEHOLDER.sub(replace, text)
 
     filled = {**label, "elements": []}
@@ -266,6 +317,8 @@ def apply_fields(label: dict, values: dict) -> tuple[dict, list[str]]:
 class TemplateStore:
     path: Path
     _items: dict[str, Template] = field(default_factory=dict)
+    # Whether the template BRUH Print comes with has been put in.
+    _food_added: bool = False
 
     def __post_init__(self) -> None:
         self.load()
@@ -273,6 +326,7 @@ class TemplateStore:
     def load(self) -> None:
         raw = atomic_write.read_json(self.path, {}) or {}
         self._items = {}
+        self._food_added = bool(raw.get("food_added", False))
         for item in raw.get("templates", []):
             try:
                 fields = [Field(**f) for f in item.get("fields", [])]
@@ -290,9 +344,28 @@ class TemplateStore:
         # The fields as saved, never `form()`'s: a number read off the label
         # is how it is filled, and writing it back would make it the
         # template's own field the next time it loads.
-        atomic_write.write_json(self.path, {"templates": [
-            {**t.as_dict(), "fields": [asdict(f) for f in t.fields]}
-            for t in self._items.values()]})
+        atomic_write.write_json(self.path, {
+            "templates": [
+                {**t.as_dict(), "fields": [asdict(f) for f in t.fields]}
+                for t in self._items.values()],
+            "food_added": self._food_added})
+
+    def add_food(self) -> None:
+        """Put in the Food template, once.
+
+        The file remembers that it was, so one somebody deletes stays
+        deleted, and a template already called Food is theirs and is left
+        alone. A file that is there and cannot be read is not written over.
+        """
+        if self._food_added or (
+                self.path.exists() and atomic_write.read_json(self.path) is None):
+            return
+        self._food_added = True
+        food = food_template()
+        if self.by_name(food.name) is None:
+            self.put(food)
+        else:
+            self.save()
 
     def all(self) -> list[Template]:
         """Pinned first, then most-used, then newest.
