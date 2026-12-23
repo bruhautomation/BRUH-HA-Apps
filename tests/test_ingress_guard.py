@@ -121,19 +121,25 @@ def test_only_ingress_and_the_container_itself_may_change_anything(app):
     assert not any(answered(LAN, "POST", p) for p in writes + draws)
 
 
+def writes_of(panel, but=()):
+    """Every route of the panel that writes, read off the panel itself, so one
+    added later is held to its door without anybody listing it here. `but` are
+    the POSTs that only draw, or check a token of their own."""
+    asks = set()
+    for route in panel.router.routes():
+        path = re.sub(r"\{[^}]*\}", "x", route.resource.canonical)
+        methods = ("POST", "PUT", "PATCH", "DELETE") if route.method == "*" else (route.method,)
+        asks |= {(method, path) for method in methods if method not in ("GET", "HEAD", "OPTIONS")}
+    return sorted(asks - {("POST", path) for path in but})
+
+
 @pytest.mark.parametrize("app", [*PANELS, *OTHERS])
 def test_no_write_a_panel_has_answers_another_app(app):
-    """Every route that writes, read off the panel itself, so one added later
-    is held to this without anybody listing it here."""
     panel = built(app)
     answered = asked(panel.middlewares, panel)
-    drawn = PANELS[app][2] if app in PANELS else OTHERS[app]
-    routes = {(route.method, re.sub(r"\{[^}]*\}", "x", route.resource.canonical))
-              for route in panel.router.routes()}
-    writes = {(method, path) for method, path in routes
-              if method not in ("GET", "HEAD", "OPTIONS") and path not in drawn}
-    assert writes
-    assert [ask for ask in sorted(writes) if answered(OTHER_APP, *ask)] == []
+    writes = writes_of(panel, PANELS[app][2] if app in PANELS else OTHERS[app])
+    assert any(answered(PROXY, *ask) for ask in writes)
+    assert [ask for ask in writes if answered(OTHER_APP, *ask)] == []
 
 
 def test_boxes_shows_another_app_nothing():
@@ -166,7 +172,9 @@ def test_every_app_with_a_panel_is_held_to_this():
     """A new app with a panel fails here until its writes are tested too."""
     panels = {file.parent.name for file in ROOT.glob("*/config.yaml")
               if yaml.safe_load(file.read_text()).get("ingress")}
-    # brAIn and GardenRX have tests of their own below.
+    # brAIn and GardenRX have tests of their own below. GardenRX's covers its
+    # gateway; the token its /api/ha/ routes ask for is checked in the app's
+    # own tests (gardenrx/app, vitest).
     assert panels == {*PANELS, *OTHERS, "brain", "gardenrx"}
 
 
@@ -200,6 +208,14 @@ class BrainsPanel(PanelCase):
             assert answered(peer, "GET", "/api/sibling/claude-login")
             assert answered(peer, "POST", "/api/sibling/browser-help")
             assert not answered(peer, "GET", "/api/sibling/claude-login/../../memory")
+
+    def test_no_write_brain_has_answers_another_app(self):
+        panel = self.server.make_app()
+        answered = asked(panel.middlewares[:1], panel)
+        # The one that checks BRUH Browser's token (test_browser_shared_login.py).
+        writes = writes_of(panel, ["/api/sibling/browser-help"])
+        assert all(answered(PROXY, *ask) for ask in writes)
+        assert [ask for ask in writes if answered(OTHER_APP, *ask)] == []
 
     def test_a_website_open_in_brains_own_browser_is_not_brain(self):
         answered = asked(self.server.make_app().middlewares[:1])
